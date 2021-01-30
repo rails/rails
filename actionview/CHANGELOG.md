@@ -1,3 +1,10 @@
+*   Introduce `config.action_view.dom_testing_assertions`
+
+    Adds support for `:rails_dom_testing` to support `Rails::Dom::Testing::Assertions` and `:none`.
+    Defaults to with `:rails_dom_testing`.
+
+    *Sean Doyle*
+
 *   Introduce `label_text` form helper
 
     Generate the text-only label contents for a field:

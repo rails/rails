@@ -1,3 +1,10 @@
+*   Introduce `config.action_controller.dom_testing_assertions` and `config.action_dispatch.dom_testing_assertions`
+
+    Adds support for `:rails_dom_testing` to support `Rails::Dom::Testing::Assertions` and `:none`.
+    Defaults to with `:rails_dom_testing`.
+
+    *Sean Doyle*
+
 *   Remove the effect of `config.action_controller.escape_json_responses = true`.
 
     JSON responses are no longer HTML-escaped. Setting the config to `true` is
