@@ -1,3 +1,7 @@
+*   Respect the `dependent: :destroy_async` when replacing the association.
+
+    *Maciej Małecki*
+
 *   Don't re-send a retryable query after its `retry_deadline` has passed.
 
     A query that failed with a connection error was re-sent once the reconnect
