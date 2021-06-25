@@ -1,3 +1,10 @@
+*   `eager_loading?` works when ordering tables with a schema prefix.
+
+    Some DBMS (e.g. PostgreSQL) allows to define multiple schemas per database.
+    `eager_loading?` now works when ordering using a table name which contains a schema prefix.
+
+    *Jacopo Beschi*
+
 *   Add a `key_transform` option to `store` and `store_accessor`.
 
     A store whose keys are camelCase, or otherwise not spelled the way the
