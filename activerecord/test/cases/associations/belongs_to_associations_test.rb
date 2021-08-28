@@ -1786,6 +1786,44 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
     assert_nil author.post
   end
 
+  def test_changing_an_association_clears_the_previous_associations_inverse
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    post = jimmy.create_post!(title: "The silly medallion", body: "")
+    assert_equal post, jimmy.post
+
+    post.author = david
+    assert_no_queries { assert_nil jimmy.post }
+    assert_same post, david.post
+
+    post.save!
+    assert_nil jimmy.post
+    assert_nil jimmy.reload.post
+    assert_equal post, david.reload.post
+  end
+
+  def test_reassigning_the_same_record_keeps_the_associations_inverse
+    author = Author.create!(name: "Jimmy Tolkien")
+    post = author.create_post!(title: "The silly medallion", body: "")
+
+    post.author = author
+    assert_same post, author.post
+  end
+
+  def test_changing_an_association_keeps_unsaved_records_in_the_previous_inverse_with_has_many_inversing
+    with_has_many_inversing do
+      book = Book.create!
+      other_book = Book.create!
+      citation = book.citations.create!
+      new_citation = book.citations.build
+
+      citation.book = other_book
+
+      assert_includes book.citations.target, new_citation
+      assert_same other_book, citation.book
+    end
+  end
+
   def test_destroying_child_with_unloaded_parent_and_foreign_key_and_touch_is_possible_with_has_many_inversing
     with_has_many_inversing do
       book     = Book.create!
