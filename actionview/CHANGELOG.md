@@ -1,3 +1,17 @@
+*   Include closing `</form>` tag when calling `form_with` without a block:
+
+    ```ruby
+    form_with url: "https://example.com"
+    # => <form action="https://example.com" method="post"><!-- Rails-generated hidden fields -->
+
+    config.action_view.close_form_with_without_block = true
+
+    form_with url: "https://example.com"
+    # => <form action="https://example.com" method="post"><!-- Rails-generated hidden fields --></form>
+    ```
+
+    *Sean Doyle*
+
 *   Fix threads and fibers started during a request changing the locale of the request.
 
     With i18n 1.15 and later, they inherit a copy of `ActionView::I18nProxy`,
