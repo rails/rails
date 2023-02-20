@@ -50,6 +50,7 @@ module ActiveModel
   autoload :Model
   autoload :Name, "active_model/naming"
   autoload :Naming
+  autoload :NestedAttributes
   autoload :SchematizedJson
   autoload :SecurePassword
   autoload :Serialization
