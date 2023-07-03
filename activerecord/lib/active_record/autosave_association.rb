@@ -542,7 +542,7 @@ module ActiveRecord
           return if inverse_association && record.autosaving_belongs_to_for?(inverse_association)
 
           saved = record.save(validate: !autosave)
-          raise ActiveRecord::Rollback if !saved && autosave
+          raise(RecordInvalid.new(association.owner)) if !saved && autosave
           saved
         end
       end

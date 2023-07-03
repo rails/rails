@@ -1,3 +1,30 @@
+*   Raise `ActiveRecord::RecordInvalid` from `save!` when an autosaved `has_one`
+    association fails to save.
+
+    `save!` used to return `nil` without raising when the associated record
+    was not saved, for example because one of its callbacks threw `:abort`:
+
+    ```ruby
+    class Supplier < ActiveRecord::Base
+      has_one :account, autosave: true
+    end
+
+    class Account < ActiveRecord::Base
+      before_save { throw(:abort) }
+    end
+
+    supplier = Supplier.new
+    supplier.build_account
+    supplier.save! # => nil
+    ```
+
+    It now raises `ActiveRecord::RecordInvalid` for the owner, as an autosaved
+    `has_many` association already does. `save` still returns `false`.
+
+    Fixes #36833, #48633.
+
+    *Kazuma Watanabe*, *Takayuki Nakata*
+
 *   Fix `becomes` to read and write attributes with the types of the new class.
 
     The record returned by `becomes` shares its attributes with the original
