@@ -1,3 +1,10 @@
+*   Add `ActiveStorage::Blob#pdf?`
+
+    Returns true if the content type is "application/pdf" or a PDF-based file
+    like Illustrator.
+
+    *Petrik de Heus*
+
 *   Preserve committed proxy responses when a storage error interrupts a
     streamed download.
 
