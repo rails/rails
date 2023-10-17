@@ -421,4 +421,22 @@ class MultiParameterAttributeTest < ActiveRecord::TestCase
     assert_equal 1, ex.errors.size
     assert_equal "broken", ex.errors[0].attribute
   end
+
+  def test_create_with_invalid_multiparameter_attributes_raises_active_record_errors
+    error = assert_raise(ActiveRecord::MultiparameterAssignmentErrors) do
+      Topic.create_with("written_on(" => "2024").new
+    end
+
+    assert_kind_of ActiveRecord::AttributeAssignmentError, error.errors[0]
+    assert_equal "written_on", error.errors[0].attribute
+  end
+
+  def test_multiparameter_attributes_with_unknown_attribute_raises_multiparameter_assignment_errors
+    error = assert_raise(ActiveRecord::MultiparameterAssignmentErrors) do
+      Topic.new("unknown(1i)" => "2004")
+    end
+
+    assert_kind_of ActiveRecord::AttributeAssignmentError, error.errors[0]
+    assert_kind_of ActiveModel::UnknownAttributeError, error.errors[0].exception
+  end
 end

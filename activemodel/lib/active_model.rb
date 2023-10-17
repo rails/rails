@@ -59,9 +59,11 @@ module ActiveModel
   autoload :Validator
 
   eager_autoload do
+    autoload :AttributeAssignmentError, "active_model/attribute_assignment"
     autoload :Errors
     autoload :Error
     autoload :MissingAttributeError
+    autoload :MultiparameterAssignmentErrors, "active_model/attribute_assignment"
     autoload :RangeError, "active_model/errors"
     autoload :StrictValidationFailed, "active_model/errors"
     autoload :UnknownAttributeError, "active_model/errors"
