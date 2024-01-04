@@ -1,3 +1,31 @@
+*   Port `ActiveRecord::AttributeMethods::Query` to Active Model. Classes that include
+    `ActiveModel::Attributes` will now provide this method. This method behaves
+    the same for Active Model as it does for Active Record.
+
+      ```ruby
+      class Product
+        include ActiveModel::Model
+        include ActiveModel::Attributes
+
+        attribute :archived, :boolean
+        attribute :inventory_count, :integer
+        attribute :name, :string
+      end
+
+      Product.new(archived: true).archived?  # => true
+      Product.new(archived: "1").archived?   # => true
+      Product.new(archived: false).archived? # => false
+      Product.new(archived: "0").archived?   # => false
+
+      Product.new(inventory_count: 1).inventory_count? # => true
+      Product.new(inventory_count: 0).inventory_count? # => false
+
+      Product.new(name: "Orange").name?      # => true
+      Product.new(name: "").name?            # => false
+      ```
+
+    *Sean Doyle*
+
 *   Fix subclasses missing `attribute_method_prefix`, `attribute_method_suffix` and `attribute_method_affix` patterns added to their parent class later.
 
     *Carlos Daniel Pohlod*

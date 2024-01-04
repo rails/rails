@@ -54,6 +54,10 @@ module ActiveModel
   # end
   # ```
   module AttributeMethods
+    extend ActiveSupport::Autoload
+
+    autoload :Query
+
     extend ActiveSupport::Concern
 
     NAME_COMPILABLE_REGEXP = /\A[a-zA-Z_]\w*[!?=]?\z/
