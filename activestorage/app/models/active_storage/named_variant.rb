@@ -26,6 +26,12 @@ class ActiveStorage::NamedVariant # :nodoc:
     process_mode(record)
   end
 
+  def transformations_for(record)
+    transformations.transform_values do |value|
+      value.is_a?(Proc) ? value.call(record) : value
+    end
+  end
+
   private
     # The :process option is either a mode, or a Proc or the name of a record
     # method returning one, so an application can decide per record whether a
