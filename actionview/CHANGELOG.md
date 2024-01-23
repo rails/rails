@@ -1,3 +1,26 @@
+*   Fallback to rendering partial without controller namespace prefix when available
+
+    When `config.action_view.prefix_partial_path_with_controller_namespace =
+    true`, rendering an object from a namespaced controller falls back to the
+    object's own partial when there is no partial within the namespace:
+
+    ```erb
+    <%# app/views/articles/_article.html.erb %>
+    Rendered
+    ```
+
+    ```ruby
+    # app/controllers/scoped/articles_controller.rb
+    class Scoped::ArticlesController < ApplicationController
+      def show
+        render partial: Article.find(params[:id])
+        # => "Rendered"
+      end
+    end
+    ```
+
+    *Sean Doyle*
+
 *   Introduce `label_text` form helper
 
     Generate the text-only label contents for a field:
