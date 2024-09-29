@@ -1,3 +1,7 @@
+*   Add `assert_gem`, `assert_gems`, `assert_no_gem`, and `assert_no_gems` to `Rails::Generators::TestCase`
+
+    *Sean Doyle*
+
 *   Run the tests in directories and globs passed to `bin/rails test` along with a test line.
 
     `bin/rails test test/models/post_test.rb:5 test/controllers` loaded the tests in
