@@ -29,8 +29,10 @@ class ActiveStorage::Representations::ProxyController < ActiveStorage::Represent
   include ActiveStorage::DisableSession
 
   def show
+    disposition, filename = disposition_and_filename_from_params
+
     http_cache_forever public: true do
-      send_blob_stream @representation, disposition: params[:disposition]
+      send_blob_stream @representation, disposition: disposition, filename: filename
     end
   end
 end

@@ -1,3 +1,17 @@
+*   In proxy mode, read filename encoded into `Content-Disposition` header from `disposition[filename]` query parameter
+
+    The query parameter has no effect on the blob's extension.
+
+    ```ruby
+    # before - might not download file to `avatar.png` depending on browser
+    link_to "Download", rails_storage_proxy_path(user.avatar, disposition: "attachment"), download: "avatar.png"
+
+    # after
+    link_to "Download", rails_storage_proxy_path(user.avatar, disposition: { disposition: "attachment", filename: "avatar" })
+    ```
+
+    *Sean Doyle*
+
 *   Add ability to define named variant transformations dynamically.
 
     Transformation values given as a `Proc` are called with the record when the variant is generated.

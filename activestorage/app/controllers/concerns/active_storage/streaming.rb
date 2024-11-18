@@ -11,7 +11,7 @@ module ActiveStorage::Streaming
 
   private
     # Stream the blob in byte ranges specified through the header
-    def send_blob_byte_range_data(blob, range_header, disposition: nil)
+    def send_blob_byte_range_data(blob, range_header, disposition: nil, filename: nil)
       ranges = Rack::Utils.get_byte_ranges(range_header, blob.byte_size)
 
       return head(:range_not_satisfiable) unless ranges_valid?(ranges)
@@ -46,7 +46,7 @@ module ActiveStorage::Streaming
       send_data(
         data,
         disposition: blob_disposition_for_serving(blob, disposition),
-        filename: blob.filename.sanitized,
+        filename: blob_filename_for_serving(blob, filename),
         status: :partial_content,
         type: content_type
       )
@@ -56,6 +56,19 @@ module ActiveStorage::Streaming
       blob.forced_disposition_for_serving || disposition.to_s.presence_in(%w( attachment inline )) || DEFAULT_BLOB_STREAMING_DISPOSITION
     end
 
+    def blob_filename_for_serving(blob, filename)
+      blob_filename = blob.filename.sanitized
+      requested_filename = ActiveStorage::Filename.new(filename).sanitized if filename.is_a?(String)
+      if requested_filename.blank?
+        blob_filename
+      else
+        base = ActiveStorage::Filename.new(requested_filename).base
+        extension = ActiveStorage::Filename.new(blob_filename).extension_with_delimiter
+
+        base + extension
+      end
+    end
+
     def ranges_valid?(ranges)
       return false if ranges.blank? || ranges.all?(&:blank?)
 
@@ -63,11 +76,11 @@ module ActiveStorage::Streaming
     end
 
     # Stream the blob from storage directly to the response. The disposition can be controlled by setting `disposition`
-    # to `:attachment` or `:inline`; any other value falls back to `inline`.
-    # The content type and filename is set directly from the `blob`.
-    def send_blob_stream(blob, disposition: nil) # :doc:
+    # to `:attachment` or `:inline`; any other value falls back to `inline`. The filename can be set with `filename`,
+    # which always keeps the blob's extension. The content type and the default filename are set from the `blob`.
+    def send_blob_stream(blob, disposition: nil, filename: nil) # :doc:
       send_stream(
-          filename: blob.filename.sanitized,
+          filename: blob_filename_for_serving(blob, filename),
           disposition: blob_disposition_for_serving(blob, disposition),
           type: blob.content_type_for_serving) do |stream|
         blob.download do |chunk|
