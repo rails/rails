@@ -1,3 +1,8 @@
+*   Add a buffer to tag helpers to allow simpler generation of nested
+    HTML elements with multiple children.
+
+    *Naofumi Kagami*
+
 *   Fix memory growing with every `render inline:`.
 
     Each inline template compiled a method with a new name, and Ruby never
