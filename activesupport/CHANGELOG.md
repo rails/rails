@@ -1,3 +1,13 @@
+*   Add `Symbol` support for `#camelize`, `#camelcase`, `#dasherize`, and `#underscore`
+
+    ```ruby
+    :first_name.camelcase         # => :FirstName
+    :first_name.camelcase(:lower) # => :firstName
+    :firstName.underscore         # => :first_name
+    ```
+
+    *Sean Doyle*
+
 *   Event subscribers can define `needs_source_location?` to skip capturing the
     caller's source location.
 
