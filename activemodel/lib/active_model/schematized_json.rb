@@ -122,6 +122,10 @@ module ActiveModel
         @data.as_json(options)
       end
 
+      def to_h
+        @data
+      end
+
       private
         def method_missing(method_name, *args, **kwargs)
           key = method_name.name.remove(/[?=]\z/)
