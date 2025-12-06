@@ -28,7 +28,6 @@ addEventListener("trix-attachment-add", event => {
     target.addEventListener("direct-upload:progress", onProgress)
 
     upload.start()
-      .then(attributes => attachment.setAttributes(attributes))
       .catch(error => alert(error))
       .finally(() => target.removeEventListener("direct-upload:progress", onProgress))
   }
