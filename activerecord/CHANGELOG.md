@@ -1,3 +1,16 @@
+*   Add `delete_in_batches` for deleting records in batches.
+
+    This is a performant alternative to `in_batches.delete_all`. It does
+    not use cursor tracking or `ORDER BY` since deleted records are excluded
+    from subsequent batches.
+
+    ```ruby
+    Event.where("created_at < ?", 1.year.ago).delete_in_batches
+    Event.where(processed: true).delete_in_batches(of: 5000)
+    ```
+
+    *Shayon Mukherjee*
+
 *   Clear `fallback_order` when calling `reorder`.
 
     Previously, `reorder(nil)` removed only explicit ordering, so a relation
