@@ -179,6 +179,22 @@ class TagHelperTest < ActionView::TestCase
     assert_equal '<div hidden="until-found"></div>', content_tag(:div, nil, "hidden" => "until-found")
   end
 
+  def test_tag_options_boolean_attribute_with_string_value
+    assert_dom_equal '<p multiple="custom-value" hidden="until-found" />', tag("p", multiple: "custom-value", hidden: "until-found")
+  end
+
+  def test_tag_builder_options_boolean_attribute_with_string_value
+    assert_dom_equal '<p multiple="custom-value" hidden="until-found"></p>', tag.p(multiple: "custom-value", hidden: "until-found")
+  end
+
+  def test_tag_options_boolean_attribute_with_false
+    assert_dom_equal "<p />", tag("p", disabled: false, multiple: false, readonly: false)
+  end
+
+  def test_tag_builder_options_boolean_attribute_with_false
+    assert_dom_equal "<p></p>", tag.p(disabled: false, multiple: false, readonly: false)
+  end
+
   def test_tag_builder_with_options_builds_p_elements
     html = tag.with_options(id: "with-options") { |t| t.p("content") }
 

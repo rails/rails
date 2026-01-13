@@ -1582,14 +1582,12 @@ module ActionView
                 append_prefix_tag_option(output, name, nested_name, v, escape)
               end
             elsif type == :boolean
-              if value
+              if value == true
                 output << sep
-                if (String === value || Symbol === value) && (key == :hidden || key == "hidden")
-                  # hidden also takes a keyword, such as "until-found"
-                  append_tag_option(output, name, value, escape)
-                else
-                  append_boolean_tag_option(output, name)
-                end
+                append_boolean_tag_option(output, name)
+              elsif value
+                output << sep
+                append_tag_option(output, name, value, escape)
               end
             elsif !value.nil?
               output << sep
