@@ -1,3 +1,13 @@
+*   Proxy controllers take the `urls_expire_in` setting into account for
+    Cache-Control headers
+
+    Proxy controllers for files and their representations now limit cache
+    max-age to the value set in `urls_expire_in`. Like before this change, the
+    cache validity is still "forever" when `urls_expire_in` is not set (which,
+    by default, it isn't).
+
+    *Alexander Gitter*
+
 *   Dispatch `direct-upload:success` with `blob` and `hiddenInput`
 
     The `direct-upload:success` event is dispatched before `direct-upload:end`.
