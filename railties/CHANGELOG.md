@@ -1,3 +1,7 @@
+*   Always include `tzinfo-data` gem in the Gemfile
+
+    *Ali Ismayilov*
+
 *   Match partial or complete route paths literally when searching the routes page, and return empty search results for a missing JSON query.
 
     *Andy Wang*
