@@ -1,3 +1,9 @@
+*   Support HTTP conditional requests with Disk service
+
+    Currently supported `ETag` and `Last-Modified` headers.
+
+    *Ali Ismayilov*
+
 *   Prevent caches from storing errors from Active Storage proxy downloads.
 
     A cache could store a 404 before an upload completed and continue to serve
