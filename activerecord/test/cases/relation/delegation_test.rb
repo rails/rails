@@ -16,7 +16,8 @@ module ActiveRecord
       :sample, :second, :sort, :sort_by, :slice, :third, :index, :rindex,
       :to_ary, :to_set, :to_xml, :to_yaml, :join,
       :in_groups, :in_groups_of, :to_sentence, :to_formatted_s, :to_fs, :as_json,
-      :intersect?
+      :intersect?,
+      *(:rfind if RUBY_VERSION >= "4.0")
     ].freeze
 
     ARRAY_DELEGATES.each do |method|
