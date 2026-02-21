@@ -5683,6 +5683,29 @@ module ApplicationTests
       )
     end
 
+    test "Action Text has no extra allowed tags and attributes by default" do
+      app "development"
+
+      require "action_view/base"
+
+      assert_empty ActionText::ContentHelper.extra_allowed_tags
+      assert_empty ActionText::ContentHelper.extra_allowed_attributes
+    end
+
+    test "Action Text extra allowed tags and attributes can be configured" do
+      add_to_config <<-RUBY
+        config.action_text.extra_allowed_tags = ["iframe"]
+        config.action_text.extra_allowed_attributes = ["allowfullscreen"]
+      RUBY
+
+      app "development"
+
+      require "action_view/base"
+
+      assert_equal ["iframe"], ActionText::ContentHelper.extra_allowed_tags
+      assert_equal ["allowfullscreen"], ActionText::ContentHelper.extra_allowed_attributes
+    end
+
     test "raise_on_missing_translations affects t in controllers and views" do
       add_to_config "config.i18n.raise_on_missing_translations = true"
 

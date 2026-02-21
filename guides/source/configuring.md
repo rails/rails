@@ -4249,6 +4249,21 @@ of use cases. If you need multiple byte range support, you can increase that set
 
 Accepts a string for the HTML tag used to wrap attachments. Defaults to `"action-text-attachment"`.
 
+#### `config.action_text.extra_allowed_attributes`
+
+Accepts an array of HTML attributes to allow when rendering rich text content, in addition to the ones Action Text already allows. Defaults to `nil`, which allows no extra attributes. See `config.action_text.extra_allowed_tags` for an example.
+
+#### `config.action_text.extra_allowed_tags`
+
+Accepts an array of HTML tags to allow when rendering rich text content, in addition to the ones Action Text already allows. Defaults to `nil`, which allows no extra tags.
+
+```ruby
+config.action_text.extra_allowed_tags = ["video", "source"]
+config.action_text.extra_allowed_attributes = ["controls"]
+```
+
+WARNING: Rich text content usually comes from users. Allowing extra tags and attributes can expose your application to cross-site scripting (XSS) attacks, so only add the ones you know are safe.
+
 #### `config.action_text.sanitizer_vendor`
 
 Configures the HTML sanitizer used by Action Text by setting `ActionText::ContentHelper.sanitizer` to an instance of the class returned from the vendor's `.safe_list_sanitizer` method. The default value depends on the `config.load_defaults` target version:
