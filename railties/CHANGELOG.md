@@ -1,3 +1,17 @@
+*   Deprecate accessing `key_generator` before `key_generator_hash_digest_class` is applied.
+
+    Calling `Rails.application.key_generator` during eager loading or from an
+    initializer silently returned an instance configured with the wrong digest
+    class (SHA1 instead of SHA256), because `key_generator_hash_digest_class`
+    is only applied in an `after_initialize` callback. The memoized instance
+    then poisoned all subsequent key derivations for the process.
+
+    Accessing the key generator before the digest class has been applied now
+    emits a deprecation warning when a custom digest class is configured. It
+    will raise in Rails 8.3.
+
+    *Daniel López Prat*
+
 *   Update the Bun version used as a fallback for new applications to 1.4.5
 
     *Matthias Neumayr*
