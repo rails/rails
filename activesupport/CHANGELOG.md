@@ -1,3 +1,12 @@
+*   Add `ActiveSupport::Duration#in_quarters`
+
+    ```ruby
+    3.months.in_quarters # => 1.0
+    1.year.in_quarters # => 4.0
+    ```
+
+    *Sean Doyle*
+
 *   Fix parallel tests hanging forever when a worker dies right after it is forked.
 
     The server only knew a worker once the worker had registered itself, so
