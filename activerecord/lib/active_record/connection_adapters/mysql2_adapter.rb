@@ -131,6 +131,7 @@ module ActiveRecord
       def discard! # :nodoc:
         @lock.synchronize do
           super
+          IO.for_fd(@raw_connection.socket, autoclose: false).reopen(IO::NULL) if @raw_connection rescue nil
           @raw_connection&.automatic_close = false
           @raw_connection = nil
         end
