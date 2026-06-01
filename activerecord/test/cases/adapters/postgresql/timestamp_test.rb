@@ -3,6 +3,7 @@
 require "cases/helper"
 require "models/developer"
 require "models/topic"
+require "support/schema_dumping_helper"
 
 class PostgresqlTimestampTest < ActiveRecord::PostgreSQLTestCase
   class PostgresqlTimestampWithZone < ActiveRecord::Base; end
@@ -267,5 +268,60 @@ class PostgresqlTimestampMigrationTest < ActiveRecord::PostgreSQLTestCase
 
     def columns_hash(model)
       model.columns.index_by(&:name)
+    end
+end
+
+class PostgresqlTimestamptzPrecisionTest < ActiveRecord::PostgreSQLTestCase
+  include SchemaDumpingHelper
+
+  setup do
+    @connection = ActiveRecord::Base.lease_connection
+    @connection.create_table(:postgresql_timestamptz_precisions, force: true) do |t|
+      t.timestamptz :with_precision_0, precision: 0
+      t.timestamptz :with_precision_3, precision: 3
+      t.timestamptz :with_precision_6, precision: 6
+      t.timestamptz :with_nil_precision, precision: nil
+      t.timestamptz :with_default_precision
+    end
+  end
+
+  teardown do
+    @connection.drop_table :postgresql_timestamptz_precisions, if_exists: true
+  end
+
+  def test_timestamptz_precision
+    assert_equal "timestamp(0) with time zone", column(:with_precision_0).sql_type
+    assert_equal "timestamp(3) with time zone", column(:with_precision_3).sql_type
+    assert_equal "timestamp(6) with time zone", column(:with_precision_6).sql_type
+    assert_equal "timestamp with time zone", column(:with_nil_precision).sql_type
+    assert_equal "timestamp with time zone", column(:with_default_precision).sql_type
+  end
+
+  def test_change_column_to_timestamptz_with_precision
+    @connection.change_column :postgresql_timestamptz_precisions, :with_precision_3, :timestamptz, precision: 0
+
+    assert_equal "timestamp(0) with time zone", column(:with_precision_3).sql_type
+  end
+
+  def test_timestamptz_rejects_invalid_precision
+    assert_raises ArgumentError do
+      @connection.add_column :postgresql_timestamptz_precisions, :with_invalid_precision, :timestamptz, precision: 7
+    end
+  end
+
+  def test_schema_dump_and_load_preserves_timestamptz_precision
+    output = dump_table_schema("postgresql_timestamptz_precisions")
+    assert_match %r{t\.timestamptz "with_precision_0", precision: 0$}, output
+    assert_match %r{t\.timestamptz "with_precision_3", precision: 3$}, output
+
+    @connection.drop_table :postgresql_timestamptz_precisions
+    @connection.instance_eval(output[/^  create_table .*?^  end$/m])
+
+    assert_equal output, dump_table_schema("postgresql_timestamptz_precisions")
+  end
+
+  private
+    def column(name)
+      @connection.columns(:postgresql_timestamptz_precisions).find { |column| column.name == name.to_s }
     end
 end
