@@ -2,8 +2,11 @@
 
 require "cases/helper"
 require "concurrent/atomic/cyclic_barrier"
+require "models/account"
+require "models/entry"
 require "models/invoice"
 require "models/line_item"
+require "models/message"
 require "models/topic"
 require "models/node"
 require "models/tree"
@@ -124,6 +127,36 @@ class TouchLaterTest < ActiveRecord::TestCase
     assert_not_equal trees(:root).reload.updated_at, previous_tree_updated_at
   end
 
+  def test_applying_a_deferred_touch_does_not_touch_a_parent_touched_before
+    root = nil
+
+    Node.transaction do
+      root = Node.create!(tree: trees(:root))
+      parent = Node.create!(tree: trees(:root), parent: root)
+      Node.create!(tree: trees(:root), parent: parent)
+    end
+
+    assert_equal Node.find(root.id).updated_at, root.updated_at
+  end
+
+  def test_applying_a_deferred_touch_does_not_touch_a_has_one_again
+    message = Message.create!
+    Entry.create!(entryable: message, account_id: 1)
+
+    queries = capture_sql { Message.transaction { message.touch_later } }
+
+    assert_equal 1, queries.grep(/UPDATE .*entries/).size
+  end
+
+  def test_touch_after_an_applied_deferred_touch_touches_the_parent
+    pet = pets(:parrot)
+    Pet.transaction { pet.touch_later }
+
+    travel_to(Time.utc(2026, 1, 3)) { pet.touch }
+
+    assert_equal Time.utc(2026, 1, 3), pet.owner.reload.updated_at
+  end
+
   def test_touching_through_nested_attributes_without_before_committed_on_all_records
     original = ActiveRecord.before_committed_on_all_records
     ActiveRecord.before_committed_on_all_records = false
@@ -163,10 +196,9 @@ class TouchLaterTest < ActiveRecord::TestCase
   ensure
     ActiveRecord.before_committed_on_all_records = original
   end
+
   class TransactionTest < ActiveRecord::TestCase
     self.use_transactional_tests = false
-
-    fixtures :nodes, :trees
 
     def test_saving_parent_after_committed_association_touch
       owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
@@ -289,17 +321,16 @@ class TouchLaterTest < ActiveRecord::TestCase
       Owner.delete(copy.id) if copy&.id
     end
 
-    def test_timestamp_assigned_after_a_committed_touch_of_nested_records_is_kept
-      root = nil
-      Node.transaction do
-        root = Node.create!(tree: trees(:root))
-        Node.create!(tree: trees(:root), parent: Node.create!(tree: trees(:root), parent: root))
+    def test_deferred_touch_scheduled_after_the_others_are_applied_is_dropped_by_the_commit
+      owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
+
+      Owner.transaction do
+        owner.touch_later
+        Owner.lease_connection.current_transaction.before_commit { owner.touch_later }
       end
 
-      root.update!(updated_at: Time.utc(2026, 1, 3))
-      assert_equal Time.utc(2026, 1, 3), root.reload.updated_at
-    ensure
-      Node.where(id: root.id..).delete_all if root
+      owner.update!(updated_at: Time.utc(2026, 1, 3))
+      assert_equal Time.utc(2026, 1, 3), owner.reload.updated_at
     end
   end
 

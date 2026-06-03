@@ -12,8 +12,7 @@ module ActiveRecord
     def before_committed!
       deferred_touch = pending_deferred_touch
       if deferred_touch&.originals.present? && persisted?
-        @_skip_dirty_tracking = true
-        touch(time: deferred_touch.time)
+        apply_deferred_touch(deferred_touch)
       end
       super
     end
@@ -74,6 +73,7 @@ module ActiveRecord
       def init_internals
         super
         @_deferred_touch = nil
+        @_applying_deferred_touch = false
       end
 
       def record_deferred_touch(state, attr_names, time)
@@ -94,6 +94,19 @@ module ActiveRecord
 
       def forget_rolledback_touches
         @_deferred_touch = @_deferred_touch.previous while @_deferred_touch&.rolledback?
+      end
+
+      def apply_deferred_touch(deferred_touch)
+        @_skip_dirty_tracking = true
+        @_applying_deferred_touch = true
+        touch(time: deferred_touch.time)
+      ensure
+        @_applying_deferred_touch = false
+      end
+
+      # `touch_later` has already touched the associations.
+      def applying_deferred_touch?
+        @_applying_deferred_touch
       end
 
       def surreptitiously_touch(attr_names, time)
