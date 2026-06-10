@@ -1,3 +1,10 @@
+*   Fix `assert_enqueued_with` and `assert_performed_with` matching a job
+    scheduled a whole second away from the given `at:` time.
+
+    Fixes #52478.
+
+    *Steve Polito*
+
 *   Ignore unrelated jobs with missing records in `assert_enqueued_with` and
     `assert_performed_with`.
 
