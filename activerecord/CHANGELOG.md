@@ -1,3 +1,15 @@
+*   Fix tuple `where` conditions on a joined table.
+
+    ```ruby
+    Comment.joins(:post).where(post: { [:id, :title] => [[1, "Welcome"]] })
+    ```
+
+    Previously the tuple key was stringified and treated as a single column name.
+
+    Fixes #58013.
+
+    *Irvan Eksa Mahendra*
+
 *   Fix a record duplicated during its original's autosave skipping that association.
 
     `dup` copied the guard that the autosave callbacks use to avoid cycles,
