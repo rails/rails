@@ -1,3 +1,20 @@
+*   Make executor and WebSocket server configurable.
+
+    You can provide a custom implementation of an executor (timers and async callbacks) or a WebSocket server (low-level WebSocket connections handling):
+
+    ```ruby
+    config.action_cable.executor = -> (server) { MyCustomNonThreadedExecutor.new(server, foo: "bar") }
+    config.action_cable.websocket_server = -> (server) { MyCustomWebSocketHandler.new(server) }
+    ```
+
+    The `server` parameter provides a current `ActionCable::Server::Base` instance (which acts as an Action Cable application container).
+
+    *Vladimir Dementyev*
+
+*   Make heartbeat (ping) interval configurable via `config.action_cable.beat_interval`
+
+    *Vladimir Dementyev*
+
 *   Allow configuring the Redis adapter's connection pool with the `pool` option.
 
     By default, the pool holds up to 5 connections, and a broadcast waits up to
