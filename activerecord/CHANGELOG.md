@@ -1,3 +1,8 @@
+*   Fix duplicated record creation when using nested attributes and `create_with`
+    on an association.
+
+    *Jerome Dalbert*
+
 *   Fix the first query after a column is added or removed raising with `mysql2`
     prepared statements.
 
