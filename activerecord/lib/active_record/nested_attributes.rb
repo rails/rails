@@ -188,6 +188,17 @@ module ActiveRecord
     # member.posts.second.title # => 'The egalitarian assumption of the modern citizen'
     # ```
     #
+    # With `config.active_record.nested_attributes_reject_if_uses_record_context`
+    # enabled, the `:reject_if` proc is evaluated in the context of the record:
+    #
+    # ```
+    # class Member < ActiveRecord::Base
+    #   has_many :posts
+    #   accepts_nested_attributes_for :posts,
+    #     reject_if: proc { |attributes| attributes['author_id'] != id }
+    # end
+    # ```
+    #
     # Alternatively, `:reject_if` also accepts a symbol for using methods:
     #
     # ```
@@ -673,7 +684,11 @@ module ActiveRecord
         when Symbol
           method(callback).arity == 0 ? send(callback) : send(callback, attributes)
         when Proc
-          callback.call(attributes)
+          if ActiveRecord.nested_attributes_reject_if_uses_record_context
+            instance_exec(attributes, &callback)
+          else
+            callback.call(attributes)
+          end
         end
       end
 
