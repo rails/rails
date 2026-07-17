@@ -120,6 +120,13 @@
 # Rails.application.config.active_record.enum_array_uses_column_type = true
 
 ###
+# Evaluate a `:reject_if` proc given to `accepts_nested_attributes_for` in the context of the record.
+#
+# When false, it is evaluated in the context it was defined in.
+#++
+# Rails.application.config.active_record.nested_attributes_reject_if_uses_record_context = true
+
+###
 # Match the association in `where.associated` and `where.missing` with a
 # subquery, rather than by joining it.
 #

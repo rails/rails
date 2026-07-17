@@ -71,6 +71,7 @@ Below are the default values associated with each target version. In cases of co
 - [`config.active_record.association_scope_keeps_owner_conditions`](#config-active-record-association-scope-keeps-owner-conditions): `true`
 - [`config.active_record.association_scope_keeps_sti_type_condition`](#config-active-record-association-scope-keeps-sti-type-condition): `true`
 - [`config.active_record.enum_array_uses_column_type`](#config-active-record-enum-array-uses-column-type): `true`
+- [`config.active_record.nested_attributes_reject_if_uses_record_context`](#config-active-record-nested-attributes-reject-if-uses-record-context): `true`
 - [`config.active_record.postgresql_adapter_decode_bytea`](#config-active-record-postgresql-adapter-decode-bytea): `true`
 - [`config.active_record.postgresql_adapter_decode_money`](#config-active-record-postgresql-adapter-decode-money): `true`
 - [`config.active_record.postgresql_adapter_unqualified_extension_names`](#config-active-record-postgresql-adapter-unqualified-extension-names): `true`
@@ -1824,6 +1825,19 @@ Book.create!(cover: :soft)
 
 When `false`, a deprecation warning is shown for each such enum. Existing rows
 store the positions, so update them before enabling it.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+#### `config.active_record.nested_attributes_reject_if_uses_record_context`
+
+Specifies whether a `:reject_if` proc given to `accepts_nested_attributes_for`
+is evaluated in the context of the record. When `false`, it is evaluated in the
+context it was defined in.
 
 The default value depends on the `config.load_defaults` target version:
 

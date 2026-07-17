@@ -1,3 +1,22 @@
+*   Add `config.active_record.nested_attributes_reject_if_uses_record_context`
+    to evaluate the `accepts_nested_attributes_for` `:reject_if` proc in the
+    context of the record.
+
+    This matches how `Symbol` `:reject_if` callbacks and other proc options such
+    as validation `:if`/`:unless` conditions already behave.
+
+    ```ruby
+    class Member < ActiveRecord::Base
+      has_many :posts
+      accepts_nested_attributes_for :posts,
+        reject_if: proc { |attributes| attributes["author_id"] != id }
+    end
+    ```
+
+    The option is enabled by `config.load_defaults 8.2`.
+
+    *Oliver Garcia*
+
 *   Fix `dup` of a new record marking attributes that were never assigned as
     coming from the user.
 
