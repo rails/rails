@@ -462,6 +462,10 @@ module ActiveRecord
             remote_dispatch(:fetch_type_metadata, ...)
           end
 
+          def foreign_key_for(...)
+            remote_dispatch(:foreign_key_for, ...)
+          end
+
           def quoted_scope(...)
             pure_remote_dispatch(:quoted_scope, ...)
           end
