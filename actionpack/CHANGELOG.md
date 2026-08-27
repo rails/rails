@@ -1,3 +1,11 @@
+*   Fix `NoMethodError` in mounted route helper proxies when the current
+    `script_name` has fewer segments than the engine's mount point, e.g.
+    calling `engine.some_path` in an `ActionDispatch::IntegrationTest` after a
+    request to the application, with the engine mounted more than one path
+    segment deep.
+
+    *Axel Gustav*
+
 *   Add `app:` to `ActionDispatch::SystemTestCase.served_by` to serve another
     Rack application in system tests.
 
