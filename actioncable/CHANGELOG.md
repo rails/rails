@@ -1,3 +1,7 @@
+*   Prevent subscription race conditions in Action Cable JS client.
+
+    *Vladimir Dementyev*
+
 *   Allow replacing the WebSocket server and the executor of Action Cable.
 
     `config.action_cable.websocket_server` and `config.action_cable.executor`
