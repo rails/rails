@@ -150,6 +150,14 @@
 #++
 # Rails.application.config.action_dispatch.strict_accept_header = true
 
+###
+# Encode a broadcast once per channel identifier instead of once per subscriber.
+#
+# Streams without a callback or coder send the broadcast payload without decoding and re-encoding
+# it as JSON for each subscriber. These broadcasts don't emit the `transmit.action_cable` notification.
+#++
+# Rails.application.config.action_cable.fastlane_broadcasts_enabled = true
+
 # Raise `ArgumentError` on `ActiveSupport::TimeZone#parse` for any invalid
 # string.
 #
