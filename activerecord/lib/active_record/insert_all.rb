@@ -54,7 +54,7 @@ module ActiveRecord
     end
 
     def updatable_columns
-      @updatable_columns ||= keys - readonly_columns - unique_by_columns
+      @updatable_columns ||= keys - @scope_attributes.keys - readonly_columns - unique_by_columns
     end
 
     def primary_keys
