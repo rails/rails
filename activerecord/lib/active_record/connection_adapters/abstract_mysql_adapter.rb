@@ -231,6 +231,11 @@ module ActiveRecord
       end
 
       #: () -> bool
+      def supports_values_table?
+        true
+      end
+
+      #: () -> bool
       def supports_advisory_locks?
         true
       end

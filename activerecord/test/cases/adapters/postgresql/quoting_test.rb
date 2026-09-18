@@ -104,6 +104,35 @@ module ActiveRecord
           ActiveRecord.raise_int_wider_than_64bit = @raise_int_wider_than_64bit
         end
 
+        # A bare placeholder leaves the database nothing to read a column's
+        # type from, so the first row of a table of values casts to the type
+        # the keys are sent as, which is the one the column's own values are
+        # compared as.
+        def test_values_table_cast_type_names_the_type_without_the_room_in_it
+          assert_equal "bigint", @conn.values_table_cast_type("bigint")
+          assert_equal "numeric", @conn.values_table_cast_type("numeric(3,0)")
+          assert_equal "character varying", @conn.values_table_cast_type("character varying(3)")
+        end
+
+        # `character` and `bit` stand for one character and one bit on their
+        # own, so what follows them belongs to the type rather than to the
+        # room in it.
+        def test_values_table_cast_type_keeps_the_room_where_it_is_the_type
+          assert_equal "character(3)", @conn.values_table_cast_type("character(3)")
+          assert_equal "bit(3)", @conn.values_table_cast_type("bit(3)")
+        end
+
+        def test_values_table_cast_type_names_the_type_a_domain_is_built_on
+          @conn.execute("CREATE DOMAIN quoting_domain_base AS character varying(9)")
+          @conn.execute("CREATE DOMAIN quoting_domain_nested AS quoting_domain_base")
+
+          assert_equal "character varying", @conn.values_table_cast_type("quoting_domain_base")
+          assert_equal "character varying", @conn.values_table_cast_type("quoting_domain_nested")
+        ensure
+          @conn.execute("DROP DOMAIN IF EXISTS quoting_domain_nested")
+          @conn.execute("DROP DOMAIN IF EXISTS quoting_domain_base")
+        end
+
         def test_quoted_table_names_are_not_cached_when_the_name_is_too_large_but_its_quoted_form_is_not
           name = "\"users\".\"id\".#{"x" * 4_096}"
 

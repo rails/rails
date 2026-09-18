@@ -524,6 +524,7 @@ module ActiveRecord
             @type_map = Type::HashLookupTypeMap.new
           end
           @type_map_queried = false
+          @base_sql_types = nil
 
           initialize_type_map
         end
@@ -632,6 +633,11 @@ module ActiveRecord
 
       #: () -> bool
       def supports_lateral_joins?
+        true
+      end
+
+      #: () -> bool
+      def supports_values_table?
         true
       end
 

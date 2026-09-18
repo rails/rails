@@ -161,6 +161,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_validate_constraints?)
         end
 
+        def supports_values_table?
+          pure_remote_dispatch(:supports_values_table?)
+        end
+
         def supports_views?
           pure_remote_dispatch(:supports_views?)
         end
@@ -177,6 +181,10 @@ module ActiveRecord
 
         def lookup_cast_type(...)
           remote_dispatch(:lookup_cast_type, ...)
+        end
+
+        def values_table_cast_type(...)
+          remote_dispatch(:values_table_cast_type, ...)
         end
 
         def quote(...)

@@ -343,6 +343,7 @@ module ActiveRecord
             assert_equal real.supports_insert_returning?, conn.supports_insert_returning?
             assert_equal real.supports_lateral_joins?, conn.supports_lateral_joins?
             assert_equal real.supports_savepoints?, conn.supports_savepoints?
+            assert_equal real.supports_values_table?, conn.supports_values_table?
             assert_equal real.high_precision_current_timestamp, conn.high_precision_current_timestamp
           end
 

@@ -192,6 +192,47 @@ module ActiveRecord
           super(oid)
         end
 
+        # A bare placeholder leaves the database nothing to read a column's
+        # type from, so the first row of a table of values casts.
+        #
+        # The cast names the type the keys are sent as, which is the one the
+        # column's own values are compared as. A key the column has no room
+        # for matches none of its rows, which is an answer, where casting it
+        # to that room overflows or cuts it short, and a key a domain would
+        # not take matches none of them either, where casting it to the
+        # domain raises instead.
+        def values_table_cast_type(sql_type) # :nodoc:
+          # `character` and `bit` stand for one character and one bit on their
+          # own, so what follows them belongs to the type rather than to the
+          # room in it.
+          return sql_type if /\A(?:character|bit)\(/.match?(sql_type)
+
+          base_sql_type(sql_type)
+        end
+
+        # The type a value of this one is compared as: the type a domain is
+        # built on, however many domains deep, and the type without the room
+        # in it. A cast to it names the type without taking the limits a
+        # column's own type puts on its values with it.
+        #
+        # `character` and `bit` are one character and one bit on their own,
+        # so the room in those is the type's own and is kept, from whichever
+        # of the domains gave it.
+        def base_sql_type(sql_type) # :nodoc:
+          @base_sql_types ||= {}
+          @base_sql_types[sql_type] ||= query_value(<<~SQL) || sql_type
+            WITH RECURSIVE chain AS (
+              SELECT t.oid, t.typtype, t.typbasetype, NULLIF(t.typtypmod, -1) AS typmod, 0 AS depth
+              FROM pg_type t WHERE t.oid = #{quote(sql_type)}::regtype
+              UNION ALL
+              SELECT b.oid, b.typtype, b.typbasetype, COALESCE(c.typmod, NULLIF(b.typtypmod, -1)), c.depth + 1
+              FROM chain c JOIN pg_type b ON b.oid = c.typbasetype WHERE c.typtype = 'd'
+            )
+            SELECT format_type(oid, CASE WHEN oid IN ('character'::regtype, 'bit'::regtype) THEN typmod END)
+            FROM chain WHERE typtype <> 'd' ORDER BY depth DESC LIMIT 1
+          SQL
+        end
+
         def type_casted_binds(binds) # :nodoc:
           update_typemap_for_default_timezone
           super
