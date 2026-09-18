@@ -115,6 +115,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_transaction_isolation?)
         end
 
+        def supports_values_table?
+          pure_remote_dispatch(:supports_values_table?)
+        end
+
         def supports_views?
           pure_remote_dispatch(:supports_views?)
         end

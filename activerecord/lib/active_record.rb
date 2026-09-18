@@ -472,10 +472,10 @@ module ActiveRecord
   #
   #   has_many :top_posts, -> { order(:score).limit(3) }, class_name: "Post"
   #
-  # This takes running the scope once per record, which +eager_load+ does with
-  # a +LATERAL+ subquery the scope goes into whole. Where there is no such
-  # subquery, or the scope is not one that goes into it, the <tt>limit</tt>
-  # goes on being ignored, and the log says so once.
+  # This takes running the scope once per record, which +preload+ and
+  # +eager_load+ do with a +LATERAL+ subquery the scope goes into whole.
+  # Where there is no such subquery, or the scope is not one that goes into
+  # it, the <tt>limit</tt> goes on being ignored, and the log says so once.
   singleton_class.attr_accessor :association_scope_applies_limits_per_record
   self.association_scope_applies_limits_per_record = false
 
