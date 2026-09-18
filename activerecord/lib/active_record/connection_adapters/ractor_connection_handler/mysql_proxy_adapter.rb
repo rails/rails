@@ -91,6 +91,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_json?)
         end
 
+        def supports_lateral_joins?
+          pure_remote_dispatch(:supports_lateral_joins?)
+        end
+
         def supports_lazy_transactions?
           pure_remote_dispatch(:supports_lazy_transactions?)
         end

@@ -194,6 +194,7 @@ module ActiveRecord
 
             if through_scope_filters_source?
               scope.where_clause += reflection_scope.where_clause
+              scope.skip_limits_per_record!
 
               includes = [*values[:includes], *values[:eager_load]].presence
 

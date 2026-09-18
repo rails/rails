@@ -465,6 +465,20 @@ module ActiveRecord
   singleton_class.attr_accessor :where_association_uses_subquery
   self.where_association_uses_subquery = false
 
+  ##
+  # :singleton-method: association_scope_applies_limits_per_record
+  # Applies a <tt>limit</tt> or <tt>offset</tt> in an association's scope to each
+  # record's own associated records, rather than ignoring it.
+  #
+  #   has_many :top_posts, -> { order(:score).limit(3) }, class_name: "Post"
+  #
+  # This takes running the scope once per record, which +eager_load+ does with
+  # a +LATERAL+ subquery the scope goes into whole. Where there is no such
+  # subquery, or the scope is not one that goes into it, the <tt>limit</tt>
+  # goes on being ignored, and the log says so once.
+  singleton_class.attr_accessor :association_scope_applies_limits_per_record
+  self.association_scope_applies_limits_per_record = false
+
   singleton_class.attr_accessor :application_record_class
   self.application_record_class = nil
 

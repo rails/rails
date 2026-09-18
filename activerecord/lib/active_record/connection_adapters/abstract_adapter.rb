@@ -816,6 +816,13 @@ module ActiveRecord
         false
       end
 
+      # Does this adapter support +LATERAL+ subqueries in +JOIN+ clauses?
+      #
+      #: () -> bool
+      def supports_lateral_joins?
+        false
+      end
+
       #: () -> bool
       def supports_lazy_transactions?
         false

@@ -2176,6 +2176,35 @@ The default value depends on the `config.load_defaults` target version:
 | (original)            | `false`              |
 | 8.2                   | `true`               |
 
+#### `config.active_record.association_scope_applies_limits_per_record`
+
+Applies a `limit` or `offset` in an association's scope to each record's own associated records,
+rather than ignoring it.
+
+```ruby
+class Author < ApplicationRecord
+  has_many :top_posts, -> { order(score: :desc).limit(3) }, class_name: "Post"
+end
+```
+
+Loading such an association for many records at once has to run the scope once per record, which
+`preload` and `eager_load` do with a `LATERAL` subquery. Without this option, `preload` applies the
+`limit` to one query covering every record, so three posts come back in total, and `eager_load`
+drops the `limit` from its `LEFT OUTER JOIN` and returns every post.
+
+The default is `false`.
+
+Running the scope once per record takes a `LATERAL` subquery, which among the adapters Rails ships
+PostgreSQL and MySQL 8.0.14+ have. The scope also has to be one that goes into such a subquery
+whole and comes back out of it under the association's own table name, which rules out a `limit`
+anywhere in a `has_many :through` chain, a scope that joins another table or has a `from` or a
+`select` of its own, a model that does not read every column of its table, an association joined
+under an alias or one another association is joined through, and a schema-qualified table. The
+`limit` goes on being ignored in each of these cases, and the log says so once for each.
+
+A `lock` in the scope is left behind either way: the `LEFT OUTER JOIN` takes only the scope's
+conditions, and the rows of one side of an outer join cannot be locked on their own.
+
 #### `config.active_record.shuffle_unordered_selects`
 
 Shuffles the rows of every `SELECT` Active Record generates that has no `ORDER BY` clause.

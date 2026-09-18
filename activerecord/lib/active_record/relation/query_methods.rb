@@ -2025,6 +2025,11 @@ module ActiveRecord
       self
     end
 
+    def skip_limits_per_record! # :nodoc:
+      self.skip_limits_per_record_value = true
+      self
+    end
+
     # Adds an SQL comment to queries generated from this relation. For example:
     #
     # ```

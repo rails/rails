@@ -95,6 +95,9 @@ module ActiveRecord
           @references[table_name.to_sym] = table_name if table_name.is_a?(Arel::Nodes::SqlLiteral)
         end unless references.empty?
 
+        alias_tracker.joined_through(joined_through_reflections(join_root))
+        joins_to_add.each { |oj| alias_tracker.joined_through(joined_through_reflections(oj.join_root)) }
+
         joins = make_join_constraints(join_root, join_type)
 
         joins.concat joins_to_add.flat_map { |oj|
@@ -104,6 +107,14 @@ module ActiveRecord
             make_join_constraints(oj.join_root, oj.join_type)
           end
         }
+      end
+
+      # The reflections the associations of a tree are joined through, which
+      # share the join of the reflection they pass through.
+      def joined_through_reflections(root)
+        root.flat_map do |node|
+          node.is_a?(JoinAssociation) ? node.reflection.chain.drop(1) : []
+        end
       end
 
       EMPTY_HASH = {}.freeze

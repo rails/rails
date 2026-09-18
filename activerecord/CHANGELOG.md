@@ -1,3 +1,20 @@
+*   Add `config.active_record.association_scope_applies_limits_per_record` to
+    apply an association scope's `limit`/`offset` to each record's own
+    associated records.
+
+    `eager_load` dropped the `limit`, the `offset` and the scope's `order`
+    from its `LEFT OUTER JOIN`, returning every associated record. With the
+    option enabled it runs the scope once per owner with a `LATERAL`
+    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+).
+    Where there is no `LATERAL` subquery to run it in, or the scope is not
+    one that goes into it whole, the `limit` goes on being ignored, and the
+    log says so once.
+
+    Disabled by default.
+
+    *Ryuta Kamizono*
+
+
 *   Add a `key_transform` option to `store` and `store_accessor`.
 
     A store whose keys are camelCase, or otherwise not spelled the way the

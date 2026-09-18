@@ -336,6 +336,8 @@ module ActiveRecord
               scope.distinct_on_values = keys | scope.distinct_on_values
             end
 
+            scope.skip_limits_per_record! if preload_scope&.skip_limits_per_record_value
+
             cascade_strict_loading(scope)
           end
 
