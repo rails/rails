@@ -341,6 +341,7 @@ module ActiveRecord
             assert_equal real.quote_column_name("name"), conn.quote_column_name("name")
             assert_equal real.quote_table_name("a.b"), conn.quote_table_name("a.b")
             assert_equal real.supports_insert_returning?, conn.supports_insert_returning?
+            assert_equal real.supports_lateral_joins?, conn.supports_lateral_joins?
             assert_equal real.supports_savepoints?, conn.supports_savepoints?
             assert_equal real.high_precision_current_timestamp, conn.high_precision_current_timestamp
           end

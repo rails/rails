@@ -226,6 +226,11 @@ module ActiveRecord
       end
 
       #: () -> bool
+      def supports_lateral_joins?
+        !mariadb? && database_version >= "8.0.14"
+      end
+
+      #: () -> bool
       def supports_advisory_locks?
         true
       end

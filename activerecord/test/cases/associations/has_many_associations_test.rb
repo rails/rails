@@ -3721,8 +3721,8 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
       Unknown key: :trough. Valid keys are:
       :anonymous_class, :primary_key, :foreign_key, :dependent, :validate, :inverse_of,
       :strict_loading, :query_constraints, :deprecated, :autosave, :class_name, :before_add,
-      :after_add, :before_remove, :after_remove, :extend, :counter_cache, :join_table,
-      :index_errors, :fallback_order, :as, :through
+      :after_add, :before_remove, :after_remove, :extend, :limits_per_record, :counter_cache,
+      :join_table, :index_errors, :fallback_order, :as, :through
     MESSAGE
   end
 
