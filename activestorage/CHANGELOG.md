@@ -1,3 +1,10 @@
+*   Give each parallel test worker its own root for `Disk` services.
+
+    When tests run in parallel processes, the `root` of every `Disk` service is suffixed
+    with the worker number, for example `tmp/storage_0`.
+
+    *Shouichi Kamiya*
+
 *   Add ability to define named variant transformations dynamically.
 
     Transformation values given as a `Proc` are called with the record when the variant is generated.
