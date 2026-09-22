@@ -1,3 +1,11 @@
+*   Ensure tracked variants are uploaded before their variant records become visible.
+
+    Failed uploads no longer leave a variant record that suppresses regeneration. Uploaded blobs
+    are cleaned up after transaction rollbacks, record creation failures, and lost concurrency races.
+    Cleanup jobs wait for enclosing transactions to commit.
+
+    *ablzh*
+
 *   Prevent caches from storing errors from Active Storage proxy downloads.
 
     A cache could store a 404 before an upload completed and continue to serve
