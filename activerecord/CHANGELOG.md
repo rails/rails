@@ -1,3 +1,35 @@
+*   Fix `where.associated` and `where.missing` to match records, not rows.
+
+    Both matched the association by joining it, and a join returns one row per
+    associated record. `where.associated` returned a record once per associated
+    record it has, and `where.missing` matched a record as soon as one of its
+    rows had no match, rather than none of them:
+
+    ```ruby
+    Post.where.associated(:comments).pluck(:id)
+    # before: [1, 1, 1, 2]
+    # after:  [1, 2]
+
+    # An author whose posts have comments, but who also has a post without any.
+    Author.where.missing(:comments).include?(author)
+    # before: true
+    # after:  false
+    ```
+
+    The association is matched with a subquery instead, so the associated table
+    is no longer joined and conditions on it have to be combined with an
+    explicit join:
+
+    ```ruby
+    Post.joins(:comments).where.associated(:comments).merge(Comment.where(approved: true))
+    ```
+
+    That incompatibility is why the fix is opt-in, with
+    `config.active_record.where_association_uses_subquery`. Enabled by
+    `load_defaults 8.2`.
+
+    *Ryuta Kamizono*
+
 *   Fix writing and querying `bytea[]` columns on PostgreSQL.
 
     A binary value inside an array was sent as a bind parameter hash instead of
