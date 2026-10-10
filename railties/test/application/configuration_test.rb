@@ -5930,6 +5930,32 @@ module ApplicationTests
       end
     end
 
+    test "ActionController::Live excludes the current batch of Action Cable broadcasts" do
+      app_file "app/controllers/posts_controller.rb", <<~RUBY
+        class PostsController < ActionController::Base
+          include ActionController::Live
+
+          def index
+            render plain: ActionCable.server.current_broadcast_batch.inspect
+          end
+        end
+      RUBY
+
+      add_to_config <<~RUBY
+        routes.prepend do
+          resources :posts
+        end
+      RUBY
+
+      app "development"
+
+      ActionCable.server.batch_broadcasts do
+        assert_equal [], ActionCable.server.current_broadcast_batch
+        get "/posts"
+      end
+      assert_equal "nil", last_response.body
+    end
+
     test "ActiveRecord configuration lists can be appended to after boot" do
       app_file "config/initializers/append_to_active_record_config.rb", <<~RUBY
         module AppendedQueryTransformer
