@@ -1,3 +1,8 @@
+*   Restore existing Redis subscriptions when a new channel restarts a listener
+    that exhausted its reconnect attempts.
+
+    *Jay Liu*
+
 *   Fix Redis adapter confirmations kept across a reconnect being consumed by
     the wrong subscription.
 
