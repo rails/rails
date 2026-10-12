@@ -1,3 +1,16 @@
+*   Allow configuring the Redis adapter's connection pool.
+
+    ```yaml
+    production:
+      adapter: redis
+      url: <%= ENV["REDIS_URL"] %>
+      pool:
+        size: 10
+        timeout: 5
+    ```
+
+    *Chris Oliver*
+
 *   Stop a channel's streams and periodic timers even when its `unsubscribed`
     callback raises.
 
