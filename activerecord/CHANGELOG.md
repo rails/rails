@@ -1,3 +1,24 @@
+*   Deprecate passing a schema-qualified extension name to `enable_extension`
+    and `disable_extension` on PostgreSQL in favor of the `:schema` option.
+
+    An extension is not a schema object; the schema only names where its
+    member objects go.
+
+    ```ruby
+    # Before
+    enable_extension "heroku_ext.pgcrypto"
+
+    # After
+    enable_extension "pgcrypto", schema: "heroku_ext"
+    ```
+
+    `db/schema.rb` is dumped with the new syntax.
+    `disable_extension` accepts `:schema` so that such a migration can be
+    reverted. Migrations and schema files for 8.1 or earlier keep accepting
+    the schema-qualified name without a warning.
+
+    *Yasuo Honda*
+
 *   Support `enforced:` option of `add_check_constraint` on MySQL 8.0.16+.
 
     ```ruby

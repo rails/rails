@@ -95,6 +95,14 @@ module ActiveRecord
             super(table_name, ref_name, **serial_primary_key_reference(options))
           end
           alias :add_belongs_to :add_reference
+
+          def enable_extension(...)
+            ActiveRecord.deprecator.silence { super }
+          end
+
+          def disable_extension(...)
+            ActiveRecord.deprecator.silence { super }
+          end
         end
 
         class V7_0 < V8_1
