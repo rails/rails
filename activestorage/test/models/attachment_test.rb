@@ -408,7 +408,7 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
 
   test "enqueues create variants job to delay transformations after attach" do
     blob = create_file_blob
-    assert_create_variants_job blob:, variants: [{ resize_to_limit: [2, 2] }] do
+    assert_create_variants_job blob:, variants: [{ resize_to_limit: [2, 2] }, { resize_to_limit: [2, 2], saver: { strip: true, quality: 80 } }] do
       @user.avatar_with_later_variants.attach blob
     end
   end
@@ -455,6 +455,16 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
     assert_no_enqueued_jobs only: ActiveStorage::CreateVariantsJob do
       @user.avatar_with_conditional_process.attach blob
     end
+  end
+
+  test "creates delayed variants readers can find when the queue does not preserve hash key order" do
+    @user.avatar_with_later_variants.attach create_file_blob
+
+    # Postgres jsonb columns (used by GoodJob, for example) hand back object keys in their own order.
+    reordered = reverse_hash_keys(enqueued_jobs.find { |job| job["job_class"] == "ActiveStorage::CreateVariantsJob" })
+    perform_enqueued_jobs { ActiveJob::Base.execute(reordered) }
+
+    assert @user.avatar_with_later_variants.variant(:later_stripped_thumb).processed?
   end
 
   test "avoids enqueuing create variants job when lazy" do
@@ -774,6 +784,14 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
         has_one_attached :avatar_with_dynamic_variants do |attachable|
           attachable.variant :thumb, resize_to_limit: ->(user) { user.thumb_size }, process: process
         end
+      end
+    end
+
+    def reverse_hash_keys(value)
+      case value
+      when Hash then value.reverse_each.to_h { |key, nested| [key, reverse_hash_keys(nested)] }
+      when Array then value.map { |nested| reverse_hash_keys(nested) }
+      else value
       end
     end
 
