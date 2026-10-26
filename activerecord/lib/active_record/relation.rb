@@ -1587,6 +1587,11 @@ module ActiveRecord
       end
 
       def references_eager_loaded_tables?
+        return false if references_values.empty?
+
+        referenced_tables = references_values.map(&:to_s) - [table.name.downcase]
+        return false if referenced_tables.empty?
+
         joined_tables = build_joins([]).flat_map do |join|
           if join.is_a?(Arel::Nodes::StringJoin)
             tables_in_string(join.left)
@@ -1595,12 +1600,10 @@ module ActiveRecord
           end
         end
 
-        joined_tables << table.name
-
         # always convert table names to downcase as in Oracle quoted table names are in uppercase
         joined_tables.map!(&:downcase)
 
-        !(references_values.map(&:to_s) - joined_tables).empty?
+        !(referenced_tables - joined_tables).empty?
       end
 
       def tables_in_string(string)
