@@ -576,7 +576,7 @@ class ParallelizationTest < ActiveSupport::TestCase
     assert_cleanup_error_is_recorded_as_failed_result
   end
 
-  test "shutdown still runs parent cleanup hooks when a worker error cannot be recorded" do
+  test "shutdown still runs shutdown hooks when a worker error cannot be recorded" do
     skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
 
     assert_parent_hooks_run_when_worker_error_cannot_be_recorded
@@ -615,16 +615,37 @@ class ParallelizationTest < ActiveSupport::TestCase
     end
   end
 
-  test "shutdown calls run_cleanup_hooks" do
+  test "shutdown calls shutdown_hooks" do
     called = false
-    ActiveSupport::Testing::Parallelization.run_cleanup_hook { called = true }
+    ActiveSupport::Testing::Parallelization.shutdown_hook { called = true }
 
     parallelization = ActiveSupport::Testing::Parallelization.new(1)
     parallelization.start
     parallelization.shutdown
 
-    assert called, "run_cleanup_hooks should be called during shutdown"
+    assert called, "shutdown_hooks should be called during shutdown"
   ensure
+    ActiveSupport::Testing::Parallelization.class_variable_get(:@@shutdown_hooks).pop
+  end
+
+  test "run_cleanup_hooks run once in each worker with the worker number" do
+    reader, writer = IO.pipe
+    ActiveSupport::Testing::Parallelization.run_cleanup_hook do |number|
+      writer.puts "#{Process.pid}:#{number.inspect}"
+    end
+
+    parallelization = ActiveSupport::Testing::Parallelization.new(2)
+    parallelization.start
+    parallelization.shutdown
+    writer.close
+
+    calls = reader.read.lines(chomp: true).map { |line| line.split(":") }
+
+    assert_equal ["0", "1"], calls.map(&:last).sort
+    assert_not_includes calls.map(&:first), Process.pid.to_s, "run_cleanup_hooks should not run in the parent process"
+  ensure
+    reader&.close
+    writer&.close
     ActiveSupport::Testing::Parallelization.class_variable_get(:@@run_cleanup_hooks).pop
   end
 
@@ -729,12 +750,9 @@ class ParallelizationTest < ActiveSupport::TestCase
 
     def assert_cleanup_error_is_recorded_as_failed_result
       parent_cleanup_called = false
+      ActiveSupport::Testing::Parallelization.shutdown_hook { parent_cleanup_called = true }
       ActiveSupport::Testing::Parallelization.run_cleanup_hook do |worker|
-        if worker
-          raise "cleanup failed in worker #{worker}"
-        else
-          parent_cleanup_called = true
-        end
+        raise "cleanup failed in worker #{worker}"
       end
 
       summary_reporter = Minitest::SummaryReporter.new(StringIO.new)
@@ -745,7 +763,7 @@ class ParallelizationTest < ActiveSupport::TestCase
       parallelization << [ParallelizationCleanupTest, "test_passes", reporter]
       parallelization.shutdown
 
-      assert parent_cleanup_called, "parent parallelize_teardown hooks should still run"
+      assert parent_cleanup_called, "shutdown hooks should still run in the parent"
       assert_equal 2, summary_reporter.count
       assert_equal 1, summary_reporter.results.size
       failure = summary_reporter.results.last
@@ -754,16 +772,14 @@ class ParallelizationTest < ActiveSupport::TestCase
       assert_includes failure.failures.first.message, "cleanup failed in worker 0"
     ensure
       ActiveSupport::Testing::Parallelization.class_variable_get(:@@run_cleanup_hooks).pop
+      ActiveSupport::Testing::Parallelization.class_variable_get(:@@shutdown_hooks).pop
     end
 
     def assert_parent_hooks_run_when_worker_error_cannot_be_recorded
       parent_cleanup_called = false
+      ActiveSupport::Testing::Parallelization.shutdown_hook { parent_cleanup_called = true }
       ActiveSupport::Testing::Parallelization.run_cleanup_hook do |worker|
-        if worker
-          raise "cleanup failed in worker #{worker}"
-        else
-          parent_cleanup_called = true
-        end
+        raise "cleanup failed in worker #{worker}"
       end
 
       parallelization = ActiveSupport::Testing::Parallelization.new(1)
@@ -774,21 +790,19 @@ class ParallelizationTest < ActiveSupport::TestCase
         error = assert_raises(RuntimeError) { parallelization.shutdown }
       end
       assert_includes error.message, "parallelize_teardown failed"
-      assert parent_cleanup_called, "parent parallelize_teardown hooks should still run"
+      assert parent_cleanup_called, "shutdown hooks should still run in the parent"
     ensure
       ActiveSupport::Testing::Parallelization.class_variable_get(:@@run_cleanup_hooks).pop
+      ActiveSupport::Testing::Parallelization.class_variable_get(:@@shutdown_hooks).pop
     end
 
     def assert_failed_worker_exit_is_recorded_as_failed_result(status, &worker_cleanup)
       parent_cleanup_called = false
-      ActiveSupport::Testing::Parallelization.run_cleanup_hook do |worker|
-        if worker
-          # The worker prints the uncaught exception it dies with.
-          $stderr.reopen(File::NULL)
-          worker_cleanup.call
-        else
-          parent_cleanup_called = true
-        end
+      ActiveSupport::Testing::Parallelization.shutdown_hook { parent_cleanup_called = true }
+      ActiveSupport::Testing::Parallelization.run_cleanup_hook do
+        # The worker prints the uncaught exception it dies with.
+        $stderr.reopen(File::NULL)
+        worker_cleanup.call
       end
 
       summary_reporter = Minitest::SummaryReporter.new(StringIO.new)
@@ -799,7 +813,7 @@ class ParallelizationTest < ActiveSupport::TestCase
       parallelization << [ParallelizationCleanupTest, "test_passes", reporter]
       Timeout.timeout(5, Minitest::Assertion, "Expected shutdown to not hang") { parallelization.shutdown }
 
-      assert parent_cleanup_called, "parent parallelize_teardown hooks should still run"
+      assert parent_cleanup_called, "shutdown hooks should still run in the parent"
       assert_equal 2, summary_reporter.count
       assert_equal 1, summary_reporter.results.size
       failure = summary_reporter.results.last
@@ -809,6 +823,7 @@ class ParallelizationTest < ActiveSupport::TestCase
       assert_includes failure.failures.first.message, status
     ensure
       ActiveSupport::Testing::Parallelization.class_variable_get(:@@run_cleanup_hooks).pop
+      ActiveSupport::Testing::Parallelization.class_variable_get(:@@shutdown_hooks).pop
       parallelization&.instance_variable_get(:@worker_pool)&.each do |pid|
         Process.kill("KILL", pid)
         Process.waitpid(pid)
