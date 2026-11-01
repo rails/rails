@@ -221,6 +221,60 @@ end
 
 `Rails.application.routes.default_url_options` is not affected.
 
+### Action Cable channel tests use the real connection class
+
+`ActionCable::Channel::TestCase` no longer stubs the connection and the channel.
+`stub_connection` builds an instance of the class returned by
+`config.action_cable.connection_class`, `ApplicationCable::Connection` by
+default, so each identifier it receives must be declared with `identified_by`
+on that class, or it raises a `NoMethodError`:
+
+```ruby
+module ApplicationCable
+  class Connection < ActionCable::Connection::Base
+    identified_by :current_user
+  end
+end
+```
+
+`stub_connection` now takes keyword arguments, such as
+`stub_connection(current_user: user)`, and reserves `server:`. Use
+`tests_connection` to run a channel test against another connection class.
+
+`assert_no_streams`, `assert_has_stream`, `assert_has_no_stream`,
+`assert_has_stream_for` and `assert_has_no_stream_for` now raise
+"Must be subscribed!" when the subscription was rejected, where
+`assert_no_streams`, `assert_has_no_stream` and `assert_has_no_stream_for` used
+to pass: assert
+`subscription.rejected?` in those tests instead. Read the messages sent to the
+client from `socket.transmissions` instead of `connection.transmissions`, and
+the started streams from `subscription.stream_names` instead of
+`subscription.streams`. Periodic timers, which used to be skipped, are now
+registered, and fire when the test calls `advance_time`.
+
+`ActionCable::Channel::ConnectionStub`, `ActionCable::Channel::ChannelStub`,
+`ActionCable::Connection::TestConnection` and `ActionCable::Connection::TestRequest`
+were removed. Test helpers or gems that referenced them can build on
+`ActionCable::Connection::TestSocket`, whose `TestSocket::Request` (from
+`TestSocket.build_request`) replaces `TestRequest`, and
+`ActionCable::Connection::TestServer`.
+
+### Action Cable connections no longer expose server internals
+
+The WebSocket handling moved from `ActionCable::Connection::Base` to
+`ActionCable::Server::Socket`. Connections no longer respond to `event_loop`,
+`worker_pool` and `send_async`, and `server` is now private, so a channel
+calling `connection.server` raises a `NoMethodError`. Besides `config` and
+`pubsub`, connections now delegate `broadcast` and `executor` to their server,
+which is the test server in channel and connection tests: call
+`connection.broadcast`, and replace `event_loop.post` and `event_loop.timer`
+with `connection.executor.post` and `connection.executor.timer`, passing a
+block, since the event loop no longer runs tasks or timers. Replace
+`send_async(:method_name, *args)` with `perform_work(self, :method_name, *args)`
+inside the connection, or `connection.perform_work(connection, :method_name, *args)`
+from a channel: in tests it runs inline and calls the method with `public_send`,
+so the method must be public. `ActionCable.server.worker_pool` is unchanged.
+
 ### The old Active Record 6.1 marshalling format was removed.
 
 If your application still sets `active_record.marshalling_format_version = 6.1`, which may
