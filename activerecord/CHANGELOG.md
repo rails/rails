@@ -1,3 +1,12 @@
+*   Fix generated columns not being refreshed after updating a record with
+    optimistic locking.
+
+    On adapters that support `UPDATE ... RETURNING` (PostgreSQL), models with
+    optimistic locking enabled now refresh generated columns after `update`,
+    like models without optimistic locking already do.
+
+    *Kengo Johira*
+
 *   Fix explicit `nil` values being ignored for nullable columns with default functions when `partial_inserts = false`.
 
     Previously, explicitly setting a nullable column to `nil` would be ignored and the
