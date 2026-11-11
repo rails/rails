@@ -1,3 +1,12 @@
+*   Fix generated columns not being refreshed after updating a record with
+    optimistic locking.
+
+    On adapters that support `UPDATE ... RETURNING` (PostgreSQL), models with
+    optimistic locking enabled now refresh generated columns after `update`,
+    like models without optimistic locking already do.
+
+    *Kengo Johira*
+
 *   Fix `belongs_to` with `dependent: :destroy` not destroying the associated
     record when the association was read before the foreign key was set.
 
