@@ -38,8 +38,7 @@ module ActiveSupport
   # ```
   #
   class OrderedOptions < Hash
-    alias_method :_get, :[] # preserve the original #[] method
-    protected :_get # make it protected
+    alias_method :_get, :[] # :nodoc:
 
     def []=(key, value)
       super(key.to_sym, value)
