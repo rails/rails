@@ -390,6 +390,7 @@ module Rails
             active_record.postgresql_adapter_decode_money = true
             active_record.postgresql_adapter_unqualified_extension_names = true
             active_record.association_scope_keeps_owner_conditions = true
+            active_record.association_scope_keeps_sti_type_condition = true
             active_record.where_association_uses_subquery = true
           end
 

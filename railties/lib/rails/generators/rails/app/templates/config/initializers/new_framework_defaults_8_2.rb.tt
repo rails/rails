@@ -94,6 +94,19 @@
 # Rails.application.config.active_record.association_scope_keeps_owner_conditions = true
 
 ###
+# Always apply the STI type conditions of the classes an association loads and loads through,
+# even when the association scope removes them, e.g. with `unscope(where: :type)` or `rewhere`.
+#
+# Example:
+#   has_many :all_comments, -> { unscope(where: :type) }, class_name: "SpecialComment"
+#
+#   post.all_comments # => SELECT "comments".* FROM "comments" WHERE "comments"."post_id" = ? AND "comments"."type" = 'SpecialComment'
+#
+# When false, the association scope can remove them, which is deprecated.
+#++
+# Rails.application.config.active_record.association_scope_keeps_sti_type_condition = true
+
+###
 # Match the association in `where.associated` and `where.missing` with a
 # subquery, rather than by joining it.
 #
