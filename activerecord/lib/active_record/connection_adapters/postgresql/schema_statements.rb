@@ -1548,6 +1548,7 @@ module ActiveRecord
               opclasses: options[:opclass] || {},
               include: options[:include],
               nulls_not_distinct: options[:nulls_not_distinct],
+              storage_parameters: options[:with],
             )
           end
 

@@ -1,3 +1,15 @@
+*   Add `:with` option to `add_index` for PostgreSQL index storage parameters.
+
+    ```ruby
+    add_index :events, :created_at, using: :brin, with: "autosummarize = on, pages_per_range = 32"
+    # CREATE INDEX ... USING brin ("created_at") WITH (autosummarize = on, pages_per_range = 32)
+    ```
+
+    The storage parameters are dumped to `schema.rb` in the form PostgreSQL
+    prints them.
+
+    *Ryuta Kamizono*
+
 *   Fix `where.associated` and `where.missing` to match records, not rows.
 
     Both matched the association by joining it, and a join returns one row per
