@@ -1,3 +1,20 @@
+*   Add `ActiveRecord::SchemaDumper.before_tables_hooks` and `after_tables_hooks`.
+
+    These let applications and gems write extra statements into `db/schema.rb`
+    around the tables, for database objects the dumper doesn't know about, like
+    PostgreSQL functions, triggers and views. Each hook runs once per dump and
+    is called with the connection and the output stream:
+
+    ```ruby
+    ActiveRecord::SchemaDumper.after_tables_hooks << ->(connection, stream) do
+      connection.select_values("SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal").each do |sql|
+        stream.puts "  execute #{sql.dump}"
+      end
+    end
+    ```
+
+    *George Ogata*
+
 *   Fix duplicate `after_commit` callback registration for `dependent: :destroy_async` in class inheritance.
 
     *Yuji Teshima*

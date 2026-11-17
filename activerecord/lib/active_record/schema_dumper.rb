@@ -56,6 +56,37 @@ module ActiveRecord
     # should not be dumped to db/schema.rb.
     cattr_accessor :unique_ignore_pattern, default: /^uniq_rails_[0-9a-f]{10}$/
 
+    ##
+    # :singleton-method:
+    # Callables run just before the tables are dumped, after schemas,
+    # extensions and types. Each is called once per dump with the connection
+    # and the output stream, and should write Ruby that is valid inside the
+    # +ActiveRecord::Schema.define+ block, such as +execute+ calls:
+    #
+    #   ActiveRecord::SchemaDumper.before_tables_hooks << ->(connection, stream) do
+    #     connection.select_values("SELECT ...").each do |definition|
+    #       stream.puts "  execute <<~SQL"
+    #       stream.puts definition.indent(4)
+    #       stream.puts "  SQL"
+    #       stream.puts
+    #     end
+    #   end
+    #
+    # Use this for objects that tables depend on, like functions called from
+    # column defaults or indexes.
+    #
+    # Hooks run once for each database dumped. On PostgreSQL they run once
+    # rather than per schema in +dump_schemas+, so a hook decides which
+    # schemas its queries cover.
+    cattr_accessor :before_tables_hooks, default: []
+
+    ##
+    # :singleton-method:
+    # Callables run just after all tables, foreign keys and virtual tables are
+    # dumped. They are called like #before_tables_hooks. Use this for objects
+    # that depend on tables, like views and triggers.
+    cattr_accessor :after_tables_hooks, default: []
+
     class << self
       def dump(pool = ActiveRecord::Base.connection_pool, stream = $stdout, config = ActiveRecord::Base)
         pool.with_connection do |connection|
@@ -78,8 +109,10 @@ module ActiveRecord
       schemas(stream)
       extensions(stream)
       types(stream)
+      run_hooks(before_tables_hooks, stream)
       tables(stream)
       virtual_tables(stream)
+      run_hooks(after_tables_hooks, stream)
       trailer(stream)
       versions(stream) if @dump_schema_migrations
       stream
@@ -87,6 +120,10 @@ module ActiveRecord
 
     private
       attr_accessor :table_name
+
+      def run_hooks(hooks, stream)
+        hooks.each { |hook| hook.call(@connection, stream) }
+      end
 
       def initialize(connection, options = {})
         @connection = connection

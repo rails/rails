@@ -2,6 +2,7 @@
 
 require "cases/helper"
 require "support/schema_dumping_helper"
+require "active_support/core_ext/object/with"
 
 class SchemaDumperTest < ActiveRecord::TestCase
   include SchemaDumpingHelper
@@ -127,6 +128,44 @@ class SchemaDumperTest < ActiveRecord::TestCase
     assert_no_match %r{(?<=, ) do \|t\|}, output
     assert_no_match %r{create_table "schema_migrations"}, output
     assert_no_match %r{create_table "ar_internal_metadata"}, output
+  end
+
+  def test_schema_dump_runs_before_tables_hooks_before_the_first_table
+    connections = []
+    hook = ->(connection, stream) { connections << connection; stream.puts "  # before tables" }
+
+    output = ActiveRecord::SchemaDumper.with(before_tables_hooks: [hook]) { dump_all_table_schema }
+
+    assert_equal [ActiveRecord::Base.lease_connection.pool.db_config.name], connections.map { _1.pool.db_config.name }
+    hook_position = output.index("  # before tables")
+    assert_not_nil hook_position
+    assert_operator hook_position, :<, output.index("create_table")
+  end
+
+  def test_schema_dump_runs_after_tables_hooks_after_the_last_table_and_foreign_key
+    connections = []
+    hook = ->(connection, stream) { connections << connection; stream.puts "  # after tables" }
+
+    output = ActiveRecord::SchemaDumper.with(after_tables_hooks: [hook]) { dump_all_table_schema }
+
+    assert_equal [ActiveRecord::Base.lease_connection.pool.db_config.name], connections.map { _1.pool.db_config.name }
+    hook_position = output.index("  # after tables")
+    assert_not_nil hook_position
+    assert_operator hook_position, :>, output.rindex("create_table")
+    if ActiveRecord::Base.lease_connection.supports_foreign_keys?
+      assert_operator hook_position, :>, output.rindex("add_foreign_key")
+    end
+    assert_match(/^  # after tables\nend$/, output)
+  end
+
+  def test_schema_dump_runs_hooks_in_registration_order
+    hooks = %w[first second].map { |name| ->(_connection, stream) { stream.puts "  # #{name}" } }
+
+    [:before_tables_hooks, :after_tables_hooks].each do |setting|
+      output = ActiveRecord::SchemaDumper.with(setting => hooks) { dump_all_table_schema }
+
+      assert_operator output.index("# first"), :<, output.index("# second"), setting
+    end
   end
 
   def test_schema_dump_uses_force_cascade_on_create_table

@@ -1958,6 +1958,27 @@ whether a foreign key's name should be dumped to db/schema.rb or not. By
 default, foreign key names starting with `fk_rails_` are not exported to the
 database schema dump. Defaults to `/^fk_rails_[0-9a-f]{10}$/`.
 
+#### `ActiveRecord::SchemaDumper.before_tables_hooks`
+
+An array of callables run once per db/schema.rb dump, just before the tables
+and after schemas, extensions and types. Each is called with the connection and
+the output stream, and should write Ruby that is valid inside the
+`ActiveRecord::Schema.define` block, such as `execute` calls. Use it for
+database objects that tables depend on, like functions used in column defaults.
+Defaults to `[]`.
+
+```ruby
+ActiveRecord::SchemaDumper.before_tables_hooks << ->(connection, stream) do
+  stream.puts "  execute #{"CREATE FUNCTION ...".dump}"
+end
+```
+
+#### `ActiveRecord::SchemaDumper.after_tables_hooks`
+
+Like [`ActiveRecord::SchemaDumper.before_tables_hooks`](#activerecord-schemadumper-before-tables-hooks),
+but run after all tables, foreign keys and virtual tables. Use it for database
+objects that depend on tables, like views and triggers. Defaults to `[]`.
+
 #### `config.active_record.encryption.support_unencrypted_data`
 
 When `true`, unencrypted data can be read normally. When `false`, it will raise errors. Default: `false`.
