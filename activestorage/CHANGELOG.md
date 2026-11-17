@@ -1,3 +1,9 @@
+*   Skip looking up an existing attachment when a record is created with a `has_one_attached` attachment.
+
+    Creating a record with an attachment ran two `SELECT`s for the attachment the new record couldn't have yet.
+
+    *Andrew Fader*
+
 *   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
 
     A subclass that had already declared an attachment of its own did not see
