@@ -1,3 +1,9 @@
+*   Enqueue `ActiveStorage::AnalyzeJob` once when the same blob object is attached to several records in one commit.
+
+    Each attachment's commit callback saw the blob as unanalyzed and enqueued its own job.
+
+    *Andrew Fader*
+
 *   Discard `ActiveStorage::AnalyzeJob` when the blob's file is missing.
 
     Analysis of a blob whose file is no longer in the service can never
