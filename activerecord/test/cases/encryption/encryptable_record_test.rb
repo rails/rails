@@ -179,6 +179,33 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_not_equal EncryptedPost.deterministic_encrypted_attributes, EncryptedBook.deterministic_encrypted_attributes
   end
 
+  test "deterministic_encrypted_attributes is recomputed when encrypts is declared after it was read" do
+    book_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      def self.name = "Book"
+      encrypts :name, deterministic: true
+    end
+
+    assert_equal [:name], book_class.deterministic_encrypted_attributes
+
+    book_class.encrypts :format, deterministic: true
+    assert_equal [:name, :format], book_class.deterministic_encrypted_attributes
+  end
+
+  test "deterministic_encrypted_attributes is recomputed in subclasses when encrypts is declared in the parent" do
+    book_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      def self.name = "Book"
+      encrypts :name, deterministic: true
+    end
+    subclass = Class.new(book_class)
+
+    assert_equal [:name], subclass.deterministic_encrypted_attributes
+
+    book_class.encrypts :format, deterministic: true
+    assert_equal [:name, :format], subclass.deterministic_encrypted_attributes
+  end
+
   test "by default, encryption is not deterministic" do
     post_1 = EncryptedPost.create!(title: "the same title", body: "some body")
     post_2 = EncryptedPost.create!(title: "the same title", body: "some body")

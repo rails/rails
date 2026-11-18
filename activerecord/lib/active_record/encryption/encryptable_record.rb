@@ -66,7 +66,9 @@ module ActiveRecord
         #
         #: () -> Array[Symbol]?
         def deterministic_encrypted_attributes
-          @deterministic_encrypted_attributes ||= encrypted_attributes&.find_all do |attribute_name|
+          return unless encrypted_attributes
+
+          @deterministic_encrypted_attributes ||= encrypted_attributes.find_all do |attribute_name|
             type_for_attribute(attribute_name).deterministic?
           end
         end
@@ -75,6 +77,12 @@ module ActiveRecord
         def source_attribute_from_preserved_attribute(attribute_name)
           attribute_name.to_s.sub(ORIGINAL_ATTRIBUTE_PREFIX, "") if attribute_name.start_with?(ORIGINAL_ATTRIBUTE_PREFIX)
         end
+
+        protected
+          def reload_schema_from_cache(*)
+            @deterministic_encrypted_attributes = nil
+            super
+          end
 
         private
           def reject_encrypted_accessors(attributes)
