@@ -1223,6 +1223,23 @@ module ActiveRecord
             assert_equal [[5], false], actual
           end
 
+          def test_insert_all_and_upsert_all_build_sql_on_a_ractor
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) do
+              self.table_name = table
+              def self.name = "RactorWidget"
+            end
+            model.insert_all([{ id: 1, name: "existing", price: 1 }])
+
+            on_ractor(model) do |model|
+              model.insert_all([{ id: 1, name: "skipped", price: 2 }, { id: 2, name: "inserted", price: 3 }])
+              model.upsert_all([{ id: 1, name: "upserted", price: 4 }])
+              nil
+            end
+
+            assert_equal [[1, "upserted", 4], [2, "inserted", 3]], model.order(:id).pluck(:id, :name, :price)
+          end
+
           def test_compiles_arel_locally_matching_the_main_side_compile
             t = Arel::Table.new(name: "topics")
             ast = t.project(Arel.star).where(t[:id].eq(Arel::Nodes::BindParam.new(1))).ast
