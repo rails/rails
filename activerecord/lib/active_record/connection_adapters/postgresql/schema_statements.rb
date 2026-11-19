@@ -1548,7 +1548,12 @@ module ActiveRecord
               opclasses: options[:opclass] || {},
               include: options[:include],
               nulls_not_distinct: options[:nulls_not_distinct],
+              storage_parameters: options[:with],
             )
+          end
+
+          def valid_index_options
+            super << :with
           end
 
           def add_index_opclass(quoted_columns, **options)

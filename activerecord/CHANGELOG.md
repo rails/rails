@@ -1,3 +1,19 @@
+*   Add support for index storage parameters to PostgreSQL.
+
+    ```ruby
+    add_index :documents, :tags, using: :gin, with: { fastupdate: false }
+    # CREATE INDEX ... USING gin ("tags") WITH ("fastupdate" = 'false')
+    ```
+
+    The schema dumper writes the parameters `indexes` reads back, as PostgreSQL
+    prints them, so they survive `db:schema:load`:
+
+    ```ruby
+    t.index ["tags"], name: "index_documents_on_tags", using: :gin, with: "fastupdate='false'"
+    ```
+
+    *Andrew Kane*, *Andrew K. Fader*
+
 *   Fix `parallelize_teardown` blocks running against discarded connection pools.
 
     Since 8.1.4, Active Record discarded every connection pool before the
