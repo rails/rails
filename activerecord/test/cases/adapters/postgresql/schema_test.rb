@@ -905,15 +905,17 @@ class SchemaIndexDefinitionRoundTripTest < ActiveRecord::PostgreSQLTestCase
     skip unless @connection.supports_index_include?
 
     @connection.execute "CREATE INDEX trains_include ON trains (name DESC) INCLUDE (position) WITH (fillfactor = 70)"
-    @connection.execute "CREATE INDEX trains_expression ON trains (lower(name)) WITH (fillfactor = 70) WHERE position IS NOT NULL"
+    @connection.execute "CREATE INDEX trains_expression ON trains (lower(name)) WITH (fillfactor = 80) WHERE position IS NOT NULL"
 
     indexes = @connection.indexes("trains").index_by(&:name)
     include_index, expression_index = indexes.values_at("trains_include", "trains_expression")
     assert_equal ["name"], include_index.columns
     assert_equal :desc, include_index.orders
     assert_equal ["position"], include_index.include
+    assert_equal "fillfactor='70'", include_index.storage_parameters
     assert_equal "lower((name)::text)", expression_index.columns
     assert_equal '("position" IS NOT NULL)', expression_index.where
+    assert_equal "fillfactor='80'", expression_index.storage_parameters
   end
 
   private
