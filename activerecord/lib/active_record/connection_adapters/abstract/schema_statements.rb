@@ -1420,7 +1420,7 @@ module ActiveRecord
       #
       #   ALTER TABLE "products" ADD CONSTRAINT price_check CHECK (price > 0)
       #
-      # ====== Creating a not enforced check constraint (PostgreSQL 18+)
+      # ====== Creating a not enforced check constraint (PostgreSQL 18+, MySQL 8.0.16+)
       #
       #   add_check_constraint :products, "price > 0", name: "price_check", enforced: false
       #
@@ -1436,7 +1436,7 @@ module ActiveRecord
       # [<tt>:validate</tt>]
       #   (PostgreSQL only) Specify whether or not the constraint should be validated. Defaults to +true+.
       # [<tt>:enforced</tt>]
-      #   (PostgreSQL 18+) Specify whether or not the constraint should be enforced. Defaults to +true+.
+      #   (PostgreSQL 18+ and MySQL 8.0.16+, not MariaDB) Specify whether or not the constraint should be enforced. Defaults to +true+.
       #   When set to +false+, the constraint is created as +NOT ENFORCED+, meaning it is not
       #   checked when rows are inserted or updated.
       def add_check_constraint(table_name, expression, if_not_exists: false, **options)
