@@ -1,3 +1,14 @@
+*   Support `enforced:` option of `add_check_constraint` on MySQL 8.0.16+.
+
+    ```ruby
+    add_check_constraint :products, "price > 0", name: "price_check", enforced: false
+    # => ALTER TABLE `products` ADD CONSTRAINT price_check CHECK (price > 0) NOT ENFORCED
+    ```
+
+    MariaDB does not support `NOT ENFORCED`, so the option raises `ArgumentError` there.
+
+    *Juanito Fatas*
+
 *   Deprecate `ActiveRecord::Relation#joined_includes_values`.
 
     It was an internal helper for `eager_loading?` that was public by accident.

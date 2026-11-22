@@ -23,6 +23,18 @@ module ActiveRecord
           super
         end
 
+        def check_constraint_options(table_name, expression, options) # :nodoc:
+          if options.key?(:enforced) && !supports_enforced_check_constraints?
+            if mariadb?
+              raise ArgumentError, "NOT ENFORCED check constraints are not supported by MariaDB"
+            else
+              raise ArgumentError, "NOT ENFORCED check constraints require MySQL 8.0.16+ (got #{database_version})"
+            end
+          end
+
+          super
+        end
+
         # A legacy bigint primary key was autoincremented as well, so only an
         # integer one needs the default.
         def inject_legacy_primary_key_default?(type)
