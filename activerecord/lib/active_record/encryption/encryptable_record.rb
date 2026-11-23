@@ -115,6 +115,12 @@ module ActiveRecord
             # Assign a new set, so that a subclass doesn't add to the set of its parent
             self.encrypted_attributes += [name.to_sym]
 
+            descendants.each do |subclass|
+              next if subclass.encrypted_attributes.equal?(subclass.superclass.encrypted_attributes)
+
+              subclass.encrypted_attributes << name.to_sym
+            end
+
             # Encryption stays the outermost decoration, so that an enum, serializer or normalizer declared after
             # +encrypts+ still transforms the value before it's encrypted. An attribute encrypted again keeps
             # encrypting with each scheme in order.

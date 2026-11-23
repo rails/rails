@@ -174,6 +174,21 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_not sibling.new.encrypted_attribute?(:logo)
   end
 
+  test "encrypts in a parent class reaches subclasses that already encrypt their own attributes" do
+    parent = Class.new(Post) do
+      def self.name = "EncryptedParentPost"
+    end
+    child = Class.new(parent) do
+      def self.name = "EncryptedChildPost"
+      encrypts :body
+    end
+
+    parent.encrypts :title
+
+    assert_equal Set[:title], parent.encrypted_attributes
+    assert_equal Set[:body, :title], child.encrypted_attributes
+  end
+
   test "deterministic_encrypted_attributes returns the list of deterministic encrypted attributes in a model (each record class holds their own list)" do
     assert_equal [:name], EncryptedBook.deterministic_encrypted_attributes
     assert_not_equal EncryptedPost.deterministic_encrypted_attributes, EncryptedBook.deterministic_encrypted_attributes
