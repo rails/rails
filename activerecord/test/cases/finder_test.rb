@@ -393,7 +393,9 @@ class FinderTest < ActiveRecord::TestCase
     assert_false Topic.where(id: -9223372036854775810..-9223372036854775809).exists?
     assert_false Topic.where(id: 9223372036854775808..1).exists?
     assert_true Topic.where(id: 1).or(Topic.where(id: 9223372036854775808)).exists?
-    assert_true Topic.where.not(id: 9223372036854775808).exists?
+    assert_deprecated(ActiveRecord.deprecator) do
+      assert_true Topic.where.not(id: 9223372036854775808).exists?
+    end
 
     attr = Topic.predicate_builder
 

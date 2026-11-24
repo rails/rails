@@ -1,3 +1,11 @@
+*   Deprecate `where.not` with a value that cannot be cast.
+
+    `Author.where.not(id: 2**64)` matches every row, but
+    `Author.where.not(id: [2**64, 2**64 + 1])` matches no row. In a future
+    version of Rails, the single value form will also match no row.
+
+    *Bruno Costanzo*
+
 *   Keep a serialized Hash as it is in a `store_accessor`.
 
     A value read through an accessor is the stored value itself now, rather

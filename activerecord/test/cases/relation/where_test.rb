@@ -741,6 +741,19 @@ module ActiveRecord
       assert_equal [authors(:bob)], Author.find_by_sql(Author.where(id: 3..9223372036854775808).to_sql)
     end
 
+    def test_where_not_with_a_large_number_is_deprecated
+      large_numbers = [9223372036854775808, 9223372036854775809]
+
+      assert_deprecated(/`where.not` with a value that cannot be cast/, ActiveRecord.deprecator) do
+        assert_equal Author.count, Author.where.not(id: large_numbers.first).count
+      end
+      assert_not_deprecated(ActiveRecord.deprecator) do
+        assert_equal 0, Author.where.not(id: large_numbers).count
+        assert_equal 0, Author.where(id: large_numbers.first).count
+        assert_equal Author.count, Author.where.not(id: []).count
+      end
+    end
+
     def test_where_with_unsupported_arguments
       assert_raises(ArgumentError) { Author.where(42) }
     end
