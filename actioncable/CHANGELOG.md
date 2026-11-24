@@ -1,3 +1,13 @@
+*   Add and remove stream subscribers in the order they were requested.
+
+    The async, Redis and PostgreSQL adapters added and removed subscribers on
+    the server's thread pool, so a removal could run before the addition it
+    followed and leave the subscriber registered. A channel that called
+    `stream_from` and `reject` in the same `subscribed` call could keep
+    receiving the stream's broadcasts after its rejection.
+
+    *saddestmartian*
+
 *   Fix channels that use `stream_from` sometimes sending `confirm_subscription` twice.
 
     *Sampo Kuokkanen*
