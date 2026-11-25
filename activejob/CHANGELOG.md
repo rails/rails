@@ -1,3 +1,11 @@
+*   Log job errors and enqueue errors when the log level is `:warn` or `:error`.
+
+    "Error performing" and the "Failed enqueuing" of an enqueue error are logged
+    at `:error`, but since Rails 7.1 they were dropped when the logger level was
+    above `:info`.
+
+    *Clément Joubert*
+
 *   Restore the order of symbol keys when deserializing a Hash job argument.
 
     Queue backends that keep job arguments in a PostgreSQL `jsonb` column, like
