@@ -102,6 +102,17 @@ module ActiveRecord
           reflection.association_route(origin_class: owner_class, destination_class: klass)
         end
 
+        # The association scope for loading +klass+ records. The STI type
+        # condition is added after merging the scope, the same as loading the
+        # association, so that a condition on the inheritance column in the
+        # scope doesn't remove it.
+        def self.reflection_scope_for(reflection, klass, record = nil)
+          scope = reflection.join_scopes(klass.arel_table, klass.predicate_builder, klass, record)
+            .inject(Relation.create(klass), &:merge!)
+          scope._where!(klass.send(:type_condition)) if klass.finder_needs_type_condition?
+          scope
+        end
+
         attr_reader :klass
 
         def initialize(klass, owners, reflection, preload_scope, reflection_scope, associate_by_default)
@@ -287,7 +298,7 @@ module ActiveRecord
           end
 
           def reflection_scope
-            @reflection_scope ||= reflection.join_scopes(klass.arel_table, klass.predicate_builder, klass).inject(klass.unscoped, &:merge!)
+            @reflection_scope ||= self.class.reflection_scope_for(reflection, klass)
           end
 
           def destination_fixed_values
