@@ -1,3 +1,20 @@
+*   Filter hash and keyword job arguments with `config.filter_parameters` in
+    Active Job events and logs.
+
+    ```ruby
+    config.filter_parameters += [:token]
+
+    InviteJob.perform_later(user, token: "abc123")
+    # Enqueued InviteJob (Job ID: ...) to Async(default) with arguments:
+    #   #<GlobalID ...>, {token: "[FILTERED]"}
+    ```
+
+    Positional arguments have no key to match and are still logged as given.
+    Use `log_arguments = false` for jobs that take sensitive values
+    positionally.
+
+    *Jack Scotti*
+
 *   Restore the order of symbol keys when deserializing a Hash job argument.
 
     Queue backends that keep job arguments in a PostgreSQL `jsonb` column, like
