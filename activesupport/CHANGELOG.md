@@ -1,3 +1,15 @@
+*   Treat non-String messages as invalid in `ActiveSupport::MessageVerifier`
+    and `ActiveSupport::MessageEncryptor`.
+
+    Passing an `Array`, a `Hash` or another non-String object, such as an
+    untrusted request parameter, to `verified`, `verify`, `valid_message?` or
+    `decrypt_and_verify` raised `NoMethodError`. Such a message is now handled
+    like a malformed string: `verified` returns `nil`, `valid_message?` returns
+    `false`, `verify` raises `ActiveSupport::MessageVerifier::InvalidSignature`
+    and `decrypt_and_verify` raises `ActiveSupport::MessageEncryptor::InvalidMessage`.
+
+    *Daniel López Prat*
+
 *   `Symbol#to_s` now returns `Symbol#name`, the symbol's interned frozen String,
     on Rubies before 4.1, which made that change in Ruby itself
     ([Feature #22137](https://bugs.ruby-lang.org/issues/22137)). Mutating the
