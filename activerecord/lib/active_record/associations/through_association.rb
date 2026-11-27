@@ -28,10 +28,10 @@ module ActiveRecord
           @through_association ||= owner.association(through_reflection.name)
         end
 
-        # We merge in these scopes for two reasons:
-        #
-        #   1. To get the default_scope conditions for any of the other reflections in the chain
-        #   2. To get the type conditions for any STI models in the chain
+        # We merge in these scopes to get the default_scope conditions for any
+        # of the other reflections in the chain. The type conditions for any STI
+        # models in the chain are added by AssociationScope instead, so that the
+        # association scope merged over this scope doesn't remove them.
         #
         # Each scope is built on the same table alias that AssociationScope gives
         # that reflection, so that the conditions apply to the right table when
