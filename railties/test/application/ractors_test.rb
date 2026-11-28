@@ -332,6 +332,30 @@ if RUBY_VERSION >= "4.0" && ENV["RACK"] == "head"
         assert_equal 200, status
       end
 
+      test "renderers added with ActionController::Renderers.add run from a non-main Ractor" do
+        app_file "config/initializers/csv_renderer.rb", <<~RUBY
+          ActionController::Renderers.add :csv do |rows, _options|
+            self.content_type = Mime[:csv]
+            rows.map { |row| row.join(",") }.join("\n")
+          end
+        RUBY
+
+        app "production"
+
+        ractorize!
+
+        rendered = on_ractor do
+          env = Rails.application.env_config.merge(
+            "REQUEST_METHOD" => "GET", "PATH_INFO" => "/", "SCRIPT_NAME" => "", "QUERY_STRING" => "",
+            "SERVER_NAME" => "localhost", "SERVER_PORT" => "80", "HTTP_HOST" => "localhost", "rack.url_scheme" => "http"
+          )
+          controller = ActionController::Base.new
+          controller.set_response!(ActionController::Base.make_response!(ActionDispatch::Request.new(env)))
+          [controller.send(:_render_with_renderer_json, { pong: true }, {}), controller.send(:_render_with_renderer_csv, [[1, 2]], {})]
+        end
+        assert_equal ['{"pong":true}', "1,2"], rendered
+      end
+
       test "controller renderers are readable from a non-main Ractor" do
         app "production"
 
