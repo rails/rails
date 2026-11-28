@@ -583,6 +583,8 @@ module ActionDispatch
         url_helpers(false)
         @finalized = true
 
+        # Memoized on first use, which a shareable route set can't do.
+        default_env
         ActiveSupport::Ractors.try_make_shareable(self)
       end
 

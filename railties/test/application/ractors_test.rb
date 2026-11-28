@@ -322,6 +322,23 @@ if RUBY_VERSION >= "4.0" && ENV["RACK"] == "head"
         assert_equal 200, status
       end
 
+      test "controller renderers are readable from a non-main Ractor" do
+        app "production"
+
+        ractorize!
+
+        assert_ractor_shareable ApplicationController.renderer
+        assert_equal "ApplicationController", on_ractor { ApplicationController.renderer.controller.name }
+      end
+
+      test "the routes' default env is readable from a non-main Ractor" do
+        app "production"
+
+        ractorize!
+
+        assert_equal "example.org", on_ractor { Rails.application.routes.default_env["HTTP_HOST"] }
+      end
+
       test "JSON request parameters are parsed from a non-main Ractor" do
         app "production"
 
