@@ -322,6 +322,23 @@ if RUBY_VERSION >= "4.0" && ENV["RACK"] == "head"
         assert_equal 200, status
       end
 
+      test "JSON request parameters are parsed from a non-main Ractor" do
+        app "production"
+
+        ractorize!
+
+        params = on_ractor do
+          body = '{"name":"ractor","tags":["a",null]}'
+          env = {
+            "REQUEST_METHOD" => "POST", "PATH_INFO" => "/", "SCRIPT_NAME" => "", "QUERY_STRING" => "",
+            "SERVER_NAME" => "localhost", "SERVER_PORT" => "80", "HTTP_HOST" => "localhost", "rack.url_scheme" => "http",
+            "CONTENT_TYPE" => "application/json", "CONTENT_LENGTH" => body.bytesize.to_s, "rack.input" => StringIO.new(body)
+          }
+          ActionDispatch::Request.new(env).request_parameters.to_h
+        end
+        assert_equal({ "name" => "ractor", "tags" => ["a"] }, params)
+      end
+
       test "error reporting works after the application is ractorized" do
         app "production"
 
