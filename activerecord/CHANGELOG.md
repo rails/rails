@@ -1,8 +1,3 @@
-*   Preserve both occurrences of a repeated local time when writing or querying
-    PostgreSQL `timestamp with time zone` columns with `config.active_record.default_timezone = :local`.
-
-    Fixes #38189.
-
 *   Clear `fallback_order` when calling `reorder`.
 
     Previously, `reorder(nil)` removed only explicit ordering, so a relation
