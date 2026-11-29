@@ -337,6 +337,16 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
     assert_no_file "app/views/users/_form.html.erb"
   end
 
+  def test_api_only_model_name_option
+    run_generator ["Admin::User", "--model-name=User", "--api"]
+
+    assert_file "app/controllers/admin/users_controller.rb" do |content|
+      assert_instance_method :create, content do |m|
+        assert_match("render json: @user, status: :created, location: [:admin, @user]", m)
+      end
+    end
+  end
+
   def test_api_controller_tests
     run_generator ["User", "name:string", "age:integer", "organization:references{polymorphic}", "--api"]
 
