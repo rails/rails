@@ -735,7 +735,7 @@ blob's [`open`][Blob#open] method saves the file to a tempfile on disk and then
 yields the file to the block:
 
 ```ruby
-product.images.open do |file|
+user.profile_photo.open do |file|
   system "/path/to/virus/scanner", file.path
   # ...
 end
