@@ -2170,7 +2170,7 @@ class FinderTest < ActiveRecord::TestCase
   test "find with a multiple sets of composite primary key wrapped in an array ordered" do
     books = [cpk_books(:cpk_great_author_first_book), cpk_books(:cpk_great_author_second_book)]
 
-    assert_equal books.map(&:id), Cpk::Book.order(author_id: :asc).find(books.map(&:id)).map(&:id)
+    assert_equal books.map(&:id), Cpk::Book.order(author_id: :asc, id: :asc).find(books.map(&:id)).map(&:id)
   end
 
   test "find with multiple sets of composite primary key given as strings" do
