@@ -1581,8 +1581,12 @@ class RequestParameters < BaseRequestTest
   end
 
   test "parameters key containing an invalid UTF8 character" do
-    request = stub_request("QUERY_STRING" => "%81E=bar")
-    assert_raises(ActionController::BadRequest) { request.parameters }
+    request = stub_request("QUERY_STRING" => "foo%81E=bar")
+
+    err = assert_raises(ActionController::BadRequest) { request.parameters }
+
+    assert_predicate err.message, :valid_encoding?
+    assert_equal "Invalid query parameters: Invalid encoding for parameter: foo�E", err.message
   end
 
   test "parameters containing a deeply nested invalid UTF8 character" do
