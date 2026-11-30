@@ -4,8 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="turbo-visit-control" content="reload">
+  <meta name="csp-nonce" content="<%= content_security_policy_nonce %>">
   <title>Action Controller: Exception caught</title>
-  <style>
+  <style nonce="<%= content_security_policy_nonce %>">
     body {
       background-color: #FAFAFA;
       color: #333;
@@ -311,7 +312,7 @@
     <%= yield :style %>
   </style>
 
-  <script>
+  <script nonce="<%= content_security_policy_nonce %>">
     var toggle = function(id, element) {
       document.getElementById(id).classList.toggle('hidden');
       if (element) {
@@ -324,12 +325,6 @@
     }
     var hide = function(id) {
       document.getElementById(id).style.display = 'none';
-    }
-    var toggleSessionDump = function() {
-      return toggle('session_dump');
-    }
-    var toggleEnvDump = function() {
-      return toggle('env_dump');
     }
     var copyAsText = function() {
       const text = document.getElementById("exception-message-for-copy").value;
@@ -347,5 +342,34 @@
   <%= yield %>
   <textarea hidden id="exception-message-for-copy"><%= @exception_message_for_copy %></textarea>
 
+  <script nonce="<%= content_security_policy_nonce %>">
+    document.querySelectorAll('[data-toggle-traces]').forEach(el => {
+      el.addEventListener('click', event => {
+        event.preventDefault();
+
+        const actions = JSON.parse(event.currentTarget.dataset.toggleTraces);
+
+        show(actions.show);
+
+        for(const id of actions.hide) {
+          hide(id);
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-toggle]').forEach(el => {
+      el.addEventListener('click', event => {
+        event.preventDefault();
+
+        toggle(event.currentTarget.dataset.toggle, event.currentTarget);
+      });
+    });
+
+    document.querySelectorAll('[data-copy-on-click]').forEach(el => {
+      el.addEventListener('click', event => {
+        copyAsText.bind(event.currentTarget)();
+      });
+    });
+  </script>
 </body>
 </html>

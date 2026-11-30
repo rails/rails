@@ -65,6 +65,12 @@ module ActionDispatch
       end
     end
 
+    def content_security_policy_nonce
+      @request&.content_security_policy_nonce
+    rescue StandardError
+      nil
+    end
+
     def protect_against_forgery?
       false
     end
