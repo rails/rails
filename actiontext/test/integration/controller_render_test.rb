@@ -53,6 +53,26 @@ class ActionText::ControllerRenderTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "renders a remote image attachment with its alt text" do
+    message = Message.create!(content: ActionText::Content.new(
+      '<action-text-attachment url="https://example.com/racecar.jpg" content-type="image/jpeg" alt="A racecar on a track"></action-text-attachment>'
+    ))
+
+    get message_path(message)
+    assert_select "#content img:match('alt', ?)", "A racecar on a track"
+  end
+
+  test "renders a remote image attachment without an alt attribute when it has no alt text" do
+    message = Message.create!(content: ActionText::Content.new(
+      '<action-text-attachment url="https://example.com/racecar.jpg" content-type="image/jpeg"></action-text-attachment>'
+    ))
+
+    get message_path(message)
+    assert_select "#content img" do |imgs|
+      imgs.each { |img| assert_nil img["alt"] }
+    end
+  end
+
   test "resolves partials when controller is namespaced" do
     blob = create_file_blob(filename: "racecar.jpg", content_type: "image/jpeg")
     message = Message.create!(content: ActionText::Content.new.append_attachables(blob))
