@@ -158,7 +158,6 @@ false.blank?            # => true
 Here is an example of the `blank?` method being used within Rails source code
 for checking whether a token is blank:
 
-```ruby
 # From [http_authentication.rb](https://github.com/rails/rails/blob/83423052fc899315fad91c20b5197a186fc8f0fd/actionpack/lib/action_controller/metal/http_authentication.rb#L474)
 def authenticate(controller, &login_procedure)
   token, options = token_and_options(controller.request)
@@ -1190,7 +1189,7 @@ NOTE: Defined in `active_support/core_ext/string/output_safety.rb`.
 
 ### `remove`
 
-The method [`remove`][String#remove] will remove all occurrences of the pattern. There is a destructive version as well `remove!` which modifies the string in place.
+The method [`remove`][String#remove] will remove all occurrences of the pattern. There is a destructive version as well: `remove!`, which modifies the string in place.
 
 ```ruby
 str = "Hello, World"
@@ -1412,6 +1411,8 @@ NOTE: Defined in `active_support/core_ext/string/indent.rb`.
 
 ### Accessing
 
+ActiveSupport adds multiple methods to String for accessing characters and substrings.
+
 #### `at(position)`
 
 The [`at`][String#at] method returns the character of the string at a given position:
@@ -1486,6 +1487,9 @@ NOTE: Defined in `active_support/core_ext/string/access.rb`.
 [String#last]: https://api.rubyonrails.org/classes/String.html#method-i-last
 
 ### Inflections
+
+String inflections define new methods on the String class to transform names for different purposes.
+
 
 #### `pluralize`
 
@@ -1939,7 +1943,7 @@ NOTE: Defined in `active_support/core_ext/string/conversions.rb`.
 [String#to_date]: https://api.rubyonrails.org/classes/String.html#method-i-to_date
 [String#to_datetime]: https://api.rubyonrails.org/classes/String.html#method-i-to_datetime
 [String#to_time]: https://api.rubyonrails.org/classes/String.html#method-i-to_time
-[`Date._parse`]: https://docs.ruby-lang.org/en/3.4/Date.html#method-c-parse
+[`Date._parse`]: https://docs.ruby-lang.org/en/3.4/Date.html#method-c-_parse
 
 Extensions to `Numeric`
 -----------------------
@@ -3354,7 +3358,7 @@ Active Support extends both methods to also accept another range as the argument
 (1...9).include?(3..9)   # => false
 ```
 
-Ruby's built-in `Range#cover?` (since Ruby 2.6) accepts range agruments and provides equivalent functionality without Active Support:
+Ruby's built-in `Range#cover?` (since Ruby 2.6) accepts range arguments and provides equivalent functionality without Active Support:
 
 ```ruby
 (1..10).cover?(3..7)   # => true
@@ -3478,7 +3482,7 @@ time.prev_day?  # => false
 time.future?    # => false
 ```
 
-NOTE: Use `Time.current` rather than `Time.now` in user-facing code. `Time.now` ignores the user's time zone and can produce incorrect results.
+WARNING: Always use `Time.current` rather than `Time.now` in user-facing code. `Time.now` ignores the user's time zone and can produce incorrect results.
 
 NOTE: Defined in `active_support/core_ext/time/calculations.rb`.
 
@@ -3646,7 +3650,7 @@ NOTE: Defined in `active_support/core_ext/date_and_time/calculations.rb`.
 
 #### `weeks_ago`, `weeks_since`
 
-The method [`weeks_ago`][DateAndTime::Calculations#weeks_ago] and [`weeks_since`][DateAndTime::Calculations#week_since] work analogously for weeks:
+The method [`weeks_ago`][DateAndTime::Calculations#weeks_ago] and [`weeks_since`][DateAndTime::Calculations#weeks_since] work analogously for weeks:
 
 ```ruby
 Date.new(2026, 5, 5).weeks_ago(1)   # => Tue, 28 Apr 2026
@@ -4116,7 +4120,7 @@ Time.zone
 # => #<ActiveSupport::TimeZone:... @name="Eastern Time (US & Canada)">
 ```
 
-This is what's used by `Time.current` and the related methods, without a configured `Time.zone`, Rails would fall back to the system's local time zone.
+This is what's used by `Time.current` and the related methods. Without a configured `Time.zone`, Rails would fall back to the system's local time zone.
 
 #### `ActiveSupport::TimeWithZone`
 
@@ -4317,7 +4321,7 @@ Other Extensions
 
 ### BigDecimal
 
-Active Support sets the default specifier for `BigDecimal#to_s` to `"F"`, so calling `to_s` without arguments returns a plain floating point representation rather than scientific notation:
+Active Support sets the default specifier for `BigDecimal#to_s` to `"F"`, instead of `"e"`. So calling `to_s` without arguments returns a plain floating point representation rather than scientific notation:
 
 ```ruby
 BigDecimal(5.00, 6).to_s      # => "5.0"
