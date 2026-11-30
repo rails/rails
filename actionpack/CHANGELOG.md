@@ -1,3 +1,19 @@
+*   Deprecate a blank `password:` in `http_basic_authenticate_with` and
+    `http_basic_authenticate_or_request_with`.
+
+    A blank password, such as the result of `ENV["PASSWORD"].to_s` when the
+    variable is not set, lets any request that sends the configured name with
+    an empty password authenticate.
+
+    ```ruby
+    http_basic_authenticate_with name: "admin", password: ENV["PASSWORD"].to_s
+    # DEPRECATION WARNING: Passing a blank `password:` to `http_basic_authenticate_with` is deprecated ...
+    ```
+
+    In Rails 8.3, both methods raise an `ArgumentError` for a blank password.
+
+    *Jesse Waites*
+
 *   Check the keys of JSON request parameters for valid encoding, as query string and form keys are.
 
     *Darron Schall*
