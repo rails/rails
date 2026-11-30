@@ -154,6 +154,19 @@ class ActiveSupport::TestCase
       ActionController::Base.raise_on_open_redirects = old_raise_on_open_redirects
       ActiveStorage::Blob.service = old_service
     end
+
+    def with_optional_record_columns
+      connection = ActiveRecord::Base.lease_connection
+      connection.change_column_null(:active_storage_attachments, :record_id, true)
+      connection.change_column_null(:active_storage_attachments, :record_type, true)
+      ActiveStorage::Attachment.reset_column_information
+      yield
+    ensure
+      ActiveStorage::Attachment.delete_all
+      connection.change_column_null(:active_storage_attachments, :record_id, false)
+      connection.change_column_null(:active_storage_attachments, :record_type, false)
+      ActiveStorage::Attachment.reset_column_information
+    end
 end
 
 require "global_id"

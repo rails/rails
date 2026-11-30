@@ -39,7 +39,7 @@ class ActiveStorage::Attachment < ActiveStorage::Record
   # :method:
   #
   # Returns the associated record.
-  belongs_to :record, polymorphic: true, touch: ActiveStorage.touch_attachment_records
+  belongs_to :record, polymorphic: true, touch: ActiveStorage.touch_attachment_records, optional: true
 
   ##
   # :method:
@@ -49,6 +49,8 @@ class ActiveStorage::Attachment < ActiveStorage::Record
 
   delegate_missing_to :blob
   delegate :signed_id, to: :blob
+
+  validates :record, presence: true, if: :record_required?
 
   after_create_commit :run_upload_callbacks, unless: :pending_upload
   after_destroy_commit :purge_dependent_blob
@@ -179,6 +181,11 @@ class ActiveStorage::Attachment < ActiveStorage::Record
   end
 
   private
+    def record_required?
+      column = self.class.columns.find { |c| c.name == "record_id" }
+      column.null == false
+    end
+
     def run_upload_callbacks
       run_callbacks(:upload)
     end

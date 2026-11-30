@@ -1,3 +1,12 @@
+*   Support `nil` and `false` as a `:dependent` option for `has_one_attached` and `has_many_attached`.
+
+    Previously, when `nil` or `false` were set, attachments were destroyed when the associated
+    record was destroyed. Now, attachments are preserved when the record is destroyed.
+    For this to work, you need to make `active_storage_attachments.record_id` and
+    `active_storage_attachments.record_type` columns to accept `NULL`s.
+
+    *fatkodima*
+
 *   Preserve committed proxy responses when a storage error interrupts a
     streamed download.
 
