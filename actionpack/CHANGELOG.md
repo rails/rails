@@ -1,4 +1,5 @@
-*   Deprecate passing a blank `password:` to `http_basic_authenticate_with`.
+*   Deprecate a blank `password:` in `http_basic_authenticate_with` and
+    `http_basic_authenticate_or_request_with`.
 
     A blank password, such as the result of `ENV["PASSWORD"].to_s` when the
     variable is not set, lets any request that sends the configured name with
@@ -9,7 +10,7 @@
     # DEPRECATION WARNING: Passing a blank `password:` to `http_basic_authenticate_with` is deprecated ...
     ```
 
-    This will raise an `ArgumentError` in Rails 8.3, as passing `nil` already does.
+    In Rails 8.3, both methods raise an `ArgumentError` for a blank password.
 
     *Jesse Waites*
 
