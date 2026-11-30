@@ -430,7 +430,7 @@ same action. For example, if you have a `UserMailer` with
 with both the HTML and text versions included as separate parts.
 
 The [Mail](https://github.com/mikel/mail) gem has helper methods for making a
-`multipart/alternate` email for `text/plain` and `text/html` [MIME
+`multipart/alternative` email for `text/plain` and `text/html` [MIME
 types](https://developer.mozilla.org/en-US/docs/Web/HTTP/Basics_of_HTTP/MIME_types)
 and you can manually create any other type of MIME email.
 
@@ -946,7 +946,7 @@ instance from your view with [`mailer`][MailHelper#mailer], and accessing the
 message as [`message`][MailHelper#message]:
 
 ```erb
-<%= stylesheet_link_tag mailer.name.underscore %>
+<%= stylesheet_link_tag mailer.mailer_name %>
 <h1><%= message.subject %></h1>
 ```
 
@@ -1114,7 +1114,7 @@ about custom Rails environments.
 ### Observing Emails
 
 Observers give you access to the email message _after_ it has been sent. An
-observer class must implement the `:delivered_email(message)` method, which will
+observer class must implement the `delivered_email(message)` method, which will
 be called after the email is sent.
 
 ```ruby

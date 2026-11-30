@@ -266,7 +266,7 @@ command starts the application listening on port 3000 by default. You can open
 your browser to [http://localhost:3000](http://localhost:3000) to see a basic
 Rails application running.
 
-INFO: Most common commands have a shortcut aliases. To start the server you can
+INFO: Most common commands have shortcut aliases. To start the server you can
 use the alias "s": `bin/rails s`.
 
 You can run the application on a different port using the `-p` option. You can
@@ -666,7 +666,7 @@ my-app(dev)> helper.link_to("Home", "/")
 => "<a href=\"/\">Home</a>"
 ```
 
-Assuming a `custom_helper` method is defined in a `app/helpers/*_helper.rb`
+Assuming a `custom_helper` method is defined in an `app/helpers/*_helper.rb`
 file:
 
 ```irb
@@ -834,7 +834,7 @@ Rails.application.executor.wrap do
 end
 ```
 
-If you have a reason to opt of this behavior, there is a `--skip-executor`
+If you have a reason to opt out of this behavior, there is a `--skip-executor`
 option.
 
 ```bash
@@ -937,7 +937,7 @@ Ruby version              3.2.0 (x86_64-linux)
 RubyGems version          3.3.7
 Rack version              3.0.8
 JavaScript Runtime        Node.js (V8)
-Middleware:               ActionDispatch::HostAuthorization, Rack::Sendfile, ...
+Middleware:               ActionDispatch::HostAuthorization, ActionDispatch::Static, ...
 Application root          /home/code/my_app
 Environment               development
 Database adapter          sqlite3
@@ -968,13 +968,12 @@ framework initializers first and then application ones, defined in
 
 ### `bin/rails middleware`
 
-The `bin/rails middleware` shows you the entire Rack middleware stack for your
+The `bin/rails middleware` command shows you the entire Rack middleware stack for your
 Rails application, in the exact order the middlewares are run for each request.
 
 ```bash
 $ bin/rails middleware
 use ActionDispatch::HostAuthorization
-use Rack::Sendfile
 use ActionDispatch::Static
 use ActionDispatch::Executor
 use ActionDispatch::ServerTiming
@@ -1356,7 +1355,7 @@ The `tmp:` namespaced commands will help you clear and create the
 ```bash
 $ bin/rails tmp:cache:clear # clears `tmp/cache`.
 $ bin/rails tmp:sockets:clear # clears `tmp/sockets`.
-$ bin/rails tmp:screenshots:clear` # clears `tmp/screenshots`.
+$ bin/rails tmp:screenshots:clear # clears `tmp/screenshots`.
 $ bin/rails tmp:clear # clears all cache, sockets, and screenshot files.
 $ bin/rails tmp:create # creates tmp directories for cache, sockets, and pids.
 ```
@@ -1408,8 +1407,20 @@ active_record_encryption:
 secret_key_base: 6013280bda2fcbdbeda1732859df557a067ac81c423855aedba057f7a9b14161442d9cadfc7e48109c79143c5948de848ab5909ee54d04c34f572153466fc589
 ```
 
+To check which credentials are set without revealing their values, use the
+`:keys` command. It prints the path of every key, in the same dot notation
+accepted by `credentials:fetch`:
+
+```bash
+$ bin/rails credentials:keys
+active_record_encryption.primary_key
+active_record_encryption.deterministic_key
+active_record_encryption.key_derivation_salt
+secret_key_base
+```
+
 You can learn about credentials in the [Rails Security
-Guide](security.html#custom-credentials).
+Guide](security.html#encrypted-credentials-file).
 
 TIP: Check out the detailed description for this command in the output of
 `bin/rails credentials --help`.

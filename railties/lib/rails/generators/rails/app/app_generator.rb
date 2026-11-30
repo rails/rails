@@ -35,13 +35,15 @@ module Rails
   # Gemfile, README, or JavaScript files, without needing to know exactly
   # what those operations do so you can create another template action.
   #
-  #  class CustomAppBuilder < Rails::AppBuilder
-  #    def test
-  #      @generator.gem "rspec-rails", group: [:development, :test]
-  #      run "bundle install"
-  #      generate "rspec:install"
-  #    end
-  #  end
+  # ```
+  # class CustomAppBuilder < Rails::AppBuilder
+  #   def test
+  #     @generator.gem "rspec-rails", group: [:development, :test]
+  #     run "bundle install"
+  #     generate "rspec:install"
+  #   end
+  # end
+  # ```
   class AppBuilder
     def rakefile
       template "Rakefile"
@@ -309,6 +311,10 @@ module Rails
       # :stopdoc:
 
       add_shared_options_for "application"
+
+      # Keep accepting these generator options for compatibility.
+      class_option :skip_namespace, type: :boolean, default: false, hide: true
+      class_option :skip_collision_check, type: :boolean, default: false, hide: true
 
       # Add rails command options
       class_option :version, type: :boolean, aliases: "-v", group: :rails, desc: "Show Rails version number and quit"
@@ -626,9 +632,11 @@ module Rails
       # Registers a callback to be executed after bundle binstubs
       # have run.
       #
-      #   after_bundle do
-      #     git add: '.'
-      #   end
+      # ```
+      # after_bundle do
+      #   git add: '.'
+      # end
+      # ```
       def after_bundle(&block) # :doc:
         @after_bundle_callbacks << block
       end

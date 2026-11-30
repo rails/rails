@@ -2,7 +2,6 @@
 
 require_relative "abstract_unit"
 require "active_support/core_ext/kernel/singleton_class"
-require "active_support/core_ext/object/with"
 require "active_support/testing/ractors_assertions"
 
 module CallbacksTest
@@ -720,6 +719,25 @@ module CallbacksTest
         [:before_save, :combined_symbol],
       ], person.history
     end
+
+    def test_frozen_array_of_conditions
+      conditions = [:yes].freeze
+
+      klass = Class.new(Record) do
+        before_save Proc.new { |r| r.history << :if }, if: conditions
+        before_save Proc.new { |r| r.history << "b00m" }, unless: conditions
+
+        def yes; true; end
+
+        def save
+          run_callbacks :save
+        end
+      end
+
+      person = klass.new
+      person.save
+      assert_equal [:if], person.history
+    end
   end
 
   class ResetCallbackTest < ActiveSupport::TestCase
@@ -787,6 +805,31 @@ module CallbacksTest
   class CallbackTerminatorSkippingAfterCallbacks < AbstractCallbackTerminator
     define_callbacks :save, terminator: ->(_, result_lambda) { result_lambda.call == :halt },
                             skip_after_callbacks_if_terminated: true
+    set_save_callbacks
+  end
+
+  # A terminator object implementing +call_direct+ receives the callback and
+  # its arguments instead of a thunk.
+  class DirectCallbackTerminator
+    attr_reader :direct_calls
+
+    def initialize
+      @direct_calls = 0
+    end
+
+    def call(_target, _result_lambda)
+      raise "the thunk-based interface must not be used when call_direct is available"
+    end
+
+    def call_direct(target, user_callback, value)
+      @direct_calls += 1
+      user_callback.call(target, value) == :halt
+    end
+  end
+
+  class CallbackDirectTerminator < AbstractCallbackTerminator
+    TERMINATOR = DirectCallbackTerminator.new
+    define_callbacks :save, terminator: TERMINATOR
     set_save_callbacks
   end
 
@@ -973,6 +1016,24 @@ module CallbacksTest
       terminator = CallbackTerminatorSkippingAfterCallbacks.new
       terminator.save
       assert_equal ["first", "second"], terminator.history
+    end
+  end
+
+  class CallbackDirectTerminatorTest < ActiveSupport::TestCase
+    def test_direct_terminator_receives_the_callback_without_a_thunk
+      terminator = CallbackDirectTerminator.new
+      direct_calls_before = CallbackDirectTerminator::TERMINATOR.direct_calls
+      terminator.save
+      assert_equal ["first", "second", "third", "first"], terminator.history
+      assert_equal 2, CallbackDirectTerminator::TERMINATOR.direct_calls - direct_calls_before
+      assert_not terminator.saved
+    end
+
+    def test_direct_termination_invokes_hook
+      terminator = CallbackDirectTerminator.new
+      terminator.save
+      assert_equal :second, terminator.halted
+      assert_equal :save, terminator.callback_name
     end
   end
 

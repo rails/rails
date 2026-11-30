@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "cases/helper"
-require "active_support/core_ext/object/with"
 require "models/owner"
 require "models/pet"
 require "models/topic"
@@ -109,6 +108,15 @@ class TransactionCallbacksTest < ActiveRecord::TestCase
     rescue
       assert_equal original_txn, @first.class.lease_connection.current_transaction
     end
+  end
+
+  def test_before_commit_rollback_rolls_back_the_savepoint
+    @first.before_commit_block { raise ActiveRecord::Rollback }
+    @first.title = "rolled back"
+
+    @first.save
+
+    assert_not_equal "rolled back", @first.reload.title
   end
 
   def test_call_after_commit_after_transaction_commits

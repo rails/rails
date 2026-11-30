@@ -77,13 +77,9 @@ module ActiveRecord
       end
 
       def cached?(table_name)
-        if @cache.nil?
-          # If `check_schema_cache_dump_version` is enabled we can't load
-          # the schema cache dump without connecting to the database.
-          unless self.class.check_schema_cache_dump_version
-            @cache = load_cache(nil)
-          end
-        end
+        # If `check_schema_cache_dump_version` is enabled we can't load
+        # the schema cache dump without connecting to the database.
+        cache(nil) unless self.class.check_schema_cache_dump_version
 
         @cache&.cached?(table_name)
       end
@@ -118,7 +114,14 @@ module ActiveRecord
           return unless possible_cache_available?
 
           # Check we can find one
-          return unless new_cache = SchemaCache._load_from(@cache_path)
+          begin
+            return unless new_cache = SchemaCache._load_from(@cache_path)
+          rescue => error
+            # e.g. truncated, or references a class removed by a Rails upgrade.
+            warn "Ignoring #{@cache_path} because it could not be loaded: #{error.class}: #{error.message}"
+            ActiveSupport.error_reporter.report(error, source: "active_record.schema_cache", context: { path: @cache_path })
+            return
+          end
 
           if self.class.check_schema_cache_dump_version
             begin
@@ -223,7 +226,8 @@ module ActiveRecord
       end
     end
 
-    # = Active Record Connection Adapters Schema Cache
+    # Active Record Connection Adapters Schema Cache
+    # ==============================================
     class SchemaCache
       def self._load_from(filename) # :nodoc:
         return unless File.file?(filename)
@@ -299,7 +303,7 @@ module ActiveRecord
       def init_from_schema_json(coder, references)
         @columns          = coder["columns"].transform_values { |columns| columns.map { |i| references[i] } }
         @columns_hash     = @columns.transform_values { |columns| columns.index_by(&:name) }
-        @primary_keys     = coder["primary_keys"]
+        @primary_keys     = coder["primary_keys"].dup
         @data_sources     = coder["data_sources"].index_with { true }
         @indexes          = (coder["indexes"] || {}).transform_values { |indexes| indexes.map { |i| references[i] } }
         @version          = coder["version"]
@@ -336,7 +340,7 @@ module ActiveRecord
         end
       end
 
-      # Add internal cache for table with +table_name+.
+      # Add internal cache for table with `table_name`.
       def add(pool, table_name)
         pool.with_connection do
           if data_source_exists?(pool, table_name)
@@ -398,7 +402,7 @@ module ActiveRecord
         [@columns, @columns_hash, @primary_keys, @data_sources].sum(&:size)
       end
 
-      # Clear out internal caches for the data source +name+.
+      # Clear out internal caches for the data source `name`.
       def clear_data_source_cache!(_connection, name)
         @columns.delete name
         @columns_hash.delete name

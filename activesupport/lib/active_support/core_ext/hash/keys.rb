@@ -1,4 +1,3 @@
-# :markup: markdown
 # frozen_string_literal: true
 
 class Hash
@@ -11,13 +10,13 @@ class Hash
   # # => {"name"=>"Rob", "age"=>"28"}
   # ```
   def stringify_keys
-    transform_keys { |k| Symbol === k ? k.name : k.to_s }
+    transform_keys(&:to_s)
   end
 
   # Destructively converts all keys to strings. Same as
   # `stringify_keys`, but modifies `self`.
   def stringify_keys!
-    transform_keys! { |k| Symbol === k ? k.name : k.to_s }
+    transform_keys!(&:to_s)
   end
 
   # Returns a new hash with all keys converted to symbols, as long as
@@ -93,14 +92,14 @@ class Hash
   # # => {"person"=>{"name"=>"Rob", "age"=>"28"}}
   # ```
   def deep_stringify_keys
-    deep_transform_keys { |k| Symbol === k ? k.name : k.to_s }
+    deep_transform_keys(&:to_s)
   end
 
   # Destructively converts all keys to strings.
   # This includes the keys from the root hash and from all
   # nested hashes and arrays.
   def deep_stringify_keys!
-    deep_transform_keys! { |k| Symbol === k ? k.name : k.to_s }
+    deep_transform_keys!(&:to_s)
   end
 
   # Returns a new hash with all keys converted to symbols, as long as
@@ -129,9 +128,11 @@ class Hash
     def _deep_transform_keys_in_object(object, &block)
       case object
       when Hash
-        object.each_with_object(self.class.new) do |(key, value), result|
+        result = self.class.new
+        object.each do |key, value|
           result[yield(key)] = _deep_transform_keys_in_object(value, &block)
         end
+        result
       when Array
         object.map { |e| _deep_transform_keys_in_object(e, &block) }
       else

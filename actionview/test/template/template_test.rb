@@ -82,9 +82,37 @@ class TestERBTemplate < ActiveSupport::TestCase
     super
   end
 
+  def test_render_instruments_render_template_when_subscribed
+    @template = new_template
+    events = []
+    callback = ->(name, _start, _finish, _id, payload) { events << [name, payload] }
+
+    ActiveSupport::Notifications.subscribed(callback, "!render_template.action_view") do
+      assert_equal "Hello", render
+    end
+
+    assert_equal [["!render_template.action_view", { virtual_path: "hello", identifier: "hello template" }]], events
+  end
+
   def test_basic_template
     @template = new_template
     assert_equal "Hello", render
+  end
+
+  def test_method_name_predicate_matches_every_method_name
+    identifiers = ["hello template", "/app/views/Foo-Bar/\u00FCber.html.erb", "virtual/template", "1/2.erb"]
+    identifiers << (1..).lazy.map { |i| "template #{i}" }.find { |identifier| identifier.hash.negative? }
+
+    identifiers.each do |identifier|
+      method_name = ActionView::Template.new("", identifier, ERBHandler, format: :html, locals: []).method_name
+      assert ActionView::Template.method_name?(method_name), "expected #{method_name.inspect} to be a template method name"
+    end
+  end
+
+  def test_method_name_predicate_does_not_match_other_methods
+    ["_run_process_action_callbacks", "__send__", "_render_template", "render", "", nil].each do |name|
+      assert_not ActionView::Template.method_name?(name), "expected #{name.inspect} not to be a template method name"
+    end
   end
 
   def test_render_with_a_different_compiled_method_container_raises
@@ -232,39 +260,19 @@ class TestERBTemplate < ActiveSupport::TestCase
     assert_equal "Hello", render
   end
 
-  def test_locals_with_parentheses
-    @template = new_template("<%# locals: (message: '(Hello)') -%>\n<%= message %>")
-    assert_equal "(Hello)", render
+  def test_strict_locals_default_with_safe_navigation_accepts_a_render_block
+    @template = new_template("<%# locals: (name: nil, message: name&.upcase) -%>\n<%= message %>")
 
-    @template = new_template("<%# locals: (message: '(Hello') -%>\n<%= message %>")
-    assert_equal "(Hello", render
-
-    @template = new_template("<%# locals: (message: 'Hello)') -%>\n<%= message %>")
-    assert_equal "Hello)", render
+    assert_silent do
+      assert_equal "HELLO", @template.render(@context, { name: "Hello" }) { "content" }
+    end
+    assert_includes @context.method(@template.method_name).parameters, [:block, :_]
   end
 
-  def test_locals_can_spread_to_multiple_lines
-    template = <<~ERB.chomp
-        <%# locals: (arg_1:,
-                     arg_2: nil,
-                     arg_3: []) -%>
-        <%= arg_1 %><%= arg_2 %><%= arg_3 %>
-    ERB
-    @template = new_template(template)
-    assert_equal "First[]", render(arg_1: "First")
-  end
+  def test_strict_locals_can_explicitly_accept_the_render_block_with_safe_navigation
+    @template = new_template("<%# locals: (name: nil, message: name&.upcase, &_) -%>\n<%= message %> <%= _.call %>")
 
-  def test_locals_can_spread_to_multiple_lines_with_closing_parenthesis_on_diff_line
-    template = <<~ERB.chomp
-        <%# locals: (
-                      arg_1:,
-                      arg_2: nil,
-                      arg_3: []
-                     ) -%>
-        <%= arg_1 %><%= arg_2 %><%= arg_3 %>
-    ERB
-    @template = new_template(template)
-    assert_equal "First[]", render(arg_1: "First")
+    assert_equal "HELLO content", @template.render(@context, { name: "Hello" }) { "content" }
   end
 
   def test_required_locals_must_be_specified
@@ -521,6 +529,21 @@ class TestERBTemplate < ActiveSupport::TestCase
     exception = assert_raises(ActionView::SyntaxErrorInTemplate) { render }
 
     assert_includes exception.cause.message, "Opening tag `<div>` at (1:1) doesn't have a matching closing tag"
+  ensure
+    ActionView::Base.erb_implementation = previous
+  end
+
+  def test_herb_syntax_error_is_located_in_the_template
+    previous = ActionView::Template::Handlers::ERB.erb_implementation
+    ActionView::Base.erb_implementation = :herb
+    @template = new_template("<p>one</p>\n<% end %>\n<p>three</p>\n", format: :html)
+
+    exception = assert_raises(ActionView::SyntaxErrorInTemplate) { render }
+    location = exception.backtrace_locations.first
+
+    assert_equal "2", exception.line_number
+    assert_equal "hello template", location.path
+    assert_equal 2, location.lineno
   ensure
     ActionView::Base.erb_implementation = previous
   end

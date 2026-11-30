@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionText
   # # Action Text Content
   #
@@ -87,7 +85,7 @@ module ActionText
     #     content.attachables # => [attachable]
     def attachables
       @attachables ||= attachment_nodes.map do |node|
-        ActionText::Attachable.from_node(node)
+        attachable_for_node(node)
       end
     end
 
@@ -104,7 +102,7 @@ module ActionText
         end
         block.call(attachment_for_node(node, **options))
       end
-      self.class.new(content, canonicalize: false)
+      self.class.new(content, canonicalize: false).tap { |rendered| rendered.attachables_by_sgid = attachables_by_sgid }
     end
 
     def render_attachment_galleries(&block)
@@ -145,8 +143,13 @@ module ActionText
     # URLs. This requires a rendering context (e.g., controller or mailer action) and will raise if
     # URL generation fails.
     #
-    # NOTE: that the returned string is not HTML safe and should not be rendered in
+    # NOTE: The returned string is not HTML safe and should not be rendered in
     # browsers without additional sanitization.
+    #
+    # NOTE: Links with unsafe protocols like `javascript:` are stripped from the returned
+    # Markdown on a best-effort basis. Markdown renderers do not all parse Markdown the same way,
+    # so HTML rendered from the Markdown should not be displayed in browsers without additional
+    # sanitization.
     def to_markdown(attachment_links: false)
       render_attachments(with_full_attributes: false) { |attachment|
         ActionText::MarkdownConversion.render_attachment(attachment, attachment_links: attachment_links)
@@ -204,6 +207,9 @@ module ActionText
       end
     end
 
+    protected
+      attr_writer :attachables_by_sgid
+
     private
       def attachment_nodes
         @attachment_nodes ||= fragment.find_all(ActionText::Attachment.tag_name)
@@ -214,12 +220,30 @@ module ActionText
       end
 
       def attachment_for_node(node, with_full_attributes: true)
-        attachment = ActionText::Attachment.from_node(node)
+        sgid = node["sgid"]
+        attachable = attachables_by_sgid[sgid] if sgid.present?
+        attachment = ActionText::Attachment.from_node(node, attachable)
         with_full_attributes ? attachment.with_full_attributes : attachment
       end
 
+      def attachable_for_node(node)
+        sgid = node["sgid"]
+
+        if sgid.present? && attachables_by_sgid.key?(sgid)
+          attachables_by_sgid[sgid]
+        else
+          ActionText::Attachable.from_node(node)
+        end
+      end
+
+      def attachables_by_sgid
+        @attachables_by_sgid ||= ActionText::Attachable.from_attachable_sgids(
+          attachment_nodes.filter_map { |node| node["sgid"].presence }
+        )
+      end
+
       def attachment_gallery_for_node(node)
-        ActionText::AttachmentGallery.from_node(node)
+        ActionText::AttachmentGallery.from_node(node, attachables_by_sgid)
       end
   end
 end

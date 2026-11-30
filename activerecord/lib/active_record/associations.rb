@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# :markup: rdoc
+
 module ActiveRecord
   # See ActiveRecord::Associations::ClassMethods for documentation.
   module Associations # :nodoc:
@@ -65,28 +67,40 @@ module ActiveRecord
     end
 
     def association_cached?(name) # :nodoc:
-      @association_cache.key?(name)
+      @association_cache&.key?(name) || false
     end
 
     def initialize_dup(*) # :nodoc:
-      @association_cache = {}
+      @association_cache = nil
       super
     end
 
+    def initialize_clone(other, ...) # :nodoc:
+      @association_cache = other.association_cache
+      super
+    end
+
+    protected
+      def association_cache # :nodoc:
+        @association_cache ||= {}
+      end
+
     private
+      # The cache is built on the first association access: most records
+      # are instantiated, read and discarded without touching an association.
       def init_internals
         super
-        @association_cache = {}
+        @association_cache = nil
       end
 
       # Returns the specified association instance if it exists, +nil+ otherwise.
       def association_instance_get(name)
-        (@association_cache ||= {})[name]
+        association_cache[name]
       end
 
       # Set the specified association instance.
       def association_instance_set(name, association)
-        @association_cache[name] = association
+        association_cache[name] = association
       end
 
       def deprecated_associations_api_guard(association, method_name)
@@ -800,7 +814,7 @@ module ActiveRecord
       # returning all the associated objects:
       #
       #   class Picture < ActiveRecord::Base
-      #     has_many :most_recent_comments, -> { order('id DESC').limit(10) }, class_name: 'Comment'
+      #     has_many :most_recent_comments, -> { order(id: :desc).limit(10) }, class_name: 'Comment'
       #   end
       #
       #   Picture.includes(:most_recent_comments).first.most_recent_comments # => returns all associated comments.
@@ -1411,10 +1425,10 @@ module ActiveRecord
         #   Please, check the class documentation above for details.
         #
         # Option examples:
-        #   has_many :comments, -> { order("posted_on") }
+        #   has_many :comments, -> { order(:posted_on) }
         #   has_many :comments, -> { includes(:author) }
-        #   has_many :people, -> { where(deleted: false).order("name") }, class_name: "Person"
-        #   has_many :tracks, -> { order("position") }, dependent: :destroy
+        #   has_many :people, -> { where(deleted: false).order(:name) }, class_name: "Person"
+        #   has_many :tracks, -> { order(:position) }, dependent: :destroy
         #   has_many :comments, dependent: :nullify
         #   has_many :tags, as: :taggable
         #   has_many :reports, -> { readonly }
@@ -1614,7 +1628,7 @@ module ActiveRecord
         #   has_one :credit_card, dependent: :destroy  # destroys the associated credit card
         #   has_one :credit_card, dependent: :nullify  # updates the associated records foreign
         #                                                 # key value to NULL rather than destroying it
-        #   has_one :last_comment, -> { order('posted_on desc') }, class_name: "Comment"
+        #   has_one :last_comment, -> { order(posted_on: :desc) }, class_name: "Comment"
         #   has_one :project_manager, -> { where(role: 'project_manager') }, class_name: "Person"
         #   has_one :attachment, as: :attachable
         #   has_one :boss, -> { readonly }
@@ -1939,7 +1953,7 @@ module ActiveRecord
         # Scope examples:
         #   has_and_belongs_to_many :projects, -> { includes(:milestones, :manager) }
         #   has_and_belongs_to_many :categories, ->(post) {
-        #     where("default_category = ?", post.default_category)
+        #     where(default_category: post.default_category)
         #   }
         #
         # ==== Extensions

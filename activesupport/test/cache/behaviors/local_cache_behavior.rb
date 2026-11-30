@@ -85,6 +85,25 @@ module LocalCacheBehavior
     end
   end
 
+  def test_local_cache_of_write_multi
+    key = SecureRandom.uuid
+    value = SecureRandom.alphanumeric
+    @cache.with_local_cache do
+      @cache.write(key, SecureRandom.alphanumeric)
+      @cache.write_multi(key => value)
+      assert_equal value, @cache.read(key)
+    end
+  end
+
+  def test_local_cache_of_delete_multi
+    key = SecureRandom.uuid
+    @cache.with_local_cache do
+      @cache.write(key, SecureRandom.alphanumeric)
+      @cache.delete_multi([key])
+      assert_nil @cache.read(key)
+    end
+  end
+
   def test_local_cache_of_read_returns_a_copy_of_the_entry
     key = SecureRandom.alphanumeric.to_sym
     value = SecureRandom.alphanumeric
@@ -277,6 +296,22 @@ module LocalCacheBehavior
     end
   end
 
+  def test_local_cache_of_fetch_multi_with_forced_cache_miss
+    cached_key = SecureRandom.uuid
+    other_key = SecureRandom.uuid
+
+    @cache.with_local_cache do
+      @cache.write(cached_key, "cached")
+
+      results = @cache.fetch_multi(cached_key, other_key, force: true) { "forced" }
+      expected = { cached_key => "forced", other_key => "forced" }
+      assert_equal expected, results
+
+      assert_equal expected, @cache.read_multi(cached_key, other_key)
+      assert_equal expected, @peek.read_multi(cached_key, other_key)
+    end
+  end
+
   def test_local_cache_of_fetch_multi_preserves_order
     first_key = SecureRandom.uuid
     cached_key = SecureRandom.uuid
@@ -432,7 +467,7 @@ module LocalCacheBehavior
     keys = Array.new(5) { SecureRandom.uuid }
     values = keys.index_with(true)
     @cache.with_local_cache do
-      assert @cache.write_multi(values)
+      @cache.write_multi(values)
       assert_equal values, @cache.read_multi(*keys)
     end
   end

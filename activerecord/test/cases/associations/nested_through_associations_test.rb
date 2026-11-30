@@ -481,6 +481,14 @@ class NestedThroughAssociationsTest < ActiveRecord::TestCase
     assert_not_empty scope.where("comments.type" => "SubSpecialComment")
   end
 
+  def test_has_many_through_with_sti_on_through_reflection_keeps_type_condition_when_through_scope_has_a_type_condition
+    post = posts(:sti_comments)
+    expected = [ratings(:special_comment_rating)]
+
+    assert_equal expected, post.special_comments_except_sub_ratings.to_a
+    assert_equal expected.map(&:id), Post.joins(:special_comments_except_sub_ratings).where(id: post.id).pluck("ratings.id")
+  end
+
   def test_has_many_through_with_sti_on_nested_through_reflection
     taggings = posts(:sti_comments).special_comments_ratings_taggings
     assert_equal [taggings(:special_comment_rating)], taggings

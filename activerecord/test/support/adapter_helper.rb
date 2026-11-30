@@ -38,6 +38,16 @@ module AdapterHelper
     end
   end
 
+  def supports_virtual_columns_in_primary_key?
+    return false unless supports_virtual_columns?
+
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+      !ActiveRecord::Base.lease_connection.mariadb?
+    else
+      current_adapter?(:PostgreSQLAdapter)
+    end
+  end
+
   def supports_non_unique_constraint_name?
     if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
       conn = ActiveRecord::Base.lease_connection
@@ -83,9 +93,7 @@ module AdapterHelper
     supports_insert_conflict_target?
     supports_optimizer_hints?
     supports_nulls_not_distinct?
-    supports_identity_columns?
     supports_virtual_columns?
-    supports_native_partitioning?
   ].each do |method_name|
     define_method method_name do
       ActiveRecord::Base.lease_connection.public_send(method_name)
@@ -118,6 +126,11 @@ module AdapterHelper
     else
       connection
     end
+  end
+
+  # The driver exception class behind a translated Active Record error.
+  def driver_error_class(error)
+    ractor_proxy? ? error.cause.cause.error_class : error.cause.class
   end
 
   # Detects whether the server side of the connection physically has a

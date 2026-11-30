@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "cases/helper"
-require "active_support/core_ext/object/with"
 
 module ActiveRecord
   module ConnectionAdapters
@@ -142,6 +141,38 @@ module ActiveRecord
 
       def test_columns_hash_for_existent_table
         assert_equal 3, @cache.columns_hash("courses").size
+      end
+
+      def test_connection_columns_record_their_slot_in_the_table
+        columns = @connection.columns("courses")
+        assert_equal (0...columns.size).to_a, columns.map(&:slot)
+      end
+
+      def test_columns_record_their_slot_in_the_table
+        columns = @cache.columns("courses")
+        assert_equal (0...columns.size).to_a, columns.map(&:slot)
+        assert_equal columns.map(&:slot), @cache.columns_hash("courses").values.map(&:slot)
+      end
+
+      def test_add_all_records_column_slots
+        cache = add_all_to_new_cache
+        columns = cache.columns(@pool, "courses")
+        assert_equal (0...columns.size).to_a, columns.map(&:slot)
+      end
+
+      def test_column_slots_survive_dump_and_load
+        cache = add_all_to_new_cache
+
+        ["yml", "dump", "json"].each do |ext|
+          tempfile = Tempfile.new(["schema_cache-", ".#{ext}"])
+          cache.dump_to(tempfile.path)
+
+          loaded = load_bound_reflection(tempfile.path)
+          columns = loaded.columns("courses")
+          assert_equal (0...columns.size).to_a, columns.map(&:slot), "column slots lost for .#{ext}"
+        ensure
+          tempfile&.unlink
+        end
       end
 
       def test_columns_hash_for_non_existent_table
@@ -492,6 +523,40 @@ module ActiveRecord
         end
       end
 
+      def test_load_ignores_a_dump_that_cannot_be_deserialized
+        Tempfile.create(["schema_cache-", format_extension]) do |tempfile|
+          File.binwrite(tempfile.path, undeserializable_dump)
+
+          cache = new_bound_reflection(tempfile.path)
+          report = nil
+          _, error = capture_io do
+            report = assert_error_reported { cache.load! }
+          end
+
+          assert_match(/Ignoring #{Regexp.escape(tempfile.path)} because it could not be loaded/, error)
+          assert_predicate report, :handled?
+          assert_equal "active_record.schema_cache", report.source
+          assert_equal tempfile.path, report.context[:path]
+          assert_not cache.cached?("courses")
+          assert_equal 3, cache.columns("courses").size
+        end
+      end
+
+      def test_cached_ignores_a_dump_that_cannot_be_deserialized_and_reports_only_once
+        Tempfile.create(["schema_cache-", format_extension]) do |tempfile|
+          File.binwrite(tempfile.path, undeserializable_dump)
+          reflection = SchemaReflection.new(tempfile.path)
+
+          SchemaReflection.with(check_schema_cache_dump_version: false) do
+            reports = capture_error_reports do
+              capture_io { 2.times { assert_not reflection.cached?("courses") } }
+            end
+
+            assert_equal 1, reports.size
+          end
+        end
+      end
+
       private
         def new_bound_reflection(filename = nil)
           BoundSchemaReflection.new(SchemaReflection.new(filename), @pool)
@@ -541,6 +606,13 @@ module ActiveRecord
         def load(data)
           Marshal.load(data)
         end
+
+        # References a class that no longer exists.
+        def undeserializable_dump
+          stub_const(self.class, :RemovedClass, Class.new, exists: false) do
+            Marshal.dump(self.class::RemovedClass.new)
+          end
+        end
     end
 
     class YamlFormatTest < ActiveRecord::TestCase
@@ -554,6 +626,10 @@ module ActiveRecord
         def load(data)
           YAML.unsafe_load(data)
         end
+
+        def undeserializable_dump
+          "--- !ruby/object:RemovedClass {}\n"
+        end
     end
 
     class JsonFormatTest < ActiveRecord::TestCase
@@ -566,6 +642,10 @@ module ActiveRecord
 
         def load(data)
           JSONSchemaCacheSerializer.load(data)
+        end
+
+        def undeserializable_dump
+          JSON.dump([{ "_type" => "removed_type" }])
         end
     end
   end

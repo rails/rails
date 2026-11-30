@@ -15,7 +15,7 @@ module Rails
       include AppName
       include BundleHelper
 
-      NODE_LTS_VERSION = "22.21.1"
+      NODE_LTS_VERSION = "26.13.1"
       BUN_VERSION = "1.0.1"
 
       JAVASCRIPT_OPTIONS = %w( importmap bun webpack esbuild rollup ).freeze
@@ -211,24 +211,24 @@ module Rails
         skip_javascript:     [:skip_hotwire],
       }.freeze
 
-      # ==== Options
+      # #### Options
       #
-      # [+:meta_options+]
-      #   A list of generator options which only serve to trigger other options.
-      #   These options should have no other effects, and will be treated
-      #   transparently when revoking other options.
+      # `:meta_options`
+      # :   A list of generator options which only serve to trigger other options.
+      # These options should have no other effects, and will be treated
+      # transparently when revoking other options.
       #
-      #   For example: --minimal implies both --skip-active-job and
-      #   --skip-active-storage. Also, --skip-active-job by itself implies
-      #   --skip-active-storage. If --skip-active-job is explicitly
-      #   specified, --no-skip-active-storage should raise an error. But, if
-      #   only --minimal is specified, --no-skip-active-storage should "undo"
-      #   the implied --skip-active-job. This can be accomplished by passing
-      #   <tt>meta_options: [:minimal]</tt>.
+      # :   For example: --minimal implies both --skip-active-job and
+      # --skip-active-storage. Also, --skip-active-job by itself implies
+      # --skip-active-storage. If --skip-active-job is explicitly
+      # specified, --no-skip-active-storage should raise an error. But, if
+      # only --minimal is specified, --no-skip-active-storage should "undo"
+      # the implied --skip-active-job. This can be accomplished by passing
+      # `meta_options: [:minimal]`.
       #
-      #   In contrast, --api is not a meta option because it does other things
-      #   besides implying options such as --skip-asset-pipeline. (And so --api
-      #   with --no-skip-asset-pipeline should raise an error.)
+      # :   In contrast, --api is not a meta option because it does other things
+      # besides implying options such as --skip-asset-pipeline. (And so --api
+      # with --no-skip-asset-pipeline should raise an error.)
       def imply_options(option_implications = OPTION_IMPLICATIONS, meta_options: [])
         option_reasons = {}
         option_implications.each do |reason, implications|
@@ -617,7 +617,7 @@ module Rails
 
       def dockerfile_build_packages
         # start with the essentials
-        packages = %w(build-essential git pkg-config libyaml-dev)
+        packages = %w(gcc g++ make git pkg-config libyaml-dev)
 
         # add database support
         packages << database.build_package unless skip_active_record?
@@ -636,9 +636,6 @@ module Rails
 
       def ci_packages
         dockerfile_build_packages - [
-          # GitHub Actions doesn't have build-essential,
-          # but it's a meta-packages and all its dependencies are already installed.
-          "build-essential",
           "git",
           "pkg-config",
           "libyaml-dev",

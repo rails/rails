@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# :markup: rdoc
+
 require "active_support/core_ext/string/access"
 require "active_support/core_ext/string/filters"
 require "openssl"
@@ -8,6 +10,10 @@ module ActiveRecord
   module ConnectionAdapters # :nodoc:
     module SchemaStatements
       EMPTY_METADATA = [].freeze # :nodoc:
+
+      def compatibility_behavior_for(migration_class) # :nodoc:
+        ActiveRecord::Migration::CompatibilityBehavior
+      end
 
       # Returns a hash of mappings from the abstract data types to the native
       # database types. See TableDefinition#column for details on the recognized
@@ -110,9 +116,10 @@ module ActiveRecord
 
       # Returns an array of +Column+ objects for the given table, or a Hash of them
       # keyed by table name when given an Array of tables.
+      #: (String | Symbol | Array[String | Symbol]) -> (Array[ActiveRecord::ConnectionAdapters::Column] | Hash[String, Array[ActiveRecord::ConnectionAdapters::Column]])
       def columns(table_name)
         result = fetch_column_definitions(Array(table_name).map(&:to_s)).to_h do |table, definitions|
-          [table, definitions.map { |field| new_column_from_field(table, field, definitions) }]
+          [table, definitions.each_with_index.map { |field, slot| new_column_from_field(table, field, definitions, slot) }]
         end
 
         table_name.is_a?(Array) ? result : result[table_name.to_s]
@@ -218,8 +225,9 @@ module ActiveRecord
       #   Set to true to avoid raising an error when the table already exists.
       #   Defaults to false.
       # [<tt>:as</tt>]
-      #   SQL to use to generate the table. When this option is used, the block is
-      #   ignored, as are the <tt>:id</tt> and <tt>:primary_key</tt> options.
+      #   SQL to use to generate the table. When this option is used, the
+      #   <tt>:id</tt> and <tt>:primary_key</tt> options are ignored. The block is
+      #   still evaluated, allowing indexes to be defined on the generated table.
       #
       # ====== Add a backend specific option to the generated SQL (MySQL)
       #
@@ -336,7 +344,9 @@ module ActiveRecord
           end
 
           td.columns.each do |column|
-            statements << change_column_comment_sql(table_name, column.name, column.comment) if column.comment.present?
+            if column_comment = column.options[:comment].presence
+              statements << change_column_comment_sql(table_name, column.name, column_comment)
+            end
           end
         end
 
@@ -702,10 +712,14 @@ module ActiveRecord
       #
       # ====== Creating a column with a specific algorithm and lock mode
       #
-      #  add_column(:users, :age, :integer, algorithm: :instant, lock: :none)
-      #  # ALTER TABLE `users` ADD `age` int ALGORITHM = INSTANT LOCK = NONE
+      #  add_column(:users, :age, :integer, algorithm: :inplace, lock: :none)
+      #  # ALTER TABLE `users` ADD `age` int, ALGORITHM = INPLACE, LOCK = NONE
       #
-      # Note: only supported by MySQL.
+      #  add_column(:users, :age, :integer, algorithm: :instant)
+      #  # ALTER TABLE `users` ADD `age` int, ALGORITHM = INSTANT
+      #
+      # Note: only supported by MySQL. MySQL rejects any +lock+ other than
+      # +:default+ when combined with <tt>algorithm: :instant</tt>.
       def add_column(table_name, column_name, type, **options)
         return if options[:if_not_exists] == true && column_exists?(table_name, column_name)
 
@@ -762,7 +776,7 @@ module ActiveRecord
         return if options[:if_exists] == true && !column_exists?(table_name, column_name)
 
         at = build_alter_table_definition(table_name)
-        at.remove_column(column_name)
+        at.remove_column(column_name, type, **options)
         execute_alter_table(at)
       end
 
@@ -1285,7 +1299,7 @@ module ActiveRecord
         return if options[:if_not_exists] == true && foreign_key_exists?(from_table, to_table, **options.slice(:column, :primary_key))
 
         at = build_alter_table_definition from_table
-        at.add_foreign_key to_table, options
+        at.add_foreign_key(to_table, **options)
 
         execute_alter_table(at)
       end
@@ -1325,10 +1339,8 @@ module ActiveRecord
         to_table ||= options[:to_table]
         return if options.delete(:if_exists) == true && !foreign_key_exists?(from_table, to_table, **options.slice(:column, :name))
 
-        fk_name_to_delete = foreign_key_for!(from_table, to_table: to_table, **options).name
-
         at = build_alter_table_definition from_table
-        at.drop_foreign_key fk_name_to_delete
+        at.remove_foreign_key(to_table, **options)
 
         execute_alter_table(at)
       end
@@ -1401,6 +1413,14 @@ module ActiveRecord
       #
       #   ALTER TABLE "products" ADD CONSTRAINT price_check CHECK (price > 0)
       #
+      # ====== Creating a not enforced check constraint (PostgreSQL 18+)
+      #
+      #   add_check_constraint :products, "price > 0", name: "price_check", enforced: false
+      #
+      # generates:
+      #
+      #   ALTER TABLE "products" ADD CONSTRAINT price_check CHECK (price > 0) NOT ENFORCED
+      #
       # The +options+ hash can include the following keys:
       # [<tt>:name</tt>]
       #   The constraint name. Defaults to <tt>chk_rails_<identifier></tt>.
@@ -1408,14 +1428,18 @@ module ActiveRecord
       #   Silently ignore if the constraint already exists, rather than raise an error.
       # [<tt>:validate</tt>]
       #   (PostgreSQL only) Specify whether or not the constraint should be validated. Defaults to +true+.
+      # [<tt>:enforced</tt>]
+      #   (PostgreSQL 18+) Specify whether or not the constraint should be enforced. Defaults to +true+.
+      #   When set to +false+, the constraint is created as +NOT ENFORCED+, meaning it is not
+      #   checked when rows are inserted or updated.
       def add_check_constraint(table_name, expression, if_not_exists: false, **options)
         return unless supports_check_constraints?
 
         options = check_constraint_options(table_name, expression, options)
-        return if if_not_exists && check_constraint_exists?(table_name, **options)
+        return if if_not_exists && check_constraint_exists?(table_name, **options.slice(:name))
 
         at = build_alter_table_definition(table_name)
-        at.add_check_constraint(expression, options)
+        at.add_check_constraint(expression, **options)
 
         execute_alter_table(at)
       end
@@ -1442,14 +1466,19 @@ module ActiveRecord
       def remove_check_constraint(table_name, expression = nil, if_exists: false, **options)
         return unless supports_check_constraints?
 
-        return if if_exists && !check_constraint_exists?(table_name, expression: expression, **options)
-
-        chk_name_to_delete = check_constraint_for!(table_name, expression: expression, **options).name
+        return if if_exists && !check_constraint_exists?(table_name, expression: expression, **options.slice(:name))
 
         at = build_alter_table_definition(table_name)
-        at.drop_check_constraint(chk_name_to_delete)
+        at.remove_check_constraint(expression, **options)
 
         execute_alter_table(at)
+      end
+
+      # Changes an existing check constraint on a table. Currently only the PostgreSQL
+      # adapter (version 19+) implements this; see
+      # PostgreSQL::SchemaStatements#change_check_constraint for details.
+      def change_check_constraint(table_name, **options)
+        raise NotImplementedError, "change_check_constraint is not implemented"
       end
 
       # Checks to see if a check constraint exists on a table for a given check constraint definition.
@@ -1475,8 +1504,9 @@ module ActiveRecord
         insert_versions_sql(versions) if versions.any?
       end
 
-      def internal_string_options_for_primary_key # :nodoc:
-        { primary_key: true }
+      # Whether to inject `default: nil` for an integer or bigint primary key.
+      def inject_legacy_primary_key_default?(type) # :nodoc:
+        [:integer, :bigint].include?(type)
       end
 
       def assume_migrated_upto_version(version)
@@ -1554,7 +1584,7 @@ module ActiveRecord
 
         values = columns_for_distinct(
           primary_key_columns,
-          relation.order_values
+          relation.effective_order_values
         )
 
         limited = relation.reselect(values).distinct!
@@ -1565,7 +1595,7 @@ module ActiveRecord
         if limited_ids.empty?
           relation.none!
         else
-          relation.where!(**Array(relation.primary_key).zip(limited_ids.transpose).to_h)
+          relation._where!(**Array(relation.primary_key).zip(limited_ids.transpose).to_h)
         end
 
         relation.limit_value = relation.offset_value = nil
@@ -1609,15 +1639,7 @@ module ActiveRecord
           table_name, index_name,
           options[:unique],
           column_names,
-          lengths: options[:length] || {},
-          orders: options[:order] || {},
-          opclasses: options[:opclass] || {},
-          where: options[:where],
-          type: options[:type],
-          using: options[:using],
-          include: options[:include],
-          nulls_not_distinct: options[:nulls_not_distinct],
-          comment: options[:comment]
+          **index_definition_options(options)
         )
 
         [index, index_algorithm(options[:algorithm]), if_not_exists]
@@ -1780,6 +1802,15 @@ module ActiveRecord
 
         def valid_index_options
           [:unique, :length, :order, :opclass, :where, :type, :using, :comment, :algorithm, :include, :nulls_not_distinct]
+        end
+
+        def index_definition_options(options)
+          {
+            orders: options[:order] || {},
+            where: options[:where],
+            using: options[:using],
+            comment: options[:comment],
+          }
         end
 
         def options_for_index_columns(options)

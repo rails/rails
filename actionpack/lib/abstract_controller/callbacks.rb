@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module AbstractController
   # # Abstract Controller Callbacks
   #
@@ -31,9 +29,24 @@ module AbstractController
 
     DEFAULT_INTERNAL_METHODS = [:_run_process_action_callbacks].freeze # :nodoc:
 
+    # Implements call_direct so that before callbacks don't have to allocate
+    # a thunk per invocation (see ActiveSupport::Callbacks::Filters::Before).
+    class Terminator # :nodoc:
+      def call(controller, result_lambda)
+        result_lambda.call
+        controller.performed?
+      end
+
+      def call_direct(controller, user_callback, value)
+        user_callback.call(controller, value)
+        controller.performed?
+      end
+    end
+    TERMINATOR = Terminator.new.freeze # :nodoc:
+
     included do
       define_callbacks :process_action,
-                       terminator: ->(controller, result_lambda) { result_lambda.call; controller.performed? },
+                       terminator: TERMINATOR,
                        skip_after_callbacks_if_terminated: true
       class_attribute :raise_on_missing_callback_actions, instance_predicate: false, default: false
     end
@@ -80,13 +93,24 @@ module AbstractController
       # The basic idea is that `:only => :index` gets converted to `:if => proc {|c|
       # c.action_name == "index" }`.
       #
-      # Note that `:only` has priority over `:if` in case they are used together.
+      # When `:only` or `:except` is used together with `:if` or `:unless`, a
+      # callback runs only when all of them hold:
       #
-      #     only: :index, if: -> { true } # the :if option will be ignored.
+      #     before_action :authenticate, only: :index, if: -> { false } # never runs
       #
-      # Note that `:if` has priority over `:except` in case they are used together.
+      # A skip, however, applies as soon as any one of them holds: the action is
+      # one that `:only` names (or that `:except` does not), the `:if` is true, or
+      # the `:unless` is false. So it can reach actions the list leaves out:
       #
-      #     except: :index, if: -> { true } # the :except option will be ignored.
+      #     # Each of these skips :authenticate for every action.
+      #     skip_before_action :authenticate, only: :index, if: -> { true }
+      #     skip_before_action :authenticate, only: :index, unless: -> { false }
+      #     skip_before_action :authenticate, except: :index, if: -> { true }
+      #
+      # To skip a callback for some actions only when a condition holds, check
+      # both in one condition:
+      #
+      #     skip_before_action :authenticate, if: -> { action_name == "index" && public_listing? }
       #
       # #### Options
       # *   `only`   - The callback should be run only for this action.

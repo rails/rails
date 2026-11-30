@@ -485,9 +485,18 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal [:author_id], topics.group_values
   end
 
-  def test_default_order_deduplication
-    topics = Topic.default_order("id desc", "id desc")
-    assert_equal ["id desc"], topics.default_order_values
+  def test_fallback_order_deduplication
+    topics = Topic.fallback_order("id desc", "id desc")
+    assert_equal ["id desc"], topics.fallback_order_values
+  end
+
+  def test_order_with_table_name_does_not_modify_receiver
+    topics = Topic.all.load
+
+    assert_equal ["replies"], topics.order(:"replies.id").references_values
+    assert_equal ["replies"], topics.reorder("replies.id" => :desc).references_values
+    assert_equal ["replies"], topics.fallback_order(replies: { id: :desc }).references_values
+    assert_empty topics.references_values
   end
 
   def test_finding_with_reorder_by_aliased_attributes
@@ -892,6 +901,12 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal 1, Author.where(id: [decorator.new(author)]).to_a.length
   end
 
+  def test_where_id_with_list_of_delegated_ar_objects
+    decorator = Class.new(SimpleDelegator)
+    authors = Author.first(2)
+    assert_equal authors, Author.where(id: authors.map { |author| decorator.new(author) }).order(:id).to_a
+  end
+
   def test_where_relation_with_delegated_ar_object
     decorator = Class.new(SimpleDelegator)
     author = Post.last.author
@@ -1272,6 +1287,33 @@ class RelationTest < ActiveRecord::TestCase
     assert_not_predicate posts_with_limit_one, :loaded?
   end
 
+  def test_many_with_group
+    posts = Post.joins(:comments).group(:id)
+
+    assert_queries_count(1) do
+      assert_predicate posts, :many?
+    end
+    assert_not_predicate posts, :loaded?
+
+    assert_not_predicate posts.where(id: 1), :many?
+    assert_not_predicate posts.where(id: -1), :many?
+  end
+
+  def test_many_with_aggregate_select_and_group
+    posts = Post.select("posts.*, COUNT(comments.id) AS comments_count").joins(:comments).group(:id)
+
+    assert_predicate posts, :many?
+    assert_not_predicate posts.where(id: 1), :many?
+  end
+
+  def test_many_with_multiple_select_values
+    posts = Post.select("posts.*, 1 AS one")
+
+    assert_predicate posts, :many?
+    assert_predicate posts.limit(5), :many?
+    assert_not_predicate posts.where(id: 1), :many?
+  end
+
   def test_none?
     posts = Post.all
     assert_queries_count(1) do
@@ -1308,6 +1350,33 @@ class RelationTest < ActiveRecord::TestCase
     end
 
     assert_predicate posts, :loaded?
+  end
+
+  def test_one_with_group
+    posts = Post.joins(:comments).group(:id)
+
+    assert_queries_count(1) do
+      assert_not_predicate posts, :one?
+    end
+    assert_not_predicate posts, :loaded?
+
+    assert_operator Post.find(1).comments.count, :>, 1
+    assert_predicate posts.where(id: 1), :one?
+    assert_not_predicate posts.where(id: -1), :one?
+  end
+
+  def test_one_with_aggregate_select_and_group
+    posts = Post.select("posts.*, COUNT(comments.id) AS comments_count").joins(:comments).group(:id)
+
+    assert_not_predicate posts, :one?
+    assert_predicate posts.where(id: 1), :one?
+  end
+
+  def test_one_with_multiple_select_values
+    posts = Post.select("posts.*, 1 AS one")
+
+    assert_not_predicate posts, :one?
+    assert_predicate posts.where(id: 1), :one?
   end
 
   def test_one_with_destroy
@@ -1968,6 +2037,21 @@ class RelationTest < ActiveRecord::TestCase
     assert_not_predicate scope, :eager_loading?
   end
 
+  def test_order_doesnt_trigger_eager_loading_when_ordering_using_an_sql_literal_with_a_direction
+    scope = Post.includes(:comments).order(Arel.sql("1.0 * posts.tags_count").desc)
+    assert_not_predicate scope, :eager_loading?
+  end
+
+  def test_order_triggers_eager_loading_when_ordering_using_an_sql_literal_of_a_qualified_column
+    scope = Post.includes(:comments).order(Arel.sql("comments.id").desc)
+    assert_predicate scope, :eager_loading?
+    assert_not_empty scope.to_a
+
+    scope = Post.includes(:comments).order(Arel.sql("comments.id") => :desc)
+    assert_predicate scope, :eager_loading?
+    assert_not_empty scope.to_a
+  end
+
   def test_automatically_added_where_references
     scope = Post.where(comments: { body: "Bla" })
     assert_equal ["comments"], scope.references_values
@@ -2048,8 +2132,8 @@ class RelationTest < ActiveRecord::TestCase
     assert_nil relation.order_values.first
   end
 
-  def test_default_order
-    comments = posts(:welcome).comments.default_order(:body)
+  def test_fallback_order
+    comments = posts(:welcome).comments.fallback_order(:body)
     assert_equal [2, 1], comments.pluck(:id)
     assert_equal 2, comments.first.id
 
@@ -2058,13 +2142,93 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal 1, comments.first.id
   end
 
-  def test_reverse_order_reverses_default_order
+  def test_reverse_order_reverses_fallback_order
     # reverse_order should reverse the default order, just like a regular
     # order, rather than discarding it in favor of the primary key.
-    assert_equal Post.order("title ASC").reverse_order.ids, Post.default_order("title ASC").reverse_order.ids
+    assert_equal Post.order("title ASC").reverse_order.ids, Post.fallback_order("title ASC").reverse_order.ids
 
-    relation = Post.default_order("title ASC").reverse_order
+    relation = Post.fallback_order("title ASC").reverse_order
     assert_match(/ORDER BY title DESC/, relation.to_sql)
+  end
+
+  def test_unscope_fallback_order
+    relation = Post.fallback_order("title ASC").unscope(:fallback_order)
+    assert_empty relation.fallback_order_values
+    assert_no_match(/ORDER BY/, relation.to_sql)
+
+    relation_with_both = Post.order("id DESC").fallback_order("title ASC").unscope(:fallback_order)
+    assert_empty relation_with_both.fallback_order_values
+    assert_equal ["id DESC"], relation_with_both.order_values
+    assert_match(/ORDER BY id DESC/, relation_with_both.to_sql)
+  end
+
+  def test_unscope_order_preserves_fallback_order
+    relation = Post.order("id DESC").fallback_order("title ASC").unscope(:order)
+    assert_empty relation.order_values
+    assert_equal ["title ASC"], relation.fallback_order_values
+    assert_match(/ORDER BY title ASC/, relation.to_sql)
+  end
+
+  def test_unscope_order_and_fallback_order
+    relation = Post.order("id DESC").fallback_order("title ASC").unscope(:order, :fallback_order)
+    assert_empty relation.order_values
+    assert_empty relation.fallback_order_values
+    assert_no_match(/ORDER BY/, relation.to_sql)
+  end
+
+  def test_merge_with_unscope_fallback_order
+    merged = Post.fallback_order("title ASC").merge(Post.unscope(:fallback_order))
+    assert_empty merged.fallback_order_values
+    assert_no_match(/ORDER BY/, merged.to_sql)
+  end
+
+  def test_reorder_nil_with_fallback_order
+    relation = Post.fallback_order(:title).reorder(nil)
+    assert_empty relation.fallback_order_values
+    assert_no_match(/ORDER BY/, relation.to_sql)
+  end
+
+  def test_reorder_with_fallback_order
+    relation = Post.fallback_order(:title).reorder(:body)
+    assert_empty relation.fallback_order_values
+    assert_equal [Post.arel_table[:body].asc], relation.order_values
+    column = "#{Post.connection.quote_table_name('posts')}.#{Post.connection.quote_column_name('body')}"
+    assert_match(/ORDER BY #{Regexp.escape(column)} ASC/, relation.to_sql)
+  end
+
+  def test_reorder_with_hash_and_fallback_order
+    relation = Post.fallback_order(:title).reorder(body: :desc)
+    assert_empty relation.fallback_order_values
+    assert_equal [Post.arel_table[:body].desc], relation.order_values
+    column = "#{Post.connection.quote_table_name('posts')}.#{Post.connection.quote_column_name('body')}"
+    assert_match(/ORDER BY #{Regexp.escape(column)} DESC/, relation.to_sql)
+  end
+
+  def test_merge_with_reorder_nil_and_fallback_order
+    scope = Post.reorder(nil).fallback_order(:title)
+    merged = Post.all.merge(scope)
+    assert_equal scope.fallback_order_values, merged.fallback_order_values
+    column = "#{Post.connection.quote_table_name('posts')}.#{Post.connection.quote_column_name('title')}"
+    assert_match(/ORDER BY #{Regexp.escape(column)} ASC/, merged.to_sql)
+  end
+
+  def test_merge_fallback_order_overwrites_left_hand_fallback_order
+    left = Post.fallback_order(:title)
+    right = Post.fallback_order(:id)
+    merged = left.merge(right)
+
+    assert_equal right.fallback_order_values, merged.fallback_order_values
+    column = "#{Post.connection.quote_table_name('posts')}.#{Post.connection.quote_column_name('id')}"
+    assert_match(/ORDER BY #{Regexp.escape(column)} ASC/, merged.to_sql)
+  end
+
+  def test_merge_with_reorder_nil_clears_left_hand_fallback_order
+    left = Post.fallback_order(:title)
+    right = Post.reorder(nil)
+    merged = left.merge(right)
+
+    assert_empty merged.fallback_order_values
+    assert_no_match(/ORDER BY/, merged.to_sql)
   end
 
   def test_reorder_with_first
@@ -2173,6 +2337,19 @@ class RelationTest < ActiveRecord::TestCase
 
   test "find_by! requires at least one argument" do
     assert_raises(ArgumentError) { Post.all.find_by! }
+  end
+
+  test "where! takes bind values" do
+    assert_equal [1], Post.all.where!("id = ?", 1).pluck(:id)
+    assert_equal [1, 2], Post.all.where!("id = ? OR id = ?", 1, 2).order(:id).pluck(:id)
+    assert_equal [1, 2], Post.all.where!("id IN (?)", [1, 2]).order(:id).pluck(:id)
+    assert_equal [1], Post.all.where!("id = :id", id: 1).pluck(:id)
+  end
+
+  test "having! takes bind values" do
+    assert_equal [1], Post.group(:id).having!("id = ?", 1).pluck(:id)
+    assert_equal [1, 2], Post.group(:id).having!("id IN (?)", [1, 2]).order(:id).pluck(:id)
+    assert_equal [1], Post.group(:id).having!("id = :id", id: 1).pluck(:id)
   end
 
   test "loaded relations cannot be mutated by multi value methods" do
@@ -2369,10 +2546,75 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal [posts(:authorless)], p0
     assert_equal [posts(:thinking)], p1
 
-    comments = Comment.merge(p0).unscope(where: :author_id).where(post: p1)
+    comments = Comment.merge(p0).unscope(where: { posts: :author_id }).where(post: p1)
 
     assert_not_equal p0.first.comments, comments
     assert_equal p1.first.comments, comments
+  end
+
+  def test_unscope_merge_does_not_unscope_joined_table_column
+    expected = Post.joins(:comments).where(comments: { body: "test" })
+    relation = Post.joins(:comments).where(body: "post", comments: { body: "test" }).merge(Post.unscope(where: :body))
+
+    assert_equal expected.where_clause, relation.where_clause
+    assert_equal expected.to_sql, relation.to_sql
+  end
+
+  def test_unscope_merge_array_containing_hash
+    expected = Post.joins(:comments)
+    relation = Post.joins(:comments).where(body: "post", comments: { body: "test" }).merge(Post.unscope(where: [:body, { comments: :body }]))
+
+    assert_equal expected.where_clause, relation.where_clause
+    assert_equal expected.to_sql, relation.to_sql
+  end
+
+  def test_unscope_merge_array_containing_arel_attribute
+    expected = Post.joins(:comments)
+    relation = Post.joins(:comments).where(body: "post", comments: { body: "test" }).merge(Post.unscope(where: [:body, Comment.arel_table[:body]]))
+
+    assert_equal expected.where_clause, relation.where_clause
+    assert_equal expected.to_sql, relation.to_sql
+  end
+
+  def test_unscope_unqualified_column_removing_conditions_on_other_tables_is_deprecated
+    relation = Post.joins(:comments).where(body: "post", comments: { body: "test" })
+
+    unscoped = assert_deprecated(/also removes conditions on other tables \(comments\.body\)/, ActiveRecord.deprecator) do
+      relation.unscope(where: :body)
+    end
+
+    assert_predicate unscoped.where_clause, :empty?
+  end
+
+  def test_unscope_unqualified_column_only_on_own_table_is_not_deprecated
+    relation = Post.joins(:comments).where(body: "post", comments: { post_id: 1 })
+
+    unscoped = assert_not_deprecated(ActiveRecord.deprecator) do
+      relation.unscope(where: :body)
+    end
+
+    assert_equal Post.joins(:comments).where(comments: { post_id: 1 }).where_clause, unscoped.where_clause
+  end
+
+  def test_unscope_qualified_column_on_other_table_is_not_deprecated
+    relation = Post.joins(:comments).where(body: "post", comments: { body: "test" })
+    expected = Post.joins(:comments).where(body: "post").where_clause
+
+    assert_not_deprecated(ActiveRecord.deprecator) do
+      assert_equal expected, relation.unscope(where: "comments.body").where_clause
+      assert_equal expected, relation.unscope(where: { comments: :body }).where_clause
+      assert_equal expected, relation.unscope(where: Comment.arel_table[:body]).where_clause
+    end
+  end
+
+  def test_rewhere_is_not_deprecated_for_column_on_other_tables
+    relation = Post.joins(:comments).where(body: "post", comments: { body: "test" })
+
+    rewhered = assert_not_deprecated(ActiveRecord.deprecator) do
+      relation.rewhere(body: "other")
+    end
+
+    assert_equal Post.joins(:comments).where(comments: { body: "test" }).where(body: "other").where_clause, rewhered.where_clause
   end
 
   def test_unscope_with_unknown_column

@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "pp"
 
 require "action_view"
@@ -65,6 +63,12 @@ module ActionDispatch
           editor.url_for(translate_path_for_editor(absolute_path), line)
         end
       end
+    end
+
+    def content_security_policy_nonce
+      @request&.content_security_policy_nonce
+    rescue StandardError
+      nil
     end
 
     def protect_against_forgery?

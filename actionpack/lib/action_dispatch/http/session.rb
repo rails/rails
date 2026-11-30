@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "active_support/core_ext/hash/keys"
 require "rack/session/abstract/id"
 
@@ -194,7 +192,7 @@ module ActionDispatch
       # Deletes given key from the session.
       def delete(key)
         load_for_delete!
-        @delegate.delete key.to_s
+        @delegate.delete(key.to_s)
       end
 
       # Returns value of the given key from the session, or raises `KeyError` if can't

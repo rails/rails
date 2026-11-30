@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "singleton"
 require "action_dispatch/deprecator"
 require "active_support/core_ext/string/filters"
@@ -223,7 +221,7 @@ module Mime
       # all media-type parameters need to be before the q-parameter
       # https://www.rfc-editor.org/rfc/rfc7231#section-5.3.2
       PARAMETER_SEPARATOR_REGEXP = /;\s*q="?/
-      ACCEPT_HEADER_REGEXP = /[^,\s"](?:[^,"]|"[^"]*")*/
+      ACCEPT_HEADER_REGEXP = /[^,\s"](?:[^,"]|"(?:\\.|[^"\\])*")*/
 
       def on_change(&block) # :nodoc:
         @on_change_callbacks << block
@@ -237,6 +235,7 @@ module Mime
       def lookup(string)
         lookup = Mime.lookup_by_string
         return lookup[string] if lookup.key?(string)
+        return WILDCARD if string == "*/*"
 
         # fallback to the media-type without parameters if it was not found
         string = string.split(";", 2)[0]&.rstrip
@@ -354,6 +353,12 @@ module Mime
       freeze
     end
 
+    # Returned when looking up `*/*`, the Accept header of most non-browser
+    # clients, instead of building an equal instance on each request. Unlike
+    # Mime::ALL, it's a plain unregistered type.
+    WILDCARD = new("*/*")
+    private_constant :WILDCARD
+
     def to_s
       @string
     end
@@ -380,9 +385,14 @@ module Mime
 
     def ==(mime_type)
       return false unless mime_type
-      (@synonyms + [ self ]).any? do |synonym|
-        synonym.to_s == mime_type.to_s || synonym.to_sym == mime_type.to_sym
-      end
+      # `format == :json` is the common call. Compare the symbol directly.
+      return true if mime_type.is_a?(Symbol) && @symbol == mime_type
+
+      mime_string = mime_type.to_s
+      return true if @string == mime_string || @synonyms.include?(mime_string)
+
+      mime_symbol = mime_type.to_sym
+      @symbol == mime_symbol || @synonyms.any? { |synonym| synonym.to_sym == mime_symbol }
     end
 
     def eql?(other)

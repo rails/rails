@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "stringio"
 require "uri"
 require "rack/test"
@@ -83,7 +81,7 @@ module ActionDispatch
           end
 
         if [ :HTTP_REFERER, "HTTP_REFERER" ].none? { |key| headers.key? key }
-          headers["HTTP_REFERER"] = request.url
+          headers = headers.merge("HTTP_REFERER" => request.url)
         end
 
         public_send(method, response.location, headers: headers, **args)
@@ -398,21 +396,79 @@ module ActionDispatch
         @integration_session = nil
       end
 
-      %w(get post patch put head delete query cookies assigns follow_redirect!).each do |method|
-        # reset the html_document variable, except for cookies/assigns calls
-        unless method == "cookies" || method == "assigns"
-          reset_html_document = "@html_document = nil"
-        end
+      def get(...)
+        @html_document = nil
+        result = integration_session.get(...)
+        copy_session_variables!
+        result
+      end
 
-        module_eval <<~RUBY, __FILE__, __LINE__ + 1
-          def #{method}(...)
-            #{reset_html_document}
+      def post(...)
+        @html_document = nil
+        result = integration_session.post(...)
+        copy_session_variables!
+        result
+      end
 
-            result = integration_session.#{method}(...)
-            copy_session_variables!
-            result
-          end
-        RUBY
+      def patch(...)
+        @html_document = nil
+        result = integration_session.patch(...)
+        copy_session_variables!
+        result
+      end
+
+      def put(...)
+        @html_document = nil
+        result = integration_session.put(...)
+        copy_session_variables!
+        result
+      end
+
+      def head(...)
+        @html_document = nil
+        result = integration_session.head(...)
+        copy_session_variables!
+        result
+      end
+
+      def delete(...)
+        @html_document = nil
+        result = integration_session.delete(...)
+        copy_session_variables!
+        result
+      end
+
+      def options(...)
+        @html_document = nil
+        result = integration_session.options(...)
+        copy_session_variables!
+        result
+      end
+
+      def query(...)
+        @html_document = nil
+        result = integration_session.query(...)
+        copy_session_variables!
+        result
+      end
+
+      def follow_redirect!(...)
+        @html_document = nil
+        result = integration_session.follow_redirect!(...)
+        copy_session_variables!
+        result
+      end
+
+      def cookies(...)
+        result = integration_session.cookies(...)
+        copy_session_variables!
+        result
+      end
+
+      def assigns(...)
+        result = integration_session.assigns(...)
+        copy_session_variables!
+        result
       end
 
       # Open a new session instance. If a block is given, the new session is yielded
@@ -655,12 +711,12 @@ module ActionDispatch
   # Calling TestResponse#parsed_body on the response parses the response body
   # based on the last response MIME type.
   #
-  # Out of the box, only `:json` is supported. But for any custom MIME types
+  # Out of the box, only `:html` and `:json` are supported. But for any custom MIME types
   # you've registered, you can add your own encoders with:
   #
-  #     ActionDispatch::IntegrationTest.register_encoder :wibble,
-  #       param_encoder: -> params { params.to_wibble },
-  #       response_parser: -> body { body }
+  #     ActionDispatch::IntegrationTest.register_encoder :csv,
+  #       param_encoder: -> params { params.map(&:to_csv).join("\n") },
+  #       response_parser: -> body { CSV.parse(body) }
   #
   # Where `param_encoder` defines how the params should be encoded and
   # `response_parser` defines how the response body should be parsed through
@@ -707,6 +763,29 @@ module ActionDispatch
           @@app = app
         end
 
+        ##
+        # :call-seq:
+        #     register_encoder(mime_name, param_encoder: nil, response_parser: nil, content_type: nil)
+        #
+        # Registers an encoder used to parse the response body returned by
+        # TestResponse#parsed_body. IntegrationTest encodes and parses `:html`
+        # and `:json` requests by default.
+        #
+        # #### Arguments
+        #
+        # *   `mime_name` - The MIME-compatible name
+        #
+        # #### Options
+        #
+        # *   `:param_encoder` - A callable that accepts a Hash and returns an encoded value
+        # *   `:response_parser` - A callable that accepts the body String and returns a parsed value
+        # *   `:content_type` - The String MIME type of the request body
+        #
+        # #### Example
+        #
+        #     ActionDispatch::IntegrationTest.register_encoder :csv,
+        #       param_encoder: -> params { params.map(&:to_csv).join("\n") },
+        #       response_parser: -> body { CSV.parse(body) }
         def register_encoder(*args, **options)
           RequestEncoder.register_encoder(*args, **options)
         end

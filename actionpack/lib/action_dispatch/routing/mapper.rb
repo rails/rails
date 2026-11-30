@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "active_support/core_ext/hash/slice"
 require "active_support/core_ext/enumerable"
 require "active_support/core_ext/array/extract_options"
@@ -266,9 +264,10 @@ module ActionDispatch
             when Regexp
               { requirements: { format: formatted },
                 defaults:     { format: nil } }
-            when String
-              { requirements: { format: Regexp.compile(formatted) },
-                defaults:     { format: formatted } }
+            when String, Symbol
+              format = formatted.to_s
+              { requirements: { format: Regexp.compile(format) },
+                defaults:     { format: format } }
             else
               { requirements: {}, defaults: {} }
             end
@@ -477,45 +476,8 @@ module ActionDispatch
         # :action
         # :   The route's action.
         #
-        # :param
-        # :   Overrides the default resource identifier `:id` (name of the dynamic
-        #     segment used to generate the routes). You can access that segment from
-        #     your controller using `params[<:param>]`. In your router:
-        #
-        #         resources :users, param: :name
-        #
-        #     The `users` resource here will have the following routes generated for it:
-        #
-        #         GET       /users(.:format)
-        #         POST      /users(.:format)
-        #         GET       /users/new(.:format)
-        #         GET       /users/:name/edit(.:format)
-        #         GET       /users/:name(.:format)
-        #         PATCH/PUT /users/:name(.:format)
-        #         DELETE    /users/:name(.:format)
-        #
-        #     You can override `ActiveRecord::Base#to_param` of a related model to
-        #     construct a URL:
-        #
-        #         class User < ActiveRecord::Base
-        #           def to_param
-        #             name
-        #           end
-        #         end
-        #
-        #         user = User.find_by(name: 'Phusion')
-        #         user_path(user)  # => "/users/Phusion"
-        #
         # :path
         # :   The path prefix for the routes.
-        #
-        # :module
-        # :   The namespace for :controller.
-        #
-        #         match 'path', to: 'c#a', module: 'sekret', controller: 'posts', via: :get
-        #         # => Sekret::PostsController
-        #
-        #     See `Scoping#namespace` for its scope equivalent.
         #
         # :as
         # :   The name used to generate routing helpers.
@@ -1195,7 +1157,7 @@ module ActionDispatch
         # Allows you to set default parameters for a route, such as this:
         #
         #     defaults id: 'home' do
-        #       match 'scoped_pages/(:id)', to: 'pages#show'
+        #       get 'scoped_pages/(:id)', to: 'pages#show'
         #     end
         #
         # Using this, the `:id` parameter here will default to 'home'.
@@ -1665,7 +1627,33 @@ module ActionDispatch
         #     disable it by supplying `false`.
         #
         # :param
-        # :   Allows you to override the default param name of `:id` in the URL.
+        # :   Overrides the default resource identifier `:id` (name of the dynamic
+        #     segment used to generate the routes). You can access that segment from
+        #     your controller using `params[<:param>]`. In your router:
+        #
+        #         resources :users, param: :name
+        #
+        #     The `users` resource here will have the following routes generated for it:
+        #
+        #         GET       /users(.:format)
+        #         POST      /users(.:format)
+        #         GET       /users/new(.:format)
+        #         GET       /users/:name/edit(.:format)
+        #         GET       /users/:name(.:format)
+        #         PATCH/PUT /users/:name(.:format)
+        #         DELETE    /users/:name(.:format)
+        #
+        #     You can override `ActiveRecord::Base#to_param` of a related model to
+        #     construct a URL:
+        #
+        #         class User < ActiveRecord::Base
+        #           def to_param
+        #             name
+        #           end
+        #         end
+        #
+        #         user = User.find_by(name: 'Phusion')
+        #         user_path(user)  # => "/users/Phusion"
         #
         #
         # ### Examples
@@ -1719,6 +1707,7 @@ module ActionDispatch
         # This will enable Rails to recognize paths such as `/photos/search` with GET,
         # and route to the search action of `PhotosController`. It will also create the
         # `search_photos_url` and `search_photos_path` route helpers.
+        #: [T] () { () -> T } -> T
         def collection(&block)
           unless resource_scope?
             raise ArgumentError, "can't use collection outside resource(s) scope"
@@ -1740,6 +1729,7 @@ module ActionDispatch
         # This will recognize `/photos/1/preview` with GET, and route to the preview
         # action of `PhotosController`. It will also create the `preview_photo_url` and
         # `preview_photo_path` helpers.
+        #: [T] () { () -> T } -> T
         def member(&block)
           unless resource_scope?
             raise ArgumentError, "can't use member outside resource(s) scope"
@@ -1802,6 +1792,7 @@ module ActionDispatch
           @scope = @scope.parent
         end
 
+        #: () -> bool?
         def shallow?
           !parent_resource.singleton? && @scope[:shallow]
         end
@@ -2272,7 +2263,7 @@ module ActionDispatch
         # through the concern:
         #
         #     concern :commentable do |options|
-        #       resources :comments, options
+        #       resources :comments, **options
         #     end
         #
         #     resources :posts, concerns: :commentable

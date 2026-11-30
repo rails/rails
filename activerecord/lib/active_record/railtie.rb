@@ -12,7 +12,8 @@ require "active_model/railtie"
 require "action_controller/railtie"
 
 module ActiveRecord
-  # = Active Record Railtie
+  # Active Record Railtie
+  # =====================
   class Railtie < Rails::Railtie # :nodoc:
     config.active_record = ActiveSupport::OrderedOptions.new
     config.active_record.encryption = ActiveSupport::OrderedOptions.new
@@ -318,6 +319,12 @@ To keep using the current cache store, you can turn off cache versioning entirel
       ActiveRecord::ConnectionAdapters::ConnectionPool.install_executor_hooks
     end
 
+    initializer "active_record.exclude_query_cache_from_live" do
+      ActiveSupport.on_load(:action_controller_live) do
+        exclude_execution_state_keys(:active_record_used_pools, :active_record_query_cache_enabled)
+      end
+    end
+
     initializer "active_record.add_watchable_files" do |app|
       path = app.paths["db"].first
       config.watchable_files.concat ["#{path}/schema.rb", "#{path}/structure.sql"]
@@ -458,9 +465,12 @@ To keep using the current cache store, you can turn off cache versioning entirel
       end
     end
 
-    initializer "active_record.share_configs" do
-      config.after_initialize do
+    initializer "active_record.ractorize" do
+      ActiveSupport.on_load(:before_ractorize) do
+        ActiveRecord::Base.descendants.each(&:make_reflections_shareable!)
+
         ActiveSupport::Ractors.make_shareable(ActiveRecord.query_transformers)
+        ActiveSupport::Ractors.make_shareable(ActiveRecord.schema_ignored_tables)
 
         ActiveSupport.on_load(:active_record) do
           ActiveRecord::Base.time_zone_aware_types.freeze
