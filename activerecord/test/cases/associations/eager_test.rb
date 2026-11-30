@@ -634,6 +634,14 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal [comments(:does_it_hurt)], assert_no_queries { author.special_post_comments }
   end
 
+  def test_preloading_sti_keeps_type_condition_when_association_scope_has_a_type_condition
+    post = Post.preload(:special_comments_except_sub, :special_comments_except_sub_ratings).find(posts(:sti_comments).id)
+
+    assert_equal [comments(:eager_sti_on_associations_s_comment1), comments(:eager_sti_on_associations_s_comment2)],
+      assert_no_queries { post.special_comments_except_sub.sort_by(&:id) }
+    assert_equal [ratings(:special_comment_rating)], assert_no_queries { post.special_comments_except_sub_ratings.to_a }
+  end
+
   def test_preloading_with_has_one_through_an_sti_with_after_initialize
     author_a = Author.create!(name: "A")
     author_b = Author.create!(name: "B")
