@@ -1205,7 +1205,7 @@ module ActiveRecord
               nulls_not_distinct = row[7]
               using = row[8]
               where = row[9]
-              storage_parameters = row[10]
+              storage_parameters = index_storage_parameters(inddef, where) if row[10]
               key_columns = decode_string_array(row[11])
               include_columns = key_columns.slice!(key_count..)
               include_definitions = decode_string_array(row[12]).drop(key_count)
@@ -1249,10 +1249,19 @@ module ActiveRecord
                 using: using.to_sym,
                 include: include_columns.presence,
                 nulls_not_distinct: nulls_not_distinct,
+                storage_parameters: storage_parameters,
                 comment: comment.presence,
                 valid: valid
               )
             end
+          end
+
+          # Cuts the storage parameters out of a pg_get_indexdef result, as
+          # PostgreSQL prints them. Only a WHERE clause can follow the WITH clause,
+          # so once it is removed, the last " WITH (" starts the storage parameters.
+          def index_storage_parameters(inddef, where)
+            inddef = inddef.delete_suffix(" WHERE #{where}") if where
+            inddef[(inddef.rindex(" WITH (") + " WITH (".size)...-1]
           end
 
           # Cuts the key list out of a pg_get_indexdef result by removing the
@@ -1262,7 +1271,7 @@ module ActiveRecord
           #     [NULLS NOT DISTINCT] [WITH (...)] [WHERE ...]
           def index_key_definition(inddef, using, where, storage_parameters, nulls_not_distinct, include_definitions)
             inddef = inddef.delete_suffix(" WHERE #{where}") if where
-            inddef = inddef[0, inddef.rindex(" WITH (")] if storage_parameters
+            inddef = inddef.delete_suffix(" WITH (#{storage_parameters})") if storage_parameters
             inddef = inddef.delete_suffix(" NULLS NOT DISTINCT") if nulls_not_distinct
             inddef = inddef.delete_suffix(" INCLUDE (#{include_definitions.join(", ")})") if include_definitions.any?
 
