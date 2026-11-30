@@ -1180,6 +1180,9 @@ Any transformation on a safe string, such as `downcase`, `gsub`, `strip`, or `un
 
 NOTE: Defined in `active_support/core_ext/string/output_safety.rb`.
 
+[`raw`]: https://api.rubyonrails.org/classes/ActionView/Helpers/OutputSafetyHelper.html#method-i-raw
+[String#html_safe]: https://api.rubyonrails.org/classes/String.html#method-i-html_safe
+
 
 
 ### `remove`
@@ -4283,7 +4286,7 @@ Active Support adds the `Digest::UUID` module for generating UUIDs (Universally 
 
 #### `uuid_v4`
 
-[`Digest::UUID.uuid_v4`][Digest::UUID.uuid_v4] generates a random UUID. It is a convenience wrapper around Ruby's built-in `SecureRandom.uuid`:
+[`Digest::UUID.uuid_v4`][Digest::UUID.uuid_v4] generates a *random* UUID. It is a convenience wrapper around Ruby's built-in `SecureRandom.uuid`:
 
 ```ruby
 Digest::UUID.uuid_v4 # => "b16f4bc7-2960-4e47-9d3f-a19c6f7174bd"
