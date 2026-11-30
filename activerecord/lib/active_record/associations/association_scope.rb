@@ -163,6 +163,16 @@ module ActiveRecord
 
           chain.first.keep_owner_conditions(scope, key_clause, fixed_clause)
 
+          # The STI type conditions of the other klasses in the chain, added
+          # after the association scope like the target klass's one from
+          # `klass.unscoped`, so that the association scope doesn't remove them.
+          chain.drop(1).each do |reflection|
+            klass = reflection.klass
+            if klass.finder_needs_type_condition?
+              scope._where!(klass.send(:type_condition, reflection.aliased_table))
+            end
+          end
+
           scope
         end
 

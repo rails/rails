@@ -239,13 +239,11 @@ module ActiveRecord
           keep_owner_conditions(klass_scope, Relation::WhereClause.empty, fixed_clause)
         end
 
-        # Merging the association scope drops the STI type condition when the
-        # scope has its own condition on the inheritance column. Add it back,
-        # as loading the association keeps it.
+        # Add the STI type condition after merging the association scope, so
+        # that it is not removed by a condition on the inheritance column in
+        # the scope, the same as loading the association.
         if klass.finder_needs_type_condition?
-          type_clause = Relation::WhereClause.new([klass.send(:type_condition, table)])
-          removed_type = type_clause - klass_scope.where_clause
-          klass_scope.where_clause += removed_type
+          klass_scope._where!(klass.send(:type_condition, table))
         end
 
         route.each_match do |origin_column, destination_column|
@@ -312,15 +310,11 @@ module ActiveRecord
         end
       end
 
-      # The klass's own scope on `table`: its STI type condition and default
-      # scopes, built on `table` (which may be an alias) like `klass.all` is
-      # built on its arel_table.
+      # The klass's default scopes, built on `table` (which may be an alias).
+      # The STI type condition isn't included, since a scope merged over this
+      # one would remove it. Callers add it after merging the association scope.
       def klass_join_scope(table, predicate_builder = nil) # :nodoc:
-        relation = build_scope(table, predicate_builder)
-        if klass.finder_needs_type_condition?
-          relation._where!(klass.send(:type_condition, table))
-        end
-        klass.scope_for_association(relation)
+        klass.scope_for_association(build_scope(table, predicate_builder))
       end
 
       def constraints
