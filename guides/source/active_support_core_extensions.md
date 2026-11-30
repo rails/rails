@@ -82,9 +82,7 @@ You can opt out of loading all core extensions by setting `config.active_support
 
 Active Support ships as its own gem and can be used in any Ruby project independently of Rails. You have fine-grained control over which Active Support extensions to load into your project.
 
-#### Cherry-picking a Single Extension
-
-You can load just the extension you need. For example, to use [`Hash#with_indifferent_access`](https://api.rubyonrails.org/classes/ActiveSupport/HashWithIndifferentAccess.html) where the keys `:foo` and `"foo"` are considered the same:
+You can cherry-pick and only load a single extension. For example, to use [`Hash#with_indifferent_access`](https://api.rubyonrails.org/classes/ActiveSupport/HashWithIndifferentAccess.html) where the keys `:foo` and `"foo"` are considered the same:
 
 ```ruby
 require "active_support/core_ext/hash/indifferent_access"
@@ -94,15 +92,11 @@ require "active_support/core_ext/hash/indifferent_access"
 
 NOTE: Throughout this guide, each extension includes a note indicating where it is defined, which tells you exactly what to `require`.
 
-#### Loading All Extensions for a Class
-
-To load all extensions for a given class, use `active_support/core_ext/<class>`:
+You can also loading all extensions for a given class using `active_support/core_ext/<class>`:
 
 ```ruby
 require "active_support/core_ext/hash"
 ```
-
-#### Loading All Core Extensions
 
 To load all core extensions at once:
 
@@ -111,8 +105,6 @@ require "active_support/core_ext"
 ```
 
 The above loads all of the extensions added to Ruby's built-in classes, but not the entire Active Support library.
-
-#### Loading All of Active Support
 
 To load the entire Active Support library:
 
@@ -677,7 +669,8 @@ The [`alias_attribute`][Module#alias_attribute] method creates an alias for a mo
 The new name is the first argument, the existing name is the second:
 
 ```ruby
-class User < ApplicationRecord
+class User
+  attr_accessor :email
   alias_attribute :login, :email
 end
 ```
@@ -1146,7 +1139,7 @@ Active Support addresses this with the concept of HTML-safe strings. By default,
 "hello".html_safe? # => false
 ```
 
-The `html_safe` method marks a string as safe for insertion into HTML without escaping:
+The [`html_safe`][String#html_safe] method marks a string as safe for insertion into HTML without escaping:
 
 ```ruby
 s = "hello".html_safe
@@ -1186,6 +1179,8 @@ anyone reading the template:
 Any transformation on a safe string, such as `downcase`, `gsub`, `strip`, or `underscore`, produces an unsafe string. The safety flag is always lost after a transformation, regardless of whether the content actually changed. On the other hand, calling `dup` or `clone` on a safe string preserves the safety flag.
 
 NOTE: Defined in `active_support/core_ext/string/output_safety.rb`.
+
+
 
 ### `remove`
 
@@ -3369,6 +3364,9 @@ Ruby's built-in `Range#cover?` (since Ruby 2.6) accepts range arguments and prov
 
 NOTE: Defined in `active_support/core_ext/range/compare_range.rb`.
 
+[Range#include?]: https://api.rubyonrails.org/classes/ActiveSupport/CompareWithRange.html#method-i-include-3F
+
+
 ### `overlaps?`
 
 The method [`Range#overlaps?`][Range#overlaps?] checks whether two given ranges have overlapping values:
@@ -3514,61 +3512,13 @@ NOTE: Defined in `active_support/core_ext/date_time/calculations.rb`.
 
 The following methods return a `Time` object if possible, otherwise a `DateTime`. If set, they honor the user time zone.
 
-##### `beginning_of_day`, `end_of_day`
-
 The methods [`beginning_of_day`][Date#beginning_of_day] and [`end_of_day`][Date#end_of_day] return a the timestamps with `00:00:00` and `23:59:59`, respectively:
-
-```ruby
-date = Date.new(2026, 5, 5)
-date.beginning_of_day # => Tue May 05 00:00:00 +0000 2026
-
-date = Date.new(2026, 5, 5)
-date.end_of_day # => Tue May 05 23:59:59 +0000 2026
-```
-
-`beginning_of_day` is aliased to [`at_beginning_of_day`][Date#at_beginning_of_day], [`midnight`][Date#midnight], [`at_midnight`][Date#at_midnight].
-
-NOTE: Defined in `active_support/core_ext/date/calculations.rb`.
-
-[Date#at_beginning_of_day]: https://api.rubyonrails.org/classes/Date.html#method-i-at_beginning_of_day
-[Date#at_midnight]: https://api.rubyonrails.org/classes/Date.html#method-i-at_midnight
-[Date#beginning_of_day]: https://api.rubyonrails.org/classes/Date.html#method-i-beginning_of_day
-[Date#end_of_day]: https://api.rubyonrails.org/classes/Date.html#method-i-end_of_day
-[Date#midnight]: https://api.rubyonrails.org/classes/Date.html#method-i-midnight
-
-INFO: `beginning_of_hour`, `end_of_hour`, `beginning_of_minute`, and `end_of_minute` are implemented for `Time` and `DateTime` but **not** `Date` as it does not make sense to request the beginning or end of an hour or minute on a `Date` instance.
-
-##### `beginning_of_hour`, `end_of_hour`
 
 The methods [`beginning_of_hour`][DateTime#beginning_of_hour] and [`end_of_hour`][DateTime#end_of_hour] return timestamps at `hh:00:00` and `hh:59:59`, respectively:
 
-```ruby
-date = DateTime.new(2026, 5, 5, 19, 55, 25)
-date.beginning_of_hour # => Tue May 05 19:00:00 +0000 2026
-date.end_of_hour       # => Tue May 05 19:59:59 +0000 2026
-```
-
-`beginning_of_hour` is aliased to [`at_beginning_of_hour`][DateTime#at_beginning_of_hour].
-
-NOTE: Defined in `active_support/core_ext/date_time/calculations.rb`.
-
-##### `beginning_of_minute`, `end_of_minute`
-
 The methods [`beginning_of_minute`][DateTime#beginning_of_minute] and [`end_of_minute`][DateTime#end_of_minute] return timestamps at `hh:mm:00` and `hh:mm:59`, respectively:
 
-```ruby
-date = DateTime.new(2026, 5, 5, 19, 55, 25)
-date.beginning_of_minute # => Tue May 05 19:55:00 +0000 2026
-date.end_of_minute       # => Tue May 05 19:55:59 +0000 2026
-```
-
-`beginning_of_minute` is aliased to [`at_beginning_of_minute`][DateTime#at_beginning_of_minute].
-
-NOTE: Defined in `active_support/core_ext/date_time/calculations.rb`.
-
-[DateTime#at_beginning_of_minute]: https://api.rubyonrails.org/classes/DateTime.html#method-i-at_beginning_of_minute
-[DateTime#beginning_of_minute]: https://api.rubyonrails.org/classes/DateTime.html#method-i-beginning_of_minute
-[DateTime#end_of_minute]: https://api.rubyonrails.org/classes/DateTime.html#method-i-end_of_minute
+See the [beginnings and ends](#beginnings-and-ends) section for code examples of the above methods.
 
 ##### `ago`, `since`
 
@@ -3913,6 +3863,58 @@ NOTE: Defined in `active_support/core_ext/date_and_time/calculations.rb`.
 
 ### Beginnings and Ends
 
+#### `beginning_of_minute`, `end_of_minute`
+
+The [`beginning_of_minute`][Time#beginning_of_minute] and `end_of_minute` methods return a value representing the start (`hh:mm:00`) and end (`hh:mm:59`) of the current minute:
+
+```ruby
+time = Time.new(2026, 5, 5, 14, 37, 25)
+time.beginning_of_minute # => Tue, 05 May 2026 14:37:00 UTC +00:00
+time.end_of_minute        # => Tue, 05 May 2026 14:37:59 UTC +00:00
+```
+
+`beginning_of_minute` is aliased as `at_beginning_of_minute`.
+
+NOTE: Available on `Time` and `DateTime` only.
+
+[Time#beginning_of_minute]: https://api.rubyonrails.org/classes/Time.html#method-i-beginning_of_minute
+
+#### `beginning_of_hour`, `end_of_hour`
+
+The [`beginning_of_hour`][Time#beginning_of_hour] and `end_of_hour` methods return a value representing the start (`hh:00:00`) and end (`hh:59:59`) of the current hour:
+
+```ruby
+time = Time.new(2026, 5, 5, 14, 37, 25)
+time.beginning_of_hour # => Tue, 05 May 2026 14:00:00 UTC +00:00
+time.end_of_hour        # => Tue, 05 May 2026 14:59:59 UTC +00:00
+```
+
+`beginning_of_hour` is aliased as `at_beginning_of_hour`.
+
+NOTE: Available on `Time` and `DateTime` only. `Date` has no hour component, so these methods do not apply to it.
+
+[Time#beginning_of_hour]: https://api.rubyonrails.org/classes/Time.html#method-i-beginning_of_hour
+
+#### `beginning_of_day`, `end_of_day`
+
+The [`beginning_of_day`][Date#beginning_of_day] and `end_of_day` methods return a value representing the start (`00:00:00`) and end (`23:59:59`) of the day. On `Date`, this actually converts the receiver into a time-zone-aware `Time`/`DateTime`, since a `Date` object has no time component to set:
+
+```ruby
+date = Date.new(2026, 5, 5)
+date.beginning_of_day # => Tue, 05 May 2026 00:00:00 UTC +00:00
+date.end_of_day        # => Tue, 05 May 2026 23:59:59 UTC +00:00
+
+time = Time.new(2026, 5, 5, 14, 30)
+time.beginning_of_day # => Tue, 05 May 2026 00:00:00 UTC +00:00
+time.end_of_day        # => Tue, 05 May 2026 23:59:59 UTC +00:00
+```
+
+`beginning_of_day` is aliased as `at_beginning_of_day`, `midnight`, and `at_midnight`.
+
+NOTE: Available on `Date`, `DateTime`, and `Time`.
+
+[Date#beginning_of_day]: https://api.rubyonrails.org/classes/Date.html#method-i-beginning_of_day
+
 #### `beginning_of_week`, `end_of_week`
 
 The methods [`beginning_of_week`][DateAndTime::Calculations#beginning_of_week]
@@ -3930,8 +3932,7 @@ d.end_of_week                 # => Sun, 10 May 2026
 d.beginning_of_week(:sunday)  # => Sun, 03 May 2026
 d.end_of_week(:sunday)        # => Sat, 09 May 2026
 ```
-
-There are alias for `beginning_of_week` to
+`beginning_of_week` is aliased to
 [`at_beginning_of_week`][DateAndTime::Calculations#at_beginning_of_week] and
 `end_of_week` to [`at_end_of_week`][DateAndTime::Calculations#at_end_of_week].
 
@@ -4017,58 +4018,6 @@ NOTE: Defined in `active_support/core_ext/date_and_time/calculations.rb`.
 [DateAndTime::Calculations#at_end_of_year]: https://api.rubyonrails.org/classes/DateAndTime/Calculations.html#method-i-at_end_of_year
 [DateAndTime::Calculations#beginning_of_year]: https://api.rubyonrails.org/classes/DateAndTime/Calculations.html#method-i-beginning_of_year
 [DateAndTime::Calculations#end_of_year]: https://api.rubyonrails.org/classes/DateAndTime/Calculations.html#method-i-end_of_year
-
-#### `beginning_of_day`, `end_of_day`
-
-The [`beginning_of_day`][Date#beginning_of_day] and `end_of_day` methods return a value representing the start (`00:00:00`) and end (`23:59:59`) of the day. On `Date`, this actually converts the receiver into a time-zone-aware `Time`/`DateTime`, since a `Date` object has no time component to set:
-
-```ruby
-date = Date.new(2026, 5, 5)
-date.beginning_of_day # => Tue, 05 May 2026 00:00:00 UTC +00:00
-date.end_of_day        # => Tue, 05 May 2026 23:59:59 UTC +00:00
-
-time = Time.new(2026, 5, 5, 14, 30)
-time.beginning_of_day # => Tue, 05 May 2026 00:00:00 UTC +00:00
-time.end_of_day        # => Tue, 05 May 2026 23:59:59 UTC +00:00
-```
-
-`beginning_of_day` is aliased as `at_beginning_of_day`, `midnight`, and `at_midnight`.
-
-NOTE: Available on `Date`, `DateTime`, and `Time`.
-
-[Date#beginning_of_day]: https://api.rubyonrails.org/classes/Date.html#method-i-beginning_of_day
-
-#### `beginning_of_hour`, `end_of_hour`
-
-The [`beginning_of_hour`][Time#beginning_of_hour] and `end_of_hour` methods return a value representing the start (`hh:00:00`) and end (`hh:59:59`) of the current hour:
-
-```ruby
-time = Time.new(2026, 5, 5, 14, 37, 25)
-time.beginning_of_hour # => Tue, 05 May 2026 14:00:00 UTC +00:00
-time.end_of_hour        # => Tue, 05 May 2026 14:59:59 UTC +00:00
-```
-
-`beginning_of_hour` is aliased as `at_beginning_of_hour`.
-
-NOTE: Available on `Time` and `DateTime` only. `Date` has no hour component, so these methods do not apply to it.
-
-[Time#beginning_of_hour]: https://api.rubyonrails.org/classes/Time.html#method-i-beginning_of_hour
-
-#### `beginning_of_minute`, `end_of_minute`
-
-The [`beginning_of_minute`][Time#beginning_of_minute] and `end_of_minute` methods return a value representing the start (`hh:mm:00`) and end (`hh:mm:59`) of the current minute:
-
-```ruby
-time = Time.new(2026, 5, 5, 14, 37, 25)
-time.beginning_of_minute # => Tue, 05 May 2026 14:37:00 UTC +00:00
-time.end_of_minute        # => Tue, 05 May 2026 14:37:59 UTC +00:00
-```
-
-`beginning_of_minute` is aliased as `at_beginning_of_minute`.
-
-NOTE: Available on `Time` and `DateTime` only.
-
-[Time#beginning_of_minute]: https://api.rubyonrails.org/classes/Time.html#method-i-beginning_of_minute
 
 #### `all_day`, `all_week`, `all_month`, `all_quarter`, and `all_year`
 
