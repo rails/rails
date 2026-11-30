@@ -251,16 +251,22 @@
 
     *Mueez Afzal*
 
-*   Return a UTC time from `Time.rfc3339` for strings with the "Z" UTC designator.
+*   Return a UTC time from `Time.rfc3339` for strings with the "Z" UTC designator
+    or the "-00:00" offset.
 
     ```ruby
     Time.rfc3339("2026-08-07T10:00:00Z")
     # Before: 2026-08-07 10:00:00 +0000 (utc? => false)
     # After:  2026-08-07 10:00:00 UTC   (utc? => true)
+
+    Time.rfc3339("2026-08-07T10:00:00-00:00")
+    # Before: 2026-08-07 10:00:00 +0000 (utc? => false)
+    # After:  2026-08-07 10:00:00 UTC   (utc? => true)
     ```
 
     This matches Ruby's `Time.rfc3339`, which is expected to be included in
-    Ruby 4.1.
+    Ruby 4.1. "+00:00" still returns a time with a fixed offset, as it does in
+    Ruby.
     The resulting time value is unchanged, but serialized forms such as
     `as_json` now end in "Z" instead of "+00:00". Call `getlocal("+00:00")`
     to keep the previous representation:

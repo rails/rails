@@ -75,29 +75,29 @@ class Time
       # Time.rfc3339('1999-12-31') # => ArgumentError: invalid date
       # ```
       #
-      # Strings with the "Z" UTC designator return a UTC time, matching Ruby's
-      # `Time.rfc3339`.
+      # Strings with the "Z" UTC designator or the "-00:00" offset return a UTC
+      # time, matching Ruby's `Time.rfc3339`.
       #
       # ```
-      # Time.rfc3339('1999-12-31T14:00:00Z').utc? # => true
+      # Time.rfc3339('1999-12-31T14:00:00Z').utc?      # => true
+      # Time.rfc3339('1999-12-31T14:00:00-00:00').utc? # => true
       # ```
       def rfc3339(str)
         parts = Date._rfc3339(str)
 
         raise ArgumentError, "invalid date" if parts.empty?
 
-        time = Time.new(
+        # Pass the zone string rather than the integer offset, so that "Z" and
+        # "-00:00" return a UTC time, as they do in Ruby.
+        Time.new(
           parts.fetch(:year),
           parts.fetch(:mon),
           parts.fetch(:mday),
           parts.fetch(:hour),
           parts.fetch(:min),
           parts.fetch(:sec) + parts.fetch(:sec_fraction, 0),
-          parts.fetch(:offset)
+          parts.fetch(:zone).upcase
         )
-
-        # "Z" denotes UTC, which the integer offset alone cannot represent.
-        parts[:zone].casecmp?("Z") ? time.utc : time
       end
     end
   end
