@@ -140,7 +140,7 @@ Sec-WebSocket-Protocol: actioncable-v1-json
 �{"type":"welcome"}
 ```
 
-In practice, Action Cable's JavaScript library can be used for this:
+In practice, Action Cable's JavaScript library should be used for this:
 
 ```js
 import { createConsumer } from "@rails/actioncable"
@@ -153,6 +153,11 @@ A _consumer_ is Action Cable's terminology for a client that can send and
 receive messages. Once the JavaScript client has upgraded the connection to
 a WebSocket connection, we need to handle the connection on the server. This
 is done in `ApplicationCable::Connection`.
+
+NOTE: The above snippet is an example for demonstration only. In practice,
+`connect()` doesn't need to be explicitly called on the `consumer`. Rails
+will create the connection lazily when required. See below for complete usage
+examples.
 
 ```ruby
 # app/channels/application_cable/connection.rb
@@ -246,7 +251,7 @@ consumer.subscriptions.create({
 })
 ```
 
-Once the connection and subscription has been established, we can broadcast and
+Once the connection and subscription have been established, we can broadcast and
 receive messages.
 
 NOTE: When creating a subscription, we don't need to explicitly call
@@ -264,7 +269,7 @@ ActionCable.server.broadcast("chat_general", { body: "Ahoy!" })
 Messages are typically broadcast from within models or controllers.
 
 WARNING: Executing the above line in a Rails console won't work when
-using the [`async` adapter](#async), which designed for development use.
+using the [`async` adapter](#async), which is designed for development use.
 
 On the client, a callback is set to receive messages and other lifecycle events:
 
@@ -300,14 +305,14 @@ the same connection.
 import { createConsumer } from "@rails/actioncable"
 const consumer = createConsumer()
 
-const generalChat = consumer.subscriptions.create(
+consumer.subscriptions.create(
   {
     channel: "ChatChannel",
     room: "general"
   },
   {
     connected() {
-      generalChat.send({ body: "Hi, I'm online!" })
+      this.send({ body: "Hi, I'm online!" })
     }
   }
 )
@@ -365,7 +370,7 @@ end
 import { createConsumer } from "@rails/actioncable"
 const consumer = createConsumer()
 
-const generalChat = consumer.subscriptions.create(
+consumer.subscriptions.create(
   {
     channel: "ChatChannel",
     room: "general"
@@ -373,7 +378,7 @@ const generalChat = consumer.subscriptions.create(
   {
     connected() {
       // Triggers the `appear` method in `ChatChannel`
-      generalChat.perform("appear")
+      this.perform("appear")
     }
   }
 )
@@ -519,7 +524,7 @@ A channel provides a structure to group behavior into logical units when
 communicating over WebSockets. It's analogous to a controller in a typical MVC
 setup.
 
-When you generate your first channel, Rails also creates a
+When you generate your first channel, Rails also creates an
 `ApplicationCable::Channel` class which is the base class for all your channels.
 
 ```ruby
@@ -543,7 +548,7 @@ class ChatChannel < ApplicationCable::Channel
     return reject unless current_user.can_access?(@room)
 
     current_user.appear
-    stream_from @room
+    stream_for @room
   end
 
   # Called when a consumer unsubscribes from this channel
@@ -730,7 +735,7 @@ end
 import { createConsumer } from "@rails/actioncable"
 const consumer = createConsumer()
 
-const generalChat = consumer.subscriptions.create(
+consumer.subscriptions.create(
   {
     channel: "ChatChannel",
     room_id: "667ea191042b8303e920"
@@ -738,7 +743,7 @@ const generalChat = consumer.subscriptions.create(
   {
     connected() {
       // Triggers the `speak` method in `ChatChannel`
-      generalChat.perform("speak", { message: "Hello!" })
+      this.perform("speak", { message: "Hello!" })
     }
   }
 )
@@ -863,13 +868,13 @@ function getWebSocketURL() {
 NOTE: `wss` means the WebSocket connection is secured with encryption, similar
 to how `https` denotes an encrypted `http` connection.
 
-You can globally set the url for the consumer by adding a `<meta>` tag named
+You can globally set the URL for the consumer by adding a `<meta>` tag named
 `action-cable-url` to your document's `<head>`. The [`action_cable_meta_tag`]
 helper method can be used for this.
 
 See the [mount paths](#mount-path-and-url) section for details on mounting
 Action Cable on a different path, and the [deployment](#deployment) section to
-learn how to setup standalone Action Cable servers.
+learn how to set up standalone Action Cable servers.
 
 ### Channels
 
@@ -1262,7 +1267,6 @@ filtering parameters when viewing your logs.
 [ActionCable] [e8c7a51e-b2a5-4fa6-a306-f6dea5e6899a] Started GET "/cable" [WebSocket] for 127.0.0.1 at 2026-07-27 12:03:21 +0100
 [ActionCable] [e8c7a51e-b2a5-4fa6-a306-f6dea5e6899a] Successfully upgraded to WebSocket (REQUEST_METHOD: GET, HTTP_CONNECTION: Upgrade, HTTP_UPGRADE: websocket)
 [ActionCable] [e8c7a51e-b2a5-4fa6-a306-f6dea5e6899a] Registered connection (bb690fc43fd7997147e5)
-[ActionCable] [e8c7a51e-b2a5-4fa6-a306-f6dea5e6899a] ChatChannel is transmitting the subscription confirmation
 [ActionCable] [e8c7a51e-b2a5-4fa6-a306-f6dea5e6899a] ChatChannel is transmitting the subscription confirmation
 ```
 
