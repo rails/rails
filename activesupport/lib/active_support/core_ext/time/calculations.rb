@@ -87,19 +87,17 @@ class Time
 
         raise ArgumentError, "invalid date" if parts.empty?
 
-        time = Time.new(
+        # Pass the zone string rather than the integer offset, so that "Z" and
+        # "-00:00" return a UTC time, as they do in Ruby.
+        Time.new(
           parts.fetch(:year),
           parts.fetch(:mon),
           parts.fetch(:mday),
           parts.fetch(:hour),
           parts.fetch(:min),
           parts.fetch(:sec) + parts.fetch(:sec_fraction, 0),
-          parts.fetch(:offset)
+          parts.fetch(:zone).upcase
         )
-
-        # "Z" and "-00:00" denote UTC, which the integer offset alone cannot represent.
-        zone = parts[:zone]
-        zone.casecmp?("Z") || zone == "-00:00" ? time.utc : time
       end
     end
   end
