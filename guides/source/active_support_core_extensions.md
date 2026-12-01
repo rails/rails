@@ -4481,6 +4481,18 @@ Because the alphabet is entirely lowercase, `base36` tokens are safe to store in
 
 NOTE: Defined in `active_support/core_ext/securerandom.rb`.
 
+#### `base32`
+
+The [`base32`][SecureRandom.base32] method generates a random string using the Crockford Base32 alphabet: digits `0-9` and uppercase letters `A-Z`, with the letters `I`, `L`, `O`, and `U` removed to avoid confusion with `1` and `0` and to reduce accidental words:
+
+```ruby
+SecureRandom.base32     # => "PAK1NG78CM1HJ44A"  (16 characters, default)
+SecureRandom.base32(24) # => "BN9EAB8RG9BNTTC9BX7P5JGJ"
+```
+
+`base32` combines the strengths of the other two formats. Like `base58`, it leaves out visually ambiguous characters, so tokens are easy to read aloud or type by hand. Like `base36`, it uses a single case, so tokens are safe to store in case-insensitive database columns. That makes it a good default for human-facing codes such as invite codes, coupon codes, or confirmation codes.
+
 [SecureRandom.base58]: https://api.rubyonrails.org/classes/SecureRandom.html#method-c-base58
 [SecureRandom.base36]: https://api.rubyonrails.org/classes/SecureRandom.html#method-c-base36
+[SecureRandom.base32]: https://api.rubyonrails.org/classes/SecureRandom.html#method-c-base32
 
