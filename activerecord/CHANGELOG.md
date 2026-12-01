@@ -1,3 +1,10 @@
+*   Delegate `rfind` to records in `ActiveRecord::Relation`.
+
+    Ruby 4.0 adds `Array#rfind`. Delegate it to records alongside `reverse`
+    and `rindex`.
+
+    *Marko Kajzer*
+
 *   Allow requesting a named row-lock strength with `lock`, `lock!`, and
     `with_lock` by passing a symbol, resolved by the database adapter:
 
