@@ -686,7 +686,7 @@ database and retrieving instantiated records.
 of the `ActiveRecord::Result` class and calling `to_a` on it returns an array of hashes where each hash represents a row.
 
 ```irb
-store(dev)> Customer.lease_connection.select_all("SELECT first_name, created_at FROM customers WHERE id = \"1\"").to_a
+store(dev)> Customer.lease_connection.select_all("SELECT first_name, created_at FROM customers WHERE id = '1'").to_a
 => [{"first_name"=>"Rafael", "created_at"=>"2012-11-10 23:23:45.281189"},
     {"first_name"=>"Eileen", "created_at"=>"2013-12-09 11:22:35.221282"}]
 ```
@@ -1387,7 +1387,7 @@ the where clause.
 For example:
 
 ```ruby
-Book.where("title = \"Introduction to Algorithms\"")
+Book.where("title = 'Introduction to Algorithms'")
 ```
 
 This will find all books where the `title` field value is 'Introduction to
