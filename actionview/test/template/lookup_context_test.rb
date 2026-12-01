@@ -72,6 +72,12 @@ class LookupContextTest < ActiveSupport::TestCase
     end
 
     assert_equal 'Invalid formats: :invalid, "also bad"', ex.message
+
+    ex = assert_raises ArgumentError do
+      @lookup_context.formats = [:invalid, "*/*", :invalid]
+    end
+
+    assert_equal "Invalid formats: :invalid", ex.message
   end
 
   test "prepending formats validates them even when the format already leads" do
