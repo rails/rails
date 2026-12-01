@@ -56,7 +56,9 @@ module ActionText
 
     def attachments
       @attachments ||= node.css(ActionText::AttachmentGallery.attachment_selector).map do |node|
-        ActionText::Attachment.from_node(node, @attachables_by_sgid[node["sgid"]]).with_full_attributes
+        ActionText::Attachable.with_located_attachable(node, @attachables_by_sgid[node["sgid"]]) do
+          ActionText::Attachment.from_node(node).with_full_attributes
+        end
       end
     end
 
