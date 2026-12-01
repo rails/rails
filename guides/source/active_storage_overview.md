@@ -896,7 +896,7 @@ locally available for analysis. In this case, `:immediately` falls back to
 validations using metadata aren't possible. You can validate on the client side
 using JavaScript instead.
 
-[`metadata`][]:
+[`metadata`]:
 https://api.rubyonrails.org/classes/ActiveStorage/Blob.html#method-i-metadata
 [`analyzed?`]:
 https://api.rubyonrails.org/classes/ActiveStorage/Blob/Analyzable.html#method-i-analyzed-3F
