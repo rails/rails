@@ -329,6 +329,30 @@ module ActiveRecord
             assert_equal 1, calls
           end
 
+          def test_quoted_name_caches_stop_at_the_entry_and_byte_limits
+            conn = proxy_connection
+            calls = Hash.new(0)
+            main_side.singleton_class.prepend(Module.new do
+              define_method(:quote_column_name) { |name| calls[:column] += 1; super(name) }
+              define_method(:quote_table_name) { |name| calls[:table] += 1; super(name) }
+            end)
+
+            stub_const(Quoting::ClassMethods, :QUOTED_NAMES_CACHE_LIMIT, 1) do
+              %i[column table].each do |kind|
+                quote = ->(name) { conn.public_send(:"quote_#{kind}_name", name) }
+
+                2.times { assert_includes quote.("é" * 512), "é" * 512 }
+                assert_equal 2, calls[kind]
+
+                2.times { assert_includes quote.("cached_#{kind}"), "cached_#{kind}" }
+                assert_equal 3, calls[kind]
+
+                2.times { assert_includes quote.("uncached_#{kind}"), "uncached_#{kind}" }
+                assert_equal 5, calls[kind]
+              end
+            end
+          end
+
           def test_health_methods_reflect_underlying_connection
             conn = proxy_connection
 
