@@ -9,6 +9,10 @@
 
     *Yashaswi Kumar*
 
+*   Fix `first(n)` on scoped `disable_joins` associations that take their order from a through association. It now returns up to `n` records in that order.
+
+    *Andy Wang*
+
 *   Allow requesting a named row-lock strength with `lock`, `lock!`, and
     `with_lock` by passing a symbol, resolved by the database adapter:
 
