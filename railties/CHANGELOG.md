@@ -1,3 +1,9 @@
+*   Generate model-named route helpers when a scaffold uses a different controller name. For example,
+    `scaffold_controller Account --model-name=User` now generates `user_path` and `users_path` for the
+    existing `/accounts` routes.
+
+    *Andy Wang*
+
 *   Update the Bun version used as a fallback for new applications to 1.4.5
 
     *Matthias Neumayr*
