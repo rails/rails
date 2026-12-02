@@ -70,6 +70,9 @@ module ActionDispatch
           memos = sim.memos "/get"
           assert_equal [paths.first], memos
 
+          memos.clear
+          assert_equal [paths.first], sim.memos("/get")
+
           memos = sim.memos "/get/foo"
           assert_equal [paths.last], memos
         end

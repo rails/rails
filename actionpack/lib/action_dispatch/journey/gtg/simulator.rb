@@ -20,7 +20,7 @@ module ActionDispatch
         STATIC_TOKENS["?".ord] = "?"
         STATIC_TOKENS.freeze
 
-        INITIAL_STATE = [0, nil].freeze
+        INITIAL_STATE = 0
 
         attr_reader :tt
 
@@ -39,15 +39,23 @@ module ActionDispatch
             pos += 1
 
             if (token = STATIC_TOKENS[string.getbyte(start_index)])
-              state = tt.move(state, string, token, start_index, false)
+              state = tt.advance(state, string, token, start_index, false)
             else
               while pos < eos && STATIC_TOKENS[string.getbyte(pos)].nil?
                 pos += 1
               end
 
               token = string.byteslice(start_index, pos - start_index)
-              state = tt.move(state, string, token, start_index, true)
+              state = tt.advance(state, string, token, start_index, true)
             end
+
+            return yield if state.nil?
+          end
+
+          if state.is_a?(Integer)
+            memos = tt.memo(state) if tt.accepting?(state)
+            return memos.dup if memos && !memos.empty?
+            return yield
           end
 
           acceptance_states = []

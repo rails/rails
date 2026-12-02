@@ -172,6 +172,20 @@ module ActionDispatch
         assert_equal "/foo", env.env["PATH_INFO"]
       end
 
+      def test_unanchored_route_matches_after_anchored_routes_are_exhausted
+        get "/gateway/ping", to: "gateway#ping"
+        get "/gateway", anchor: false, to: "gateway#forward"
+
+        request = rails_env "PATH_INFO" => "/gateway/v1/accounts.json"
+        matches = []
+        router.recognize(request) do |_, parameters|
+          matches << [parameters[:action], request.script_name, request.path_info]
+        end
+
+        assert_equal [["forward", "/gateway", "/v1/accounts.json"]], matches
+        assert_equal "/gateway/v1/accounts.json", request.path_info
+      end
+
       def test_path_not_found
         [
           "/messages(.:format)",

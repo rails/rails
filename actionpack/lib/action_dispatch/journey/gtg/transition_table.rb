@@ -46,11 +46,34 @@ module ActionDispatch
           Array(t)
         end
 
+        def advance(state, full_string, token, start_index, token_matches_default)
+          # A single state without a partial match needs no array of state and offset pairs.
+          if state.is_a?(Integer)
+            unless @regexp_states[state]
+              std_state = @stdparam_states[state] if token_matches_default
+              if transitions = @string_states[state]
+                literal_state = transitions[token]
+              end
+              return std_state || literal_state unless std_state && literal_state
+
+              return [std_state, nil, literal_state, nil]
+            end
+
+            state = [state, nil]
+          end
+
+          next_states = move(state, full_string, token, start_index, token_matches_default)
+          if next_states.length == 2 && next_states[1].nil?
+            next_states[0]
+          elsif !next_states.empty?
+            next_states
+          end
+        end
+
         def move(t, full_string, token, start_index, token_matches_default)
           return [] if t.empty?
 
           next_states = []
-
           transitions_count = t.size
           i = 0
           while i < transitions_count
