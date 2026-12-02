@@ -1,3 +1,11 @@
+*   Fix `rename_table` on PostgreSQL to rename the primary key index regardless of the primary key's default.
+
+    Previously the index was renamed only when the primary key had a sequence or a `uuid_generate_*()` or `gen_random_uuid()` default. A table keyed by `uuidv7()` or by a column with no default kept its old index name.
+
+    Fixes #60112.
+
+    *Darron Schall*
+
 *   Fix explicit `nil` values being ignored for nullable columns with default functions when `partial_inserts = false`.
 
     Previously, explicitly setting a nullable column to `nil` would be ignored and the
