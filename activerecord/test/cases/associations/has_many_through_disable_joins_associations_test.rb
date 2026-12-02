@@ -298,6 +298,15 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal @member2, assert_queries_count(3) { @author.no_joins_members.unnamed.first }
   end
 
+  def test_first_with_count_preserves_order_in_double_join
+    members = @author.no_joins_members.unnamed
+
+    assert_equal [@member2], members.first(1)
+    assert_equal [@member2, @member], members.first(3)
+    assert_empty members.first(0)
+    assert_empty members.first(-1)
+  end
+
   def test_first_and_scope_in_double_join_applies_order_in_memory
     disable_joins_sql = capture_sql { @author.no_joins_members.unnamed.first }
     assert_no_match(/ORDER BY/, disable_joins_sql.last)
