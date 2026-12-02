@@ -1,0 +1,173 @@
+name: Rails framework CI
+
+on:
+  push:
+    branches: ['perf/8-1']
+  pull_request:
+    branches: ['perf/8-1-baseline', 'perf/8-1']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Run the public Rails Buildkite framework tasks on the fork’s GitHub runners.
+jobs:
+  rails:
+    name: ${{ matrix.suite }} (Ruby ${{ matrix.ruby }})${{ (matrix.suite == 'railties' || startsWith(matrix.suite, 'rack-')) && format(' / shard {0}', matrix.shard) || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['3.2', '3.3', '3.4', '4.0']
+        suite: [frameworks, databases, railties, guides]
+        shard: [0, 1, 2]
+        exclude:
+          - { suite: frameworks, shard: 1 }
+          - { suite: frameworks, shard: 2 }
+          - { suite: databases, shard: 1 }
+          - { suite: databases, shard: 2 }
+          - { suite: guides, shard: 1 }
+          - { suite: guides, shard: 2 }
+        include:
+          - { ruby: '4.0', suite: mariadb, mysql-image: 'mariadb:11.4' }
+          - { ruby: '4.0', suite: mysql-5.7, mysql-image: 'mysql:5.7' }
+          - { ruby: '4.0', suite: mysql-prepared, mysql-image: 'mysql:8.4' }
+          - { ruby: '4.0', suite: sqlite-memory }
+          - { ruby: '4.0', suite: rack-2, rack: '~> 2.0', shard: 0 }
+          - { ruby: '4.0', suite: rack-2, rack: '~> 2.0', shard: 1 }
+          - { ruby: '4.0', suite: rack-2, rack: '~> 2.0', shard: 2 }
+          - { ruby: '4.0', suite: rack-3.0, rack: '~> 3.0.0', shard: 0 }
+          - { ruby: '4.0', suite: rack-3.0, rack: '~> 3.0.0', shard: 1 }
+          - { ruby: '4.0', suite: rack-3.0, rack: '~> 3.0.0', shard: 2 }
+          - { ruby: '4.0', suite: rack-head, rack: head, shard: 0, experimental: true }
+          - { ruby: '4.0', suite: rack-head, rack: head, shard: 1, experimental: true }
+          - { ruby: '4.0', suite: rack-head, rack: head, shard: 2, experimental: true }
+          - { ruby: '4.0', suite: activejob-integration }
+          - { ruby: '4.0', suite: actionpack-isolated }
+          - { ruby: '4.0', suite: javascript }
+          - { ruby: '4.0', suite: lint }
+    continue-on-error: ${{ matrix.experimental == true }}
+    env:
+      RACK: ${{ matrix.rack || '~> 3.0' }}
+      MYSQL_HOST: 127.0.0.1
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      REDIS_URL: redis://127.0.0.1:6379/1
+      MEMCACHE_SERVERS: 127.0.0.1:11211
+      QC_DATABASE_URL: postgres://postgres@127.0.0.1/active_jobs_qc_int_test
+      RABBITMQ_URL: amqp://guest:guest@127.0.0.1:5672
+      BEANSTALK_URL: beanstalk://127.0.0.1
+    services:
+      postgres:
+        # Match Ubuntu 24.04's pg_dump for the structure dump tests.
+        image: ${{ contains(fromJSON('["frameworks", "databases", "railties", "rack-2", "rack-3.0", "rack-head", "activejob-integration"]'), matrix.suite) && 'postgres:16-bookworm' || '' }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+      mysql:
+        image: ${{ matrix.mysql-image || (contains(fromJSON('["databases", "railties", "rack-2", "rack-3.0", "rack-head"]'), matrix.suite) && 'mysql:8.4' || '') }}
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "${{ matrix.suite == 'mariadb' && 'healthcheck.sh --connect --innodb_initialized' || 'mysqladmin ping -h 127.0.0.1' }}"
+          --health-interval 5s --health-timeout 5s --health-retries 24
+      redis:
+        image: ${{ contains(fromJSON('["frameworks", "databases", "railties", "rack-2", "rack-3.0", "rack-head", "activejob-integration"]'), matrix.suite) && 'redis:7-alpine' || '' }}
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 12
+      memcached:
+        image: ${{ contains(fromJSON('["frameworks", "databases", "railties", "rack-2", "rack-3.0", "rack-head"]'), matrix.suite) && 'memcached:1.6-alpine' || '' }}
+        ports: ['11211:11211']
+      rabbitmq:
+        image: ${{ matrix.suite == 'activejob-integration' && 'rabbitmq:4-alpine' || '' }}
+        ports: ['5672:5672']
+        options: --health-cmd "rabbitmq-diagnostics -q ping" --health-interval 5s --health-timeout 10s --health-retries 12
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install system dependencies
+        run: |
+          packages=(libclang-dev libmysqlclient-dev libpq-dev libsqlite3-dev libxml2-dev sqlite3)
+          case "$SUITE" in
+            frameworks|databases|railties|rack-*|activejob-integration) packages+=(postgresql-client) ;;
+          esac
+          case "$SUITE" in
+            databases|railties|rack-*|mariadb|mysql-*) packages+=(mysql-client) ;;
+          esac
+          case "$SUITE" in
+            frameworks) packages+=(libvips-dev ffmpeg imagemagick mupdf-tools poppler-utils) ;;
+            railties|rack-*) packages+=(libvips42t64) ;;
+            activejob-integration) packages+=(beanstalkd) ;;
+          esac
+
+          apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          sudo apt-get "${apt_options[@]}" update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y --no-install-recommends "${packages[@]}"
+          if [ "$SUITE" = activejob-integration ]; then sudo systemctl start beanstalkd; fi
+        env:
+          SUITE: ${{ matrix.suite }}
+      # Rails' CI resolves dependencies on each supported Ruby before running tests.
+      - name: Prepare dependency resolution
+        if: matrix.ruby != '4.0' || matrix.rack
+        run: rm Gemfile.lock
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler: ${{ matrix.suite == 'guides' && matrix.ruby == '3.2' && '2.7.2' || 'Gemfile.lock' }}
+          bundler-cache: ${{ matrix.suite != 'railties' && !startsWith(matrix.suite, 'rack-') }}
+          cache-version: ${{ matrix.rack || 'default' }}
+      # Some Railties tests launch generated apps outside the framework bundle.
+      - name: Install gems for isolated app tests
+        if: matrix.suite == 'railties' || startsWith(matrix.suite, 'rack-')
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          bundle install --jobs 4
+          if [ "$SUITE" = rack-head ]; then gem install rack --version '~> 3.0' --no-document; fi
+      - uses: actions/setup-node@v4
+        if: contains(fromJSON('["frameworks", "railties", "rack-2", "rack-3.0", "rack-head", "javascript"]'), matrix.suite)
+        with:
+          node-version: '24'
+      - name: Install JavaScript dependencies
+        if: contains(fromJSON('["frameworks", "railties", "rack-2", "rack-3.0", "rack-head", "javascript"]'), matrix.suite)
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          npm install --global yarn@1.22.22
+          yarn install --frozen-lockfile
+          case "$SUITE" in
+            railties|rack-*) yarn --cwd railties/test/isolation/assets install ;;
+          esac
+      - name: Run Rails suite
+        env:
+          SUITE: ${{ matrix.suite }}
+          RAILTIES_SHARD: ${{ matrix.shard }}
+          RAILS_ENV: test
+          RACK_ENV: test
+        run: bash .github/workflows/scripts/framework-ci.sh "$SUITE"
+
+  git-install:
+    name: Rails app from Git (Ruby ${{ matrix.ruby }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['3.2', '4.0']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev libsqlite3-dev
+      - name: Install the fork and run a generated app
+        env:
+          RAILS_GIT_SOURCE: ${{ github.server_url }}/${{ github.repository }}.git
+          RAILS_GIT_REF: ${{ github.sha }}
+        run: bash .github/workflows/scripts/framework-ci.sh git-install
