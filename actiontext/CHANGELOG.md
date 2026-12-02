@@ -1,3 +1,17 @@
+*   Escape Markdown block-structure sigils at the start of every line when converting
+    Action Text content to Markdown.
+
+    `ActionText::MarkdownConversion.escape_markdown_text` escaped ATX heading,
+    setext heading, list item, and thematic break sigils only at the very start of
+    a text node. When the text contained a line break followed by such a sigil
+    (including a carriage return decoded from a character reference such as
+    `&#13;`), the sigil was emitted unescaped, so Markdown rendered from the
+    converted content gained a heading, list, or thematic break that the source
+    HTML did not contain. The sigils are now escaped at the start of every line,
+    matching the escaping that already applied at the start of the text.
+
+    *newnol*
+
 *   Support rendering ActionText with locals
 
         <%= render @post.body, turbo_frame: :_top %>

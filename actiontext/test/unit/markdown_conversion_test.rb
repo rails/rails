@@ -172,6 +172,49 @@ class ActionText::MarkdownConversionTest < ActiveSupport::TestCase
     assert_converted_to('\> not a quote', "<p>&gt; not a quote</p>")
   end
 
+  test "text escaping: hash after a line break (ATX heading)" do
+    assert_converted_to("x\n\\# not a heading", "<p>x\n# not a heading</p>")
+    assert_converted_to("x\n\\## not a heading", "<p>x\n## not a heading</p>")
+    assert_converted_to("x\r\\# not a heading", "<p>x&#13;# not a heading</p>")
+    assert_converted_to("x\r\n\\# not a heading", "<p>x&#13;&#10;# not a heading</p>")
+    assert_converted_to("> x\n> \\# not a heading", "<blockquote>x\n# not a heading</blockquote>")
+  end
+
+  test "text escaping: hyphen after a line break (list item, thematic break, setext heading)" do
+    assert_converted_to("x\n\\- not a list", "<p>x\n- not a list</p>")
+    assert_converted_to("x\n\\---", "<p>x\n---</p>")
+    assert_converted_to("x\r\\- not a list", "<p>x&#13;- not a list</p>")
+    assert_converted_to("> x\n> \\- not a list", "<blockquote>x\n- not a list</blockquote>")
+  end
+
+  test "text escaping: equals after a line break (setext heading)" do
+    assert_converted_to("x\n\\===", "<p>x\n===</p>")
+    assert_converted_to("x\r\\===", "<p>x&#13;===</p>")
+  end
+
+  test "text escaping: plus after a line break (list item)" do
+    assert_converted_to("x\n\\+ not a list", "<p>x\n+ not a list</p>")
+    assert_converted_to("x\r\\+ not a list", "<p>x&#13;+ not a list</p>")
+  end
+
+  test "text escaping: dot after a line break (ordered list item)" do
+    assert_converted_to("x\n1\\. not a list", "<p>x\n1. not a list</p>")
+    assert_converted_to("x\n1\\.", "<p>x\n1.</p>")
+    assert_converted_to("x\r1\\. not a list", "<p>x&#13;1. not a list</p>")
+  end
+
+  test "text escaping: sigils after a line break are not escaped in normal prose" do
+    assert_converted_to("x\nC# is a language", "<p>x\nC# is a language</p>")
+    assert_converted_to("x\nissue #123", "<p>x\nissue #123</p>")
+    assert_converted_to("x\n#hashtag", "<p>x\n#hashtag</p>")
+    assert_converted_to("x\nwell-known fact", "<p>x\nwell-known fact</p>")
+    assert_converted_to("x\nfoo --- bar", "<p>x\nfoo --- bar</p>")
+    assert_converted_to("x\na + b = c", "<p>x\na + b = c</p>")
+    assert_converted_to("x\n+1 for this", "<p>x\n+1 for this</p>")
+    assert_converted_to("x\n3.1 this is not a list item", "<p>x\n3.1 this is not a list item</p>")
+    assert_converted_to("x\na = b", "<p>x\na = b</p>")
+  end
+
   # --- Tag tests ---
 
   test "<strong> tags are converted to bold" do
