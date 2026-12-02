@@ -124,6 +124,19 @@ class Rails::Command::QueryTest < ActiveSupport::TestCase
     assert_match(/readonly|Write query/i, output)
   end
 
+  test "prevents writes via data-modifying CTE in raw SQL" do
+    output = query_error("--sql", "WITH doomed AS (SELECT 'LIMIT') DELETE FROM posts")
+
+    assert_match(/readonly|read.only/i, output)
+    assert_equal 2, query_json("--sql", "SELECT COUNT(*) AS count FROM posts").dig("rows", 0, 0)
+  end
+
+  test "does not execute statements following the first raw SQL statement" do
+    query_error("--sql", "SELECT 1; DELETE FROM posts")
+
+    assert_equal 2, query_json("--sql", "SELECT COUNT(*) AS count FROM posts").dig("rows", 0, 0)
+  end
+
   test "prevents writes via AR expression" do
     rails "runner", 'Post.create!(title: "Test")'
 

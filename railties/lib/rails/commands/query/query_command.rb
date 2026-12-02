@@ -80,8 +80,10 @@ module Rails
         def run_explain(expression)
           if options[:sql]
             with_readonly_connection do |connection|
-              result = connection.select_all("EXPLAIN #{expression}")
-              say format_result(columns: result.columns, rows: result.rows, sql: "EXPLAIN #{expression}")
+              with_readonly_sql_connection(connection) do
+                result = connection.exec_query("EXPLAIN #{expression}", "SQL", [], prepare: true)
+                say format_result(columns: result.columns, rows: result.rows, sql: "EXPLAIN #{expression}")
+              end
             end
           else
             relation = with_readonly_connection { eval(expression, TOPLEVEL_BINDING, "(query)", 1) }
@@ -158,10 +160,44 @@ module Rails
             sql += " OFFSET #{offset}" if offset > 0
           end
 
-          active_record_result = connection.select_all(sql)
+          active_record_result = with_readonly_sql_connection(connection) do
+            # Prepared statements reject multiple SQL statements on PostgreSQL
+            # and MySQL, and SQLite prepares only the first statement.
+            connection.exec_query(sql, "SQL", [], prepare: true)
+          end
           rows = active_record_result.rows
 
           tabular_result(columns: active_record_result.columns, rows: rows.first(per), sql: sql, truncated: rows.length > per)
+        end
+
+        # Execute user-supplied SQL with protection enforced by the database.
+        # `while_preventing_writes` only checks the leading SQL keyword, so it
+        # does not protect against data-modifying CTEs or multiple statements.
+        def with_readonly_sql_connection(connection)
+          case connection.adapter_name
+          when "SQLite"
+            connection.execute("PRAGMA query_only = ON")
+            begin
+              yield
+            ensure
+              connection.execute("PRAGMA query_only = OFF")
+            end
+          when "PostgreSQL"
+            raise ActiveRecord::ActiveRecordError, "Cannot run raw SQL inside an existing transaction" if connection.transaction_open?
+
+            connection.transaction do
+              connection.execute("SET TRANSACTION READ ONLY")
+              yield
+            end
+          when "Mysql2"
+            raise ActiveRecord::ActiveRecordError, "Cannot run raw SQL inside an existing transaction" if connection.transaction_open?
+
+            # This applies to the next transaction, which is opened below.
+            connection.execute("SET TRANSACTION READ ONLY")
+            connection.transaction { yield }
+          else
+            raise NotImplementedError, "Raw SQL queries require a SQLite, PostgreSQL, or MySQL2 adapter to enforce read-only execution (got #{connection.adapter_name})"
+          end
         end
 
         def execute_expression(expression:, page:, per:)
