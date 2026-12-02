@@ -16,6 +16,13 @@ class BookDestroyAsync < ActiveRecord::Base
   end
 end
 
+# Subclass of BookDestroyAsync with its own destroy_async association.
+# Used to test that after_commit callback is not registered multiple times
+# when both parent and child classes have destroy_async associations.
+class BookDestroyAsyncWithSubscriptions < BookDestroyAsync
+  has_many :subscriptions, dependent: :destroy_async, foreign_key: "book_id"
+end
+
 class BookDestroyAsyncWithScopedTags < ActiveRecord::Base
   self.table_name = "books"
 

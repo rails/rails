@@ -1,3 +1,7 @@
+*   Fix duplicate `after_commit` callback registration for `dependent: :destroy_async` in class inheritance.
+
+    *Yuji Teshima*
+
 *   Fix `first(n)` on scoped `disable_joins` associations that take their order from a through association. It now returns up to `n` records in that order.
 
     *Andy Wang*
