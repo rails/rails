@@ -74,12 +74,14 @@ module ActiveRecord
 
           # Quoted names are cached, but names can also come from user input,
           # for example <tt>order(params[:sort] => :asc)</tt>. Stop caching
-          # new names once the cache is full or a quoted name is too large, so
-          # the cache can't grow without limit.
+          # new names once the cache is full or a name or its quoted form is too
+          # large, so the cache can't grow without limit.
           def cache_quoted_name(cache, name)
             cache[name] || begin
               quoted = yield.freeze
-              if cache.size < QUOTED_NAMES_CACHE_LIMIT && quoted.bytesize <= QUOTED_NAMES_CACHE_BYTESIZE_LIMIT
+              if cache.size < QUOTED_NAMES_CACHE_LIMIT &&
+                  name.to_s.bytesize <= QUOTED_NAMES_CACHE_BYTESIZE_LIMIT &&
+                  quoted.bytesize <= QUOTED_NAMES_CACHE_BYTESIZE_LIMIT
                 cache[name] = quoted
               end
               quoted
