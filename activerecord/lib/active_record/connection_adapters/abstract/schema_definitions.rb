@@ -33,6 +33,12 @@ module ActiveRecord
         @valid
       end
 
+      def lengths = {}
+      def opclasses = {}
+      def type = nil
+      def include = nil
+      def nulls_not_distinct = nil
+
       def column_options
         { order: orders }
       end
@@ -267,6 +273,10 @@ module ActiveRecord
         options.fetch(:validate, true)
       end
       alias validated? validate?
+
+      def enforced?
+        options.fetch(:enforced, true)
+      end
 
       def export_name_on_schema_dump?
         !ActiveRecord::SchemaDumper.chk_ignore_pattern.match?(name) if name
@@ -816,7 +826,7 @@ module ActiveRecord
       def remove_check_constraint(expression = nil, **options)
         conn = @td.conn
         return unless conn.supports_check_constraints?
-        drop_check_constraint(conn.send(:check_constraint_for!, name, expression: expression, **options).name)
+        drop_check_constraint(conn.send(:check_constraint_for!, name, expression: expression, **options.slice(:name)).name)
       end
 
       def drop_check_constraint(constraint_name)

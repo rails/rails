@@ -147,12 +147,119 @@ warning naming each route whose controller does not exist. Such routes used to
 go unnoticed until a request matched them. Check the boot log for
 `references a missing controller` and fix or remove the routes it lists.
 
+### `Rack::Sendfile` is omitted when `x_sendfile_header` is unset
+
+The default middleware stack now includes `Rack::Sendfile` only when
+`config.action_dispatch.x_sendfile_header` is configured. When it is unset, code
+that positions middleware relative to `Rack::Sendfile`, such as
+`config.middleware.insert_before Rack::Sendfile, Rack::ContentLength`, raises
+`No such middleware to insert before: Rack::Sendfile` on boot.
+
+To keep sending files through the web server, configure the header your server
+expects:
+
+```ruby
+config.action_dispatch.x_sendfile_header = "X-Sendfile" # or "X-Accel-Redirect" for NGINX
+```
+
+If your middleware doesn't depend on `Rack::Sendfile`, insert it relative to
+another middleware, for example `ActionDispatch::Executor`, which is always in
+the default stack. Choose the insertion point by which requests your middleware
+needs to see: `ActionDispatch::Executor` comes after `ActionDispatch::Static`,
+so a middleware inserted before it no longer wraps static file responses.
+
+```ruby
+config.middleware.insert_before ActionDispatch::Executor, Rack::ContentLength
+```
+
+### Action Mailer no longer loads Active Job
+
+`require "action_mailer/railtie"` used to load the Active Job railtie too. It no
+longer does, so an application that lists its frameworks in `config/application.rb`
+and requires `action_mailer/railtie` without `active_job/railtie` no longer has
+`config.active_job`: setting it raises a `NoMethodError` on boot, and
+`deliver_later` enqueues to Active Job's default adapter. Require the Active Job
+railtie explicitly:
+
+```ruby
+require "active_job/railtie"
+require "action_mailer/railtie"
+```
+
+Applications that require `rails/all` are not affected.
+
+### `default_url_options` is frozen by default
+
+`default_url_options` is now a frozen empty Hash in integration tests and any
+class that includes `Rails.application.routes.url_helpers`, and in controllers
+and mailers unless the application configures them. Code that changes it in
+place raises:
+
+```ruby
+ActionMailer::Base.default_url_options[:host] = "example.com"
+# => FrozenError: can't modify frozen Hash: {}
+```
+
+Configure the options, assign a new Hash, or override the
+`default_url_options` method instead:
+
+```ruby
+# config/environments/production.rb
+config.action_mailer.default_url_options = { host: "example.com" }
+config.action_controller.default_url_options = { host: "example.com" }
+
+# or at runtime
+ActionMailer::Base.default_url_options = { host: "example.com" }
+
+# app/mailers/application_mailer.rb
+class ApplicationMailer < ActionMailer::Base
+  def default_url_options
+    { host: "example.com" }
+  end
+end
+```
+
+`Rails.application.routes.default_url_options` is not affected.
+
 ### The old Active Record 6.1 marshalling format was removed.
 
 If your application still sets `active_record.marshalling_format_version = 6.1`, which may
 be done by not calling `config.load_defaults` or calling it with a version older or equal to `6.1`,
 you MUST opt-in to the newer `7.1` marshal format before upgrading, and ensure all caches were
 either flushed or upgraded.
+
+### Loading fixtures on PostgreSQL 18.4+ acquires more locks
+
+On PostgreSQL 18.4 and later, Active Record turns off foreign key checks while it
+loads fixtures or empties tables through `truncate_tables` by switching enforced
+foreign keys on tables whose owner the connection can use, in the current
+schemas, to `NOT ENFORCED` and back, instead of disabling triggers. This no longer
+requires a superuser, but switching off drops the constraint triggers and
+switching back recreates them, and the locks this takes on the triggers,
+constraints, tables and indexes are held until the transaction ends. That can
+be substantially more locks than disabling triggers took.
+
+PostgreSQL keeps object locks in one server-wide shared table. Its capacity
+depends on `max_locks_per_transaction` (64 by default), the configured number of
+server processes (mostly `max_connections`) and prepared transactions.
+Concurrent fixture loading by parallel test workers can exhaust this shared lock
+table, causing intermittent failures such as:
+
+```
+PG::OutOfMemory: ERROR:  out of shared memory
+HINT:  You might need to increase "max_locks_per_transaction".
+```
+
+If fixture loading fails with this error, increase the setting on the
+PostgreSQL server that runs the tests, for example in `postgresql.conf`, and
+restart the server:
+
+```
+max_locks_per_transaction = 256
+```
+
+The value you need depends on your schema, mostly its number of foreign keys,
+and on the number of test workers that load fixtures at the same time.
 
 ### The negative scopes for enums now include records with `nil` values.
 
@@ -175,6 +282,26 @@ Book.not_published # => [book2]
 
 Book.not_published # => [book2, book3]
 ```
+
+### Upgrade Sidekiq to 8.0.3 or later
+
+The `sidekiq` adapter that Rails 8.1 deprecated has been removed, so the adapter
+now comes from the `sidekiq` gem. Older Sidekiq releases can fail to load it, and
+an application that sets
+
+```ruby
+config.active_job.queue_adapter = :sidekiq
+```
+
+then raises a `NameError` for `ActiveJob::QueueAdapters::SidekiqAdapter` during
+boot or when `ActiveJob::Base` loads. Tests configured to use `:test` can miss
+this failure. Some of these releases raise it even when another adapter is
+configured. The Sidekiq 7.3.3 or later that the Rails 8.1 deprecation message
+recommends isn't enough; Sidekiq 8.0.3 and later load the adapter correctly.
+
+Sidekiq must be required before Rails initializes, normally through Bundler.
+If its Gemfile entry uses `require: false`, require `"sidekiq"` in
+`config/application.rb` before initialization.
 
 Upgrading from Rails 8.0 to Rails 8.1
 -------------------------------------

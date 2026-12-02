@@ -84,7 +84,8 @@ module ActiveJob
 
         def during_step?(job, step, cursor: nil)
           if (continuation = continuation_for(job))
-            continuation["current"] == [ step.to_s, cursor ]
+            serialized_cursor = Arguments.serialize([cursor]).first
+            continuation["current"] == [ step.to_s, serialized_cursor ]
           end
         end
 

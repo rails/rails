@@ -9,6 +9,136 @@
 
     *Yashaswi Kumar*
 
+*   Allow requesting a named row-lock strength with `lock`, `lock!`, and
+    `with_lock` by passing a symbol, resolved by the database adapter:
+
+    ```ruby
+    Account.lock(:no_key_update).find(1)  # SELECT ... FOR NO KEY UPDATE
+    account.with_lock(:share) { ... }     # FOR SHARE / LOCK IN SHARE MODE
+    ```
+
+    Supported strengths are `:update` (all adapters), `:share` (PostgreSQL
+    and MySQL), and `:no_key_update` / `:key_share` (PostgreSQL). An
+    `ArgumentError` is raised when the adapter does not support the requested
+    strength. Previously, passing a symbol silently disabled locking.
+
+    On PostgreSQL, `:no_key_update` provides the same mutual exclusion
+    between writers as `FOR UPDATE` without blocking the `FOR KEY SHARE`
+    locks taken by foreign-key checks — so inserts into tables referencing
+    the locked row no longer queue behind it.
+
+    *Mikael Henriksson*
+
+*   Clear `fallback_order` when calling `reorder`.
+
+    Previously, `reorder(nil)` removed only explicit ordering, so a relation
+    with a `fallback_order` was still ordered by it. `reorder` now replaces
+    both explicit and fallback ordering.
+
+    ```ruby
+    Post.fallback_order(:title).reorder(nil)
+    # SELECT "posts".* FROM "posts"
+    ```
+
+    When you merge a relation that uses `reorder`, Rails also replaces both
+    orders on the receiver. Rails keeps a `fallback_order` that you set after
+    `reorder` on the relation that you merge in.
+
+    *Kengo Johira*
+
+*   Ignore a schema cache dump that can't be deserialized instead of raising.
+
+    A dump can reference classes that no longer exist, for instance after
+    upgrading Rails, or be truncated. Loading it used to raise every time the
+    schema cache was accessed, and prevented the application from booting with
+    `config.active_record.check_schema_cache_dump_version = false`. A warning
+    is now emitted, the error is reported to `Rails.error` as handled, and the
+    schema is loaded from the database instead, as is already the case for an
+    expired dump.
+
+    *Lasha Abulashvili*
+
+*   Bump the minimum supported SQLite version to 3.37.0.
+
+    SQLite 3.37.0 introduced `pragma_table_list`, which the SQLite3 adapter
+    has used to list tables and views since Rails 8.0 (#52354). On SQLite 3.35
+    and 3.36, table listing and uncached schema discovery fail with
+    "no such table: pragma_table_list"; make the requirement explicit.
+
+    *Thomas Klemm*
+
+*   Don't compare owner conditions when joining an association without a scope.
+
+    Comparing the where clauses could serialize their bind values early, so a
+    join raised `ActiveModel::RangeError` for an out of range condition in the
+    target's default scope instead of matching no records.
+
+    *Thomas Klemm*
+
+*   Add `change_check_constraint` to change a check constraint between `ENFORCED`
+    and `NOT ENFORCED` on PostgreSQL 19+.
+
+    ```ruby
+    change_check_constraint :products, name: "price_check", enforced: false
+    # => ALTER TABLE "products" ALTER CONSTRAINT "price_check" NOT ENFORCED
+
+    change_check_constraint :products, name: "price_check", enforced: true
+    # => ALTER TABLE "products" ALTER CONSTRAINT "price_check" ENFORCED
+    ```
+
+    Changing a constraint to `ENFORCED` checks all existing rows.
+
+    *Yasuo Honda*
+
+*   Add `enforced:` option to `add_check_constraint` for PostgreSQL 18+.
+
+    When `enforced: false` is passed, the constraint is created as `NOT ENFORCED`,
+    so PostgreSQL does not check it when rows are inserted or updated.
+
+    ```ruby
+    add_check_constraint :products, "price > 0", name: "price_check", enforced: false
+    # => ALTER TABLE "products" ADD CONSTRAINT price_check CHECK (price > 0) NOT ENFORCED
+    ```
+
+    *Juanito Fatas*
+
+*   Fix lazily loading a `disable_joins` association ignoring the rest of its
+    scope, such as `select`, `limit`, `includes`, `readonly`, and
+    `strict_loading`.
+
+    Only the conditions and order of the scope were applied.
+
+    *Ryuta Kamizono*
+
+*   Fix preloading a `readonly` `has_many :through` with conditions returning
+    records that are not readonly.
+
+    *William T. Nelson*
+
+*   Deprecate passing the table name to `Arel::Table.new` positionally.
+
+    `Arel::Table.new` now takes the table name as the `name:` keyword. The
+    positional form that Rails 8.1 and earlier accept, and that many gems and
+    apps use, keeps working with a deprecation warning.
+
+    ```ruby
+    Arel::Table.new(:users)        # deprecated
+    Arel::Table.new(name: :users)
+    ```
+
+    *Thomas Klemm*
+
+*   Find the existing check constraint by its name alone in `add_check_constraint`
+    with `if_not_exists: true` and in `remove_check_constraint`.
+
+    The `validate:` option was compared with the validated state of the existing
+    constraint. Once a constraint added with `validate: false` had been validated,
+    `add_check_constraint ..., validate: false, if_not_exists: true` tried to add
+    it again, and `remove_check_constraint ..., validate: false` raised or, with
+    `if_exists: true`, did nothing.
+
+    *Yasuo Honda*
+
 *   Ignore `validate:` and `enforced:` when `remove_foreign_key` looks up the
     foreign key to remove.
 
@@ -274,16 +404,16 @@
 
     *Kengo Johira*
 
-*   Fix a `default_order` being ignored by a `disable_joins` through association.
+*   Fix a `fallback_order` being ignored by a `disable_joins` through association.
 
     An explicit order in an association's scope was carried over to the
-    queries the chain is split into, but a `default_order` was dropped, so the
+    queries the chain is split into, but a `fallback_order` was dropped, so the
     records came back in whatever order the database returned them.
 
     ```ruby
     class Author < ApplicationRecord
       has_many :comments, through: :posts
-      has_many :ratings, -> { default_order(value: :desc) },
+      has_many :ratings, -> { fallback_order(value: :desc) },
         through: :comments, disable_joins: true
     end
     ```
@@ -378,34 +508,33 @@
 
     *Wei-Lun Li*
 
-*   Fix `in_batches(use_ranges: true)` yielding relations that keep an ignored `default_order`.
+*   Fix `in_batches(use_ranges: true)` yielding relations that keep an ignored `fallback_order`.
 
-    Batching ignores `default_order` like an explicit order, but the ranged
+    Batching ignores `fallback_order` like an explicit order, but the ranged
     relations still carried it, adding a needless `ORDER BY` to each batch.
 
     *Clément Joubert*
 
-*   Support `unscope(:default_order)`.
+*   Support `unscope(:fallback_order)`.
 
-    Previously, `unscope(:default_order)` raised an `ArgumentError`. It now
-    removes default ordering while keeping explicit ordering, just like
-    `unscope(:order)` removes explicit ordering while keeping default ordering.
+    `unscope(:fallback_order)` removes the fallback order and keeps the explicit order.
+    `unscope(:order)` removes the explicit order and keeps the fallback order.
 
     ```ruby
-    Post.order(:id).default_order(:title).unscope(:default_order)
+    Post.order(:id).fallback_order(:title).unscope(:fallback_order)
     # SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
     ```
 
     *Kengo Johira*
 
-*   Fix eager loading with `limit` or `offset` on a relation with a `default_order`.
+*   Fix eager loading with `limit` or `offset` on a relation with a `fallback_order`.
 
-    The `SELECT DISTINCT` of primary keys ignored `default_order`, which raised
+    The `SELECT DISTINCT` of primary keys ignored `fallback_order`, which raised
     on PostgreSQL and MySQL because the `ORDER BY` columns were missing from
     its select list.
 
     ```ruby
-    Post.eager_load(:comments).default_order(:title).limit(2).offset(1)
+    Post.eager_load(:comments).fallback_order(:title).limit(2).offset(1)
     # => PG::InvalidColumnReference before, now loads the records
     ```
 
@@ -629,18 +758,18 @@
 
     *Ryuta Kamizono*
 
-*   Exclude `default_order` from aggregate calculations.
+*   Exclude `fallback_order` from aggregate calculations.
 
-    Calculations such as `count` and `sum` now remove default ordering where they
+    Calculations such as `count` and `sum` now remove fallback ordering where they
     already remove explicit ordering. This avoids invalid SQL on PostgreSQL,
     including `distinct.count` with a custom select.
 
     *Kengo Johira*
 
-*   Exclude `default_order` in `Relation#exists?`.
+*   Exclude `fallback_order` in `Relation#exists?`.
 
     Previously, `exists?` only excluded explicit `order` values, causing
-    `default_order` to be retained in the query.
+    `fallback_order` to be retained in the query.
 
     *Kengo Johira*
 
@@ -1880,7 +2009,8 @@
 
     *Hartley McGuire*
 
-*   Add `#default_order` query method and association option which can be used to order records when no other order is specified.
+*   Add `#fallback_order` and the `fallback_order:` association option to order
+    records when the relation has no explicit order.
 
     This extends the functionality offered by `#implicit_order_column` to scopes and associations.
 
@@ -1888,9 +2018,9 @@
 
     ```ruby
     class Post < ApplicationRecord
-      has_many :comments, default_order: :likes
+      has_many :comments, fallback_order: :likes
       # .. or ..
-      has_many :comments, -> { default_order(:likes) }
+      has_many :comments, -> { fallback_order(:likes) }
     end
 
     post = Post.first
@@ -2292,7 +2422,7 @@
     ```ruby
     add_index :users, :email, algorithm: :inplace, lock: :none
     remove_index :users, :email, algorithm: :inplace, lock: :none
-    add_column :users, :name, :string, algorithm: :instant, lock: :none
+    add_column :users, :name, :string, algorithm: :instant
     change_column :users, :name, :string, null: false, algorithm: :inplace, lock: :none
     remove_column :users, :name, algorithm: :inplace, lock: :none
     rename_column :users, :name, :full_name, algorithm: :inplace, lock: :none

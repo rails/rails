@@ -100,7 +100,7 @@ module ActiveRecord
               # For instance dependent scopes, the scope is potentially
               # different for each record. To allow this we'll group each
               # object separately unless the resulting scopes are equivalent.
-              reflection_scope = reflection.join_scopes(klass.arel_table, klass.predicate_builder, klass, record).inject(&:merge!)
+              reflection_scope = loader.reflection_scope_for(reflection, klass, record)
               route = loader.association_route_for(reflection, record.class, klass) if group_by_route
 
               [klass, route, reflection_scope, record]

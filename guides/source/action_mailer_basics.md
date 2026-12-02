@@ -946,7 +946,7 @@ instance from your view with [`mailer`][MailHelper#mailer], and accessing the
 message as [`message`][MailHelper#message]:
 
 ```erb
-<%= stylesheet_link_tag mailer.name.underscore %>
+<%= stylesheet_link_tag mailer.mailer_name %>
 <h1><%= message.subject %></h1>
 ```
 

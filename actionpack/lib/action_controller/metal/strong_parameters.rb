@@ -1465,7 +1465,7 @@ module ActionController
       #
       #     puts params.keys # => ["zipcode(90210i)"]
       def permitted_scalar_filter(params, permitted_key, multi_parameter_keys)
-        permitted_key = permitted_key.is_a?(Symbol) ? permitted_key.name : permitted_key.to_s
+        permitted_key = permitted_key.to_s
 
         if has_key?(permitted_key) && permitted_scalar?(self[permitted_key])
           params[permitted_key] = self[permitted_key]
@@ -1487,7 +1487,7 @@ module ActionController
       EMPTY_HASH  = {}.freeze # :nodoc:
       def hash_filter(params, filter, on_unpermitted: self.class.action_on_unpermitted_parameters, explicit_arrays: false)
         filter.each_pair do |key, sub_filter|
-          key = key.is_a?(Symbol) ? key.name : key.to_s
+          key = key.to_s
           next unless has_key?(key)
           value = self[key]
           next unless value
@@ -1638,7 +1638,7 @@ module ActionController
   #           # It's mandatory to specify the nested attributes that should be permitted.
   #           # If you use `permit` with just the key that points to the nested attributes hash,
   #           # it will return an empty hash.
-  #           params.expect(person: [ :name, :age, pets_attributes: [ :id, :name, :category ] ])
+  #           params.expect(person: [ :name, :age, pets_attributes: [[ :id, :name, :category ]] ])
   #         end
   #     end
   #

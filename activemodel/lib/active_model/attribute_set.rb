@@ -121,7 +121,9 @@ module ActiveModel
     end
 
     def to_hash
-      keys.index_with { |name| self[name].value }
+      hash = {}
+      attributes.each_pair { |name, attribute| hash[name] = attribute.value if attribute.initialized? }
+      hash
     end
     alias :to_h :to_hash
 
@@ -131,7 +133,9 @@ module ActiveModel
     alias :include? :key?
 
     def keys
-      attributes.each_key.select { |name| self[name].initialized? }
+      keys = []
+      attributes.each_pair { |name, attribute| keys << name if attribute.initialized? }
+      keys
     end
 
     def fetch_value(name, &block)
@@ -341,8 +345,7 @@ module ActiveModel
 
     #: () -> Array[String]
     def keys
-      keys = row_keys | @ctx.type_keys
-      keys.keep_if do |name|
+      row_keys.keep_if do |name|
         index = index_for_name(name)
         if attribute = lookup(index)
           attribute.initialized?
@@ -369,6 +372,16 @@ module ActiveModel
       hash
     end
     alias :to_h :to_hash
+
+    #: () -> Hash[String, untyped]
+    def values_before_type_cast
+      attributes_to_hash { |attribute| attribute.value_before_type_cast }
+    end
+
+    #: () -> Hash[String, untyped]
+    def values_for_database
+      attributes_to_hash { |attribute| attribute.value_for_database }
+    end
 
     #: (String) ?{ (String) -> untyped } -> untyped
     def fetch_value(name, &block)
@@ -480,11 +493,25 @@ module ActiveModel
       end
 
     private
+      #: () { (ActiveModel::Attribute) -> untyped } -> Hash[String, untyped]
+      def attributes_to_hash
+        materialize
+        snapshot = @attributes&.dup
+        hash = {}
+        return hash unless snapshot
+
+        indexes.each_key do |name|
+          if attribute = snapshot[index_for_name(name)]
+            hash[name] = yield(attribute)
+          end
+        end
+        hash
+      end
+
       #: () -> void
       def materialize
         unless @materialized
           row_keys.each { |key| self[key] }
-          @ctx.type_keys.each { |key| self[key] }
           @materialized = true
         end
       end

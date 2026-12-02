@@ -91,7 +91,7 @@ class Post < ActiveRecord::Base
     end
   end
 
-  has_many :ordered_comments, class_name: "Comment", default_order: :body
+  has_many :ordered_comments, class_name: "Comment", fallback_order: :body
 
   has_many :comments_with_extend, extend: NamedExtension, class_name: "Comment", foreign_key: "post_id" do
     def greeting
@@ -119,10 +119,13 @@ class Post < ActiveRecord::Base
     .where.not(p1: { id: 999999 })
   }, class_name: "VerySpecialComment"
   has_many :special_comments
+  has_many :special_comments_except_sub, -> { where.not(type: "SubSpecialComment") }, class_name: "SpecialComment"
   has_many :nonexistent_comments, -> { where "comments.id < 0" }, class_name: "Comment"
 
   has_many :special_comments_ratings, through: :special_comments, source: :ratings
+  has_many :special_comments_except_sub_ratings, through: :special_comments_except_sub, source: :ratings
   has_many :comment_ratings, through: :comments, source: :ratings
+  has_many :plain_comment_ratings, -> { where(comments: { type: "Comment" }) }, through: :comments, source: :ratings
   has_many :special_comments_ratings_taggings, through: :special_comments_ratings, source: :taggings
 
   has_many :category_posts, class_name: "CategoryPost"
@@ -289,10 +292,10 @@ class PostWithDefaultScope < ActiveRecord::Base
   default_scope { order(:title) }
 end
 
-class PostWithDefaultOrderScope < ActiveRecord::Base
+class PostWithFallbackOrderScope < ActiveRecord::Base
   self.inheritance_column = :disabled
   self.table_name = "posts"
-  default_scope { default_order(id: :desc) }
+  default_scope { fallback_order(id: :desc) }
 end
 
 class PostWithWhereDefaultScope < ActiveRecord::Base

@@ -1,14 +1,14 @@
 # frozen_string_literal: true
 
 require "active_support/core_ext/hash/indifferent_access"
-require "active_support/core_ext/module/attribute_accessors"
+require "active_support/core_ext/class/attribute"
 require "action_dispatch/http/upload"
 require "rack/utils"
 
 module ActionDispatch
   module Http
     class Utils # :nodoc:
-      mattr_accessor :perform_deep_munge, default: true
+      class_attribute :perform_deep_munge, default: true, instance_accessor: false
 
       def self.each_param_value(params, &block)
         case params
@@ -34,7 +34,10 @@ module ActionDispatch
         when Array
           params.each { |element| check_param_encoding(element) }
         when Hash
-          params.each_value { |value| check_param_encoding(value) }
+          params.each do |key, value|
+            check_param_encoding(key)
+            check_param_encoding(value)
+          end
         when String
           unless params.valid_encoding?
             # Raise Rack::Utils::InvalidParameterError for consistency with Rack.

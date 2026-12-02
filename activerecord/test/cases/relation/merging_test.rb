@@ -13,6 +13,17 @@ require "models/rating"
 class RelationMergingTest < ActiveRecord::TestCase
   fixtures :developers, :comments, :authors, :author_addresses, :posts, :ratings
 
+  def test_merge_relation_without_values
+    relation = Post.where(id: 1).where(id: 1)
+    assert_equal Post.where(id: 1).to_sql, relation.merge(Post.all).to_sql
+
+    relation = Post.group(:id).having("id > 0")
+    assert_equal relation.to_sql, relation.having("id > 0").merge(Post.all).to_sql
+
+    assert_predicate Post.all.merge(Post.none.only(:order)), :null_relation?
+    assert_empty Post.all.merge(Post.none.except(:where))
+  end
+
   def test_merge_in_clause
     david, mary, bob = authors = authors(:david, :mary, :bob)
 
@@ -438,6 +449,13 @@ class MergingDifferentRelationsTest < ActiveRecord::TestCase
     assert_equal expected, Post.includes(:author).merge(aliased).order(:id).map(&:id)
 
     assert_empty Post.all.merge(Post.order(:title)).references_values
+  end
+
+  test "merging reorder with a fallback order into includes references the merged table" do
+    expected = Post.left_joins(:author).order("authors.name", "posts.id").map(&:id)
+    scope = Author.reorder(nil).fallback_order(:name, Post.arel_table[:id])
+
+    assert_equal expected, Post.includes(:author).order(:title).merge(scope).map(&:id)
   end
 
   test "relation merging (using a proc argument)" do

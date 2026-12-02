@@ -1,3 +1,45 @@
+*   Add `bin/rails credentials:keys` to list the keys in the credentials without their values.
+
+    It prints the path of every key, one per line, in the same dot notation as `credentials:fetch`,
+    so you can check which credentials are set, for example in another environment, without revealing any secret.
+
+    ```bash
+    $ bin/rails credentials:keys --environment production
+    aws.access_key_id
+    aws.secret_access_key
+    secret_key_base
+    ```
+
+    *Alessandro Rodi*
+
+*   Stop setting `config.action_mailer.delivery_job` in `config.load_defaults`.
+
+    Action Mailer already defaults to `ActionMailer::MailDeliveryJob`, and
+    setting it loaded Active Job as soon as Action Mailer loaded. Apps that use
+    Action Mailer without the `activejob` gem now boot.
+
+    *Thomas Klemm*
+
+*   Show a readable error in `credentials:edit`, `credentials:show`,
+    `credentials:fetch`, `encrypted:edit` and `encrypted:show` when the key has
+    the wrong length.
+
+    `credentials:edit` and `encrypted:edit` now fail before opening the
+    editor, instead of failing when saving and losing the changes.
+    `credentials:diff` prints the encrypted file, as it does when decryption
+    fails for other reasons.
+
+    *Dennis Paagman*
+
+*   Fix `db:system:change` to update Dockerfile packages for current and older
+    generated applications.
+
+    *Rafael Mendonça França*
+
+*   Replace `build-essential` with `gcc`, `g++`, and `make` for building Gems in Dockerfiles.
+
+    *Brian Clinkenbeard*
+
 *   Harden generated GitHub Actions workflows
 
     Generated `ci.yml` pins versions of actions (except ruby/setup-ruby) to

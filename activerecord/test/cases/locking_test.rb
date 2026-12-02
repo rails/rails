@@ -196,6 +196,26 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_same error.record, p2
   end
 
+  def test_dup_resets_lock_version_after_checking_changes
+    person = Person.find(1)
+    person.update!(first_name: "anika2")
+    assert_not_predicate person, :changed?
+
+    copy = person.dup
+    assert_equal 0, copy.lock_version
+    assert_not_includes copy.changed, "lock_version"
+    assert_equal 1, person.lock_version
+  end
+
+  def test_dup_keeps_lock_version_change_of_original
+    person = Person.find(1)
+    person.lock_version = 5
+    assert_predicate person, :changed?
+
+    person.dup
+    assert_equal [0, 5], person.lock_version_change
+  end
+
   def test_lock_new_when_explicitly_passing_nil
     p1 = Person.new(first_name: "anika", lock_version: nil)
     p1.save!
@@ -866,6 +886,40 @@ class PessimisticLockingTest < ActiveRecord::TestCase
       assert_nothing_raised do
         Person.transaction do
           Person.lock.find(1)
+        end
+      end
+    end
+
+    def test_find_with_lock_strength_symbol
+      assert_nothing_raised do
+        Person.transaction do
+          Person.lock(:update).find(1)
+        end
+      end
+    end
+
+    if current_adapter?(:PostgreSQLAdapter)
+      def test_find_with_no_key_update_lock_strength
+        assert_match(/FOR NO KEY UPDATE\z/, Person.lock(:no_key_update).to_sql)
+
+        assert_nothing_raised do
+          Person.transaction do
+            Person.lock(:no_key_update).find(1)
+          end
+        end
+      end
+
+      def test_lock_bang_with_lock_strength_symbol
+        person = Person.find 1
+        assert_queries_match(/FOR NO KEY UPDATE/) do
+          Person.transaction { person.lock!(:no_key_update) }
+        end
+      end
+
+      def test_with_lock_with_lock_strength_symbol
+        person = Person.find 1
+        assert_queries_match(/FOR NO KEY UPDATE/) do
+          person.with_lock(:no_key_update) { }
         end
       end
     end

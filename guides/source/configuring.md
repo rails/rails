@@ -162,7 +162,6 @@ Below are the default values associated with each target version. In cases of co
 #### Default Values for Target Version 6.0
 
 - [`config.action_dispatch.use_cookies_with_metadata`](#config-action-dispatch-use-cookies-with-metadata): `true`
-- [`config.action_mailer.delivery_job`](#config-action-mailer-delivery-job): `"ActionMailer::MailDeliveryJob"`
 - [`config.action_view.default_enforce_utf8`](#config-action-view-default-enforce-utf8): `false`
 - [`config.active_record.collection_cache_versioning`](#config-active-record-collection-cache-versioning): `true`
 - [`config.active_storage.queues.analysis`](#config-active-storage-queues-analysis): `:active_storage_analysis`
@@ -2611,7 +2610,7 @@ Configures which exceptions are unwrapped. Wrapper exceptions will have their ca
 instead of themselves.
 
 ```ruby
-config.action_dispatch.wrapper_exceptions += [WrapperException]
+config.action_dispatch.wrapper_exceptions += ["WrapperException"]
 
 begin
   raise OriginalException
@@ -3199,14 +3198,7 @@ The default value depends on the `config.load_defaults` target version:
 
 #### `config.action_mailer.delivery_job`
 
-Specifies delivery job for mail.
-
-The default value depends on the `config.load_defaults` target version:
-
-| Starting with version | The default value is |
-| --------------------- | -------------------- |
-| (original)            | `ActionMailer::MailDeliveryJob` |
-| 6.0                   | `"ActionMailer::MailDeliveryJob"` |
+Specifies delivery job for mail. Defaults to `ActionMailer::MailDeliveryJob`.
 
 #### `config.action_mailer.raise_on_missing_callback_actions`
 
@@ -3892,7 +3884,14 @@ Directs ActiveStorage::Attachments to touch its corresponding record when update
 Determines whether the S3 service sets the `public-read` ACL on uploads for services configured with
 `public: true`. Bucket owner enforced is now both the default and the recommended S3 object ownership setting,
 and rejects any request that specifies an ACL. Set this to `false` for such buckets, then grant public read
-access through a bucket policy. The default is true.
+access through a bucket policy.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `true`               |
+| 8.2                   | `false`              |
 
 #### `config.active_storage.routes_prefix`
 
@@ -4602,9 +4601,9 @@ end
 
 ### Available Load Hooks
 
-These are the load hooks you can use in your own code. To hook into the initialization process of one of the following classes use the available hook.
+These are the load hooks you can use in your own code. To run code when a class or module loads, use its hook.
 
-| Class                                | Hook                                 |
+| Class or Module                      | Hook                                 |
 | -------------------------------------| ------------------------------------ |
 | `ActionCable`                        | `action_cable`                       |
 | `ActionCable::Channel::Base`         | `action_cable_channel`               |
@@ -4626,6 +4625,7 @@ These are the load hooks you can use in your own code. To hook into the initiali
 | `ActionMailbox::TestCase`            | `action_mailbox_test_case`           |
 | `ActionMailer::Base`                 | `action_mailer`                      |
 | `ActionMailer::TestCase`             | `action_mailer_test_case`            |
+| `ActionMailer::TestHelper`           | `action_mailer_test_helper`          |
 | `ActionText::Content`                | `action_text_content`                |
 | `ActionText::Record`                 | `action_text_record`                 |
 | `ActionText::RichText`               | `action_text_rich_text`              |

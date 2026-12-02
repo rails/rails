@@ -6,7 +6,7 @@ require "models/post"
 
 module ActiveRecord
   class RelationMutationTest < ActiveRecord::TestCase
-    (Relation::MULTI_VALUE_METHODS - [:extending, :order, :default_order, :unscope, :select, :with]).each do |method|
+    (Relation::MULTI_VALUE_METHODS - [:extending, :order, :fallback_order, :unscope, :select, :with]).each do |method|
       test "##{method}!" do
         assert relation.public_send("#{method}!", :foo).equal?(relation)
         assert_equal [:foo], relation.public_send("#{method}_values")
@@ -45,9 +45,33 @@ module ActiveRecord
       assert_empty relation.references_values
     end
 
-    test "#default_order!" do
-      assert relation.default_order!("name ASC").equal?(relation)
-      assert_equal ["name ASC"], relation.default_order_values
+    test "#order! with an SQL literal ordering of a qualified column adds a reference" do
+      node = Arel.sql("authors.name").desc
+      assert relation.order!(node).equal?(relation)
+      assert_equal [node], relation.order_values
+      assert_equal ["authors"], relation.references_values
+    end
+
+    test "#order! with an SQL literal as a hash key adds a reference" do
+      assert relation.order!(Arel.sql("authors.name") => :desc).equal?(relation)
+      assert_equal ["authors"], relation.references_values
+    end
+
+    test "#order! with an SQL literal ordering of an expression does not add a reference" do
+      node = Arel.sql("1.0 * authors.id").desc
+      assert relation.order!(node).equal?(relation)
+      assert_equal [node], relation.order_values
+      assert_empty relation.references_values
+    end
+
+    test "#order! with an SQL literal of an expression does not add a reference" do
+      assert relation.order!(Arel.sql("1.0 * authors.id DESC")).equal?(relation)
+      assert_empty relation.references_values
+    end
+
+    test "#fallback_order!" do
+      assert relation.fallback_order!("name ASC").equal?(relation)
+      assert_equal ["name ASC"], relation.fallback_order_values
     end
 
     test "extending!" do

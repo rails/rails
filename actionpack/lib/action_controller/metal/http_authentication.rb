@@ -70,6 +70,10 @@ module ActionController
       module ControllerMethods
         extend ActiveSupport::Concern
 
+        BLANK_PASSWORD_DEPRECATION = "Passing a blank `password:` to `%s` is deprecated and will raise " \
+          "an ArgumentError in Rails 8.3. Use a non-blank password."
+        private_constant :BLANK_PASSWORD_DEPRECATION
+
         module ClassMethods
           # Enables HTTP Basic authentication.
           #
@@ -77,17 +81,21 @@ module ActionController
           def http_basic_authenticate_with(name:, password:, realm: nil, message: nil, content_type: nil, **options)
             raise ArgumentError, "Expected name: to be a String, got #{name.class}" unless name.is_a?(String)
             raise ArgumentError, "Expected password: to be a String, got #{password.class}" unless password.is_a?(String)
-            before_action(options) { http_basic_authenticate_or_request_with name: name, password: password, realm: realm, message: message, content_type: content_type }
+
+            if password.blank?
+              ActionController.deprecator.warn(BLANK_PASSWORD_DEPRECATION % __method__)
+            end
+
+            before_action(options) { authenticate_or_request_with_http_basic_credentials(name, password, realm, message, content_type) }
           end
         end
 
         def http_basic_authenticate_or_request_with(name:, password:, realm: nil, message: nil, content_type: nil)
-          authenticate_or_request_with_http_basic(realm, message, content_type) do |given_name, given_password|
-            # This comparison uses & so that it doesn't short circuit and uses
-            # `secure_compare` so that length information isn't leaked.
-            ActiveSupport::SecurityUtils.secure_compare(given_name.to_s, name) &
-              ActiveSupport::SecurityUtils.secure_compare(given_password.to_s, password)
+          if password.is_a?(String) && password.blank?
+            ActionController.deprecator.warn(BLANK_PASSWORD_DEPRECATION % __method__)
           end
+
+          authenticate_or_request_with_http_basic_credentials(name, password, realm, message, content_type)
         end
 
         def authenticate_or_request_with_http_basic(realm = nil, message = nil, content_type = nil, &login_procedure)
@@ -101,6 +109,16 @@ module ActionController
         def request_http_basic_authentication(realm = "Application", message = nil, content_type = nil)
           HttpAuthentication::Basic.authentication_request(self, realm, message, content_type)
         end
+
+        private
+          def authenticate_or_request_with_http_basic_credentials(name, password, realm, message, content_type)
+            authenticate_or_request_with_http_basic(realm, message, content_type) do |given_name, given_password|
+              # This comparison uses & so that it doesn't short circuit and uses
+              # `secure_compare` so that length information isn't leaked.
+              ActiveSupport::SecurityUtils.secure_compare(given_name.to_s, name) &
+                ActiveSupport::SecurityUtils.secure_compare(given_password.to_s, password)
+            end
+          end
       end
 
       def authenticate(request, &login_procedure)

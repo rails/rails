@@ -75,29 +75,29 @@ class Time
       # Time.rfc3339('1999-12-31') # => ArgumentError: invalid date
       # ```
       #
-      # Strings with the "Z" UTC designator return a UTC time, matching Ruby's
-      # `Time.rfc3339`.
+      # Strings with the "Z" UTC designator or the "-00:00" offset return a UTC
+      # time, matching Ruby's `Time.rfc3339`.
       #
       # ```
-      # Time.rfc3339('1999-12-31T14:00:00Z').utc? # => true
+      # Time.rfc3339('1999-12-31T14:00:00Z').utc?      # => true
+      # Time.rfc3339('1999-12-31T14:00:00-00:00').utc? # => true
       # ```
       def rfc3339(str)
         parts = Date._rfc3339(str)
 
         raise ArgumentError, "invalid date" if parts.empty?
 
-        time = Time.new(
+        # Pass the zone string rather than the integer offset, so that "Z" and
+        # "-00:00" return a UTC time, as they do in Ruby.
+        Time.new(
           parts.fetch(:year),
           parts.fetch(:mon),
           parts.fetch(:mday),
           parts.fetch(:hour),
           parts.fetch(:min),
           parts.fetch(:sec) + parts.fetch(:sec_fraction, 0),
-          parts.fetch(:offset)
+          parts.fetch(:zone).upcase
         )
-
-        # "Z" denotes UTC, which the integer offset alone cannot represent.
-        parts[:zone].casecmp?("Z") ? time.utc : time
       end
     end
   end
@@ -172,22 +172,12 @@ class Time
     elsif utc?
       ::Time.utc(new_year, new_month, new_day, new_hour, new_min, new_sec)
     elsif zone.respond_to?(:utc_to_local)
-      new_time = ::Time.new(new_year, new_month, new_day, new_hour, new_min, new_sec, zone)
-
-      # When there are two occurrences of a nominal time due to DST ending,
-      # `Time.new` chooses the first chronological occurrence (the one with a
-      # larger UTC offset). However, for `change`, we want to choose the
-      # occurrence that matches this time's UTC offset.
-      #
-      # If the new time's UTC offset is larger than this time's UTC offset, the
-      # new time might be a first chronological occurrence. So we add the offset
-      # difference to fast-forward the new time, and check if the result has the
-      # desired UTC offset (i.e. is the second chronological occurrence).
-      offset_difference = new_time.utc_offset - utc_offset
-      if offset_difference > 0 && (new_time_2 = new_time + offset_difference).utc_offset == utc_offset
-        new_time_2
-      else
+      # Prefer this time's offset, so a repeated hour keeps the occurrence it is in.
+      new_time = (::Time.utc(new_year, new_month, new_day, new_hour, new_min, new_sec) - utc_offset).getlocal(zone)
+      if new_time.utc_offset == utc_offset
         new_time
+      else
+        ::Time.new(new_year, new_month, new_day, new_hour, new_min, new_sec, zone)
       end
     elsif zone
       ::Time.local(new_sec, new_min, new_hour, new_day, new_month, new_year, nil, nil, isdst, nil)

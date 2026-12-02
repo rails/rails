@@ -937,7 +937,7 @@ Ruby version              3.2.0 (x86_64-linux)
 RubyGems version          3.3.7
 Rack version              3.0.8
 JavaScript Runtime        Node.js (V8)
-Middleware:               ActionDispatch::HostAuthorization, Rack::Sendfile, ...
+Middleware:               ActionDispatch::HostAuthorization, ActionDispatch::Static, ...
 Application root          /home/code/my_app
 Environment               development
 Database adapter          sqlite3
@@ -974,7 +974,6 @@ Rails application, in the exact order the middlewares are run for each request.
 ```bash
 $ bin/rails middleware
 use ActionDispatch::HostAuthorization
-use Rack::Sendfile
 use ActionDispatch::Static
 use ActionDispatch::Executor
 use ActionDispatch::ServerTiming
@@ -1406,6 +1405,18 @@ active_record_encryption:
 
 # Used as the base secret for all MessageVerifiers in Rails, including the one protecting cookies.
 secret_key_base: 6013280bda2fcbdbeda1732859df557a067ac81c423855aedba057f7a9b14161442d9cadfc7e48109c79143c5948de848ab5909ee54d04c34f572153466fc589
+```
+
+To check which credentials are set without revealing their values, use the
+`:keys` command. It prints the path of every key, in the same dot notation
+accepted by `credentials:fetch`:
+
+```bash
+$ bin/rails credentials:keys
+active_record_encryption.primary_key
+active_record_encryption.deterministic_key
+active_record_encryption.key_derivation_salt
+secret_key_base
 ```
 
 You can learn about credentials in the [Rails Security

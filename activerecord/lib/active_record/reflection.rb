@@ -233,9 +233,18 @@ module ActiveRecord
         route.destination_fixed_values.each do |column, value|
           klass_scope._where!(column => value)
         end
-        fixed_clause = klass_scope.where_clause - where_clause
-        scope_chain_items.inject(klass_scope, &:merge!)
-        keep_owner_conditions(klass_scope, Relation::WhereClause.empty, fixed_clause)
+        unless scope_chain_items.empty?
+          fixed_clause = klass_scope.where_clause - where_clause
+          scope_chain_items.inject(klass_scope, &:merge!)
+          keep_owner_conditions(klass_scope, Relation::WhereClause.empty, fixed_clause)
+        end
+
+        # Add the STI type condition after merging the association scope, so
+        # that it is not removed by a condition on the inheritance column in
+        # the scope, the same as loading the association.
+        if klass.finder_needs_type_condition?
+          klass_scope._where!(klass.send(:type_condition, table))
+        end
 
         route.each_match do |origin_column, destination_column|
           destination_attribute = predicate_builder.predicate_attribute(table[destination_column])
@@ -284,11 +293,9 @@ module ActiveRecord
         MSG
       end
 
-      def association_scope_cache(klass, routes, &block)
+      def association_scope_cache(klass, routes, connection, &block)
         key = [self, *routes]
-        klass.with_connection do |connection|
-          klass.cached_find_by_statement(connection, key, &block)
-        end
+        klass.cached_find_by_statement(connection, key, &block)
       end
 
       def association_route_for_join(origin_class, destination_class: klass)
@@ -303,15 +310,11 @@ module ActiveRecord
         end
       end
 
-      # The klass's own scope on `table`: its STI type condition and default
-      # scopes, built on `table` (which may be an alias) like `klass.all` is
-      # built on its arel_table.
+      # The klass's default scopes, built on `table` (which may be an alias).
+      # The STI type condition isn't included, since a scope merged over this
+      # one would remove it. Callers add it after merging the association scope.
       def klass_join_scope(table, predicate_builder = nil) # :nodoc:
-        relation = build_scope(table, predicate_builder)
-        if klass.finder_needs_type_condition?
-          relation._where!(klass.send(:type_condition, table))
-        end
-        klass.scope_for_association(relation)
+        klass.scope_for_association(build_scope(table, predicate_builder))
       end
 
       def constraints

@@ -374,8 +374,8 @@ class FinderTest < ActiveRecord::TestCase
     assert_equal true, Topic.order(Arel.sql("invalid sql here")).exists?
   end
 
-  def test_exists_with_default_order
-    assert_equal true, Topic.default_order(Arel.sql("invalid sql here")).exists?
+  def test_exists_with_fallback_order
+    assert_equal true, Topic.fallback_order(Arel.sql("invalid sql here")).exists?
   end
 
   def test_exists_with_large_number
@@ -770,6 +770,13 @@ class FinderTest < ActiveRecord::TestCase
 
   def test_find_with_prepared_select_statement
     topics = Topic.find_by_sql ["SELECT * FROM topics WHERE author_name = ?", "Mary"]
+
+    assert_equal(1, topics.size)
+    assert_equal(topics(:second).title, topics.first.title)
+  end
+
+  def test_find_with_prepared_select_statement_given_as_sql_literal
+    topics = Topic.find_by_sql [Arel.sql("SELECT * FROM topics WHERE author_name = ?"), "Mary"]
 
     assert_equal(1, topics.size)
     assert_equal(topics(:second).title, topics.first.title)
@@ -1725,6 +1732,10 @@ class FinderTest < ActiveRecord::TestCase
     assert_async_equal 2, Entrant.async_count_by_sql(["SELECT COUNT(*) FROM entrants WHERE id > ?", 1])
   end
 
+  def test_count_by_sql_with_sql_literal
+    assert_equal(1, Entrant.count_by_sql([Arel.sql("SELECT COUNT(*) FROM entrants WHERE id > ?"), 2]))
+  end
+
   def test_find_by_one_attribute
     assert_equal topics(:first), Topic.find_by_title("The First Topic")
     assert_nil Topic.find_by_title("The First Topic!")
@@ -2159,7 +2170,7 @@ class FinderTest < ActiveRecord::TestCase
   test "find with a multiple sets of composite primary key wrapped in an array ordered" do
     books = [cpk_books(:cpk_great_author_first_book), cpk_books(:cpk_great_author_second_book)]
 
-    assert_equal books.map(&:id), Cpk::Book.order(author_id: :asc).find(books.map(&:id)).map(&:id)
+    assert_equal books.map(&:id), Cpk::Book.order(author_id: :asc, id: :asc).find(books.map(&:id)).map(&:id)
   end
 
   test "find with multiple sets of composite primary key given as strings" do

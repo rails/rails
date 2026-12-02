@@ -1,3 +1,55 @@
+*   Deprecate a blank `password:` in `http_basic_authenticate_with` and
+    `http_basic_authenticate_or_request_with`.
+
+    A blank password, such as the result of `ENV["PASSWORD"].to_s` when the
+    variable is not set, lets any request that sends the configured name with
+    an empty password authenticate.
+
+    ```ruby
+    http_basic_authenticate_with name: "admin", password: ENV["PASSWORD"].to_s
+    # DEPRECATION WARNING: Passing a blank `password:` to `http_basic_authenticate_with` is deprecated ...
+    ```
+
+    In Rails 8.3, both methods raise an `ArgumentError` for a blank password.
+
+    *Jesse Waites*
+
+*   Check the keys of JSON request parameters for valid encoding, as query string and form keys are.
+
+    *Darron Schall*
+
+*   Correctly parse escaped characters in quoted `Accept` header parameters.
+
+    Fixes #33980.
+
+    *Masaki Ozawa*
+
+*   The Active Record railtie prevents `ActionController::Live` streams from using the request's query cache.
+
+    Since the query cache state moved to `IsolatedExecutionState`, the streaming
+    thread inherited the request's query cache, so repeated reads inside a stream
+    returned stale results.
+
+    *Cestercian*
+
+*   Give `ActionController::Live` actions the event reporter context and tags of their request.
+
+    Live actions run on a pooled thread, which kept the `Rails.event` context and
+    tags of the request that created it. Events from later requests on that
+    thread had another user's context, and context set by the request itself
+    was missing.
+
+    *Bruno Costanzo*
+
+*   Raise `ActionController::BadRequest` for every `Rack::BadRequest` error raised while parsing request parameters.
+
+    `ActionDispatch::Request#POST` only converted three explicit Rack errors into
+    `ActionController::BadRequest`. Other malformed-body errors that Rack tags with
+    `Rack::BadRequest`, such as `Rack::Multipart::BoundaryTooLongError` or
+    `Rack::Multipart::MultipartPartLimitError`, escaped as 500s instead of 400s.
+
+    *Navid Emad*
+
 *   Patch Rack to prevent submitting requested parameters encoded in arbitrary encodings.
 
     This is a part of the HTTP specification that has little to no legitimate use

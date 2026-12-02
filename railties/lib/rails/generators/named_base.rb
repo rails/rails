@@ -149,7 +149,7 @@ module Rails
 
         def model_resource_name(base_name = singular_table_name, prefix: "") # :doc:
           resource_name = "#{prefix}#{base_name}"
-          if options[:model_name]
+          if options[:model_name] && !controller_class_path.empty?
             "[#{controller_class_path.map { |name| ":" + name }.join(", ")}, #{resource_name}]"
           else
             resource_name
@@ -158,7 +158,7 @@ module Rails
 
         def singular_route_name # :doc:
           if options[:model_name]
-            "#{controller_class_path.join('_')}_#{singular_table_name}"
+            [*controller_class_path, singular_table_name].join("_")
           else
             singular_table_name
           end
@@ -166,7 +166,7 @@ module Rails
 
         def plural_route_name # :doc:
           if options[:model_name]
-            "#{controller_class_path.join('_')}_#{plural_table_name}"
+            [*controller_class_path, plural_table_name].join("_")
           else
             plural_table_name
           end

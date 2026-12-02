@@ -804,7 +804,7 @@ Here's an example scenario:
     ```
 
 5. The cookies will be sent along with the request. Since Bob is signed
-  in, the the project will be deleted.
+  in, the project will be deleted.
 
 Both Rails, and the web platform itself have defences against this
 kind of attack built-in. The next sections discuss some of these

@@ -790,6 +790,41 @@ class ActiveJob::TestContinuation < ActiveSupport::TestCase
     assert_equal Date.new(2026, 7, 6), SerializableCursorJob.resumed_cursor
   end
 
+  class DateCursorJob < ContinuableJob
+    cattr_accessor :dates, default: []
+
+    def perform(from, to)
+      step :iterate_dates, start: from do |step|
+        (step.cursor..to).each do |date|
+          dates << date
+          step.advance!
+        end
+      end
+    end
+  end
+
+  test "interrupts and resumes a non-primitive step cursor" do
+    DateCursorJob.dates = []
+
+    dates = (Date.new(2026, 7, 6)..Date.new(2026, 7, 9)).to_a
+
+    DateCursorJob.perform_later(dates.first, dates.last)
+
+    assert_enqueued_jobs 1, only: DateCursorJob do
+      interrupt_job_during_step DateCursorJob, :iterate_dates, cursor: Date.new(2026, 7, 8) do
+        perform_enqueued_jobs
+      end
+    end
+
+    assert_equal dates[0...2], DateCursorJob.dates
+
+    assert_enqueued_jobs 0, only: DateCursorJob do
+      perform_enqueued_jobs
+    end
+
+    assert_equal dates, DateCursorJob.dates
+  end
+
   class DiscardableCursorJob < ContinuableJob
     cattr_accessor :discarded_error
 

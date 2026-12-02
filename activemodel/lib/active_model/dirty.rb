@@ -131,6 +131,7 @@ module ActiveModel
   # not need to call `*_will_change!` on Active Record models.
   #
   # ```
+  # person.rollback!
   # person.name_will_change!
   # person.name_change # => ["Bill", "Bill"]
   # person.name << 'y'
@@ -283,8 +284,8 @@ module ActiveModel
     end
 
     def initialize_dup(other) # :nodoc:
-      super
       @mutations_from_database = nil
+      super
     end
 
     def init_attributes(other) # :nodoc:
@@ -477,7 +478,7 @@ module ActiveModel
 
       # Dispatch target for `restore_*!` attribute methods.
       def restore_attribute!(attr_name)
-        attr_name = attr_name.is_a?(Symbol) ? attr_name.name : attr_name.to_s
+        attr_name = attr_name.to_s
         if attribute_changed?(attr_name)
           __send__("#{attr_name}=", attribute_was(attr_name))
           clear_attribute_change(attr_name)
