@@ -97,6 +97,21 @@ module ActiveModel
       assert_equal [[:foo, 2], [:bar, 3.3]], hash.to_a
     end
 
+    test "to_hash selects keys before custom types cast their values" do
+      attributes = nil
+      type = Type::Integer.new
+      type.define_singleton_method(:deserialize) do |value|
+        attributes.write_from_database(:bar, "9")
+        attributes.write_from_database(:baz, "12")
+        super(value)
+      end
+      builder = AttributeSet::Builder.new(foo: type, bar: Type::Integer.new, baz: Type::Integer.new)
+      attributes = builder.build_from_database(foo: "1", bar: "2")
+
+      assert_equal({ foo: 1, bar: 9 }, attributes.to_h)
+      assert_equal({ foo: 1, bar: 9, baz: 12 }, attributes.to_h)
+    end
+
     test "values_before_type_cast" do
       builder = AttributeSet::Builder.new(foo: Type::Integer.new, bar: Type::Integer.new)
       attributes = builder.build_from_database(foo: "1.1", bar: "2.2")

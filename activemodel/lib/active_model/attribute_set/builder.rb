@@ -34,9 +34,23 @@ module ActiveModel
     end
 
     def keys
-      keys = values.keys | types.keys | @attributes.keys
+      keys = if @attributes.empty?
+        values.keys | types.keys
+      else
+        values.keys.union(types.keys, @attributes.keys)
+      end
       keys.keep_if { |name| self[name].initialized? }
     end
+
+    def to_hash
+      result = {}
+      keys.each do |name|
+        attribute = @attributes[name] || self[name]
+        result[name] = attribute.value
+      end
+      result
+    end
+    alias :to_h :to_hash
 
     def fetch_value(name, &block)
       if attr = @attributes[name]
