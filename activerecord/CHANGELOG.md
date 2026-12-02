@@ -1,3 +1,7 @@
+*   Fix duplicate `after_commit` callback registration for `dependent: :destroy_async` in class inheritance.
+
+    *Yuji Teshima*
+
 *   Stop treating Arel nodes that generate different SQL as equal.
 
     `Arel::Nodes::Matches`, `Regexp`, `InfixOperation` and `UnaryOperation`
