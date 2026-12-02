@@ -1,3 +1,7 @@
+*   Generate the ERB scaffold record partial at the model's lookup path when `--model-name` selects a different model. Existing shared model partials are preserved when generating or removing the scaffold.
+
+    *Andy Wang*
+
 *   Generate model-named route helpers when a scaffold uses a different controller name. For example,
     `scaffold_controller Account --model-name=User` now generates `user_path` and `users_path` for the
     existing `/accounts` routes.
