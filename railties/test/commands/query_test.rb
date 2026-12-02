@@ -125,6 +125,8 @@ class Rails::Command::QueryTest < ActiveSupport::TestCase
   end
 
   test "prevents writes via data-modifying CTE in raw SQL" do
+    rails "runner", '2.times { |i| Post.create!(title: "Post #{i}") }'
+
     output = query_error("--sql", "WITH doomed AS (SELECT 'LIMIT') DELETE FROM posts")
 
     assert_match(/readonly|read.only/i, output)
@@ -132,6 +134,8 @@ class Rails::Command::QueryTest < ActiveSupport::TestCase
   end
 
   test "does not execute statements following the first raw SQL statement" do
+    rails "runner", '2.times { |i| Post.create!(title: "Post #{i}") }'
+
     query_error("--sql", "SELECT 1; DELETE FROM posts")
 
     assert_equal 2, query_json("--sql", "SELECT COUNT(*) AS count FROM posts").dig("rows", 0, 0)
