@@ -687,6 +687,7 @@ module ActiveRecord
   # two distinct databases is a sharding anti-pattern that comes with a world of hurts.
   def self.after_all_transactions_commit(&block)
     open_transactions = all_open_transactions
+    return if open_transactions.any?(&:aborted?)
 
     if open_transactions.empty?
       yield
@@ -711,7 +712,8 @@ module ActiveRecord
       if active_connection = pool.active_connection
         current_transaction = active_connection.current_transaction
 
-        if current_transaction.open? && current_transaction.joinable?
+        # An aborted transaction counts as finalized, but it stays open until its block ends.
+        if (current_transaction.open? || current_transaction.aborted?) && current_transaction.joinable?
           open_transactions << current_transaction
         end
       end

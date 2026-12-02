@@ -588,6 +588,16 @@ module ActiveRecord
   class Deadlocked < TransactionRollbackError
   end
 
+  # TransactionAborted will be raised when a statement, a nested transaction
+  # or a commit is attempted in a transaction that the database has already
+  # rolled back, for example after a rescued deadlock on MySQL. Its +cause+ is
+  # the error that rolled the transaction back. Retry the whole transaction.
+  #
+  # This is a subclass of TransactionRollbackError, please make sure to check
+  # its documentation to be aware of its caveats.
+  class TransactionAborted < TransactionRollbackError
+  end
+
   # MissingRequiredOrderError is raised when a relation requires ordering but
   # lacks any `order` values in scope or any model order columns to use.
   class MissingRequiredOrderError < ActiveRecordError

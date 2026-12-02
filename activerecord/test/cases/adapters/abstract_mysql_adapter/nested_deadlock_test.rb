@@ -78,9 +78,10 @@ module ActiveRecord
       assert_predicate connection, :active?
     end
 
-    test "rollback exception is swallowed after a rollback" do
+    test "raising Rollback after a deadlock in a savepoint aborts the whole transaction" do
       barrier = Concurrent::CyclicBarrier.new(2)
       deadlocks = 0
+      aborted_transactions = 0
 
       s1 = Sample.create value: 1
       s2 = Sample.create value: 2
@@ -105,6 +106,8 @@ module ActiveRecord
 
           s2.update value: 10
         end
+      rescue ActiveRecord::TransactionAborted
+        aborted_transactions += 1
       end
 
       begin
@@ -121,17 +124,22 @@ module ActiveRecord
           end
           s1.update value: 10
         end
+      rescue ActiveRecord::TransactionAborted
+        aborted_transactions += 1
       ensure
         thread.join
       end
 
       assert_equal 1, deadlocks, "deadlock is required for the test setup"
-      assert_equal [10, 10], Sample.pluck(:value)
+      assert_equal 1, aborted_transactions
+      # InnoDB may pick either transaction as the victim. The victim writes nothing, the other commits.
+      assert_includes [[1, 10], [10, 2]], Sample.pluck(:value)
     end
 
-    test "deadlock inside nested SavepointTransaction is recoverable" do
+    test "deadlock inside nested SavepointTransaction aborts the whole transaction" do
       barrier = Concurrent::CyclicBarrier.new(2)
       deadlocks = 0
+      aborted_transactions = 0
 
       s1 = Sample.create value: 1
       s2 = Sample.create value: 2
@@ -151,6 +159,8 @@ module ActiveRecord
           end
           s2.update value: 10
         end
+      rescue ActiveRecord::TransactionAborted
+        aborted_transactions += 1
       end
 
       begin
@@ -168,11 +178,64 @@ module ActiveRecord
           end
           s1.update value: 10
         end
+      rescue ActiveRecord::TransactionAborted
+        aborted_transactions += 1
       ensure
         thread.join
       end
       assert_equal 1, deadlocks
-      assert_equal [10, 10], Sample.pluck(:value)
+      assert_equal 1, aborted_transactions
+      # InnoDB may pick either transaction as the victim. The victim writes nothing, the other commits.
+      assert_includes [[1, 10], [10, 2]], Sample.pluck(:value)
+    end
+
+    test "deadlock inside a nested transaction of a parent that ran no queries restarts the parent" do
+      barrier = Concurrent::CyclicBarrier.new(2)
+      deadlocks = 0
+
+      s1 = Sample.create value: 1
+      s2 = Sample.create value: 2
+
+      thread = Thread.new do
+        Sample.transaction(requires_new: false) do
+          begin
+            Sample.transaction(requires_new: true) do
+              assert_current_transaction_is_restart_parent_transaction
+              s1.lock!
+              barrier.wait(30)
+              s2.update value: 4
+            end
+          rescue ActiveRecord::Deadlocked
+            deadlocks += 1
+          end
+          Sample.create value: 10
+        end
+      end
+
+      begin
+        Sample.transaction(requires_new: false) do
+          begin
+            Sample.transaction(requires_new: true) do
+              assert_current_transaction_is_restart_parent_transaction
+              s2.lock!
+              barrier.wait(30)
+              s1.update value: 3
+            end
+          rescue ActiveRecord::Deadlocked
+            deadlocks += 1
+          end
+          Sample.create value: 20
+        end
+      ensure
+        thread.join
+      end
+
+      assert_equal 1, deadlocks, "deadlock is required for the test setup"
+      # Either side may be the victim. Its nested transaction is rolled back, and both parents commit.
+      # The two creates are not ordered, so only the first two rows (s1, s2) have a fixed order.
+      values = Sample.order(:id).pluck(:value)
+      assert_includes [[3, 2], [1, 4]], values.first(2)
+      assert_equal [10, 20], values.drop(2).sort
     end
 
     private
@@ -185,6 +248,13 @@ module ActiveRecord
         current_transaction = Sample.lease_connection.current_transaction
         unless current_transaction.is_a?(ActiveRecord::ConnectionAdapters::SavepointTransaction)
           flunk("current transaction is not a savepoint transaction")
+        end
+      end
+
+      def assert_current_transaction_is_restart_parent_transaction
+        current_transaction = Sample.lease_connection.current_transaction
+        unless current_transaction.is_a?(ActiveRecord::ConnectionAdapters::RestartParentTransaction)
+          flunk("current transaction is not a restart parent transaction")
         end
       end
   end

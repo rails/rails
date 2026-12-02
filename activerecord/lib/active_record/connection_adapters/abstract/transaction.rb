@@ -127,6 +127,7 @@ module ActiveRecord
       def dirty?; false; end
       def dirty!; end
       def invalidated?; false; end
+      def aborted?; false; end
       def invalidate!; end
       def materialized?; false; end
       def before_commit; yield; end
@@ -156,9 +157,14 @@ module ActiveRecord
         end
       end
 
-      attr_reader :connection, :state, :savepoint_name, :isolation_level, :user_transaction
+      attr_reader :connection, :state, :savepoint_name, :isolation_level, :user_transaction, :invalidated_by
 
-      delegate :invalidate!, :invalidated?, to: :@state
+      delegate :invalidated?, to: :@state
+
+      def invalidate!(error = nil)
+        @invalidated_by = error
+        @state.invalidate!
+      end
 
       # Returns the isolation level if it was explicitly set, nil otherwise
       def isolation
@@ -201,6 +207,10 @@ module ActiveRecord
 
       def open?
         !closed?
+      end
+
+      def aborted?
+        @connection.transaction_manager.aborted?
       end
 
       def closed?
@@ -431,7 +441,7 @@ module ActiveRecord
 
       def rollback
         @state.rollback!
-        @parent.restart
+        @parent.restart unless @parent.invalidated?
       end
 
       def commit
@@ -646,7 +656,25 @@ module ActiveRecord
         !@committing_dirty && @stack.none?(&:dirty?)
       end
 
+      def abort!(error)
+        # When only RestartParentTransactions sit below the first transaction
+        # that ran queries, rolling it back restarts the database transaction,
+        # so nothing outside it is lost.
+        index = @stack.index(&:dirty?) || @stack.size - 1
+
+        if index > 0 && @stack[1..index].all?(RestartParentTransaction)
+          @stack[index].invalidate!(error)
+        else
+          @stack.first&.invalidate!(error)
+        end
+      end
+
+      def aborted?
+        @stack.any?(&:invalidated?)
+      end
+
       def materialize_transactions
+        raise_if_aborted
         return if @materializing_transactions
 
         if @has_unmaterialized_transactions
@@ -668,6 +696,8 @@ module ActiveRecord
       end
 
       def commit_transaction
+        raise_if_aborted
+
         @connection.lock.synchronize do
           transaction = @stack.last
 
@@ -722,6 +752,8 @@ module ActiveRecord
       end
 
       def within_new_transaction(isolation: nil, joinable: true)
+        raise_if_aborted
+
         isolation ||= @connection.pool.pool_transaction_isolation_level
         @connection.lock.synchronize do
           transaction = begin_transaction(isolation: isolation, joinable: joinable)
@@ -776,6 +808,14 @@ module ActiveRecord
 
       private
         NULL_TRANSACTION = NullTransaction.new.freeze
+
+        def raise_if_aborted
+          return unless aborted?
+
+          raise ActiveRecord::TransactionAborted.new(
+            "The database already rolled back this transaction", connection_pool: @connection.pool
+          ), cause: @stack.find(&:invalidated?).invalidated_by
+        end
 
         # Deallocate invalidated prepared statements outside of the transaction
         def after_failure_actions(transaction, error)
