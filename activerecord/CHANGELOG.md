@@ -1,3 +1,15 @@
+*   Reconnect a PostgreSQL connection that still has a query in progress
+    instead of blocking in `active?`.
+
+    A non-`StandardError` interrupt (`Timeout.timeout`, `Thread#raise`, or a
+    fiber scheduler cancel) outside a transaction checks the connection back
+    into the pool while the server is still running that query. Verification
+    then sent `;` on the same socket and waited for the abandoned query to
+    finish, and the reaper's `preconnect` could hold the connection long
+    enough to starve checkouts.
+
+    *Cestercian*
+
 *   Fix `first(n)` on scoped `disable_joins` associations that take their order from a through association. It now returns up to `n` records in that order.
 
     *Andy Wang*

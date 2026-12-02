@@ -450,6 +450,15 @@ module ActiveRecord
       def active?
         @lock.synchronize do
           return false unless connected?
+
+          # PQTRANS_ACTIVE means libpq still has a command in progress
+          # (#is_busy, or a result that arrived and was never consumed).
+          # query(";") drains that command with PQgetResult before running,
+          # so it blocks until an abandoned query finishes and then reports
+          # the socket healthy. #57953 marks the connection unverified so the
+          # next use can reconnect; that only happens if we report inactive.
+          return false if query_in_progress?
+
           @raw_connection.query ";"
           verified!
         end
@@ -1170,6 +1179,29 @@ module ActiveRecord
           end
 
           connect unless @raw_connection
+        end
+
+        # A retryable query skips verification and then blocks in
+        # discard_results on the abandoned command. Force verification so
+        # #active? can reconnect instead. A dirty connection is left alone:
+        # the caller used the raw socket, and verification would reconnect
+        # over an error they still need to see.
+        def skip_verification?(allow_retry:, reconnectable:)
+          return false if reconnectable && query_in_progress?
+
+          super
+        end
+
+        # libpq reports PQTRANS_ACTIVE for the whole time a command is in
+        # progress: PG::Connection#is_busy while the server is still
+        # executing, and also after the result has arrived but not been
+        # consumed. Either way the socket cannot accept another query
+        # without waiting for that command. A closed connection raises
+        # instead of reporting a status; that is not an in-flight query.
+        def query_in_progress?
+          @raw_connection&.transaction_status == ::PG::PQTRANS_ACTIVE
+        rescue PG::Error
+          false
         end
 
         # Canonical spellings for PostgreSQL GUC names that use non-lowercase
