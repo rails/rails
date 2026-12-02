@@ -153,7 +153,7 @@ platforms :ruby, :windows do
   group :db do
     gem "pg", "~> 1.3"
     gem "mysql2", "~> 0.5", "< 0.5.7"
-    gem "trilogy", ">= 2.7.0"
+    gem "trilogy", ">= 2.13.2"
   end
 end
 

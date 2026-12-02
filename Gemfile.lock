@@ -355,7 +355,7 @@ GEM
       chef-utils
     mono_logger (1.1.2)
     msgpack (1.8.0)
-    multi_json (1.21.1)
+    multi_json (1.21.2)
     mustermann (3.1.1)
     mutex_m (0.3.0)
     mysql2 (0.5.6)
@@ -634,7 +634,7 @@ GEM
     timeout (0.6.1)
     tomlrb (2.0.4)
     trailblazer-option (0.1.2)
-    trilogy (2.12.5)
+    trilogy (2.13.3)
       bigdecimal
     tsort (0.2.0)
     turbo-rails (2.0.23)
@@ -752,7 +752,7 @@ DEPENDENCIES
   tailwindcss-rails
   terser (>= 1.1.4)
   thruster
-  trilogy (>= 2.7.0)
+  trilogy (>= 2.13.2)
   turbo-rails
   tzinfo-data
   uri (>= 0.13.1)
