@@ -848,4 +848,109 @@ class ActiveJob::TestContinuation < ActiveSupport::TestCase
 
     assert_kind_of ActiveJob::DeserializationError, DiscardableCursorJob.discarded_error
   end
+
+  class MutableArrayCursorJob < ContinuableJob
+    cattr_accessor :processed, default: []
+
+    def perform(raise_at: nil)
+      step :process, start: [ 0, 0 ] do |step|
+        while step.cursor[1] < 3
+          item = step.cursor[1]
+          raise StandardError, "Array cursor error" if raise_at && item == raise_at
+          self.class.processed << item
+          step.cursor[1] = item + 1
+          step.set! step.cursor
+        end
+      end
+    end
+  end
+
+  test "resumes after an error when an array cursor is mutated in place" do
+    MutableArrayCursorJob.processed = []
+    MutableArrayCursorJob.perform_later(raise_at: 1)
+
+    assert_enqueued_jobs 1, only: MutableArrayCursorJob do
+      perform_enqueued_jobs
+    end
+
+    assert_equal [ 0 ], MutableArrayCursorJob.processed
+    enqueued_job = queue_adapter.enqueued_jobs.first
+    assert_equal [ "process", [ 0, 1 ] ], enqueued_job["continuation"]["current"]
+
+    # Second run at the same failing cursor makes no further progress and does not retry again.
+    assert_enqueued_jobs 0, only: MutableArrayCursorJob do
+      assert_raises StandardError do
+        perform_enqueued_jobs
+      end
+    end
+
+    assert_equal [ 0 ], MutableArrayCursorJob.processed
+  end
+
+  class MutableHashCursorJob < ContinuableJob
+    cattr_accessor :processed, default: []
+
+    def perform(raise_at: nil)
+      step :process, start: { batch: { index: 0 } } do |step|
+        while step.cursor[:batch][:index] < 3
+          item = step.cursor[:batch][:index]
+          raise StandardError, "Hash cursor error" if raise_at && item == raise_at
+          self.class.processed << item
+          step.cursor[:batch][:index] = item + 1
+          step.set! step.cursor
+        end
+      end
+    end
+  end
+
+  test "resumes after an error when a nested hash cursor is mutated in place" do
+    MutableHashCursorJob.processed = []
+    MutableHashCursorJob.perform_later(raise_at: 1)
+
+    assert_enqueued_jobs 1, only: MutableHashCursorJob do
+      perform_enqueued_jobs
+    end
+
+    assert_equal [ 0 ], MutableHashCursorJob.processed
+
+    assert_enqueued_jobs 0, only: MutableHashCursorJob do
+      assert_raises StandardError do
+        perform_enqueued_jobs
+      end
+    end
+  end
+
+  class MutableStringCursorJob < ContinuableJob
+    cattr_accessor :seen, default: []
+
+    def perform(raise_at: nil)
+      step :process, start: +"" do |step|
+        %w[ a b c ].each do |char|
+          next if step.cursor.include?(char)
+          raise StandardError, "String cursor error" if raise_at == char
+          self.class.seen << char
+          step.cursor << char
+          step.set! step.cursor
+        end
+      end
+    end
+  end
+
+  test "resumes after an error when a string cursor is mutated in place" do
+    MutableStringCursorJob.seen = []
+    MutableStringCursorJob.perform_later(raise_at: "b")
+
+    assert_enqueued_jobs 1, only: MutableStringCursorJob do
+      perform_enqueued_jobs
+    end
+
+    assert_equal [ "a" ], MutableStringCursorJob.seen
+    assert_equal [ "process", "a" ], queue_adapter.enqueued_jobs.first["continuation"]["current"]
+
+    assert_enqueued_jobs 0, only: MutableStringCursorJob do
+      assert_raises StandardError do
+        perform_enqueued_jobs
+      end
+    end
+  end
 end

@@ -25,7 +25,7 @@ module ActiveJob
 
       def initialize(name, cursor, job:, resumed:)
         @name = name.to_sym
-        @initial_cursor = cursor
+        @initial_cursor = snapshot(cursor)
         @cursor = cursor
         @resumed = resumed
         @job = job
@@ -78,6 +78,19 @@ module ActiveJob
 
       private
         attr_reader :initial_cursor, :job
+
+        def snapshot(value)
+          case value
+          when String
+            value.frozen? ? value : value.dup
+          when Array
+            value.map { |element| snapshot(element) }
+          when Hash
+            value.transform_values { |element| snapshot(element) }
+          else
+            value
+          end
+        end
     end
   end
 end

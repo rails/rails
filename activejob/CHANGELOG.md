@@ -1,3 +1,11 @@
+*   Detect progress on continuation step cursors that are changed in place.
+
+    A step that updated an Array, Hash, or String cursor in place and then
+    called `step.set!(step.cursor)` was not seen as having advanced, so an
+    error raised later in the step was not resumed and the progress was lost.
+
+    *Andy Wang*
+
 *   Locate an Array of records passed to a job with one query per model.
 
     `MyJob.perform_later(users)` used to run one query per record when the
