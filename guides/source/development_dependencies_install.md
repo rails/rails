@@ -163,6 +163,20 @@ $ sudo apt-get install sqlite3 libsqlite3-dev default-mysql-server default-libmy
 
 NOTE: If you are running Debian, MariaDB is the default MySQL server, so be aware there may be differences.
 
+#### openSUSE
+
+To install all run:
+
+```bash
+$ sudo zypper install sqlite3 sqlite3-devel mariadb libmariadb-devel postgresql-server postgresql postgresql-contrib postgresql-devel redis memcached ImageMagick ffmpeg mupdf libxml2-devel poppler-tools libyaml-devel libffi-devel
+
+# Install Yarn
+$ sudo zypper install nodejs-default npm-default
+
+# Once you have installed Node.js, install the yarn npm package
+$ sudo npm install --global yarn
+```
+
 ### Database Configuration
 
 There are a couple of additional steps required to configure database engines
