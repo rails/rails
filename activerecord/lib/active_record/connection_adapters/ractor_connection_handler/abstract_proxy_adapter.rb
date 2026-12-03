@@ -118,11 +118,15 @@ module ActiveRecord
         end
 
         def quote_column_name(name)
-          @quoted_column_names[name] ||= remote_adapter_call(:quote_column_name, [name])
+          self.class.send(:cache_quoted_name, @quoted_column_names, name) do
+            remote_adapter_call(:quote_column_name, [name])
+          end
         end
 
         def quote_table_name(name)
-          @quoted_table_names[name] ||= remote_adapter_call(:quote_table_name, [name])
+          self.class.send(:cache_quoted_name, @quoted_table_names, name) do
+            remote_adapter_call(:quote_table_name, [name])
+          end
         end
 
         def type_casted_binds(binds)

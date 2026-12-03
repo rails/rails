@@ -178,16 +178,50 @@ class ActionText::ContentTest < ActiveSupport::TestCase
   test "a from_node call in the block given to render_attachments locates the attachable again" do
     person = Person.create! name: "Before"
     html = %Q(<action-text-attachment sgid="#{person.attachable_sgid}"></action-text-attachment>)
-    node = ActionText::Content.new(html).fragment.find_all(ActionText::Attachment.tag_name).first
 
     names = []
-    ActionText::Content.new(html).render_attachments do |attachment|
+    ActionText::Content.new(html).render_attachments(with_full_attributes: false) do |attachment|
       person.update!(name: "After")
-      names << attachment.attachable.name << ActionText::Attachable.from_node(node).name
+      names << attachment.attachable.name << ActionText::Attachable.from_node(attachment.node).name
       attachment.node
     end
 
     assert_equal [ "Before", "After" ], names
+  end
+
+  test "a from_node call after an Attachment.from_node override raises locates the attachable again" do
+    person = Person.create! name: "Before"
+    html = %Q(<action-text-attachment sgid="#{person.attachable_sgid}"></action-text-attachment>)
+    raised_for = nil
+
+    ActionText::Attachment.stub(:from_node, ->(node, *) { raised_for = node; raise "hidden" }) do
+      assert_raises(RuntimeError) { ActionText::Content.new(html).attachments }
+    end
+
+    person.update!(name: "After")
+    assert_equal "After", ActionText::Attachable.from_node(raised_for).name
+  end
+
+  test "an Attachable.from_node override that reads another Content gets the attachable the bulk lookup located" do
+    person, nested_person = Person.create!(name: "Before"), Person.create!(name: "Nested")
+    html = %Q(<action-text-attachment sgid="#{person.attachable_sgid}"></action-text-attachment>)
+    nested_html = %Q(<action-text-attachment sgid="#{nested_person.attachable_sgid}"></action-text-attachment>)
+    from_node = ActionText::Attachable.method(:from_node)
+    outer_node = nested_attachables = nil
+    read_nested = ->(node) do
+      outer_node ||= node
+      if node.equal?(outer_node)
+        nested_attachables = ActionText::Content.new(nested_html).attachables
+        person.update!(name: "After")
+      end
+      from_node.(node)
+    end
+
+    ActionText::Attachable.stub(:from_node, read_nested) do
+      assert_equal [ "Before" ], ActionText::Content.new(html).attachables.map(&:name)
+    end
+
+    assert_equal [ nested_person ], nested_attachables
   end
 
   test "a from_node call for another node with the same sgid locates the attachable again" do

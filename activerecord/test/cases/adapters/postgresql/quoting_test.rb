@@ -103,6 +103,14 @@ module ActiveRecord
           assert_equal "9223372036854775808", @conn.quote(value)
           ActiveRecord.raise_int_wider_than_64bit = @raise_int_wider_than_64bit
         end
+
+        def test_quoted_table_names_are_not_cached_when_the_name_is_too_large_but_its_quoted_form_is_not
+          name = "\"users\".\"id\".#{"x" * 4_096}"
+
+          assert_no_difference -> { PostgreSQLAdapter::QUOTED_TABLE_NAMES.size } do
+            assert_equal '"users"."id"', PostgreSQLAdapter.quote_table_name(name)
+          end
+        end
       end
     end
   end
