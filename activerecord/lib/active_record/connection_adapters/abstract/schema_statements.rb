@@ -203,9 +203,9 @@ module ActiveRecord
       #   A Hash can be used to specify the generated primary key column creation options.
       #   See {add_column}[rdoc-ref:ConnectionAdapters::SchemaStatements#add_column] for available options.
       #
-      #   On PostgreSQL, pass <tt>identity: true</tt> to create an identity primary key.
-      #   It is a +bigint+ unless <tt>:id</tt> specifies another integer type, such as
-      #   <tt>id: :integer, identity: true</tt>.
+      #   On PostgreSQL, an integer primary key is an identity column. Pass
+      #   <tt>identity: false</tt> for one that does not generate its values, or
+      #   <tt>id: :bigserial</tt> for a +bigserial+ one.
       # [<tt>:primary_key</tt>]
       #   The name of the primary key, if one is to be added automatically.
       #   Defaults to +id+. If <tt>:id</tt> is false, then this option is ignored.

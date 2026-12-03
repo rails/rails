@@ -318,16 +318,13 @@ module ActiveRecord
           case type
           when :virtual
             type = options[:type]
-          end
-
-          # `identity: false` is rejected: a primary key would still be `serial`, which generates its values.
-          unless [true, nil].include?(options[:identity])
-            raise ArgumentError, "The :identity option must be true, got #{options[:identity].inspect}"
-          end
-
-          if type == :primary_key && options[:identity]
+          when :primary_key
             type = :bigint
             options[:primary_key] = true
+          end
+
+          unless [true, false, nil].include?(options[:identity])
+            raise ArgumentError, "The :identity option must be true or false, got #{options[:identity].inspect}"
           end
 
           super
@@ -343,13 +340,11 @@ module ActiveRecord
           end
 
           def integer_like_primary_key_type(type, options)
-            if options[:identity]
-              type
-            elsif type == :bigint || options[:limit] == 8
-              :bigserial
-            else
-              :serial
+            unless options[:identity] == false
+              options[:identity] = true
             end
+
+            type
           end
       end
 

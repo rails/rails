@@ -66,9 +66,9 @@ ActiveRecord::Schema.define do
   drop_table "postgresql_partitioned_table_parent", if_exists: true
 
   execute "DROP SEQUENCE IF EXISTS companies_nonstd_seq CASCADE"
+  execute "ALTER TABLE companies ALTER COLUMN id DROP IDENTITY"
   execute "CREATE SEQUENCE companies_nonstd_seq START 101 OWNED BY companies.id"
   execute "ALTER TABLE companies ALTER COLUMN id SET DEFAULT nextval('companies_nonstd_seq')"
-  execute "DROP SEQUENCE IF EXISTS companies_id_seq"
 
   execute "DROP FUNCTION IF EXISTS partitioned_insert_trigger()"
 

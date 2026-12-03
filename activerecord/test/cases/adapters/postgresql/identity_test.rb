@@ -32,16 +32,53 @@ class PostgresqlIdentityTest < ActiveRecord::PostgreSQLTestCase
     assert_equal 10, IdentityItem.create!(id: 10).id
   end
 
-  def test_identity_rejects_values_other_than_true
+  def test_primary_key_is_identity_by_default
+    @connection.create_table "postgresql_identity_items"
+
+    assert_bigint_identity_primary_key
+    assert_equal [1, 2], 2.times.map { IdentityItem.create!.id }
+  end
+
+  def test_integer_primary_key_is_identity_by_default
+    @connection.create_table "postgresql_identity_items", id: :integer
+
+    column = IdentityItem.columns_hash["id"]
+    assert_equal "integer", column.sql_type
+    assert_predicate column, :identity?
+    assert_not_predicate column, :serial?
+  end
+
+  def test_identity_false_primary_key
+    @connection.create_table "postgresql_identity_items", id: :bigint, identity: false
+
+    column = IdentityItem.columns_hash["id"]
+    assert_not_predicate column, :identity?
+    assert_not_predicate column, :serial?
+    assert_nil column.default_function
+  end
+
+  def test_identity_false_primary_key_without_type
+    @connection.create_table "postgresql_identity_items", identity: false
+
+    column = IdentityItem.columns_hash["id"]
+    assert_equal "bigint", column.sql_type
+    assert_not_predicate column, :auto_incremented_by_db?
+    assert_equal "id", @connection.primary_key("postgresql_identity_items")
+  end
+
+  def test_serial_primary_key
+    @connection.create_table "postgresql_identity_items", id: :bigserial
+
+    column = IdentityItem.columns_hash["id"]
+    assert_not_predicate column, :identity?
+    assert_predicate column, :serial?
+  end
+
+  def test_identity_rejects_values_other_than_true_or_false
     error = assert_raises(ArgumentError) do
       @connection.create_table "postgresql_identity_items", id: :bigint, identity: :always
     end
-    assert_equal "The :identity option must be true, got :always", error.message
-
-    error = assert_raises(ArgumentError) do
-      @connection.create_table "postgresql_identity_items", id: :bigint, identity: false
-    end
-    assert_equal "The :identity option must be true, got false", error.message
+    assert_equal "The :identity option must be true or false, got :always", error.message
 
     @connection.create_table "postgresql_identity_items"
     assert_raises(ArgumentError) do
@@ -72,10 +109,10 @@ class PostgresqlIdentityTest < ActiveRecord::PostgreSQLTestCase
     assert_bigint_identity_primary_key
   end
 
-  def test_schema_dump_identity_primary_key_without_type
-    @connection.create_table "postgresql_identity_items", identity: true
+  def test_schema_dump_default_primary_key
+    @connection.create_table "postgresql_identity_items"
 
-    assert_round_trip %r{create_table "postgresql_identity_items", id: \{ type: :bigint, identity: true \}, force: :cascade do \|t\|$}
+    assert_round_trip %r{create_table "postgresql_identity_items", force: :cascade do \|t\|$}
   end
 
   def test_identity_column
@@ -119,13 +156,26 @@ class PostgresqlIdentityTest < ActiveRecord::PostgreSQLTestCase
   def test_schema_dump_identity_primary_key
     @connection.create_table "postgresql_identity_items", id: :bigint, identity: true
 
-    assert_round_trip %r{create_table "postgresql_identity_items", id: \{ type: :bigint, identity: true \}, force: :cascade do \|t\|$}
+    assert_round_trip %r{create_table "postgresql_identity_items", force: :cascade do \|t\|$}
   end
 
   def test_schema_dump_integer_identity_primary_key
     @connection.create_table "postgresql_identity_items", id: :integer, identity: true
 
-    assert_round_trip %r{create_table "postgresql_identity_items", id: \{ type: :integer, identity: true \}, force: :cascade do \|t\|$}
+    assert_round_trip %r{create_table "postgresql_identity_items", id: :integer, force: :cascade do \|t\|$}
+  end
+
+  def test_schema_dump_serial_primary_key
+    @connection.create_table "postgresql_identity_items", id: :bigserial
+
+    assert_round_trip %r{create_table "postgresql_identity_items", id: :bigserial, force: :cascade do \|t\|$}
+  end
+
+  def test_schema_dump_primary_key_without_identity
+    @connection.create_table "postgresql_identity_items", id: :bigint, identity: false
+
+    output = dump_table_schema "postgresql_identity_items"
+    assert_match %r{create_table "postgresql_identity_items", id: :bigint, default: nil, force: :cascade do \|t\|$}, output
   end
 
   def test_schema_dump_identity_column
@@ -149,7 +199,7 @@ class PostgresqlIdentityTest < ActiveRecord::PostgreSQLTestCase
   def test_schema_dump_test_schema_identity_tables
     output = dump_table_schema "postgresql_identity_table", "cpk_postgresql_identity_table"
 
-    assert_match %r{create_table "postgresql_identity_table", id: \{ type: :integer, identity: true \}, force: :cascade do \|t\|$}, output
+    assert_match %r{create_table "postgresql_identity_table", id: :integer, force: :cascade do \|t\|$}, output
     assert_match %r{create_table "cpk_postgresql_identity_table", primary_key: \["another_id", "id"\], force: :cascade do \|t\|$}, output
     assert_match %r{t\.integer "id", null: false, identity: true$}, output
   end

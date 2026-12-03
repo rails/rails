@@ -210,7 +210,7 @@ module ActiveRecord
           ActiveRecord::Migration.verbose = false
         end
 
-        assert_match(/create_table\(:things\)/, output)
+        assert_match(/create_table\(:things[,)]/, output)
         assert_match(/remove_foreign_key\(:widgets, :things\)/, output)
         assert_match(/rename_table\(:things, :others\)/, output)
         assert connection.table_exists?(:p_others)
@@ -382,6 +382,145 @@ module ActiveRecord
           end
           column = connection.columns(:compat_tabledef).find { |c| c.name == "published_at" }
           assert_match(/with time zone/, column.sql_type)
+        end
+      end
+
+      def test_integer_like_primary_keys_on_8_1_are_serial_on_postgresql
+        skip unless current_adapter?(:PostgreSQLAdapter)
+
+        migration = Class.new(ActiveRecord::Migration[8.1]) {
+          def up
+            create_table(:compat_pk_default)
+            create_table(:compat_pk_bigint, id: :bigint)
+            create_table(:compat_pk_integer, id: :integer)
+            create_table(:compat_pk_hash, id: { type: :integer })
+            create_table(:compat_pk_block, id: false) { |t| t.primary_key :id }
+            create_table(:compat_pk_added, id: false) { |t| t.string :name }
+            add_column :compat_pk_added, :id, :primary_key
+            create_table(:compat_pk_identity, id: :bigint, identity: true)
+            create_table(:compat_pk_no_default, id: :bigint, default: nil)
+          end
+        }.new
+
+        begin
+          migration.migrate(:up)
+
+          { compat_pk_default: "bigint", compat_pk_bigint: "bigint", compat_pk_integer: "integer",
+            compat_pk_hash: "integer", compat_pk_block: "bigint", compat_pk_added: "bigint" }.each do |table, sql_type|
+            column = connection.columns(table).find { |c| c.name == "id" }
+            assert_equal sql_type, column.sql_type, table
+            assert_predicate column, :serial?, table
+            assert_equal "id", connection.primary_key(table), table
+          end
+
+          column = connection.columns(:compat_pk_identity).find { |c| c.name == "id" }
+          assert_predicate column, :identity?
+
+          column = connection.columns(:compat_pk_no_default).find { |c| c.name == "id" }
+          assert_not_predicate column, :auto_incremented_by_db?
+        ensure
+          %i(compat_pk_default compat_pk_bigint compat_pk_integer compat_pk_hash compat_pk_block
+             compat_pk_added compat_pk_identity compat_pk_no_default).each do |table|
+            connection.drop_table table, if_exists: true
+          end
+        end
+      end
+
+      def test_primary_key_options_on_8_1_keep_serial_on_postgresql
+        skip unless current_adapter?(:PostgreSQLAdapter)
+
+        migration = Class.new(ActiveRecord::Migration[8.1]) {
+          def up
+            create_table(:compat_pk_hash_limit, id: { type: :integer }, limit: 8)
+            create_table(:compat_pk_hash_default, id: { type: :bigint }, default: 42)
+            create_table(:compat_pk_default_nil, default: nil)
+            create_table(:compat_pk_string, id: "integer")
+            create_table(:compat_pk_changed, id: false) { |t| t.string :name }
+            change_table(:compat_pk_changed) { |t| t.primary_key :id }
+            create_table(:compat_pk_changed_bulk, id: false) { |t| t.string :name }
+            change_table(:compat_pk_changed_bulk, bulk: true) { |t| t.primary_key :id }
+          end
+        }.new
+
+        begin
+          migration.migrate(:up)
+
+          { compat_pk_hash_limit: "bigint", compat_pk_default_nil: "bigint", compat_pk_string: "integer",
+            compat_pk_changed: "bigint", compat_pk_changed_bulk: "bigint" }.each do |table, sql_type|
+            column = connection.columns(table).find { |c| c.name == "id" }
+            assert_equal sql_type, column.sql_type, table
+            assert_predicate column, :serial?, table
+            assert_equal "id", connection.primary_key(table), table
+          end
+
+          column = connection.columns(:compat_pk_hash_default).find { |c| c.name == "id" }
+          assert_equal "42", column.default
+          assert_not_predicate column, :auto_incremented_by_db?
+        ensure
+          %i(compat_pk_hash_limit compat_pk_hash_default compat_pk_default_nil compat_pk_string
+             compat_pk_changed compat_pk_changed_bulk).each do |table|
+            connection.drop_table table, if_exists: true
+          end
+        end
+      end
+
+      def test_primary_keys_added_to_a_table_on_8_1_are_serial_on_postgresql
+        skip unless current_adapter?(:PostgreSQLAdapter)
+
+        tables = %i(compat_pk_columns compat_pk_reference compat_pk_belongs_to compat_pk_created
+                    compat_pk_changed compat_pk_changed_belongs_to compat_pk_changed_bulk
+                    compat_pk_reference_type compat_pk_reference_string_type
+                    compat_pk_changed_type compat_pk_changed_bulk_type)
+
+        migration = Class.new(ActiveRecord::Migration[8.1]) {
+          define_method(:up) do
+            (tables - [:compat_pk_created]).each do |table|
+              create_table(table, id: false) { |t| t.string :name }
+            end
+
+            revert { remove_columns :compat_pk_columns, :user_id, type: :primary_key }
+            add_reference :compat_pk_reference, :user, primary_key: true
+            add_belongs_to :compat_pk_belongs_to, :user, primary_key: true
+            create_table(:compat_pk_created, id: false) { |t| t.references :user, primary_key: true }
+            change_table(:compat_pk_changed) { |t| t.references :user, primary_key: true }
+            change_table(:compat_pk_changed_belongs_to) { |t| t.belongs_to :user, primary_key: true }
+            change_table(:compat_pk_changed_bulk, bulk: true) { |t| t.references :user, primary_key: true }
+            add_reference :compat_pk_reference_type, :user, type: :primary_key
+            add_reference :compat_pk_reference_string_type, :user, type: "primary_key"
+            change_table(:compat_pk_changed_type) { |t| t.references :user, type: :primary_key }
+            change_table(:compat_pk_changed_bulk_type, bulk: true) { |t| t.references :user, type: :primary_key }
+          end
+        }.new
+
+        begin
+          migration.migrate(:up)
+
+          tables.each do |table|
+            column = connection.columns(table).find { |c| c.name == "user_id" }
+            assert_equal "bigint", column.sql_type, table
+            assert_predicate column, :serial?, table
+            assert_equal "user_id", connection.primary_key(table), table
+          end
+        ensure
+          tables.each { |table| connection.drop_table table, if_exists: true }
+        end
+      end
+
+      def test_schema_load_keeps_serial_primary_keys_on_8_1_on_postgresql
+        skip unless current_adapter?(:PostgreSQLAdapter)
+
+        begin
+          ActiveRecord::Schema[8.1].define do
+            create_table(:compat_pk_default, force: true) { |t| t.string :name }
+          end
+          assert_predicate connection.columns(:compat_pk_default).find { |c| c.name == "id" }, :serial?
+
+          ActiveRecord::Schema.define do
+            create_table(:compat_pk_default, force: true) { |t| t.string :name }
+          end
+          assert_predicate connection.columns(:compat_pk_default).find { |c| c.name == "id" }, :identity?
+        ensure
+          connection.drop_table :compat_pk_default, if_exists: true
         end
       end
 
