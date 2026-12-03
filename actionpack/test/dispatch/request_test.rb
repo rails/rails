@@ -1729,6 +1729,16 @@ class RequestParameterFilter < BaseRequestTest
     assert_equal "1", request.params["step"]
   end
 
+  test "filtered_env filters rack.request.form_pairs" do
+    request = stub_request(
+      "REQUEST_METHOD" => "POST",
+      "rack.request.form_pairs" => [["credit_card_payment[card_number]", "4111111111111111"]],
+      "action_dispatch.parameter_filter" => [:card_number]
+    )
+
+    assert_equal "[FILTERED]", request.filtered_env["rack.request.form_pairs"]
+  end
+
   test "filtered_path returns path with filtered query string" do
     %w(; &).each do |sep|
       request = stub_request(
