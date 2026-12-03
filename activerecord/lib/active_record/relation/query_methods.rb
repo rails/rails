@@ -1567,7 +1567,7 @@ module ActiveRecord
     # Passing a `Symbol` requests a named lock strength, resolved by the
     # database adapter when the SQL is generated:
     #
-    # * `:update` - `FOR UPDATE`, an exclusive row lock (all adapters; the default).
+    # * `:update` - `FOR UPDATE`, the default row lock on PostgreSQL and MySQL.
     # * `:no_key_update` - `FOR NO KEY UPDATE`, exclusive against other writers,
     #   but does not block `FOR KEY SHARE`, so `INSERT`s into tables with a
     #   foreign key referencing the locked row are not blocked (PostgreSQL only).
@@ -1576,8 +1576,9 @@ module ActiveRecord
     # * `:key_share` - `FOR KEY SHARE`, the weakest lock, which blocks only
     #   key-modifying writes and `DELETE` (PostgreSQL only).
     #
-    # An `ArgumentError` is raised when the adapter does not support the
-    # requested strength. For more information on locking, please see
+    # PostgreSQL and MySQL raise `ArgumentError` for an unsupported strength.
+    # SQLite ignores all lock clauses, including unknown lock strengths.
+    # For more information on locking, please see
     # ActiveRecord::Locking.
     def lock(locks = true)
       spawn.lock!(locks)
