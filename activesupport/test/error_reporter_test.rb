@@ -31,6 +31,29 @@ class ErrorReporterTest < ActiveSupport::TestCase
     assert_equal [[error, true, :warning, "application", { section: "public" }]], @subscriber.events
   end
 
+  test "context of a set_context block is reported with an error that escaped it" do
+    assert_raises(ArgumentError) { @reporter.set_context(section: "admin") { raise @error } }
+    assert_nil ActiveSupport::ExecutionContext.to_h[:section]
+
+    @reporter.report(@error, handled: true)
+    assert_equal({ section: "admin" }, @subscriber.events.last[4])
+  end
+
+  test "current execution context has priority over the context an error escaped" do
+    assert_raises(ArgumentError) { @reporter.set_context(section: "admin", user: 1) { raise @error } }
+    @reporter.set_context(section: "public")
+
+    @reporter.report(@error, handled: true)
+    assert_equal({ section: "public", user: 1 }, @subscriber.events.last[4])
+  end
+
+  test "passed context has priority over the context an error escaped" do
+    assert_raises(ArgumentError) { @reporter.set_context(section: "admin") { raise @error } }
+
+    @reporter.report(@error, handled: true, context: { section: "public" })
+    assert_equal({ section: "public" }, @subscriber.events.last[4])
+  end
+
   test "passed source is forwarded" do
     error = ArgumentError.new("Oops")
     @reporter.report(error, handled: true, source: "my_gem")

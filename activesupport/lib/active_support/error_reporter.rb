@@ -248,7 +248,7 @@ module ActiveSupport
 
       full_context = @context_middlewares.execute(
         error,
-        context: ActiveSupport::ExecutionContext.to_h.merge(context || {}),
+        context: report_context(error, context),
         handled:,
         severity:,
         source:
@@ -299,6 +299,16 @@ module ActiveSupport
         end
 
         error.backtrace.shift(count)
+      end
+
+      def report_context(error, context)
+        execution_context = ActiveSupport::ExecutionContext.to_h
+        if attached = ActiveSupport::ExecutionContext.attached_to(error)
+          execution_context = attached.merge(execution_context) do |_key, attached_value, value|
+            value.nil? ? attached_value : value
+          end
+        end
+        execution_context.merge(context || {})
       end
 
       class ErrorContextMiddlewareStack # :nodoc:

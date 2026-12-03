@@ -51,4 +51,31 @@ class InstrumentationTest < ActiveSupport::TestCase
     assert_equal job.job_id, report.context[:job]&.job_id
     assert_nil ActiveSupport::ExecutionContext.to_h[:job]
   end
+
+  test "job is in the context when the executor reports an unhandled error" do
+    job = AfterDiscardRetryJob.new("AfterDiscardRetryJob::UnhandledError", 2)
+
+    report = assert_error_reported(AfterDiscardRetryJob::UnhandledError) do
+      assert_raises(AfterDiscardRetryJob::UnhandledError) { ActiveSupport::Executor.wrap { job.perform_now } }
+    end
+
+    assert_not_predicate report, :handled?
+    assert_equal job.job_id, report.context[:job]&.job_id
+  end
+
+  test "job is in the context when the executor reports an error wrapping the job's error" do
+    job = AfterDiscardRetryJob.new("AfterDiscardRetryJob::UnhandledError", 2)
+
+    report = assert_error_reported(RuntimeError) do
+      assert_raises(RuntimeError) do
+        ActiveSupport::Executor.wrap do
+          job.perform_now
+        rescue AfterDiscardRetryJob::UnhandledError
+          raise "wrapped"
+        end
+      end
+    end
+
+    assert_equal job.job_id, report.context[:job]&.job_id
+  end
 end

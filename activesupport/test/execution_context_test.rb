@@ -29,6 +29,51 @@ class ExecutionContextTest < ActiveSupport::TestCase
     assert_equal "present", ActiveSupport::ExecutionContext.to_h[:multi_assignment]
   end
 
+  test "#set attaches the block's keys to an error that escapes it" do
+    error = assert_raises(RuntimeError) do
+      ActiveSupport::ExecutionContext.set(foo: "bar") { raise "boom" }
+    end
+
+    assert_nil ActiveSupport::ExecutionContext.to_h[:foo]
+    assert_equal({ foo: "bar" }, ActiveSupport::ExecutionContext.attached_to(error))
+    assert_empty error.instance_variables
+  end
+
+  test "#set attaches the innermost block's keys first when an error escapes nested blocks" do
+    error = assert_raises(RuntimeError) do
+      ActiveSupport::ExecutionContext.set(foo: "outer", baz: 1) do
+        ActiveSupport::ExecutionContext.set(foo: "inner") { raise "boom" }
+      end
+    end
+
+    assert_equal({ foo: "inner", baz: 1 }, ActiveSupport::ExecutionContext.attached_to(error))
+  end
+
+  test "#attached_to follows the error's cause, nearest error first" do
+    error = assert_raises(RuntimeError) do
+      ActiveSupport::ExecutionContext.set(foo: "outer") do
+        ActiveSupport::ExecutionContext.set(foo: "inner", baz: 1) { raise "boom" }
+      rescue
+        raise "wrapper"
+      end
+    end
+
+    assert_equal({ foo: "outer", baz: 1 }, ActiveSupport::ExecutionContext.attached_to(error))
+  end
+
+  test "#set attaches inside a non-main Ractor" do
+    attached = on_ractor do
+      error = begin
+        ActiveSupport::ExecutionContext.set(foo: "bar") { raise "boom" }
+      rescue => e
+        e
+      end
+      ActiveSupport::ExecutionContext.attached_to(error)
+    end
+
+    assert_equal({ foo: "bar" }, attached)
+  end
+
   test "#pop after #flush does not corrupt execution context" do
     ActiveSupport::ExecutionContext.with(nestable: true) do
       # simulate executor hooks from active_support/railtie.rb
