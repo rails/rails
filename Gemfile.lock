@@ -141,10 +141,11 @@ GEM
       aws-sigv4 (~> 1.5)
     aws-sigv4 (1.12.1)
       aws-eventstream (~> 1, >= 1.0.2)
-    backburner (1.7.0)
+    backburner (1.9.2)
       beaneater (~> 1.0)
       concurrent-ruby (~> 1.0, >= 1.0.1)
       dante (> 0.1.5)
+      logger
     base64 (0.3.0)
     bcrypt (3.1.20)
     bcrypt_pbkdf (1.1.1)
@@ -792,7 +793,7 @@ CHECKSUMS
   aws-sdk-s3 (1.197.0) sha256=ac9e546acd34e08941235f31040eda6dde585ed4d5bc3ee4c1f07ba8f8fde87f
   aws-sdk-sns (1.92.0) sha256=33035a059cc9210bba0ff0e837eec8194893d98796203ec85df9594525e3f1d2
   aws-sigv4 (1.12.1) sha256=6973ff95cb0fd0dc58ba26e90e9510a2219525d07620c8babeb70ef831826c00
-  backburner (1.7.0) sha256=8e1d0f7ee64720bc68713a33784e94c76c8caa2fddc0559b4c81c8499a0565b0
+  backburner (1.9.2) sha256=4a5580d22284e723506419068a0141a02dba66960b358eb62ffcf9a1846dac73
   base64 (0.3.0) sha256=27337aeabad6ffae05c265c450490628ef3ebd4b67be58257393227588f5a97b
   bcrypt (3.1.20) sha256=8410f8c7b3ed54a3c00cd2456bf13917d695117f033218e2483b2e40b0784099
   bcrypt_pbkdf (1.1.1) sha256=2f9077dde837d1f0dd2eb0f9e5327c6871c68ebc8eba88870fb6b7956e1e2b13
