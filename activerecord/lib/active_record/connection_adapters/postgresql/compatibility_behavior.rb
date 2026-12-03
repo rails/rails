@@ -6,7 +6,17 @@ module ActiveRecord
       module CompatibilityBehavior # :nodoc: all
         extend Migration::CompatibilityBehavior::Resolver
 
-        class V7_0 < Migration::CompatibilityBehavior
+        class V8_1 < Migration::CompatibilityBehavior
+          def enable_extension(...)
+            ActiveRecord.deprecator.silence { super }
+          end
+
+          def disable_extension(...)
+            ActiveRecord.deprecator.silence { super }
+          end
+        end
+
+        class V7_0 < V8_1
           def disable_extension(name, **options)
             options[:force] = :cascade unless options.key?(:force)
             super
