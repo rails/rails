@@ -4094,6 +4094,35 @@ class TestRoutingMapper < ActionDispatch::IntegrationTest
     assert_equal "sessions#sort", @response.body
   end
 
+  def test_routes_with_literal_colon_and_star
+    draw do
+      get "/foo:", to: "sessions#trailing_colon", format: false
+      get "/foo:-bar", to: "sessions#colon_dash"
+      get "/*", to: "sessions#bare_star", format: false
+      get "/*-bar", to: "sessions#star_dash"
+    end
+
+    get "/foo:"
+    assert_equal "sessions#trailing_colon", @response.body
+    get "/fooX"
+    assert_equal 404, @response.status
+
+    get "/foo:-bar"
+    assert_equal "sessions#colon_dash", @response.body
+    get "/fooX-bar"
+    assert_equal 404, @response.status
+
+    get "/*"
+    assert_equal "sessions#bare_star", @response.body
+    get "/X"
+    assert_equal 404, @response.status
+
+    get "/*-bar"
+    assert_equal "sessions#star_dash", @response.body
+    get "/X-bar"
+    assert_equal 404, @response.status
+  end
+
 private
   def draw(&block)
     self.class.stub_controllers do |routes|
