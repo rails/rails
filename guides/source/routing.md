@@ -1273,9 +1273,9 @@ This will provide you with paths such as `/1/articles/9` and will allow you to r
 It will also generate path and URL helpers prefixed with `account_`, into which you can pass your objects as expected:
 
 ```ruby
-account_article_path(@account, @article) # => /1/article/9
-url_for([@account, @article])            # => /1/article/9
-form_with(model: [@account, @article])   # => <form action="/1/article/9" ...>
+account_article_path(@account, @article) # => /1/articles/9
+url_for([@account, @article])            # => /1/articles/9
+form_with(model: [@account, @article])   # => <form action="/1/articles/9" ...>
 ```
 
 The `:as` option is also not mandatory, but without it, Rails will raise an error when evaluating `url_for([@account, @article])` or other helpers that rely on `url_for`, such as [`form_with`][].
