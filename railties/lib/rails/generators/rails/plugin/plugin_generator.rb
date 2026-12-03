@@ -202,6 +202,10 @@ module Rails
     class PluginGenerator < AppBase # :nodoc:
       add_shared_options_for "plugin"
 
+      # Keep accepting these generator options for compatibility.
+      class_option :skip_namespace, type: :boolean, default: false, hide: true
+      class_option :skip_collision_check, type: :boolean, default: false, hide: true
+
       alias_method :plugin_path, :app_path
 
       class_option :dummy_path,   type: :string, default: "test/dummy",
