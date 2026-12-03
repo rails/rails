@@ -64,6 +64,14 @@ module RenderTestCases
     assert_equal(%Q(document.write("<b>Hello from an HTML partial!<\\/b>")\n), rendered_templates)
   end
 
+  def test_nested_partial_inherits_explicit_format_after_switching_from_js
+    @controller_view.lookup_context.formats = [:js]
+    @controller_view.lookup_context.formats = [:html]
+
+    rendered = @controller_view.render(partial: "test/first_layer", formats: :xml)
+    assert_equal({ "format" => "XML", "children" => ["XML"] }, JSON.parse(rendered))
+  end
+
   def test_render_without_options
     e = assert_raises(ArgumentError) { @view.render() }
     assert_match(/You invoked render but did not give any of (.+) option\./, e.message)
