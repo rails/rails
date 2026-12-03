@@ -1,3 +1,7 @@
+*   Update the Bun version used as a fallback for new applications to 1.4.5
+
+    *Matthias Neumayr*
+
 *   Add `bin/rails credentials:keys` to list the keys in the credentials without their values.
 
     It prints the path of every key, one per line, in the same dot notation as `credentials:fetch`,

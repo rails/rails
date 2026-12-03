@@ -16,7 +16,7 @@ module Rails
       include BundleHelper
 
       NODE_LTS_VERSION = "26.13.1"
-      BUN_VERSION = "1.0.1"
+      BUN_VERSION = "1.4.5"
 
       JAVASCRIPT_OPTIONS = %w( importmap bun webpack esbuild rollup ).freeze
       CSS_OPTIONS = %w( tailwind bootstrap bulma postcss sass ).freeze
