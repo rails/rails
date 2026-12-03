@@ -23,8 +23,14 @@ module ActiveStorage
     # Adding to `config.active_storage.transformers` instead registers a transformer alongside the
     # variant processor, which goes on handling everything the registered ones do not claim. Each
     # is asked whether it accepts a blob, the way previewers already are, and a blob accepted by
-    # one is variable even when its media type is not an image:
+    # one is variable even when its media type is not an image.
     #
+    # Both settings are read while the application boots, before classes in `app/` can be
+    # autoloaded, so a transformer defined there raises `NameError`. Define it outside the autoload
+    # paths, for example in `lib/`, and `require` it (see
+    # [Autoloading and Reloading Constants](https://guides.rubyonrails.org/autoloading_and_reloading_constants.html)):
+    #
+    #     require_relative "../lib/audio_transformer"
     #     config.active_storage.transformers = [ AudioTransformer ]
     class Transformer
       attr_reader :transformations

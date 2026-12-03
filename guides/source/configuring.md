@@ -3747,6 +3747,26 @@ config.active_storage.previewers = [ActiveStorage::Previewer::PopplerPDFPreviewe
 
 `PopplerPDFPreviewer` and `MuPDFPreviewer` can generate a thumbnail from the first page of a PDF blob; `VideoPreviewer` from the relevant frame of a video blob.
 
+#### `config.active_storage.transformers`
+
+Accepts an array of classes indicating the transformers available for Active Storage blobs, in
+addition to the one set by [`config.active_storage.variant_processor`](#config-active-storage-variant-processor).
+Each class must implement the interface defined by `ActiveStorage::Transformers::Transformer`,
+including `accept?`. A blob accepted by one of them is variable even when its media type is not an
+image, and its variants default to the blob's own format rather than to PNG. Blobs no registered
+transformer accepts are still handled by `variant_processor`.
+
+```ruby
+require_relative "../lib/audio_transformer"
+config.active_storage.transformers = [ AudioTransformer ]
+```
+
+The setting is read while the application boots, before classes in `app/` can be autoloaded, so
+define a registered transformer outside the autoload paths, for example in `lib/`, and require it
+explicitly.
+
+The default value is `[]`.
+
 #### `config.active_storage.paths`
 
 Accepts a hash of options indicating the locations of previewer/analyzer commands. The default is `{}`, meaning the commands will be looked for in the default path. Can include any of these options:
