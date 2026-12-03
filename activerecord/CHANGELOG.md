@@ -1,3 +1,13 @@
+*   Use `mariadb-dump` and `mariadb` for MySQL structure dumps and loads when
+    they are on the `PATH`, falling back to `mysqldump` and `mysql`.
+
+    MariaDB 11 deprecates the old names and prints a warning on every run, and
+    the official `mariadb` Docker image no longer ships them.
+
+    Fixes #58516.
+
+    *Lazizbek Ergashev*, *Yashaswi Kumar*
+
 *   Deprecate passing a schema-qualified extension name to `enable_extension`
     and `disable_extension` on PostgreSQL in favor of the `:schema` option.
 
