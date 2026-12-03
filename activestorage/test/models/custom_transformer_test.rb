@@ -95,6 +95,16 @@ class ActiveStorage::CustomTransformerTest < ActiveSupport::TestCase
     assert_equal "audio/mpeg", variant.content_type
   end
 
+  test "variant of a custom media type with no known extension requires an explicit format" do
+    ActiveStorage.transformers += [ AudioTransformer ]
+    blob = create_file_blob(filename: "audio.mp3", content_type: "audio/x-unknown", identify: false)
+
+    assert_raises ArgumentError, match: /content_type=audio\/x-unknown/ do
+      blob.variant(sample_rate: 44100)
+    end
+    assert_equal :ogg, blob.variant(format: :ogg).variation.format
+  end
+
   test "recorded variant of a custom media type is filed under the blob's own format" do
     ActiveStorage.track_variants = true
     ActiveStorage.transformers += [ AudioTransformer ]

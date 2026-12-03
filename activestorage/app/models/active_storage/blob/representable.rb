@@ -101,7 +101,9 @@ module ActiveStorage::Blob::Representable
   #
   def variant(transformations)
     if variable?
-      variant_class.new(self, ActiveStorage::Variation.wrap(transformations).default_to(default_variant_transformations))
+      variation = ActiveStorage::Variation.wrap(transformations)
+      variation = variation.default_to(format: default_variant_format) unless variation.transformations.key?(:format)
+      variant_class.new(self, variation)
     else
       raise ActiveStorage::InvariableError, "Can't transform blob with ID=#{id} and content_type=#{content_type}"
     end
@@ -169,10 +171,6 @@ module ActiveStorage::Blob::Representable
   end
 
   private
-    def default_variant_transformations
-      { format: default_variant_format }
-    end
-
     def default_variant_format
       if web_image?
         format || :png
@@ -182,7 +180,7 @@ module ActiveStorage::Blob::Representable
       else
         # Variable only because a transformer accepted it. The blob is not an image, so default
         # to its own format instead of converting it to one.
-        format || :png
+        format or raise ArgumentError, "Can't infer a variant format for content_type=#{content_type}, pass format: explicitly"
       end
     end
 
