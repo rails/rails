@@ -232,7 +232,7 @@ production:
   animals:
     database: my_animals_database
     adapter: mysql2
-    schema_dump: db/animals_schema.rb
+    schema_dump: my_animals_schema.rb
 ```
 
 If you want to skip dumping the schema for a database entirely, set

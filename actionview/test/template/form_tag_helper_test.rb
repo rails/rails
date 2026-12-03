@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "abstract_unit"
-require "active_support/core_ext/object/with"
 require "active_support/testing/ractors_assertions"
 
 class FormTagHelperTest < ActionView::TestCase
@@ -581,6 +580,13 @@ class FormTagHelperTest < ActionView::TestCase
     actual = select_tag "places", raw("<option>Home</option><option>Work</option><option>Pub</option>"), prompt: "string"
     expected = %(<select id="places" name="places"><option value="">string</option><option>Home</option><option>Work</option><option>Pub</option></select>)
     assert_dom_equal expected, actual
+  end
+
+  def test_select_tag_with_prompt_doesnt_change_options
+    options = { prompt: "string" }
+    expected_options = options.dup
+    select_tag "places", raw("<option>Home</option><option>Work</option><option>Pub</option>"), options
+    assert_equal expected_options, options
   end
 
   def test_select_tag_escapes_prompt

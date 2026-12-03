@@ -2,7 +2,6 @@
 
 require "abstract_unit"
 require "active_support/log_subscriber/test_helper"
-require "active_support/core_ext/object/with"
 require "action_controller/log_subscriber"
 
 class ACLogSubscriberTest < ActionController::TestCase
@@ -362,6 +361,16 @@ class ACLogSubscriberTest < ActionController::TestCase
     assert_equal "Processing by #{Another::LogSubscribersController}#with_fragment_cache as HTML", logs[0]
     assert_match(/Completed 200 OK in \d+ms/, logs[1])
     ActionController::Base.enable_fragment_cache_logging = true
+  end
+
+  def test_fragment_cache_events_are_consumed_only_when_logged
+    subscriber = ActionController::LogSubscriber.new
+    assert subscriber.consumes?("action_controller.fragment_cache")
+
+    ActionController::Base.with(enable_fragment_cache_logging: false) do
+      assert_not subscriber.consumes?("action_controller.fragment_cache")
+      assert subscriber.consumes?("action_controller.request_completed")
+    end
   end
 
   def test_with_fragment_cache_if_with_true

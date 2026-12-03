@@ -91,7 +91,7 @@ class Post < ActiveRecord::Base
     end
   end
 
-  has_many :ordered_comments, class_name: "Comment", default_order: :body
+  has_many :ordered_comments, class_name: "Comment", fallback_order: :body
 
   has_many :comments_with_extend, extend: NamedExtension, class_name: "Comment", foreign_key: "post_id" do
     def greeting
@@ -119,10 +119,13 @@ class Post < ActiveRecord::Base
     .where.not(p1: { id: 999999 })
   }, class_name: "VerySpecialComment"
   has_many :special_comments
+  has_many :special_comments_except_sub, -> { where.not(type: "SubSpecialComment") }, class_name: "SpecialComment"
   has_many :nonexistent_comments, -> { where "comments.id < 0" }, class_name: "Comment"
 
   has_many :special_comments_ratings, through: :special_comments, source: :ratings
+  has_many :special_comments_except_sub_ratings, through: :special_comments_except_sub, source: :ratings
   has_many :comment_ratings, through: :comments, source: :ratings
+  has_many :plain_comment_ratings, -> { where(comments: { type: "Comment" }) }, through: :comments, source: :ratings
   has_many :special_comments_ratings_taggings, through: :special_comments_ratings, source: :taggings
 
   has_many :category_posts, class_name: "CategoryPost"
@@ -180,6 +183,8 @@ class Post < ActiveRecord::Base
   has_many :authors_using_author_id, through: :categorizations_using_author_id, source: :author
 
   has_many :taggings_using_author_id, primary_key: :author_id, as: :taggable, class_name: "Tagging"
+  has_many :taggings_unscoping_type, -> { unscope(where: :taggable_type) }, as: :taggable, class_name: "Tagging"
+  has_many :no_joins_tags_unscoping_type, through: :taggings_unscoping_type, source: :tag, disable_joins: true
   has_many :tags_using_author_id, through: :taggings_using_author_id, source: :tag
 
   has_many :images, as: :imageable, foreign_key: :imageable_identifier, foreign_type: :imageable_class
@@ -287,10 +292,10 @@ class PostWithDefaultScope < ActiveRecord::Base
   default_scope { order(:title) }
 end
 
-class PostWithDefaultOrderScope < ActiveRecord::Base
+class PostWithFallbackOrderScope < ActiveRecord::Base
   self.inheritance_column = :disabled
   self.table_name = "posts"
-  default_scope { default_order(id: :desc) }
+  default_scope { fallback_order(id: :desc) }
 end
 
 class PostWithWhereDefaultScope < ActiveRecord::Base

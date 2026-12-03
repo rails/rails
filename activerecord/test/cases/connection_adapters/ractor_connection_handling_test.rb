@@ -150,6 +150,37 @@ module ActiveRecord
             assert_not pool.release_connection
           end
 
+          def test_unpin_releases_the_main_pool_that_was_pinned
+            reading = RactorConnectionHandler.instance.establish_connection(main_pool.db_config, role: :reading)
+            setup_shared_connection_pool
+            reading.pin_connection!(false)
+            reading.unpin_connection!
+
+            assert_equal 0, main_pool.stat[:busy]
+          ensure
+            teardown_shared_connection_pool
+            RactorConnectionHandler.instance.remove_connection_pool("ActiveRecord::Base", role: :reading)
+          end
+
+          if Process.respond_to?(:fork)
+            def test_unpin_in_a_forked_child_skips_the_discarded_main_pool
+              pool = proxy_pool
+              pool.pin_connection!(false)
+
+              pid = fork do
+                pool.unpin_connection!
+                exit!(0)
+              rescue Exception
+                exit!(1)
+              end
+              Process.wait(pid)
+
+              assert_predicate $?, :success?
+            ensure
+              pool.unpin_connection!
+            end
+          end
+
           def test_with_connection_yields_and_releases_when_not_sticky
             pool = proxy_pool
 
@@ -296,6 +327,30 @@ module ActiveRecord
             assert conn.supports_ractor_probe?
             assert conn.supports_ractor_probe?
             assert_equal 1, calls
+          end
+
+          def test_quoted_name_caches_stop_at_the_entry_and_byte_limits
+            conn = proxy_connection
+            calls = Hash.new(0)
+            main_side.singleton_class.prepend(Module.new do
+              define_method(:quote_column_name) { |name| calls[:column] += 1; super(name) }
+              define_method(:quote_table_name) { |name| calls[:table] += 1; super(name) }
+            end)
+
+            stub_const(Quoting::ClassMethods, :QUOTED_NAMES_CACHE_LIMIT, 1) do
+              %i[column table].each do |kind|
+                quote = ->(name) { conn.public_send(:"quote_#{kind}_name", name) }
+
+                2.times { assert_includes quote.("é" * 512), "é" * 512 }
+                assert_equal 2, calls[kind]
+
+                2.times { assert_includes quote.("cached_#{kind}"), "cached_#{kind}" }
+                assert_equal 3, calls[kind]
+
+                2.times { assert_includes quote.("uncached_#{kind}"), "uncached_#{kind}" }
+                assert_equal 5, calls[kind]
+              end
+            end
           end
 
           def test_health_methods_reflect_underlying_connection

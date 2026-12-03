@@ -337,6 +337,48 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
     assert_no_file "app/views/users/_form.html.erb"
   end
 
+  def test_model_name_option_without_namespace
+    run_generator ["Account", "--model-name=User"]
+
+    assert_file "app/controllers/accounts_controller.rb" do |content|
+      assert_instance_method :create, content do |m|
+        assert_match("redirect_to @user", m)
+      end
+    end
+
+    assert_file "app/views/accounts/index.html.erb" do |content|
+      assert_match %{"Show this user", user}, content
+      assert_match %{"New user", new_user_path}, content
+    end
+
+    assert_file "app/views/accounts/show.html.erb" do |content|
+      assert_match %{"Edit this user", edit_user_path(@user)}, content
+      assert_match %{"Back to users", users_path}, content
+      assert_match %{"Destroy this user", @user}, content
+    end
+
+    assert_file "app/views/accounts/_form.html.erb" do |content|
+      assert_match %{model: user}, content
+    end
+
+    assert_file "test/controllers/accounts_controller_test.rb" do |content|
+      assert_match " users_url", content
+      assert_match " new_user_url", content
+      assert_match " edit_user_url", content
+      assert_match " user_url(@user)", content
+    end
+  end
+
+  def test_api_only_model_name_option
+    run_generator ["Admin::User", "--model-name=User", "--api"]
+
+    assert_file "app/controllers/admin/users_controller.rb" do |content|
+      assert_instance_method :create, content do |m|
+        assert_match("render json: @user, status: :created, location: [:admin, @user]", m)
+      end
+    end
+  end
+
   def test_api_controller_tests
     run_generator ["User", "name:string", "age:integer", "organization:references{polymorphic}", "--api"]
 

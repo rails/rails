@@ -24,9 +24,9 @@ module Rails
           while (node = queue.shift)
             case node.type
             when :def_node
-              begins_to_ends[node.location.start_line] = node.location.end_line
+              begins_to_ends[node.location.start_line] ||= node.location.end_line
             when :call_node
-              begins_to_ends[node.location.start_line] = node.location.end_line
+              begins_to_ends[node.location.start_line] ||= node.location.end_line
             end
 
             queue.concat(node.compact_child_nodes)

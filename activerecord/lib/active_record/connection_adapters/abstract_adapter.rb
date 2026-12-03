@@ -130,6 +130,7 @@ module ActiveRecord
       def ractor_connection_capabilities # :nodoc:
         {
           supports_advisory_locks?: supports_advisory_locks?,
+          supports_altering_enforced_check_constraints?: supports_altering_enforced_check_constraints?,
           supports_bulk_alter?: supports_bulk_alter?,
           supports_check_constraints?: supports_check_constraints?,
           supports_comments?: supports_comments?,
@@ -139,6 +140,7 @@ module ActiveRecord
           supports_ddl_transactions?: supports_ddl_transactions?,
           supports_deferrable_constraints?: supports_deferrable_constraints?,
           supports_disabling_indexes?: supports_disabling_indexes?,
+          supports_enforced_check_constraints?: supports_enforced_check_constraints?,
           supports_enforced_foreign_keys?: supports_enforced_foreign_keys?,
           supports_exclusion_constraints?: supports_exclusion_constraints?,
           supports_explain?: supports_explain?,
@@ -608,6 +610,17 @@ module ActiveRecord
 
       # Does this adapter support NOT ENFORCED foreign key constraints?
       def supports_enforced_foreign_keys?
+        false
+      end
+
+      # Does this adapter support NOT ENFORCED check constraints?
+      def supports_enforced_check_constraints?
+        false
+      end
+
+      # Does this adapter support changing an existing check constraint between
+      # ENFORCED and NOT ENFORCED?
+      def supports_altering_enforced_check_constraints?
         false
       end
 
@@ -1428,10 +1441,7 @@ module ActiveRecord
               Arel::Collectors::Bind.new,
             )
           else
-            Arel::Collectors::SubstituteBinds.new(
-              self,
-              Arel::Collectors::SQLString.new,
-            )
+            Arel::Collectors::SubstituteBinds.new(self)
           end
         end
 

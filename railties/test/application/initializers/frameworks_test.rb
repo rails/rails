@@ -41,6 +41,14 @@ module ApplicationTests
       assert_equal expanded_path, ActionMailer::Base.view_paths[0].to_s
     end
 
+    test "loading Action Mailer does not load its delivery job" do
+      app("development")
+      assert_not_nil ActionMailer::Base
+
+      assert ActionMailer.autoload?(:MailDeliveryJob)
+      assert_equal ActionMailer::MailDeliveryJob, ActionMailer::Base.delivery_job
+    end
+
     test "allows me to configure default URL options for ActionMailer" do
       app_file "config/environments/development.rb", <<-RUBY
         Rails.application.configure do
@@ -389,6 +397,23 @@ module ApplicationTests
         app
 
         assert_predicate Post, :attribute_methods_generated?
+      end
+    end
+
+    test "boots when the schema cache dump cannot be loaded and check_schema_cache_dump_version is false" do
+      app_file "app/models/post.rb", "class Post < ActiveRecord::Base; end"
+      app_file "db/schema_cache.yml", "--- !ruby/object:RemovedClass {}"
+
+      add_to_config <<-RUBY
+        config.eager_load = true
+        config.active_record.check_schema_cache_dump_version = false
+      RUBY
+
+      Dir.chdir(app_path) do
+        _, error = capture_io { app }
+
+        assert_match(/Ignoring db\/schema_cache\.yml because it could not be loaded: ArgumentError/, error)
+        assert_not_predicate Post, :attribute_methods_generated?
       end
     end
 

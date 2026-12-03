@@ -2,6 +2,7 @@
 
 require "active_model/validations/comparability"
 require "active_model/validations/resolve_value"
+require "active_support/core_ext/object/inclusion"
 require "bigdecimal/util"
 
 module ActiveModel
@@ -13,7 +14,7 @@ module ActiveModel
       RANGE_CHECKS = { in: :in? }.freeze
       NUMBER_CHECKS = { odd: :odd?, even: :even? }.freeze
 
-      RESERVED_OPTIONS = COMPARE_CHECKS.keys + NUMBER_CHECKS.keys + RANGE_CHECKS.keys + [:only_integer, :only_numeric]
+      RESERVED_OPTIONS = (COMPARE_CHECKS.keys + NUMBER_CHECKS.keys + RANGE_CHECKS.keys + [:only_integer, :only_numeric]).freeze
 
       INTEGER_REGEX = /\A[+-]?\d+\z/
 
@@ -50,7 +51,7 @@ module ActiveModel
 
         options.slice(*RESERVED_OPTIONS).each do |option, option_value|
           if NUMBER_CHECKS.include?(option)
-            unless value.to_i.public_send(NUMBER_CHECKS[option])
+            unless value.finite? && value.to_i.public_send(NUMBER_CHECKS[option])
               record.errors.add(attr_name, option, **filtered_options(value))
             end
           elsif RANGE_CHECKS.include?(option)

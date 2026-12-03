@@ -11,7 +11,6 @@ require "jobs/kwargs_job"
 require "jobs/arguments_round_trip_job"
 require "support/stubs/strong_parameters"
 require "active_support/core_ext/string/output_safety"
-require "active_support/core_ext/object/with"
 require "active_support/testing/ractors_assertions"
 
 class ArgumentSerializationTest < ActiveSupport::TestCase
@@ -287,6 +286,39 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
     end
     assert_instance_of ActiveJob::DeserializationError, error
     assert_instance_of GlobalID::Locator::RecordUnavailable, error.cause
+  end
+
+  test "locates an Array of records referenced by Global IDs together" do
+    people = [Person.new(1), Person.new(2), Person.new(1)]
+    deserialized = ActiveJob::Arguments.deserialize(ActiveJob::Arguments.serialize([people])).first
+
+    assert_equal people, deserialized
+    assert_same deserialized.first, deserialized.last
+  end
+
+  test "deserializes an Array mixing records and other values" do
+    assert_arguments_unchanged [Person.new(1), 2, Person.new(3)]
+  end
+
+  test "wraps a missing record in an Array of records in a DeserializationError::RecordNotFound" do
+    serialized = ActiveJob::Arguments.serialize [[Person.new(1), Person.new(404)]]
+
+    error = assert_raises ActiveJob::DeserializationError::RecordNotFound do
+      ActiveJob::Arguments.deserialize serialized
+    end
+    assert_instance_of GlobalID::Locator::RecordNotFound, error.cause
+  end
+
+  test "wraps other errors raised while locating an Array of records in a plain DeserializationError" do
+    serialized = ActiveJob::Arguments.serialize [[Person.new(1), Person.new(500)]]
+
+    error = assert_raises ActiveJob::DeserializationError do
+      ActiveJob::Arguments.deserialize serialized
+    end
+    assert_instance_of ActiveJob::DeserializationError, error
+    assert_instance_of GlobalID::Locator::RecordUnavailable, error.cause
+    assert_instance_of RuntimeError, error.cause.cause
+    assert_equal "Connection error", error.cause.cause.message
   end
 
   class RactorTest < ActiveSupport::TestCase

@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "cases/helper"
-require "active_support/core_ext/object/with"
 require "models/post"
 require "models/topic"
 require "models/comment"
@@ -239,6 +238,14 @@ class NamedScopingTest < ActiveRecord::TestCase
       end
       assert_match(/You tried to define a scope named "#{name}" on the model/, e.message)
     end
+  end
+
+  def test_default_order_can_be_used_as_a_scope_name
+    klass = Class.new(Post) do
+      scope :default_order, -> { order(:title) }
+    end
+
+    assert_equal klass.where(approved: true).order(:title), klass.where(approved: true).default_order
   end
 
   def test_active_records_have_scope_named__all__

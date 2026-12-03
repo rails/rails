@@ -37,6 +37,16 @@ if RUBY_VERSION >= "4.0" && ENV["RACK"] == "head"
         assert_ractor_shareable Rails.backtrace_cleaner
       end
 
+      test "ractorize! raises unless eager loading is enabled" do
+        add_to_env_config "production", "config.eager_load = false"
+
+        app "production"
+
+        error = assert_raises(RuntimeError) { ractorize! }
+        assert_match "config.eager_load", error.message
+        assert_not_predicate Rails.application, :frozen?
+      end
+
       test "ractorize! runs before_ractorize load hooks with the application" do
         app_file "config/initializers/before_ractorize.rb", <<~RUBY
           $before_ractorize_calls = []
@@ -115,6 +125,59 @@ if RUBY_VERSION >= "4.0" && ENV["RACK"] == "head"
 
         assert_ractor_shareable ActionController::Base._wrapper_options
         assert_equal "post", on_ractor { PostsController._wrapper_options.name }
+      end
+
+      test "ractorize! freezes the parameter parsers registered during boot" do
+        app_file "config/initializers/parameter_parsers.rb", <<~RUBY
+          ActionDispatch::Request.parameter_parsers[:xml] = Ractor.shareable_lambda { |raw_post| { "xml" => raw_post } }
+        RUBY
+
+        app "production"
+
+        assert_not_predicate ActionDispatch::Request.parameter_parsers, :frozen?
+
+        ractorize!
+
+        assert_predicate ActionDispatch::Request.parameter_parsers, :frozen?
+        assert_equal [:json, :xml], on_ractor { ActionDispatch::Request.parameter_parsers.keys }
+        assert_equal({ "xml" => "<a/>" }, on_ractor { ActionDispatch::Request.parameter_parsers[:xml].call("<a/>") })
+      end
+
+      test "ractorize! keeps the parameter parsers frozen when a later before_ractorize hook assigns them" do
+        app_file "config/initializers/parameter_parsers.rb", <<~RUBY
+          ActiveSupport.on_load(:before_ractorize) do
+            xml_parser = Ractor.shareable_lambda { |raw_post| { "xml" => raw_post } }
+            ActionDispatch::Request.parameter_parsers = ActionDispatch::Request.parameter_parsers.merge(xml: xml_parser)
+          end
+        RUBY
+
+        app "production"
+
+        ractorize!
+
+        assert_predicate ActionDispatch::Request.parameter_parsers, :frozen?
+        assert_equal({ "xml" => "<a/>" }, on_ractor { ActionDispatch::Request.parameter_parsers[:xml].call("<a/>") })
+      end
+
+      test "ractorize! freezes the parameter parsers once ActionDispatch::Request is loaded" do
+        # Drawing any route loads ActionDispatch::Request.
+        use_frameworks %i[activerecord activestorage activejob actionmailer actiontext]
+        add_to_config "config.active_storage.draw_routes = false"
+        app_file "config/routes.rb", "Rails.application.routes.draw { }"
+        add_to_env_config "production", "config.eager_load = false"
+        app_file "config/initializers/parameter_parsers.rb", <<~RUBY
+          ActiveSupport.on_load(:action_dispatch_request) do
+            parameter_parsers[:xml] = Ractor.shareable_lambda { |raw_post| { "xml" => raw_post } }
+          end
+        RUBY
+
+        app "production"
+
+        ractorize!
+
+        assert ActionDispatch.autoload?(:Request)
+        assert_predicate ActionDispatch::Request.parameter_parsers, :frozen?
+        assert_equal [:json, :xml], on_ractor { ActionDispatch::Request.parameter_parsers.keys }
       end
 
       test "ractorize! makes Rails.logger shareable" do
@@ -267,6 +330,64 @@ if RUBY_VERSION >= "4.0" && ENV["RACK"] == "head"
           Rails::Rack::SilenceRequest.new(->(_env) { [200, {}, []] }, path: "/up").call(env).first
         end
         assert_equal 200, status
+      end
+
+      test "renderers added with ActionController::Renderers.add run from a non-main Ractor" do
+        app_file "config/initializers/csv_renderer.rb", <<~RUBY
+          ActionController::Renderers.add :csv do |rows, _options|
+            self.content_type = Mime[:csv]
+            rows.map { |row| row.join(",") }.join("\n")
+          end
+        RUBY
+
+        app "production"
+
+        ractorize!
+
+        rendered = on_ractor do
+          env = Rails.application.env_config.merge(
+            "REQUEST_METHOD" => "GET", "PATH_INFO" => "/", "SCRIPT_NAME" => "", "QUERY_STRING" => "",
+            "SERVER_NAME" => "localhost", "SERVER_PORT" => "80", "HTTP_HOST" => "localhost", "rack.url_scheme" => "http"
+          )
+          controller = ActionController::Base.new
+          controller.set_response!(ActionController::Base.make_response!(ActionDispatch::Request.new(env)))
+          [controller.send(:_render_with_renderer_json, { pong: true }, {}), controller.send(:_render_with_renderer_csv, [[1, 2]], {})]
+        end
+        assert_equal ['{"pong":true}', "1,2"], rendered
+      end
+
+      test "controller renderers are readable from a non-main Ractor" do
+        app "production"
+
+        ractorize!
+
+        assert_ractor_shareable ApplicationController.renderer
+        assert_equal "ApplicationController", on_ractor { ApplicationController.renderer.controller.name }
+      end
+
+      test "the routes' default env is readable from a non-main Ractor" do
+        app "production"
+
+        ractorize!
+
+        assert_equal "example.org", on_ractor { Rails.application.routes.default_env["HTTP_HOST"] }
+      end
+
+      test "JSON request parameters are parsed from a non-main Ractor" do
+        app "production"
+
+        ractorize!
+
+        params = on_ractor do
+          body = '{"name":"ractor","tags":["a",null]}'
+          env = {
+            "REQUEST_METHOD" => "POST", "PATH_INFO" => "/", "SCRIPT_NAME" => "", "QUERY_STRING" => "",
+            "SERVER_NAME" => "localhost", "SERVER_PORT" => "80", "HTTP_HOST" => "localhost", "rack.url_scheme" => "http",
+            "CONTENT_TYPE" => "application/json", "CONTENT_LENGTH" => body.bytesize.to_s, "rack.input" => StringIO.new(body)
+          }
+          ActionDispatch::Request.new(env).request_parameters.to_h
+        end
+        assert_equal({ "name" => "ractor", "tags" => ["a"] }, params)
       end
 
       test "error reporting works after the application is ractorized" do

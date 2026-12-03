@@ -746,7 +746,7 @@ class ProcessImportJob < ApplicationJob
     step :process do |step|
       @import.records.find_each(start: step.cursor) do |record|
         record.process
-        step.advance!
+        step.advance! from: record.id
       end
     end
   end
@@ -1040,7 +1040,7 @@ In Solid Queue, retries need to be configured explicitly using Active Job's
 
 ```ruby
 class ExternalApiJob < ApplicationJob
-  retry_on Net::TimeoutError, wait: :exponentially_longer, attempts: 5
+  retry_on Net::OpenTimeout, wait: :polynomially_longer, attempts: 5
   retry_on ActiveRecord::Deadlocked, wait: 2.seconds, attempts: 3
 
   def perform

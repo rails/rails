@@ -110,9 +110,12 @@ module ActionView
           object_name = object_name.model_name.singular
         end
 
-        sanitized_object_name = object_name.to_s.gsub(/\]\[|[^-a-zA-Z0-9:.]/, "_").delete_suffix("_")
+        sanitized_object_name = object_name.to_s
+        sanitized_object_name = sanitized_object_name.gsub(/\]\[|[^-a-zA-Z0-9:.]/, "_") if sanitized_object_name.match?(/[^-a-zA-Z0-9:._]/)
+        sanitized_object_name = sanitized_object_name.delete_suffix("_") if sanitized_object_name.end_with?("_")
 
-        sanitized_method_name = method_name.to_s.delete_suffix("?")
+        sanitized_method_name = method_name.to_s
+        sanitized_method_name = sanitized_method_name.delete_suffix("?") if sanitized_method_name.end_with?("?")
 
         [
           namespace,
@@ -138,7 +141,7 @@ module ActionView
       # ```
       #
       def field_name(object_name, method_name, *method_names, multiple: false, index: nil)
-        names = method_names.map! { |name| "[#{name}]" }.join
+        names = method_names.empty? ? "" : method_names.map! { |name| "[#{name}]" }.join
 
         # a little duplication to construct fewer strings
         case
@@ -229,11 +232,11 @@ module ActionView
           end
         end
 
-        if prompt = options.delete(:prompt)
+        if prompt = options[:prompt]
           option_tags = content_tag("option", prompt, value: "").safe_concat(option_tags)
         end
 
-        content_tag "select", option_tags, { "name" => html_name, "id" => sanitize_to_id(name) }.update(options.stringify_keys)
+        content_tag "select", option_tags, { "name" => html_name, "id" => sanitize_to_id(name) }.update(options.except(:prompt).stringify_keys)
       end
 
       # Creates a standard text field; use these text fields to input smaller chunks of text like a username
@@ -277,7 +280,9 @@ module ActionView
       # # => <input class="ip-input" id="ip" maxlength="15" name="ip" size="20" type="text" value="0.0.0.0" />
       # ```
       def text_field_tag(name, value = nil, options = {})
-        tag :input, { "type" => "text", "name" => name, "id" => sanitize_to_id(name), "value" => value }.update(options.stringify_keys)
+        options = options.stringify_keys
+        id = sanitize_to_id(name) unless options.key?("id")
+        tag :input, { "type" => "text", "name" => name, "id" => id, "value" => value }.update(options)
       end
 
       # Creates a label element. Accepts a block.
@@ -1124,7 +1129,7 @@ module ActionView
         def extra_tags_for_form(html_options)
           authenticity_token = html_options.delete("authenticity_token")
           method = html_options.delete("method")
-          method = (method.is_a?(Symbol) ? method.name : method.to_s).downcase
+          method = method.to_s.downcase
 
           method_tag = \
             case method
@@ -1184,7 +1189,9 @@ module ActionView
 
         # see http://www.w3.org/TR/html4/types.html#type-name
         def sanitize_to_id(name)
-          name.to_s.delete("]").tr("^-a-zA-Z0-9:.", "_")
+          id = name.to_s.delete("]")
+          id.tr!("^-a-zA-Z0-9:.", "_")
+          id
         end
 
         def set_default_disable_with(value, tag_options)

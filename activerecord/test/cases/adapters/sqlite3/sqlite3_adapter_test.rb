@@ -170,6 +170,17 @@ module ActiveRecord
         assert @conn, "should have connection"
       end
 
+      def test_check_version_requires_sqlite_3_37
+        @conn.stub(:database_version, SQLite3Adapter::Version.new("3.36.0")) do
+          error = assert_raises(RuntimeError) { @conn.check_version }
+          assert_equal "Your version of SQLite (3.36.0) is too old. Active Record supports SQLite >= 3.37.0.", error.message
+        end
+
+        @conn.stub(:database_version, SQLite3Adapter::Version.new("3.37.0")) do
+          assert_nil @conn.check_version
+        end
+      end
+
       # sqlite3 defaults to UTF-8 encoding
       def test_encoding
         assert_equal "UTF-8", @conn.encoding
@@ -526,6 +537,8 @@ module ActiveRecord
           structure_query = [<<~SQL.squish, "SCHEMA", []]
             WITH master AS (
               SELECT name, type, sql FROM sqlite_master
+              WHERE type NOT IN ('table', 'view')
+                OR name NOT IN (SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view'))
               UNION ALL
               SELECT name, type, sql FROM sqlite_temp_master
             )
@@ -685,6 +698,48 @@ module ActiveRecord
         end
       end
 
+      def test_schema_readers_find_a_table_by_any_ascii_case_of_its_name
+        with_example_table <<~SQL, "Widgets" do
+          id integer PRIMARY KEY,
+          number integer,
+          FOREIGN KEY (number) REFERENCES "Widgets"(id)
+        SQL
+          @conn.add_index "Widgets", :number
+          @conn.execute 'CREATE VIEW "WidgetsView" AS SELECT id FROM "Widgets"'
+
+          assert_equal %w[ id number ], @conn.columns("widgets").map(&:name)
+          assert_equal "id", @conn.primary_key("widgets")
+          assert_equal ["index_Widgets_on_number"], @conn.indexes("widgets").map(&:name)
+          assert_equal [["number", "Widgets"]], @conn.foreign_keys("widgets").map { |fk| [fk.column, fk.to_table] }
+          assert_equal %w[ id ], @conn.columns("widgetsview").map(&:name)
+          assert_equal({ "Widgets" => %w[ id number ], "widgets" => %w[ id number ] },
+            @conn.columns(["Widgets", "widgets"]).transform_values { |columns| columns.map(&:name) })
+        ensure
+          @conn.execute 'DROP VIEW IF EXISTS "WidgetsView"'
+        end
+      end
+
+      def test_schema_readers_find_a_temporary_table_first_by_any_ascii_case_of_its_name
+        with_example_table "id integer PRIMARY KEY, permanent integer", "Widgets" do
+          @conn.execute 'CREATE TEMP TABLE "WIDGETS" ("temp_id" integer PRIMARY KEY, "temporary" text COLLATE "NOCASE", CONSTRAINT "temporary_fk" FOREIGN KEY ("temporary") REFERENCES "targets" ("id"))'
+          @conn.execute 'CREATE INDEX temp.temp_idx ON "WIDGETS" (temporary)'
+
+          assert_equal %w[ temp_id temporary ], @conn.columns("widgets").map(&:name)
+          assert_equal "NOCASE", @conn.columns("widgets").last.collation
+          assert_equal %w[ temp_idx ], @conn.indexes("widgets").map(&:name)
+          assert_equal [["temporary", "targets", "temporary_fk"]], @conn.foreign_keys("widgets").map { |fk| [fk.column, fk.to_table, fk.name] }
+        ensure
+          @conn.execute 'DROP TABLE IF EXISTS temp."WIDGETS"'
+        end
+      end
+
+      def test_schema_readers_ignore_only_the_ascii_case_of_a_table_name
+        with_example_table "id integer PRIMARY KEY, upper integer", "Ärger" do
+          assert_equal %w[ id upper ], @conn.columns("ÄRGER").map(&:name)
+          assert_raises(ActiveRecord::StatementInvalid) { @conn.columns("ärger") }
+        end
+      end
+
       def test_add_column_with_not_null
         with_example_table "id integer PRIMARY KEY AUTOINCREMENT, number integer not null" do
           assert_nothing_raised { @conn.add_column :ex, :name, :string, null: false }
@@ -713,15 +768,16 @@ module ActiveRecord
           index_list_query = [<<~SQL.squish, "SCHEMA", []]
             WITH master AS (
               SELECT name, type, sql FROM sqlite_master
+              WHERE type NOT IN ('table', 'view')
+                OR name NOT IN (SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view'))
               UNION ALL
               SELECT name, type, sql FROM sqlite_temp_master
             )
             SELECT m.name AS table_name, i.name, i."unique"
             FROM master m
-            JOIN pragma_index_list(m.name) i
-            WHERE m.type = 'table'
+            LEFT JOIN pragma_index_list(m.name) i ON i.name NOT GLOB 'sqlite_*'
+            WHERE m.type IN ('table', 'view')
               AND m.name IN ('ex')
-              AND i.name NOT GLOB 'sqlite_*'
           SQL
 
           assert_logged [index_list_query] do
@@ -889,6 +945,82 @@ module ActiveRecord
       def test_no_primary_key
         with_example_table "number integer not null" do
           assert_nil @conn.primary_key("ex")
+        end
+      end
+
+      def test_schema_readers_read_a_temporary_table_that_hides_a_permanent_one
+        with_example_table "id integer PRIMARY KEY, number integer, CONSTRAINT permanent_check CHECK (number > 0)", "shadowed" do
+          @conn.execute 'CREATE TEMP TABLE shadowed (temp_id integer PRIMARY KEY, "temp_name" text COLLATE "NOCASE", CONSTRAINT temp_check CHECK (temp_id > 0))'
+          @conn.execute "CREATE INDEX temp.index_shadowed_on_temp_name ON shadowed (temp_name)"
+
+          assert_equal %w[ temp_id temp_name ], @conn.columns("shadowed").map(&:name)
+          assert_equal "NOCASE", @conn.columns("shadowed").last.collation
+          assert_equal "temp_id", @conn.primary_key("shadowed")
+          assert_equal ["index_shadowed_on_temp_name"], @conn.indexes("shadowed").map(&:name)
+          assert_equal ["temp_check"], @conn.check_constraints("shadowed").map(&:name)
+        ensure
+          @conn.execute "DROP TABLE IF EXISTS temp.shadowed"
+        end
+      end
+
+      def test_schema_readers_read_a_temporary_view_that_hides_a_permanent_table
+        with_example_table "id integer PRIMARY KEY, number integer", "shadowed" do
+          @conn.execute "CREATE TEMP VIEW shadowed AS SELECT 1 AS view_column"
+
+          assert_equal %w[ view_column ], @conn.columns("shadowed").map(&:name)
+        ensure
+          @conn.execute "DROP VIEW IF EXISTS temp.shadowed"
+        end
+      end
+
+      def test_schema_readers_read_a_temporary_table_or_view_that_hides_a_permanent_view
+        @conn.execute "CREATE VIEW shadowed AS SELECT 1 AS permanent_column"
+
+        begin
+          @conn.execute "CREATE TEMP TABLE shadowed (temp_column integer)"
+          assert_equal %w[ temp_column ], @conn.columns("shadowed").map(&:name)
+        ensure
+          @conn.execute "DROP TABLE IF EXISTS temp.shadowed"
+        end
+
+        begin
+          @conn.execute "CREATE TEMP VIEW shadowed AS SELECT 1 AS temp_view_column"
+          assert_equal %w[ temp_view_column ], @conn.columns("shadowed").map(&:name)
+        ensure
+          @conn.execute "DROP VIEW IF EXISTS temp.shadowed"
+        end
+      ensure
+        @conn.execute "DROP VIEW IF EXISTS main.shadowed"
+      end
+
+      def test_schema_readers_are_not_hidden_by_temporary_triggers_or_tables_of_other_names
+        with_example_table "id integer PRIMARY KEY, number integer", "shadowed" do
+          @conn.add_index "shadowed", :number
+          @conn.execute "CREATE TEMP TABLE index_shadowed_on_number (other integer)"
+          @conn.execute "CREATE TEMP TRIGGER shadowed AFTER INSERT ON main.shadowed BEGIN SELECT 1; END"
+
+          assert_equal %w[ id number ], @conn.columns("shadowed").map(&:name)
+          assert_equal "id", @conn.primary_key("shadowed")
+          assert_equal [%w[ number ]], @conn.indexes("shadowed").map(&:columns)
+        ensure
+          @conn.execute "DROP TABLE IF EXISTS temp.index_shadowed_on_number"
+          @conn.execute "DROP TRIGGER IF EXISTS temp.shadowed"
+        end
+      end
+
+      def test_schema_readers_are_not_hidden_by_temporary_indexes
+        skip "SQLite allows a temporary index to share a permanent table's name since 3.40" unless @conn.database_version >= "3.40.0"
+
+        with_example_table "id integer PRIMARY KEY, number integer", "shadowed" do
+          @conn.add_index "shadowed", :number
+          @conn.execute "CREATE TEMP TABLE index_shadowed_on_number (other integer)"
+          @conn.execute "CREATE INDEX temp.shadowed ON index_shadowed_on_number (other)"
+
+          assert_equal %w[ id number ], @conn.columns("shadowed").map(&:name)
+          assert_equal "id", @conn.primary_key("shadowed")
+          assert_equal [%w[ number ]], @conn.indexes("shadowed").map(&:columns)
+        ensure
+          @conn.execute "DROP TABLE IF EXISTS temp.index_shadowed_on_number"
         end
       end
 

@@ -6,20 +6,15 @@ module ActiveRecord
     # this type are typically created and returned by methods in database
     # adapters. e.g. ActiveRecord::ConnectionAdapters::MySQL::SchemaStatements#indexes
     class IndexDefinition # :nodoc:
-      attr_reader :table, :name, :unique, :columns, :lengths, :orders, :opclasses, :where, :type, :using, :include, :nulls_not_distinct, :comment, :valid
+      attr_reader :table, :name, :unique, :columns, :orders, :where, :using, :comment, :valid
 
       def initialize(
         table, name,
         unique = false,
         columns = [],
-        lengths: {},
         orders: {},
-        opclasses: {},
         where: nil,
-        type: nil,
         using: nil,
-        include: nil,
-        nulls_not_distinct: nil,
         comment: nil,
         valid: true
       )
@@ -27,14 +22,9 @@ module ActiveRecord
         @name = name
         @unique = unique
         @columns = columns
-        @lengths = concise_options(lengths)
         @orders = concise_options(orders)
-        @opclasses = concise_options(opclasses)
         @where = where
-        @type = type
         @using = using
-        @include = include
-        @nulls_not_distinct = nulls_not_distinct
         @comment = comment
         @valid = valid
       end
@@ -43,22 +33,22 @@ module ActiveRecord
         @valid
       end
 
+      def lengths = {}
+      def opclasses = {}
+      def type = nil
+      def include = nil
+      def nulls_not_distinct = nil
+
       def column_options
-        {
-          length: lengths,
-          order: orders,
-          opclass: opclasses,
-        }
+        { order: orders }
       end
 
-      def defined_for?(columns = nil, name: nil, unique: nil, valid: nil, include: nil, nulls_not_distinct: nil, **options)
+      def defined_for?(columns = nil, name: nil, unique: nil, valid: nil, **options)
         columns = options[:column] if columns.blank?
         (columns.nil? || Array(self.columns) == Array(columns).map(&:to_s)) &&
           (name.nil? || self.name == name.to_s) &&
           (unique.nil? || self.unique == unique) &&
-          (valid.nil? || self.valid == valid) &&
-          (include.nil? || Array(self.include) == Array(include).map(&:to_s)) &&
-          (nulls_not_distinct.nil? || self.nulls_not_distinct == nulls_not_distinct)
+          (valid.nil? || self.valid == valid)
       end
 
       def as_schema_json
@@ -67,14 +57,9 @@ module ActiveRecord
           "name" => @name,
           "unique" => @unique || nil,
           "columns" => @columns,
-          "lengths" => @lengths.presence,
           "orders" => @orders.presence,
-          "opclasses" => @opclasses.presence,
           "where" => @where,
-          "type" => @type,
           "using" => @using,
-          "include" => @include,
-          "nulls_not_distinct" => @nulls_not_distinct,
           "comment" => @comment,
           "invalid" => !@valid || nil
         }
@@ -85,14 +70,9 @@ module ActiveRecord
         @name = coder["name"]
         @unique = coder["unique"] || false
         @columns = coder["columns"]
-        @lengths = coder["lengths"] || {}
         @orders = symbolize_concise_options(coder["orders"])
-        @opclasses = symbolize_concise_options(coder["opclasses"])
         @where = coder["where"]
-        @type = coder["type"]&.to_sym
         @using = coder["using"]&.to_sym
-        @include = coder["include"]
-        @nulls_not_distinct = coder["nulls_not_distinct"]
         @comment = coder["comment"]
         @valid = !coder["invalid"]
       end
@@ -293,6 +273,10 @@ module ActiveRecord
         options.fetch(:validate, true)
       end
       alias validated? validate?
+
+      def enforced?
+        options.fetch(:enforced, true)
+      end
 
       def export_name_on_schema_dump?
         !ActiveRecord::SchemaDumper.chk_ignore_pattern.match?(name) if name
@@ -827,7 +811,7 @@ module ActiveRecord
         conn = @td.conn
         return unless conn.use_foreign_keys?
         to_table ||= options[:to_table]
-        drop_foreign_key(conn.send(:foreign_key_for!, name, to_table: to_table, **options).name)
+        drop_foreign_key(conn.send(:foreign_key_for!, name, to_table: to_table, **options.except(:validate, :enforced)).name)
       end
 
       def drop_foreign_key(name)
@@ -842,7 +826,7 @@ module ActiveRecord
       def remove_check_constraint(expression = nil, **options)
         conn = @td.conn
         return unless conn.supports_check_constraints?
-        drop_check_constraint(conn.send(:check_constraint_for!, name, expression: expression, **options).name)
+        drop_check_constraint(conn.send(:check_constraint_for!, name, expression: expression, **options.slice(:name)).name)
       end
 
       def drop_check_constraint(constraint_name)

@@ -47,6 +47,53 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal comments, @author.no_joins_comments_on_posts_with_unscoped_where.sort_by(&:id)
   end
 
+  def test_through_a_fallback_ordered_association_scope_cannot_unscope_foreign_key
+    author = authors(:bob)
+    first_post = author.posts.create!(title: "first", body: "body")
+    second_post = author.posts.create!(title: "second", body: "body")
+    first_comment = first_post.comments.create!(body: "first")
+    second_comment = second_post.comments.create!(body: "second")
+
+    assert_queries_match(/post_id.* IN /i, count: 1) do
+      assert_equal [second_comment, first_comment], author.no_joins_comments_of_posts_ordered_by_default_with_unscoped_key.to_a
+    end
+  end
+
+  def test_through_association_scope_unscoping_foreign_key_is_deprecated_when_association_scope_keeps_owner_conditions_is_false
+    message = /conditions tying the records to the owner on `posts.author_id`/
+
+    ActiveRecord.with(association_scope_keeps_owner_conditions: false) do
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_equal Comment.count, @author.comments_on_posts_with_unscoped_where.size
+      end
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_equal Comment.count, @author.no_joins_comments_on_posts_with_unscoped_where.size
+      end
+    end
+  end
+
+  def test_through_association_scope_cannot_unscope_polymorphic_type
+    post = posts(:welcome)
+    Tagging.create!(taggable: post, tag: Tag.create!(name: "Other")).update_columns(taggable_type: "Other")
+    Tagging.create!(taggable: post, tag: Tag.create!(name: "Post"))
+
+    assert_equal post.tags.sort_by(&:id), post.no_joins_tags_unscoping_type.sort_by(&:id)
+    assert_not_includes post.no_joins_tags_unscoping_type.map(&:name), "Other"
+  end
+
+  def test_through_association_scope_unscoping_polymorphic_type_is_deprecated_when_association_scope_keeps_owner_conditions_is_false
+    post = posts(:welcome)
+    other_tag = Tag.create!(name: "Other")
+    Tagging.create!(taggable: post, tag: other_tag).update_columns(taggable_type: "Other")
+    message = /conditions tying the records to the owner on `taggings.taggable_type`/
+
+    ActiveRecord.with(association_scope_keeps_owner_conditions: false) do
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_includes post.no_joins_tags_unscoping_type, other_tag
+      end
+    end
+  end
+
   def test_counting_on_disable_joins_through
     assert_equal @author.comments.count, @author.no_joins_comments.count
     assert_queries_count(2) { @author.no_joins_comments.count }
@@ -140,14 +187,14 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal [@rating1, @rating2], assert_queries_count(3) { @author.no_joins_good_ratings.to_a }
   end
 
-  def test_to_a_on_disable_joins_with_a_default_order_scope
+  def test_to_a_on_disable_joins_with_a_fallback_order_scope
     assert_queries_match(/ORDER BY .*value.* DESC/i, count: 1) do
       assert_equal [@rating2, @rating1], @author.no_joins_ratings_ordered_by_default.to_a
     end
     assert_equal [@rating2, @rating1], @author.ratings_ordered_by_default.to_a
   end
 
-  def test_to_a_on_disable_joins_through_a_default_ordered_association
+  def test_to_a_on_disable_joins_through_a_fallback_ordered_association
     author = authors(:bob)
     first_post = author.posts.create!(title: "first", body: "body")
     second_post = author.posts.create!(title: "second", body: "body")
@@ -158,15 +205,42 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
     assert_equal [second_comment, first_comment], author.no_joins_comments_of_posts_ordered_by_default.to_a
   end
 
-  def test_to_a_on_disable_joins_with_a_default_order_scope_through_a_default_ordered_association
+  def test_to_a_on_disable_joins_with_a_fallback_order_scope_through_a_fallback_ordered_association
     author = authors(:bob)
     first_post = author.posts.create!(title: "first", body: "body")
     second_post = author.posts.create!(title: "second", body: "body")
     first_comment = first_post.comments.create!(body: "first")
     second_comment = second_post.comments.create!(body: "second")
 
-    assert_equal [first_comment, second_comment], author.default_ordered_comments_of_posts_ordered_by_default.to_a
-    assert_equal [first_comment, second_comment], author.no_joins_default_ordered_comments_of_posts_ordered_by_default.to_a
+    assert_equal [first_comment, second_comment], author.fallback_ordered_comments_of_posts_ordered_by_default.to_a
+    assert_equal [first_comment, second_comment], author.no_joins_fallback_ordered_comments_of_posts_ordered_by_default.to_a
+  end
+
+  def test_to_a_on_disable_joins_through_applies_the_rest_of_the_scope
+    expected = @author.scoped_comments.to_a
+    comments = @author.no_joins_scoped_comments.to_a
+
+    assert_equal 2, comments.size
+    assert_equal expected, comments
+    assert_equal %w[id post_id body], comments.first.attributes.keys
+    assert comments.all?(&:readonly?)
+    assert comments.all?(&:strict_loading?)
+    assert comments.all? { |comment| comment.association(:ratings).loaded? }
+  end
+
+  def test_to_a_on_disable_joins_through_a_fallback_ordered_association_applies_the_rest_of_the_scope
+    author = authors(:bob)
+    first_post = author.posts.create!(title: "first", body: "body")
+    second_post = author.posts.create!(title: "second", body: "body")
+    first_comment = first_post.comments.create!(body: "first")
+    second_comment = second_post.comments.create!(body: "second")
+
+    comments = author.no_joins_scoped_comments_of_posts_ordered_by_default.to_a
+
+    assert_equal [second_comment, first_comment], comments
+    assert comments.all?(&:readonly?)
+    assert comments.all?(&:strict_loading?)
+    assert comments.all? { |comment| comment.association(:ratings).loaded? }
   end
 
   def test_preloading_has_many_through_disable_joins
@@ -222,6 +296,15 @@ class HasManyThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
   def test_first_and_scope_applied_in_double_join
     assert_equal @member2, assert_queries_count(1) { @author.members.unnamed.first }
     assert_equal @member2, assert_queries_count(3) { @author.no_joins_members.unnamed.first }
+  end
+
+  def test_first_with_count_preserves_order_in_double_join
+    members = @author.no_joins_members.unnamed
+
+    assert_equal [@member2], members.first(1)
+    assert_equal [@member2, @member], members.first(3)
+    assert_empty members.first(0)
+    assert_empty members.first(-1)
   end
 
   def test_first_and_scope_in_double_join_applies_order_in_memory

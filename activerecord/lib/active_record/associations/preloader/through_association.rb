@@ -35,6 +35,9 @@ module ActiveRecord
             end
 
             records.compact!
+            # The through scope eager loads the source records with the scope of
+            # the source association, which lacks our `readonly`.
+            records.each(&:readonly!) if scope.readonly_value && through_scope_filters_source?
             if source_order_applies?
               # A reused loaded target can hold records missing from the index,
               # such as new ones: keep them last, in their loaded order.
@@ -165,7 +168,7 @@ module ActiveRecord
           end
 
           # As in SQL, an explicit order on the through association beats the
-          # default order of the source.
+          # fallback order of the source.
           def source_order_applies?
             return @source_order_applies if defined?(@source_order_applies)
 
@@ -203,11 +206,9 @@ module ActiveRecord
                 scope.includes!(includes ? { source => includes } : source)
               end
 
-              if values[:references] && !values[:references].empty?
-                scope.references_values |= values[:references]
-              else
-                scope.references!((source_type_reflection || source_reflection).table_name)
-              end
+              # The scope's conditions and order can be on the source table
+              # without referencing it, so the source table is always joined.
+              scope.references!(*values[:references], (source_type_reflection || source_reflection).table_name)
 
               if preload = values[:preload]
                 scope.preload!(source_reflection.name => preload)
@@ -224,7 +225,7 @@ module ActiveRecord
               # Both are kept so that `effective_order_values` picks one as for the source.
               if scope.eager_loading?
                 scope.order_values = reflection_scope.order_values
-                scope.default_order_values = reflection_scope.default_order_values
+                scope.fallback_order_values = reflection_scope.fallback_order_values
               end
             end
 

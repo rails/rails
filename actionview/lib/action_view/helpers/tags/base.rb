@@ -9,8 +9,8 @@ module ActionView
         attr_reader :object
 
         def initialize(object_name, method_name, template_object, options = {})
-          @object_name = object_name.is_a?(Symbol) ? object_name.name : object_name.to_s
-          @method_name = method_name.is_a?(Symbol) ? method_name.name : method_name.to_s
+          @object_name = object_name.to_s
+          @method_name = method_name.to_s
           @template_object = template_object
 
           if @object_name.include?("[]")
@@ -122,7 +122,7 @@ module ActionView
           end
 
           def sanitized_method_name
-            @sanitized_method_name ||= @method_name.delete_suffix("?")
+            @sanitized_method_name ||= @method_name.end_with?("?") ? @method_name.delete_suffix("?") : @method_name
           end
 
           def sanitized_value(value)

@@ -11,6 +11,7 @@ require "models/essay"
 require "models/category"
 require "models/post"
 require "models/content"
+require "models/subscription"
 require "models/destroy_async_parent"
 require "models/destroy_async_parent_soft_delete"
 require "models/dl_keyed_belongs_to"
@@ -357,6 +358,22 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
     BookDestroyAsync.delete_all
   end
 
+  test "has_many with an ordered scope" do
+    book = BookDestroyAsyncWithOrderedEssays.create!(name: "Arr, matey!")
+    book.essays.create!(name: "Der be treasure")
+
+    ActiveRecord.with(error_on_ignored_order: true) do
+      book.destroy
+    end
+
+    assert_difference -> { EssayDestroyAsync.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+  ensure
+    EssayDestroyAsync.delete_all
+    BookDestroyAsyncWithOrderedEssays.delete_all
+  end
+
   test "has_many with STI parent class destroys all children class records" do
     book = BookDestroyAsync.create!
     LongEssayDestroyAsync.create!(book: book)
@@ -522,5 +539,13 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
   ensure
     Tag.delete_all
     BookDestroyAsync.delete_all
+  end
+
+  test "subclass with destroy_async does not register duplicate after_commit callback" do
+    book = BookDestroyAsyncWithSubscriptions.create!(name: "Arr, matey!")
+    book.tags.create!(name: "Der be treasure")
+    book.destroy
+
+    assert_enqueued_jobs 1, only: ActiveRecord::DestroyAssociationAsyncJob
   end
 end

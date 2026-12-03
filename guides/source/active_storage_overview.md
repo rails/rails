@@ -735,7 +735,7 @@ blob's [`open`][Blob#open] method saves the file to a tempfile on disk and then
 yields the file to the block:
 
 ```ruby
-product.images.open do |file|
+user.profile_photo.open do |file|
   system "/path/to/virus/scanner", file.path
   # ...
 end
@@ -896,7 +896,7 @@ locally available for analysis. In this case, `:immediately` falls back to
 validations using metadata aren't possible. You can validate on the client side
 using JavaScript instead.
 
-[`metadata`][]:
+[`metadata`]:
 https://api.rubyonrails.org/classes/ActiveStorage/Blob.html#method-i-metadata
 [`analyzed?`]:
 https://api.rubyonrails.org/classes/ActiveStorage/Blob/Analyzable.html#method-i-analyzed-3F
@@ -1295,7 +1295,7 @@ amazon:
 
 NOTE: The above configuration assumes that AWS secrets are stored using
 `bin/rails credentials:edit` with the appropriate keys. See the [Security
-Guide](security.html#custom-credentials) for more.
+Guide](security.html#encrypted-credentials-file) for more.
 
 There are other optional configurations as well - such as HTTP timeouts, retry
 limits, and upload options - that can be included:

@@ -1,3 +1,25 @@
+*   Support rendering ActionText with locals
+
+        <%= render @post.body, turbo_frame: :_top %>
+
+    Attachment partials can then read them from `local_assigns`:
+
+        <%# app/views/users/_user.html.erb %>
+        <%= link_to user.name, user, data: { turbo_frame: local_assigns[:turbo_frame] } %>
+
+    *Chris Oliver*
+
+*   Locate attachables in bulk when extracting or rendering rich text content
+
+    `ActionText::Content` previously resolved each attachment's SGID with an
+    individual query, so rendering content with N attachments cost N queries.
+    Attachables, gallery attachments included, are now located in bulk, one
+    query per model class, memoised per content instance. This also fixes
+    quadratic query growth when saving rich text with many attachments, where
+    each attachment's `record` presence validation re-renders the body.
+
+    *Olly Headey*
+
 *   Add alternative text to Action Text attachments.
 
     Attachments could only be described by their caption, which is always shown

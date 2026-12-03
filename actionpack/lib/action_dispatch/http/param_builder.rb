@@ -111,7 +111,7 @@ module ActionDispatch
         return if k.empty?
 
         unless k.valid_encoding?
-          raise InvalidParameterError, "Invalid encoding for parameter: #{k}"
+          raise InvalidParameterError, "Invalid encoding for parameter: #{k.scrub}"
         end
 
         if depth == 0 && String === v

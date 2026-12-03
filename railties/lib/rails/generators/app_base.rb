@@ -15,7 +15,7 @@ module Rails
       include AppName
       include BundleHelper
 
-      NODE_LTS_VERSION = "22.21.1"
+      NODE_LTS_VERSION = "26.13.1"
       BUN_VERSION = "1.0.1"
 
       JAVASCRIPT_OPTIONS = %w( importmap bun webpack esbuild rollup ).freeze
@@ -617,7 +617,7 @@ module Rails
 
       def dockerfile_build_packages
         # start with the essentials
-        packages = %w(build-essential git pkg-config libyaml-dev)
+        packages = %w(gcc g++ make git pkg-config libyaml-dev)
 
         # add database support
         packages << database.build_package unless skip_active_record?
@@ -636,9 +636,6 @@ module Rails
 
       def ci_packages
         dockerfile_build_packages - [
-          # GitHub Actions doesn't have build-essential,
-          # but it's a meta-packages and all its dependencies are already installed.
-          "build-essential",
           "git",
           "pkg-config",
           "libyaml-dev",

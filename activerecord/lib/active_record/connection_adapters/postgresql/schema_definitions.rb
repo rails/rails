@@ -237,6 +237,47 @@ module ActiveRecord
         end
       end
 
+      # Active Record PostgreSQL Adapter \Index Definition
+      # ==================================================
+      class IndexDefinition < ActiveRecord::ConnectionAdapters::IndexDefinition # :nodoc:
+        attr_reader :opclasses, :include, :nulls_not_distinct, :storage_parameters
+
+        def initialize(*args, opclasses: {}, include: nil, nulls_not_distinct: nil, storage_parameters: nil, **kwargs)
+          super(*args, **kwargs)
+          @opclasses = concise_options(opclasses)
+          @include = include
+          @nulls_not_distinct = nulls_not_distinct
+          @storage_parameters = storage_parameters
+        end
+
+        def column_options
+          super.merge!(opclass: opclasses)
+        end
+
+        def defined_for?(columns = nil, include: nil, nulls_not_distinct: nil, **options)
+          super(columns, **options) &&
+            (include.nil? || Array(self.include) == Array(include).map(&:to_s)) &&
+            (nulls_not_distinct.nil? || self.nulls_not_distinct == nulls_not_distinct)
+        end
+
+        def as_schema_json
+          json = super
+          json["opclasses"] = @opclasses.presence
+          json["include"] = @include
+          json["nulls_not_distinct"] = @nulls_not_distinct
+          json["storage_parameters"] = @storage_parameters
+          json
+        end
+
+        def init_from_schema_json(coder, references)
+          super
+          @opclasses = symbolize_concise_options(coder["opclasses"])
+          @include = coder["include"]
+          @nulls_not_distinct = coder["nulls_not_distinct"]
+          @storage_parameters = coder["storage_parameters"]
+        end
+      end
+
       ValidateConstraint = Data.define(:name) # :nodoc:
       AddExclusionConstraint = Data.define(:exclusion_constraint) # :nodoc:
       AddUniqueConstraint = Data.define(:unique_constraint) # :nodoc:
@@ -442,7 +483,7 @@ module ActiveRecord
         end
 
         def remove_exclusion_constraint(expression = nil, **options)
-          drop_constraint(@td.conn.send(:exclusion_constraint_for!, name, expression: expression, **options).name)
+          drop_constraint(@td.conn.send(:exclusion_constraint_for!, name, expression: expression, **options.slice(:name)).name)
         end
 
         def add_unique_constraint(column_name = nil, **options)

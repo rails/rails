@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "abstract_unit"
-require "active_support/core_ext/object/with"
 require "active_support/testing/ractors_assertions"
 require "timeout"
 require "rack/content_length"
@@ -201,6 +200,16 @@ class ResponseTest < ActiveSupport::TestCase
   def test_empty_content_type_returns_nil
     @response.headers["Content-Type"] = ""
     assert_nil @response.content_type
+  end
+
+  test "a Content-Type header set to a Mime::Type is read and committed" do
+    @response.headers["Content-Type"] = Mime[:json]
+
+    assert_equal "application/json", @response.media_type
+    assert_equal "utf-8", @response.charset
+
+    _status, headers, _body = @response.to_a
+    assert_equal "application/json", headers["Content-Type"].to_s
   end
 
   test "media type and charset follow changes to the Content-Type header" do

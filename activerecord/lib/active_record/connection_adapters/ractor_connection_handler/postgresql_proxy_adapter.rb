@@ -15,6 +15,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_advisory_locks?)
         end
 
+        def supports_altering_enforced_check_constraints?
+          pure_remote_dispatch(:supports_altering_enforced_check_constraints?)
+        end
+
         def supports_bulk_alter?
           pure_remote_dispatch(:supports_bulk_alter?)
         end
@@ -37,6 +41,10 @@ module ActiveRecord
 
         def supports_deferrable_constraints?
           pure_remote_dispatch(:supports_deferrable_constraints?)
+        end
+
+        def supports_enforced_check_constraints?
+          pure_remote_dispatch(:supports_enforced_check_constraints?)
         end
 
         def supports_enforced_foreign_keys?
@@ -224,6 +232,10 @@ module ActiveRecord
           remote_dispatch(:build_create_index_definition, ...)
         end
 
+        def change_check_constraint(...)
+          remote_dispatch(:change_check_constraint, ...)
+        end
+
         def change_column(...)
           remote_dispatch(:change_column, ...)
         end
@@ -254,6 +266,10 @@ module ActiveRecord
 
         def columns_for_distinct(...)
           remote_dispatch(:columns_for_distinct, ...)
+        end
+
+        def create_index_definition(...)
+          remote_dispatch(:create_index_definition, ...)
         end
 
         def create_schema_dumper(options)

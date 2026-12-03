@@ -661,6 +661,14 @@ module ActiveRecord
           super
         end
 
+        def check_constraint_options(table_name, expression, options) # :nodoc:
+          if options.key?(:enforced) && !supports_enforced_check_constraints?
+            raise ArgumentError, "NOT ENFORCED check constraints require PostgreSQL 18+ (got #{database_version})"
+          end
+
+          super
+        end
+
         def foreign_keys(table_name)
           result = fetch_foreign_keys(Array(table_name).map(&:to_s))
           table_name.is_a?(Array) ? result : result[table_name.to_s]
@@ -1000,6 +1008,46 @@ module ActiveRecord
           execute "ALTER TABLE #{quote_table_name(from_table)} ALTER CONSTRAINT #{quote_column_name(fk_name)} #{enforced ? 'ENFORCED' : 'NOT ENFORCED'}"
         end
 
+        # Changes an existing check constraint on a table.
+        #
+        # The `enforced` option toggles whether PostgreSQL checks the constraint when rows
+        # are inserted or updated. Requires PostgreSQL 19+.
+        #
+        # Changing a constraint to `ENFORCED` checks all existing rows, and the constraint
+        # becomes validated. Changing it to `NOT ENFORCED` makes it not validated.
+        #
+        # Like `validate_check_constraint`, this is a runtime helper rather than a migration
+        # command: it is not registered as reversible, so use it from application code
+        # or explicit `up`/`down` methods. Accepted options are `:enforced` plus
+        # identifying keys (`:name`, `:expression`).
+        #
+        # Changes the check constraint named `price_check` on the `products` table to NOT ENFORCED.
+        #
+        # ```
+        # change_check_constraint :products, name: "price_check", enforced: false
+        # ```
+        #
+        # Changes it back to ENFORCED.
+        #
+        # ```
+        # change_check_constraint :products, name: "price_check", enforced: true
+        # ```
+        #
+        def change_check_constraint(table_name, **options)
+          unless supports_altering_enforced_check_constraints?
+            raise ArgumentError, "change_check_constraint requires PostgreSQL 19+ (got #{database_version})"
+          end
+
+          unless options.key?(:enforced)
+            raise ArgumentError, "change_check_constraint requires at least one option (e.g. enforced:)"
+          end
+
+          enforced = options[:enforced]
+          chk_name = check_constraint_for!(table_name, **options.slice(:name, :expression)).name
+
+          execute "ALTER TABLE #{quote_table_name(table_name)} ALTER CONSTRAINT #{quote_column_name(chk_name)} #{enforced ? 'ENFORCED' : 'NOT ENFORCED'}"
+        end
+
         # Validates the given check constraint.
         #
         # ```
@@ -1023,6 +1071,10 @@ module ActiveRecord
             options[:where] = quote_column_name(where)
           end
           super
+        end
+
+        def create_index_definition(table_name, name, unique, columns, **options) # :nodoc:
+          PostgreSQL::IndexDefinition.new(table_name, name, unique, columns, **options)
         end
 
         def schema_creation  # :nodoc:
@@ -1153,7 +1205,7 @@ module ActiveRecord
               nulls_not_distinct = row[7]
               using = row[8]
               where = row[9]
-              storage_parameters = row[10]
+              storage_parameters = index_storage_parameters(inddef, where) if row[10]
               key_columns = decode_string_array(row[11])
               include_columns = key_columns.slice!(key_count..)
               include_definitions = decode_string_array(row[12]).drop(key_count)
@@ -1186,7 +1238,7 @@ module ActiveRecord
                 columns = key_definition
               end
 
-              IndexDefinition.new(
+              PostgreSQL::IndexDefinition.new(
                 table_name,
                 index_name,
                 unique,
@@ -1197,10 +1249,19 @@ module ActiveRecord
                 using: using.to_sym,
                 include: include_columns.presence,
                 nulls_not_distinct: nulls_not_distinct,
+                storage_parameters: storage_parameters,
                 comment: comment.presence,
                 valid: valid
               )
             end
+          end
+
+          # Cuts the storage parameters out of a pg_get_indexdef result, as
+          # PostgreSQL prints them. Only a WHERE clause can follow the WITH clause,
+          # so once it is removed, the last " WITH (" starts the storage parameters.
+          def index_storage_parameters(inddef, where)
+            inddef = inddef.delete_suffix(" WHERE #{where}") if where
+            inddef[(inddef.rindex(" WITH (") + " WITH (".size)...-1]
           end
 
           # Cuts the key list out of a pg_get_indexdef result by removing the
@@ -1210,7 +1271,7 @@ module ActiveRecord
           #     [NULLS NOT DISTINCT] [WITH (...)] [WHERE ...]
           def index_key_definition(inddef, using, where, storage_parameters, nulls_not_distinct, include_definitions)
             inddef = inddef.delete_suffix(" WHERE #{where}") if where
-            inddef = inddef[0, inddef.rindex(" WITH (")] if storage_parameters
+            inddef = inddef.delete_suffix(" WITH (#{storage_parameters})") if storage_parameters
             inddef = inddef.delete_suffix(" NULLS NOT DISTINCT") if nulls_not_distinct
             inddef = inddef.delete_suffix(" INCLUDE (#{include_definitions.join(", ")})") if include_definitions.any?
 
@@ -1274,9 +1335,11 @@ module ActiveRecord
 
           def fetch_check_constraints(tables)
             fetch_by_schema(tables) do |schema, group|
+              conenforced_column = supports_enforced_check_constraints? ? ", c.conenforced AS enforced" : ""
+
               rows = query_all(<<~SQL)
                 #{resolved_tables(schema, group)}
-                SELECT t.relname AS table_name, conname, pg_get_constraintdef(c.oid, true) AS constraintdef, c.convalidated AS valid
+                SELECT t.relname AS table_name, conname, pg_get_constraintdef(c.oid, true) AS constraintdef, c.convalidated AS valid#{conenforced_column}
                 FROM pg_constraint c
                 JOIN tables t ON c.conrelid = t.oid
                 WHERE c.contype = 'c'
@@ -1293,6 +1356,7 @@ module ActiveRecord
                 name: row["conname"],
                 validate: row["valid"]
               }
+              options[:enforced] = row["enforced"] if supports_enforced_check_constraints?
               expression = row["constraintdef"][/CHECK \((.+)\)/m, 1]
 
               CheckConstraintDefinition.new(table_name, expression, options)
@@ -1461,6 +1525,14 @@ module ActiveRecord
           def reference_name_for_table(table_name)
             _schema, table_name = extract_schema_qualified_name(table_name.to_s)
             table_name.singularize
+          end
+
+          def index_definition_options(options)
+            super.merge!(
+              opclasses: options[:opclass] || {},
+              include: options[:include],
+              nulls_not_distinct: options[:nulls_not_distinct],
+            )
           end
 
           def add_index_opclass(quoted_columns, **options)

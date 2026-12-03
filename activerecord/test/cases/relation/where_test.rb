@@ -360,6 +360,12 @@ module ActiveRecord
       assert_equal expected.sort_by(&:id), actual.sort_by(&:id)
     end
 
+    def test_polymorphic_array_where_with_nil_and_unscope
+      relation = PriceEstimate.where(estimate_of: [nil, treasures(:diamond)])
+
+      assert_equal relation.to_sql, relation.unscope(where: :estimate_of_id).to_sql
+    end
+
     def test_polymorphic_array_where_multiple_types
       treasure_1 = treasures(:diamond)
       treasure_2 = treasures(:sapphire)
@@ -532,6 +538,14 @@ module ActiveRecord
       assert_equal edges.where("sink_id = ? OR sink_id = ?", 2, 4).to_sql, edges.where(condition).to_sql
       assert_equal [4], Edge.where(condition).where(sink_id: [3, 4]).pluck(:sink_id)
       assert_equal [4], Edge.where(condition).merge(edges).pluck(:sink_id)
+    end
+
+    def test_where_with_sql_literal_and_bind_values
+      condition = Arel.sql("sink_id = ? OR sink_id = ?")
+      edges = Edge.where(sink_id: [3, 4])
+
+      assert_equal edges.where("sink_id = ? OR sink_id = ?", 2, 4).to_sql, edges.where(condition, 2, 4).to_sql
+      assert_equal [4], edges.where(condition, 2, 4).pluck(:sink_id)
     end
 
     def test_where_with_integer_for_string_column

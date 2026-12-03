@@ -849,7 +849,9 @@ module ActiveRecord
     # ```
     def in_order_of(column, values, filter: true)
       model.disallow_raw_sql!([column], permit: model.adapter_class.column_name_with_order_matcher)
-      return spawn.none! if values.empty?
+      if values.empty?
+        return filter ? spawn.none! : spawn
+      end
 
       spawn._in_order_of!(column, values, filter)
     end
@@ -872,7 +874,9 @@ module ActiveRecord
         if arel_column.is_a?(PredicateBuilder::ComparisonAttribute)
           values = comparison_values_for_in_order_of(values, arel_column)
         end
-        return none! if values.empty?
+        if values.empty?
+          return filter ? none! : self
+        end
       end
 
       _references!(column_references([arel_column]))
@@ -897,16 +901,16 @@ module ActiveRecord
     # Replaces any existing order defined on the relation with the specified order.
     #
     # ```
-    # User.order('email DESC').reorder('id ASC') # generated SQL has 'ORDER BY id ASC'
+    # User.order(email: :desc).reorder(id: :asc) # generated SQL has 'ORDER BY users.id ASC'
     # ```
     #
     # Subsequent calls to order on the same relation will be appended. For example:
     #
     # ```
-    # User.order('email DESC').reorder('id ASC').order('name ASC')
+    # User.order(email: :desc).reorder(id: :asc).order(name: :asc)
     # ```
     #
-    # generates a query with `ORDER BY id ASC, name ASC`.
+    # generates a query with `ORDER BY users.id ASC, users.name ASC`.
     def reorder(*args)
       check_if_method_has_arguments!(__callee__, args) do
         sanitize_order_arguments(args)
@@ -922,51 +926,51 @@ module ActiveRecord
       args.uniq!
       self.reordering_value = true
       self.order_values = args
+      self.fallback_order_values = []
       self
     end
 
-    # Defines a default order used when no other order is specified.
+    # Defines a fallback order used when no explicit order is specified.
     #
     # ```
-    # User.default_order('email DESC') # generated SQL has 'ORDER BY email DESC'
+    # User.fallback_order(email: :desc) # generated SQL has 'ORDER BY users.email DESC'
     # ```
     #
-    # Subsequent calls to order on the same relation will replace default
-    # order. For example:
+    # Calls to order take precedence over the fallback order. For example:
     #
     # ```
-    # User.default_order('email DESC').order('id ASC').order('name ASC')
+    # User.fallback_order(email: :desc).order(id: :asc).order(name: :asc)
     # ```
     #
-    # generates a query with 'ORDER BY id ASC, name ASC'.
-    def default_order(*args)
+    # generates a query with 'ORDER BY users.id ASC, users.name ASC'.
+    def fallback_order(*args)
       check_if_method_has_arguments!(__callee__, args) do
         sanitize_order_arguments(args)
       end
-      spawn._default_order!(preprocess_order_args(args))
+      spawn._fallback_order!(preprocess_order_args(args))
     end
 
-    # Same as #default_order but operates on relation in-place instead of copying.
-    def default_order!(*args) = _default_order!(preprocess_order_args(args)) # :nodoc:
+    # Same as #fallback_order but operates on relation in-place instead of copying.
+    def fallback_order!(*args) = _fallback_order!(preprocess_order_args(args)) # :nodoc:
 
-    def _default_order!(args) # :nodoc:
+    def _fallback_order!(args) # :nodoc:
       _references!(column_references(args))
       args.uniq!
-      self.default_order_values = args
+      self.fallback_order_values = args
       self
     end
 
-    # The explicit order values, or the default ones if there are none.
+    # The explicit order values, or the fallback values if there are none.
     def effective_order_values # :nodoc:
       orders = order_values
       orders = orders.compact_blank unless orders.empty?
-      if orders.empty? && !default_order_values.empty?
-        orders = default_order_values.compact_blank
+      if orders.empty? && !fallback_order_values.empty?
+        orders = fallback_order_values.compact_blank
       end
       orders
     end
 
-    VALID_UNSCOPING_VALUES = Set.new([:where, :select, :group, :order, :default_order, :lock,
+    VALID_UNSCOPING_VALUES = Set.new([:where, :select, :group, :order, :fallback_order, :lock,
                                      :limit, :offset, :joins, :left_outer_joins, :annotate,
                                      :includes, :eager_load, :preload, :from, :readonly,
                                      :having, :optimizer_hints, :with]).freeze
@@ -976,7 +980,7 @@ module ActiveRecord
     # modify the relations without reconstructing the entire chain.
     #
     # ```
-    # User.order('email DESC').unscope(:order) == User.all
+    # User.order(email: :desc).unscope(:order) == User.all
     # ```
     #
     # The method arguments are symbols which correspond to the names of the methods
@@ -984,7 +988,7 @@ module ActiveRecord
     # The method can also be called with multiple arguments. For example:
     #
     # ```
-    # User.order('email DESC').select('id').where(name: "John")
+    # User.order(email: :desc).select(:id).where(name: "John")
     #     .unscope(:order, :select, :where) == User.all
     # ```
     #
@@ -1011,10 +1015,10 @@ module ActiveRecord
     # it persists across merges:
     #
     # ```
-    # User.order('email').merge(User.except(:order))
-    #     == User.order('email')
+    # User.order(:email).merge(User.except(:order))
+    #     == User.order(:email)
     #
-    # User.order('email').merge(User.unscope(:order))
+    # User.order(:email).merge(User.unscope(:order))
     #     == User.all
     # ```
     #
@@ -1501,7 +1505,7 @@ module ActiveRecord
     # without also specifying a GROUP clause.
     #
     # ```
-    # Order.having('SUM(price) > 30').group('user_id')
+    # Order.having('SUM(price) > 30').group(:user_id)
     # ```
     def having(opts, *rest)
       opts.blank? ? self : spawn._having!(opts, rest)
@@ -1552,15 +1556,36 @@ module ActiveRecord
       self
     end
 
-    # Specifies locking settings (default to `true`). For more information
-    # on locking, please see ActiveRecord::Locking.
+    # Specifies locking settings (default to `true`).
+    #
+    # ```
+    # Account.lock.find(1) # SELECT ... FOR UPDATE
+    # Account.lock("FOR UPDATE NOWAIT") # database-specific SQL clause
+    # Account.lock(:no_key_update).find(1) # SELECT ... FOR NO KEY UPDATE
+    # ```
+    #
+    # Passing a `Symbol` requests a named lock strength, resolved by the
+    # database adapter when the SQL is generated:
+    #
+    # * `:update` - `FOR UPDATE`, an exclusive row lock (all adapters; the default).
+    # * `:no_key_update` - `FOR NO KEY UPDATE`, exclusive against other writers,
+    #   but does not block `FOR KEY SHARE`, so `INSERT`s into tables with a
+    #   foreign key referencing the locked row are not blocked (PostgreSQL only).
+    # * `:share` - `FOR SHARE` / `LOCK IN SHARE MODE`, a shared lock that blocks
+    #   writers (PostgreSQL, MySQL).
+    # * `:key_share` - `FOR KEY SHARE`, the weakest lock, which blocks only
+    #   key-modifying writes and `DELETE` (PostgreSQL only).
+    #
+    # An `ArgumentError` is raised when the adapter does not support the
+    # requested strength. For more information on locking, please see
+    # ActiveRecord::Locking.
     def lock(locks = true)
       spawn.lock!(locks)
     end
 
     def lock!(locks = true) # :nodoc:
       case locks
-      when String, TrueClass, NilClass
+      when String, Symbol, TrueClass, NilClass
         self.lock_value = locks || true
       else
         self.lock_value = false
@@ -1856,7 +1881,7 @@ module ActiveRecord
     # Reverse the existing order clause on the relation.
     #
     # ```
-    # User.order('name ASC').reverse_order # generated SQL has 'ORDER BY name DESC'
+    # User.order(name: :asc).reverse_order # generated SQL has 'ORDER BY users.name DESC'
     # ```
     def reverse_order
       spawn.reverse_order!
@@ -1864,10 +1889,10 @@ module ActiveRecord
 
     def reverse_order! # :nodoc:
       orders = order_values.compact_blank
-      default_orders = default_order_values.compact_blank
+      fallback_orders = fallback_order_values.compact_blank
 
-      if orders.empty? && default_orders.any?
-        self.default_order_values = reverse_sql_order(default_orders)
+      if orders.empty? && fallback_orders.any?
+        self.fallback_order_values = reverse_sql_order(fallback_orders)
       else
         self.order_values = reverse_sql_order(orders)
       end
@@ -2005,7 +2030,7 @@ module ActiveRecord
           if rest.empty?
             parts = [Arel.sql(opts)]
           else
-            parts = [model.bound_sql_literal_for(opts, rest)]
+            parts = [model.bound_sql_literal_for(opts.to_s, rest)]
           end
         when Hash
           attribute_aliases = model.attribute_aliases
@@ -2013,11 +2038,11 @@ module ActiveRecord
           opts = opts.transform_keys do |key|
             if key.is_a?(Array)
               key.map do |k|
-                k = k.is_a?(Symbol) ? k.name : k.to_s
+                k = k.to_s
                 attribute_aliases[k] || k
               end
             else
-              key = key.is_a?(Symbol) ? key.name : key.to_s
+              key = key.to_s
               attribute_aliases[key] || key
             end
           end
@@ -2226,9 +2251,11 @@ module ActiveRecord
 
         # The join dependencies rooted at the model never depend on another join,
         # while the ones merged in from a relation of another model join to the
-        # tables they bring in, so those come first.
+        # tables they bring in, so those come first. The `left_joins` one comes
+        # before the eager load one, so it gets the unaliased table name that
+        # conditions like `where(comments: ...)` refer to, as with `joins`.
         stashed_joins = [
-          stashed_eager_load, stashed_outer_join, *stashed_inner_joins, *stashed_left_joins
+          stashed_outer_join, stashed_eager_load, *stashed_inner_joins, *stashed_left_joins
         ].compact
 
         JoinBuckets.new(leading_joins, named_joins, stashed_joins, join_nodes, Arel::Nodes::InnerJoin)
@@ -2508,7 +2535,7 @@ module ActiveRecord
       end
 
       def extract_table_name_from(string)
-        string.match(/^\W?(\w+)\W?\./) && $1
+        string.match(/^\W?([A-Za-z_]\w*)\W?\./) && $1
       end
 
       def order_column(field)
@@ -2737,6 +2764,8 @@ module ActiveRecord
         # the difference when other's multi values are uninitialized.
         # Likewise, `with_recursive` is relaxed when other's CTEs are not recursive.
         return false if (v1.is_a?(Array) || method == :with_recursive) && v2.nil?
+        # Skip `==` for shared values: comparing a relation held in a value can load its records.
+        return false if v1.equal?(v2)
 
         !(v1 == v2)
       end

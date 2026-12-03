@@ -160,6 +160,16 @@ class NamedBaseTest < Rails::Generators::TestCase
     assert_name g, "admin_users", :index_helper
   end
 
+  def test_scaffold_plural_names_with_model_name_option_without_namespace
+    g = generator ["Foo"], model_name: "User"
+    assert_name g, [],      :controller_class_path
+    assert_name g, "user",  :singular_route_name
+    assert_name g, "users", :plural_route_name
+    assert_name g, "@user", :redirect_resource_name
+    assert_name g, "user",  :model_resource_name
+    assert_name g, "users", :index_helper
+  end
+
   def test_scaffold_plural_names
     g = generator ["User"]
     assert_name g, "@user", :redirect_resource_name

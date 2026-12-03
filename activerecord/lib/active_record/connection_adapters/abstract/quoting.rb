@@ -70,6 +70,28 @@ module ActiveRecord
         def quote_table_name(table_name)
           quote_column_name(table_name)
         end
+
+        private
+          QUOTED_NAMES_CACHE_LIMIT = 1_000
+          private_constant :QUOTED_NAMES_CACHE_LIMIT
+          QUOTED_NAMES_CACHE_BYTESIZE_LIMIT = 1_024
+          private_constant :QUOTED_NAMES_CACHE_BYTESIZE_LIMIT
+
+          # Quoted names are cached, but names can also come from user input,
+          # for example <tt>order(params[:sort] => :asc)</tt>. Stop caching
+          # new names once the cache is full or a name or its quoted form is too
+          # large, so the cache can't grow without limit.
+          def cache_quoted_name(cache, name)
+            cache[name] || begin
+              quoted = yield.freeze
+              if cache.size < QUOTED_NAMES_CACHE_LIMIT &&
+                  name.to_s.bytesize <= QUOTED_NAMES_CACHE_BYTESIZE_LIMIT &&
+                  quoted.bytesize <= QUOTED_NAMES_CACHE_BYTESIZE_LIMIT
+                cache[name] = quoted
+              end
+              quoted
+            end
+          end
       end
 
       # Quotes the column value to help prevent

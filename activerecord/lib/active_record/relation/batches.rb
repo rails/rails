@@ -376,7 +376,10 @@ module ActiveRecord
         if raise_error
           raise ArgumentError.new(ORDER_IGNORE_MESSAGE)
         elsif model.logger
-          model.logger.warn(ORDER_IGNORE_MESSAGE)
+          message = ORDER_IGNORE_MESSAGE
+          source_location = LogSubscriber.backtrace_cleaner.first_clean_frame
+          message += " (#{source_location})" if source_location
+          model.logger.warn(message)
         end
       end
 
@@ -459,7 +462,7 @@ module ActiveRecord
             # Finally, build the yielded relation if at least one value found.
             if values_last
               yielded_relation = apply_finish_limit(batch_relation, cursor, values_last, batch_orders)
-              yielded_relation = yielded_relation.except(:limit, :order, :default_order)
+              yielded_relation = yielded_relation.except(:limit, :order, :fallback_order)
               yielded_relation.skip_query_cache!(false)
             end
           else

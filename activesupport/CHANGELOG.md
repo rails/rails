@@ -1,3 +1,58 @@
+*   `Symbol#to_s` now returns `Symbol#name`, the symbol's interned frozen String,
+    on Rubies before 4.1, which made that change in Ruby itself
+    ([Feature #22137](https://bugs.ruby-lang.org/issues/22137)). Mutating the
+    returned String raises `FrozenError`; Ruby 3.4 and 4.0 already warned about it.
+
+    *Akira Matsuda*
+
+*   Fix `Time#change` in the hour repeated when clocks are set back, for times
+    with a zone object.
+
+    With a `TZInfo::Timezone` zone and TZInfo's default ambiguity settings, or
+    with an `ActiveSupport::TimeZone` when both occurrences have the same DST
+    flag, it raised `TZInfo::AmbiguousTime`, also from Active Model's datetime
+    cast when precision truncation is needed. Where the zone picks the other
+    occurrence of the hour, as `ActiveSupport::TimeZone` does for Europe/Dublin,
+    whose winter time counts as DST, it moved the time by an hour. It now keeps
+    the time's UTC offset when the new local time can have it. When neither
+    occurrence has the original offset, the zone picks as before.
+
+    *Thomas Klemm*
+
+*   Honor `Time::DATE_FORMATS` and `Date::DATE_FORMATS` overrides of built-in formats.
+
+    `to_fs(:short)` kept the frozen built-in format whenever that key existed,
+    so assigning `DATE_FORMATS[:short]` had no effect. An override now applies.
+    `ActiveSupport::TimeFormats.register` and `ActiveSupport::DateFormats.register`
+    still replace a built-in format.
+
+    *Aditya*
+
+*   Return a plain `String` when `String#truncate_bytes` cuts an `html_safe` string.
+
+    Truncating a `SafeBuffer` escaped its markup and could return more bytes than
+    requested. The cut result is now a plain, unescaped `String`, like `String#truncate`.
+
+    ```ruby
+    "<b>hello world</b>".html_safe.truncate_bytes(10)
+    # Before: "&lt;b&gt;…" (12 bytes, html_safe)
+    # After: "<b>hell…"
+    ```
+
+    *Carlos Daniel Pohlod*
+
+*   Raise `ActiveSupport::EncryptedFile::InvalidKeyLengthError` when reading
+    with a key of the wrong length, not only when writing.
+
+    A key that lost its last character could still decrypt the file if that
+    character was a `0`, so `EncryptedFile#read` and `EncryptedConfiguration`
+    accepted it while `#write` raised. Reading now raises
+    `InvalidKeyLengthError` for all keys of the wrong length, including keys
+    that are two or more characters short, which used to raise OpenSSL's
+    `ArgumentError`. With comma-separated keys, each key is checked.
+
+    *Dennis Paagman*
+
 *   Don't show the encryption key in `ActiveSupport::EncryptedFile#inspect`.
 
     Previously the key, read from the key file or environment variable, was
@@ -196,16 +251,22 @@
 
     *Mueez Afzal*
 
-*   Return a UTC time from `Time.rfc3339` for strings with the "Z" UTC designator.
+*   Return a UTC time from `Time.rfc3339` for strings with the "Z" UTC designator
+    or the "-00:00" offset.
 
     ```ruby
     Time.rfc3339("2026-08-07T10:00:00Z")
     # Before: 2026-08-07 10:00:00 +0000 (utc? => false)
     # After:  2026-08-07 10:00:00 UTC   (utc? => true)
+
+    Time.rfc3339("2026-08-07T10:00:00-00:00")
+    # Before: 2026-08-07 10:00:00 +0000 (utc? => false)
+    # After:  2026-08-07 10:00:00 UTC   (utc? => true)
     ```
 
     This matches Ruby's `Time.rfc3339`, which is expected to be included in
-    Ruby 4.1.
+    Ruby 4.1. "+00:00" still returns a time with a fixed offset, as it does in
+    Ruby.
     The resulting time value is unchanged, but serialized forms such as
     `as_json` now end in "Z" instead of "+00:00". Call `getlocal("+00:00")`
     to keep the previous representation:

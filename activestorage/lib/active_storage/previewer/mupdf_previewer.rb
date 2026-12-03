@@ -4,11 +4,7 @@ module ActiveStorage
   class Previewer::MuPDFPreviewer < Previewer
     class << self
       def accept?(blob)
-        pdf?(blob.content_type) && mutool_exists?
-      end
-
-      def pdf?(content_type)
-        Marcel::Magic.child? content_type, "application/pdf"
+        blob.pdf? && mutool_exists?
       end
 
       def mutool_path

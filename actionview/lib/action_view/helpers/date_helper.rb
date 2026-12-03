@@ -38,7 +38,7 @@ module ActionView
       # 44 mins, 30 secs <-> 89 mins, 29 secs                                     # => about 1 hour
       # 89 mins, 30 secs <-> 23 hrs, 59 mins, 29 secs                             # => about [2..24] hours
       # 23 hrs, 59 mins, 30 secs <-> 41 hrs, 59 mins, 29 secs                     # => 1 day
-      # 41 hrs, 59 mins, 30 secs  <-> 29 days, 23 hrs, 59 mins, 29 secs           # => [2..29] days
+      # 41 hrs, 59 mins, 30 secs  <-> 29 days, 23 hrs, 59 mins, 29 secs           # => [2..30] days
       # 29 days, 23 hrs, 59 mins, 30 secs <-> 44 days, 23 hrs, 59 mins, 29 secs   # => about 1 month
       # 44 days, 23 hrs, 59 mins, 30 secs <-> 59 days, 23 hrs, 59 mins, 29 secs   # => about 2 months
       # 59 days, 23 hrs, 59 mins, 30 secs <-> 1 yr minus 1 sec                    # => [2..12] months
@@ -202,7 +202,7 @@ module ActionView
       # ```
       # relative_time_in_words(3.minutes.from_now) # => "in 3 minutes"
       # relative_time_in_words(3.minutes.ago) # => "3 minutes ago"
-      # relative_time_in_words(10.seconds.ago, include_seconds: true) # => "less than 10 seconds ago"
+      # relative_time_in_words(10.seconds.ago, include_seconds: true) # => "less than 20 seconds ago"
       # ```
       #
       # See also #time_ago_in_words

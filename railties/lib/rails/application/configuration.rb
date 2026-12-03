@@ -170,10 +170,6 @@ module Rails
             action_dispatch.use_cookies_with_metadata = true
           end
 
-          if respond_to?(:action_mailer)
-            action_mailer.delivery_job = "ActionMailer::MailDeliveryJob"
-          end
-
           if respond_to?(:active_storage)
             active_storage.queues.analysis = :active_storage_analysis
             active_storage.queues.purge    = :active_storage_purge
@@ -395,6 +391,7 @@ module Rails
           if respond_to?(:active_record)
             active_record.postgresql_adapter_decode_bytea = true
             active_record.postgresql_adapter_decode_money = true
+            active_record.association_scope_keeps_owner_conditions = true
           end
 
           if respond_to?(:active_storage)

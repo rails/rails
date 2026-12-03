@@ -102,6 +102,17 @@ module ActiveRecord
           reflection.association_route(origin_class: owner_class, destination_class: klass)
         end
 
+        # The association scope for loading +klass+ records. The STI type
+        # condition is added after merging the scope, the same as loading the
+        # association, so that a condition on the inheritance column in the
+        # scope doesn't remove it.
+        def self.reflection_scope_for(reflection, klass, record = nil)
+          scope = reflection.join_scopes(klass.arel_table, klass.predicate_builder, klass, record)
+            .inject(Relation.create(klass), &:merge!)
+          scope._where!(klass.send(:type_condition)) if klass.finder_needs_type_condition?
+          scope
+        end
+
         attr_reader :klass
 
         def initialize(klass, owners, reflection, preload_scope, reflection_scope, associate_by_default)
@@ -287,7 +298,7 @@ module ActiveRecord
           end
 
           def reflection_scope
-            @reflection_scope ||= reflection.join_scopes(klass.arel_table, klass.predicate_builder, klass).inject(klass.unscoped, &:merge!)
+            @reflection_scope ||= self.class.reflection_scope_for(reflection, klass)
           end
 
           def destination_fixed_values
@@ -297,10 +308,17 @@ module ActiveRecord
           def build_scope
             scope = klass.scope_for_association
             fixed_values = destination_fixed_values
-            scope._where!(fixed_values) unless fixed_values.empty?
+            unless fixed_values.empty?
+              where_clause = scope.where_clause
+              scope._where!(fixed_values)
+              fixed_clause = scope.where_clause - where_clause
+            end
 
-            scope.merge!(reflection_scope) unless reflection_scope.empty_scope?
-            scope.default_order!(reflection.options[:default_order]) if reflection.options[:default_order].present?
+            unless reflection_scope.empty_scope?
+              scope.merge!(reflection_scope)
+              reflection.keep_owner_conditions(scope, Relation::WhereClause.empty, fixed_clause) if fixed_clause
+            end
+            scope.fallback_order!(reflection.options[:fallback_order]) if reflection.options[:fallback_order].present?
 
             if preload_scope && !preload_scope.empty_scope?
               scope.merge!(preload_scope)

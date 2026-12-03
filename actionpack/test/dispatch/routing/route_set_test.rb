@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "abstract_unit"
-require "active_support/core_ext/object/with"
 require "active_support/testing/ractors_assertions"
 
 module ActionDispatch
@@ -268,6 +267,18 @@ module ActionDispatch
           end
 
           assert_equal(["/posts", "/posts/7", "/posts/7?page=2"], results)
+        end
+
+        test "route paths can be formatted inside a ractor" do
+          ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+            draw { resources :posts }
+          end
+
+          paths = on_ractor(@set.routes.to_a) do |routes|
+            routes.map { |route| route.path.spec.to_s }
+          end
+
+          assert_includes paths, "/posts/:id(.:format)"
         end
       end
 

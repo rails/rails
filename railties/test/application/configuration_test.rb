@@ -5269,6 +5269,31 @@ module ApplicationTests
       end
     end
 
+    test "association_scope_keeps_owner_conditions is true in new apps" do
+      app "development"
+
+      assert_equal true, ActiveRecord.association_scope_keeps_owner_conditions
+    end
+
+    test "association_scope_keeps_owner_conditions is false in upgrading apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app "development"
+
+      assert_equal false, ActiveRecord.association_scope_keeps_owner_conditions
+    end
+
+    test "association_scope_keeps_owner_conditions can be set via framework defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        Rails.application.config.active_record.association_scope_keeps_owner_conditions = true
+      RUBY
+      app "development"
+
+      assert_equal true, ActiveRecord.association_scope_keeps_owner_conditions
+    end
+
     test "run_after_transaction_callbacks_in_order_defined is true in new apps" do
       app "development"
 
@@ -5639,28 +5664,62 @@ module ApplicationTests
       assert_not output.include?("Processing by Rails::WelcomeController#index as HTML")
     end
 
-    test "config.action_controller.live_streaming_excluded_keys configures ActionController::Live" do
-      app_file "app/controllers/posts_controller.rb", <<-RUBY
-      class PostsController < ActionController::Base
-        include ActionController::Live
+    test "ActionController::Live excludes query cache state by default" do
+      app_file "app/controllers/posts_controller.rb", <<~RUBY
+        class PostsController < ActionController::Base
+          include ActionController::Live
 
-        def index
-          render plain: self.class.live_streaming_excluded_keys.inspect
+          def index
+            keys = [:active_record_query_cache_enabled, :active_record_used_pools, :custom_key]
+            render plain: keys.select { |key| ActiveSupport::IsolatedExecutionState[key] }.inspect
+          end
         end
-      end
       RUBY
 
-      add_to_config <<-RUBY
+      add_to_config <<~RUBY
         routes.prepend do
           resources :posts
         end
-        config.action_controller.live_streaming_excluded_keys = [:active_record_connected_to_stack, :custom_key]
       RUBY
 
       app "development"
+      ActiveRecord::ConnectionAdapters::ConnectionPool.used_pools!
+      ActiveSupport::IsolatedExecutionState[:custom_key] = true
 
       get "/posts"
-      assert_equal "[:active_record_connected_to_stack, :custom_key]", last_response.body
+      assert_equal "[:custom_key]", last_response.body
+    end
+
+    test "ActionController::Live excludes query cache state with custom live_streaming_excluded_keys" do
+      app_file "app/controllers/posts_controller.rb", <<~RUBY
+        class PostsController < ActionController::Base
+          include ActionController::Live
+
+          def index
+            keys = [:active_record_query_cache_enabled, :active_record_used_pools, :custom_key]
+            render plain: keys.select { |key| ActiveSupport::IsolatedExecutionState[key] }.inspect
+          end
+        end
+      RUBY
+
+      add_to_config <<~RUBY
+        routes.prepend do
+          resources :posts
+        end
+        config.action_controller.live_streaming_excluded_keys = [:custom_key]
+      RUBY
+
+      app "development"
+      ActiveRecord::ConnectionAdapters::ConnectionPool.used_pools!
+      ActiveSupport::IsolatedExecutionState[:custom_key] = true
+
+      get "/posts"
+      assert_equal "[]", last_response.body
+
+      PostsController.with(live_streaming_excluded_keys: []) do
+        get "/posts"
+        assert_equal "[:custom_key]", last_response.body
+      end
     end
 
     test "ActiveRecord configuration lists can be appended to after boot" do
