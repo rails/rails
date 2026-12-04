@@ -435,25 +435,32 @@ class ActiveStorage::Blob < ActiveStorage::Record
 
     # Opens a local io for reading, yielding a file-like object. If the io
     # is already a File with a path, yield it directly. Otherwise, copy to
-    # a tempfile first since analyzers need file paths.
+    # a tempfile first since analyzers need file paths. Without a block, the
+    # copy is returned and the caller is responsible for closing and unlinking it.
     #
     # Rack's multipart tempfile carries the uploaded filename's extension, so it is only yielded
     # directly when that is the extension #tempfile_extension would give it.
     def open_local_io(tmpdir:)
-      if local_io.respond_to?(:path) && local_io.path && File.exist?(local_io.path) &&
+      if block_given? && local_io.respond_to?(:path) && local_io.path && File.exist?(local_io.path) &&
           File.extname(local_io.path) == tempfile_extension
         local_io.rewind if local_io.respond_to?(:rewind)
-        yield local_io
-      else
-        Tempfile.open([ "ActiveStorage-#{id}-", tempfile_extension ], tmpdir) do |file|
-          file.binmode
-          local_io.rewind if local_io.respond_to?(:rewind)
-          IO.copy_stream(local_io, file)
-          local_io.rewind if local_io.respond_to?(:rewind)
-          file.rewind
-          yield file
-        end
+        return yield local_io
       end
+
+      file = Tempfile.new([ "ActiveStorage-#{id}-", tempfile_extension ], tmpdir, binmode: true)
+      local_io.rewind if local_io.respond_to?(:rewind)
+      IO.copy_stream(local_io, file)
+      local_io.rewind if local_io.respond_to?(:rewind)
+      file.rewind
+
+      if block_given?
+        yield file
+      else
+        keep_tempfile = true
+        file
+      end
+    ensure
+      file&.close! unless keep_tempfile
     end
 
     def extract_content_type(io)

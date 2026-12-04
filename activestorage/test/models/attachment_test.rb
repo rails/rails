@@ -363,6 +363,30 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
     User.validates :name, presence: true
   end
 
+  test "an immediate analyzer can open the local blob without a block" do
+    analyzer = Class.new(ActiveStorage::Analyzer) do
+      def self.accept?(blob)
+        true
+      end
+
+      def metadata
+        file = blob.open
+        { inspected_bytes: file.read.bytesize }
+      ensure
+        file&.close!
+      end
+    end
+
+    ActiveStorage.with(analyzers: [analyzer]) do
+      @user.avatar_with_immediate_analysis.attach(io: StringIO.new("upload"), filename: "upload.txt")
+    end
+
+    blob = @user.avatar_with_immediate_analysis.blob
+    assert_equal 6, blob.metadata[:inspected_bytes]
+    assert_nil blob.local_io
+    assert_equal "upload", blob.download
+  end
+
   test "analyze: :immediately analyzes during validation" do
     validated_width = nil
 
