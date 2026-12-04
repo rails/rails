@@ -1,3 +1,9 @@
+*   Allow passing the encryption key directly to `ActiveSupport::EncryptedFile`
+    and `ActiveSupport::EncryptedConfiguration` with `key:`. A given key takes
+    precedence over the `env_key` environment variable and the `key_path` file.
+
+    *Dennis Paagman*
+
 *   `Symbol#to_s` now returns `Symbol#name`, the symbol's interned frozen String,
     on Rubies before 4.1, which made that change in Ruby itself
     ([Feature #22137](https://bugs.ruby-lang.org/issues/22137)). Mutating the
