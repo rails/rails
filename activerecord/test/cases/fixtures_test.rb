@@ -305,6 +305,7 @@ class FixturesTest < ActiveRecord::TestCase
       end
     ensure
       ActiveSupport::Notifications.unsubscribe(subscription)
+      Comment.delete_all
     end
 
     def test_insert_fixtures_set_concat_total_sql_into_a_single_packet_smaller_than_max_allowed_packet
@@ -329,6 +330,7 @@ class FixturesTest < ActiveRecord::TestCase
       assert_equal 1, subscriber.events.size
     ensure
       ActiveSupport::Notifications.unsubscribe(subscription)
+      Comment.delete_all
     end
   end
 
