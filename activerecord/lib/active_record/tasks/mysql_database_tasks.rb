@@ -25,7 +25,8 @@ module ActiveRecord
       end
 
       def structure_dump(filename, extra_flags)
-        args = prepare_command_options
+        command = structure_dump_command
+        args = prepare_command_options(command)
         args.concat(["--result-file", "#{filename}"])
         args.concat(["--no-data"])
         args.concat(["--routines"])
@@ -42,15 +43,16 @@ module ActiveRecord
         args.concat([db_config.database.to_s])
         args.unshift(*extra_flags) if extra_flags
 
-        run_cmd(structure_dump_command, *args)
+        run_cmd(command, *args)
       end
 
       def structure_load(filename, extra_flags)
-        args = prepare_command_options
+        command = structure_load_command
+        args = prepare_command_options(command)
         args.concat(["--database", db_config.database.to_s])
         args.unshift(*extra_flags) if extra_flags
 
-        run_cmd(structure_load_command, *args, in: filename)
+        run_cmd(command, *args, in: filename)
       end
 
       private
@@ -82,8 +84,8 @@ module ActiveRecord
           end
         end
 
-        def prepare_command_options
-          db_config.adapter_class.cli_args(configuration_hash)
+        def prepare_command_options(command)
+          db_config.adapter_class.cli_args_for(command, configuration_hash)
         end
     end
   end

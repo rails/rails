@@ -205,8 +205,12 @@ module ActiveRecord
         nil
       end
 
+      # Replaces the current process with the first of `commands` that is found
+      # on the `PATH`, run with `args`. When a block is given, it is called with
+      # the path of the command that was found and returns the arguments instead.
       def self.find_cmd_and_exec(commands, *args) # :doc:
         if full_path_command = find_cmd(commands)
+          args = yield(full_path_command) if block_given?
           exec full_path_command, *args
         else
           commands = Array(commands).map { |cmd| "#{cmd}#{RbConfig::CONFIG["EXEEXT"]}" }
