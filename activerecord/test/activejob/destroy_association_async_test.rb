@@ -12,6 +12,7 @@ require "models/category"
 require "models/post"
 require "models/content"
 require "models/subscription"
+require "models/subscriber"
 require "models/destroy_async_parent"
 require "models/destroy_async_parent_soft_delete"
 require "models/dl_keyed_belongs_to"
@@ -544,8 +545,9 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
   test "subclass with destroy_async does not register duplicate after_commit callback" do
     book = BookDestroyAsyncWithSubscriptions.create!(name: "Arr, matey!")
     book.tags.create!(name: "Der be treasure")
+    book.subscriptions.create!(subscriber_id: "webster132")
     book.destroy
 
-    assert_enqueued_jobs 1, only: ActiveRecord::DestroyAssociationAsyncJob
+    assert_enqueued_jobs 2, only: ActiveRecord::DestroyAssociationAsyncJob
   end
 end
