@@ -340,7 +340,9 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
   def test_model_name_option_without_namespace
     run_generator ["Account", "--model-name=User"]
 
+    assert_file "config/routes.rb", /^  resources :accounts, as: :users$/
     assert_file "app/controllers/accounts_controller.rb" do |content|
+      assert_match "# GET /accounts", content
       assert_instance_method :create, content do |m|
         assert_match("redirect_to @user", m)
       end
@@ -367,6 +369,18 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
       assert_match " edit_user_url", content
       assert_match " user_url(@user)", content
     end
+  end
+
+  def test_namespaced_controller_and_model_route
+    args = ["Admin::Account", "--model-name=Billing::User", "--api"]
+    run_generator args
+
+    assert_file "config/routes.rb", /^  namespace :admin do\n    resources :accounts, as: :billing_users\n  end$/
+    assert_file "app/controllers/admin/accounts_controller.rb", %r{# GET /admin/accounts$}
+    assert_file "test/controllers/admin/accounts_controller_test.rb", /admin_billing_users_url/
+
+    run_generator args, behavior: :revoke
+    assert_file("config/routes.rb") { |routes| assert_no_match(/resources :accounts|namespace :admin/, routes) }
   end
 
   def test_api_only_model_name_option

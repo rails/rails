@@ -20,7 +20,12 @@ module Rails
       # ```
       def add_resource_route
         return if options[:actions].present?
-        route "resources :#{file_name.pluralize}", namespace: regular_class_path
+        resource = file_name.pluralize
+        declaration = "resources :#{resource}"
+        if (route_name = options[:resource_route_name]) && route_name != resource
+          declaration << ", as: #{route_name.to_sym.inspect}"
+        end
+        route declaration, namespace: regular_class_path
       end
     end
   end
