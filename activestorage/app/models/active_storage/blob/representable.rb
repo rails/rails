@@ -113,7 +113,7 @@ module ActiveStorage::Blob::Representable
   # type is in +ActiveStorage.variable_content_types+), or if a transformer
   # registered in +ActiveStorage.transformers+ accepts it.
   def variable?
-    ActiveStorage.variable_content_types.include?(content_type) ||
+    variable_image? ||
       ActiveStorage.transformers.any? { |transformer| transformer.accept?(self) }
   end
 
@@ -171,10 +171,14 @@ module ActiveStorage::Blob::Representable
   end
 
   private
+    def variable_image?
+      ActiveStorage.variable_content_types.include?(content_type)
+    end
+
     def default_variant_format
       if web_image?
         format || :png
-      elsif ActiveStorage.variable_content_types.include?(content_type)
+      elsif variable_image?
         # An image the variant processor can transform, but which browsers may not display.
         :png
       else
