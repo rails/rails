@@ -161,6 +161,42 @@ module ActiveSupport
       ], actual_tokens
     end
 
+    def test_several_tags_on_one_line
+      source = "a <% b %> c <%= d -%> e <%== f =%>"
+      actual_tokens = tokenize source
+      assert_equal [[:TEXT, "a "],
+                    [:OPEN, "<%"],
+                    [:CODE, " b "],
+                    [:CLOSE, "%>"],
+                    [:TEXT, " c "],
+                    [:OPEN, "<%="],
+                    [:CODE, " d "],
+                    [:CLOSE, "-%>"],
+                    [:TEXT, " e "],
+                    [:OPEN, "<%=="],
+                    [:CODE, " f "],
+                    [:CLOSE, "=%>"],
+      ], actual_tokens
+    end
+
+    def test_open_without_code
+      assert_equal [[:OPEN, "<%"]], tokenize("<%")
+      assert_equal [[:OPEN, "<%#"], [:CLOSE, "%>"]], tokenize("<%#%>")
+    end
+
+    def test_multibyte_characters_between_tags
+      source = "<%= 'こん' %>にち<%= 'は' %>"
+      actual_tokens = tokenize source
+      assert_equal [[:OPEN, "<%="],
+                    [:CODE, " 'こん' "],
+                    [:CLOSE, "%>"],
+                    [:TEXT, "にち"],
+                    [:OPEN, "<%="],
+                    [:CODE, " 'は' "],
+                    [:CLOSE, "%>"],
+      ], actual_tokens
+    end
+
     def tokenize(source)
       ERB::Util.tokenize source
     end
