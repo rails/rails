@@ -293,6 +293,15 @@ class PostgresqlHstoreTest < ActiveRecord::PostgreSQLTestCase
     assert_cycle("a\\" => "bar\\", '1"foo' => "2")
   end
 
+  def test_backslashes_and_quotes
+    assert_cycle('\\"' => '"\\', "\\\\" => '""', '\\\"' => "\\\\\"")
+    assert_cycle("é\\あ" => "あ\"é", '"' => "\\")
+  end
+
+  def test_empty_strings
+    assert_cycle("" => "", "a" => "")
+  end
+
   def test_comma
     assert_cycle("a, b" => "bar", '1"foo' => "2")
   end
@@ -340,6 +349,22 @@ class PostgresqlHstoreTest < ActiveRecord::PostgreSQLTestCase
   def test_schema_dump_with_shorthand
     output = dump_table_schema("hstores")
     assert_match %r[t\.hstore "tags",\s+default: {}], output
+  end
+
+  def test_deserialize_documents
+    assert_equal({}, @type.deserialize(""))
+    assert_equal({ "a" => "b", "c" => nil }, @type.deserialize('"a"=>"b", "c"=>NULL'))
+    assert_equal({ 'a"\\' => 'b\\"', "é" => "あ" }, @type.deserialize('"a\\"\\\\"=>"b\\\\\\"", "é"=>"あ"'))
+  end
+
+  def test_deserialize_invalid_documents
+    [
+      '"a"', '"a"=>', '"a"=>"b', '"a=>"b"', '"a"=>NUL', "a=>b", '"a"=>"b",', '"a"=>"b","c"=>"d"',
+      '"a\\x"=>"b"', '"a"=>"b\\"', '"a"=>"b" ',
+    ].each do |document|
+      error = assert_raises(ArgumentError) { @type.deserialize(document) }
+      assert_equal "Invalid Hstore document: #{document.inspect}", error.message
+    end
   end
 
   def test_supports_to_unsafe_h_values
