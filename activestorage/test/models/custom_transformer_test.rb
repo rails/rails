@@ -20,6 +20,15 @@ class ActiveStorage::CustomTransformerTest < ActiveSupport::TestCase
       end
   end
 
+  class OtherAudioTransformer < AudioTransformer
+  end
+
+  class ImageTransformer < AudioTransformer
+    def self.accept?(blob)
+      blob.image?
+    end
+  end
+
   class RejectingTransformer < ActiveStorage::Transformers::Transformer
     def self.accept?(blob)
       false
@@ -34,7 +43,7 @@ class ActiveStorage::CustomTransformerTest < ActiveSupport::TestCase
   setup do
     @was_transformers = ActiveStorage.transformers
     @was_tracking, ActiveStorage.track_variants = ActiveStorage.track_variants, false
-    AudioTransformer.calls = []
+    [ AudioTransformer, OtherAudioTransformer, ImageTransformer ].each { |transformer| transformer.calls = [] }
   end
 
   teardown do
@@ -76,6 +85,36 @@ class ActiveStorage::CustomTransformerTest < ActiveSupport::TestCase
     assert_equal({ sample_rate: 44100 }, AudioTransformer.calls.first[:transformations])
     assert_equal :mp3, AudioTransformer.calls.first[:format]
     assert_equal blob.download, variant.download
+  end
+
+  test "the first registered transformer that accepts the blob processes its variants" do
+    ActiveStorage.transformers += [ AudioTransformer, OtherAudioTransformer ]
+    blob = create_file_blob(filename: "audio.mp3", content_type: "audio/mpeg")
+
+    blob.variant(format: :mp3).processed
+
+    assert_equal 1, AudioTransformer.calls.size
+    assert_empty OtherAudioTransformer.calls
+  end
+
+  test "a registered transformer takes precedence over the variant processor" do
+    ActiveStorage.transformers += [ ImageTransformer ]
+    blob = create_file_blob(filename: "racecar.jpg")
+
+    variant = blob.variant(resize_to_limit: [ 100, 100 ]).processed
+
+    assert_equal 1, ImageTransformer.calls.size
+    assert_equal blob.download, variant.download
+  end
+
+  test "transforming without a blob uses the variant processor" do
+    ActiveStorage.transformers += [ ImageTransformer ]
+    variation = ActiveStorage::Variation.new(resize_to_limit: [ 100, 100 ], format: :png)
+
+    variation.transform(file_fixture("racecar.jpg").open) do |output|
+      assert_not_equal file_fixture("racecar.jpg").binread, output.read
+    end
+    assert_empty ImageTransformer.calls
   end
 
   test "variant of a custom media type carries that type's content type" do
