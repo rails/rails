@@ -124,6 +124,26 @@ class Rails::Command::QueryTest < ActiveSupport::TestCase
     assert_match(/readonly|Write query/i, output)
   end
 
+  test "preserves an existing SQLite query-only setting" do
+    require "rails/commands/query/query_command"
+
+    connection = Object.new
+    def connection.adapter_name
+      "SQLite"
+    end
+    def connection.select_value(sql)
+      raise "unexpected query: #{sql}" unless sql == "PRAGMA query_only"
+      1
+    end
+    statements = []
+    connection.define_singleton_method(:execute) { |sql| statements << sql }
+
+    command = Rails::Command::QueryCommand.allocate
+    command.send(:with_readonly_sql_connection, connection) {}
+
+    assert_equal ["PRAGMA query_only = ON", "PRAGMA query_only = ON"], statements
+  end
+
   test "prevents writes via data-modifying CTE in raw SQL" do
     rails "runner", '2.times { |i| Post.create!(title: "Post #{i}") }'
 

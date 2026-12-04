@@ -176,11 +176,13 @@ module Rails
         def with_readonly_sql_connection(connection)
           case connection.adapter_name
           when "SQLite"
+            previous_query_only = connection.select_value("PRAGMA query_only").to_i.positive?
             connection.execute("PRAGMA query_only = ON")
             begin
               yield
             ensure
-              connection.execute("PRAGMA query_only = OFF")
+              previous_mode = previous_query_only ? "ON" : "OFF"
+              connection.execute("PRAGMA query_only = #{previous_mode}")
             end
           when "PostgreSQL"
             raise ActiveRecord::ActiveRecordError, "Cannot run raw SQL inside an existing transaction" if connection.transaction_open?
