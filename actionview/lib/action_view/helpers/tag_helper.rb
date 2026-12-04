@@ -1525,7 +1525,7 @@ module ActionView
         # <button <%= tag.attributes id: "call_to_action", disabled: false, aria: { expanded: false } %>>Get Started!</button>
         # # => <button id="call_to_action" aria-expanded="false">Get Started!</button>
         # ```
-        def attributes(attributes)
+        def attributes(attributes = nil)
           tag_options(attributes.to_h).to_s.strip.html_safe
         end
 
