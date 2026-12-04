@@ -1,9 +1,9 @@
 *   Allow variants of blobs the image processor cannot transform.
 
-    Transformers registered in `config.active_storage.transformers` are asked whether they accept
-    a blob, the way previewers already are. A blob accepted by one is variable, so `variant` and
-    `representation` work for media types that are not images. Such a variant defaults to the
-    blob's own format rather than to PNG.
+    Transformers registered in `config.active_storage.transformers` are asked whether they accept a
+    blob, the way previewers already are. A blob accepted by one is variable, so `variant` and
+    `representation` work for media types that are not images. Such a variant defaults to the blob's
+    own format rather than to PNG.
 
         # lib/audio_transformer.rb
         class AudioTransformer < ActiveStorage::Transformers::Transformer
@@ -18,16 +18,11 @@
         end
 
         # config/application.rb
-        require_relative "../lib/audio_transformer"
+        require_relative "../lib/audio_transformer" # to resolve AudioTransformer
         config.active_storage.transformers = [ AudioTransformer ]
 
-    The setting is read while the application boots, before classes in `app/` can be autoloaded,
-    so define a registered transformer outside the autoload paths, for example in `lib/`, and
-    require it explicitly.
-
-    Images are unaffected: they remain governed by `ActiveStorage.variable_content_types` and the
-    transformer configured by `config.active_storage.variant_processor`, which also stays in use
-    for any blob the registered transformers do not accept.
+    Images remain governed by `ActiveStorage.variable_content_types` and the transformer configured
+    by `config.active_storage.variant_processor`.
 
     *Julian Rubisch*
 
