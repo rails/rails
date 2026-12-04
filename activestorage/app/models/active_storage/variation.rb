@@ -89,7 +89,10 @@ class ActiveStorage::Variation
     end
 
     def transformer_class(blob)
-      blob && ActiveStorage.transformers.find { |transformer| transformer.accept?(blob) } ||
-        ActiveStorage.variant_transformer
+      registered_transformer_for(blob) || ActiveStorage.variant_transformer
+    end
+
+    def registered_transformer_for(blob)
+      ActiveStorage.transformers.find { |transformer| transformer.accept?(blob) } if blob
     end
 end
