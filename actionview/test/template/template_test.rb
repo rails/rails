@@ -450,6 +450,17 @@ class TestERBTemplate < ActiveSupport::TestCase
     assert_equal expected, new_template(source).translate_location(nil, spot)
   end
 
+  def test_template_translate_location_with_multibyte_code_before_highlight
+    highlight = "nope"
+    source = "\u{a5}<%= '\u{a5}\u{a5}' + nope %>\u{a5}<%= '\u{a5}' + nope %>"
+    compiled = "\u{a5}'.freeze; @output_buffer.append=  '\u{a5}\u{a5}' + nope ; @output_buffer.safe_append='\u{a5}'.freeze; @output_buffer.append=  '\u{a5}' + nope ; @output_buffer.safe_append='\n"
+
+    spot = spot_highlight(compiled, highlight)
+    expected = spot_highlight(source, highlight, snippet: compiled)
+
+    assert_equal expected, new_template(source).translate_location(nil, spot)
+  end
+
   def test_template_translate_location_no_match_in_compiled
     highlight = "nomatch"
     source = "<%= nomatch %>"
