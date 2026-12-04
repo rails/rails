@@ -262,7 +262,7 @@ class ActiveStorage::VariantTest < ActiveSupport::TestCase
     end
 
     assert_nil blob.send(:format)
-    assert_raises(ArgumentError) { blob.send(:default_variant_format) }
+    assert_raises(ActiveStorage::InvariableError) { blob.send(:default_variant_format) }
   end
 
   test "variations with dangerous argument string raise UnsupportedImageProcessingArgument" do

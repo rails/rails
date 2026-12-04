@@ -99,7 +99,7 @@ class ActiveStorage::CustomTransformerTest < ActiveSupport::TestCase
     ActiveStorage.transformers += [ AudioTransformer ]
     blob = create_file_blob(filename: "audio.mp3", content_type: "audio/x-unknown", identify: false)
 
-    assert_raises ArgumentError, match: /content_type=audio\/x-unknown/ do
+    assert_raises ActiveStorage::InvariableError, match: /content_type=audio\/x-unknown/ do
       blob.variant(sample_rate: 44100)
     end
     assert_equal :ogg, blob.variant(format: :ogg).variation.format

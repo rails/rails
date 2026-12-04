@@ -109,12 +109,11 @@ module ActiveStorage::Blob::Representable
     end
   end
 
-  # Returns true if the variant processor can transform the blob (its content
-  # type is in +ActiveStorage.variable_content_types+), or if a transformer
-  # registered in +ActiveStorage.transformers+ accepts it.
+  # Returns true if the content type is a variable image type, or if any registered transformer
+  # accepts the blob. By default, this will return true for image content types in
+  # +ActiveStorage.variable_content_types+.
   def variable?
-    variable_image? ||
-      ActiveStorage.transformers.any? { |transformer| transformer.accept?(self) }
+    variable_image? || ActiveStorage.transformers.any? { |transformer| transformer.accept?(self) }
   end
 
 
@@ -182,9 +181,9 @@ module ActiveStorage::Blob::Representable
         # An image the variant processor can transform, but which browsers may not display.
         :png
       else
-        # Variable only because a transformer accepted it. The blob is not an image, so default
-        # to its own format instead of converting it to one.
-        format or raise ArgumentError, "Can't infer a variant format for content_type=#{content_type}, pass format: explicitly"
+        # Variable because a transformer accepts it. The blob is likely not an image, so default to
+        # its own format instead of converting it to one.
+        format || raise(ActiveStorage::InvariableError, "Can't infer a variant format for content_type=#{content_type}, pass 'format:' explicitly")
       end
     end
 
