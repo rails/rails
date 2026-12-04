@@ -78,4 +78,14 @@ class InstrumentationTest < ActiveSupport::TestCase
 
     assert_equal job.job_id, report.context[:job]&.job_id
   end
+
+  test "an error that escaped a job can be marshalled and still reports the job" do
+    job = AfterDiscardRetryJob.new("AfterDiscardRetryJob::UnhandledError", 2)
+    error = assert_raises(AfterDiscardRetryJob::UnhandledError) { job.perform_now }
+
+    loaded = Marshal.load(Marshal.dump(error))
+    report = assert_error_reported(AfterDiscardRetryJob::UnhandledError) { ActiveSupport.error_reporter.report(loaded) }
+
+    assert_equal job.job_id, report.context[:job]&.job_id
+  end
 end

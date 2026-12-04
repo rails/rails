@@ -51,7 +51,7 @@ module ActiveSupport
       end
 
       # Updates the execution context. If a block is given, it resets the provided keys to their
-      # previous value once the block exits, and attaches them to any error that escapes the block.
+      # previous value once the block exits.
       def set(**options)
         options.symbolize_keys!
         keys = options.keys
@@ -68,32 +68,11 @@ module ActiveSupport
         if block_given?
           begin
             yield
-          rescue Exception => error
-            attach_to(error, options)
-            raise
           ensure
             store.merge!(previous_context)
             @after_change_callbacks.each(&:call)
           end
         end
-      end
-
-      def attach_to(error, context)
-        attachments = error_attachments
-        attached = attachments[error]
-        attachments[error] = attached ? context.merge(attached) : context
-      end
-
-      def attached_to(error)
-        attachments = error_attachments
-        context = nil
-        while error
-          if attached = attachments[error]
-            context = context ? attached.merge(context) : attached
-          end
-          error = error.cause
-        end
-        context
       end
 
       def []=(key, value)
@@ -138,10 +117,6 @@ module ActiveSupport
       private
         def record
           IsolatedExecutionState[:active_support_execution_context] ||= Record.new
-        end
-
-        def error_attachments
-          ActiveSupport::Ractors.store_if_absent(:active_support_execution_context_error_attachments) { ActiveSupport::WeakKeyMap.new }
         end
     end
   end
