@@ -35,3 +35,15 @@ class BookDestroyAsyncWithOrderedEssays < ActiveRecord::Base
 
   has_many :essays, -> { order(:name) }, dependent: :destroy_async, class_name: "EssayDestroyAsync", foreign_key: "book_id"
 end
+
+class BookDestroyAsyncWithSelectedEssays < ActiveRecord::Base
+  self.table_name = "books"
+
+  has_many :essays, -> { select(:id, :book_id, :name) }, dependent: :destroy_async, class_name: "EssayDestroyAsync", foreign_key: "book_id"
+end
+
+class BookDestroyAsyncWithLimitedEssays < ActiveRecord::Base
+  self.table_name = "books"
+
+  has_many :essays, -> { order(name: :desc).limit(3) }, dependent: :destroy_async, class_name: "EssayDestroyAsync", foreign_key: "book_id"
+end
