@@ -1458,7 +1458,15 @@ TIP: The output from `bin/rails routes` is easier to read if you widen your term
 
 ### Listing Unused Routes
 
-You can scan your application for unused routes with the `--unused` option. An "unused" route in Rails is a route that is defined in the config/routes.rb file but is not referenced by any controller action or view in your application. For example:
+`bin/rails routes --unused` checks your application's own controller routes,
+not routes inside mounted engines. It reports routes with a missing controller.
+It also reports routes with neither a public or protected instance method
+named after the action nor an `action_name.*` file in that controller's
+subdirectory within its view paths. This check does not guarantee that Rails
+can dispatch to the method or render the file. It does not look for calls to
+route helpers or track requests to the URL.
+
+For example:
 
 ```bash
 $ bin/rails routes --unused
