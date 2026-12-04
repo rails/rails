@@ -1,3 +1,11 @@
+*   `bin/rails dbconsole` looks for `mariadb` before `mysql`.
+
+    The structure dump and load already look for `mariadb-dump` and `mariadb`
+    before `mysqldump` and `mysql`. The previous order can be set with
+    `config.active_record.database_cli`.
+
+    *Yasuo Honda*
+
 *   Fix the PostgreSQL adapter raising `NoMethodError: undefined method 'add_coder'`
     when it reconnects after `ActiveRecord.default_timezone` changed.
 
