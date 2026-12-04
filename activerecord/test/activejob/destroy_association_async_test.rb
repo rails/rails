@@ -374,6 +374,22 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
     BookDestroyAsyncWithOrderedEssays.delete_all
   end
 
+  test "destroy_async respects the order and limit when batching has_many records" do
+    [[1, 3], [2, 2], [nil, 1]].each do |batch_size, expected_jobs|
+      book = BookDestroyAsyncWithLimitedEssays.create!
+      essays = %w[A B C D E].map { |name| book.essays.create!(name: name) }
+      expected_ids = book.essays.reload.map(&:id)
+      assert_equal essays.last(3).reverse.map(&:id), expected_ids
+
+      BookDestroyAsyncWithLimitedEssays.with(destroy_association_async_batch_size: batch_size) do
+        assert_enqueued_jobs(expected_jobs, only: ActiveRecord::DestroyAssociationAsyncJob) { book.destroy! }
+      end
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+
+      assert_equal essays.first(2).map(&:id), EssayDestroyAsync.where(id: essays.map(&:id)).order(:id).ids
+    end
+  end
+
   test "has_many with STI parent class destroys all children class records" do
     book = BookDestroyAsync.create!
     LongEssayDestroyAsync.create!(book: book)
