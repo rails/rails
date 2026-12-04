@@ -1,3 +1,20 @@
+*   `bin/rails dbconsole` looks for `mariadb` before `mysql`, and no longer
+    looks for `mysql5`.
+
+    The structure dump and load already look for `mariadb-dump` and `mariadb`
+    before `mysqldump` and `mysql`. With `sslca` and no `ssl_mode`, `mariadb`
+    10.6 and 10.11 connect in plaintext to a server that offers no TLS, and
+    with `port` and `host: localhost`, `mariadb` connects over TCP where `mysql`
+    uses the Unix socket. To look for `mysql` first, set every
+    database system in `config.active_record.database_cli`, which replaces the
+    whole default:
+
+    ```ruby
+    config.active_record.database_cli = { postgresql: "psql", mysql: %w[mysql mariadb], sqlite: "sqlite3" }
+    ```
+
+    *Ryuta Kamizono*, *Yasuo Honda*
+
 *   Raise `ActiveRecord::RecordInvalid` from `save!` when an autosaved `has_one`
     association fails to save.
 
@@ -2234,10 +2251,6 @@
     path, so a name carried by two schemas came back with both tables' indexes
     and constraints. They now resolve the name the way `::regclass` does, as
     `primary_keys` and `table_options` already did.
-
-    *Ryuta Kamizono*
-
-*   Replace the `mysql5` fallback in `ActiveRecord.database_cli` with `mariadb`.
 
     *Ryuta Kamizono*
 
