@@ -1,13 +1,10 @@
 # frozen_string_literal: true
 
 require "cases/helper"
-require "active_support/testing/method_call_assertions"
 
 module ActiveRecord
   module ConnectionAdapters
     class Mysql2DbConsoleTest < ActiveRecord::Mysql2TestCase
-      include ActiveSupport::Testing::MethodCallAssertions
-
       def test_mysql
         config = make_db_config(adapter: "mysql2", database: "db")
 
@@ -67,7 +64,7 @@ module ActiveRecord
         ActiveRecord.database_cli[:mysql] = "mycli"
         config = make_db_config(adapter: "mysql2", database: "db", database_cli: "mycli")
 
-        assert_find_cmd_and_exec_called_with(["mycli", "db"]) do
+        assert_find_cmd_and_exec_called_with(["mycli", "db"], found: "mycli") do
           Mysql2Adapter.dbconsole(config)
         end
       ensure
@@ -79,8 +76,13 @@ module ActiveRecord
           ActiveRecord::DatabaseConfigurations::HashConfig.new("test", "primary", config)
         end
 
-        def assert_find_cmd_and_exec_called_with(args, &block)
-          assert_called_with(Mysql2Adapter, :find_cmd_and_exec, args, &block)
+        def assert_find_cmd_and_exec_called_with(args, found: "mysql", &block)
+          called_with = nil
+          find_cmd_and_exec = ->(commands, &args_for) { called_with = [commands, *args_for.call(found)] }
+
+          Mysql2Adapter.stub(:find_cmd_and_exec, find_cmd_and_exec, &block)
+
+          assert_equal args, called_with
         end
     end
   end

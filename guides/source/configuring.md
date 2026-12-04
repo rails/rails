@@ -4385,6 +4385,20 @@ production:
   advisory_locks: false
 ```
 
+`bin/rails dbconsole` and the structure dump and load pass connection options from `config/database.yml` to the command-line client they run. By default that is `mariadb` and `mariadb-dump` when they are on the `PATH`, and `mysql` and `mysqldump` otherwise. [`config.active_record.database_cli`](#config-active-record-database-cli) and `ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client` change which one is run. `mariadb` and `mariadb-dump` do not have `--ssl-mode`, so `ssl_mode` is passed to them as the options they have:
+
+| `ssl_mode` | Options passed to `mariadb` and `mariadb-dump` |
+| ---------- | ---------------------------------------------- |
+| `disabled` | `--skip-ssl --skip-ssl-verify-server-cert` |
+| `preferred` | `--ssl --skip-ssl-verify-server-cert` |
+| `required`, `verify_ca`, `verify_identity` | `--ssl --ssl-verify-server-cert` |
+
+With `--ssl --skip-ssl-verify-server-cert`, MariaDB's client connects in plaintext to a server that offers no TLS, so `required` is passed with `--ssl-verify-server-cert`. With `required` it therefore fails when it cannot verify the certificate, where MySQL's client connects. The checks it makes for `--ssl-verify-server-cert` are its own and depend on its version. For example, some versions do not check the host name of the certificate on a connection to `127.0.0.1`. `ssl_mode` is also the setting of the application's connection, so changing it for the command-line client changes both.
+
+The options are chosen by the name of the command. A `mysql` or `mysqldump` that is a link to MariaDB's client still receives `--ssl-mode`.
+
+When `ssl_mode` is not set, MariaDB's client uses its own defaults, which depend on its version. They can be changed in the `[client-mariadb]` group of an option file such as `~/.my.cnf`, which MySQL's client does not read. The options passed for `ssl_mode` override the same options in the option file.
+
 #### Configuring a PostgreSQL Database
 
 If you choose to use PostgreSQL, your `config/database.yml` will be customized to use PostgreSQL databases:

@@ -1,3 +1,19 @@
+*   Pass `ssl_mode` to MariaDB's client as the options it has instead of `--ssl-mode`.
+
+    `mariadb-dump` and `mariadb` do not accept `--ssl-mode`, so structure dumps,
+    structure loads and `bin/rails dbconsole` failed with
+    `unknown variable 'ssl-mode=...'` when `ssl_mode` was set. These two commands
+    now receive `--skip-ssl --skip-ssl-verify-server-cert` for `disabled`,
+    `--ssl --skip-ssl-verify-server-cert` for `preferred`, and
+    `--ssl --ssl-verify-server-cert` for `required`, `verify_ca` and
+    `verify_identity`. `mysqldump` and `mysql` still receive `--ssl-mode`.
+
+    With `--ssl` and no certificate verification, MariaDB's client connects in
+    plaintext to a server that offers no TLS. `required` therefore verifies the
+    certificate with MariaDB's client, and fails when it cannot be verified.
+
+    *Yasuo Honda*
+
 *   `bin/rails dbconsole` looks for `mariadb` before `mysql`.
 
     The structure dump and load already look for `mariadb-dump` and `mariadb`

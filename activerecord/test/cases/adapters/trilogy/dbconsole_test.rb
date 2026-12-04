@@ -1,13 +1,10 @@
 # frozen_string_literal: true
 
 require "cases/helper"
-require "active_support/testing/method_call_assertions"
 
 module ActiveRecord
   module ConnectionAdapters
     class TrilogyDbConsoleTest < ActiveRecord::TrilogyTestCase
-      include ActiveSupport::Testing::MethodCallAssertions
-
       def test_trilogy
         config = make_db_config(adapter: "trilogy", database: "db")
 
@@ -85,8 +82,13 @@ module ActiveRecord
           ActiveRecord::DatabaseConfigurations::HashConfig.new("test", "primary", config)
         end
 
-        def assert_find_cmd_and_exec_called_with(args, &block)
-          assert_called_with(TrilogyAdapter, :find_cmd_and_exec, args, &block)
+        def assert_find_cmd_and_exec_called_with(args, found: "mysql", &block)
+          called_with = nil
+          find_cmd_and_exec = ->(commands, &args_for) { called_with = [commands, *args_for.call(found)] }
+
+          TrilogyAdapter.stub(:find_cmd_and_exec, find_cmd_and_exec, &block)
+
+          assert_equal args, called_with
         end
     end
   end
