@@ -137,6 +137,39 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
     assert_no_file "app/views/layouts/users.html.erb"
   end
 
+  def test_record_partial_for_a_different_model
+    args = ["Admin::Account", "--model-name=Billing::User"]
+    run_generator args
+
+    assert_file "app/views/admin/billing/users/_user.html.erb", /dom_id user/
+    assert_no_file "app/views/admin/accounts/_user.html.erb"
+    assert_file "app/views/admin/accounts/show.html.erb", /render @billing_user/
+
+    run_generator args, behavior: :revoke
+    assert_file "app/views/admin/billing/users/_user.html.erb"
+    assert_no_file "app/views/admin/accounts/show.html.erb"
+  end
+
+  def test_shared_record_partial_survives_generation_and_revocation
+    path = "app/views/users/_user.erb"
+    FileUtils.mkdir_p(File.join(destination_root, "app/views/users"))
+    File.write(File.join(destination_root, path), "existing")
+    args = ["Account", "--model-name=User", "--force"]
+    run_generator args
+    assert_file path, "existing"
+    assert_no_file "app/views/users/_user.html.erb"
+
+    run_generator args, behavior: :revoke
+    assert_file path, "existing"
+  end
+
+  def test_model_partial_without_controller_namespace_prefix
+    ActionView::Base.with(prefix_partial_path_with_controller_namespace: false) do
+      run_generator ["Admin::Account", "--model-name=User"]
+      assert_file "app/views/users/_user.html.erb", /dom_id user/
+    end
+  end
+
   def test_index_page_have_notice
     run_generator
 

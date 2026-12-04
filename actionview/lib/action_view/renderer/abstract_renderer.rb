@@ -109,6 +109,7 @@ module ActionView
             object_path
           end
         end
+        module_function :merge_prefix_into_object_path
     end
 
     class RenderedCollection # :nodoc:
