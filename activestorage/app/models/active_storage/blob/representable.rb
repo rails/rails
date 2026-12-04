@@ -181,9 +181,8 @@ module ActiveStorage::Blob::Representable
         # An image the variant processor can transform, but which browsers may not display.
         :png
       else
-        # Variable because a transformer accepts it. The blob is likely not an image, so default to
-        # its own format instead of converting it to one.
-        format || raise(ActiveStorage::InvariableError, "Can't infer a variant format for content_type=#{content_type}, pass 'format:' explicitly")
+        # Variable because a transformer accepts it, the format has to be specified.
+        format || raise(ActiveStorage::InvariableError, "Can't choose a variant format for blob with ID=#{id} and content_type=#{content_type}, include :format in the transformations given to #variant or #representation")
       end
     end
 
