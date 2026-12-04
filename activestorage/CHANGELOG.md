@@ -1,3 +1,12 @@
+*   Prevent caches from storing errors from Active Storage proxy downloads.
+
+    A cache could store a 404 before an upload completed and continue to serve
+    it after the file became available. Active Storage now sends
+    `Cache-Control: no-store` if the download fails before Rails commits the
+    response.
+
+    *Joseph Izaguirre*
+
 *   Fix image analyzer reporting wrong dimensions for EXIF orientations involving a mirror.
 
     `rotated_image?` was swapping width/height for orientations 2 and 4 (flip-only, no 90°
