@@ -1,3 +1,22 @@
+*   Fix structure dumps, structure loads and `bin/rails dbconsole` with
+    MariaDB's `mariadb-dump` and `mariadb` when `ssl_mode` is set.
+
+    They failed with `unknown variable 'ssl-mode=...'`, because MariaDB's
+    client has no `--ssl-mode`. Rails now passes the TLS options that
+    MariaDB's client has instead. `mysqldump` and `mysql` still receive
+    `--ssl-mode`.
+
+    Rails passes the same options to MariaDB's client for
+    `ssl_mode: required`, `verify_ca` and `verify_identity`. With `required`,
+    the client can reject a certificate that MySQL's client accepts, such as
+    one a MySQL server generates for itself. The checks MariaDB's client makes
+    differ from those of MySQL's client and depend on its version.
+    "Configuring a MySQL or MariaDB Database" in the Configuring Rails
+    Applications guide lists the differences and how to make Rails run MySQL's
+    client instead.
+
+    *Yasuo Honda*
+
 *   Add `config.active_record.association_scope_keeps_source_type_condition`
     to always apply the `source_type:` condition of a `has_many :through`
     association, and deprecate removing it in the association scope.
