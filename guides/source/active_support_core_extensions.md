@@ -60,7 +60,7 @@ method added to `String` in one part of your program affects all strings across
 your application. This can lead to subtle bugs if extensions conflict with other
 gems or future versions of Ruby. Active Support's extensions are well-tested and
 widely used, but if you are loading them in a non-Rails project, prefer
-[selective loading](#cherry-picking-a-single-extension) over `require
+[selective loading](#using-core-extensions-outside-of-rails) over `require
 "active_support/all"` to limit the surface area. Avoid writing your own monkey
 patches on top of Active Support's.
 
@@ -150,6 +150,7 @@ false.blank?            # => true
 Here is an example of the `blank?` method being used within Rails source code
 for checking whether a token is blank:
 
+```
 # From [http_authentication.rb](https://github.com/rails/rails/blob/83423052fc899315fad91c20b5197a186fc8f0fd/actionpack/lib/action_controller/metal/http_authentication.rb#L474)
 def authenticate(controller, &login_procedure)
   token, options = token_and_options(controller.request)
@@ -3935,6 +3936,7 @@ d.end_of_week                 # => Sun, 10 May 2026
 d.beginning_of_week(:sunday)  # => Sun, 03 May 2026
 d.end_of_week(:sunday)        # => Sat, 09 May 2026
 ```
+
 `beginning_of_week` is aliased to
 [`at_beginning_of_week`][DateAndTime::Calculations#at_beginning_of_week] and
 `end_of_week` to [`at_end_of_week`][DateAndTime::Calculations#at_end_of_week].
