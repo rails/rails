@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionText
   module Attachables
     class ContentAttachment # :nodoc:
@@ -26,7 +24,7 @@ module ActionText
       end
 
       def to_html
-        @to_html ||= content_instance.render(content_instance)
+        @to_html ||= content_instance.render(partial: content_instance.to_partial_path, object: content_instance)
       end
 
       def to_s

@@ -3,7 +3,6 @@
 require "securerandom"
 require_relative "../abstract_unit"
 require "active_support/core_ext/string/inflections"
-require "active_support/core_ext/object/with"
 require "active_support/json"
 require "active_support/time"
 require_relative "../time_zone_test_helpers"
@@ -59,6 +58,21 @@ class TestJSONEncoding < ActiveSupport::TestCase
     ActiveSupport::JSON::Encoding.with(escape_js_separators_in_json: false) do
       assert_equal %{{"\u2028":"\u2029"}}, ActiveSupport::JSON.encode({ "\u2028" => "\u2029" })
     end
+  end
+
+  def test_fragment_with_invalid_encoding
+    ActiveSupport.escape_html_entities_in_json = true
+    fragment = JSON::Fragment.new(%{"<&} + 255.chr + %{"})
+
+    if ActiveSupport::JSON::Encoding::TR_ESCAPE_SUPPORTED
+      assert_raises(ArgumentError) { ActiveSupport::JSON.encode("a" => fragment) }
+    else
+      result = ActiveSupport::JSON.encode("a" => fragment)
+      assert_not_predicate result, :valid_encoding?
+      assert_equal Encoding::UTF_8, result.encoding
+    end
+  ensure
+    ActiveSupport.escape_html_entities_in_json = false
   end
 
   def test_hash_keys_encoding

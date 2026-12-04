@@ -44,11 +44,11 @@ module ActiveRecord
           end
 
           def quote_column_name(name)
-            QUOTED_COLUMN_NAMES[name] ||= "`#{name.to_s.gsub('`', '``')}`".freeze
+            cache_quoted_name(QUOTED_COLUMN_NAMES, name) { "`#{name.to_s.gsub('`', '``')}`" }
           end
 
           def quote_table_name(name)
-            QUOTED_TABLE_NAMES[name] ||= "`#{name.to_s.gsub('`', '``').gsub(".", "`.`")}`".freeze
+            cache_quoted_name(QUOTED_TABLE_NAMES, name) { "`#{name.to_s.gsub('`', '``').gsub(".", "`.`")}`" }
           end
         end
 
@@ -89,7 +89,7 @@ module ActiveRecord
           end
         end
 
-        # Override +type_cast+ we pass to mysql2 Date and Time objects instead
+        # Override `type_cast` we pass to mysql2 Date and Time objects instead
         # of Strings since MySQL adapters are able to handle those classes more efficiently.
         def type_cast(value) # :nodoc:
           case value

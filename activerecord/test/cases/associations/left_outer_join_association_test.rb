@@ -16,12 +16,42 @@ require "models/job"
 class LeftOuterJoinAssociationTest < ActiveRecord::TestCase
   fixtures :authors, :author_addresses, :essays, :posts, :comments, :ratings, :categorizations, :people
 
+  def test_where_missing_applies_to_its_own_join_when_eager_loading_the_same_table
+    expected = Post.where.missing(:comments).order(:id).to_a
+    posts = Post.eager_load(:special_comments).where.missing(:comments).order(:id)
+
+    assert_not_empty expected
+    assert_equal expected, posts.to_a
+  end
+
+  def test_left_joins_conditions_do_not_filter_the_eager_loaded_association
+    post = posts(:welcome)
+    assert_operator post.comments.size, :>, 1
+
+    loaded = Post.left_joins(:comments).where(comments: { id: post.comments.first.id }).eager_load(:comments).find(post.id)
+
+    assert_equal post.comments.sort_by(&:id), loaded.comments.sort_by(&:id)
+  end
+
   def test_merging_multiple_left_joins_from_different_associations
     count = Author.joins(:posts).merge(Post.left_joins(:comments).merge(Comment.left_joins(:ratings))).count
     assert_equal 17, count
 
     count = Author.left_joins(:posts).merge(Post.left_joins(:comments).merge(Comment.left_joins(:ratings))).count
     assert_equal 17, count
+  end
+
+  def test_merging_joins_from_a_different_association_into_left_joins
+    rated = Comment.joins(:ratings)
+
+    expected = Post.joins(:comments).merge(rated).distinct.order(:id).to_a
+    posts = Post.left_joins(:comments).merge(rated).distinct.order(:id)
+
+    assert_not_empty expected
+
+    assert_queries_match(/LEFT OUTER JOIN .comments..*INNER JOIN .ratings./) do
+      assert_equal expected, posts.to_a
+    end
   end
 
   def test_construct_finder_sql_applies_aliases_tables_on_association_conditions
@@ -129,5 +159,30 @@ class LeftOuterJoinAssociationTest < ActiveRecord::TestCase
 
     assert_match %r(#{Regexp.escape(quote_table_name("friendships.friend_id"))}), sql
     assert_match %r(#{Regexp.escape(quote_table_name("friendships.follower_id"))}), sql
+  end
+
+  def test_left_outer_joins_does_not_reuse_join_across_different_parent_paths
+    friend = Person.create!(first_name: "Friend")
+    follower = Person.create!(first_name: "Follower")
+    friend_job = Job.create!
+    follower_job = Job.create!
+    Reference.create!(person: friend, job: friend_job, favorite: true)
+    Reference.create!(person: follower, job: follower_job, favorite: true)
+    friendship = Friendship.create!(friend: friend, follower: follower)
+
+    jobs = Friendship.where(id: friendship).left_joins(
+      friend: :favorite_reference_job,
+      follower: :favorite_reference_job
+    ).pick("jobs.id", "favorite_reference_jobs_people.id")
+
+    assert_equal [friend_job.id, follower_job.id], jobs
+
+    loaded_friendship = Friendship.where(id: friendship).eager_load(
+      friend: :favorite_reference_job,
+      follower: :favorite_reference_job
+    ).take
+
+    assert_equal friend_job, loaded_friendship.friend.favorite_reference_job
+    assert_equal follower_job, loaded_friendship.follower.favorite_reference_job
   end
 end

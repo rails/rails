@@ -1,3 +1,43 @@
+*   Support rendering ActionText with locals
+
+        <%= render @post.body, turbo_frame: :_top %>
+
+    Attachment partials can then read them from `local_assigns`:
+
+        <%# app/views/users/_user.html.erb %>
+        <%= link_to user.name, user, data: { turbo_frame: local_assigns[:turbo_frame] } %>
+
+    *Chris Oliver*
+
+*   Locate attachables in bulk when extracting or rendering rich text content
+
+    `ActionText::Content` previously resolved each attachment's SGID with an
+    individual query, so rendering content with N attachments cost N queries.
+    Attachables, gallery attachments included, are now located in bulk, one
+    query per model class, memoised per content instance. This also fixes
+    quadratic query growth when saving rich text with many attachments, where
+    each attachment's `record` presence validation re-renders the body.
+
+    *Olly Headey*
+
+*   Add alternative text to Action Text attachments.
+
+    Attachments could only be described by their caption, which is always shown
+    alongside the attachment. An image could not be described for people using a
+    screen reader without that description also appearing on the page, and the
+    default blob partial rendered images with no `alt` attribute at all.
+
+    Attachments now accept an `alt` attribute, exposed as `ActionText::Attachment#alt`
+    and rendered as the image's alternative text. It is independent of the caption,
+    so an attachment may have either, both, or neither.
+
+        ActionText::Attachment.from_attachable(blob, alt: "A racecar on a track")
+
+    Images with no alternative text are unchanged and still render without an
+    `alt` attribute, since Action Text does not infer descriptions.
+
+    *Olly Headey*
+
 *   Dispatch all Active Storage `direct-upload:`-prefixed events
 
     Add support for `direct-upload:before-blob-request` and `direct-upload:before-storage-request`.
@@ -46,6 +86,10 @@
 
         message = Message.create!(content: "<h1>Hello</h1><p>This is <strong>bold</strong></p>")
         message.content.to_markdown # => "# Hello\n\nThis is **bold**"
+
+    The `<action-text-markdown>` element is reserved for Action Text's own use and is
+    removed from rich text content, so Markdown typed inside one is escaped like any
+    other text.
 
     *Mike Dalessio*
 

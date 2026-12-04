@@ -6,11 +6,31 @@ require "active_support/core_ext/hash"
 module ActiveJob
   # Raised when an exception is raised during job arguments deserialization.
   #
-  # Wraps the original exception raised as +cause+.
+  # Wraps the original exception raised as `cause`.
   class DeserializationError < StandardError
     def initialize # :nodoc:
       super("Error while trying to deserialize arguments: #{$!.message}")
       set_backtrace $!.backtrace
+    end
+
+    # Raised when arguments couldn't be deserialized because a record they
+    # reference through a Global ID no longer exists, most likely because it
+    # was deleted after the job was enqueued.
+    #
+    # Jobs whose arguments may legitimately reference deleted records can
+    # discard this error:
+    #
+    # ```
+    # class SearchIndexingJob < ApplicationJob
+    #   discard_on ActiveJob::DeserializationError::RecordNotFound
+    # end
+    # ```
+    #
+    # Unlike its parent class, it isn't raised for other errors that may occur
+    # while deserializing arguments, such as transient database connectivity
+    # failures, where the referenced record may still exist and a retry could
+    # succeed.
+    class RecordNotFound < DeserializationError
     end
   end
 
@@ -18,7 +38,7 @@ module ActiveJob
   # currently support String, Integer, Float, NilClass, TrueClass, FalseClass,
   # BigDecimal, Symbol, Date, Time, DateTime, ActiveSupport::TimeWithZone,
   # ActiveSupport::Duration, Hash, ActiveSupport::HashWithIndifferentAccess,
-  # Array, Range, or GlobalID::Identification instances, although this can be
+  # Array, Range, Module, Class, or GlobalID::Identification instances, although this can be
   # extended by adding custom serializers.
   # Raised if you set the key for a Hash something else than a string or
   # a symbol. Also raised when trying to serialize an object which can't be
@@ -81,6 +101,8 @@ module ActiveJob
     # GlobalID.
     def deserialize(arguments)
       arguments.map { |argument| deserialize_argument(argument) }
+    rescue GlobalID::Locator::RecordNotFound
+      raise DeserializationError::RecordNotFound
     rescue
       raise DeserializationError
     end
@@ -102,7 +124,7 @@ module ActiveJob
         RUBY2_KEYWORDS_KEY, RUBY2_KEYWORDS_KEY.to_sym,
         Serializers::OBJECT_SERIALIZER_KEY, Serializers::OBJECT_SERIALIZER_KEY.to_sym,
         WITH_INDIFFERENT_ACCESS_KEY, WITH_INDIFFERENT_ACCESS_KEY.to_sym,
-      ].to_set
+      ].to_set.freeze
       private_constant :RESERVED_KEYS, :GLOBALID_KEY,
         :SYMBOL_KEYS_KEY, :RUBY2_KEYWORDS_KEY, :WITH_INDIFFERENT_ACCESS_KEY
 
@@ -111,7 +133,11 @@ module ActiveJob
         when nil, true, false, String, Integer, Float
           argument
         when Array
-          argument.map { |arg| deserialize_argument(arg) }
+          if all_global_ids?(argument)
+            deserialize_global_ids(argument)
+          else
+            argument.map { |arg| deserialize_argument(arg) }
+          end
         when Hash
           if serialized_global_id?(argument)
             deserialize_global_id argument
@@ -125,12 +151,42 @@ module ActiveJob
         end
       end
 
-      def serialized_global_id?(hash)
-        hash.size == 1 && hash.include?(GLOBALID_KEY)
+      def all_global_ids?(argument)
+        argument.size > 1 && argument.all? { |arg| serialized_global_id?(arg) }
+      end
+
+      def serialized_global_id?(argument)
+        Hash === argument && argument.size == 1 && argument.include?(GLOBALID_KEY)
       end
 
       def deserialize_global_id(hash)
-        GlobalID::Locator.locate hash[GLOBALID_KEY]
+        GlobalID::Locator.fetch hash[GLOBALID_KEY]
+      end
+
+      def deserialize_global_ids(hashes)
+        gids = hashes.map { |hash| GlobalID.parse(hash[GLOBALID_KEY]) }
+
+        if locatable_together?(gids)
+          records = locate_global_ids(gids)
+
+          if records.size != gids.size || records.include?(nil)
+            raise GlobalID::Locator::RecordNotFound, "Couldn't find all records for #{gids.join(", ")}"
+          end
+
+          records
+        else
+          gids.map { |gid| gid && GlobalID::Locator.fetch(gid) }
+        end
+      end
+
+      def locate_global_ids(gids)
+        GlobalID::Locator.locate_many(gids, ignore_missing: true)
+      rescue => error
+        raise GlobalID::Locator::RecordUnavailable, "Couldn't fetch records for #{gids.join(", ")}: #{error.message}"
+      end
+
+      def locatable_together?(gids)
+        gids.all? && gids.map(&:app).uniq.one?
       end
 
       def custom_serialized?(hash)
@@ -138,9 +194,11 @@ module ActiveJob
       end
 
       def serialize_hash(argument)
-        argument.each_with_object({}) do |(key, value), hash|
+        hash = {}
+        argument.each do |key, value|
           hash[serialize_hash_key(key)] = serialize_argument(value)
         end
+        hash
       end
 
       def deserialize_hash(serialized_hash)

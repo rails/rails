@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionText
   # # Action Text Attachable
   #
@@ -29,7 +27,7 @@ module ActionText
       #     attachment_node = fragment.find_all(ActionText::Attachment.tag_name).first
       #     ActionText::Attachable.from_node(attachment_node) # => person
       def from_node(node)
-        if attachable = attachable_from_sgid(node["sgid"])
+        if attachable = located_attachable(node) || attachable_from_sgid(node["sgid"])
           attachable
         elsif attachable = ActionText::Attachables::ContentAttachment.from_node(node)
           attachable
@@ -46,11 +44,66 @@ module ActionText
         record || raise(ActiveRecord::RecordNotFound)
       end
 
+      # Locates multiple attachables in bulk, one query per model class, and
+      # returns them as a hash keyed by SGID. SGIDs that cannot be parsed or
+      # located are omitted:
+      #
+      #     attachable = Person.create! name: "Javan"
+      #     sgid = attachable.attachable_sgid
+      #     ActionText::Attachable.from_attachable_sgids([sgid, "missing"])
+      #     # => { sgid => person }
+      def from_attachable_sgids(sgids) # :nodoc:
+        gids_by_sgid = Array(sgids).uniq.each_with_object({}) do |sgid, hash|
+          if gid = SignedGlobalID.parse(sgid, for: LOCATOR_NAME)
+            hash[sgid] = gid
+          end
+        end
+
+        attachables_by_sgid = {}
+
+        # +locate_many+ sends every GID to the locator of the first, so GIDs
+        # are grouped by locator. It returns the located records in the order
+        # of its GIDs, omitting any it couldn't find, so GIDs and records are
+        # walked in lockstep, advancing the record pointer only on a match.
+        gids_by_sgid.group_by { |_sgid, gid| GlobalID::Locator.locator_for(gid) }.each_value do |pairs|
+          records = GlobalID::Locator.locate_many(pairs.map(&:last), ignore_missing: true)
+
+          index = 0
+          pairs.each do |sgid, gid|
+            record = records[index]
+            if record && gid.model_id.to_s == record.id.to_s && record.class <= gid.model_class
+              attachables_by_sgid[sgid] = record
+              index += 1
+            end
+          end
+        end
+
+        attachables_by_sgid
+      end
+
+      # Runs the block with +from_node+ using +attachable+, the record the bulk
+      # lookup located, for +node+ while it carries the same SGID. +from_node+
+      # looks up the SGID itself only when there is none. This is how a record
+      # located in bulk reaches +from_node+, so that an application's override
+      # of it sees every attachable.
+      def with_located_attachable(node, attachable) # :nodoc:
+        previous = ActiveSupport::IsolatedExecutionState[:action_text_located_attachable]
+        ActiveSupport::IsolatedExecutionState[:action_text_located_attachable] = [ node, node["sgid"], attachable ]
+        yield
+      ensure
+        ActiveSupport::IsolatedExecutionState[:action_text_located_attachable] = previous
+      end
+
       private
         def attachable_from_sgid(sgid)
           from_attachable_sgid(sgid)
         rescue ActiveRecord::RecordNotFound
           nil
+        end
+
+        def located_attachable(node)
+          located_node, located_sgid, attachable = ActiveSupport::IsolatedExecutionState[:action_text_located_attachable]
+          attachable if node.equal?(located_node) && node["sgid"] == located_sgid
         end
     end
 

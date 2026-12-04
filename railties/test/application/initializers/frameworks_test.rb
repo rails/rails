@@ -41,6 +41,14 @@ module ApplicationTests
       assert_equal expanded_path, ActionMailer::Base.view_paths[0].to_s
     end
 
+    test "loading Action Mailer does not load its delivery job" do
+      app("development")
+      assert_not_nil ActionMailer::Base
+
+      assert ActionMailer.autoload?(:MailDeliveryJob)
+      assert_equal ActionMailer::MailDeliveryJob, ActionMailer::Base.delivery_job
+    end
+
     test "allows me to configure default URL options for ActionMailer" do
       app_file "config/environments/development.rb", <<-RUBY
         Rails.application.configure do
@@ -117,7 +125,8 @@ module ApplicationTests
 
       app_file "config/routes.rb", <<-RUBY
         Rails.application.routes.draw do
-          get "/:controller(/:action)"
+          get "/foo/included_helpers", to: "foo#included_helpers"
+          get "/foo/not_included_helper", to: "foo#not_included_helper"
         end
       RUBY
 
@@ -149,7 +158,7 @@ module ApplicationTests
 
       app_file "config/routes.rb", <<-RUBY
         Rails.application.routes.draw do
-          get "/:controller(/:action)"
+          get "/omg/show", to: "omg#show"
         end
       RUBY
 
@@ -200,6 +209,55 @@ module ApplicationTests
       Dir.chdir("#{app_path}/app") do
         app("development")
         assert_raises(NoMethodError) { "hello".exclude? "lo" }
+      end
+    end
+
+    if RUBY_VERSION >= "4.0"
+      test "notification subscriptions are recorded" do
+        add_to_config "ActiveSupport::Ractors.unshareable_proc_action = :warn"
+
+        app_file "config/initializers/subscriptions.rb", <<-RUBY
+          WitnessError = Class.new(StandardError)
+
+          ActiveSupport::Notifications.subscribe("active_record.sql") { raise WitnessError }
+        RUBY
+
+        app("development")
+
+        # Main Ractor receives notifications
+        assert_raises(WitnessError) do
+          ActiveSupport::Notifications.instrument("active_record.sql")
+        end
+
+        previous_report_on_exception = Thread.report_on_exception
+        Thread.report_on_exception = false
+
+        # Worker Ractor received notifications
+        error = assert_raises(Ractor::RemoteError) do
+          Ractor.new do
+            ActiveSupport::Notifications.instrument("active_record.sql")
+          end.join
+        end
+
+        assert_instance_of(WitnessError, error.cause)
+      ensure
+        Thread.report_on_exception = previous_report_on_exception
+      end
+
+      test "Notification subscriptions can be added after boot" do
+        add_to_config "ActiveSupport::Ractors.unshareable_proc_action = :warn"
+
+        app_file "config/initializers/subscriptions.rb", <<-RUBY
+          WitnessError = Class.new(StandardError)
+
+          ActiveSupport::Notifications.subscribe("active_record.sql") { raise WitnessError }
+        RUBY
+
+        app("development")
+
+        assert_nothing_raised do
+          ActiveSupport::Notifications.subscribe("sql.active_record") { }
+        end
       end
     end
 
@@ -339,6 +397,23 @@ module ApplicationTests
         app
 
         assert_predicate Post, :attribute_methods_generated?
+      end
+    end
+
+    test "boots when the schema cache dump cannot be loaded and check_schema_cache_dump_version is false" do
+      app_file "app/models/post.rb", "class Post < ActiveRecord::Base; end"
+      app_file "db/schema_cache.yml", "--- !ruby/object:RemovedClass {}"
+
+      add_to_config <<-RUBY
+        config.eager_load = true
+        config.active_record.check_schema_cache_dump_version = false
+      RUBY
+
+      Dir.chdir(app_path) do
+        _, error = capture_io { app }
+
+        assert_match(/Ignoring db\/schema_cache\.yml because it could not be loaded: ArgumentError/, error)
+        assert_not_predicate Post, :attribute_methods_generated?
       end
     end
 

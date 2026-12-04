@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "active_support/core_ext/hash/keys"
 
 module ActionDispatch
@@ -95,14 +93,13 @@ module ActionDispatch
       end
 
       def []=(k, v)
-        k = k.to_s
         @flash[k] = v
         @flash.discard(k)
         v
       end
 
       def [](k)
-        @flash[k.to_s]
+        @flash[k]
       end
 
       # Convenience accessor for `flash.now[:alert]=`.
@@ -304,7 +301,7 @@ module ActionDispatch
       private
         def stringify_array(array) # :doc:
           array.map do |item|
-            item.kind_of?(Symbol) ? item.to_s : item
+            item.kind_of?(Symbol) ? item.name : item
           end
         end
     end

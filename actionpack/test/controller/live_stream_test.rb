@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "abstract_unit"
-require "timeout"
 require "concurrent/atomic/count_down_latch"
 require "zeitwerk"
 
@@ -135,6 +134,14 @@ module ActionController
 
       def render_text
         render plain: "zomg"
+      end
+
+      def event_reporter_state
+        context = ActiveSupport.event_reporter.context
+        tags = ActiveSupport::TagStack.tags
+        ActiveSupport.event_reporter.set_context(set_in_action: true)
+        response.stream.write({ context: context, tags: tags }.to_json)
+        response.stream.close
       end
 
       def write_lines
@@ -381,6 +388,21 @@ module ActionController
       get :basic_stream
       assert_equal "helloworld", @response.body
       assert_equal "text/event-stream", @response.headers["Content-Type"]
+    end
+
+    def test_event_reporter_context_and_tags_are_those_of_the_request
+      reporter = ActiveSupport.event_reporter
+
+      reporter.set_context(user_id: "alice")
+      reporter.tagged(:export) { get :event_reporter_state }
+      assert_equal({ "context" => { "user_id" => "alice" }, "tags" => { "export" => true } }, JSON.parse(@response.body))
+
+      reporter.clear_context
+      reporter.set_context(user_id: "bob")
+      get :event_reporter_state
+      assert_equal({ "context" => { "user_id" => "bob" }, "tags" => {} }, JSON.parse(@response.body))
+    ensure
+      reporter.clear_context
     end
 
     def test_write_lines_to_stream
@@ -773,6 +795,108 @@ module ActionController
       body = +""
       response.each { |chunk| body << chunk }
       assert_equal "barbaz", body
+    end
+
+    def test_abort_terminates_a_reader_blocked_on_the_buffer
+      response = ActionController::Live::Response.new
+      response.request = ActionDispatch::Request.empty
+      buf = response.stream
+
+      received = []
+      reader = Thread.new { response.each { |chunk| received << chunk } }
+
+      buf.write "hello"
+      Timeout.timeout(5) do
+        Thread.pass until received.any?             # reader drained the chunk...
+        Thread.pass until reader.status == "sleep"  # ...and is blocked on the queue
+      end
+
+      buf.abort
+
+      assert reader.join(5), "#abort did not release a reader blocked in each_chunk"
+      assert_equal ["hello"], received
+    ensure
+      reader&.kill
+    end
+
+    def test_close_then_abort_still_terminates_the_reader
+      response = ActionController::Live::Response.new
+      response.request = ActionDispatch::Request.empty
+      buf = response.stream
+
+      buf.write "final"
+      buf.close   # closes the queue after its final chunk
+      buf.abort   # clears that pending chunk without reopening the queue
+
+      reader = Thread.new { response.each { } }
+
+      assert reader.join(5), "#abort after #close left the reader blocked in each_chunk"
+    ensure
+      reader&.kill
+    end
+
+    def test_close_with_a_full_buffer_does_not_wait_for_a_reader
+      ActionController::Live::Buffer.with(queue_size: 1) do
+        response = ActionController::Live::Response.new
+        response.request = ActionDispatch::Request.empty
+        buf = response.stream
+        buf.write "final"
+
+        closer = Thread.new { buf.close }
+
+        assert closer.join(1), "#close waited for a reader to drain the full buffer"
+        chunks = []
+        response.each { |chunk| chunks << chunk }
+        assert_equal ["final"], chunks
+      ensure
+        closer&.kill
+      end
+    end
+
+    def test_close_and_abort_finish_when_a_single_slot_buffer_is_full
+      ActionController::Live::Buffer.with(queue_size: 1) do
+        response = ActionController::Live::Response.new
+        response.request = ActionDispatch::Request.empty
+        buf = response.stream
+        buf.write "queued"
+
+        start = Concurrent::CountDownLatch.new
+        closer = Thread.new { start.wait; buf.close }
+        aborter = Thread.new { start.wait; buf.abort }
+        start.count_down
+
+        assert closer.join(1), "#close remained blocked when raced with #abort"
+        assert aborter.join(1), "#abort remained blocked when raced with #close"
+
+        chunks = []
+        reader = Thread.new { response.each { |chunk| chunks << chunk } }
+        assert reader.join(1), "the aborted buffer did not terminate its reader"
+        assert_empty chunks
+      ensure
+        closer&.kill
+        aborter&.kill
+        reader&.kill
+      end
+    end
+
+    def test_write_after_abort_does_not_block_on_the_terminator
+      ActionController::Live::Buffer.with(queue_size: 1) do
+        response = ActionController::Live::Response.new
+        response.request = ActionDispatch::Request.empty
+        buf = response.stream
+        buf.abort
+
+        writer = Thread.new do
+          buf.write "late"
+        rescue => error
+          error
+        end
+
+        assert writer.join(1), "#write blocked after the buffer was aborted"
+        assert_instance_of ActionController::Live::ClientDisconnected, writer.value
+      ensure
+        writer&.kill
+      end
     end
   end
 end

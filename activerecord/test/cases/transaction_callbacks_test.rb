@@ -110,6 +110,15 @@ class TransactionCallbacksTest < ActiveRecord::TestCase
     end
   end
 
+  def test_before_commit_rollback_rolls_back_the_savepoint
+    @first.before_commit_block { raise ActiveRecord::Rollback }
+    @first.title = "rolled back"
+
+    @first.save
+
+    assert_not_equal "rolled back", @first.reload.title
+  end
+
   def test_call_after_commit_after_transaction_commits
     @first.after_commit_block { |r| r.history << :after_commit }
     @first.after_rollback_block { |r| r.history << :after_rollback }
@@ -1085,5 +1094,23 @@ class SetCallbackTest < ActiveRecord::TestCase
     expected_history << :after_commit_on_update_2
     expected_history << :after_commit_on_update_1
     assert_equal expected_history, TopicWithCallbacksOnUpdate.history
+  end
+
+  if RUBY_VERSION >= "4.0"
+    def test_transaction_callbacks_with_on_option_are_ractor_shareable
+      ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+        assert_nothing_raised do
+          klass = Class.new do
+            include ActiveSupport::Callbacks
+            include ActiveRecord::Transactions
+
+            def noop; end
+          end
+
+          klass.after_commit :noop, on: [:create, :update]
+          klass.after_rollback :noop, on: :destroy
+        end
+      end
+    end
   end
 end

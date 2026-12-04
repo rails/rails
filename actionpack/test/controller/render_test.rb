@@ -702,6 +702,21 @@ class EtagRenderTest < ActionController::TestCase
     assert_response :success
   end
 
+  def test_query_conditional_request
+    query :fresh
+    assert_response :success
+    assert_not_nil etag = @response.etag
+
+    @request.if_none_match = etag
+    query :fresh
+    assert_response :not_modified
+    assert_predicate @response.body, :blank?
+
+    @request.if_none_match = %("nomatch")
+    query :fresh
+    assert_response :success
+  end
+
   def test_array
     @request.if_none_match = weak_etag([%w(1 2 3), "ab", :cde, [:f]])
     get :array
@@ -899,10 +914,6 @@ class HeadRenderTest < ActionController::TestCase
     with_routing do |set|
       set.draw do
         resources :customers
-
-        ActionDispatch.deprecator.silence do
-          get ":controller/:action"
-        end
       end
 
       get :head_with_location_object
@@ -1030,6 +1041,13 @@ class HttpCacheForeverTest < ActionController::TestCase
         render plain: "hello"
       end
     end
+
+    def cache_me_forever_with_local_last_modified
+      last_modified = Time.new(2011, 1, 1, 9, 0, 0, "+09:00")
+      http_cache_forever(last_modified: last_modified) do
+        render plain: last_modified.utc_offset.to_s
+      end
+    end
   end
 
   tests HttpCacheForeverController
@@ -1064,6 +1082,13 @@ class HttpCacheForeverTest < ActionController::TestCase
     get :cache_me_forever, params: { last_modified: now.iso8601 }
     assert_response :ok
     assert_equal now.utc.httpdate, @response.headers["Last-Modified"]
+  end
+
+  def test_cache_does_not_convert_the_given_last_modified_to_utc_in_place
+    get :cache_me_forever_with_local_last_modified
+    assert_response :ok
+    assert_equal "Sat, 01 Jan 2011 00:00:00 GMT", @response.headers["Last-Modified"]
+    assert_equal "32400", @response.body
   end
 
   def test_cache_response_code_with_etag

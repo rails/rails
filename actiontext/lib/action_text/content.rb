@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionText
   # # Action Text Content
   #
@@ -33,6 +31,7 @@ module ActionText
       def fragment_by_canonicalizing_content(content)
         fragment = ActionText::Attachment.fragment_by_canonicalizing_attachments(content)
         fragment = ActionText::AttachmentGallery.fragment_by_canonicalizing_attachment_galleries(fragment)
+        fragment = ActionText::MarkdownConversion.fragment_by_unwrapping_raw_markdown_tags(fragment)
         fragment
       end
     end
@@ -64,7 +63,7 @@ module ActionText
     #     content.attachments # => [#<ActionText::Attachment attachable=#<ActiveStorage::Blob...
     def attachments
       @attachments ||= attachment_nodes.map do |node|
-        attachment_for_node(node)
+        with_located_attachable(node) { attachment_for_node(node) }
       end
     end
 
@@ -86,7 +85,7 @@ module ActionText
     #     content.attachables # => [attachable]
     def attachables
       @attachables ||= attachment_nodes.map do |node|
-        ActionText::Attachable.from_node(node)
+        with_located_attachable(node) { ActionText::Attachable.from_node(node) }
       end
     end
 
@@ -101,9 +100,9 @@ module ActionText
           sanitized_content = sanitize_content_attachment(node.remove_attribute("content").to_s)
           node["content"] = sanitized_content if sanitized_content.present?
         end
-        block.call(attachment_for_node(node, **options))
+        block.call(with_located_attachable(node) { attachment_for_node(node, **options) })
       end
-      self.class.new(content, canonicalize: false)
+      self.class.new(content, canonicalize: false).tap { |rendered| rendered.attachables_by_sgid = attachables_by_sgid }
     end
 
     def render_attachment_galleries(&block)
@@ -140,17 +139,20 @@ module ActionText
     #     content = ActionText::Content.new("<p>Hello <strong>world</strong></p>")
     #     content.to_markdown # => "Hello **world**"
     #
-    # When +attachment_links+ is true, ActiveStorage blob attachments generate Markdown links with
+    # When `attachment_links` is true, ActiveStorage blob attachments generate Markdown links with
     # URLs. This requires a rendering context (e.g., controller or mailer action) and will raise if
     # URL generation fails.
     #
-    # NOTE: that the returned string is not HTML safe and should not be rendered in
+    # NOTE: The returned string is not HTML safe and should not be rendered in
     # browsers without additional sanitization.
+    #
+    # NOTE: Links with unsafe protocols like `javascript:` are stripped from the returned
+    # Markdown on a best-effort basis. Markdown renderers do not all parse Markdown the same way,
+    # so HTML rendered from the Markdown should not be displayed in browsers without additional
+    # sanitization.
     def to_markdown(attachment_links: false)
       render_attachments(with_full_attributes: false) { |attachment|
-        ActionText::HtmlConversion.create_element("action-text-markdown").tap do |node|
-          node.content = attachment.to_markdown(attachment_links: attachment_links)
-        end
+        ActionText::MarkdownConversion.render_attachment(attachment, attachment_links: attachment_links)
       }.fragment.to_markdown
     end
 
@@ -170,8 +172,8 @@ module ActionText
       fragment.to_html
     end
 
-    def to_rendered_html_with_layout
-      render layout: "action_text/contents/content", partial: to_partial_path, formats: :html, locals: { content: self }
+    def to_rendered_html_with_layout(locals: {})
+      render layout: "action_text/contents/content", partial: to_partial_path, formats: :html, locals: locals.merge(content: self)
     end
 
     def to_partial_path
@@ -187,6 +189,22 @@ module ActionText
     #     content.to_s # => "<div>safeunsafe</div>"
     def to_s
       to_rendered_html_with_layout
+    end
+
+    # Safely transforms Content into an HTML String, passing any +locals+ through to the partials used to render attachments.
+    #
+    #     @post.body.render_in(view_context, locals: { turbo_frame: "_top" }
+    #
+    # In a view, locals can be passed the same way as when rendering a partial:
+    #
+    #     <%= render @post.body, turbo_frame: "_top" %>
+    #
+    # Attachment partials can then read them from +local_assigns+:
+    #
+    #     <%# app/views/users/_user.html.erb %>
+    #     <%= link_to user.name, user, data: { turbo_frame: local_assigns[:turbo_frame] } %>
+    def render_in(view_context, locals: {}, **options)
+      to_rendered_html_with_layout(locals: locals)
     end
 
     def as_json(*)
@@ -205,6 +223,9 @@ module ActionText
       end
     end
 
+    protected
+      attr_writer :attachables_by_sgid
+
     private
       def attachment_nodes
         @attachment_nodes ||= fragment.find_all(ActionText::Attachment.tag_name)
@@ -219,8 +240,20 @@ module ActionText
         with_full_attributes ? attachment.with_full_attributes : attachment
       end
 
+      def with_located_attachable(node, &block)
+        sgid = node["sgid"]
+        attachable = attachables_by_sgid[sgid] if sgid.present?
+        ActionText::Attachable.with_located_attachable(node, attachable, &block)
+      end
+
+      def attachables_by_sgid
+        @attachables_by_sgid ||= ActionText::Attachable.from_attachable_sgids(
+          attachment_nodes.filter_map { |node| node["sgid"].presence }
+        )
+      end
+
       def attachment_gallery_for_node(node)
-        ActionText::AttachmentGallery.from_node(node)
+        ActionText::AttachmentGallery.from_node(node, attachables_by_sgid)
       end
   end
 end

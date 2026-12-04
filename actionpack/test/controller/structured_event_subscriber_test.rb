@@ -4,8 +4,6 @@ require "abstract_unit"
 require "active_support/testing/event_reporter_assertions"
 require "action_controller/structured_event_subscriber"
 
-require "active_support/core_ext/object/with"
-
 module ActionController
   class StructuredEventSubscriberTest < ActionController::TestCase
     module Another
@@ -134,6 +132,50 @@ module ActionController
       assert event[:payload][:duration_ms].is_a?(Numeric)
     end
 
+    class SilencedEventSubscriber
+      def emit(event)
+        raise "no event should have been emitted"
+      end
+
+      def consumes?(name)
+        false
+      end
+    end
+
+    def test_fragment_cache_events_are_not_built_when_no_subscriber_consumes_them
+      key = Object.new
+      def key.cache_key
+        raise "the fragment_cache payload should not have been built"
+      end
+      event = ActiveSupport::Notifications::Event.new("read_fragment.action_controller", nil, nil, "abc", { key: key })
+
+      reporter = ActiveSupport::EventReporter.new(SilencedEventSubscriber.new, raise_on_error: true)
+      ActiveSupport.with(event_reporter: reporter) do
+        assert_nothing_raised do
+          ActionController::StructuredEventSubscriber.new.read_fragment(event)
+        end
+      end
+    end
+
+    def test_request_events_are_not_built_when_no_subscriber_consumes_them
+      params = Object.new
+      def params.each_pair
+        raise "the request_started payload should not have been built"
+      end
+      payload = { controller: "PostsController", action: "show", params: params, status: 200 }
+      event = ActiveSupport::Notifications::Event.new("process_action.action_controller", nil, nil, "abc", payload)
+      event.record { }
+
+      reporter = ActiveSupport::EventReporter.new(SilencedEventSubscriber.new, raise_on_error: true)
+      ActiveSupport.with(event_reporter: reporter) do
+        subscriber = ActionController::StructuredEventSubscriber.new
+        assert_nothing_raised do
+          subscriber.start_processing(event)
+          subscriber.process_action(event)
+        end
+      end
+    end
+
     def test_unpermitted_parameters
       with_debug_event_reporting do
         assert_event_reported("action_controller.unpermitted_parameters", payload: {
@@ -208,7 +250,8 @@ module ActionController
           get :open_redirector
         end
 
-        assert(event[:payload][:stacktrace].find { |line| line.include?("structured_event_subscriber_test.rb:51") })
+        lineno = Another::StructuredEventSubscribersController.instance_method(:open_redirector).source_location.last + 1
+        assert(event[:payload][:stacktrace].find { |line| line.include?("structured_event_subscriber_test.rb:#{lineno}") })
       end
     end
   end

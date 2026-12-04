@@ -34,6 +34,16 @@ module Arel
         assert_like "SELECT FROM DUAL", sql
       end
 
+      test "shares one frozen, retryable DUAL literal" do
+        stmt = Nodes::SelectStatement.new
+        compile(stmt)
+        dual = stmt.cores.last.froms
+
+        assert_same MySQL::DUAL, dual
+        assert_predicate dual, :frozen?
+        assert_predicate dual, :retryable
+      end
+
       test "locking defaults to FOR UPDATE when locking" do
         node = Nodes::Lock.new(Arel.sql("FOR UPDATE"))
         assert_like "FOR UPDATE", compile(node)
@@ -42,6 +52,17 @@ module Arel
       test "locking allows a custom string to be used as a lock" do
         node = Nodes::Lock.new(Arel.sql("LOCK IN SHARE MODE"))
         assert_like "LOCK IN SHARE MODE", compile(node)
+      end
+
+      test "locking resolves lock strength symbols" do
+        assert_like "FOR UPDATE", compile(Nodes::Lock.new(:update))
+        assert_like "LOCK IN SHARE MODE", compile(Nodes::Lock.new(:share))
+      end
+
+      test "locking raises for a lock strength the database does not support" do
+        error = assert_raises(ArgumentError) { compile(Nodes::Lock.new(:no_key_update)) }
+        assert_match(/Unknown lock strength :no_key_update/, error.message)
+        assert_match(/:share/, error.message)
       end
 
       test "concat concats columns" do

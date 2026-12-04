@@ -2,6 +2,7 @@
 
 require "time"
 require "active_support/json"
+require "active_support/core_ext/time/calculations"
 require_relative "serializer_with_fallback"
 
 module ActiveSupport
@@ -99,7 +100,7 @@ module ActiveSupport
 
         def pick_expiry(expires_at, expires_in)
           expiry = if expires_at
-            expires_at.utc
+            expires_at.getutc
           elsif expires_in
             Time.now.utc.advance(seconds: expires_in)
           end

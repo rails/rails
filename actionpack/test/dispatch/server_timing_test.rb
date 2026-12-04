@@ -119,6 +119,72 @@ class ServerTimingTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "nested events of the same name are not double counted" do
+    outer_sleep = 0.02
+    inner_sleep = 0.02
+
+    stub_app = ->(_env) {
+      ActiveSupport::Notifications.instrument("render_partial.action_view") do
+        sleep outer_sleep
+        ActiveSupport::Notifications.instrument("render_partial.action_view") do
+          sleep inner_sleep
+        end
+      end
+      [200, {}, ["ok"]]
+    }
+    app = ActionDispatch::ServerTiming.new(stub_app)
+
+    headers, partials = call_and_capture(app, "render_partial.action_view")
+    duration = server_timing_duration(headers[@header_name], "render_partial.action_view")
+
+    outer = partials.max_by(&:duration)
+    assert_in_delta outer.duration, duration, 0.01
+  end
+
+  test "sibling events of the same name still accumulate" do
+    first_sleep = 0.02
+    second_sleep = 0.02
+
+    stub_app = ->(_env) {
+      ActiveSupport::Notifications.instrument("render_partial.action_view") do
+        sleep first_sleep
+      end
+      ActiveSupport::Notifications.instrument("render_partial.action_view") do
+        sleep second_sleep
+      end
+      [200, {}, ["ok"]]
+    }
+    app = ActionDispatch::ServerTiming.new(stub_app)
+
+    headers, partials = call_and_capture(app, "render_partial.action_view")
+    duration = server_timing_duration(headers[@header_name], "render_partial.action_view")
+
+    assert_equal 2, partials.size
+    assert_in_delta partials.sum(&:duration), duration, 0.01
+  end
+
+  test "nested events of a different name are not subtracted" do
+    stub_app = ->(_env) {
+      ActiveSupport::Notifications.instrument("render_partial.action_view") do
+        sleep 0.01
+        ActiveSupport::Notifications.instrument("sql.active_record") do
+          sleep 0.02
+        end
+        sleep 0.01
+      end
+      [200, {}, ["ok"]]
+    }
+    app = ActionDispatch::ServerTiming.new(stub_app)
+
+    headers, events = call_and_capture(app, /\A(render_partial\.action_view|sql\.active_record)\z/)
+    partial_duration = server_timing_duration(headers[@header_name], "render_partial.action_view")
+    sql_duration = server_timing_duration(headers[@header_name], "sql.active_record")
+
+    partial, sql = events.partition { |event| event.name == "render_partial.action_view" }.map(&:sole)
+    assert_in_delta partial.duration, partial_duration, 0.01
+    assert_in_delta sql.duration, sql_duration, 0.01
+  end
+
   private
     def app
       @app ||= self.class.build_app do |middleware|
@@ -136,5 +202,24 @@ class ServerTimingTest < ActionDispatch::IntegrationTest
 
         yield
       end
+    end
+
+    def call_and_capture(app, pattern)
+      events = []
+      headers = ActiveSupport::Notifications.subscribed(->(event) { events << event }, pattern) do
+        app.call(Rack::MockRequest.env_for("/"))[1]
+      end
+      [headers, events]
+    end
+
+    def server_timing_duration(header, name)
+      header.to_s.split(",").each do |entry|
+        entry_name, *params = entry.strip.split(";")
+        next unless entry_name == name
+
+        dur = params.find { |param| param.start_with?("dur=") }
+        return dur.delete_prefix("dur=").to_f if dur
+      end
+      flunk "missing Server-Timing entry for #{name} in #{header.inspect}"
     end
 end

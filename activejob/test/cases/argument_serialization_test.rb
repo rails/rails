@@ -10,6 +10,8 @@ require "active_support/duration"
 require "jobs/kwargs_job"
 require "jobs/arguments_round_trip_job"
 require "support/stubs/strong_parameters"
+require "active_support/core_ext/string/output_safety"
+require "active_support/testing/ractors_assertions"
 
 class ArgumentSerializationTest < ActiveSupport::TestCase
   module ModuleArgument
@@ -264,6 +266,77 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
       ActiveJob::Arguments.serialize [Person.new(nil)]
     end
     assert_match "Unable to serialize Person without an id.", err.message
+  end
+
+  test "wraps a missing record referenced by a Global ID in a DeserializationError::RecordNotFound" do
+    serialized = ActiveJob::Arguments.serialize [Person.new(404)]
+
+    error = assert_raises ActiveJob::DeserializationError::RecordNotFound do
+      ActiveJob::Arguments.deserialize serialized
+    end
+    assert_kind_of ActiveJob::DeserializationError, error
+    assert_instance_of GlobalID::Locator::RecordNotFound, error.cause
+  end
+
+  test "wraps other errors raised during deserialization in a plain DeserializationError" do
+    serialized = ActiveJob::Arguments.serialize [Person.new(500)]
+
+    error = assert_raises ActiveJob::DeserializationError do
+      ActiveJob::Arguments.deserialize serialized
+    end
+    assert_instance_of ActiveJob::DeserializationError, error
+    assert_instance_of GlobalID::Locator::RecordUnavailable, error.cause
+  end
+
+  test "locates an Array of records referenced by Global IDs together" do
+    people = [Person.new(1), Person.new(2), Person.new(1)]
+    deserialized = ActiveJob::Arguments.deserialize(ActiveJob::Arguments.serialize([people])).first
+
+    assert_equal people, deserialized
+    assert_same deserialized.first, deserialized.last
+  end
+
+  test "deserializes an Array mixing records and other values" do
+    assert_arguments_unchanged [Person.new(1), 2, Person.new(3)]
+  end
+
+  test "wraps a missing record in an Array of records in a DeserializationError::RecordNotFound" do
+    serialized = ActiveJob::Arguments.serialize [[Person.new(1), Person.new(404)]]
+
+    error = assert_raises ActiveJob::DeserializationError::RecordNotFound do
+      ActiveJob::Arguments.deserialize serialized
+    end
+    assert_instance_of GlobalID::Locator::RecordNotFound, error.cause
+  end
+
+  test "wraps other errors raised while locating an Array of records in a plain DeserializationError" do
+    serialized = ActiveJob::Arguments.serialize [[Person.new(1), Person.new(500)]]
+
+    error = assert_raises ActiveJob::DeserializationError do
+      ActiveJob::Arguments.deserialize serialized
+    end
+    assert_instance_of ActiveJob::DeserializationError, error
+    assert_instance_of GlobalID::Locator::RecordUnavailable, error.cause
+    assert_instance_of RuntimeError, error.cause.cause
+    assert_equal "Connection error", error.cause.cause.message
+  end
+
+  class RactorTest < ActiveSupport::TestCase
+    include ActiveSupport::Testing::Isolation
+    include ActiveSupport::Testing::RactorsAssertions
+
+    test "arguments are serialized and deserialized from a non-main Ractor" do
+      ActiveSupport::Ractors.with(unshareable_proc_action: :raise) { ActiveJob::Serializers.make_shareable! }
+
+      arguments = [
+        :a, 1.day, BigDecimal(5), Date.new(2001, 2, 3), Time.utc(2002, 10, 31, 2, 2, 2), DateTime.new(2001, 2, 3, 4, 5, 6), 1..5,
+        ClassArgument, { a: 1, "b" => 2 }, { "c" => 3 }.with_indifferent_access, "d".html_safe,
+      ]
+      round_tripped = on_ractor(arguments) do |arguments|
+        ActiveJob::Arguments.deserialize(ActiveJob::Arguments.serialize(arguments))
+      end
+      assert_equal arguments, round_tripped
+    end
   end
 
   private

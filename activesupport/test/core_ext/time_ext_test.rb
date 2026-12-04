@@ -2,10 +2,13 @@
 
 require_relative "../abstract_unit"
 require "active_support/time"
+require "active_support/testing/ractors_assertions"
 require_relative "../core_ext/date_and_time_behavior"
 require_relative "../time_zone_test_helpers"
 
 class TimeExtCalculationsTest < ActiveSupport::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
   def date_time_init(year, month, day, hour, minute, second, usec = 0)
     Time.local(year, month, day, hour, minute, second, usec)
   end
@@ -519,6 +522,59 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
     end
   end
 
+  def test_change_preserves_offset_for_zoned_times_around_end_of_negative_dst
+    with_tz_default "Europe/Dublin" do
+      # Irish Standard Time (+0100) ended just before 2026-10-25 2:00:00 AM,
+      # and clocks were rolled back 1 hour. In tzdata, Ireland's winter time
+      # (GMT, +0000) counts as DST and Irish Standard Time as standard time.
+      one_am_1 = Time.utc(2026, 10, 25, 00, 00, 00).getlocal(Time.zone) # 2026-10-25 01:00:00 +0100
+      one_am_2 = Time.utc(2026, 10, 25, 01, 00, 00).getlocal(Time.zone) # 2026-10-25 01:00:00 +0000
+
+      assert_equal one_am_1, one_am_1.change(min: 0)
+      assert_equal one_am_1 + 1, one_am_1.change(sec: 1)
+      assert_equal one_am_2, one_am_2.change(min: 0)
+      assert_equal one_am_2 + 1, one_am_2.change(sec: 1)
+    end
+  end
+
+  def test_change_preserves_offset_for_times_with_a_tzinfo_zone_around_end_of_dst
+    zone = TZInfo::Timezone.get("Europe/Berlin")
+    # DST ended just before 2026-10-25 3:00:00 AM in Europe/Berlin, and clocks
+    # were rolled back 1 hour.
+    midnight   = Time.utc(2026, 10, 24, 22, 00, 00).getlocal(zone) # 2026-10-25 00:00:00 +0200
+    two_am_1   = Time.utc(2026, 10, 25, 00, 00, 00).getlocal(zone) # 2026-10-25 02:00:00 +0200
+    two_am_2   = Time.utc(2026, 10, 25, 01, 00, 00).getlocal(zone) # 2026-10-25 02:00:00 +0100
+    three_am   = Time.utc(2026, 10, 25, 02, 00, 00).getlocal(zone) # 2026-10-25 03:00:00 +0100
+
+    assert_equal two_am_1, midnight.change(hour: 2)
+    assert_equal two_am_1 + 1, two_am_1.change(sec: 1)
+    assert_equal two_am_2 + 1, two_am_2.change(sec: 1)
+    assert_equal two_am_2, three_am.change(hour: 2)
+  end
+
+  def test_change_preserves_offset_for_zoned_times_in_an_hour_repeated_without_a_dst_change
+    with_tz_default "Moscow" do
+      # On 2014-10-26 Moscow moved from +0400 to +0300, both standard time, so
+      # 1:00 AM to 2:00 AM occurred twice.
+      one_thirty_1 = Time.utc(2014, 10, 25, 21, 30, 00).getlocal(Time.zone) # 2014-10-26 01:30:00 +0400
+      one_thirty_2 = Time.utc(2014, 10, 25, 22, 30, 00).getlocal(Time.zone) # 2014-10-26 01:30:00 +0300
+
+      assert_equal one_thirty_1, one_thirty_1.change(sec: 0)
+      assert_equal one_thirty_2, one_thirty_2.change(sec: 0)
+    end
+  end
+
+  def test_change_nsec_preserves_offset_and_fraction_for_times_with_a_tzinfo_zone_around_end_of_dst
+    zone = TZInfo::Timezone.get("Europe/Berlin")
+    time = Time.utc(2026, 10, 25, 01, 30, 00, 123456.789r).getlocal(zone) # 2026-10-25 02:30:00.123456789 +0100
+
+    changed = time.change(nsec: 123456000)
+
+    assert_equal 123456000, changed.nsec
+    assert_equal Time.utc(2026, 10, 25, 01, 30, 00, 123456), changed
+    assert_same zone, changed.zone
+  end
+
   def test_change_preserves_fractional_seconds_on_zoned_time
     with_tz_default "US/Eastern" do
       time = Time.new(2005, 10, 30, 00, 00, 0.99r, Time.zone) + 0
@@ -878,6 +934,73 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
     end
   end
 
+  def test_register_overrides_builtin_format
+    ActiveSupport::TimeFormats.register(:short, "%Y")
+    assert_equal "2005", Time.utc(2005, 2, 21, 17, 44, 30).to_fs(:short)
+  ensure
+    ActiveSupport::TimeFormats.register(:short, "%d %b %H:%M")
+  end
+
+  def test_deprecated_date_formats_override_builtin_format
+    time = Time.utc(2024, 3, 5, 14, 7)
+    assert_equal "05 Mar 14:07", time.to_fs(:short)
+
+    assert_deprecated(ActiveSupport.deprecator) do
+      Time::DATE_FORMATS[:short] = "%-d %b, %H:%M"
+    end
+    assert_equal "5 Mar, 14:07", time.to_fs(:short)
+    assert_equal "5 Mar, 14:07", ActiveSupport::TimeZone["UTC"].local(2024, 3, 5, 14, 7).to_fs(:short)
+  ensure
+    ActiveSupport::TimeFormats::DEPRECATED_LIST[:short] = "%d %b %H:%M"
+  end
+
+  def test_deprecated_date_formats_can_remove_a_builtin_format
+    time = Time.utc(2024, 3, 5, 14, 7)
+    assert_deprecated(ActiveSupport.deprecator) do
+      Time::DATE_FORMATS.delete(:number)
+    end
+    assert_equal time.to_s, time.to_fs(:number)
+  ensure
+    ActiveSupport::TimeFormats::DEPRECATED_LIST[:number] = "%Y%m%d%H%M%S"
+  end
+
+  def test_deprecated_proc_override_does_not_hide_other_overrides_in_a_ractor
+    time = Time.utc(2024, 3, 5, 14, 7)
+    assert_deprecated(ActiveSupport.deprecator) do
+      Time::DATE_FORMATS[:short] = ->(value) { "at #{value.year}" }
+      Time::DATE_FORMATS[:number] = +"%Y"
+    end
+    assert_equal "at 2024", time.to_fs(:short)
+    assert_equal "2024", on_ractor { Time.utc(2024, 3, 5, 14, 7).to_fs(:number) }
+    assert_equal "2024-03-05 14:07:00", on_ractor { Time.utc(2024, 3, 5, 14, 7).to_fs(:db) }
+  ensure
+    ActiveSupport::TimeFormats::DEPRECATED_LIST[:short] = "%d %b %H:%M"
+    ActiveSupport::TimeFormats::DEPRECATED_LIST[:number] = "%Y%m%d%H%M%S"
+  end
+
+  def test_deprecated_override_does_not_block_builtin_formats_in_a_ractor
+    assert_deprecated(ActiveSupport.deprecator) do
+      Time::DATE_FORMATS[:number] = "%Y"
+    end
+
+    assert_equal "2024", Time.utc(2024, 3, 5, 14, 7).to_fs(:number)
+    assert_equal "2024", on_ractor { Time.utc(2024, 3, 5, 14, 7).to_fs(:number) }
+    assert_equal "2024-03-05 14:07:00", on_ractor { Time.utc(2024, 3, 5, 14, 7).to_fs(:db) }
+  ensure
+    ActiveSupport::TimeFormats::DEPRECATED_LIST[:number] = "%Y%m%d%H%M%S"
+  end
+
+  def test_register_replaces_a_deprecated_builtin_override
+    assert_deprecated(ActiveSupport.deprecator) do
+      Time::DATE_FORMATS[:short] = "%Y-%m-%d"
+    end
+    ActiveSupport::TimeFormats.register(:short, "%Y")
+    assert_equal "2005", Time.utc(2005, 2, 21, 17, 44, 30).to_fs(:short)
+  ensure
+    ActiveSupport::TimeFormats::DEPRECATED_LIST[:short] = "%d %b %H:%M"
+    ActiveSupport::TimeFormats.register(:short, "%d %b %H:%M")
+  end
+
   def test_deprecated_to_fs_custom_date_format
     assert_equal "2005-02-21 14:30:00 UTC", Time.utc(2005, 2, 21, 14, 30, 0).to_fs(:custom)
     assert_deprecated(ActiveSupport.deprecator) do
@@ -952,6 +1075,12 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
   def test_days_in_month_feb_in_leap_year_without_year_arg
     Time.stub(:now, Time.utc(2008)) do
       assert_equal 29, Time.days_in_month(2)
+    end
+  end
+
+  def test_days_in_month_without_year_arg_reads_the_current_year_only_for_feb
+    assert_not_called(Time, :current) do
+      assert_equal [31, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], [1, *3..12].map { |month| Time.days_in_month(month) }
     end
   end
 
@@ -1168,13 +1297,15 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
 
   def test_at_with_datetime
     assert_equal Time.utc(2000, 1, 1, 0, 0, 0), Time.at(DateTime.civil(2000, 1, 1, 0, 0, 0))
+    assert_raise(TypeError) { Time.at(DateTime.civil(2000, 1, 1, 0, 0, 0), 0) }
+  end
 
-    # Only test this if the underlying Time.at raises a TypeError
-    begin
-      Time.at_without_coercion(Time.now, 0)
-    rescue TypeError
-      assert_raise(TypeError) { assert_equal(Time.utc(2000, 1, 1, 0, 0, 0), Time.at(DateTime.civil(2000, 1, 1, 0, 0, 0), 0)) }
-    end
+  def test_at_with_datetime_sub_second_precision
+    dt = DateTime.civil(2000, 1, 1, 0, 0, Rational(1, 1_000_000), "+0") # .000001s
+    assert_equal 1, Time.at(dt).usec
+
+    dt = DateTime.civil(2000, 1, 1, 0, 0, Rational(123_457, 1_000_000), "+0")
+    assert_equal 123_457, Time.at(dt).usec
   end
 
   def test_at_with_datetime_returns_local_time
@@ -1193,14 +1324,9 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
   end
 
   def test_at_with_time_with_zone
-    assert_equal Time.utc(2000, 1, 1, 0, 0, 0), Time.at(ActiveSupport::TimeWithZone.new(Time.utc(2000, 1, 1, 0, 0, 0), ActiveSupport::TimeZone["UTC"]))
-
-    # Only test this if the underlying Time.at raises a TypeError
-    begin
-      Time.at_without_coercion(Time.now, 0)
-    rescue TypeError
-      assert_raise(TypeError) { assert_equal(Time.utc(2000, 1, 1, 0, 0, 0), Time.at(ActiveSupport::TimeWithZone.new(Time.utc(2000, 1, 1, 0, 0, 0), ActiveSupport::TimeZone["UTC"]), 0)) }
-    end
+    twz = ActiveSupport::TimeWithZone.new(Time.utc(2000, 1, 1, 0, 0, 0), ActiveSupport::TimeZone["UTC"])
+    assert_equal Time.utc(2000, 1, 1, 0, 0, 0), Time.at(twz)
+    assert_raise(TypeError) { Time.at(twz, 0) }
   end
 
   def test_at_with_in_option
@@ -1258,6 +1384,17 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
 
   def test_minus_with_datetime
     assert_equal 86_400.0, Time.utc(2000, 1, 2) - DateTime.civil(2000, 1, 1)
+    assert_instance_of Float, Time.utc(2000, 1, 2) - DateTime.civil(2000, 1, 1)
+  end
+
+  def test_minus_with_datetime_sub_second_precision
+    dt = DateTime.civil(2000, 1, 1, 0, 0, Rational(1, 1_000_000), "+0") # .000001s
+    assert_equal Rational(999_999, 1_000_000), Time.utc(2000, 1, 1, 0, 0, 1) - dt
+    assert_instance_of Float, Time.utc(2000, 1, 1, 0, 0, 1) - dt
+
+    dt = DateTime.civil(2000, 1, 1, 0, 0, Rational(123_457, 1_000_000), "+0")
+    assert_equal Rational(876_543, 1_000_000), Time.utc(2000, 1, 1, 0, 0, 1) - dt
+    assert_instance_of Float, Time.utc(2000, 1, 1, 0, 0, 1) - dt
   end
 
   def test_time_created_with_local_constructor_cannot_represent_times_during_hour_skipped_by_dst
@@ -1323,19 +1460,40 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
       Time.rfc3339("1999-12-31")
     end
 
-    assert_equal "invalid date", exception.message
+    assert_match(/\Ainvalid (date|rfc3339 format)/, exception.message)
 
     exception = assert_raises(ArgumentError) do
       Time.rfc3339("1999-12-31T19:00:00")
     end
 
-    assert_equal "invalid date", exception.message
+    assert_match(/\Ainvalid (date|rfc3339 format)/, exception.message)
 
     exception = assert_raises(ArgumentError) do
       Time.rfc3339("foobar")
     end
 
-    assert_equal "invalid date", exception.message
+    assert_match(/\Ainvalid (date|rfc3339 format)/, exception.message)
+  end
+
+  def test_rfc3339_parse_with_utc_designator
+    time = Time.rfc3339("1999-12-31T19:00:00Z")
+
+    assert_predicate time, :utc?
+    assert_equal Time.utc(1999, 12, 31, 19, 0, 0), time
+  end
+
+  def test_rfc3339_parse_with_negative_zero_offset
+    time = Time.rfc3339("1999-12-31T19:00:00-00:00")
+
+    assert_predicate time, :utc?
+    assert_equal Time.utc(1999, 12, 31, 19, 0, 0), time
+  end
+
+  def test_rfc3339_parse_with_numeric_zero_offset
+    time = Time.rfc3339("1999-12-31T19:00:00+00:00")
+
+    assert_not_predicate time, :utc?
+    assert_equal 0, time.utc_offset
   end
 
   def test_prev_day

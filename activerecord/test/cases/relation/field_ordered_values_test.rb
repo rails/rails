@@ -2,11 +2,24 @@
 
 require "cases/helper"
 require "models/author"
+require "models/categorization"
 require "models/post"
 require "models/book"
 
 class FieldOrderedValuesTest < ActiveRecord::TestCase
-  fixtures :posts
+  fixtures :posts, :authors, :author_addresses
+
+  FormatValue = Struct.new(:value)
+
+  class FormatType < ActiveModel::Type::Value
+    def cast(value)
+      value.is_a?(FormatValue) ? value : FormatValue[value]
+    end
+
+    def serialize(value)
+      cast(value)&.value
+    end
+  end
 
   def test_in_order_of
     order = [3, 4, 1]
@@ -19,6 +32,22 @@ class FieldOrderedValuesTest < ActiveRecord::TestCase
     posts = Post.in_order_of(:id, [])
 
     assert_empty(posts)
+  end
+
+  def test_in_order_of_empty_with_filter_false
+    posts = Post.order(:title).in_order_of(:id, [], filter: false)
+
+    assert_equal(Post.order(:title).ids, posts.ids)
+  end
+
+  def test_in_order_of_does_not_modify_receiver
+    relation = Post.joins(:author).load
+    order = [2, 1]
+    posts = relation.in_order_of("authors.id", order)
+
+    assert_empty relation.references_values
+    assert_equal ["authors"], posts.references_values
+    assert_equal order, posts.map(&:author_id).uniq
   end
 
   def test_in_order_of_with_enums_values
@@ -154,11 +183,26 @@ class FieldOrderedValuesTest < ActiveRecord::TestCase
 
   def test_in_order_of_with_only_unrepresentable_values_does_not_build_empty_case
     Book.destroy_all
-    Book.create!(nullable_status: :single)
-    Book.create!(nullable_status: nil)
+    single = Book.create!(nullable_status: :single)
+    unset = Book.create!(nullable_status: nil)
 
-    assert_empty(Book.in_order_of(:nullable_status, [:bogus], filter: false).ids)
+    assert_equal([single.id, unset.id].sort, Book.in_order_of(:nullable_status, [:bogus], filter: false).ids.sort)
     assert_empty(Book.in_order_of(:nullable_status, [:bogus]).ids)
+  end
+
+  def test_in_order_of_serializes_values_once
+    model = Class.new(Book) do
+      def self.name = "BookWithSerializedFormat"
+
+      serialize :format, coder: JSON
+    end
+    model.destroy_all
+    paperback = model.create!(format: { "type" => "paperback" })
+    ebook = model.create!(format: { "type" => "ebook" })
+
+    books = model.in_order_of(:format, [{ "type" => "ebook" }, { "type" => "paperback" }])
+
+    assert_equal([ebook.id, paperback.id], books.ids)
   end
 
   def test_in_order_of_with_array_values
@@ -198,6 +242,47 @@ class FieldOrderedValuesTest < ActiveRecord::TestCase
         .in_order_of(:book_format, order)
 
       assert_equal(order, books.map(&:book_format))
+    end
+
+    def test_in_order_of_with_column_from_cte_and_out_of_bound_integer
+      Book.destroy_all
+      Book.create!(id: 1, format: "paperback")
+
+      max_integer = Book.type_for_attribute(:id).send(:max_value)
+      order = [max_integer, 1]
+
+      cte = Book.select(:id, :format)
+
+      books = Book
+        .with(cte_books: cte)
+        .from("cte_books")
+        .select(:id, :format)
+        .in_order_of(:id, order)
+
+      assert_equal([1], books.map(&:id))
+    end
+
+    def test_in_order_of_with_column_from_cte_serializes_custom_attribute_values
+      model = Class.new(Book) do
+        def self.name = "BookWithSerializedFormat"
+
+        attribute :format, FormatType.new
+      end
+
+      model.destroy_all
+      model.create!(format: "paperback")
+      model.create!(format: "ebook")
+      model.create!(format: "hardcover")
+
+      order = [FormatValue["hardcover"], FormatValue["paperback"], FormatValue["ebook"]]
+
+      books = model
+        .with(cte_books: model.select(:id, :format))
+        .from("cte_books")
+        .select(:id, :format)
+        .in_order_of(:format, order)
+
+      assert_equal(order, books.map(&:format))
     end
   end
 end

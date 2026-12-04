@@ -476,7 +476,7 @@ cases. In fact, Rails provides the following classes for you to inherit from:
 * [`ActionDispatch::SystemTestCase`](https://api.rubyonrails.org/classes/ActionDispatch/SystemTestCase.html)
 * [`Rails::Generators::TestCase`](https://api.rubyonrails.org/classes/Rails/Generators/TestCase.html)
 
-Each of these classes include `Minitest::Assertions`, allowing us to use all of
+Each of these classes includes `Minitest::Assertions`, allowing us to use all of
 the basic assertions in your tests.
 
 TIP: For more information on `minitest`, refer to the [minitest
@@ -1008,7 +1008,7 @@ post articles_url, params: { article: { body: "Rails is awesome!", title: "Hello
 ### HTTP Request Types for Functional Tests
 
 If you're familiar with the HTTP protocol, you'll know that `get` is a type of
-request. There are 6 request types supported in Rails functional tests:
+request. There are 7 request types supported in Rails functional tests:
 
 * `get`
 * `post`
@@ -1016,6 +1016,19 @@ request. There are 6 request types supported in Rails functional tests:
 * `put`
 * `head`
 * `delete`
+* `query`
+
+The `query` helper issues an HTTP QUERY request
+([RFC 10008](https://www.rfc-editor.org/rfc/rfc10008)) and sends `params` as
+the request body, matching how QUERY carries its query in the request content:
+
+```ruby
+test "can search articles" do
+  query articles_search_url, params: { q: "Rails" }
+
+  assert_response :success
+end
+```
 
 All of the request types have equivalent methods that you can use. In a typical
 CRUD application you'll be using `post`, `get`, `put`, and `delete` most
@@ -1025,6 +1038,54 @@ NOTE: Functional tests do not verify whether the specified request type is
 accepted by the action; instead, they focus on the result. For testing the
 request type, request tests are available, making your tests more purposeful.
 
+### Testing JSON Requests
+
+When testing a request, Action Dispatch serializes the `:params` argument based
+on an optional `:as` argument that specifies the content type. For example, when
+`:as` is set to `:json`, Action Dispatch encodes the `:params` argument into the
+request body as JSON. When asserting the response, the
+[`ActionDispatch::TestResponse#parsed_body`](https://api.rubyonrails.org/classes/ActionDispatch/TestResponse.html#method-i-parsed_body)
+method parses the response body into a
+[`HashWithIndifferentAccess`](https://api.rubyonrails.org/classes/ActiveSupport/HashWithIndifferentAccess.html):
+
+```ruby
+test "should create an Article with JSON" do
+  post articles_path, as: :json, params: {
+    article: { body: "Rails is awesome!", title: "Hello Rails" }
+  }
+
+  assert_equal "Rails is awesome!", response.parsed_body[:body]
+  assert_equal "Hello Rails", response.parsed_body[:title]
+end
+```
+
+Since `response.parsed_body` returns a `HashWithIndifferentAccess` for JSON
+responses, tests can combine Ruby [pattern
+matching](https://docs.ruby-lang.org/en/master/syntax/pattern_matching_rdoc.html)
+with Minitest's
+[`assert_pattern`](https://docs.seattlerb.org/minitest/Minitest/Assertions.html#method-i-assert_pattern)
+assertion:
+
+```ruby
+test "should create an Article with JSON" do
+  post articles_path, as: :json, params: {
+    article: { body: "Rails is awesome!", title: "Hello Rails" }
+  }
+
+  assert_pattern do
+    response.parsed_body => { body: "Rails is awesome!", title: /hello rails/i }
+  end
+end
+```
+
+Test request encoding and response parsing is configurable, and can be
+configuring with
+[`ActionDispatch::IntegrationTest.register_encoder`](https://api.rubyonrails.org/classes/ActionDispatch/IntegrationTest/Behavior/ClassMethods.html#method-i-register_encoder).
+The `register_encoder` method accepts a two callable options. The
+`:param_encoder` option controls how the `:params` option is encoded into the
+request, and the `:response_parser` option controls how the body is parsed from
+the response.
+
 ### Testing XHR (AJAX) Requests
 
 An AJAX request (Asynchronous JavaScript and XML) is a technique where content is
@@ -1032,7 +1093,7 @@ fetched from the server using asynchronous HTTP requests and the relevant parts
 of the page are updated without requiring a full page load.
 
 To test AJAX requests, you can specify the `xhr: true` option to `get`, `post`,
-`patch`, `put`, and `delete` methods. For example:
+`patch`, `put`, `delete`, and `query` methods. For example:
 
 ```ruby
 test "AJAX request" do
@@ -1182,7 +1243,7 @@ message will already be implemented in your `create` action.
 
 ### Tests for `show`, `update`, and `delete` Actions
 
-So far in the guide tests for the `:index` as well as the`:create` action have
+So far in the guide tests for the `:index` as well as the `:create` action have
 been outlined. What about the other actions?
 
 You can write a test for `:show` as follows:
@@ -1226,7 +1287,7 @@ test "should update article" do
 end
 ```
 
-Notice that there is some duplication in these three tests - they both access
+Notice that there is some duplication in these three tests - they all access
 the same article fixture data. It is possible to DRY ('Don't Repeat
 Yourself') the implementation by using the `setup` and `teardown` methods
 provided by `ActiveSupport::Callbacks`.
@@ -1406,7 +1467,7 @@ include:
   session.
 
 * [`ActionDispatch::Integration::RequestHelpers`](https://api.rubyonrails.org/classes/ActionDispatch/Integration/RequestHelpers.html)
-  for performing requests.
+  for performing requests. Responses are instances of [`ActionDispatch::TestResponse`](https://api.rubyonrails.org/classes/ActionDispatch/TestResponse.html).
 
 * [`ActionDispatch::TestProcess::FixtureFile`](https://api.rubyonrails.org/classes/ActionDispatch/TestProcess/FixtureFile.html)
   for uploading files.
@@ -1575,9 +1636,9 @@ require "test_helper"
 
 class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   setup do
-      Capybara.server_host = "0.0.0.0" # bind to all interfaces
-      Capybara.app_host = "http://#{IPSocket.getaddress(Socket.gethostname)}" if ENV["SELENIUM_REMOTE_URL"].present?
-    end
+    Capybara.server_host = "0.0.0.0" # bind to all interfaces
+    Capybara.app_host = "http://#{IPSocket.getaddress(Socket.gethostname)}" if ENV["SELENIUM_REMOTE_URL"].present?
+  end
   # ...
 end
 ```
@@ -2053,7 +2114,7 @@ end
 
 ### Testing View Partials
 
-[Partial](layouts_and_rendering.html#using-partials) templates - usually called
+[Partial](action_view_overview.html#partials) templates - usually called
 "partials" - can break the rendering process into more manageable chunks. With
 partials, you can extract sections of code from your views to separate files and
 reuse them in multiple places.
@@ -2257,6 +2318,9 @@ want to have a clean slate outside these test cases, you can reset it manually
 with: `ActionMailer::Base.deliveries.clear`
 
 #### Testing Enqueued Emails
+
+The Active Job railtie adds the assertions for enqueued emails to
+`ActionMailer::TestHelper`.
 
 You can use the `assert_enqueued_email_with` assertion to confirm that the email
 has been enqueued with all of the expected mailer method arguments and/or
@@ -2555,7 +2619,7 @@ config.active_job.queue_adapter = :inline
 
 #### System Tests
 
-In order to clear these files, you use a `after_teardown` callback. Doing it
+In order to clear these files, you use an `after_teardown` callback. Doing it
 there ensures that all connections created during the test are complete and you
 won't receive an error from Active Storage saying it can't find a file.
 

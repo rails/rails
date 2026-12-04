@@ -66,7 +66,9 @@ class PolymorphicRoutesTest < ActionController::TestCase
   Routes.draw { }
   include Routes.url_helpers
 
-  default_url_options[:host] = "example.com"
+  def default_url_options
+    { host: "example.com" }
+  end
 
   def setup
     super
@@ -83,7 +85,7 @@ class PolymorphicRoutesTest < ActionController::TestCase
   end
 
   def assert_url(url, args)
-    host = self.class.default_url_options[:host]
+    host = default_url_options[:host]
 
     assert_equal url.delete_prefix("http://#{host}"), polymorphic_path(args)
     assert_equal url, polymorphic_url(args)
@@ -312,6 +314,21 @@ class PolymorphicRoutesTest < ActionController::TestCase
     end
   end
 
+  def test_helpers_prefixed_with_edit_and_new_go_through_overridden_polymorphic_path_and_url
+    with_test_routes do
+      @project.save
+      actions = []
+      define_singleton_method(:polymorphic_path) { |record, options = {}| actions << options[:action]; super(record, options) }
+      define_singleton_method(:polymorphic_url) { |record, options = {}| actions << options[:action]; super(record, options) }
+
+      assert_equal "/projects/#{@project.id}/edit", edit_polymorphic_path(@project)
+      assert_equal "http://example.com/projects/#{@project.id}/edit", edit_polymorphic_url(@project)
+      assert_equal "/projects/#{@project.id}/tasks/new", new_polymorphic_path([@project, :task])
+      assert_equal "http://example.com/projects/new", new_polymorphic_url(Project)
+      assert_equal %w[edit edit new new], actions
+    end
+  end
+
   def test_url_helper_with_url_options
     with_test_routes do
       @project.save
@@ -379,6 +396,24 @@ class PolymorphicRoutesTest < ActionController::TestCase
   def test_new_with_array_and_namespace
     with_admin_test_routes do
       assert_equal "http://example.com/admin/projects/new", polymorphic_url([:admin, @project], action: "new")
+    end
+  end
+
+  def test_symbol_action_with_array
+    with_test_routes do
+      @project.save
+      @task.save
+      assert_equal "/projects/#{@project.id}/tasks/#{@task.id}/edit", polymorphic_path([@project, @task], action: :edit)
+      assert_equal "http://example.com/projects/#{@project.id}/tasks/#{@task.id}/edit", polymorphic_url([@project, @task], action: :edit)
+      assert_equal "/projects/#{@project.id}/tasks/new", polymorphic_path([@project, Task], action: :new)
+    end
+  end
+
+  def test_symbol_action_with_array_and_namespace
+    with_admin_test_routes do
+      assert_equal "/admin/projects/new", polymorphic_path([:admin, @project], action: :new)
+      @project.save
+      assert_equal "http://example.com/admin/projects/#{@project.id}/edit", polymorphic_url([:admin, @project], action: :edit)
     end
   end
 
@@ -741,7 +776,7 @@ class PolymorphicPathRoutesTest < PolymorphicRoutesTest
   attr_accessor :controller
 
   def assert_url(url, args)
-    host = self.class.default_url_options[:host]
+    host = default_url_options[:host]
 
     assert_equal url.delete_prefix("http://#{host}"), url_for(args)
   end

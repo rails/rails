@@ -3,6 +3,7 @@
 require "abstract_unit"
 
 class DebugExceptionsTest < ActionDispatch::IntegrationTest
+  CSP_NONCE = "iyhD0Yc0W+c="
   InterceptedErrorInstance = StandardError.new
 
   class CustomActionableError < StandardError
@@ -136,6 +137,13 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  def csp_nonce_headers(generator = ->(_) { CSP_NONCE })
+    {
+      "action_dispatch.show_exceptions" => :all,
+      "action_dispatch.content_security_policy_nonce_generator" => generator
+    }
+  end
+
   def self.build_app(app, *args)
     Rack::Lint.new(
       ActionDispatch::DebugExceptions.new(
@@ -147,6 +155,11 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
   Interceptor = proc { |request, exception| request.set_header("int", exception) }
   BadInterceptor = proc { |request, exception| raise "bad" }
   RoutesApp = Struct.new(:routes).new(SharedTestRoutes)
+
+  # Gives the "displays routes in a table" test below something to find.
+  append_routes(SharedTestRoutes) do
+    get "/debug_exceptions/routing_table(/:id)(.:format)", to: "debug_exceptions#routing_table"
+  end
   ProductionApp  = build_app(Boomer.new(false), RoutesApp)
   DevelopmentApp = build_app(Boomer.new(true), RoutesApp)
   InterceptedApp = build_app(Boomer.new(true), RoutesApp, :default, [Interceptor])
@@ -196,8 +209,8 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     @app = DevelopmentApp
     get "/pass", headers: { "action_dispatch.show_exceptions" => :all }
     routing_table = body[/route_table.*<.table>/m]
-    assert_match "/:controller(/:action)(.:format)", routing_table
-    assert_match ":controller#:action", routing_table
+    assert_match "/debug_exceptions/routing_table(/:id)(.:format)", routing_table
+    assert_match "debug_exceptions#routing_table", routing_table
     assert_no_match "&lt;|&gt;", routing_table, "there should not be escaped HTML in the output"
   end
 
@@ -996,7 +1009,7 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     get "/", headers: { "action_dispatch.show_exceptions" => :all }
     assert_response 500
 
-    assert_match %r{<button onclick="copyAsText\.bind\(this\)\(\)">Copy as text</button>}, body
+    assert_match %r{<button data-copy-on-click>Copy as text</button>}, body
     assert_match %r{<textarea hidden id="exception-message-for-copy">.*RuntimeError \(puke}m, body
   end
 
@@ -1134,6 +1147,46 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
         result = debug_view.send(:translate_path_for_editor, path)
         assert_equal path, result
       end
+    end
+  end
+
+  test "applies CSP nonce to inline scripts and styles" do
+    @app = DevelopmentApp
+
+    get "/nested_exceptions", headers: csp_nonce_headers
+
+    assert_match %(<meta name="csp-nonce" content="#{CSP_NONCE}">), body
+    assert_no_match %r{<(script|style)>}, body
+  end
+
+  test "applies CSP nonce to the routes table when a RoutingError occurs" do
+    @app = DevelopmentApp
+
+    get "/pass", headers: csp_nonce_headers
+
+    assert_no_match %r{<script>}, body
+  end
+
+  test "renders when the CSP nonce generator raises" do
+    @app = DevelopmentApp
+
+    get "/", headers: csp_nonce_headers(->(_) { raise "nonce boom" })
+
+    assert_response 500
+    assert_match "puke", body
+  end
+
+  test "does not use inline event handlers or style attributes" do
+    @app = DevelopmentApp
+
+    %w[/nested_exceptions /pass].each do |path|
+      get path, headers: { "action_dispatch.show_exceptions" => :all }
+
+      assert_select "[style]", false, "inline style attribute on #{path}"
+      assert_empty(
+        css_select("*").select { |el| el.attribute_nodes.any? { _1.name.start_with?("on") } },
+        "inline event handler on #{path}"
+      )
     end
   end
 end

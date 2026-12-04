@@ -374,6 +374,10 @@ class FinderTest < ActiveRecord::TestCase
     assert_equal true, Topic.order(Arel.sql("invalid sql here")).exists?
   end
 
+  def test_exists_with_fallback_order
+    assert_equal true, Topic.fallback_order(Arel.sql("invalid sql here")).exists?
+  end
+
   def test_exists_with_large_number
     assert_equal true, Topic.where(id: [1, 9223372036854775808]).exists?
     assert_equal true, Topic.where(id: 1..9223372036854775808).exists?
@@ -771,6 +775,39 @@ class FinderTest < ActiveRecord::TestCase
     assert_equal(topics(:second).title, topics.first.title)
   end
 
+  def test_find_with_prepared_select_statement_given_as_sql_literal
+    topics = Topic.find_by_sql [Arel.sql("SELECT * FROM topics WHERE author_name = ?"), "Mary"]
+
+    assert_equal(1, topics.size)
+    assert_equal(topics(:second).title, topics.first.title)
+  end
+
+  if ActiveRecord::Base.lease_connection.prepared_statements
+    def test_find_by_sql_with_positional_placeholder_binds_the_value
+      payload = capture_query_payload("Topic Load") do
+        Topic.find_by_sql ["SELECT * FROM topics WHERE author_name = ?", "Mary"]
+      end
+      assert_equal ["Mary"], payload[:binds]
+      assert_no_match(/'Mary'/, payload[:sql])
+    end
+
+    def test_find_by_sql_with_named_placeholder_binds_the_value
+      payload = capture_query_payload("Topic Load") do
+        Topic.find_by_sql ["SELECT * FROM topics WHERE author_name = :name", { name: "Mary" }]
+      end
+      assert_equal ["Mary"], payload[:binds]
+      assert_no_match(/'Mary'/, payload[:sql])
+    end
+
+    def test_count_by_sql_with_positional_placeholder_binds_the_value
+      payload = capture_query_payload("Topic Count") do
+        Topic.count_by_sql ["SELECT COUNT(*) FROM topics WHERE author_name = ?", "Mary"]
+      end
+      assert_equal ["Mary"], payload[:binds]
+      assert_no_match(/'Mary'/, payload[:sql])
+    end
+  end
+
   def test_find_by_sql_with_sti_on_joined_table
     accounts = Account.find_by_sql("SELECT * FROM accounts INNER JOIN companies ON companies.id = accounts.firm_id")
     assert_equal [Account], accounts.collect(&:class).uniq
@@ -1151,7 +1188,7 @@ class FinderTest < ActiveRecord::TestCase
     end
   end
 
-  def first_with_at_least_query_constraints
+  def test_first_with_at_least_query_constraints
     ordered_edge = Class.new(Edge) do
       query_constraints "source_id"
     end
@@ -1520,6 +1557,33 @@ class FinderTest < ActiveRecord::TestCase
     assert_equal customers(:david), found_customer
   end
 
+  def test_hash_condition_find_with_aggregate_having_one_mapping_within_range
+    balance = customers(:david).balance
+    start_balance = Money.new(balance.amount - 1)
+    end_balance = Money.new(balance.amount + 1)
+
+    found_customer = Customer.where(balance: start_balance..end_balance).first
+    assert_equal customers(:david), found_customer
+  end
+
+  def test_hash_condition_find_with_aggregate_having_one_mapping_within_exclusive_range
+    found_customer = Customer.where(balance: Money.new(49)..Money.new(50)).first
+    assert_equal customers(:david), found_customer
+
+    found_customer = Customer.where(balance: Money.new(49)...Money.new(50)).first
+    assert_nil found_customer
+  end
+
+  def test_hash_condition_find_with_aggregate_having_one_mapping_within_beginless_range
+    found_customers = Customer.where(balance: ..Money.new(1)).order(:id)
+    assert_equal [customers(:barney), customers(:mary)], found_customers
+  end
+
+  def test_hash_condition_find_with_aggregate_having_one_mapping_within_endless_range
+    found_customers = Customer.where(balance: Money.new(50)..).order(:id)
+    assert_equal [customers(:david), customers(:zaphod)], found_customers
+  end
+
   def test_hash_condition_find_with_aggregate_having_three_mappings_array
     david_address = customers(:david).address
     zaphod_address = customers(:zaphod).address
@@ -1666,6 +1730,10 @@ class FinderTest < ActiveRecord::TestCase
     assert_equal(2, Entrant.count_by_sql(["SELECT COUNT(*) FROM entrants WHERE id > ?", 1]))
 
     assert_async_equal 2, Entrant.async_count_by_sql(["SELECT COUNT(*) FROM entrants WHERE id > ?", 1])
+  end
+
+  def test_count_by_sql_with_sql_literal
+    assert_equal(1, Entrant.count_by_sql([Arel.sql("SELECT COUNT(*) FROM entrants WHERE id > ?"), 2]))
   end
 
   def test_find_by_one_attribute
@@ -2102,7 +2170,7 @@ class FinderTest < ActiveRecord::TestCase
   test "find with a multiple sets of composite primary key wrapped in an array ordered" do
     books = [cpk_books(:cpk_great_author_first_book), cpk_books(:cpk_great_author_second_book)]
 
-    assert_equal books.map(&:id), Cpk::Book.order(author_id: :asc).find(books.map(&:id)).map(&:id)
+    assert_equal books.map(&:id), Cpk::Book.order(author_id: :asc, id: :asc).find(books.map(&:id)).map(&:id)
   end
 
   test "find with multiple sets of composite primary key given as strings" do
@@ -2110,6 +2178,19 @@ class FinderTest < ActiveRecord::TestCase
     string_ids = books.map { |book| book.id.map(&:to_s) }
 
     assert_equal books.map(&:id), Cpk::Book.find(string_ids).map(&:id)
+  end
+
+  test "find with multiple sets of composite primary keys and select" do
+    books = [cpk_books(:cpk_great_author_first_book), cpk_books(:cpk_great_author_second_book)]
+    ids = books.map(&:id)
+
+    # Exercises find_some_ordered
+    found_books = Cpk::Book.select(:title).find(ids)
+    assert_equal books, found_books
+
+    # Exercises find_some (with explicit order)
+    found_books = Cpk::Book.select(:title).order(author_id: :asc, id: :asc).find(ids)
+    assert_equal books, found_books
   end
 
   test "#find_by with composite primary key" do
@@ -2135,5 +2216,16 @@ class FinderTest < ActiveRecord::TestCase
           "MercedesCar"
         end
       end)
+    end
+
+    def capture_query_payload(name)
+      payload = nil
+      subscription = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, event_payload|
+        payload = event_payload if event_payload[:name] == name
+      end
+      yield
+      payload
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscription) if subscription
     end
 end

@@ -3,35 +3,44 @@
 module ActiveRecord
   module Associations
     class DisableJoinsAssociationScope < AssociationScope # :nodoc:
-      def scope(association)
+      # The ids a link of the chain is looked up by, plucked from the previous
+      # link, and how strongly that link ordered them.
+      Lookup = Data.define(:ids, :order_rank) # :nodoc:
+
+      def scope(association, routes = nil)
         source_reflection = association.reflection
         owner = association.owner
         unscoped = association.klass.unscoped
-        reverse_chain = get_chain(source_reflection, association, unscoped.alias_tracker).reverse
+        routes ||= source_reflection.association_route_chain(origin_class: owner.class, destination_class: association.klass)
+        reverse_chain = get_chain(source_reflection, association, unscoped, routes).reverse
 
-        last_reflection, last_ordered, last_join_ids = last_scope_chain(reverse_chain, owner)
+        first_route = reverse_chain.first.association_route
+        lookup = Lookup.new(ids: [first_route.origin_key.value_of(owner)], order_rank: 0)
 
-        add_constraints(last_reflection, last_reflection.join_primary_key, last_join_ids, owner, last_ordered)
+        reverse_chain.each_cons(2) do |reflection, next_reflection|
+          records = add_constraints(reflection, lookup, owner, head: false)
+          lookup = Lookup.new(
+            ids: records.pluck(next_reflection.association_route.origin_key.name),
+            order_rank: order_rank(records)
+          )
+        end
+
+        add_constraints(reverse_chain.last, lookup, owner, head: true)
       end
 
       private
-        def last_scope_chain(reverse_chain, owner)
-          first_item = reverse_chain.shift
-          first_scope = [first_item, false, [owner._read_attribute(first_item.join_foreign_key)]]
+        def add_constraints(reflection, lookup, owner, head:)
+          route = reflection.association_route
+          key = route.destination_key.name
+          scope = reflection.build_scope(reflection.aliased_table)
+          predicate = scope.where(key => lookup.ids).where_clause.ast
+          scope._where!(query_constraint(predicate))
+          key_clause = scope.where_clause
 
-          reverse_chain.inject(first_scope) do |(reflection, ordered, join_ids), next_reflection|
-            key = reflection.join_primary_key
-            records = add_constraints(reflection, key, join_ids, owner, ordered)
-            foreign_key = next_reflection.join_foreign_key
-            record_ids = records.pluck(foreign_key)
-            records_ordered = records && records.order_values.any?
-
-            [next_reflection, records_ordered, record_ids]
+          route.destination_fixed_values.each do |column, value|
+            scope._where!(column => value)
           end
-        end
-
-        def add_constraints(reflection, key, join_ids, owner, ordered)
-          scope = reflection.build_scope(reflection.aliased_table).where(key => join_ids)
+          type_clause = scope.where_clause - key_clause
 
           relation = reflection.klass.scope_for_association
           scope.merge!(
@@ -40,18 +49,45 @@ module ActiveRecord
 
           scope = reflection.constraints.inject(scope) do |memo, scope_chain_item|
             item = eval_scope(reflection, scope_chain_item, owner)
+            # As in AssociationScope, the rest of the association's own scope goes to
+            # the query that loads the records, which is that of the last link here.
+            if head && scope_chain_item == reflection.scope
+              scope.merge! item.except(:where, :includes, :unscope, :order)
+            end
+            reflection.all_includes do
+              scope.includes_values |= item.includes_values
+            end
             scope.unscope!(*item.unscope_values)
             scope.where_clause += item.where_clause
             scope.order_values = item.order_values | scope.order_values
+            scope.fallback_order_values = item.fallback_order_values | scope.fallback_order_values
             scope
           end
+          reflection.keep_owner_conditions(scope, key_clause, type_clause)
 
-          if scope.order_values.empty? && ordered
-            split_scope = DisableJoinsAssociationRelation.create(scope.model, key, join_ids)
+          if order_rank(scope) < lookup.order_rank
+            split_scope = DisableJoinsAssociationRelation.create(scope.model, key, lookup.ids)
             split_scope.where_clause += scope.where_clause
+            # Reordering by the key in Ruby needs the key and all the records loaded,
+            # and `unscope` is already applied to the where clause.
+            split_scope.merge!(scope.except(:where, :unscope, :order, :fallback_order, :limit, :offset, :select))
             split_scope
           else
             scope
+          end
+        end
+
+        # How strongly a link is ordered: not at all, only by a fallback order, or by
+        # an explicit one. A link keeps the order of the previous one unless it is
+        # ordered at least as strongly, as an explicit order on any link of a joined
+        # chain takes over from the default ones.
+        def order_rank(scope)
+          if !scope.order_values.empty?
+            2
+          elsif !scope.fallback_order_values.empty?
+            1
+          else
+            0
           end
         end
     end

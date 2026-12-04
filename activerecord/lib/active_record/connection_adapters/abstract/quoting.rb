@@ -4,7 +4,8 @@ require "active_support/core_ext/big_decimal/conversions"
 
 module ActiveRecord
   module ConnectionAdapters # :nodoc:
-    # = Active Record Connection Adapters \Quoting
+    # Active Record Connection Adapters \Quoting
+    # ==========================================
     module Quoting
       extend ActiveSupport::Concern
 
@@ -12,8 +13,10 @@ module ActiveRecord
         # Regexp for column names (with or without a table name prefix).
         # Matches the following:
         #
-        #   "#{table_name}.#{column_name}"
-        #   "#{column_name}"
+        # ```
+        # "#{table_name}.#{column_name}"
+        # "#{column_name}"
+        # ```
         def column_name_matcher
           /
             \A
@@ -32,14 +35,16 @@ module ActiveRecord
         # Regexp for column names with order (with or without a table name prefix,
         # with or without various order modifiers). Matches the following:
         #
-        #   "#{table_name}.#{column_name}"
-        #   "#{table_name}.#{column_name} #{direction}"
-        #   "#{table_name}.#{column_name} #{direction} NULLS FIRST"
-        #   "#{table_name}.#{column_name} NULLS LAST"
-        #   "#{column_name}"
-        #   "#{column_name} #{direction}"
-        #   "#{column_name} #{direction} NULLS FIRST"
-        #   "#{column_name} NULLS LAST"
+        # ```
+        # "#{table_name}.#{column_name}"
+        # "#{table_name}.#{column_name} #{direction}"
+        # "#{table_name}.#{column_name} #{direction} NULLS FIRST"
+        # "#{table_name}.#{column_name} NULLS LAST"
+        # "#{column_name}"
+        # "#{column_name} #{direction}"
+        # "#{column_name} #{direction} NULLS FIRST"
+        # "#{column_name} NULLS LAST"
+        # ```
         def column_name_with_order_matcher
           /
             \A
@@ -65,10 +70,32 @@ module ActiveRecord
         def quote_table_name(table_name)
           quote_column_name(table_name)
         end
+
+        private
+          QUOTED_NAMES_CACHE_LIMIT = 1_000
+          private_constant :QUOTED_NAMES_CACHE_LIMIT
+          QUOTED_NAMES_CACHE_BYTESIZE_LIMIT = 1_024
+          private_constant :QUOTED_NAMES_CACHE_BYTESIZE_LIMIT
+
+          # Quoted names are cached, but names can also come from user input,
+          # for example <tt>order(params[:sort] => :asc)</tt>. Stop caching
+          # new names once the cache is full or a name or its quoted form is too
+          # large, so the cache can't grow without limit.
+          def cache_quoted_name(cache, name)
+            cache[name] || begin
+              quoted = yield.freeze
+              if cache.size < QUOTED_NAMES_CACHE_LIMIT &&
+                  name.to_s.bytesize <= QUOTED_NAMES_CACHE_BYTESIZE_LIMIT &&
+                  quoted.bytesize <= QUOTED_NAMES_CACHE_BYTESIZE_LIMIT
+                cache[name] = quoted
+              end
+              quoted
+            end
+          end
       end
 
       # Quotes the column value to help prevent
-      # {SQL injection attacks}[https://en.wikipedia.org/wiki/SQL_injection].
+      # [SQL injection attacks](https://en.wikipedia.org/wiki/SQL_injection).
       def quote(value)
         case value
         when String, Symbol
@@ -88,7 +115,7 @@ module ActiveRecord
         end
       end
 
-      # Cast a +value+ to a type that the database understands. For example,
+      # Cast a `value` to a type that the database understands. For example,
       # SQLite does not understand dates, so this method will convert a Date
       # to a String.
       def type_cast(value)
@@ -198,7 +225,7 @@ module ActiveRecord
       def sanitize_as_sql_comment(value) # :nodoc:
         # Sanitize a string to appear within an SQL comment
         # For compatibility, this also surrounding "/*+", "/*", and "*/"
-        # charcacters, possibly with single surrounding space.
+        # characters, possibly with single surrounding space.
         # Then follows that by replacing any internal "*/" or "/*" with
         # "* /" or "/ *"
         comment = value.to_s.dup
@@ -209,7 +236,9 @@ module ActiveRecord
       end
 
       def type_casted_binds(binds) # :nodoc:
-        binds&.map do |value|
+        return binds if binds.nil? || binds.empty?
+
+        binds.map do |value|
           if ActiveModel::Attribute === value
             type_cast(value.value_for_database)
           else

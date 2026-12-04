@@ -7,6 +7,8 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
   module ActiveRecord
     class Migration
       class CheckConstraintTest < ActiveRecord::TestCase
+        skip_under_ractor_proxy
+
         include SchemaDumpingHelper
 
         class Trade < ActiveRecord::Base
@@ -118,10 +120,13 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
 
         def test_add_check_constraint_with_if_not_exists_options
           @connection.add_check_constraint :trades, "quantity > 0"
+          assert_equal 1, @connection.check_constraints("trades").size
 
           assert_nothing_raised do
             @connection.add_check_constraint :trades, "quantity > 0", if_not_exists: true
           end
+
+          assert_equal 1, @connection.check_constraints("trades").size
         end
 
         if supports_non_unique_constraint_name?
@@ -185,6 +190,40 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
             assert @connection.check_constraint_exists?(:trades, name: "quantity_check", validate: true)
           end
 
+          def test_add_check_constraint_with_if_not_exists_ignores_validate_of_existing_constraint
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", validate: false
+
+            assert_nothing_raised do
+              @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", validate: true, if_not_exists: true
+            end
+            assert_not_predicate @connection.check_constraints("trades").first, :validated?
+
+            @connection.validate_check_constraint :trades, name: "quantity_check"
+
+            assert_nothing_raised do
+              @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", validate: false, if_not_exists: true
+            end
+            assert_predicate @connection.check_constraints("trades").first, :validated?
+          end
+
+          def test_remove_check_constraint_ignores_validate_of_existing_constraint
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", validate: false
+            @connection.validate_check_constraint :trades, name: "quantity_check"
+
+            @connection.remove_check_constraint :trades, "quantity > 0", name: "quantity_check", validate: false
+
+            assert_empty @connection.check_constraints("trades")
+          end
+
+          def test_remove_check_constraint_with_if_exists_ignores_validate_of_existing_constraint
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", validate: false
+            @connection.validate_check_constraint :trades, name: "quantity_check"
+
+            @connection.remove_check_constraint :trades, "quantity > 0", name: "quantity_check", validate: false, if_exists: true
+
+            assert_empty @connection.check_constraints("trades")
+          end
+
           def test_validate_non_existing_check_constraint_raises
             assert_raises ArgumentError do
               @connection.validate_check_constraint :trades, name: "quantity_check"
@@ -216,6 +255,185 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
 
             cc = check_constraints.first
             assert_predicate cc, :validated?
+          end
+        end
+
+        if ActiveRecord::Base.lease_connection.supports_enforced_check_constraints?
+          def test_enforced_check_constraint_default
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
+
+            assert_predicate @connection.check_constraints("trades").first, :enforced?
+          end
+
+          def test_not_enforced_check_constraint
+            assert_queries_match(/CHECK \(quantity > 0\) NOT ENFORCED\z/) do
+              @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
+            end
+
+            check_constraints = @connection.check_constraints("trades")
+            assert_equal 1, check_constraints.size
+
+            cc = check_constraints.first
+            assert_equal "quantity > 0", cc.expression
+            assert_not_predicate cc, :enforced?
+            assert_not_predicate cc, :validate?
+            assert @connection.check_constraint_exists?(:trades, name: "quantity_check", enforced: false)
+            assert_not @connection.check_constraint_exists?(:trades, name: "quantity_check", enforced: true)
+          end
+
+          def test_not_enforced_check_constraint_allows_invalid_values
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
+
+            assert_nothing_raised do
+              Trade.create!(quantity: -1)
+            end
+          end
+
+          def test_not_enforced_check_constraint_with_validate_false
+            assert_queries_match(/CHECK \(quantity > 0\) NOT ENFORCED NOT VALID\z/) do
+              @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false, validate: false
+            end
+
+            cc = @connection.check_constraints("trades").first
+            assert_not_predicate cc, :enforced?
+            assert_not_predicate cc, :validate?
+          end
+
+          # PostgreSQL marks NOT ENFORCED constraints as NOT VALID internally, overriding `validate: true`.
+          def test_not_enforced_check_constraint_with_validate_true
+            assert_queries_match(/CHECK \(quantity > 0\) NOT ENFORCED\z/) do
+              @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false, validate: true
+            end
+
+            cc = @connection.check_constraints("trades").first
+            assert_not_predicate cc, :enforced?
+            assert_not_predicate cc, :validate?
+          end
+
+          def test_not_enforced_check_constraint_with_validate_true_and_if_not_exists
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false, validate: true
+
+            assert_nothing_raised do
+              @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false, validate: true, if_not_exists: true
+            end
+            assert_equal 1, @connection.check_constraints("trades").size
+          end
+
+          def test_create_table_with_not_enforced_check_constraint
+            @connection.create_table :test_check_constraints, force: true do |t|
+              t.integer :quantity
+              t.check_constraint "quantity > 0", name: "quantity_check", enforced: false
+            end
+
+            cc = @connection.check_constraints("test_check_constraints").first
+            assert_not_predicate cc, :enforced?
+          ensure
+            @connection.drop_table :test_check_constraints, if_exists: true
+          end
+
+          # PostgreSQL marks NOT ENFORCED constraints as NOT VALID, so they are dumped after the table.
+          def test_schema_dumping_with_enforced_false
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
+
+            output = dump_table_schema "trades"
+
+            assert_match %r{\s+add_check_constraint "trades", "quantity > 0", name: "quantity_check", validate: false, enforced: false$}, output
+          end
+        end
+
+        if ActiveRecord::Base.lease_connection.supports_altering_enforced_check_constraints?
+          def test_change_check_constraint_enforced_to_not_enforced
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
+
+            assert_queries_match(/ALTER CONSTRAINT "quantity_check" NOT ENFORCED\z/) do
+              @connection.change_check_constraint :trades, name: "quantity_check", enforced: false
+            end
+
+            cc = @connection.check_constraints("trades").first
+            assert_not_predicate cc, :enforced?
+            assert_not_predicate cc, :validate?
+          end
+
+          def test_change_check_constraint_not_enforced_to_enforced
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
+
+            assert_queries_match(/ALTER CONSTRAINT "quantity_check" ENFORCED\z/) do
+              @connection.change_check_constraint :trades, name: "quantity_check", enforced: true
+            end
+
+            cc = @connection.check_constraints("trades").first
+            assert_predicate cc, :enforced?
+            assert_predicate cc, :validate?
+          end
+
+          def test_change_check_constraint_to_enforced_checks_existing_rows
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
+            @connection.execute("INSERT INTO trades (quantity) VALUES (-1)")
+
+            assert_raises(ActiveRecord::CheckViolation) do
+              @connection.transaction(requires_new: true) do
+                @connection.change_check_constraint :trades, name: "quantity_check", enforced: true
+              end
+            end
+
+            assert_not_predicate @connection.check_constraints("trades").first, :enforced?
+          end
+
+          def test_change_check_constraint_by_expression
+            @connection.add_check_constraint :trades, "quantity > 0"
+
+            @connection.change_check_constraint :trades, expression: "quantity > 0", enforced: false
+
+            assert_not_predicate @connection.check_constraints("trades").first, :enforced?
+          end
+
+          def test_change_check_constraint_raises_without_enforced
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
+
+            error = assert_raises(ArgumentError) do
+              @connection.change_check_constraint :trades, name: "quantity_check"
+            end
+            assert_match(/enforced/, error.message)
+          end
+
+          def test_remove_check_constraint_after_change_check_constraint
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
+            @connection.change_check_constraint :trades, name: "quantity_check", enforced: true
+
+            @connection.remove_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
+
+            assert_empty @connection.check_constraints("trades")
+          end
+        end
+
+        if current_adapter?(:PostgreSQLAdapter)
+          def test_change_check_constraint_raises_when_unsupported
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
+
+            @connection.stub(:supports_altering_enforced_check_constraints?, false) do
+              error = assert_raises(ArgumentError) do
+                @connection.change_check_constraint :trades, name: "quantity_check", enforced: false
+              end
+              assert_match(/change_check_constraint requires PostgreSQL 19\+/, error.message)
+            end
+          end
+
+          def test_not_enforced_check_constraint_raises_when_unsupported
+            @connection.stub(:supports_enforced_check_constraints?, false) do
+              error = assert_raises(ArgumentError) do
+                @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
+              end
+              assert_match(/NOT ENFORCED check constraints require PostgreSQL 18\+/, error.message)
+
+              assert_raises(ArgumentError) do
+                @connection.create_table :test_check_constraints, force: true do |t|
+                  t.integer :quantity
+                  t.check_constraint "quantity > 0", enforced: false
+                end
+              end
+            end
+          ensure
+            @connection.drop_table :test_check_constraints, if_exists: true
           end
         end
 
@@ -319,6 +537,8 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
   end
 
   class CheckConstraintViolationTest < ActiveRecord::TestCase
+    skip_under_ractor_proxy
+
     self.use_transactional_tests = false
 
     class Trade < ActiveRecord::Base

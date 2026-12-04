@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# :markup: rdoc
+
 require "openssl"
 require "base64"
 require "active_support/core_ext/module/attribute_accessors"
@@ -91,11 +93,9 @@ module ActiveSupport
   class MessageEncryptor < Messages::Codec
     prepend Messages::Rotator
 
-    @use_authenticated_message_encryption = false
+    class_attribute :use_authenticated_message_encryption, instance_accessor: false, instance_predicate: false, default: false
 
     class << self
-      attr_accessor :use_authenticated_message_encryption
-
       def default_cipher # :nodoc:
         if use_authenticated_message_encryption
           "aes-256-gcm"
@@ -262,6 +262,12 @@ module ActiveSupport
 
     def read_message(message, **options) # :nodoc:
       deserialize_with_metadata(decrypt(verify(message)), **options)
+    end
+
+    def freeze # :nodoc:
+      length_of_encoded_iv
+      length_of_encoded_auth_tag
+      super
     end
 
     ActiveSupport::InspectBackport.apply(self)

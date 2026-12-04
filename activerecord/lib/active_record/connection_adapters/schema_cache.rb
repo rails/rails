@@ -77,13 +77,9 @@ module ActiveRecord
       end
 
       def cached?(table_name)
-        if @cache.nil?
-          # If `check_schema_cache_dump_version` is enabled we can't load
-          # the schema cache dump without connecting to the database.
-          unless self.class.check_schema_cache_dump_version
-            @cache = load_cache(nil)
-          end
-        end
+        # If `check_schema_cache_dump_version` is enabled we can't load
+        # the schema cache dump without connecting to the database.
+        cache(nil) unless self.class.check_schema_cache_dump_version
 
         @cache&.cached?(table_name)
       end
@@ -118,7 +114,14 @@ module ActiveRecord
           return unless possible_cache_available?
 
           # Check we can find one
-          return unless new_cache = SchemaCache._load_from(@cache_path)
+          begin
+            return unless new_cache = SchemaCache._load_from(@cache_path)
+          rescue => error
+            # e.g. truncated, or references a class removed by a Rails upgrade.
+            warn "Ignoring #{@cache_path} because it could not be loaded: #{error.class}: #{error.message}"
+            ActiveSupport.error_reporter.report(error, source: "active_record.schema_cache", context: { path: @cache_path })
+            return
+          end
 
           if self.class.check_schema_cache_dump_version
             begin
@@ -223,14 +226,17 @@ module ActiveRecord
       end
     end
 
-    # = Active Record Connection Adapters Schema Cache
+    # Active Record Connection Adapters Schema Cache
+    # ==============================================
     class SchemaCache
       def self._load_from(filename) # :nodoc:
         return unless File.file?(filename)
 
         read(filename) do |file|
           if filename.include?(".dump")
-            Marshal.load(file)
+            Marshal.load(file, freeze: true)
+          elsif filename.include?(".json")
+            JSONSchemaCacheSerializer.load(file)
           else
             YAML.unsafe_load(file)
           end
@@ -287,6 +293,22 @@ module ActiveRecord
         end
       end
 
+      def as_schema_json
+        data = {}
+        encode_with(data)
+        data["data_sources"] = data["data_sources"].select { |_, exists| exists }.keys
+        data
+      end
+
+      def init_from_schema_json(coder, references)
+        @columns          = coder["columns"].transform_values { |columns| columns.map { |i| references[i] } }
+        @columns_hash     = @columns.transform_values { |columns| columns.index_by(&:name) }
+        @primary_keys     = coder["primary_keys"].dup
+        @data_sources     = coder["data_sources"].index_with { true }
+        @indexes          = (coder["indexes"] || {}).transform_values { |indexes| indexes.map { |i| references[i] } }
+        @version          = coder["version"]
+      end
+
       def cached?(table_name)
         @columns.key?(table_name)
       end
@@ -318,7 +340,7 @@ module ActiveRecord
         end
       end
 
-      # Add internal cache for table with +table_name+.
+      # Add internal cache for table with `table_name`.
       def add(pool, table_name)
         pool.with_connection do
           if data_source_exists?(pool, table_name)
@@ -380,7 +402,7 @@ module ActiveRecord
         [@columns, @columns_hash, @primary_keys, @data_sources].sum(&:size)
       end
 
-      # Clear out internal caches for the data source +name+.
+      # Clear out internal caches for the data source `name`.
       def clear_data_source_cache!(_connection, name)
         @columns.delete name
         @columns_hash.delete name
@@ -390,8 +412,25 @@ module ActiveRecord
       end
 
       def add_all(pool) # :nodoc:
-        pool.with_connection do
-          tables_to_cache(pool).each do |table|
+        pool.with_connection do |connection|
+          tables = tables_to_cache(pool)
+
+          tables.each { |table| @data_sources[deep_deduplicate(table)] = true }
+
+          connection.primary_keys(tables).each do |table, primary_keys|
+            primary_key = primary_keys.size > 1 ? primary_keys : primary_keys.first
+            @primary_keys[deep_deduplicate(table)] = deep_deduplicate(primary_key)
+          end
+
+          connection.columns(tables).each do |table, columns|
+            @columns[deep_deduplicate(table)] = deep_deduplicate(columns)
+          end
+
+          connection.indexes(tables).each do |table, indexes|
+            @indexes[deep_deduplicate(table)] = deep_deduplicate(indexes)
+          end
+
+          tables.each do |table|
             add(pool, table)
           end
 
@@ -403,6 +442,8 @@ module ActiveRecord
         open(filename) { |f|
           if filename.include?(".dump")
             f.write(Marshal.dump(self))
+          elsif filename.include?(".json")
+            f.write(JSONSchemaCacheSerializer.dump(self))
           else
             f.write(YAML.dump(self))
           end
@@ -416,8 +457,7 @@ module ActiveRecord
       def marshal_load(array) # :nodoc:
         @version, @columns, _columns_hash, @primary_keys, @data_sources, @indexes, _database_version = array
         @indexes ||= {}
-
-        derive_columns_hash_and_deduplicate_values
+        @columns_hash = @columns.transform_values { |columns| columns.index_by(&:name) }
       end
 
       private
@@ -430,7 +470,7 @@ module ActiveRecord
         end
 
         def ignored_table?(table_name)
-          ActiveRecord.schema_cache_ignored_table?(table_name)
+          ActiveRecord.schema_ignored_table?(table_name)
         end
 
         def derive_columns_hash_and_deduplicate_values

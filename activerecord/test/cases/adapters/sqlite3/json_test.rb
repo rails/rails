@@ -4,6 +4,8 @@ require "cases/helper"
 require "cases/json_shared_test_cases"
 
 class SQLite3JSONTest < ActiveRecord::SQLite3TestCase
+  skip_under_ractor_proxy
+
   include JSONSharedTestCases
 
   def setup
@@ -21,6 +23,12 @@ class SQLite3JSONTest < ActiveRecord::SQLite3TestCase
 
     assert_equal({ "users" => "read", "posts" => ["read", "write"] }, klass.column_defaults["permissions"])
     assert_equal({ "users" => "read", "posts" => ["read", "write"] }, klass.new.permissions)
+  end
+
+  def test_default_with_nested_value_is_not_shared_between_records
+    klass.new.with_defaults["list"] << 1
+
+    assert_equal({ "list" => [] }, klass.new.with_defaults)
   end
 
   def test_default_before_type_cast

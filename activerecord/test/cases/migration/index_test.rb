@@ -5,6 +5,8 @@ require "cases/helper"
 module ActiveRecord
   class Migration
     class IndexTest < ActiveRecord::TestCase
+      skip_under_ractor_proxy
+
       attr_reader :connection, :table_name
 
       def setup
@@ -35,6 +37,17 @@ module ActiveRecord
 
         assert_not connection.index_name_exists?(table_name, "old_idx")
         assert connection.index_name_exists?(table_name, "new_idx")
+      end
+
+      def test_adapter_specific_attributes_are_readable_on_every_adapter
+        connection.add_index(table_name, [:foo, :bar], name: "shared_idx")
+        index = connection.indexes(table_name).find { |i| i.name == "shared_idx" }
+
+        assert_equal({}, index.lengths) unless current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+        assert_equal({}, index.opclasses)
+        assert_nil index.type
+        assert_nil index.include
+        assert_not index.nulls_not_distinct
       end
 
       def test_rename_index_with_symbol
@@ -382,6 +395,16 @@ module ActiveRecord
           connection.disable_index(:testings, "index_testings_on_foo")
 
           assert connection.index_exists?(:testings, :foo, enabled: false)
+        end
+
+        def test_disable_and_enable_index_with_reserved_word_name
+          connection.add_index(:testings, :foo, name: "order")
+
+          connection.disable_index(:testings, "order")
+          assert connection.index_exists?(:testings, :foo, name: "order", enabled: false)
+
+          connection.enable_index(:testings, "order")
+          assert_not connection.index_exists?(:testings, :foo, name: "order", enabled: false)
         end
       end
 

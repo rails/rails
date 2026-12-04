@@ -16,7 +16,7 @@ module ActiveRecord
 
     def first(limit = nil)
       if limit
-        records.limit(limit).first
+        records[0, limit] || []
       else
         records.first
       end

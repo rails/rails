@@ -3,6 +3,13 @@
 module Arel # :nodoc: all
   module Visitors
     class PostgreSQL < Arel::Visitors::ToSql
+      LOCK_CLAUSES = {
+        update: "FOR UPDATE",
+        no_key_update: "FOR NO KEY UPDATE",
+        share: "FOR SHARE",
+        key_share: "FOR KEY SHARE",
+      }.freeze
+
       private
         def visit_Arel_Nodes_UpdateStatement(o, collector)
           collector.retryable = false
@@ -44,17 +51,7 @@ module Arel # :nodoc: all
         # these, we must use a subquery.
         def prepare_update_statement(o)
           if o.key && has_join_sources?(o) && !has_group_by_and_having?(o) && !has_limit_or_offset_or_orders?(o)
-            # Join clauses cannot reference the target table, so alias the
-            # updated table, place the entire relation in the FROM clause, and
-            # add a self-join (which requires the primary key)
-            stmt = o.clone
-            stmt.relation, stmt.wheres = o.relation.clone, o.wheres.clone
-            stmt.relation.right = [stmt.relation.left, *stmt.relation.right]
-            stmt.relation.left = stmt.relation.left.alias("__active_record_update_alias")
-            Array.wrap(o.key).each do |key|
-              stmt.wheres << key.eq(stmt.relation.left[key.name])
-            end
-            stmt
+            prepare_update_statement_with_self_join(o)
           else
             super
           end
@@ -140,8 +137,11 @@ module Arel # :nodoc: all
           visit o.right, collector
         end
 
-        BIND_BLOCK = ActiveSupport::Ractors.shareable_proc { |i| "$#{i}" }
-        private_constant :BIND_BLOCK
+        # Placeholders for the first binds of a query, rather than a new String for every
+        # bind of every query compiled.
+        BIND_PLACEHOLDERS = Array.new(256) { |i| -"$#{i}" }.freeze
+        BIND_BLOCK = ActiveSupport::Ractors.shareable_proc { |i| BIND_PLACEHOLDERS[i] || "$#{i}" }
+        private_constant :BIND_PLACEHOLDERS, :BIND_BLOCK
 
         def bind_block; BIND_BLOCK; end
 

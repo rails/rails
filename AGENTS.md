@@ -98,8 +98,6 @@ This pattern is used throughout the test suite, especially for:
 - `ActionController::Base.with(config_option: value)`
 - Other framework configuration testing
 
-**Requires**: `require "active_support/core_ext/object/with"` at the top of test files.
-
 ## Code Conventions
 
 ### Configuration Flags
@@ -127,9 +125,10 @@ Configuration options follow a consistent pattern across components:
 
 ### Changelog Updates
 
-When fixing bugs or adding features:
+When adding, removing, or changing a feature, or adding a deprecation notice:
 
 - Add an entry to the top of `<component>/CHANGELOG.md`
+- Refactorings, minor bug fixes, and documentation changes generally should not go to the CHANGELOG
 - Format: Brief description, then `*Your Name*` on new line
 - See existing entries for style
 
