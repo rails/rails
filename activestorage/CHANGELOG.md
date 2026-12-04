@@ -1,3 +1,8 @@
+*   Respond with 404 instead of 500 when a blob's signed ID is given as an
+    array or hash parameter.
+
+    *Daniel López Prat*
+
 *   Add `ActiveStorage::Blob#pdf?`
 
     Returns true if the content type is "application/pdf" or a PDF-based file
