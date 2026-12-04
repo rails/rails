@@ -71,13 +71,13 @@ module ActiveStorage::Streaming
       rescue ActiveStorage::FileNotFoundError
         raise if response.committed?
 
-        expires_now
+        no_store
         head :not_found
       rescue
         # Until the first chunk is written, status and caching headers are set
         # but not committed. Change the status to 500 manually.
         unless response.committed?
-          expires_now
+          no_store
           head :internal_server_error
         end
 

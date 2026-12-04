@@ -1,3 +1,12 @@
+*   Prevent caches from storing errors from Active Storage proxy downloads.
+
+    A cache could store a 404 before an upload completed and continue to serve
+    it after the file became available. Active Storage now sends
+    `Cache-Control: no-store` if the download fails before Rails commits the
+    response.
+
+    *Joseph Izaguirre*
+
 *   Add `ActiveStorage::Blob#pdf?`
 
     Returns true if the content type is "application/pdf" or a PDF-based file

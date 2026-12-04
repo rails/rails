@@ -16,7 +16,7 @@ class ActiveStorage::Blobs::ProxyControllerTest < ActionDispatch::IntegrationTes
     assert_equal "max-age=3155695200, public, immutable", response.headers["Cache-Control"]
   end
 
-  test "invalidates cache and returns a 404 if the file is not found on download" do
+  test "returns a 404 with no-store if the file is not found on download" do
     blob = create_file_blob(filename: "racecar.jpg")
     mock_download = lambda do |_|
       raise ActiveStorage::FileNotFoundError.new "File still uploading!"
@@ -25,11 +25,10 @@ class ActiveStorage::Blobs::ProxyControllerTest < ActionDispatch::IntegrationTes
       get rails_storage_proxy_url(blob)
     end
     assert_response :not_found
-    assert_equal "no-cache", response.headers["Cache-Control"]
+    assert_equal "no-store", response.headers["Cache-Control"]
   end
 
-
-  test "invalidates cache and returns a 500 if an error is raised on download" do
+  test "returns a 500 with no-store if an error is raised on download" do
     blob = create_file_blob(filename: "racecar.jpg")
     mock_download = lambda do |_|
       raise StandardError.new "Something is not cool!"
@@ -38,7 +37,7 @@ class ActiveStorage::Blobs::ProxyControllerTest < ActionDispatch::IntegrationTes
       get rails_storage_proxy_url(blob)
     end
     assert_response :internal_server_error
-    assert_equal "no-cache", response.headers["Cache-Control"]
+    assert_equal "no-store", response.headers["Cache-Control"]
   end
 
   test "preserves a committed HTTP/1.0 response when the file disappears during download" do
