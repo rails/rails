@@ -727,6 +727,14 @@ class TagHelperTest < ActionView::TestCase
     assert_equal %(<input type="text" >), render_erb(%(<input type="text" <%= tag.attributes({}) %>>))
   end
 
+  def test_tag_attributes_empty_double_splat
+    assert_equal %(<input type="text" >), render_erb(%(<% options = {} %><input type="text" <%= tag.attributes(**options) %>>))
+  end
+
+  def test_tag_attributes_without_arguments
+    assert_equal %(<input type="text" >), render_erb(%(<input type="text" <%= tag.attributes %>>))
+  end
+
   def test_tag_honors_html_safe_for_param_values
     ["1&amp;2", "1 &lt; 2", "&#8220;test&#8220;"].each do |escaped|
       assert_equal %(<a href="#{escaped}" />), tag("a", href: escaped.html_safe)
