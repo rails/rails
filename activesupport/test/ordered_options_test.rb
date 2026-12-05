@@ -292,12 +292,25 @@ class OrderedOptionsTest < ActiveSupport::TestCase
 
     count = 0
     keys = []
-    object.each do |key, value|
+    result = object.each do |key, value|
       count += 1
       keys << key
     end
+    assert_same object, result
     assert_equal 3, count
     assert_equal [:one, :two, :three], keys
+  end
+
+  def test_inheritable_options_each_without_a_block
+    object = ActiveSupport::InheritableOptions.new(one: 1, two: 2)
+    object[:two] = 22
+
+    enumerator = object.each
+    assert_instance_of Enumerator, enumerator
+
+    object[:three] = 3
+    assert_equal 3, enumerator.size
+    assert_equal [[:one, 1], [:two, 22], [:three, 3]], enumerator.to_a
   end
 
   def test_inheritable_options_to_a
