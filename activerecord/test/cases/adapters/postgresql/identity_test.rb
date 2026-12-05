@@ -92,6 +92,12 @@ class PostgresqlIdentityTest < ActiveRecord::PostgreSQLTestCase
     assert_bigint_identity_primary_key
   end
 
+  def test_primary_key_type_ignores_limit
+    @connection.create_table "postgresql_identity_items", id: :primary_key, limit: 4
+
+    assert_bigint_identity_primary_key
+  end
+
   def test_identity_primary_key_without_type_in_table_definition
     @connection.create_table "postgresql_identity_items", id: false do |t|
       t.primary_key :id, identity: true

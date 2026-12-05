@@ -320,6 +320,7 @@ module ActiveRecord
             type = options[:type]
           when :primary_key
             type = :bigint
+            options = options.except(:limit, :precision)
             options[:primary_key] = true
           end
 
