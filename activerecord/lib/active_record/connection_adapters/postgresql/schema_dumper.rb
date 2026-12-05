@@ -141,8 +141,14 @@ module ActiveRecord
             spec
           end
 
+          def column_spec_for_primary_key(column)
+            spec = super
+            spec.delete(:identity) if column.type == :integer && column.identity?
+            spec
+          end
+
           def default_primary_key?(column)
-            schema_type(column) == :bigserial
+            column.bigint? && column.identity?
           end
 
           def explicit_primary_key_default?(column)

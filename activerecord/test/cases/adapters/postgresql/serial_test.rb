@@ -96,7 +96,7 @@ module SequenceNameDetectionTestCases
       @connection.create_table :foo_bar, force: true do |t|
         t.serial :baz_id
       end
-      @connection.create_table :foo, force: true do |t|
+      @connection.create_table :foo, id: :bigserial, force: true do |t|
         t.serial :bar_id
         t.bigserial :bar_baz_id
       end
@@ -128,7 +128,7 @@ module SequenceNameDetectionTestCases
     def setup
       @table_name = "long_table_name_to_test_sequence_name_detection_for_serial_cols"
       @connection = ActiveRecord::Base.lease_connection
-      @connection.create_table @table_name, force: true, _uses_legacy_table_name: true do |t|
+      @connection.create_table @table_name, id: :bigserial, force: true, _uses_legacy_table_name: true do |t|
         t.serial :seq
         t.bigserial :bigseq
       end
@@ -148,7 +148,7 @@ module SequenceNameDetectionTestCases
 
     def test_schema_dump_with_long_table_name
       output = dump_table_schema @table_name
-      assert_match %r{create_table "#{@table_name}", force: :cascade}, output
+      assert_match %r{create_table "#{@table_name}", id: :bigserial, force: :cascade}, output
       assert_match %r{t\.serial\s+"seq",\s+null: false$}, output
       assert_match %r{t\.bigserial\s+"bigseq",\s+null: false$}, output
     end
