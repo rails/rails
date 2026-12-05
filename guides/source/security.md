@@ -932,7 +932,7 @@ The behavior of this defence can be configured using:
 # config/initializers/forgery_protection.rb
 
 # Raise an exception when token verification fails
-Rails.app.config.action_controller.default_protect_from_forgery_with :exception
+Rails.app.config.action_controller.default_protect_from_forgery_with = :exception
 ```
 
 The behavior can be changed for specific controllers
