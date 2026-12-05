@@ -9,12 +9,16 @@ class Hash
   # hash.stringify_keys
   # # => {"name"=>"Rob", "age"=>"28"}
   # ```
+  #
+  #: () -> Hash[String, V]
   def stringify_keys
     transform_keys(&:to_s)
   end
 
   # Destructively converts all keys to strings. Same as
   # `stringify_keys`, but modifies `self`.
+  #
+  #: () -> self
   def stringify_keys!
     transform_keys!(&:to_s)
   end
@@ -28,6 +32,10 @@ class Hash
   # hash.symbolize_keys
   # # => {:name=>"Rob", :age=>"28"}
   # ```
+  #
+  # Keys that do not respond to `to_sym` are left unchanged.
+  #
+  #: () -> Hash[Symbol | K, V]
   def symbolize_keys
     transform_keys { |key| key.to_sym rescue key }
   end
@@ -35,6 +43,8 @@ class Hash
 
   # Destructively converts all keys to symbols, as long as they respond
   # to `to_sym`. Same as `symbolize_keys`, but modifies `self`.
+  #
+  #: () -> self
   def symbolize_keys!
     transform_keys! { |key| key.to_sym rescue key }
   end
@@ -51,6 +61,8 @@ class Hash
   # { name: 'Rob', age: '28' }.assert_valid_keys('name', 'age') # => raises 'ArgumentError: Unknown key: :name. Valid keys are: "name", "age"'
   # { name: 'Rob', age: '28' }.assert_valid_keys(:name, :age)   # => passes, raises nothing
   # ```
+  #
+  #: (*top) -> void
   def assert_valid_keys(*valid_keys)
     valid_keys.flatten!
     each_key do |k|
@@ -70,6 +82,8 @@ class Hash
   # hash.deep_transform_keys{ |key| key.to_s.upcase }
   # # => {"PERSON"=>{"NAME"=>"Rob", "AGE"=>"28"}}
   # ```
+  #
+  #: [T] () { (top) -> T } -> Hash[T, top]
   def deep_transform_keys(&block)
     _deep_transform_keys_in_object(self, &block)
   end
@@ -77,6 +91,8 @@ class Hash
   # Destructively converts all keys by using the block operation.
   # This includes the keys from the root hash and from all
   # nested hashes and arrays.
+  #
+  #: () { (top) -> top } -> self
   def deep_transform_keys!(&block)
     _deep_transform_keys_in_object!(self, &block)
   end
@@ -91,6 +107,8 @@ class Hash
   # hash.deep_stringify_keys
   # # => {"person"=>{"name"=>"Rob", "age"=>"28"}}
   # ```
+  #
+  #: () -> Hash[String, top]
   def deep_stringify_keys
     deep_transform_keys(&:to_s)
   end
@@ -98,6 +116,8 @@ class Hash
   # Destructively converts all keys to strings.
   # This includes the keys from the root hash and from all
   # nested hashes and arrays.
+  #
+  #: () -> self
   def deep_stringify_keys!
     deep_transform_keys!(&:to_s)
   end
@@ -112,6 +132,8 @@ class Hash
   # hash.deep_symbolize_keys
   # # => {:person=>{:name=>"Rob", :age=>"28"}}
   # ```
+  #
+  #: () -> Hash[Symbol | K, top]
   def deep_symbolize_keys
     deep_transform_keys { |key| key.to_sym rescue key }
   end
@@ -119,6 +141,8 @@ class Hash
   # Destructively converts all keys to symbols, as long as they respond
   # to `to_sym`. This includes the keys from the root hash and from all
   # nested hashes and arrays.
+  #
+  #: () -> self
   def deep_symbolize_keys!
     deep_transform_keys! { |key| key.to_sym rescue key }
   end
