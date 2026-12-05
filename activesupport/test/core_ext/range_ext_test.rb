@@ -35,6 +35,13 @@ class RangeTest < ActiveSupport::TestCase
     assert_equal "1..100", number_range.to_fs(:not_existent)
   end
 
+  def test_to_fs_with_custom_format
+    Range::RANGE_FORMATS[:custom] = ->(start, stop) { "from #{start} to #{stop}" }
+    assert_equal "from 1 to 100", (1..100).to_fs(:custom)
+  ensure
+    Range::RANGE_FORMATS.delete(:custom)
+  end
+
   def test_date_range
     assert_instance_of Range, DateTime.new..DateTime.new
     assert_instance_of Range, DateTime::Infinity.new..DateTime::Infinity.new

@@ -4,7 +4,7 @@ module ActiveSupport
   # \Range With Format
   # ==================
   module RangeWithFormat
-    RANGE_FORMATS = {
+    RANGE_FORMATS = { # rubocop:disable Style/MutableConstant
       db: -> (start, stop) do
         if start && stop
           case start
@@ -26,7 +26,7 @@ module ActiveSupport
           end
         end
       end
-    }.freeze
+    }
 
     # Converts the range to a formatted string. See RANGE_FORMATS for predefined formats.
     #
