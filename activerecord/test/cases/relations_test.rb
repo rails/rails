@@ -1996,6 +1996,19 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal [], Possession.select(:where).group(:where).to_a
   end
 
+  def test_joined_includes_values_is_deprecated
+    scope = Post.includes(:comments, :author).joins(:comments)
+
+    assert_deprecated("joined_includes_values is deprecated", ActiveRecord.deprecator) do
+      assert_equal [:comments], scope.joined_includes_values
+    end
+  end
+
+  def test_includes_with_joins_on_same_association_triggers_eager_loading
+    assert_predicate Post.includes(:comments).joins(:comments), :eager_loading?
+    assert_not_predicate Post.includes(:author).joins(:comments), :eager_loading?
+  end
+
   def test_references_triggers_eager_loading
     scope = Post.includes(:comments)
     assert_not_predicate scope, :eager_loading?

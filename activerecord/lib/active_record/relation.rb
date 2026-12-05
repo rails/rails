@@ -1300,16 +1300,13 @@ module ActiveRecord
     def eager_loading?
       @should_eager_load ||=
         eager_load_values.any? ||
-        includes_values.any? && (joined_includes_values.any? || references_eager_loaded_tables?)
+        includes_values.any? && (includes_joined_associations? || references_eager_loaded_tables?)
     end
 
-    # Joins that are also marked for preloading. In which case we should just eager load them.
-    # Note that this is a naive implementation because we could have strings and symbols which
-    # represent the same association, but that aren't matched by this. Also, we could have
-    # nested hashes which partially match, e.g. <tt>{ a: :b } & { a: [:b, :c] }</tt>
-    def joined_includes_values
+    def joined_includes_values # :nodoc:
       includes_values & joins_values
     end
+    deprecate :joined_includes_values, deprecator: ActiveRecord.deprecator
 
     # Compares two relations for equality.
     def ==(other)
@@ -1541,6 +1538,14 @@ module ActiveRecord
         else
           yield
         end
+      end
+
+      # Joins that are also marked for preloading. In which case we should just eager load them.
+      # Note that this is a naive implementation because we could have strings and symbols which
+      # represent the same association, but that aren't matched by this. Also, we could have
+      # nested hashes which partially match, e.g. <tt>{ a: :b } & { a: [:b, :c] }</tt>
+      def includes_joined_associations?
+        includes_values.intersect?(joins_values)
       end
 
       def references_eager_loaded_tables?

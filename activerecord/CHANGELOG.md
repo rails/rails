@@ -1,3 +1,10 @@
+*   Deprecate `ActiveRecord::Relation#joined_includes_values`.
+
+    It was an internal helper for `eager_loading?` that was public by accident.
+    Use `eager_loading?` to check whether a relation will be eager loaded.
+
+    *Ryuta Kamizono*
+
 *   Use identity columns for integer primary keys on PostgreSQL.
 
     `create_table` now creates the primary key as a
