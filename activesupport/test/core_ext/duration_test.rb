@@ -638,12 +638,32 @@ class DurationTest < ActiveSupport::TestCase
   # WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
   def test_iso8601_parsing_wrong_patterns_with_raise
-    invalid_patterns = ["", "P", "PT", "P1YT", "T", "PW", "P1Y1W", "~P1Y", ".P1Y", "P1.5Y0.5M", "P1.5Y1M", "P1.5MT10.5S"]
+    invalid_patterns = ["", "P", "PT", "P1YT", "T", "PW", "P1Y1W", "~P1Y", ".P1Y", "P1.5Y0.5M", "P1.5Y1M", "P1.5MT10.5S",
+                        "--P1Y", "P+1Y", "P1.Y", "P.5Y", "P1H", "PT1D", "P1Y ", "P1Y1Y1", "P１Y"]
     invalid_patterns.each do |pattern|
       assert_raise ActiveSupport::Duration::ISO8601Parser::ParsingError, pattern.inspect do
         ActiveSupport::Duration.parse(pattern)
       end
     end
+  end
+
+  def test_iso8601_parsing_signs_and_decimal_commas
+    assert_equal(-1.year - 1.day, ActiveSupport::Duration.parse("-P1Y1D"))
+    assert_equal 1.year + 1.day, ActiveSupport::Duration.parse("+P1Y1D")
+    assert_equal 1.year + 1.day, ActiveSupport::Duration.parse("-P-1Y-1D")
+    assert_equal 1.hour + Rational(3, 2).seconds, ActiveSupport::Duration.parse("PT1H1,5S")
+  end
+
+  def test_iso8601_parsing_error_message
+    error = assert_raise(ActiveSupport::Duration::ISO8601Parser::ParsingError) do
+      ActiveSupport::Duration.parse("P1Y1W")
+    end
+    assert_equal 'Invalid ISO 8601 duration: "P1Y1W" mixing weeks with other date parts not allowed', error.message
+
+    error = assert_raise(ActiveSupport::Duration::ISO8601Parser::ParsingError) do
+      ActiveSupport::Duration.parse("P1.Y")
+    end
+    assert_equal 'Invalid ISO 8601 duration: "P1.Y"', error.message
   end
 
   def test_iso8601_output
