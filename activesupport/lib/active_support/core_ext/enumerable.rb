@@ -204,7 +204,7 @@ module Enumerable
   # { a: "", b: 1, c: nil, d: [], e: false, f: true }.compact_blank
   # # => { b: 1, f: true }
   # ```
-  #: () -> Array[Elem]
+  #: () -> Array[E]
   def compact_blank
     reject(&:blank?)
   end
@@ -236,7 +236,7 @@ module Enumerable
   # Set.new.sole        # => Enumerable::SoleItemExpectedError: no item found
   # { a: 1, b: 2 }.sole # => Enumerable::SoleItemExpectedError: multiple items found
   # ```
-  #: () -> Elem
+  #: () -> E
   def sole
     result = nil
     found = false

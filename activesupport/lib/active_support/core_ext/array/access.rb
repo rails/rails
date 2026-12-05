@@ -11,7 +11,7 @@ class Array
   # %w( a b c d ).from(-2) # => ["c", "d"]
   # %w( a b c ).from(-10)  # => []
   # ```
-  #: (Integer) -> Array[Elem]
+  #: (Integer) -> Array[E]
   def from(position)
     self[position, length] || []
   end
@@ -26,7 +26,7 @@ class Array
   # %w( a b c d ).to(-2) # => ["a", "b", "c"]
   # %w( a b c ).to(-10)  # => []
   # ```
-  #: (Integer) -> Array[Elem]
+  #: (Integer) -> Array[E]
   def to(position)
     if position >= 0
       take position + 1
@@ -55,7 +55,7 @@ class Array
   #
   # Note: This is an optimization of `Enumerable#excluding` that uses `Array#-`
   # instead of `Array#reject` for performance reasons.
-  #: (*untyped) -> Array[Elem]
+  #: (*untyped) -> Array[E]
   def excluding(*elements)
     self - elements.flatten(1)
   end
@@ -66,7 +66,7 @@ class Array
   # ```
   # %w( a b c d e ).second # => "b"
   # ```
-  #: () -> Elem?
+  #: () -> E?
   def second
     self[1]
   end
@@ -76,7 +76,7 @@ class Array
   # ```
   # %w( a b c d e ).third # => "c"
   # ```
-  #: () -> Elem?
+  #: () -> E?
   def third
     self[2]
   end
@@ -86,7 +86,7 @@ class Array
   # ```
   # %w( a b c d e ).fourth # => "d"
   # ```
-  #: () -> Elem?
+  #: () -> E?
   def fourth
     self[3]
   end
@@ -96,7 +96,7 @@ class Array
   # ```
   # %w( a b c d e ).fifth # => "e"
   # ```
-  #: () -> Elem?
+  #: () -> E?
   def fifth
     self[4]
   end
@@ -106,7 +106,7 @@ class Array
   # ```
   # (1..42).to_a.forty_two # => 42
   # ```
-  #: () -> Elem?
+  #: () -> E?
   def forty_two
     self[41]
   end
@@ -116,7 +116,7 @@ class Array
   # ```
   # %w( a b c d e ).third_to_last # => "c"
   # ```
-  #: () -> Elem?
+  #: () -> E?
   def third_to_last
     self[-3]
   end
@@ -126,7 +126,7 @@ class Array
   # ```
   # %w( a b c d e ).second_to_last # => "d"
   # ```
-  #: () -> Elem?
+  #: () -> E?
   def second_to_last
     self[-2]
   end
