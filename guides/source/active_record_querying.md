@@ -2384,9 +2384,8 @@ WARNING: Your database needs to support the raw SQL that you pass in to the
 `lock` method, otherwise an `ActiveRecord::StatementInvalid` exception will be
 raised.
 
-Instead of raw SQL, you can request a named lock strength as a symbol, which
-the database adapter resolves to the correct clause — raising `ArgumentError`
-when the database doesn't support that strength:
+Instead of raw SQL, you can request a named lock strength as a symbol. For
+example, on PostgreSQL:
 
 ```ruby
 Book.transaction do
@@ -2395,10 +2394,14 @@ Book.transaction do
 end
 ```
 
-The available strengths are `:update` (`FOR UPDATE` — the default, all
-adapters), `:share` (`FOR SHARE` on PostgreSQL, `LOCK IN SHARE MODE` on
-MySQL), and, on PostgreSQL only, `:no_key_update` (`FOR NO KEY UPDATE`) and
-`:key_share` (`FOR KEY SHARE`).
+PostgreSQL and MySQL support `:update` (`FOR UPDATE`, the default) and
+`:share` (`FOR SHARE` on PostgreSQL, `LOCK IN SHARE MODE` on MySQL). PostgreSQL
+also supports `:no_key_update` (`FOR NO KEY UPDATE`) and `:key_share`
+(`FOR KEY SHARE`). Both adapters raise `ArgumentError` for an unsupported
+strength.
+
+SQLite omits the lock clause from the query, even when you request an unknown
+strength.
 
 NOTE: On PostgreSQL, `FOR UPDATE` blocks more than other writers. Inserting a
 row whose foreign key references a locked row takes `FOR KEY SHARE` on the
