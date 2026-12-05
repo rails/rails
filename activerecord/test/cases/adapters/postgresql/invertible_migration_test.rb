@@ -55,6 +55,12 @@ class PostgresqlInvertibleMigrationTest < ActiveRecord::PostgreSQLTestCase
     end
   end
 
+  class RemoveIdentityColumnMigration < SilentMigration
+    def change
+      remove_column :settings, :number, :bigint, identity: true
+    end
+  end
+
   setup do
     @connection = ActiveRecord::Base.lease_connection
   end
@@ -135,5 +141,17 @@ class PostgresqlInvertibleMigrationTest < ActiveRecord::PostgreSQLTestCase
     assert @connection.foreign_key_exists?(:bars, :foos)
     AddAndValidateForeignKey.new.migrate(:down)
     assert_not @connection.foreign_key_exists?(:bars, :foos)
+  end
+
+  def test_migrate_revert_remove_identity_column
+    @connection.create_table(:settings) do |t|
+      t.bigint :number, identity: true
+    end
+
+    RemoveIdentityColumnMigration.new.migrate(:up)
+    assert_not @connection.column_exists?(:settings, :number)
+
+    RemoveIdentityColumnMigration.new.migrate(:down)
+    assert_predicate @connection.columns(:settings).find { |column| column.name == "number" }, :identity?
   end
 end

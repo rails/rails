@@ -320,12 +320,22 @@ module ActiveRecord
             type = options[:type]
           end
 
+          # `identity: false` is rejected: a primary key would still be `serial`, which generates its values.
+          unless [true, nil].include?(options[:identity])
+            raise ArgumentError, "The :identity option must be true, got #{options[:identity].inspect}"
+          end
+
+          if type == :primary_key && options[:identity]
+            type = :bigint
+            options[:primary_key] = true
+          end
+
           super
         end
 
         private
           def valid_column_definition_options
-            super + [:array, :using, :cast_as, :as, :type, :enum_type, :stored]
+            super + [:array, :using, :cast_as, :as, :type, :enum_type, :stored, :identity]
           end
 
           def aliased_types(name, fallback)
@@ -333,7 +343,9 @@ module ActiveRecord
           end
 
           def integer_like_primary_key_type(type, options)
-            if type == :bigint || options[:limit] == 8
+            if options[:identity]
+              type
+            elsif type == :bigint || options[:limit] == 8
               :bigserial
             else
               :serial
@@ -459,6 +471,10 @@ module ActiveRecord
         end
 
         def change_column(column_name, type, **options)
+          if options.key?(:identity)
+            raise ArgumentError, "change_column does not support the :identity option"
+          end
+
           cd = @td.new_column_definition(column_name, type, **options)
           @operations << ChangeColumnDefinition.new(cd, column_name)
           defer_comment(column_name, options[:comment]) if options.key?(:comment)
