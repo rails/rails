@@ -47,6 +47,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_disabling_indexes?)
         end
 
+        def supports_enforced_check_constraints?
+          pure_remote_dispatch(:supports_enforced_check_constraints?)
+        end
+
         def supports_explain?
           pure_remote_dispatch(:supports_explain?)
         end

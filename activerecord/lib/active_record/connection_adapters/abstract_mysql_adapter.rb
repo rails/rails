@@ -177,6 +177,10 @@ module ActiveRecord
         end
       end
 
+      def supports_enforced_check_constraints?
+        !mariadb? && database_version >= "8.0.16"
+      end
+
       def supports_views?
         true
       end
@@ -892,7 +896,7 @@ module ActiveRecord
             sql = +<<~SQL
               SELECT tc.table_name AS 'table',
                      cc.constraint_name AS 'name',
-                     cc.check_clause AS 'expression'
+                     cc.check_clause AS 'expression'#{", tc.enforced AS 'enforced'" if supports_enforced_check_constraints?}
               FROM information_schema.check_constraints cc
               JOIN information_schema.table_constraints tc
               USING (constraint_schema, constraint_name)
@@ -948,6 +952,7 @@ module ActiveRecord
         def build_check_constraints(table_name, chk_info)
           chk_info.map do |row|
             options = { name: row["name"] }
+            options[:enforced] = row["enforced"] == "YES" if supports_enforced_check_constraints?
             expression = row["expression"]
             expression = expression[1..-2] if expression.start_with?("(") && expression.end_with?(")")
             expression = strip_whitespace_characters(expression)
