@@ -1,3 +1,7 @@
+*   Match partial or complete route paths literally when searching the routes page, and return empty search results for a missing JSON query.
+
+    *Andy Wang*
+
 *   Print usable test rerun paths when the application directory contains regexp characters or shares a prefix with a sibling directory.
 
     *Andy Wang*
