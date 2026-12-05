@@ -1,3 +1,7 @@
+*   Fix `bin/rails test FILE:LINE` failing when the suite includes tests defined by `eval` or tests without a Ruby source location.
+
+    *Andy Wang*
+
 *   Generate the ERB scaffold record partial at the model's lookup path when `--model-name` selects a different model. Existing shared model partials are preserved when generating or removing the scaffold.
 
     *Andy Wang*

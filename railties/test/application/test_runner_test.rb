@@ -451,6 +451,8 @@ module ApplicationTests
           def test_line_filter_does_not_run_this
             assert true
           end
+
+          alias_method :test_without_source_location, :itself
         end
       RUBY
 
@@ -459,6 +461,22 @@ module ApplicationTests
         assert_match "PostTest", output
         assert_match "2 runs, 2 assertions", output
       end
+    end
+
+    def test_line_filter_skips_tests_defined_in_eval
+      app_file "test/models/post_test.rb", <<-RUBY
+        require "test_helper"
+
+        class PostTest < ActiveSupport::TestCase
+          test "regular" do
+            assert true
+          end
+
+          class_eval "def test_generated; flunk; end"
+        end
+      RUBY
+
+      assert_match "1 runs, 1 assertions, 0 failures", run_test_command("test/models/post_test.rb:5")
     end
 
     def test_more_than_one_line_filter_macro_syntax
