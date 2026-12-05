@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "strscan"
 require "erb"
 
 module ActiveSupport
@@ -174,38 +173,42 @@ class ERB
     # Tokenizes a line of ERB.  This is really just for error reporting and
     # nobody should use it.
     def self.tokenize(source) # :nodoc:
-      source = StringScanner.new(source.chomp)
+      source = source.chomp
       tokens = []
 
-      start_re = /<%(?:={1,2}|-|\#|%)?/m
-      finish_re = /(?:[-=])?%>/m
+      start_or_finish_re = /<%(?:={1,2}|-|\#|%)?|[-=]?%>/
+      finish_re = /[-=]?%>/
 
-      while !source.eos?
-        pos = source.pos
-        source.scan_until(/(?:#{start_re}|#{finish_re})/)
-        return [[:PLAIN, source.string]] unless source.matched?
-        len = source.pos - source.matched.bytesize - pos
+      pos = 0
+      while pos < source.bytesize
+        tag_pos = source.byteindex(start_or_finish_re, pos)
 
-        case source.matched
-        when start_re
-          tokens << [:TEXT, source.string.byteslice(pos, len)] if len > 0
-          tokens << [:OPEN, source.matched]
-          if source.scan(/(.*?)(?=#{finish_re}|\z)/m)
-            tokens << [:CODE, source.matched] unless source.matched.empty?
-            tokens << [:CLOSE, source.scan(finish_re)] unless source.eos?
-          else
-            raise NotImplementedError
-          end
-        when finish_re
-          tokens << [:CODE, source.string.byteslice(pos, len)] if len > 0
-          tokens << [:CLOSE, source.matched]
-        else
-          raise NotImplementedError, source.matched
+        unless tag_pos
+          return [[:PLAIN, source]] if tokens.empty?
+
+          tokens << [:TEXT, source.byteslice(pos, source.bytesize - pos)]
+          break
         end
 
-        unless source.eos? || source.exist?(start_re) || source.exist?(finish_re)
-          tokens << [:TEXT, source.rest]
-          source.terminate
+        tag = $~[0]
+        if tag.start_with?("<%")
+          tokens << [:TEXT, source.byteslice(pos, tag_pos - pos)] if tag_pos > pos
+          tokens << [:OPEN, tag]
+          pos = tag_pos + tag.bytesize
+
+          if finish_pos = source.byteindex(finish_re, pos)
+            finish = $~[0]
+            tokens << [:CODE, source.byteslice(pos, finish_pos - pos)] if finish_pos > pos
+            tokens << [:CLOSE, finish]
+            pos = finish_pos + finish.bytesize
+          else
+            tokens << [:CODE, source.byteslice(pos, source.bytesize - pos)] if source.bytesize > pos
+            pos = source.bytesize
+          end
+        else
+          tokens << [:CODE, source.byteslice(pos, tag_pos - pos)] if tag_pos > pos
+          tokens << [:CLOSE, tag]
+          pos = tag_pos + tag.bytesize
         end
       end
 
