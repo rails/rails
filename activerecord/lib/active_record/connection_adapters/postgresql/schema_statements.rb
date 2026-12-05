@@ -517,8 +517,8 @@ module ActiveRecord
         end
 
         # Renames a table.
-        # Also renames a table's primary key sequence if the sequence name exists and
-        # matches the Active Record default.
+        # Also renames a table's primary key index and sequence if their names exist and
+        # match the defaults.
         #
         # Example:
         #
@@ -530,24 +530,34 @@ module ActiveRecord
           clear_cache!
           schema_cache.clear_data_source_cache!(table_name.to_s)
           schema_cache.clear_data_source_cache!(new_name.to_s)
-          execute "ALTER TABLE #{quote_table_name(table_name)} RENAME TO #{quote_table_name(new_name)}"
-          pk, seq = pk_and_sequence_for(new_name)
-          if pk
-            # PostgreSQL automatically creates an index for PRIMARY KEY with name consisting of
-            # truncated table name and "_pkey" suffix fitting into max_identifier_length number of characters.
-            max_pkey_prefix = max_identifier_length - "_pkey".size
-            idx = "#{table_name[0, max_pkey_prefix]}_pkey"
-            new_idx = "#{new_name[0, max_pkey_prefix]}_pkey"
-            execute "ALTER INDEX #{quote_table_name(idx)} RENAME TO #{quote_table_name(new_idx)}"
 
+          # PostgreSQL automatically creates an index for PRIMARY KEY with name consisting of
+          # truncated table name and "_pkey" suffix fitting into max_identifier_length number of characters.
+          max_pkey_prefix = max_identifier_length - "_pkey".size
+          idx = "#{bare_table_name(table_name)[0, max_pkey_prefix]}_pkey"
+          new_idx = "#{new_name[0, max_pkey_prefix]}_pkey"
+          pkey_schema = query_value(<<~SQL) if idx != new_idx
+            SELECT connamespace::regnamespace::text
+            FROM pg_constraint
+            WHERE conrelid = to_regclass(#{quote(quote_table_name(table_name))})
+              AND contype = 'p'
+              AND conname = #{quote(idx)}
+          SQL
+
+          # pk_and_sequence_for fails the current transaction when the table does not exist.
+          pk, seq = pk_and_sequence_for(table_name) if query_value("SELECT to_regclass(#{quote(quote_table_name(table_name))})")
+          if seq
             # PostgreSQL automatically creates a sequence for PRIMARY KEY with name consisting of
             # truncated table name and "#{primary_key}_seq" suffix fitting into max_identifier_length number of characters.
             max_seq_prefix = max_identifier_length - "_#{pk}_seq".size
-            if seq && seq.identifier == "#{table_name[0, max_seq_prefix]}_#{pk}_seq"
+            if seq.identifier == "#{table_name[0, max_seq_prefix]}_#{pk}_seq"
               new_seq = "#{new_name[0, max_seq_prefix]}_#{pk}_seq"
-              execute "ALTER TABLE #{seq.quoted} RENAME TO #{quote_table_name(new_seq)}"
             end
           end
+
+          execute "ALTER TABLE #{quote_table_name(table_name)} RENAME TO #{quote_table_name(new_name)}"
+          execute "ALTER TABLE #{pkey_schema}.#{quote_table_name(new_name)} RENAME CONSTRAINT #{quote_column_name(idx)} TO #{quote_column_name(new_idx)}" if pkey_schema
+          execute "ALTER TABLE #{seq.quoted} RENAME TO #{quote_table_name(new_seq)}" if new_seq && new_seq != seq.identifier
           rename_table_indexes(table_name, new_name, **options)
         end
 
