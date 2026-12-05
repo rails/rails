@@ -1458,13 +1458,18 @@ TIP: The output from `bin/rails routes` is easier to read if you widen your term
 
 ### Listing Unused Routes
 
-`bin/rails routes --unused` checks your application's own controller routes,
-not routes inside mounted engines. It reports routes with a missing controller.
-It also reports routes with neither a public or protected instance method
-named after the action nor an `action_name.*` file in that controller's
-subdirectory within its view paths. This check does not guarantee that Rails
-can dispatch to the method or render the file. It does not look for calls to
-route helpers or track requests to the URL.
+When you remove a feature, it's easy to leave a route behind. Run
+`bin/rails routes --unused` to find routes that may no longer have anything to serve. If
+you delete `ReportsController` but leave the `/reports` route, Rails lists it
+here.
+
+A missing action doesn't always mean the route is unused. For example, a
+`/help` page might just render a template. If the template is still there,
+Rails won't list the route just because there's no `help` method.
+
+Use the list as a starting point when cleaning up routes. Rails doesn't
+check whether anyone visits a URL, so a route that still has an action can
+stay off the list even if nobody uses it.
 
 For example:
 
