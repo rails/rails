@@ -140,6 +140,8 @@ module ActiveSupport
     end
 
     def each(&block)
+      return enum_for(:each) { to_h.size } unless block
+
       to_h.each(&block)
       self
     end
