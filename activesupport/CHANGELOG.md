@@ -1,3 +1,8 @@
+*   Raise `ArgumentError` when `TimeZone#iso8601` or `TimeZone#rfc3339`
+    parses a nonexistent calendar date, such as February 30.
+
+    *Andy Wang*
+
 *   `Symbol#to_s` now returns `Symbol#name`, the symbol's interned frozen String,
     on Rubies before 4.1, which made that change in Ruby itself
     ([Feature #22137](https://bugs.ruby-lang.org/issues/22137)). Mutating the
