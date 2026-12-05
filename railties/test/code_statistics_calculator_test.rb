@@ -200,7 +200,7 @@ class CodeStatisticsCalculatorTest < ActiveSupport::TestCase
 
   test "skip JS comments" do
     code = <<-'CODE'
-      /*
+      /* license */ /*/
        * var f = function () {
        1 / 2;
       }
@@ -216,6 +216,19 @@ class CodeStatisticsCalculatorTest < ActiveSupport::TestCase
     assert_equal 0, @code_statistics_calculator.code_lines
     assert_equal 0, @code_statistics_calculator.classes
     assert_equal 0, @code_statistics_calculator.methods
+  end
+
+  test "count JS after a single-line block comment" do
+    code = <<-'CODE'
+      /* eslint-disable no-console */
+      function foo() {}
+      /** @deprecated */ function bar() {}
+    CODE
+
+    @code_statistics_calculator.add_by_io(StringIO.new(code), :js)
+
+    assert_equal 2, @code_statistics_calculator.code_lines
+    assert_equal 2, @code_statistics_calculator.methods
   end
 
   test "skip ERB comments" do
@@ -352,6 +365,18 @@ class Animal
     assert_equal 1, @code_statistics_calculator.code_lines
     assert_equal 0, @code_statistics_calculator.classes
     assert_equal 0, @code_statistics_calculator.methods
+  end
+
+  test "count CoffeeScript after a single-line block comment" do
+    code = <<-'CODE'
+      ### Copyright notice ###
+      square = (x) -> x * x
+    CODE
+
+    @code_statistics_calculator.add_by_io(StringIO.new(code), :coffee)
+
+    assert_equal 1, @code_statistics_calculator.code_lines
+    assert_equal 1, @code_statistics_calculator.methods
   end
 
   test "count rake tasks" do

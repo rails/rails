@@ -30,7 +30,7 @@ module Rails
       coffee: {
         line_comment: /^\s*#/,
         begin_block_comment: /^\s*###/,
-        end_block_comment: /^\s*###/,
+        end_block_comment: /###/,
         class: /^\s*class\s+[_A-Z]/,
         method: /[-=]>/,
       }
@@ -72,12 +72,17 @@ module Rails
             comment_started = false
           end
           next
-        else
-          if patterns[:begin_block_comment] && patterns[:begin_block_comment].match?(line)
+        end
+
+        while opening = patterns[:begin_block_comment]&.match(line)
+          if closing = patterns[:end_block_comment]&.match(line, opening.end(0))
+            line = closing.post_match
+          else
             comment_started = true
-            next
+            break
           end
         end
+        next if comment_started
 
         @classes   += 1 if patterns[:class] && patterns[:class].match?(line)
         @methods   += 1 if patterns[:method] && patterns[:method].match?(line)
