@@ -297,6 +297,16 @@ module SharedTrackerTests
     assert_equal [ "*/comments" ], tracker.dependencies
   end
 
+  def test_dependencies_with_interpolation_with_nested_braces
+    view_paths = ActionView::PathSet.new([File.expand_path("../fixtures/digestor", __dir__)])
+
+    template = FakeTemplate.new('<%= render "events/#{kinds.find { |kind| kind.active? }}" %>', :erb)
+
+    tracker = make_tracker("interpolation/_string", template, view_paths)
+
+    assert_equal ["events/_completed", "events/_event", "events/index"], tracker.dependencies
+  end
+
   def test_dependencies_with_interpolation_expr
     view_paths = ActionView::PathSet.new([File.expand_path("../fixtures/digestor", __dir__)])
 

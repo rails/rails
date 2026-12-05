@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "strscan"
 require "active_support/core_ext/erb/util"
 
 module ActionView
@@ -154,34 +153,42 @@ module ActionView
         #
         # For example, if we want to find tokens A, B, C, we do the following:
         #
-        # 1. Find a match for A: test error_column or advance scanner.
-        # 2. Find a match for B or A:
+        # 1. Find the next match for A: test error_column or advance past it.
+        # 2. Find the next match for B or A, whichever comes first:
         #   1.  If B: start over with next token set (B, C).
-        #   1.  If A: test error_column or advance scanner.
-        #   1.  Otherwise: Advance 1 byte
+        #   1.  If A: test error_column or advance past it.
         #
         # Prioritize matching the next token over the current token once
         # a match for the current token has been found. This is to prevent
         # the current token from looping past the next token if they both
         # match (i.e. if the current token is a single space character).
+        #
+        # The search is on the bytes of the strings, as offsets are in bytes.
         def find_offset(compiled, source_tokens, error_column)
-          compiled = StringScanner.new(compiled)
+          compiled = compiled.b
+          pos = 0
           offset_source_tokens(source_tokens).each_cons(2) do |(name, str, offset), (_, next_str, _)|
+            str = str.b
+            next_str = next_str&.b
             matched_str = false
 
-            until compiled.eos?
-              if matched_str && next_str && compiled.match?(next_str)
+            while pos < compiled.bytesize
+              str_pos = compiled.byteindex(str, pos)
+              next_str_pos = matched_str && next_str && compiled.byteindex(next_str, pos)
+
+              if next_str_pos && (str_pos.nil? || next_str_pos <= str_pos)
+                pos = next_str_pos
                 break
-              elsif compiled.match?(str)
+              elsif str_pos
                 matched_str = true
 
-                if name == :CODE && compiled.pos <= error_column && compiled.pos + str.bytesize >= error_column
-                  return compiled.pos - offset
+                if name == :CODE && str_pos <= error_column && str_pos + str.bytesize >= error_column
+                  return str_pos - offset
                 end
 
-                compiled.pos += str.bytesize
+                pos = str_pos + str.bytesize
               else
-                compiled.pos += 1
+                pos = compiled.bytesize
               end
             end
           end

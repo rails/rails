@@ -130,31 +130,31 @@ module ActionView
 
         def add_static_dependency(dependencies, dependency, quote_type)
           if quote_type == '"' && dependency.include?('#{')
-            scanner = StringScanner.new(dependency)
-
             wildcard_dependency = +""
+            pos = 0
 
-            while !scanner.eos?
-              if scanner.scan_until(/\#{/)
+            while pos < dependency.bytesize
+              if interpolation_pos = dependency.byteindex(/\#{/, pos)
                 unmatched_brackets = 1
-                wildcard_dependency << scanner.pre_match
+                wildcard_dependency << dependency.byteslice(0, interpolation_pos)
+                pos = interpolation_pos + 2
 
-                while unmatched_brackets > 0 && !scanner.eos?
-                  found = scanner.scan_until(/[{}]/)
-                  return unless found
+                while unmatched_brackets > 0 && pos < dependency.bytesize
+                  bracket_pos = dependency.byteindex(/[{}]/, pos)
+                  return unless bracket_pos
 
-                  case scanner.matched
-                  when "{"
+                  if dependency.getbyte(bracket_pos) == 123 # "{"
                     unmatched_brackets += 1
-                  when "}"
+                  else
                     unmatched_brackets -= 1
                   end
+                  pos = bracket_pos + 1
                 end
 
                 wildcard_dependency << "*"
               else
-                wildcard_dependency << scanner.rest
-                scanner.terminate
+                wildcard_dependency << dependency.byteslice(pos, dependency.bytesize - pos)
+                pos = dependency.bytesize
               end
             end
 
