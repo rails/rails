@@ -137,7 +137,7 @@ class TimeZoneTest < ActiveSupport::TestCase
       end
 
       assert_equal Time.utc(2006, 4, 2, 3), zone.now.time
-      assert_equal true, zone.now.dst?
+      assert_true zone.now.dst?
     end
   end
 
@@ -148,7 +148,7 @@ class TimeZoneTest < ActiveSupport::TestCase
         Time.at(1162098000) # equivalent to 1AM DST
       end
       assert_equal Time.utc(2006, 10, 29, 1), zone.now.time
-      assert_equal true, zone.now.dst?
+      assert_true zone.now.dst?
     end
   end
 
@@ -264,7 +264,7 @@ class TimeZoneTest < ActiveSupport::TestCase
     twz = zone.local(2025, 10, 5, 2, 15) # 2:15AM does not exist because at 2AM, time springs forward to 2:30AM
     assert_equal Time.utc(2025, 10, 5, 2, 45), twz.time
     assert_equal Time.utc(2025, 10, 4, 15, 45), twz.utc
-    assert_equal true, twz.dst?
+    assert_true twz.dst?
   end
 
   def test_local_enforces_spring_dst_rules_with_a_multi_hour_gap
@@ -275,7 +275,7 @@ class TimeZoneTest < ActiveSupport::TestCase
     twz2 = zone.local(2025, 3, 30, 2) # 2AM does not exist either
     assert_equal Time.utc(2025, 3, 30, 4), twz2.time
     assert_equal Time.utc(2025, 3, 30, 2), twz2.utc
-    assert_equal true, twz2.dst?
+    assert_true twz2.dst?
   end
 
   def test_local_enforces_spring_dst_rules
@@ -283,17 +283,17 @@ class TimeZoneTest < ActiveSupport::TestCase
     twz = zone.local(2006, 4, 2, 1, 59, 59) # 1 second before DST start
     assert_equal Time.utc(2006, 4, 2, 1, 59, 59), twz.time
     assert_equal Time.utc(2006, 4, 2, 6, 59, 59), twz.utc
-    assert_equal false, twz.dst?
+    assert_false twz.dst?
     assert_equal "EST", twz.zone
     twz2 = zone.local(2006, 4, 2, 2) # 2AM does not exist because at 2AM, time springs forward to 3AM
     assert_equal Time.utc(2006, 4, 2, 3), twz2.time # twz is created for 3AM
     assert_equal Time.utc(2006, 4, 2, 7), twz2.utc
-    assert_equal true, twz2.dst?
+    assert_true twz2.dst?
     assert_equal "EDT", twz2.zone
     twz3 = zone.local(2006, 4, 2, 2, 30) # 2:30AM does not exist because at 2AM, time springs forward to 3AM
     assert_equal Time.utc(2006, 4, 2, 3, 30), twz3.time # twz is created for 3:30AM
     assert_equal Time.utc(2006, 4, 2, 7, 30), twz3.utc
-    assert_equal true, twz3.dst?
+    assert_true twz3.dst?
     assert_equal "EDT", twz3.zone
   end
 
@@ -304,7 +304,7 @@ class TimeZoneTest < ActiveSupport::TestCase
     twz = zone.local(2006, 10, 29, 1)
     assert_equal Time.utc(2006, 10, 29, 1), twz.time
     assert_equal Time.utc(2006, 10, 29, 5), twz.utc
-    assert_equal true, twz.dst?
+    assert_true twz.dst?
     assert_equal "EDT", twz.zone
   end
 
@@ -1041,12 +1041,12 @@ class TimeZoneTest < ActiveSupport::TestCase
 
   def test_dst
     zone = ActiveSupport::TimeZone["America/Toronto"]
-    assert_equal false, zone.dst?(Time.utc(2000, 4, 2, 6))
-    assert_equal true,  zone.dst?(Time.utc(2000, 4, 2, 7))
-    assert_equal true,  zone.dst?(Time.utc(2000, 4, 2, 8))
-    assert_equal true,  zone.dst?(Time.utc(2000, 10, 29, 5))
-    assert_equal false, zone.dst?(Time.utc(2000, 10, 29, 6))
-    assert_equal false, zone.dst?(Time.utc(2000, 10, 29, 7))
+    assert_false zone.dst?(Time.utc(2000, 4, 2, 6))
+    assert_true zone.dst?(Time.utc(2000, 4, 2, 7))
+    assert_true zone.dst?(Time.utc(2000, 4, 2, 8))
+    assert_true zone.dst?(Time.utc(2000, 10, 29, 5))
+    assert_false zone.dst?(Time.utc(2000, 10, 29, 6))
+    assert_false zone.dst?(Time.utc(2000, 10, 29, 7))
   end
 
   def test_works_as_ruby_time_zone
@@ -1056,21 +1056,21 @@ class TimeZoneTest < ActiveSupport::TestCase
     assert_equal "2000-01-01T01:00:00-05:00", time.iso8601
     assert_equal(-18000, time.utc_offset)
     assert_equal "EST", time.strftime("%Z")
-    assert_equal false, time.isdst
+    assert_false time.isdst
 
     time = Time.new(2000, 6, 1, 1, in: zone)
     assert_same zone, time.zone
     assert_equal "2000-06-01T01:00:00-04:00", time.iso8601
     assert_equal(-14400, time.utc_offset)
     assert_equal "EDT", time.strftime("%Z")
-    assert_equal true, time.isdst
+    assert_true time.isdst
 
     time = Time.at(959835600, in: zone)
     assert_same zone, time.zone
     assert_equal "2000-06-01T01:00:00-04:00", time.iso8601
     assert_equal(-14400, time.utc_offset)
     assert_equal "EDT", time.strftime("%Z")
-    assert_equal true, time.isdst
+    assert_true time.isdst
   end
 
   def test_standard_name

@@ -426,8 +426,8 @@ class TestJSONEncoding < ActiveSupport::TestCase
 
   def test_nil_true_and_false_represented_as_themselves
     assert_nil nil.as_json
-    assert_equal true,  true.as_json
-    assert_equal false, false.as_json
+    assert_true true.as_json
+    assert_false false.as_json
   end
 
   class HashWithAsJson < Hash

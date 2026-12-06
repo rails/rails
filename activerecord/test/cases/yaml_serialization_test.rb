@@ -155,7 +155,7 @@ class YamlSerializationTest < ActiveRecord::TestCase
     topic.approved = false
     dumped = YAML.unsafe_load(YAML.dump(topic))
 
-    assert_equal false, dumped.approved
+    assert_false dumped.approved
   end
 
   private

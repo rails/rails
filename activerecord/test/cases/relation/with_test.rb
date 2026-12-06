@@ -236,7 +236,7 @@ module ActiveRecord
       def test_unscoping
         relation = Post.with(posts_with_comments: Post.where("legacy_comments_count > 0"))
 
-        assert_equal true, relation.values[:with].flat_map(&:keys).include?(:posts_with_comments)
+        assert_true relation.values[:with].flat_map(&:keys).include?(:posts_with_comments)
         relation = relation.unscope(:with)
         assert_nil relation.values[:with]
         assert_equal Post.count, relation.count

@@ -45,7 +45,7 @@ class QueuingTest < ActiveSupport::TestCase
     HelloJob.perform_later "John" do |job|
       assert_equal "John says hello", JobBuffer.last_value
       assert_equal [ "John" ], job.arguments
-      assert_equal true, job.successfully_enqueued?
+      assert_true job.successfully_enqueued?
       assert_nil job.enqueue_error
     end
   end
@@ -55,13 +55,13 @@ class QueuingTest < ActiveSupport::TestCase
       assert_equal "John says hello", JobBuffer.last_value
       assert_equal [ "John" ], job.arguments
       assert_equal "some_queue", job.queue_name
-      assert_equal true, job.successfully_enqueued?
+      assert_true job.successfully_enqueued?
     end
   end
 
   test "when enqueuing raises an EnqueueError job is yielded to block with error set on job" do
     EnqueueErrorJob.perform_later do |job|
-      assert_equal false, job.successfully_enqueued?
+      assert_false job.successfully_enqueued?
       assert_equal ActiveJob::EnqueueError, job.enqueue_error.class
     end
   end
@@ -70,7 +70,7 @@ class QueuingTest < ActiveSupport::TestCase
     EnqueueErrorJob::EnqueueErrorAdapter.should_raise_sequence = [ true, false ]
     job = EnqueueErrorJob.new
 
-    assert_equal false, job.enqueue
+    assert_false job.enqueue
     assert_equal ActiveJob::EnqueueError, job.enqueue_error.class
 
     assert_equal job, job.enqueue
@@ -122,7 +122,7 @@ class QueuingTest < ActiveSupport::TestCase
     EnqueueErrorJob::EnqueueErrorAdapter.should_raise_sequence = [ true, false ]
     job = EnqueueErrorJob.new
 
-    assert_equal false, job.enqueue
+    assert_false job.enqueue
     assert_equal ActiveJob::EnqueueError, job.enqueue_error.class
 
     ActiveJob.perform_all_later(job)

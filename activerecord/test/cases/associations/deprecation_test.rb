@@ -43,13 +43,13 @@ module AssociationDeprecationTest
     test "valid options, mode only" do
       ActiveRecord.deprecated_associations_options = { mode: :warn }
       assert_equal :warn, ActiveRecord::Associations::Deprecation.mode
-      assert_equal false, ActiveRecord::Associations::Deprecation.backtrace
+      assert_false ActiveRecord::Associations::Deprecation.backtrace
     end
 
     test "valid options, backtrace only" do
       ActiveRecord.deprecated_associations_options = { backtrace: true }
       assert_equal :warn, ActiveRecord::Associations::Deprecation.mode
-      assert_equal true, ActiveRecord::Associations::Deprecation.backtrace
+      assert_true ActiveRecord::Associations::Deprecation.backtrace
     end
 
     test "valid options, both" do
@@ -58,7 +58,7 @@ module AssociationDeprecationTest
         backtrace: true
       }
       assert_equal :notify, ActiveRecord::Associations::Deprecation.mode
-      assert_equal true, ActiveRecord::Associations::Deprecation.backtrace
+      assert_true ActiveRecord::Associations::Deprecation.backtrace
     end
 
     test "not a hash" do

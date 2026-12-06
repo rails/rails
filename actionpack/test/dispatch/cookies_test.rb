@@ -621,7 +621,7 @@ class CookiesTest < ActionController::TestCase
     cookies[:user_name] = "Joe"
     cookies.delete("user_name")
     assert cookies.deleted?("user_name")
-    assert_equal false, cookies.deleted?("another")
+    assert_false cookies.deleted?("another")
   end
 
   # Ensure all HTTP methods have their cookies updated
@@ -636,7 +636,7 @@ class CookiesTest < ActionController::TestCase
   def test_deleted_cookie_predicate_with_mismatching_options
     cookies[:user_name] = "Joe"
     cookies.delete("user_name", path: "/path")
-    assert_equal false, cookies.deleted?("user_name", path: "/different")
+    assert_false cookies.deleted?("user_name", path: "/different")
   end
 
   def test_cookies_persist_throughout_request
@@ -1615,14 +1615,14 @@ class CookiesTest < ActionController::TestCase
     request.env["action_dispatch.use_cookies_with_metadata"] = true
 
     cookies.signed[:foo] = false
-    assert_equal false, cookies.signed[:foo]
+    assert_false cookies.signed[:foo]
   end
 
   def test_encrypted_cookie_with_false_value_and_metadata
     request.env["action_dispatch.use_cookies_with_metadata"] = true
 
     cookies.encrypted[:foo] = false
-    assert_equal false, cookies.encrypted[:foo]
+    assert_false cookies.encrypted[:foo]
   end
 
   def test_purpose_metadata_for_encrypted_cookies

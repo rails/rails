@@ -642,21 +642,21 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
 
       get "/get"
       assert_equal 443, request.port
-      assert_equal true, request.ssl?
+      assert_true request.ssl?
 
       host! "www.example.com:443"
       https! true
 
       get "/get"
       assert_equal 443, request.port
-      assert_equal true, request.ssl?
+      assert_true request.ssl?
 
       host! "www.example.com:8443"
       https! true
 
       get "/get"
       assert_equal 8443, request.port
-      assert_equal true, request.ssl?
+      assert_true request.ssl?
     end
   end
 
@@ -664,11 +664,11 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
     with_test_route_set do
       get "https://www.example.com/get"
       assert_equal 443, request.port
-      assert_equal true, request.ssl?
+      assert_true request.ssl?
 
       get "https://www.example.com:8443/get"
       assert_equal 8443, request.port
-      assert_equal true, request.ssl?
+      assert_true request.ssl?
     end
   end
 

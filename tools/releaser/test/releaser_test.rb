@@ -48,10 +48,10 @@ class TestReleaser < Minitest::Test
 
   def test_knows_if_the_release_is_a_pre_release
     releaser = Releaser.new(__dir__, "2.0.0.beta1")
-    assert_equal true, releaser.pre_release?
+    assert_same true, releaser.pre_release?
 
     releaser = Releaser.new(__dir__, "2.0.0.1")
-    assert_equal false, releaser.pre_release?
+    assert_same false, releaser.pre_release?
   end
 
   def test_npm_tag_returns_the_pre_tag_for_a_pre_release
@@ -143,7 +143,7 @@ class TestReleaser < Minitest::Test
       releaser = Releaser.new(root, "5.0.0")
       releaser.update_versions("rails")
 
-      assert_equal false, File.exist?("#{root}/rails/lib/rails/gem_version.rb")
+      assert_same false, File.exist?("#{root}/rails/lib/rails/gem_version.rb")
     end
   end
 

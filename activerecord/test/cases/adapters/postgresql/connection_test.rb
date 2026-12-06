@@ -227,7 +227,7 @@ module ActiveRecord
       fake_lock_id = 2940075057017742022
       with_warning_suppression do
         released_non_existent_lock = @connection.release_advisory_lock(fake_lock_id)
-        assert_equal false, released_non_existent_lock,
+        assert_false released_non_existent_lock,
           "expected release_advisory_lock to return false when there was no lock to release"
       end
     end

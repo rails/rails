@@ -87,7 +87,7 @@ module FailureSafetyBehavior
     @cache.write(key, SecureRandom.alphanumeric)
 
     emulating_unavailability do |cache|
-      assert_equal false, cache.delete(key)
+      assert_false cache.delete(key)
     end
   end
 

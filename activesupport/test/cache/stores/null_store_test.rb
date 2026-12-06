@@ -22,7 +22,7 @@ class NullStoreTest < ActiveSupport::TestCase
   end
 
   def test_write
-    assert_equal true, @cache.write("name", "value")
+    assert_true @cache.write("name", "value")
   end
 
   def test_read
@@ -32,7 +32,7 @@ class NullStoreTest < ActiveSupport::TestCase
 
   def test_delete
     @cache.write("name", "value")
-    assert_equal false, @cache.delete("name")
+    assert_false @cache.delete("name")
   end
 
   def test_increment

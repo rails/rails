@@ -91,8 +91,8 @@ module ActiveRecord
     test "delegation doesn't override methods defined in other relation subclasses" do
       # precondition, some methods are available on ActiveRecord::Relation subclasses
       # but not ActiveRecord::Relation itself. Here `target` is just an example.
-      assert_equal false, ActiveRecord::Relation.method_defined?(:target)
-      assert_equal true, ActiveRecord::Associations::CollectionProxy.method_defined?(:target)
+      assert_false ActiveRecord::Relation.method_defined?(:target)
+      assert_true ActiveRecord::Associations::CollectionProxy.method_defined?(:target)
 
       project = projects(:active_record)
       original_owner = project.developers_with_callbacks.method(:target).owner

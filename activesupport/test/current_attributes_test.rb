@@ -208,7 +208,7 @@ class CurrentAttributesTest < ActiveSupport::TestCase
   end
 
   test "respond_to? for methods that have not been called" do
-    assert_equal true, Current.respond_to?("respond_to_test")
+    assert_true Current.respond_to?("respond_to_test")
   end
 
   test "CurrentAttributes defaults do not leak between classes" do

@@ -59,7 +59,7 @@ class DotEnvConfigurationTest < ActiveSupport::TestCase
 
   test "optional missing key with default block returning false returns false" do
     write_env_file({})
-    assert_equal false, @config.option(:missing, default: -> { false })
+    assert_false @config.option(:missing, default: -> { false })
   end
 
   test "optional missing key with default block returning nil returns nil" do
@@ -71,7 +71,7 @@ class DotEnvConfigurationTest < ActiveSupport::TestCase
     write_env_file("EXISTS" => "value")
     called = false
     assert_equal "value", @config.option(:exists, default: -> { called = true; "default" })
-    assert_equal false, called
+    assert_false called
   end
 
   test "cached reads can be reloaded" do

@@ -863,7 +863,7 @@ module ActiveRecord
           @connection.add_index "ex", expr, name: "expression"
           index = @connection.indexes("ex").find { |idx| idx.name == "expression" }
           assert_equal expr, index.columns
-          assert_equal true, @connection.index_exists?("ex", expr, name: "expression")
+          assert_true @connection.index_exists?("ex", expr, name: "expression")
         end
       end
 
@@ -902,7 +902,7 @@ module ActiveRecord
           SQL
 
           index = @connection.indexes(:ex).first
-          assert_equal true, index.unique
+          assert_true index.unique
           assert_match("number", index.where)
         end
       end

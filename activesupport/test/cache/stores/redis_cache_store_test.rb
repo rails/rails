@@ -271,8 +271,8 @@ module ActiveSupport::Cache::RedisCacheStoreTests
     end
 
     def test_write_with_unless_exist
-      assert_equal true, @cache.write("foo", 1)
-      assert_equal false, @cache.write("foo", 1, unless_exist: true)
+      assert_true @cache.write("foo", 1)
+      assert_false @cache.write("foo", 1, unless_exist: true)
     end
 
     def test_increment_ttl
@@ -379,7 +379,7 @@ module ActiveSupport::Cache::RedisCacheStoreTests
       @cache = lookup_store(skip_nil: true)
       assert_not_called(@cache, :write) do
         assert_nil @cache.fetch("foo") { nil }
-        assert_equal false, @cache.exist?("foo")
+        assert_false @cache.exist?("foo")
       end
     end
 

@@ -76,7 +76,7 @@ module Arel
       test "Nodes::Matches should know how to visit" do
         node = @table[:name].matches("foo%")
         assert_kind_of Nodes::Matches, node
-        assert_equal false, node.case_sensitive
+        assert_false node.case_sensitive
         assert_like %{
           "users"."name" ILIKE 'foo%'
         }, compile(node)
@@ -84,7 +84,7 @@ module Arel
 
       test "Nodes::Matches should know how to visit case sensitive" do
         node = @table[:name].matches("foo%", nil, true)
-        assert_equal true, node.case_sensitive
+        assert_true node.case_sensitive
         assert_like %{
           "users"."name" LIKE 'foo%'
         }, compile(node)
@@ -108,7 +108,7 @@ module Arel
       test "Nodes::DoesNotMatch should know how to visit" do
         node = @table[:name].does_not_match("foo%")
         assert_kind_of Nodes::DoesNotMatch, node
-        assert_equal false, node.case_sensitive
+        assert_false node.case_sensitive
         assert_like %{
           "users"."name" NOT ILIKE 'foo%'
         }, compile(node)
@@ -116,7 +116,7 @@ module Arel
 
       test "Nodes::DoesNotMatch should know how to visit case sensitive" do
         node = @table[:name].does_not_match("foo%", nil, true)
-        assert_equal true, node.case_sensitive
+        assert_true node.case_sensitive
         assert_like %{
           "users"."name" NOT LIKE 'foo%'
         }, compile(node)
@@ -140,7 +140,7 @@ module Arel
       test "Nodes::Regexp should know how to visit" do
         node = @table[:name].matches_regexp("foo.*")
         assert_kind_of Nodes::Regexp, node
-        assert_equal true, node.case_sensitive
+        assert_true node.case_sensitive
         assert_like %{
           "users"."name" ~ 'foo.*'
         }, compile(node)
@@ -149,7 +149,7 @@ module Arel
       test "Nodes::Regexp can handle case insensitive" do
         node = @table[:name].matches_regexp("foo.*", false)
         assert_kind_of Nodes::Regexp, node
-        assert_equal false, node.case_sensitive
+        assert_false node.case_sensitive
         assert_like %{
           "users"."name" ~* 'foo.*'
         }, compile(node)
@@ -166,7 +166,7 @@ module Arel
       test "Nodes::NotRegexp should know how to visit" do
         node = @table[:name].does_not_match_regexp("foo.*")
         assert_kind_of Nodes::NotRegexp, node
-        assert_equal true, node.case_sensitive
+        assert_true node.case_sensitive
         assert_like %{
           "users"."name" !~ 'foo.*'
         }, compile(node)
@@ -174,7 +174,7 @@ module Arel
 
       test "Nodes::NotRegexp can handle case insensitive" do
         node = @table[:name].does_not_match_regexp("foo.*", false)
-        assert_equal false, node.case_sensitive
+        assert_false node.case_sensitive
         assert_like %{
           "users"."name" !~* 'foo.*'
         }, compile(node)

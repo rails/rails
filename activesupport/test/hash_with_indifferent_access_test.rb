@@ -209,7 +209,7 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     hash = HashWithIndifferentAccess.new(foo: 1)
 
     assert_nil hash.fetch(:bar, nil)
-    assert_equal false, hash.fetch(:bar, false)
+    assert_false hash.fetch(:bar, false)
     assert_equal 1, hash.fetch(:foo, nil)
   end
 
@@ -259,8 +259,8 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     hash["d"] = nil
 
     assert_equal 1, hash[:a]
-    assert_equal true, hash[:b]
-    assert_equal false, hash[:c]
+    assert_true hash[:b]
+    assert_false hash[:c]
     assert_nil hash[:d]
     assert_nil hash[:e]
   end
@@ -273,8 +273,8 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     hash["d"] = nil
 
     assert_equal 1, hash[:a]
-    assert_equal true, hash[:b]
-    assert_equal false, hash[:c]
+    assert_true hash[:b]
+    assert_false hash[:c]
     assert_nil hash[:d]
     assert_equal 1, hash[:e]
   end
@@ -284,8 +284,8 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     source["a"] = 1
     hash = HashWithIndifferentAccess.new(source)
 
-    assert_equal false, hash.default
-    assert_equal false, hash[:missing]
+    assert_false hash.default
+    assert_false hash[:missing]
     assert_equal 1, hash[:a]
   end
 

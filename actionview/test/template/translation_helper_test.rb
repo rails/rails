@@ -103,7 +103,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
   def test_returns_missing_translation_message_wrapped_into_span
     expected = '<span class="translation_missing" title="translation missing: en.translations.missing">Missing</span>'
     assert_equal expected, translate(:"translations.missing")
-    assert_equal true, translate(:"translations.missing").html_safe?
+    assert_true translate(:"translations.missing").html_safe?
   end
 
   def test_returns_missing_translation_message_with_unescaped_interpolation
@@ -268,7 +268,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
   end
 
   def test_translate_does_not_mark_plain_text_as_safe_html
-    assert_equal false, translate(:'translations.hello').html_safe?
+    assert_false translate(:'translations.hello').html_safe?
   end
 
   def test_translate_marks_translations_named_html_as_safe_html
@@ -306,7 +306,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
   def test_translate_with_default_named_html
     translation = translate(:'translations.missing', default: :'translations.hello_html')
     assert_equal "<a>Hello World</a>", translation
-    assert_equal true, translation.html_safe?
+    assert_true translation.html_safe?
   end
 
   def test_translate_with_default_named_html_and_raise_false
@@ -319,7 +319,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
     translation = translate(:"translations.missing", default: :also_missing)
     expected = '<span class="translation_missing" title="translation missing: en.translations.missing">Missing</span>'
     assert_equal expected, translation
-    assert_equal true, translation.html_safe?
+    assert_true translation.html_safe?
   end
 
   def test_translate_with_missing_default_and_raise_option
@@ -337,19 +337,19 @@ class TranslationHelperTest < ActiveSupport::TestCase
   def test_translate_with_two_defaults_named_html
     translation = translate(:'translations.missing', default: [:'translations.missing_html', :'translations.hello_html'])
     assert_equal "<a>Hello World</a>", translation
-    assert_equal true, translation.html_safe?
+    assert_true translation.html_safe?
   end
 
   def test_translate_with_last_default_named_html
     translation = translate(:'translations.missing', default: [:'translations.missing', :'translations.hello_html'])
     assert_equal "<a>Hello World</a>", translation
-    assert_equal true, translation.html_safe?
+    assert_true translation.html_safe?
   end
 
   def test_translate_with_last_default_not_named_html
     translation = translate(:'translations.missing', default: [:'translations.missing_html', :'translations.foo'])
     assert_equal "Foo", translation
-    assert_equal false, translation.html_safe?
+    assert_false translation.html_safe?
   end
 
   def test_translate_does_not_mark_unsourced_string_default_as_html_safe
@@ -407,7 +407,7 @@ class TranslationHelperTest < ActiveSupport::TestCase
 
   def test_translate_with_false_default
     translation = translate(:'translations.missing', default: false)
-    assert_equal false, translation
+    assert_false translation
   end
 
   def test_translate_with_nil_default

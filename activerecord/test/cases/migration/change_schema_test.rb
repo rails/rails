@@ -72,8 +72,8 @@ module ActiveRecord
         five = columns.detect { |c| c.name == "five" } unless mysql
 
         assert_equal "hello", one.default
-        assert_equal true, two.cast_type.deserialize(two.default)
-        assert_equal false, three.cast_type.deserialize(three.default)
+        assert_true two.cast_type.deserialize(two.default)
+        assert_false three.cast_type.deserialize(three.default)
         assert_equal "1", four.default
         assert_equal "hello", five.default unless mysql
       end
@@ -359,40 +359,40 @@ module ActiveRecord
         person_klass.lease_connection.add_column "testings", "wealth", :integer, null: false, default: 99
         person_klass.reset_column_information
         assert_equal 99, person_klass.column_defaults["wealth"]
-        assert_equal false, person_klass.columns_hash["wealth"].null
+        assert_false person_klass.columns_hash["wealth"].null
         assert_nothing_raised { person_klass.lease_connection.execute("insert into testings (title) values ('tester')") }
 
         # change column default to see that column doesn't lose its not null definition
         person_klass.lease_connection.change_column_default "testings", "wealth", 100
         person_klass.reset_column_information
         assert_equal 100, person_klass.column_defaults["wealth"]
-        assert_equal false, person_klass.columns_hash["wealth"].null
+        assert_false person_klass.columns_hash["wealth"].null
 
         # rename column to see that column doesn't lose its not null and/or default definition
         person_klass.lease_connection.rename_column "testings", "wealth", "money"
         person_klass.reset_column_information
         assert_nil person_klass.columns_hash["wealth"]
         assert_equal 100, person_klass.column_defaults["money"]
-        assert_equal false, person_klass.columns_hash["money"].null
+        assert_false person_klass.columns_hash["money"].null
 
         # change column
         person_klass.lease_connection.change_column "testings", "money", :integer, null: false, default: 1000
         person_klass.reset_column_information
         assert_equal 1000, person_klass.column_defaults["money"]
-        assert_equal false, person_klass.columns_hash["money"].null
+        assert_false person_klass.columns_hash["money"].null
 
         # change column, make it nullable and clear default
         person_klass.lease_connection.change_column "testings", "money", :integer, null: true, default: nil
         person_klass.reset_column_information
         assert_nil person_klass.columns_hash["money"].default
-        assert_equal true, person_klass.columns_hash["money"].null
+        assert_true person_klass.columns_hash["money"].null
 
         # change_column_null, make it not nullable and set null values to a default value
         person_klass.lease_connection.execute("UPDATE testings SET money = NULL")
         person_klass.lease_connection.change_column_null "testings", "money", false, 2000
         person_klass.reset_column_information
         assert_nil person_klass.columns_hash["money"].default
-        assert_equal false, person_klass.columns_hash["money"].null
+        assert_false person_klass.columns_hash["money"].null
         assert_equal 2000, connection.select_values("SELECT money FROM testings").first.to_i
       end
 
@@ -405,7 +405,7 @@ module ActiveRecord
           end
           notnull_migration.new.suppress_messages do
             notnull_migration.migrate(:up)
-            assert_equal false, connection.columns(:testings).find { |c| c.name == "foo" }.null
+            assert_false connection.columns(:testings).find { |c| c.name == "foo" }.null
             notnull_migration.migrate(:down)
             assert connection.columns(:testings).find { |c| c.name == "foo" }.null
           end

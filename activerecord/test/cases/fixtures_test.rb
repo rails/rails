@@ -113,7 +113,7 @@ class FixturesTest < ActiveRecord::TestCase
     end
 
     def test_bulk_insert_with_a_multi_statement_query_raises_an_exception_when_any_insert_fails
-      assert_equal false, Aircraft.columns_hash["wheels_count"].null
+      assert_false Aircraft.columns_hash["wheels_count"].null
       fixtures = {
         "aircraft" => [
           { "name" => "working_aircrafts", "wheels_count" => 2 },
@@ -792,8 +792,8 @@ class FixturesWithoutInstantiationTest < ActiveRecord::TestCase
   end
 
   def test_visibility_of_accessor_method
-    assert_equal false, respond_to?(:topics, false), "should be private method"
-    assert_equal true, respond_to?(:topics, true), "confirm to respond surely"
+    assert_false respond_to?(:topics, false), "should be private method"
+    assert_true respond_to?(:topics, true), "confirm to respond surely"
   end
 
   def test_accessor_methods

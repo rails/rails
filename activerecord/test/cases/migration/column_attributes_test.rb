@@ -156,7 +156,7 @@ module ActiveRecord
 
           assert_equal BigDecimal("0012345678901234567890.0123456789"), bob.wealth
 
-          assert_equal true, bob.male?
+          assert_true bob.male?
 
           assert_equal String, bob.first_name.class
           assert_equal String, bob.last_name.class

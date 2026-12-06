@@ -146,7 +146,7 @@ module LocalCacheBehavior
   def test_local_cache_fetch_on_miss
     key = SecureRandom.uuid
     @cache.with_local_cache do
-      assert_equal false, @cache.exist?(key)
+      assert_false @cache.exist?(key)
       value = @cache.fetch(key) { "fetch-yielded" }
       assert_equal "fetch-yielded", value
 
@@ -281,7 +281,7 @@ module LocalCacheBehavior
 
     @cache.with_local_cache do
       @cache.fetch(existing_key) { "exist" }
-      assert_equal false, @cache.exist?("known-missing")
+      assert_false @cache.exist?("known-missing")
 
       results = @cache.fetch_multi(known_missing_key, existing_key, unknown_key) { "fetch-yielded" }
       expected = {
@@ -459,7 +459,7 @@ module LocalCacheBehavior
     key = SecureRandom.uuid
     @cache.with_local_cache do
       assert @cache.write(key, false)
-      assert_equal false, @cache.read(key)
+      assert_false @cache.read(key)
     end
   end
 

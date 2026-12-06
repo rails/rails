@@ -91,7 +91,7 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
       )
     end
 
-    assert_equal false, adapter.prepared_statements
+    assert_false adapter.prepared_statements
   end
 
   def test_exec_query_with_prepared_statements

@@ -80,19 +80,19 @@ class MemoryStoreTest < StoreTest
   end
 
   def test_write_with_unless_exist
-    assert_equal true, @cache.write(1, "aaaaaaaaaa")
-    assert_equal false, @cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_true @cache.write(1, "aaaaaaaaaa")
+    assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
     @cache.write(1, nil)
-    assert_equal false, @cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
   end
 
   def test_namespaced_write_with_unless_exist
     namespaced_cache = lookup_store(expires_in: 60, namespace: "foo")
 
-    assert_equal true, namespaced_cache.write(1, "aaaaaaaaaa")
-    assert_equal false, namespaced_cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_true namespaced_cache.write(1, "aaaaaaaaaa")
+    assert_false namespaced_cache.write(1, "aaaaaaaaaa", unless_exist: true)
     namespaced_cache.write(1, nil)
-    assert_equal false, namespaced_cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_false namespaced_cache.write(1, "aaaaaaaaaa", unless_exist: true)
   end
 
   def test_local_cache_with_anonymous_subclass
@@ -105,9 +105,9 @@ class MemoryStoreTest < StoreTest
   end
 
   def test_write_expired_value_with_unless_exist
-    assert_equal true, @cache.write(1, "aaaa", expires_in: 1.second)
+    assert_true @cache.write(1, "aaaa", expires_in: 1.second)
     travel 2.seconds
-    assert_equal true, @cache.write(1, "bbbb", expires_in: 1.second, unless_exist: true)
+    assert_true @cache.write(1, "bbbb", expires_in: 1.second, unless_exist: true)
   end
 
   private

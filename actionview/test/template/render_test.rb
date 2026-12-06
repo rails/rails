@@ -160,7 +160,7 @@ module RenderTestCases
   def test_render_raw_is_html_safe_and_does_not_escape_output
     buffer = ActiveSupport::SafeBuffer.new
     buffer << @view.render(template: "plain_text")
-    assert_equal true, buffer.html_safe?
+    assert_true buffer.html_safe?
     assert_equal "<%= hello_world %>\n", buffer
   end
 

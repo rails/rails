@@ -7,6 +7,29 @@ module ActiveSupport
     module Assertions
       UNTRACKED = Object.new.freeze # :nodoc:
 
+      # Asserts that `object` is exactly the singleton `true`.
+      #
+      # ```
+      # assert_true true
+      # assert_true user.active?, "User should be active"
+      # ```
+      def assert_true(object, message = nil)
+        message = message(message) { "Expected #{mu_pp(object)} to be exactly the singleton `true`" }
+        assert true == object, message
+      end
+
+      # Asserts that `object` is exactly the singleton `false`.
+      # Unlike `assert_not`, this assertion fails for `nil`.
+      #
+      # ```
+      # assert_false false
+      # assert_false user.active?, "User should be inactive"
+      # ```
+      def assert_false(object, message = nil)
+        message = message(message) { "Expected #{mu_pp(object)} to be exactly the singleton `false`" }
+        assert false == object, message
+      end
+
       # Asserts that an expression is not truthy. Passes if `object` is `nil` or
       # `false`. "Truthy" means "considered true in a conditional" like <tt>if
       # foo</tt>.

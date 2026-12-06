@@ -378,17 +378,17 @@ class DateExtCalculationsTest < ActiveSupport::TestCase
 
   def test_past
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal true, Date.new(1999, 12, 31).past?
-      assert_equal false, Date.new(2000, 1, 1).past?
-      assert_equal false, Date.new(2000, 1, 2).past?
+      assert_true Date.new(1999, 12, 31).past?
+      assert_false Date.new(2000, 1, 1).past?
+      assert_false Date.new(2000, 1, 2).past?
     end
   end
 
   def test_future
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, Date.new(1999, 12, 31).future?
-      assert_equal false, Date.new(2000, 1, 1).future?
-      assert_equal true, Date.new(2000, 1, 2).future?
+      assert_false Date.new(1999, 12, 31).future?
+      assert_false Date.new(2000, 1, 1).future?
+      assert_true Date.new(2000, 1, 2).future?
     end
   end
 

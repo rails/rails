@@ -45,7 +45,7 @@ class NamingTest < ActiveModel::TestCase
   end
 
   def test_uncountable
-    assert_equal false, @model_name.uncountable?
+    assert_false @model_name.uncountable?
   end
 end
 

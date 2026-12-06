@@ -8,7 +8,7 @@ module ActiveModel
       test "cast strings are frozen" do
         s = "foo"
         type = Type::ImmutableString.new
-        assert_equal true, type.cast(s).frozen?
+        assert_true type.cast(s).frozen?
       end
 
       test "immutable strings are not duped coming out" do

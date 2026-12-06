@@ -133,7 +133,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
   def test_application_new_exits_with_non_zero_code_on_invalid_application_name
     quietly { system "#{File.expand_path("../../exe/rails", __dir__)} new test --no-rc" }
-    assert_equal false, $?.success?
+    assert_false $?.success?
   end
 
   def test_application_new_exits_with_message_and_non_zero_code_when_generating_inside_existing_rails_directory
@@ -143,7 +143,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
       output = `#{File.expand_path("../../exe/rails", __dir__)} new mysecondapp`
     end
     assert_equal "Can't initialize a new Rails application within the directory of another, please change to a non-Rails directory first.\nType 'rails' for help.\n", output
-    assert_equal false, $?.success?
+    assert_false $?.success?
   end
 
   def test_application_new_show_help_message_inside_existing_rails_directory
@@ -154,7 +154,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_match(/rails new APP_PATH \[options\]/, output)
     assert_not_includes output, "--skip-namespace"
     assert_not_includes output, "--skip-collision-check"
-    assert_equal true, $?.success?
+    assert_true $?.success?
   end
 
   def test_application_name_is_detected_if_it_exists_and_app_folder_renamed

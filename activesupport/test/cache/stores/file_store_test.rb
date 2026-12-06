@@ -159,10 +159,10 @@ class FileStoreTest < ActiveSupport::TestCase
   end
 
   def test_write_with_unless_exist
-    assert_equal true, @cache.write(1, "aaaaaaaaaa")
-    assert_equal false, @cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_true @cache.write(1, "aaaaaaaaaa")
+    assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
     @cache.write(1, nil)
-    assert_equal false, @cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
   end
 
   private

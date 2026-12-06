@@ -383,14 +383,14 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     topic = Topic.new(content: true)
     assert topic.save
     topic = topic.reload
-    assert_equal true, topic.content
+    assert_true topic.content
   end
 
   def test_serialized_boolean_value_false
     topic = Topic.new(content: false)
     assert topic.save
     topic = topic.reload
-    assert_equal false, topic.content
+    assert_false topic.content
   end
 
   def test_serialize_with_coder

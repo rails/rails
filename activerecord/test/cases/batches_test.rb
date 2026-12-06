@@ -372,7 +372,7 @@ class EachTest < ActiveRecord::TestCase
     assert_equal 84, enumerator.finish
     assert_equal "id", enumerator.cursor
     assert_equal :asc, enumerator.order
-    assert_equal true, enumerator.use_ranges
+    assert_true enumerator.use_ranges
   end
 
   def test_in_batches_should_yield_relation_if_block_given
