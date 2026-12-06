@@ -216,7 +216,7 @@ module ActiveRecord
       attr_writer :query_cache
 
       def query_cache
-        if @pinned && @owner != ActiveSupport::IsolatedExecutionState.context
+        if borrowed?
           # With transactional tests, if the connection is pinned, any thread
           # other than the one that pinned the connection need to go through the
           # query cache pool, so each thread get a different cache.

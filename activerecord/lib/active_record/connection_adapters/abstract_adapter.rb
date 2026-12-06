@@ -391,6 +391,12 @@ module ActiveRecord
         @owner = ActiveSupport::IsolatedExecutionState.context
       end
 
+      # Whether the current thread uses this connection while another thread
+      # has it pinned, as server threads do in transactional system tests.
+      def borrowed? # :nodoc:
+        @pinned && @owner != ActiveSupport::IsolatedExecutionState.context
+      end
+
       def connection_descriptor # :nodoc:
         @pool.connection_descriptor
       end
