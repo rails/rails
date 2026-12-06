@@ -38,6 +38,32 @@ module ApplicationTests
       assert_match "1 runs, 1 assertions, 0 failures", run_test_command("#{app_path}/test/models/foo_test.rb")
     end
 
+    def test_run_absolute_file_with_a_literal_bracket_in_its_path
+      path = app_file "test/models/app[/example_test.rb", <<~RUBY
+        require "test_helper"
+        class ExampleTest < ActiveSupport::TestCase
+          test("first") { assert true }
+          test("second") { assert true }
+        end
+      RUBY
+
+      assert_match "2 runs, 2 assertions, 0 failures", run_test_command(path)
+      assert_match "1 runs, 1 assertions, 0 failures", run_test_command("#{path}:3")
+    end
+
+    def test_run_literal_directory_and_glob_with_brackets
+      create_test_file "models/[ab]/nested", "literal"
+      create_test_file "models/a/nested", "other"
+
+      output = run_test_command("test/models/[ab]")
+      assert_match "LiteralTest", output
+      assert_match "1 runs, 1 assertions, 0 failures", output
+
+      output = run_test_command("test/models/[ab]/nested/*_test.rb")
+      assert_match "OtherTest", output
+      assert_match "1 runs, 1 assertions, 0 failures", output
+    end
+
     def test_run_multiple_files
       create_test_file :models,  "foo"
       create_test_file :models,  "bar"
