@@ -481,8 +481,7 @@ module ActiveRecord
       end
 
       def retirement_due?(max_age) # :nodoc:
-        return false unless max_age
-        connection_age&.>= pool_jitter(max_age)
+        max_age && connection_age && connection_age >= pool_jitter(max_age)
       end
 
       # Mark the connection as needing to be retired, as if the age has
