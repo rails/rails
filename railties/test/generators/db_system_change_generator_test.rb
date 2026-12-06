@@ -199,6 +199,76 @@ module Rails
             end
           end
 
+          test "changing the database preserves unrelated Gemfile entries" do
+            entries = <<~GEMS
+              # The sqlite3 adapter is also used by another app.
+              gem "solid_queue" # also supports sqlite3
+              gem "pg_search", require: "pg"
+              gem "activerecord-postgis-adapter" # uses pg
+              gem "my-pg-helper"
+              gem "pg" + "-search"
+              example = <<~RUBY
+                # Use sqlite3 as the database for Active Record
+                gem "sqlite3", ">= 2.1"
+              RUBY
+            GEMS
+            copy_gemfile <<~GEMS
+              # Use sqlite3 as the database for Active Record
+              gem "sqlite3"
+              #{entries}
+            GEMS
+
+            run_generator ["--to", "postgresql"]
+
+            assert_file("Gemfile") do |content|
+              assert_includes content, %(gem "pg", "~> 1.1"\n#{entries})
+            end
+          end
+
+          test "changing a grouped database gem updates the generated comment and version" do
+            copy_gemfile <<~GEMS
+              # Use postgresql as the database for Active Record
+              group :production do
+                self.gem('pg',
+                  # Keep production on a supported adapter version.
+                  '>= 1.1', '< 2', require: false) # production adapter
+              end
+            GEMS
+
+            run_generator ["--to", "mysql"]
+
+            assert_file("Gemfile") do |content|
+              assert_includes content, <<~GEMS
+                # Use mysql2 as the database for Active Record
+                group :production do
+                  self.gem("mysql2",
+                    # Keep production on a supported adapter version.
+                    "~> 0.5", require: false) # production adapter
+                end
+              GEMS
+            end
+          end
+
+          test "changing the database preserves custom adapter arguments" do
+            copy_gemfile <<~GEMS
+              adapter_options = { require: false, platforms: :mri }
+              gem "sqlite3", ">= 2.1", adapter_options
+            GEMS
+            gemfile = File.join(destination_root, "Gemfile")
+            original = File.read(gemfile)
+
+            run_generator ["--to", "mysql"]
+            assert_equal original.sub('"sqlite3", ">= 2.1"', '"mysql2", "~> 0.5"'), File.read(gemfile)
+          end
+
+          test "a malformed Gemfile leaves the database configuration untouched" do
+            copy_gemfile "gem("
+            output = capture(:stderr) { run_generator ["--to", "mysql"] }
+
+            assert_match "Could not update Gemfile", output
+            assert_no_file "config/database.yml"
+          end
+
           test "change from versioned gem to other versioned gem" do
             run_generator ["--to", "sqlite3"]
             run_generator ["--to", "mysql", "--force"]
@@ -211,6 +281,16 @@ module Rails
             assert_file("Gemfile") do |content|
               assert_match "# Use mysql2 as the database for Active Record", content
               assert_match 'gem "mysql2", "~> 0.5"', content
+            end
+          end
+
+          test "change from a gem whose name extends a database name" do
+            run_generator ["--to", "mysql"]
+            run_generator ["--to", "postgresql", "--force"]
+
+            assert_file("Gemfile") do |content|
+              assert_match "# Use pg as the database for Active Record\n", content
+              assert_match 'gem "pg", "~> 1.1"', content
             end
           end
 
