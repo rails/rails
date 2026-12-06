@@ -285,6 +285,7 @@ module ActiveRecord
     def includes!(*args) = _includes!(args) # :nodoc:
 
     def _includes!(args) # :nodoc:
+      assert_no_join_alias!(:includes, args)
       self.includes_values |= args
       self
     end
@@ -331,6 +332,7 @@ module ActiveRecord
     def eager_load!(*args) = _eager_load!(args) # :nodoc:
 
     def _eager_load!(args) # :nodoc:
+      assert_no_join_alias!(:eager_load, args)
       self.eager_load_values |= args
       self
     end
@@ -369,6 +371,7 @@ module ActiveRecord
     def preload!(*args) = _preload!(args) # :nodoc:
 
     def _preload!(args) # :nodoc:
+      assert_no_join_alias!(:preload, args)
       self.preload_values |= args
       self
     end
@@ -1120,6 +1123,76 @@ module ActiveRecord
     # User.joins("LEFT JOIN bookmarks ON bookmarks.bookmarkable_type = 'Post' AND bookmarks.user_id = users.id")
     # # SELECT "users".* FROM "users" LEFT JOIN bookmarks ON bookmarks.bookmarkable_type = 'Post' AND bookmarks.user_id = users.id
     # ```
+    #
+    # ### Table aliases
+    #
+    # A table that is joined more than once is given an alias, which depends
+    # on the other joins of the query. To choose the alias instead, give it
+    # with the `_as` key in the hash of the association:
+    #
+    # ```
+    # User.joins(manager: { _as: :boss }).where(boss: { status: :active })
+    # # SELECT "users".*
+    # # FROM "users"
+    # # INNER JOIN "users" AS "boss" ON "boss"."id" = "users"."manager_id"
+    # # WHERE "boss"."status" = 1
+    # ```
+    #
+    # Conditions on the alias are conditions on the attributes of the
+    # associated model, so the `status` enum above is cast to its value.
+    #
+    # The alias is used as it is given, whatever else is joined, which makes
+    # it possible to join the same association more than once:
+    #
+    # ```
+    # Post.joins({ tags: { _as: :t1 } }, { tags: { _as: :t2 } })
+    #     .where(t1: { name: "ruby" }, t2: { name: "rails" })
+    # # SELECT "posts".*
+    # # FROM "posts"
+    # # INNER JOIN "taggings" AS "t1_join" ON "t1_join"."post_id" = "posts"."id"
+    # # INNER JOIN "tags" AS "t1" ON "t1"."id" = "t1_join"."tag_id"
+    # # INNER JOIN "taggings" AS "t2_join" ON "t2_join"."post_id" = "posts"."id"
+    # # INNER JOIN "tags" AS "t2" ON "t2"."id" = "t2_join"."tag_id"
+    # # WHERE "t1"."name" = 'ruby' AND "t2"."name" = 'rails'
+    # ```
+    #
+    # The tables a `:through` association goes through are named after the
+    # alias, as above, and conditions on those names are conditions on the
+    # attributes of their models too. When the association goes through more
+    # than one table, they are numbered from the associated table back to the
+    # model: `t1_join` is the table joined to `t1`, the one before it is
+    # `t1_join_2`, and so on. These names follow the definition of the
+    # association, and what is said of an alias below applies to them as well.
+    #
+    # Associations nested under an aliased one go in the same hash, and can be
+    # given an alias too:
+    #
+    # ```
+    # User.joins(manager: { _as: :boss, manager: { _as: :grand_boss } })
+    # User.joins(manager: { _as: :boss, posts: :comments })
+    # ```
+    #
+    # An alias is made of lowercase letters, digits and underscores. Since it
+    # is never changed, an ArgumentError is raised when the query is built if
+    # it is also the name of another table of the query, or a name that a
+    # condition on the model refers to already: an association or a column.
+    #
+    # A join with an alias is only referred to by its alias:
+    # `where(manager: { ... })` is not a condition on the join above. A
+    # condition has to be added after the join it refers to, otherwise its
+    # values cannot be cast, and an ArgumentError is raised when the query is
+    # built:
+    #
+    # ```
+    # User.where(boss: { status: :active }).joins(manager: { _as: :boss })
+    # # => ArgumentError
+    # ```
+    #
+    # NOTE: Conditions given as an SQL string in the scope of the association
+    # refer to the table by its name, so they do not apply to the alias.
+    #
+    # `_as` is supported by #joins and #left_outer_joins. #includes, #preload
+    # and #eager_load raise an ArgumentError when given one.
     def joins(*args)
       check_if_method_has_arguments!(__callee__, args)
       spawn._joins!(args)
@@ -1137,6 +1210,15 @@ module ActiveRecord
     # ```
     # User.left_outer_joins(:posts)
     # # SELECT "users".* FROM "users" LEFT OUTER JOIN "posts" ON "posts"."user_id" = "users"."id"
+    # ```
+    #
+    # As with #joins, the table of an association can be given an alias with
+    # the `_as` key:
+    #
+    # ```
+    # User.left_outer_joins(posts: { _as: :articles }).where(articles: { id: nil })
+    # # SELECT "users".* FROM "users" LEFT OUTER JOIN "posts" AS "articles" ON "articles"."user_id" = "users"."id"
+    # # WHERE "articles"."id" IS NULL
     # ```
     #
     def left_outer_joins(*args)
@@ -2110,11 +2192,24 @@ module ActiveRecord
         spawn.async!
       end
 
-      def lookup_table_klass_from_join_dependencies(table_name)
+      # A join with an explicit alias is only found by its alias, and by the
+      # names made from it for the tables a through association goes through.
+      def lookup_table_klass_from_join_dependencies(table_name, explicit_aliases_only: false)
         each_join_dependencies do |join|
-          return join.base_klass if table_name == join.table_name
+          if join.alias_name
+            klass = join.explicit_table_klass(table_name)
+            return klass if klass
+          elsif !explicit_aliases_only && table_name == join.table_name
+            return join.base_klass
+          end
         end
         nil
+      end
+
+      def lookup_klass_from_explicit_join_alias(table_name)
+        return if joins_values.empty? && left_outer_joins_values.empty?
+
+        lookup_table_klass_from_join_dependencies(table_name, explicit_aliases_only: true)
       end
 
       def each_join_dependencies(join_dependencies = build_join_dependencies, &block)
@@ -2300,11 +2395,121 @@ module ActiveRecord
         unless buckets.named_joins.empty? && buckets.stashed_joins.empty?
           alias_tracker = alias_tracker(leading_joins + join_nodes, aliases)
           join_dependency = construct_join_dependency(buckets.named_joins, buckets.join_type)
+
+          if join_dependency.explicit_aliases? || buckets.stashed_joins.any?(&:explicit_aliases?)
+            validate_explicit_join_aliases([join_dependency, *buckets.stashed_joins])
+          end
+
           join_sources.concat(join_dependency.join_constraints(buckets.stashed_joins, alias_tracker, references_values))
         end
 
         join_sources.concat(join_nodes) unless join_nodes.empty?
         join_sources
+      end
+
+      # Raises for the table aliases given with `_as` that conditions on the
+      # relation cannot refer to. The aliases that clash with the name of a
+      # joined table are found by the alias tracker, as the joins are made.
+      def validate_explicit_join_aliases(join_dependencies)
+        alias_names = []
+        table_names = []
+
+        join_dependencies.each do |join_dependency|
+          next unless join_dependency.explicit_aliases?
+
+          base_klass = join_dependency.base_klass
+
+          join_dependency.each_aliased_join do |join, direct|
+            alias_names << join.alias_name
+
+            # Conditions can also be on the tables a through association goes
+            # through, by the names made from the alias.
+            join.explicit_table_names.each do |name|
+              table_names << name
+
+              # A hash condition is on the model of the relation, and one merged
+              # in from a relation of another model was built on that model.
+              conflict = explicit_join_alias_conflict(base_klass, join, name, direct)
+              conflict ||= explicit_join_alias_conflict(model, join, name, false) unless model == base_klass
+              next unless conflict
+
+              made_from = " made from the alias '#{join.alias_name}'" unless name == join.alias_name
+
+              raise ArgumentError,
+                "The table alias '#{name}'#{made_from} given with `_as` is #{conflict}, " \
+                "so conditions on '#{name}' would not refer to the join. Use a different alias."
+            end
+          end
+        end
+
+        if (from_name = from_clause.name) && table_names.include?(from_name.to_s)
+          given = alias_names.include?(from_name.to_s) ? "given" : "made from an alias given"
+
+          raise ArgumentError,
+            "The table alias '#{from_name}' #{given} with `_as` is also the name given to `from`."
+        end
+
+        # A hash condition on a table that no association and no join is known
+        # by gets its values cast by the columns of a table of that name. One
+        # on an alias, or on a name made from it, was therefore built before
+        # the alias was joined, and is not cast as an attribute of the model:
+        # an enum label would be sent to the database as a string.
+        [where_clause, having_clause].each do |clause|
+          clause.each_nested_attribute do |attribute|
+            relation = attribute.relation
+
+            if relation.is_a?(Arel::Table) && !relation.klass && relation.able_to_type_cast? &&
+                table_names.include?(relation.name)
+              raise ArgumentError,
+                "The condition on '#{relation.name}.#{attribute.name}' was built before '#{relation.name}' " \
+                "was joined with `_as`, so its values cannot be cast. " \
+                "Call `where` and `having` after `joins` or `left_outer_joins`."
+            end
+          end
+        end
+      end
+
+      # Returns what `where(name => { ... })` on `klass` resolves to before the
+      # joins of the relation are looked at, if anything. `name` is the alias
+      # of `join` or a name made from it.
+      def explicit_join_alias_conflict(klass, join, name, direct)
+        reflection = klass._reflect_on_association(name) ||
+          klass._reflect_on_association(name.singularize)
+
+        if reflection
+          # The association can be aliased as itself, since a condition on its
+          # name is then a condition on the join.
+          unless direct && name == join.alias_name && reflection == join.reflection
+            "the name of the association '#{reflection.name}' of #{klass.name}"
+          end
+        elsif klass.columns_hash.key?(name)
+          "the name of a column of #{klass.name}"
+        elsif klass.attribute_aliases.key?(name)
+          "the name of an attribute alias of #{klass.name}"
+        end
+      end
+
+      # Raises when an alias is given with `_as` to a method that does not
+      # support it. This runs on every call of the loading methods, so it only
+      # goes into what can hold the key.
+      def assert_no_join_alias!(method_name, associations)
+        case associations
+        when Hash
+          if associations.key?(:_as) || associations.key?("_as")
+            raise ArgumentError,
+              "`_as` is only supported by `joins` and `left_outer_joins`, not by `#{method_name}`."
+          end
+
+          associations.each_value do |nested|
+            assert_no_join_alias!(method_name, nested) if nested.is_a?(Hash) || nested.is_a?(Array)
+          end
+        when Array
+          associations.each do |association|
+            if association.is_a?(Hash) || association.is_a?(Array)
+              assert_no_join_alias!(method_name, association)
+            end
+          end
+        end
       end
 
       def build_select(arel)
@@ -2607,14 +2812,18 @@ module ActiveRecord
             attr.flat_map do |table, columns|
               table = table.to_s
               Array(columns).map do |column|
-                predicate_builder.resolve_arel_attribute(table, column)
+                predicate_builder.resolve_arel_attribute(table, column) do
+                  lookup_klass_from_explicit_join_alias(table)
+                end
               end
             end
           else
             attr = attr.to_s
             if attr.include?(".")
               table, column = attr.split(".", 2)
-              predicate_builder.resolve_arel_attribute(table, column)
+              predicate_builder.resolve_arel_attribute(table, column) do
+                lookup_klass_from_explicit_join_alias(table)
+              end
             else
               attr
             end

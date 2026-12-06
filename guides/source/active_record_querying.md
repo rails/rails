@@ -2597,6 +2597,95 @@ Customer.joins(:orders).merge(Order.created_in_time_range(time_range)).distinct
 This will find all customers who have orders that were created yesterday, again
 using a `BETWEEN` SQL expression.
 
+#### Giving the Joined Tables an Alias
+
+When a table is joined more than once in a query, Active Record gives it an
+alias. The alias depends on the other joins of the query, so a condition that
+refers to it can break when a join is added. To choose the alias yourself, give
+it with the `_as` key in the hash of the association:
+
+```ruby
+Customer.joins(reviews: { _as: :published_reviews })
+  .where(published_reviews: { state: :published })
+```
+
+This produces the following SQL:
+
+```sql
+SELECT customers.* FROM customers
+  INNER JOIN reviews AS published_reviews ON published_reviews.customer_id = customers.id
+  WHERE published_reviews.state = 1
+```
+
+Hash conditions on the alias are conditions on the attributes of the associated
+model, so the `state` enum is cast to its value, as it is for a condition on
+`reviews`.
+
+The alias is used as it is given, whatever else is joined. This makes it
+possible to join the same association more than once. The following finds the
+customers who have both a published review and a hidden one:
+
+```ruby
+Customer
+  .joins({ reviews: { _as: :published_reviews } }, { reviews: { _as: :hidden_reviews } })
+  .where(published_reviews: { state: :published }, hidden_reviews: { state: :hidden })
+  .distinct
+```
+
+```sql
+SELECT DISTINCT customers.* FROM customers
+  INNER JOIN reviews AS published_reviews ON published_reviews.customer_id = customers.id
+  INNER JOIN reviews AS hidden_reviews ON hidden_reviews.customer_id = customers.id
+  WHERE published_reviews.state = 1 AND hidden_reviews.state = 2
+```
+
+Associations nested under an aliased one go in the same hash, and can be given
+an alias too:
+
+```ruby
+Book.joins(author: { _as: :writer, books: { _as: :other_books } })
+  .where("other_books.id != books.id")
+```
+
+The tables that a `has_many :through` or a `has_and_belongs_to_many` association
+goes through are named after the alias, with `_join` appended. For
+`Supplier.joins(authors: { _as: :writers })`, the `books` table is joined as
+`writers_join`, and hash conditions on `writers_join` are conditions on the
+attributes of `Book`.
+
+When the association goes through more than one table, they are numbered from
+the associated table back to the model: the table joined to `writers` is
+`writers_join`, the one before it is `writers_join_2`, then `writers_join_3`.
+These names follow the definition of the association, so they change when the
+association is changed to go through other tables.
+
+There are a few rules to keep in mind:
+
+* An alias is made of lowercase letters, digits and underscores.
+* An alias is never changed. If it is also the name of another table of the
+  query, or a name that a condition on the model refers to already (an
+  association or a column), an `ArgumentError` is raised when the query is
+  built.
+* A join with an alias is only referred to by its alias. In the first example,
+  `where(reviews: { ... })` is not a condition on the aliased join.
+* A hash condition has to be added after the join it refers to. Otherwise its
+  values cannot be cast, and an `ArgumentError` is raised when the query is
+  built.
+* Relations of another model that are given to `merge` one by one each make
+  their own joins. If two of them join the same association under the same
+  alias, an `ArgumentError` is raised when the query is built. Chain them into
+  one relation and merge that instead.
+* The names made from an alias for the tables a `:through` association goes
+  through follow the same rules as the alias. An `ArgumentError` is raised
+  when one of them is also the name of another table of the query, or a name
+  that a condition on the model refers to already, and a hash condition on one
+  of them has to be added after the join.
+* `_as` is supported by `joins` and `left_outer_joins`. `includes`, `preload`
+  and `eager_load` raise an `ArgumentError` when given one.
+
+NOTE: Conditions given as an SQL string in the scope of the association refer
+to the table by its name, so they do not apply to the alias.
+
 ### `left_outer_joins`
 
 Inner joins will only return records that have the associated records.
