@@ -1,3 +1,11 @@
+*   Filter `rack.request.form_pairs` from `ActionDispatch::Request#filtered_env`.
+
+    Since Rack 3, the parsed form body is cached in the env as `rack.request.form_pairs`,
+    which `filter_parameters` did not apply to, so raw POST data could show up in
+    error pages and exception notifications.
+
+    *Joe Francis*
+
 *   Give `ActionController::Live` actions the event reporter context and tags of their request.
 
     Live actions run on a pooled thread, which kept the `Rails.event` context and
