@@ -117,6 +117,12 @@ module ActiveRecord
         attrs
       end
 
+      # Yields every attribute the predicates are on, including the ones
+      # nested in a negation, a grouping or a combination of predicates.
+      def each_nested_attribute(&block)
+        predicates.each { |node| each_attribute_in(node, &block) }
+      end
+
       protected
         attr_reader :predicates
 
@@ -128,6 +134,22 @@ module ActiveRecord
             end
 
             yield attr, node if attr
+          end
+        end
+
+        def each_attribute_in(node, &block)
+          case node
+          when Arel::Attributes::Attribute
+            yield node
+          when Arel::Nodes::Nary
+            node.children.each { |child| each_attribute_in(child, &block) }
+          when Arel::Nodes::Unary
+            each_attribute_in(node.expr, &block)
+          when Arel::Nodes::Binary
+            each_attribute_in(node.left, &block)
+            each_attribute_in(node.right, &block)
+          when Arel::Nodes::HomogeneousIn
+            each_attribute_in(node.attribute, &block)
           end
         end
 

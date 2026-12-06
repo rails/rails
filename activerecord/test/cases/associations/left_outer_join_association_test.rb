@@ -12,9 +12,12 @@ require "models/person"
 require "models/friendship"
 require "models/reference"
 require "models/job"
+require "models/tagging"
+require "models/tag"
 
 class LeftOuterJoinAssociationTest < ActiveRecord::TestCase
-  fixtures :authors, :author_addresses, :essays, :posts, :comments, :ratings, :categorizations, :people
+  fixtures :authors, :author_addresses, :essays, :posts, :comments, :ratings, :categorizations, :people,
+    :taggings, :tags
 
   def test_where_missing_applies_to_its_own_join_when_eager_loading_the_same_table
     expected = Post.where.missing(:comments).order(:id).to_a
@@ -185,4 +188,77 @@ class LeftOuterJoinAssociationTest < ActiveRecord::TestCase
     assert_equal friend_job, loaded_friendship.friend.favorite_reference_job
     assert_equal follower_job, loaded_friendship.follower.favorite_reference_job
   end
+
+  def test_left_joins_with_an_explicit_alias
+    relation = Person.left_joins(agents: { _as: :staff }).where(staff: { id: nil })
+
+    assert_equal ["staff"], joined_table_names(relation)
+    assert_match(/LEFT OUTER JOIN/, relation.to_sql)
+    assert_equal Person.where.missing(:agents).order(:id).to_a, relation.order(:id).to_a
+    assert_includes relation, people(:michael)
+  end
+
+  def test_left_joins_with_an_explicit_alias_next_to_plain_names
+    relation = Post.left_joins(:comments, author: { _as: :writer })
+
+    assert_equal ["comments", "writer"], joined_table_names(relation)
+    assert_equal Post.left_joins(:comments, :author).count, relation.count
+    assert_equal [posts(:authorless)], relation.where(writer: { id: nil }).distinct.to_a
+  end
+
+  def test_left_joins_with_explicit_aliases_on_nested_associations
+    relation = Person.left_joins(primary_contact: { _as: :boss, primary_contact: { _as: :grand_boss } })
+
+    assert_equal ["boss", "grand_boss"], joined_table_names(relation)
+    assert_equal [people(:michael), people(:susan)],
+      relation.where(boss: { first_name: "David" }, grand_boss: { first_name: "Susan" }).order(:id).to_a
+  end
+
+  def test_left_joins_the_same_through_association_twice_with_explicit_aliases
+    relation = Post.left_joins({ tags: { _as: :t1 } }, { tags: { _as: :t2 } })
+
+    assert_equal ["t1_join", "t1", "t2_join", "t2"], joined_table_names(relation)
+    assert_equal [posts(:misc_by_bob)],
+      relation.where(t1: { name: "Misc" }, t2: { name: "Blue" }).distinct.to_a
+  end
+
+  def test_left_joins_with_an_explicit_alias_does_not_share_the_tables_a_through_association_goes_through
+    assert_equal ["taggings", "tags"], joined_table_names(Post.left_joins(:taggings, :tags))
+    assert_equal ["taggings", "t_join", "t"], joined_table_names(Post.left_joins(:taggings, tags: { _as: :t }))
+    assert_equal ["t_join", "t", "taggings"], joined_table_names(Post.left_joins({ tags: { _as: :t } }, :taggings))
+  end
+
+  def test_where_on_the_table_a_left_joined_through_association_with_an_explicit_alias_goes_through
+    relation = Post.left_joins(tags: { _as: :t }).where(t_join: { id: nil })
+    expected = Post.where.missing(:taggings).order(:id).to_a
+
+    assert_equal ["t_join", "t"], joined_table_names(relation)
+    assert_not_empty expected
+    assert_equal expected, relation.order(:id).to_a
+  end
+
+  def test_explicit_alias_is_the_same_for_joins_and_left_joins
+    aliased = { tags: { _as: :t } }
+
+    assert_equal joined_table_names(Post.joins(aliased)), joined_table_names(Post.left_joins(aliased))
+    assert_equal ["authors", "t_join", "t"], joined_table_names(Post.joins(:author).left_joins(aliased))
+    assert_equal ["t_join", "t", "authors"], joined_table_names(Post.left_joins(:author).joins(aliased))
+  end
+
+  def test_left_joins_with_an_explicit_alias_that_is_a_table_of_the_query_raises
+    error = assert_raises(ArgumentError) do
+      Person.left_joins(:agents, primary_contact: { _as: :agents_people }).to_sql
+    end
+    assert_match(/'agents_people' given with `_as` is also the name of another joined table/, error.message)
+
+    error = assert_raises(ArgumentError) do
+      Person.left_joins(primary_contact: { _as: :people }).to_sql
+    end
+    assert_match(/'people' is already the name of a table in the query/, error.message)
+  end
+
+  private
+    def joined_table_names(relation)
+      relation.arel.join_sources.map { |join| join.left.name }
+    end
 end

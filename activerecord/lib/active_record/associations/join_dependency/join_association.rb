@@ -7,18 +7,48 @@ module ActiveRecord
   module Associations
     class JoinDependency # :nodoc:
       class JoinAssociation < JoinPart # :nodoc:
-        attr_reader :reflection, :tables
+        attr_reader :reflection, :tables, :alias_name
         attr_accessor :table
 
-        def initialize(reflection, children)
+        def initialize(reflection, children, alias_name = nil)
           super(reflection.klass, children)
 
           @reflection = reflection
+          @alias_name = alias_name
         end
 
         def match?(other)
           return true if self == other
-          super && reflection == other.reflection
+          super && reflection == other.reflection && alias_name == other.alias_name
+        end
+
+        # The name of the table at `index` of the reflection chain when the
+        # join has an explicit alias: the alias for the associated table, and
+        # names derived from it for the tables a through association goes
+        # through.
+        def explicit_table_name(index)
+          case index
+          when 0 then alias_name
+          when 1 then "#{alias_name}_join"
+          else "#{alias_name}_join_#{index}"
+          end
+        end
+
+        def explicit_table_names
+          reflection.chain.each_index.map { |index| explicit_table_name(index) }
+        end
+
+        # The model of the table that the join, which has an explicit alias,
+        # joins as `name`: the associated model for the alias, and the model
+        # of a table a through association goes through for a name derived
+        # from the alias.
+        def explicit_table_klass(name)
+          return unless name.start_with?(alias_name)
+          return base_klass if name == alias_name
+
+          chain = reflection.chain
+          index = (1...chain.size).find { |i| explicit_table_name(i) == name }
+          chain[index].klass if index
         end
 
         def join_constraints(foreign_table, foreign_klass, join_type, alias_tracker)
@@ -27,7 +57,7 @@ module ActiveRecord
 
           reflection_chain = reflection.chain
           reflection_chain.each_with_index do |reflection, index|
-            table, terminated = yield reflection, reflection_chain.drop(index)
+            table, terminated = yield reflection, reflection_chain.drop(index), index
             @table ||= table
 
             if terminated
