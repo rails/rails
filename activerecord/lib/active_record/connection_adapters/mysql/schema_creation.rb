@@ -22,6 +22,10 @@ module ActiveRecord
             "DROP #{mariadb? ? 'CONSTRAINT' : 'CHECK'} #{o.name}"
           end
 
+          def visit_CheckConstraintDefinition(o)
+            super.dup.tap { |sql| sql << " NOT ENFORCED" unless o.enforced? }
+          end
+
           def visit_AddIndex(o)
             "ADD #{accept(o.index)}"
           end
