@@ -1158,8 +1158,10 @@ module ActiveRecord
                 SELECT t.relname AS table_name,
                        pg_catalog.obj_description(t.oid, 'pg_class') AS comment,
                        pg_catalog.pg_get_partkeydef(t.oid) AS partition_key,
-                       i.inhparent::regclass::text AS parent
+                       i.inhparent::regclass::text AS parent,
+                       array_to_string(c.reloptions, ', ') AS storage_parameters
                 FROM tables t
+                JOIN pg_class c ON c.oid = t.oid
                 LEFT JOIN pg_inherits i ON i.inhrelid = t.oid
                 WHERE t.relkind IN ('r', 'p')
                 ORDER BY t.relname, i.inhseqno
@@ -1177,13 +1179,17 @@ module ActiveRecord
             options[:comment] = first["comment"] if first["comment"]
 
             parents = rows.filter_map { |row| row["parent"] }
+            clauses = []
 
             if parents.any?
-              options[:options] = "INHERITS (#{parents.join(", ")})"
+              clauses << "INHERITS (#{parents.join(", ")})"
             elsif first["partition_key"]
-              options[:options] = "PARTITION BY #{first["partition_key"]}"
+              clauses << "PARTITION BY #{first["partition_key"]}"
             end
 
+            clauses << "WITH (#{first["storage_parameters"]})" if first["storage_parameters"].present?
+
+            options[:options] = clauses.join(" ") if clauses.any?
             options
           end
 

@@ -1,3 +1,12 @@
+*   Dump PostgreSQL table storage parameters to `schema.rb`.
+
+    ```ruby
+    create_table :events, options: "WITH (fillfactor = 70, autovacuum_enabled = false)"
+    # dumped as: create_table "events", options: "WITH (fillfactor=70, autovacuum_enabled=false)"
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `where.associated` and `where.missing` to match records, not rows.
 
     Both matched the association by joining it, and a join returns one row per

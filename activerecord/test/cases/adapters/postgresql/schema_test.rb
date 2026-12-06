@@ -1236,6 +1236,45 @@ class SchemaCreateTableOptionsTest < ActiveRecord::PostgreSQLTestCase
     @connection.drop_schema "transportation", if_exists: true
   end
 
+  def test_storage_parameters_are_dumped
+    options = "WITH (fillfactor=70, autovacuum_enabled=false)"
+
+    @connection.create_table "trains", options: options do |t|
+      t.string :name
+    end
+
+    output = dump_table_schema "trains"
+
+    assert_match("options: \"#{options}\"", output)
+  end
+
+  def test_inherited_table_storage_parameters_are_dumped
+    @connection.create_table "transportation_modes" do |t|
+      t.string :name
+    end
+
+    options = "INHERITS (transportation_modes) WITH (fillfactor=70)"
+
+    @connection.create_table "trains", options: options
+
+    output = dump_table_schema "trains"
+
+    assert_match("options: \"#{options}\"", output)
+  end
+
+  def test_storage_parameters_round_trip
+    @connection.create_table "trains", options: "WITH (fillfactor = 70, autovacuum_enabled = off)" do |t|
+      t.string :name
+    end
+
+    output = dump_table_schema "trains"
+
+    @connection.drop_table "trains"
+    silence_stream($stdout) { eval(output) }
+
+    assert_equal({ options: "WITH (fillfactor=70, autovacuum_enabled=off)" }, @connection.table_options("trains"))
+  end
+
   def test_no_partition_options_are_dumped
     @connection.create_table "trains" do |t|
       t.string :name
