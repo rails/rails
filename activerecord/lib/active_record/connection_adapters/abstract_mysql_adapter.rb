@@ -883,6 +883,7 @@ module ActiveRecord
                 AND fk.table_schema = #{schema}
                 AND rc.constraint_schema = #{schema}
                 AND fk.table_name #{table_name_predicate(group)} AND rc.table_name #{table_name_predicate(group)}
+                AND fk.table_name = rc.table_name
             SQL
 
             group.index_with { |table| build_foreign_keys(table, rows_for(by_name, table)) }
@@ -905,7 +906,7 @@ module ActiveRecord
                 AND tc.constraint_type = 'CHECK'
                 AND cc.constraint_schema = #{schema}
             SQL
-            sql << " AND cc.table_name #{table_name_predicate(group)}" if mariadb?
+            sql << " AND cc.table_name #{table_name_predicate(group)} AND cc.table_name = tc.table_name" if mariadb?
 
             by_name = query_all(sql).group_by { |row| row["table"] }
 

@@ -132,6 +132,16 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
         end
 
         if supports_non_unique_constraint_name?
+          def test_check_constraints_with_same_name_on_different_tables
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
+            @connection.add_check_constraint :purchases, "price < 100", name: "quantity_check"
+
+            check_constraints = @connection.check_constraints(["trades", "purchases"])
+
+            assert_equal [["quantity_check", "`quantity` > 0"]], check_constraints["trades"].map { |check| [check.name, check.expression] }
+            assert_equal [["quantity_check", "`price` < 100"]], check_constraints["purchases"].map { |check| [check.name, check.expression] }
+          end
+
           def test_add_constraint_with_same_name_to_different_table
             @connection.add_check_constraint :trades, "quantity > 0", name: "greater_than_zero"
             @connection.add_check_constraint :purchases, "quantity > 0", name: "greater_than_zero"
