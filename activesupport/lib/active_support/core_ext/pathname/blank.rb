@@ -12,6 +12,8 @@ class Pathname
   # ```
   #
   # @return [true, false]
+  #
+  #: () -> bool
   def blank?
     to_s.empty?
   end

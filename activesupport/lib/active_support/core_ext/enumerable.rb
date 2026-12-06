@@ -100,6 +100,8 @@ module Enumerable
   # equivalent to `enum.to_a.size > 1`. Can be called with a block too,
   # much like any?, so `people.many? { |p| p.age > 26 }` returns `true`
   # if more than one person is over 26.
+  #
+  #: () ?{ (E) -> boolish } -> bool
   def many?
     cnt = 0
     if block_given?

@@ -45,6 +45,8 @@ class NameError
   # end
   # # => true
   # ```
+  #
+  #: (_ToS) -> bool
   def missing_name?(name)
     if name.is_a? Symbol
       self.name == name
