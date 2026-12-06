@@ -62,6 +62,13 @@ module ActiveRecord
           end
         when Hash
           associations.each do |k, v|
+            if AliasedJoin.key?(k)
+              raise ArgumentError,
+                "`_as` must be given in the hash of the association it names, " \
+                "as in `joins(manager: { _as: :boss })`."
+            end
+
+            k, v = AliasedJoin.split(k, v) if AliasedJoin.declared?(v)
             cache = hash[k] ||= {}
             walk_tree v, cache if v
           end
@@ -72,6 +79,7 @@ module ActiveRecord
 
       def initialize(base, table, associations, join_type)
         tree = self.class.make_tree associations
+        @explicit_aliases = false
         @join_root = JoinBase.new(base, table, build(tree, base))
         @join_type = join_type
         @remappers = {}
@@ -86,6 +94,19 @@ module ActiveRecord
         join_root.drop(1).map!(&:reflection)
       end
 
+      # Whether an association is joined under an alias given with `_as`.
+      def explicit_aliases?
+        @explicit_aliases
+      end
+
+      # Yields each association joined under an alias given with `_as`, and
+      # whether it is joined directly to the base model.
+      def each_aliased_join
+        join_root.each_children do |parent, child|
+          yield child, parent.equal?(join_root) if child.alias_name
+        end
+      end
+
       def join_constraints(joins_to_add, alias_tracker, references)
         @alias_tracker = alias_tracker
         @joined_tables = {}
@@ -94,6 +115,10 @@ module ActiveRecord
         references.each do |table_name|
           @references[table_name.to_sym] = table_name if table_name.is_a?(Arel::Nodes::SqlLiteral)
         end unless references.empty?
+
+        if explicit_aliases? || joins_to_add.any?(&:explicit_aliases?)
+          reserve_explicit_aliases(joins_to_add)
+        end
 
         joins = make_join_constraints(join_root, join_type)
 
@@ -202,7 +227,16 @@ module ActiveRecord
         def make_constraints(parent, child, join_type)
           foreign_table = parent.table
           foreign_klass = parent.base_klass
-          child.join_constraints(foreign_table, foreign_klass, join_type, alias_tracker) do |reflection, remaining_reflection_chain|
+          child.join_constraints(foreign_table, foreign_klass, join_type, alias_tracker) do |reflection, remaining_reflection_chain, index|
+            # A join with an explicit alias has all its names reserved already.
+            # It never shares the tables it goes through with another join,
+            # so that its names do not depend on the rest of the query.
+            if child.alias_name
+              table = reflection.klass.arel_table
+              table_name = child.explicit_table_name(index)
+              next table.name == table_name ? table : table.alias(table_name)
+            end
+
             joined_table_key = [foreign_table, remaining_reflection_chain]
             table, terminated = @joined_tables[joined_table_key]
             root = reflection == child.reflection
@@ -233,6 +267,57 @@ module ActiveRecord
           joins.concat missing.flat_map { |_, n| make_constraints(left, n, join_type) }
         end
 
+        # Reserves the names of the joins that have an explicit alias before any
+        # other join is given a name, so that the order of the joins does not
+        # decide which of two joins a name goes to.
+        def reserve_explicit_aliases(joins_to_add)
+          joins = join_root.select(&:alias_name)
+          merged = []
+
+          joins_to_add.each do |oj|
+            if join_root.match? oj.join_root
+              collect_aliased_joins_to_add(join_root, oj.join_root, joins)
+            else
+              aliased = oj.join_root.select(&:alias_name)
+
+              # The joins of relations of another model are made for each
+              # relation that is merged, so the same join in two of them is
+              # two joins with one alias.
+              aliased.each do |join|
+                raise_merged_more_than_once(join) if merged.any? { |other| join.match?(other) }
+              end
+
+              merged.concat aliased
+              joins.concat aliased
+            end
+          end
+
+          joins.each do |join|
+            join.explicit_table_names.each do |name|
+              alias_tracker.reserve(name, join.alias_name, join.reflection.name)
+            end
+          end
+        end
+
+        def raise_merged_more_than_once(join)
+          raise ArgumentError,
+            "The table alias '#{join.alias_name}' is given to more than one join, because more than one " \
+            "of the merged relations joins '#{join.reflection.name}' as '#{join.alias_name}'. " \
+            "Chain them into one relation and merge that, so that the join is made once."
+        end
+
+        # Collects the joins that #walk makes for `right`, which are the ones
+        # that match no join of `left`.
+        def collect_aliased_joins_to_add(left, right, joins)
+          right.children.each do |node1|
+            if (node2 = left.children.find { |node| node1.match? node })
+              collect_aliased_joins_to_add(node2, node1, joins)
+            else
+              joins.concat node1.select(&:alias_name)
+            end
+          end
+        end
+
         def find_reflection(klass, name)
           klass._reflect_on_association(name) ||
             raise(ConfigurationError, "Can't join '#{klass.name}' to association named '#{name}'; perhaps you misspelled it?")
@@ -240,6 +325,12 @@ module ActiveRecord
 
         def build(associations, base_klass)
           associations.map do |name, right|
+            if name.is_a?(AliasedJoin)
+              @explicit_aliases = true
+              alias_name = name.alias_name.name
+              name = name.name
+            end
+
             reflection = name.is_a?(Reflection::AbstractReflection) ? name : find_reflection(base_klass, name)
             reflection.check_validity!
             reflection.check_eager_loadable!
@@ -250,7 +341,7 @@ module ActiveRecord
 
             Deprecation.guard(reflection) { "referenced in query to join its table" }
 
-            JoinAssociation.new(reflection, build(right, reflection.klass))
+            JoinAssociation.new(reflection, build(right, reflection.klass), alias_name)
           end
         end
 
