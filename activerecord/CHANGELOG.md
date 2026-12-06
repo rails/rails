@@ -1,3 +1,11 @@
+*   Fix subclasses missing `generates_token_for` purposes added to their parent class later.
+
+    A subclass that had already defined a token purpose of its own did not see
+    purposes defined on its parent afterwards, so `generate_token_for` and
+    `find_by_token_for` raised `KeyError` for them on the subclass.
+
+    *Carlos Daniel Pohlod*
+
 *   Don't wrap an ordered recursive CTE term in parentheses on SQLite.
 
     `with_recursive` with an `ORDER BY` in the recursive term generated

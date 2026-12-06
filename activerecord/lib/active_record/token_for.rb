@@ -102,7 +102,16 @@ module ActiveRecord
       # User.find_by_token_for(:password_reset, token) # => nil
       # ```
       def generates_token_for(purpose, expires_in: nil, &block)
-        self.token_definitions = token_definitions.merge(purpose => TokenDefinition.new(self, purpose, expires_in, block))
+        definition = TokenDefinition.new(self, purpose, expires_in, block)
+        self.token_definitions = token_definitions.merge(purpose => definition)
+
+        descendants.each do |subclass|
+          next if subclass.token_definitions.equal?(subclass.superclass.token_definitions)
+          existing = subclass.token_definitions[purpose]
+          next if existing && !(self <= existing.defining_class)
+
+          subclass.token_definitions = subclass.token_definitions.merge(purpose => definition)
+        end
       end
 
       def find_by_token_for(purpose, token) # :nodoc:
