@@ -244,7 +244,9 @@ module ActiveRecord
             ConnectionPool.each_used_pool do |pool|
               if (connection = pool.active_connection?)
                 transaction = connection.current_transaction
-                if transaction.closed? || !transaction.joinable?
+                # An open transaction on a borrowed connection is the pinning
+                # thread's, not ours.
+                if transaction.closed? || !transaction.joinable? || connection.borrowed?
                   pool.release_connection
                 else
                   (kept ||= []) << pool
