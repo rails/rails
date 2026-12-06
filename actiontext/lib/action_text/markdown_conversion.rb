@@ -109,11 +109,14 @@ module ActionText
       ENCODE_HREF_CHARS = /[() <>\\|\n\r\t]/
       MARKDOWN_METACHARACTERS = /
         [\\`*_{}\[\]|~<>]     # metacharacters that should be escaped generally
-        | \A\#(?=[\s\#]|\z)   # leading hash before space or another hash: ATX heading
-        | \A=(?=[=\s]|\z)     # leading equals before space or another equals: setext heading
-        | \A-                 # leading hyphen: list item, thematic break, or setext heading
-        | \A\+(?=\s|\z)       # leading plus before space: list item
-        | \A\d+\K\.(?=\s|\z)  # leading "1." with trailing space: ordered list item (only the dot is matched)
+        | (?:\A|(?<=[\r\n]))  # at the start of the text, or at the start of a line within it:
+        (?:
+          \#(?=[\s\#]|\z)     # hash before space or another hash: ATX heading
+          | =(?=[=\s]|\z)     # equals before space or another equals: setext heading
+          | -                  # hyphen: list item, thematic break, or setext heading
+          | \+(?=\s|\z)       # plus before space: list item
+          | \d+\K\.(?=\s|\z)   # "1." with trailing space: ordered list item (only the dot is matched)
+        )
       /x
       SKIP_ESCAPING_PARENTS = [ RAW_MARKDOWN_TAG_NAME, "code", "pre" ].freeze
       INLINE_ELEMENTS = [ RAW_MARKDOWN_TAG_NAME, *%w[
