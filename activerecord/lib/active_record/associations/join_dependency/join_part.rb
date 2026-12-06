@@ -45,6 +45,10 @@ module ActiveRecord
           raise NotImplementedError
         end
 
+        # The table alias given with `_as`, which only an association can have.
+        def alias_name
+        end
+
         def instantiate(row, column_types = {}, &block)
           base_klass.instantiate(row, column_types, &block)
         end
