@@ -37,6 +37,21 @@ class CodeStatisticsTest < ActiveSupport::TestCase
     Rails::CodeStatistics.pattern = Rails::CodeStatistics::PATTERN
   end
 
+  test "counts files with literal registered extensions" do
+    Rails::CodeStatistics.with(extensions: Rails::CodeStatistics.extensions, pattern: Rails::CodeStatistics.pattern) do
+      Rails::CodeStatistics.register_extension("blade.php")
+      Rails::CodeStatistics.register_extension("c++")
+
+      File.write(File.join(@tmp_path, "index.blade.php"), "template\n")
+      File.write(File.join(@tmp_path, "native.c++"), "source\n")
+      output = capture(:stdout) { Rails::CodeStatistics.new(["Custom", @tmp_path]).to_s }
+
+      assert_includes output, "Code LOC: 2 "
+      assert_no_match Rails::CodeStatistics.pattern, "index.bladeXphp"
+      assert_no_match Rails::CodeStatistics.pattern, ".native.c++"
+    end
+  end
+
   test "ignores directories that happen to have source files extensions" do
     assert_nothing_raised do
       @code_statistics = Rails::CodeStatistics.new(["tmp dir", @tmp_path])
