@@ -35,14 +35,14 @@ module Rails
             self.options = opt.freeze
           end
 
-          def edit_database_config
-            template(database.template, "config/database.yml")
+          def edit_gemfile
+            require "prism"
+
+            gsub_file("Gemfile", /\A.*\z/m) { |source| replace_database_gem(source) }
           end
 
-          def edit_gemfile
-            name, version = database.gem
-            gsub_file("Gemfile", all_database_gems_regex, name)
-            gsub_file("Gemfile", gem_entry_regex_for(name), gem_entry_for(name, *version))
+          def edit_database_config
+            template(database.template, "config/database.yml")
           end
 
           def edit_dockerfile
@@ -62,10 +62,6 @@ module Rails
           end
 
           private
-            def all_database_gems
-              Database.all.map { |database| database.gem }
-            end
-
             def docker_packages(package_list)
               packages = package_list.split
 
@@ -84,18 +80,42 @@ module Rails
               packages.sort.join(" ")
             end
 
-            def all_database_gems_regex
-              all_database_gem_names = all_database_gems.map(&:first)
-              /(\b#{all_database_gem_names.join('\b|\b')}\b)/
-            end
+            def replace_database_gem(source)
+              result = Prism.parse(source)
+              raise Error, "Could not update Gemfile: #{result.errors.first.message}" unless result.success?
 
-            def gem_entry_regex_for(gem_name)
-              /^gem.*\b#{gem_name}\b.*/
-            end
+              name, versions = database.gem
+              gem_names = Database.all.map { |db| db.gem.first }
+              database_names = Regexp.union(Database::DATABASES | gem_names)
+              database_comment = /\A# Use #{database_names} as the database for Active Record\r?\z/
+              edits = result.comments.filter_map do |comment|
+                location = comment.location
+                if location.start_line_slice.blank? && location.slice.match?(database_comment)
+                  [location, location.slice.sub(/(?<=\A# Use )\S+/, name)]
+                end
+              end
 
-            def gem_entry_for(*gem_name_and_version)
-              gem_name_and_version.map! { |segment| "\"#{segment}\"" }
-              "gem #{gem_name_and_version.join(", ")}"
+              Prism::Pattern.new("CallNode[name: :gem, receiver: nil | SelfNode]").scan(result.value) do |call|
+                gem_name, *constraints = call.arguments&.arguments
+                next unless gem_name.is_a?(Prism::StringNode) && gem_names.include?(gem_name.unescaped)
+
+                constraints.pop if [:keyword_hash_node, :hash_node].include?(constraints.last&.type)
+                arguments = constraints.empty? ? [name, *versions] : [name]
+                edits << [gem_name.location, arguments.map(&:inspect).join(", ")]
+                literal_versions = constraints.take_while { |arg| arg.is_a?(Prism::StringNode) && !arg.heredoc? }
+                if literal_versions.any?
+                  edits << [literal_versions.first.location.join(literal_versions.last.location), versions.map(&:inspect).join(", ")]
+                end
+              end
+
+              offset = 0
+              updated = +"".b
+              edits.sort_by { |location, _| location.start_offset }.each do |location, replacement|
+                next if location.start_offset < offset
+                updated << source.byteslice(offset...location.start_offset) << replacement
+                offset = location.end_offset
+              end
+              updated << source.byteslice(offset..)
             end
 
             def edit_devcontainer_json

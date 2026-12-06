@@ -1,3 +1,7 @@
+*   Preserve unrelated Gemfile entries when switching database adapters with `bin/rails db:system:change`.
+
+    *Andy Wang*
+
 *   Generate the ERB scaffold record partial at the model's lookup path when `--model-name` selects a different model. Existing shared model partials are preserved when generating or removing the scaffold.
 
     *Andy Wang*
