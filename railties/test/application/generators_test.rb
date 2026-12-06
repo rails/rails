@@ -42,7 +42,7 @@ module ApplicationTests
 
     test "generators default values" do
       with_bare_config do |c|
-        assert_equal(true, c.generators.colorize_logging)
+        assert_true(c.generators.colorize_logging)
         assert_equal({}, c.generators.aliases)
         assert_equal({}, c.generators.options)
         assert_equal({}, c.generators.fallbacks)
@@ -146,8 +146,8 @@ module ApplicationTests
       assert_includes Rails::Generators.hidden_namespaces, "js"
       assert_includes Rails::Generators.hidden_namespaces, "css"
       assert Rails::Generators.options[:rails][:api]
-      assert_equal false, Rails::Generators.options[:rails][:assets]
-      assert_equal false, Rails::Generators.options[:rails][:helper]
+      assert_false Rails::Generators.options[:rails][:assets]
+      assert_false Rails::Generators.options[:rails][:helper]
       assert_nil Rails::Generators.options[:rails][:template_engine]
     end
 

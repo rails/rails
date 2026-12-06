@@ -61,13 +61,13 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
 
   test "#supports_json answers true without Maria DB" do
     @conn.stub(:mariadb?, false) do
-      assert_equal true, @conn.supports_json?
+      assert_true @conn.supports_json?
     end
   end
 
   test "#supports_json answers false with Maria DB" do
     @conn.stub(:mariadb?, true) do
-      assert_equal false, @conn.supports_json?
+      assert_false @conn.supports_json?
     end
   end
 
@@ -84,7 +84,7 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
   end
 
   test "#requires_reloading? answers false" do
-    assert_equal false, @conn.requires_reloading?
+    assert_false @conn.requires_reloading?
   end
 
   test "#native_database_types answers known types" do
@@ -121,7 +121,7 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
 
   test "#active? answers false with connection and exception" do
     @conn.instance_variable_get(:@raw_connection).stub(:ping, -> { raise ::Trilogy::BaseError.new }) do
-      assert_equal false, @conn.active?
+      assert_false @conn.active?
     end
   end
 
@@ -145,7 +145,7 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
 
   test "#disconnect makes adapter inactive with connection" do
     @conn.disconnect!
-    assert_equal false, @conn.active?
+    assert_false @conn.active?
   end
 
   test "#disconnect answers nil with connection" do
@@ -158,7 +158,7 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
 
   test "#discard makes adapter inactive with connection" do
     @conn.discard!
-    assert_equal false, @conn.active?
+    assert_false @conn.active?
   end
 
   test "#exec_query fails with invalid query" do
@@ -234,7 +234,7 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
       assert_not_includes payload, :statement_name
 
       assert_includes payload, :cached
-      assert_equal true, payload[:cached]
+      assert_true payload[:cached]
     end
   end
 

@@ -317,8 +317,8 @@ module ActiveSupport
     end
 
     test "logging always returns true" do
-      assert_equal true, @logger.info("Hello")
-      assert_equal true, @logger.error("Hello")
+      assert_true @logger.info("Hello")
+      assert_true @logger.error("Hello")
     end
 
     Logger::Severity.constants.each do |level_name|

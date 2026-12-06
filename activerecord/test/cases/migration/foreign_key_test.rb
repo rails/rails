@@ -669,7 +669,7 @@ if ActiveRecord::Base.lease_connection.supports_foreign_keys?
             assert_equal 1, foreign_keys.size
 
             fk = foreign_keys.first
-            assert_equal false, fk.deferrable
+            assert_false fk.deferrable
           end
 
           def test_deferrable_initially_deferred_foreign_key

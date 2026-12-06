@@ -280,29 +280,29 @@ class PathsTest < ActiveSupport::TestCase
     File.stub(:directory?, true) do
       path = @root.add "app", with: "/app", autoload_once: true, eager_load: true, autoload: true, load_path: true
 
-      assert_equal false, path.skip_autoload_once!
-      assert_equal false, path.autoload_once?
+      assert_false path.skip_autoload_once!
+      assert_false path.autoload_once?
       assert_equal [], @root.autoload_once
       assert_equal ["/app"], @root.eager_load
       assert_equal ["/app"], @root.autoload_paths
       assert_equal ["/app"], @root.load_paths
 
-      assert_equal false, path.skip_eager_load!
-      assert_equal false, path.eager_load?
+      assert_false path.skip_eager_load!
+      assert_false path.eager_load?
       assert_equal [], @root.eager_load
 
-      assert_equal false, path.skip_autoload!
-      assert_equal false, path.autoload?
+      assert_false path.skip_autoload!
+      assert_false path.autoload?
       assert_equal [], @root.autoload_paths
 
-      assert_equal false, path.skip_load_path!
-      assert_equal false, path.load_path?
+      assert_false path.skip_load_path!
+      assert_false path.load_path?
       assert_equal [], @root.load_paths
 
-      assert_equal true, path.autoload_once!
-      assert_equal true, path.eager_load!
-      assert_equal true, path.autoload!
-      assert_equal true, path.load_path!
+      assert_true path.autoload_once!
+      assert_true path.eager_load!
+      assert_true path.autoload!
+      assert_true path.load_path!
       assert_equal ["/app"], @root.autoload_once
       assert_equal ["/app"], @root.eager_load
       assert_equal ["/app"], @root.autoload_paths
@@ -337,7 +337,7 @@ class PathsIntegrationTest < ActiveSupport::TestCase
       Dir.chdir(dir) do
         FileUtils.mkdir_p("foo")
         File.symlink("foo/doesnotexist.rb", "foo/bar.rb")
-        assert_equal true, File.symlink?("foo/bar.rb")
+        assert_true File.symlink?("foo/bar.rb")
 
         root = Rails::Paths::Root.new("foo")
         root.add "bar.rb"

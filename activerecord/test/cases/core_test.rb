@@ -383,7 +383,7 @@ class CoreTest < ActiveRecord::TestCase
           ]
         end
 
-        assert_equal true, approved_default
+        assert_true approved_default
         assert_match(/\Atitle-/, title_a)
         assert_not_equal title_a, title_b
       end

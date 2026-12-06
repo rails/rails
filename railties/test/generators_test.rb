@@ -226,7 +226,7 @@ class GeneratorsTest < Rails::Generators::TestCase
       end
     end_eval
 
-    assert_equal false, WithOptionsGenerator.class_options[:generate].default
+    assert_false WithOptionsGenerator.class_options[:generate].default
   ensure
     Rails::Generators.subclasses.delete(WithOptionsGenerator)
   end

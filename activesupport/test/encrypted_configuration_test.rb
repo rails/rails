@@ -165,7 +165,7 @@ class EncryptedConfigurationTest < ActiveSupport::TestCase
 
   test "require false key does not raise key error" do
     @credentials.write({ one: false }.to_yaml)
-    assert_equal false, @credentials.require(:one)
+    assert_false @credentials.require(:one)
   end
 
   test "require missing multiword key raises key error" do
@@ -193,12 +193,12 @@ class EncryptedConfigurationTest < ActiveSupport::TestCase
   test "optional false key with default block can return false without triggering default" do
     @credentials.write({ bool: false }.to_yaml)
     called = false
-    assert_equal false, @credentials.option(:bool, default: -> { called = true; "there" })
-    assert_equal false, called
+    assert_false @credentials.option(:bool, default: -> { called = true; "there" })
+    assert_false called
   end
 
   test "optional missing key with default block returning false returns false" do
-    assert_equal false, @credentials.option(:missing, default: -> { false })
+    assert_false @credentials.option(:missing, default: -> { false })
   end
 
   test "optional missing key with default block returning nil returns nil" do

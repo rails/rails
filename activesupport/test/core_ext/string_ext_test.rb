@@ -1190,8 +1190,8 @@ end
 
 class StringExcludeTest < ActiveSupport::TestCase
   test "inverse of #include" do
-    assert_equal false, "foo".exclude?("o")
-    assert_equal true, "foo".exclude?("p")
+    assert_false "foo".exclude?("o")
+    assert_true "foo".exclude?("p")
   end
 end
 

@@ -50,7 +50,7 @@ class MigrationGeneratorTest < Rails::Generators::TestCase
   end
 
   def test_exit_on_failure
-    assert_equal true, generator_class.exit_on_failure?
+    assert_true generator_class.exit_on_failure?
   end
 
   def test_add_migration_with_attributes

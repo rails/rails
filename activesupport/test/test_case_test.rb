@@ -17,9 +17,64 @@ class AssertionsTest < ActiveSupport::TestCase
     @object.num = 0
   end
 
+  def test_assert_true
+    before = assertions
+    assert_true true
+    assert_equal before + 1, assertions
+  end
+
+  def test_assert_true_rejects_other_values
+    [false, nil, 0, "", Object.new].each do |value|
+      error = assert_raises(Minitest::Assertion) { assert_true value }
+      assert_equal "Expected #{mu_pp(value)} to be exactly the singleton `true`.", error.message
+    end
+  end
+
+  def test_assert_false
+    before = assertions
+    assert_false false
+    assert_equal before + 1, assertions
+  end
+
+  def test_assert_false_rejects_other_values
+    [true, nil, 0, "", Object.new].each do |value|
+      error = assert_raises(Minitest::Assertion) { assert_false value }
+      assert_equal "Expected #{mu_pp(value)} to be exactly the singleton `false`.", error.message
+    end
+  end
+
+  def test_boolean_assertions_use_identity
+    object = Object.new
+    def object.==(_other) = true
+    def object.equal?(_other) = true
+
+    assert_raises(Minitest::Assertion) { assert_true object }
+    assert_raises(Minitest::Assertion) { assert_false object }
+  end
+
+  def test_boolean_assertions_with_custom_messages
+    error = assert_raises(Minitest::Assertion) { assert_true false, "Expected an active user" }
+    assert_equal "Expected an active user.\nExpected false to be exactly the singleton `true`.", error.message
+
+    error = assert_raises(Minitest::Assertion) { assert_false true, "Expected an inactive user" }
+    assert_equal "Expected an inactive user.\nExpected true to be exactly the singleton `false`.", error.message
+  end
+
+  def test_boolean_assertions_with_lazy_messages
+    message = -> { flunk "Message should not be evaluated for a passing assertion" }
+    assert_true true, message
+    assert_false false, message
+
+    error = assert_raises(Minitest::Assertion) { assert_true false, -> { "Expected true" } }
+    assert_equal "Expected true", error.message
+
+    error = assert_raises(Minitest::Assertion) { assert_false true, -> { "Expected false" } }
+    assert_equal "Expected false", error.message
+  end
+
   def test_assert_not
-    assert_equal true, assert_not(nil)
-    assert_equal true, assert_not(false)
+    assert_true assert_not(nil)
+    assert_true assert_not(false)
 
     e = assert_raises(Minitest::Assertion) { assert_not true }
     assert_equal "Expected true to be nil or false", e.message

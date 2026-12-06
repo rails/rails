@@ -1,3 +1,10 @@
+*   Add `assert_true` and `assert_false` to `ActiveSupport::Testing::Assertions`.
+
+    These assertions require the exact boolean values `true` and `false`,
+    respectively, rather than checking truthiness or falsiness.
+
+    *Xavier Noria*
+
 *   Add group and step filtering to `ActiveSupport::ContinuousIntegration`.
 
     Use `bin/ci --group Checks` (`-g`) to run a named group or

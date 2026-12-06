@@ -116,11 +116,11 @@ class CombinedConfigurationTest < ActiveSupport::TestCase
   end
 
   test "require key with a false value" do
-    assert_equal false, @combined.require(:false)
+    assert_false @combined.require(:false)
   end
 
   test "option key with a false value" do
-    assert_equal false, @combined.option(:false)
+    assert_false @combined.option(:false)
   end
 
   test "require with missing key raises key error" do

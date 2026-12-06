@@ -189,7 +189,7 @@ class LoggerTest < ActiveSupport::TestCase
   def test_silencer_can_be_disabled_from_an_instance
     @logger.silencer = false
 
-    assert_equal false, ActiveSupport::Logger.silencer
+    assert_false ActiveSupport::Logger.silencer
     @logger.silence do
       @logger.debug "NOT SILENCED"
     end

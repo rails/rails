@@ -63,7 +63,7 @@ module AsynchronousQueriesSharedTests
 
     event = events.find { _1.payload[:sql] == "SELECT * FROM does_not_exists" }
     assert_not_nil event
-    assert_equal false, event.payload[:async]
+    assert_false event.payload[:async]
   end
 
   private

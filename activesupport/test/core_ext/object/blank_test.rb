@@ -20,8 +20,8 @@ class BlankTest < ActiveSupport::TestCase
   NOT   = [ EmptyFalse.new, Object.new, true, 0, 1, "a", " a", "a ", "\0", " \0", " a", "  a", [nil], { nil => 0 }, Time.now ].freeze
 
   def test_blank
-    BLANK.each { |v| assert_equal true, v.blank?,  "#{v.inspect} should be blank" }
-    NOT.each   { |v| assert_equal false, v.blank?, "#{v.inspect} should not be blank" }
+    BLANK.each { |v| assert_true v.blank?,  "#{v.inspect} should be blank" }
+    NOT.each   { |v| assert_false v.blank?, "#{v.inspect} should not be blank" }
   end
 
   def test_blank_with_bundled_string_encodings
@@ -46,8 +46,8 @@ class BlankTest < ActiveSupport::TestCase
   end
 
   def test_present
-    BLANK.each { |v| assert_equal false, v.present?, "#{v.inspect} should not be present" }
-    NOT.each   { |v| assert_equal true, v.present?,  "#{v.inspect} should be present" }
+    BLANK.each { |v| assert_false v.present?, "#{v.inspect} should not be present" }
+    NOT.each   { |v| assert_true v.present?,  "#{v.inspect} should be present" }
   end
 
   def test_presence

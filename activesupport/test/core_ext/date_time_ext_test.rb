@@ -249,172 +249,172 @@ class DateTimeExtCalculationsTest < ActiveSupport::TestCase
 
   def test_today_with_offset
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, DateTime.civil(1999, 12, 31, 23, 59, 59, Rational(-18000, 86400)).today?
-      assert_equal true,  DateTime.civil(2000, 1, 1, 0, 0, 0, Rational(-18000, 86400)).today?
-      assert_equal true,  DateTime.civil(2000, 1, 1, 23, 59, 59, Rational(-18000, 86400)).today?
-      assert_equal false, DateTime.civil(2000, 1, 2, 0, 0, 0, Rational(-18000, 86400)).today?
+      assert_false DateTime.civil(1999, 12, 31, 23, 59, 59, Rational(-18000, 86400)).today?
+      assert_true DateTime.civil(2000, 1, 1, 0, 0, 0, Rational(-18000, 86400)).today?
+      assert_true DateTime.civil(2000, 1, 1, 23, 59, 59, Rational(-18000, 86400)).today?
+      assert_false DateTime.civil(2000, 1, 2, 0, 0, 0, Rational(-18000, 86400)).today?
     end
   end
 
   def test_today_without_offset
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, DateTime.civil(1999, 12, 31, 23, 59, 59).today?
-      assert_equal true,  DateTime.civil(2000, 1, 1, 0).today?
-      assert_equal true,  DateTime.civil(2000, 1, 1, 23, 59, 59).today?
-      assert_equal false, DateTime.civil(2000, 1, 2, 0).today?
+      assert_false DateTime.civil(1999, 12, 31, 23, 59, 59).today?
+      assert_true DateTime.civil(2000, 1, 1, 0).today?
+      assert_true DateTime.civil(2000, 1, 1, 23, 59, 59).today?
+      assert_false DateTime.civil(2000, 1, 2, 0).today?
     end
   end
 
   def test_yesterday_with_offset
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal true,  DateTime.civil(1999, 12, 31, 23, 59, 59, Rational(-18000, 86400)).yesterday?
-      assert_equal false, DateTime.civil(2000, 1, 1, 0, 0, 0, Rational(-18000, 86400)).yesterday?
-      assert_equal false, DateTime.civil(2000, 1, 1, 23, 59, 59, Rational(-18000, 86400)).yesterday?
-      assert_equal true,  DateTime.civil(1999, 12, 31, 0, 0, 0, Rational(-18000, 86400)).yesterday?
+      assert_true DateTime.civil(1999, 12, 31, 23, 59, 59, Rational(-18000, 86400)).yesterday?
+      assert_false DateTime.civil(2000, 1, 1, 0, 0, 0, Rational(-18000, 86400)).yesterday?
+      assert_false DateTime.civil(2000, 1, 1, 23, 59, 59, Rational(-18000, 86400)).yesterday?
+      assert_true DateTime.civil(1999, 12, 31, 0, 0, 0, Rational(-18000, 86400)).yesterday?
     end
   end
 
   def test_yesterday_without_offset
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal true,  DateTime.civil(1999, 12, 31, 23, 59, 59).yesterday?
-      assert_equal false, DateTime.civil(2000, 1, 1, 0).yesterday?
-      assert_equal false, DateTime.civil(2000, 1, 1, 23, 59, 59).yesterday?
-      assert_equal false, DateTime.civil(2000, 1, 2, 0).yesterday?
+      assert_true DateTime.civil(1999, 12, 31, 23, 59, 59).yesterday?
+      assert_false DateTime.civil(2000, 1, 1, 0).yesterday?
+      assert_false DateTime.civil(2000, 1, 1, 23, 59, 59).yesterday?
+      assert_false DateTime.civil(2000, 1, 2, 0).yesterday?
     end
   end
 
   def test_prev_day_with_offset
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal true,  DateTime.civil(1999, 12, 31, 23, 59, 59, Rational(-18000, 86400)).prev_day?
-      assert_equal false, DateTime.civil(2000, 1, 1, 0, 0, 0, Rational(-18000, 86400)).prev_day?
-      assert_equal false, DateTime.civil(2000, 1, 1, 23, 59, 59, Rational(-18000, 86400)).prev_day?
-      assert_equal true,  DateTime.civil(1999, 12, 31, 0, 0, 0, Rational(-18000, 86400)).prev_day?
+      assert_true DateTime.civil(1999, 12, 31, 23, 59, 59, Rational(-18000, 86400)).prev_day?
+      assert_false DateTime.civil(2000, 1, 1, 0, 0, 0, Rational(-18000, 86400)).prev_day?
+      assert_false DateTime.civil(2000, 1, 1, 23, 59, 59, Rational(-18000, 86400)).prev_day?
+      assert_true DateTime.civil(1999, 12, 31, 0, 0, 0, Rational(-18000, 86400)).prev_day?
     end
   end
 
   def test_prev_day_without_offset
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal true,  DateTime.civil(1999, 12, 31, 23, 59, 59).prev_day?
-      assert_equal false, DateTime.civil(2000, 1, 1, 0).prev_day?
-      assert_equal false, DateTime.civil(2000, 1, 1, 23, 59, 59).prev_day?
-      assert_equal false, DateTime.civil(2000, 1, 2, 0).prev_day?
+      assert_true DateTime.civil(1999, 12, 31, 23, 59, 59).prev_day?
+      assert_false DateTime.civil(2000, 1, 1, 0).prev_day?
+      assert_false DateTime.civil(2000, 1, 1, 23, 59, 59).prev_day?
+      assert_false DateTime.civil(2000, 1, 2, 0).prev_day?
     end
   end
 
   def test_tomorrow_with_offset
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, DateTime.civil(1999, 12, 31, 23, 59, 59, Rational(-18000, 86400)).tomorrow?
-      assert_equal true,  DateTime.civil(2000, 1, 2, 0, 0, 0, Rational(-18000, 86400)).tomorrow?
-      assert_equal false, DateTime.civil(2000, 1, 1, 23, 59, 59, Rational(-18000, 86400)).tomorrow?
-      assert_equal true,  DateTime.civil(2000, 1, 2, 23, 59, 59, Rational(-18000, 86400)).tomorrow?
+      assert_false DateTime.civil(1999, 12, 31, 23, 59, 59, Rational(-18000, 86400)).tomorrow?
+      assert_true DateTime.civil(2000, 1, 2, 0, 0, 0, Rational(-18000, 86400)).tomorrow?
+      assert_false DateTime.civil(2000, 1, 1, 23, 59, 59, Rational(-18000, 86400)).tomorrow?
+      assert_true DateTime.civil(2000, 1, 2, 23, 59, 59, Rational(-18000, 86400)).tomorrow?
     end
   end
 
   def test_tomorrow_without_offset
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, DateTime.civil(1999, 12, 31, 23, 59, 59).tomorrow?
-      assert_equal true,  DateTime.civil(2000, 1, 2, 0).tomorrow?
-      assert_equal false, DateTime.civil(2000, 1, 1, 23, 59, 59).tomorrow?
-      assert_equal false, DateTime.civil(2000, 1, 3, 0).tomorrow?
+      assert_false DateTime.civil(1999, 12, 31, 23, 59, 59).tomorrow?
+      assert_true DateTime.civil(2000, 1, 2, 0).tomorrow?
+      assert_false DateTime.civil(2000, 1, 1, 23, 59, 59).tomorrow?
+      assert_false DateTime.civil(2000, 1, 3, 0).tomorrow?
     end
   end
 
   def test_next_day_with_offset
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, DateTime.civil(1999, 12, 31, 23, 59, 59, Rational(-18000, 86400)).next_day?
-      assert_equal true,  DateTime.civil(2000, 1, 2, 0, 0, 0, Rational(-18000, 86400)).next_day?
-      assert_equal false, DateTime.civil(2000, 1, 1, 23, 59, 59, Rational(-18000, 86400)).next_day?
-      assert_equal true,  DateTime.civil(2000, 1, 2, 23, 59, 59, Rational(-18000, 86400)).next_day?
+      assert_false DateTime.civil(1999, 12, 31, 23, 59, 59, Rational(-18000, 86400)).next_day?
+      assert_true DateTime.civil(2000, 1, 2, 0, 0, 0, Rational(-18000, 86400)).next_day?
+      assert_false DateTime.civil(2000, 1, 1, 23, 59, 59, Rational(-18000, 86400)).next_day?
+      assert_true DateTime.civil(2000, 1, 2, 23, 59, 59, Rational(-18000, 86400)).next_day?
     end
   end
 
   def test_next_day_without_offset
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, DateTime.civil(1999, 12, 31, 23, 59, 59).next_day?
-      assert_equal true,  DateTime.civil(2000, 1, 2, 0).next_day?
-      assert_equal false, DateTime.civil(2000, 1, 1, 23, 59, 59).next_day?
-      assert_equal false, DateTime.civil(2000, 1, 3, 0).next_day?
+      assert_false DateTime.civil(1999, 12, 31, 23, 59, 59).next_day?
+      assert_true DateTime.civil(2000, 1, 2, 0).next_day?
+      assert_false DateTime.civil(2000, 1, 1, 23, 59, 59).next_day?
+      assert_false DateTime.civil(2000, 1, 3, 0).next_day?
     end
   end
 
   def test_past_with_offset
     DateTime.stub(:current, DateTime.civil(2005, 2, 10, 15, 30, 45, Rational(-18000, 86400))) do
-      assert_equal true,   DateTime.civil(2005, 2, 10, 15, 30, 44, Rational(-18000, 86400)).past?
-      assert_equal false,  DateTime.civil(2005, 2, 10, 15, 30, 45, Rational(-18000, 86400)).past?
-      assert_equal false,  DateTime.civil(2005, 2, 10, 15, 30, 46, Rational(-18000, 86400)).past?
+      assert_true DateTime.civil(2005, 2, 10, 15, 30, 44, Rational(-18000, 86400)).past?
+      assert_false DateTime.civil(2005, 2, 10, 15, 30, 45, Rational(-18000, 86400)).past?
+      assert_false DateTime.civil(2005, 2, 10, 15, 30, 46, Rational(-18000, 86400)).past?
     end
   end
 
   def test_past_without_offset
     DateTime.stub(:current, DateTime.civil(2005, 2, 10, 15, 30, 45, Rational(-18000, 86400))) do
-      assert_equal true,  DateTime.civil(2005, 2, 10, 20, 30, 44).past?
-      assert_equal false,  DateTime.civil(2005, 2, 10, 20, 30, 45).past?
-      assert_equal false,  DateTime.civil(2005, 2, 10, 20, 30, 46).past?
+      assert_true DateTime.civil(2005, 2, 10, 20, 30, 44).past?
+      assert_false DateTime.civil(2005, 2, 10, 20, 30, 45).past?
+      assert_false DateTime.civil(2005, 2, 10, 20, 30, 46).past?
     end
   end
 
   def test_future_with_offset
     DateTime.stub(:current, DateTime.civil(2005, 2, 10, 15, 30, 45, Rational(-18000, 86400))) do
-      assert_equal false,  DateTime.civil(2005, 2, 10, 15, 30, 44, Rational(-18000, 86400)).future?
-      assert_equal false,  DateTime.civil(2005, 2, 10, 15, 30, 45, Rational(-18000, 86400)).future?
-      assert_equal true,  DateTime.civil(2005, 2, 10, 15, 30, 46, Rational(-18000, 86400)).future?
+      assert_false DateTime.civil(2005, 2, 10, 15, 30, 44, Rational(-18000, 86400)).future?
+      assert_false DateTime.civil(2005, 2, 10, 15, 30, 45, Rational(-18000, 86400)).future?
+      assert_true DateTime.civil(2005, 2, 10, 15, 30, 46, Rational(-18000, 86400)).future?
     end
   end
 
   def test_future_without_offset
     DateTime.stub(:current, DateTime.civil(2005, 2, 10, 15, 30, 45, Rational(-18000, 86400))) do
-      assert_equal false,  DateTime.civil(2005, 2, 10, 20, 30, 44).future?
-      assert_equal false,  DateTime.civil(2005, 2, 10, 20, 30, 45).future?
-      assert_equal true,  DateTime.civil(2005, 2, 10, 20, 30, 46).future?
+      assert_false DateTime.civil(2005, 2, 10, 20, 30, 44).future?
+      assert_false DateTime.civil(2005, 2, 10, 20, 30, 45).future?
+      assert_true DateTime.civil(2005, 2, 10, 20, 30, 46).future?
     end
   end
 
   def test_this_week
     Date.stub(:current, Date.new(2000, 1, 5)) do # Wed, 2000-01-05
-      assert_equal false, Time.utc(2000, 1, 2, 23, 59, 59).this_week?
-      assert_equal true,  Time.utc(2000, 1, 3, 0, 0, 0).this_week?
-      assert_equal true,  Time.utc(2000, 1, 9, 23, 59, 59).this_week?
-      assert_equal false, Time.utc(2000, 1, 10, 0, 0, 0).this_week?
+      assert_false Time.utc(2000, 1, 2, 23, 59, 59).this_week?
+      assert_true Time.utc(2000, 1, 3, 0, 0, 0).this_week?
+      assert_true Time.utc(2000, 1, 9, 23, 59, 59).this_week?
+      assert_false Time.utc(2000, 1, 10, 0, 0, 0).this_week?
     end
   end
 
   def test_this_week_with_start_day
     Date.stub(:current, Date.new(2000, 1, 5)) do # Wed, 2000-01-05
       # Default (Monday start): Mon Jan 3 - Sun Jan 9
-      assert_equal false, Time.utc(2000, 1, 2, 23, 59, 59).this_week?
-      assert_equal true,  Time.utc(2000, 1, 3, 0, 0, 0).this_week?
+      assert_false Time.utc(2000, 1, 2, 23, 59, 59).this_week?
+      assert_true Time.utc(2000, 1, 3, 0, 0, 0).this_week?
 
       # Sunday start: Sun Jan 2 - Sat Jan 8
-      assert_equal true,  Time.utc(2000, 1, 2, 0, 0, 0).this_week?(:sunday)
-      assert_equal true,  Time.utc(2000, 1, 8, 23, 59, 59).this_week?(:sunday)
-      assert_equal false, Time.utc(2000, 1, 9, 0, 0, 0).this_week?(:sunday)
+      assert_true Time.utc(2000, 1, 2, 0, 0, 0).this_week?(:sunday)
+      assert_true Time.utc(2000, 1, 8, 23, 59, 59).this_week?(:sunday)
+      assert_false Time.utc(2000, 1, 9, 0, 0, 0).this_week?(:sunday)
     end
   end
 
   def test_this_month
     Date.stub(:current, Date.new(2000, 1, 15)) do
-      assert_equal false, Time.utc(1999, 12, 31, 23, 59, 59).this_month?
-      assert_equal true,  Time.utc(2000, 1, 1, 0, 0, 0).this_month?
-      assert_equal true,  Time.utc(2000, 1, 31, 23, 59, 59).this_month?
-      assert_equal false, Time.utc(2000, 2, 1, 0, 0, 0).this_month?
+      assert_false Time.utc(1999, 12, 31, 23, 59, 59).this_month?
+      assert_true Time.utc(2000, 1, 1, 0, 0, 0).this_month?
+      assert_true Time.utc(2000, 1, 31, 23, 59, 59).this_month?
+      assert_false Time.utc(2000, 2, 1, 0, 0, 0).this_month?
     end
   end
 
   def test_this_quarter
     Date.stub(:current, Date.new(2000, 2, 15)) do
-      assert_equal false, Time.utc(1999, 12, 31, 23, 59, 59).this_quarter?
-      assert_equal true,  Time.utc(2000, 1, 1, 0, 0, 0).this_quarter?
-      assert_equal true,  Time.utc(2000, 3, 31, 23, 59, 59).this_quarter?
-      assert_equal false, Time.utc(2000, 4, 1, 0, 0, 0).this_quarter?
+      assert_false Time.utc(1999, 12, 31, 23, 59, 59).this_quarter?
+      assert_true Time.utc(2000, 1, 1, 0, 0, 0).this_quarter?
+      assert_true Time.utc(2000, 3, 31, 23, 59, 59).this_quarter?
+      assert_false Time.utc(2000, 4, 1, 0, 0, 0).this_quarter?
     end
   end
 
   def test_this_year
     Date.stub(:current, Date.new(2000, 6, 30)) do
-      assert_equal false, Time.utc(1999, 12, 31, 23, 59, 59).this_year?
-      assert_equal true,  Time.utc(2000, 1, 1, 0, 0, 0).this_year?
-      assert_equal true,  Time.utc(2000, 12, 31, 23, 59, 59).this_year?
-      assert_equal false, Time.utc(2001, 1, 1, 0, 0, 0).this_year?
+      assert_false Time.utc(1999, 12, 31, 23, 59, 59).this_year?
+      assert_true Time.utc(2000, 1, 1, 0, 0, 0).this_year?
+      assert_true Time.utc(2000, 12, 31, 23, 59, 59).this_year?
+      assert_false Time.utc(2001, 1, 1, 0, 0, 0).this_year?
     end
   end
 
@@ -460,10 +460,10 @@ class DateTimeExtCalculationsTest < ActiveSupport::TestCase
   end
 
   def test_utc?
-    assert_equal true, DateTime.civil(2005, 2, 21, 10, 11, 12).utc?
-    assert_equal true, DateTime.civil(2005, 2, 21, 10, 11, 12, 0).utc?
-    assert_equal false, DateTime.civil(2005, 2, 21, 10, 11, 12, 0.25).utc?
-    assert_equal false, DateTime.civil(2005, 2, 21, 10, 11, 12, -0.25).utc?
+    assert_true DateTime.civil(2005, 2, 21, 10, 11, 12).utc?
+    assert_true DateTime.civil(2005, 2, 21, 10, 11, 12, 0).utc?
+    assert_false DateTime.civil(2005, 2, 21, 10, 11, 12, 0.25).utc?
+    assert_false DateTime.civil(2005, 2, 21, 10, 11, 12, -0.25).utc?
   end
 
   def test_utc_offset

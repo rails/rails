@@ -42,9 +42,9 @@ class ClassAttributeTest < ActiveSupport::TestCase
   end
 
   test "predicate method" do
-    assert_equal false, @klass.setting?
+    assert_false @klass.setting?
     @klass.setting = 1
-    assert_equal true, @klass.setting?
+    assert_true @klass.setting?
   end
 
   test "instance reader delegates to class" do
@@ -64,9 +64,9 @@ class ClassAttributeTest < ActiveSupport::TestCase
 
   test "instance predicate" do
     object = @klass.new
-    assert_equal false, object.setting?
+    assert_false object.setting?
     object.setting = 1
-    assert_equal true, object.setting?
+    assert_true object.setting?
   end
 
   test "disabling instance writer" do
@@ -231,9 +231,9 @@ class ClassAttributeTest < ActiveSupport::TestCase
   test "can check if value is set on a sub class" do
     # Note: this isn't a public API test and it's OK to break it.
     # However if it's broken make sure to update ActiveSupport::Callbacks::ClassMethods#set_callbacks
-    assert_equal false, @sub.singleton_class.private_method_defined?(:__class_attr_setting_owner, false)
+    assert_false @sub.singleton_class.private_method_defined?(:__class_attr_setting_owner, false)
     @sub.setting = true
-    assert_equal true, @sub.singleton_class.private_method_defined?(:__class_attr_setting_owner, false)
+    assert_true @sub.singleton_class.private_method_defined?(:__class_attr_setting_owner, false)
   end
 
   test "same attribute name declared with and without an instance reader" do

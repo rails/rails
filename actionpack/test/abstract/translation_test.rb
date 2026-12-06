@@ -122,7 +122,7 @@ module AbstractController
         @controller.stub :action_name, :index do
           translation = @controller.t(".twoz", default: ["<tag>"])
           assert_equal "<tag>", translation
-          assert_equal false, translation.html_safe?
+          assert_false translation.html_safe?
         end
       end
 
@@ -130,7 +130,7 @@ module AbstractController
         @controller.stub :action_name, :index do
           translation = @controller.t(".twoz_html", default: ["<tag>"])
           assert_equal "&lt;tag&gt;", translation
-          assert_equal true, translation.html_safe?
+          assert_true translation.html_safe?
         end
       end
 
@@ -138,7 +138,7 @@ module AbstractController
         @controller.stub :action_name, :index do
           translation = @controller.t(".twoz", raise: true, default: ["<tag>"])
           assert_equal "<tag>", translation
-          assert_equal false, translation.html_safe?
+          assert_false translation.html_safe?
         end
       end
 
@@ -146,7 +146,7 @@ module AbstractController
         @controller.stub :action_name, :index do
           translation = @controller.t(".twoz_html", raise: true, default: ["<tag>"])
           assert_equal "&lt;tag&gt;", translation
-          assert_equal true, translation.html_safe?
+          assert_true translation.html_safe?
         end
       end
 
@@ -161,7 +161,7 @@ module AbstractController
         @controller.stub :action_name, :index do
           translation = @controller.t(".hello")
           assert_equal "<a>Hello World</a>", translation
-          assert_equal false, translation.html_safe?
+          assert_false translation.html_safe?
         end
       end
 
@@ -169,7 +169,7 @@ module AbstractController
         @controller.stub :action_name, :index do
           translation = @controller.t(".hello_html")
           assert_equal "<a>Hello World</a>", translation
-          assert_equal true, translation.html_safe?
+          assert_true translation.html_safe?
         end
       end
 
@@ -177,7 +177,7 @@ module AbstractController
         @controller.stub :action_name, :index do
           translation = @controller.t(".nested.html")
           assert_equal "<a>nested</a>", translation
-          assert_equal true, translation.html_safe?
+          assert_true translation.html_safe?
         end
       end
 
@@ -186,25 +186,25 @@ module AbstractController
         @controller.stub :action_name, :index do
           translation = @controller.t(".interpolated_html", word: "<World>")
           assert_equal "<a>Hello &lt;World&gt;</a>", translation
-          assert_equal true, translation.html_safe?
+          assert_true translation.html_safe?
 
           translation = @controller.t(".interpolated_html", word: word_struct.new("<World>"))
           assert_equal "<a>Hello &lt;World&gt;</a>", translation
-          assert_equal true, translation.html_safe?
+          assert_true translation.html_safe?
         end
       end
 
       def test_translate_marks_translation_with_missing_html_key_as_safe_html
         @controller.stub :action_name, :index do
           translation = @controller.t("<tag>.html")
-          assert_equal false, translation.html_safe?
+          assert_false translation.html_safe?
           assert_equal "Translation missing: en.<tag>.html", translation
         end
       end
       def test_translate_marks_translation_with_missing_nested_html_key_as_safe_html
         @controller.stub :action_name, :index do
           translation = @controller.t(".<tag>.html")
-          assert_equal false, translation.html_safe?
+          assert_false translation.html_safe?
           assert_equal(<<~MSG.strip, translation)
             Translation missing. Options considered were:
             - en.abstract_controller.testing.translation.index.<tag>.html

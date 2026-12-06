@@ -453,7 +453,7 @@ class PostgreSQLReferentialIntegrityTest < ActiveRecord::PostgreSQLTestCase
       @connection.check_all_foreign_keys_valid!
     end
 
-    assert_equal true, @connection.select_value("SELECT conenforced FROM pg_constraint WHERE conname = 'ri_test_fk'"),
+    assert_true @connection.select_value("SELECT conenforced FROM pg_constraint WHERE conname = 'ri_test_fk'"),
       "the foreign key must be restored to ENFORCED after the rolled-back validation"
   end
 

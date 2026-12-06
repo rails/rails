@@ -1210,7 +1210,7 @@ class RelationTest < ActiveRecord::TestCase
   def test_empty_with_zero_limit
     posts = Post.limit(0)
 
-    assert_no_queries { assert_equal true, posts.empty? }
+    assert_no_queries { assert_true posts.empty? }
     assert_not_predicate posts, :loaded?
   end
 
@@ -1224,26 +1224,26 @@ class RelationTest < ActiveRecord::TestCase
   def test_empty
     posts = Post.all
 
-    assert_queries_count(1) { assert_equal false, posts.empty? }
+    assert_queries_count(1) { assert_false posts.empty? }
     assert_not_predicate posts, :loaded?
 
     no_posts = posts.where(title: "")
-    assert_queries_count(1) { assert_equal true, no_posts.empty? }
+    assert_queries_count(1) { assert_true no_posts.empty? }
     assert_not_predicate no_posts, :loaded?
 
     best_posts = posts.where(comments_count: 0)
     best_posts.load # force load
-    assert_no_queries { assert_equal false, best_posts.empty? }
+    assert_no_queries { assert_false best_posts.empty? }
   end
 
   def test_empty_complex_chained_relations
     posts = Post.select("comments_count").where("id is not null").group("author_id").where("legacy_comments_count > 0")
 
-    assert_queries_count(1) { assert_equal false, posts.empty? }
+    assert_queries_count(1) { assert_false posts.empty? }
     assert_not_predicate posts, :loaded?
 
     no_posts = posts.where(title: "")
-    assert_queries_count(1) { assert_equal true, no_posts.empty? }
+    assert_queries_count(1) { assert_true no_posts.empty? }
     assert_not_predicate no_posts, :loaded?
   end
 

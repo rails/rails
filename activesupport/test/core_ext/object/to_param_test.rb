@@ -26,8 +26,8 @@ class ToParamTest < ActiveSupport::TestCase
   end
 
   def test_boolean
-    assert_equal true, true.to_param
-    assert_equal false, false.to_param
+    assert_true true.to_param
+    assert_false false.to_param
   end
 
   def test_array

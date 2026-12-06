@@ -502,7 +502,7 @@ module ActiveRecord
 
         assert_equal 2, pool.connections.length
         pool.connections.each do |conn|
-          assert_equal true, conn.allow_preconnect
+          assert_true conn.allow_preconnect
         end
       end
 
@@ -511,7 +511,7 @@ module ActiveRecord
         pool.activate
 
         conn = pool.checkout
-        assert_equal false, conn.allow_preconnect
+        assert_false conn.allow_preconnect
       ensure
         pool.checkin(conn) if conn
       end
@@ -530,7 +530,7 @@ module ActiveRecord
 
         # Now checkout will create a new connection (allow_preconnect = false)
         conn3 = pool.checkout
-        assert_equal false, conn3.allow_preconnect
+        assert_false conn3.allow_preconnect
 
         # Return them all
         pool.checkin(conn1)

@@ -188,7 +188,7 @@ class MiddlewareStackTest < ActiveSupport::TestCase
   end
 
   test "includes a class" do
-    assert_equal true, @stack.include?(BarMiddleware)
+    assert_true @stack.include?(BarMiddleware)
   end
 
   test "can check if Middleware are equal - Middleware" do
@@ -215,6 +215,6 @@ class MiddlewareStackTest < ActiveSupport::TestCase
   end
 
   test "includes a middleware" do
-    assert_equal true, @stack.include?(ActionDispatch::MiddlewareStack::Middleware.new(BarMiddleware, nil, nil, nil))
+    assert_true @stack.include?(ActionDispatch::MiddlewareStack::Middleware.new(BarMiddleware, nil, nil, nil))
   end
 end

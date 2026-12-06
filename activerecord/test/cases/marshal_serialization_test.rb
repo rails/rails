@@ -38,7 +38,7 @@ class MarshalSerializationTest < ActiveRecord::TestCase
     end
 
     topic.association(:open_replies)
-    assert_equal true, topic.association_cached?(:open_replies)
+    assert_true topic.association_cached?(:open_replies)
     assert_not_predicate topic.association(:open_replies), :loaded?
 
     topic = Marshal.load(Marshal.dump(topic))

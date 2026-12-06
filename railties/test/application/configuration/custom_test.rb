@@ -29,8 +29,8 @@ module ApplicationTests
         x = Rails.configuration.x
         assert_equal :daily, x.payment_processing.schedule
         assert_equal 3, x.payment_processing.retries
-        assert_equal true, x.super_debugger
-        assert_equal false, x.hyper_debugger
+        assert_true x.super_debugger
+        assert_false x.hyper_debugger
         assert_nil x.nil_debugger
         assert_nil x.i_do_not_exist.zomg
 

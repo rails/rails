@@ -159,7 +159,7 @@ module ActiveRecord
         change_column "test_models", "updated_at", :datetime, null: false
 
         TestModel.reset_column_information
-        assert_equal false, TestModel.columns_hash["updated_at"].null
+        assert_false TestModel.columns_hash["updated_at"].null
       ensure
         change_column "test_models", "updated_at", :datetime, null: true
       end
@@ -248,7 +248,7 @@ module ActiveRecord
 
         new_column = connection.columns("test_models").find { |c| c.name == "user_id" }
         assert_equal "0", new_column.default
-        assert_equal false, new_column.null
+        assert_false new_column.null
       end
 
       def test_change_column_with_custom_index_name

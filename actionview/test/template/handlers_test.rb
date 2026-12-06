@@ -39,7 +39,7 @@ class TemplateHandlersTest < ActiveSupport::TestCase
   def test_registered_template_handler_does_not_fall_back_to_the_default
     assert_nil ActionView::Template.registered_template_handler(:unknown)
     assert_nil ActionView::Template.registered_template_handler(nil)
-    assert_equal false, ActionView::Template.registered_template_handler(false)
+    assert_false ActionView::Template.registered_template_handler(false)
   end
 
   def test_template_handler_extensions

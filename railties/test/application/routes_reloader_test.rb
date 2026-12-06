@@ -22,7 +22,7 @@ class RoutesReloaderTest < ActiveSupport::TestCase
 
     assert_not reloader.loaded
 
-    assert_equal true, reloader.execute_unless_loaded
+    assert_true reloader.execute_unless_loaded
     assert reloader.loaded
   end
 
@@ -40,7 +40,7 @@ class RoutesReloaderTest < ActiveSupport::TestCase
 
     reloader.execute
 
-    assert_equal false, reloader.execute_unless_loaded
+    assert_false reloader.execute_unless_loaded
     assert_equal 1, draws
   end
 
@@ -81,8 +81,8 @@ class RoutesReloaderTest < ActiveSupport::TestCase
     # routes were loaded.
     draw_resume << true if draw_started.pop(timeout: 5)
 
-    assert_equal(true, waiting.value)
-    assert_equal(false, reloader.execute_unless_loaded)
+    assert_true(waiting.value)
+    assert_false(reloader.execute_unless_loaded)
   end
 
   private

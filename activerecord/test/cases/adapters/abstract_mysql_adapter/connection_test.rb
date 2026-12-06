@@ -68,7 +68,7 @@ class ConnectionTest < ActiveRecord::AbstractMysqlTestCase
 
   def test_active_after_disconnect
     @connection.disconnect!
-    assert_equal false, @connection.active?
+    assert_false @connection.active?
   end
 
   def test_wait_timeout_as_string
@@ -211,7 +211,7 @@ class ConnectionTest < ActiveRecord::AbstractMysqlTestCase
     got_lock = @connection.get_advisory_lock(lock_name)
     assert got_lock, "get_advisory_lock should have returned true but it didn't"
 
-    assert_equal false, test_lock_free(lock_name),
+    assert_false test_lock_free(lock_name),
       "expected the test advisory lock to be held but it wasn't"
 
     released_lock = @connection.release_advisory_lock(lock_name)
@@ -223,7 +223,7 @@ class ConnectionTest < ActiveRecord::AbstractMysqlTestCase
   def test_release_non_existent_advisory_lock
     lock_name = "fake lock'n'name"
     released_non_existent_lock = @connection.release_advisory_lock(lock_name)
-    assert_equal false, released_non_existent_lock,
+    assert_false released_non_existent_lock,
       "expected release_advisory_lock to return false when there was no lock to release"
   end
 

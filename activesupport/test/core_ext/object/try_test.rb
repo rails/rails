@@ -64,7 +64,7 @@ class ObjectTryTest < ActiveSupport::TestCase
   def test_try_only_block_nil
     ran = false
     nil.try { ran = true }
-    assert_equal false, ran
+    assert_false ran
   end
 
   def test_try_with_instance_eval_block

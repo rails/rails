@@ -270,7 +270,7 @@ module ActiveRecord
     def test_empty?
       deferred_posts = Post.where(author_id: 1).load_async
 
-      assert_equal false, deferred_posts.empty?
+      assert_false deferred_posts.empty?
       assert_predicate deferred_posts, :loaded?
     end
 
@@ -401,7 +401,7 @@ module ActiveRecord
       def test_empty?
         deferred_posts = Post.where(author_id: 1).load_async
 
-        assert_equal false, deferred_posts.empty?
+        assert_false deferred_posts.empty?
         assert_predicate deferred_posts, :loaded?
       end
     end
@@ -585,7 +585,7 @@ module ActiveRecord
       def test_empty?
         deferred_posts = Post.where(author_id: 1).load_async
 
-        assert_equal false, deferred_posts.empty?
+        assert_false deferred_posts.empty?
         assert_predicate deferred_posts, :loaded?
       end
     end

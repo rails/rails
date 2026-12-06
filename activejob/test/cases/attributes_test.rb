@@ -22,7 +22,7 @@ class ActiveJob::AttributesTest < ActiveSupport::TestCase
     job = AttributeJob.new
     assert_nil job.name
     assert_equal 0, job.count
-    assert_equal true, job.active
+    assert_true job.active
   end
 
   test "attributes can be set" do
@@ -33,7 +33,7 @@ class ActiveJob::AttributesTest < ActiveSupport::TestCase
 
     assert_equal "test", job.name
     assert_equal 5, job.count
-    assert_equal false, job.active
+    assert_false job.active
   end
 
   test "attributes are type cast" do
@@ -42,7 +42,7 @@ class ActiveJob::AttributesTest < ActiveSupport::TestCase
     assert_equal 42, job.count
 
     job.active = "0"
-    assert_equal false, job.active
+    assert_false job.active
   end
 
   test "attributes round-trip through serialize and deserialize" do
@@ -58,7 +58,7 @@ class ActiveJob::AttributesTest < ActiveSupport::TestCase
 
     assert_equal "test", restored.name
     assert_equal 5, restored.count
-    assert_equal false, restored.active
+    assert_false restored.active
   end
 
   test "default values are preserved through serialization" do
@@ -69,7 +69,7 @@ class ActiveJob::AttributesTest < ActiveSupport::TestCase
 
     assert_nil restored.name
     assert_equal 0, restored.count
-    assert_equal true, restored.active
+    assert_true restored.active
   end
 
   test "deserialize ignores unknown attributes" do

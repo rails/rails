@@ -190,12 +190,12 @@ class AttributesDirtyTest < ActiveModel::TestCase
     @model.save
     @model.size = "2.1"
 
-    assert_equal false, @model.changed?
+    assert_false @model.changed?
 
     @model.size = "5.1"
 
-    assert_equal true, @model.changed?
-    assert_equal true, @model.size_changed?
+    assert_true @model.changed?
+    assert_true @model.size_changed?
     assert_equal({ "size" => [2, 5] }, @model.changes)
   end
 end

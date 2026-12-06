@@ -90,7 +90,7 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
           constraint = unique_constraints.first
           assert_equal "sections", constraint.table_name
           assert_equal "uniq_rails_1e07660b77", constraint.name
-          assert_equal false, constraint.deferrable
+          assert_false constraint.deferrable
         end
 
         def test_add_unique_constraint_with_deferrable_false
@@ -102,7 +102,7 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
           constraint = unique_constraints.first
           assert_equal "sections", constraint.table_name
           assert_equal "uniq_rails_1e07660b77", constraint.name
-          assert_equal false, constraint.deferrable
+          assert_false constraint.deferrable
         end
 
         def test_add_unique_constraint_with_deferrable_immediate
@@ -186,7 +186,7 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
           assert_equal "sections", constraint.table_name
           assert_equal "uniq_rails_79b901ffb4", constraint.name
           assert_equal ["position"], constraint.column
-          assert_equal false, constraint.deferrable
+          assert_false constraint.deferrable
         end
 
         def test_add_unique_constraint_with_columns_and_using_index
