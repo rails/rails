@@ -74,7 +74,7 @@ module Rails
     # ```
     def self.register_extension(extension)
       self.extensions += [extension]
-      self.pattern = /^(?!\.).*?\.(#{Regexp.union(extensions.map { |e| Regexp.escape(e) })})$/
+      self.pattern = /^(?!\.).*?\.(#{extensions.map { |e| Regexp.escape(e) }.join("|")})$/
     end
 
     def initialize(*pairs)

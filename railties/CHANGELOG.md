@@ -1,3 +1,7 @@
+*   Count files with literal punctuation in extensions registered for `bin/rails stats`.
+
+    *Andy Wang*
+
 *   Generate the ERB scaffold record partial at the model's lookup path when `--model-name` selects a different model. Existing shared model partials are preserved when generating or removing the scaffold.
 
     *Andy Wang*
