@@ -135,6 +135,33 @@ class TokenForTest < ActiveRecord::TestCase
     assert_nil User.find_by_token_for(:lookup, subclassed_lookup_token)
   end
 
+  test "tokens added to a parent reach subclasses that defined their own first" do
+    parent = Class.new(User)
+    subclass = Class.new(parent) { generates_token_for :invite }
+    parent.generates_token_for :confirmation
+
+    subclassed_user = subclass.find(@user.id)
+    token = subclassed_user.generate_token_for(:confirmation)
+
+    assert_equal subclassed_user, subclass.find_by_token_for(:confirmation, token)
+  end
+
+  test "tokens added to a parent keep the ones a subclass redefined" do
+    parent = Class.new(User)
+    subclass = Class.new(parent) { generates_token_for :confirmation }
+    parent.generates_token_for :confirmation
+
+    assert_equal subclass, subclass.token_definitions[:confirmation].defining_class
+  end
+
+  test "tokens redefined on a parent reach subclasses that defined their own first" do
+    parent = Class.new(User) { generates_token_for :confirmation }
+    subclass = Class.new(parent) { generates_token_for :invite }
+    parent.generates_token_for :confirmation, expires_in: 1.minute
+
+    assert_equal 1.minute, subclass.token_definitions[:confirmation].expires_in
+  end
+
   test "finds record with a custom primary key" do
     custom_pk = Class.new(User) do
       self.primary_key = "auth_token"
