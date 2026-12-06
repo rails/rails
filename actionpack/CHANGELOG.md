@@ -1,3 +1,14 @@
+*   Fix per-form CSRF tokens for forms with a relative action.
+
+    The token of a form such as `form_with url: "search"` was generated for the
+    action appended to the path of the current request. A browser resolves the
+    action against the URL of the page instead, so from `/posts` the form is
+    submitted to `/search`, not `/posts/search`, and the token failed
+    verification there. The action is now resolved against the path of the
+    page, including `./` and `../` segments.
+
+    *Singye Dorji*
+
 *   Deprecate a blank `password:` in `http_basic_authenticate_with` and
     `http_basic_authenticate_or_request_with`.
 
