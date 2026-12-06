@@ -489,11 +489,13 @@ module ActionDispatch
       # route can be reported when the routes are loaded rather than on the first
       # request that matches it.
       def missing_controller_messages # :nodoc:
-        request = request_class.empty
+        request = nil
 
         routes.filter_map do |route|
           next unless route.dispatcher?
           next if StaticDispatcher === route.app
+
+          request ||= request_class.empty
 
           begin
             request.controller_class_for(route.defaults[:controller])
