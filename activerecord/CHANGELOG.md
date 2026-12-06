@@ -107,10 +107,13 @@
     account.with_lock(:share) { ... }     # FOR SHARE / LOCK IN SHARE MODE
     ```
 
-    Supported strengths are `:update` (all adapters), `:share` (PostgreSQL
-    and MySQL), and `:no_key_update` / `:key_share` (PostgreSQL). An
-    `ArgumentError` is raised when the adapter does not support the requested
-    strength. Previously, passing a symbol silently disabled locking.
+    PostgreSQL and MySQL support `:update` and `:share`. PostgreSQL also
+    supports `:no_key_update` and `:key_share`. Both adapters raise
+    `ArgumentError` for an unsupported strength. Previously, passing a symbol
+    silently disabled locking.
+
+    SQLite continues to ignore all lock clauses, including unknown lock
+    strengths.
 
     On PostgreSQL, `:no_key_update` provides the same mutual exclusion
     between writers as `FOR UPDATE` without blocking the `FOR KEY SHARE`
