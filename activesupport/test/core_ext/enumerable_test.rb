@@ -308,6 +308,11 @@ class EnumerableTests < ActiveSupport::TestCase
     assert_true very_long_enum.many? { |x| x > 100 }
   end
 
+  def test_many_with_truthy_and_falsey_block_results
+    assert_true GenericEnumerable.new([0, "", nil, false]).many? { |value| value }
+    assert_false GenericEnumerable.new([0, nil, false]).many? { |value| value }
+  end
+
   def test_exclude?
     assert_true GenericEnumerable.new([ 1 ]).exclude?(2)
     assert_false GenericEnumerable.new([ 1 ]).exclude?(1)

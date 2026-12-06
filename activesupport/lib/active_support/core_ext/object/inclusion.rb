@@ -14,7 +14,8 @@ class Object
   #
   # For non `Range` arguments, this will throw an `ArgumentError` if the argument
   # doesn't respond to `#include?`.
-  #: (untyped) -> bool
+  #
+  #: (top) -> bool
   def in?(another_object)
     case another_object
     when Range

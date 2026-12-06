@@ -18,7 +18,9 @@ class Time
   private_constant :NOT_GIVEN
 
   class << self
-    # Overriding case equality method so that it returns true for ActiveSupport::TimeWithZone instances
+    # Overriding case equality method so that it returns `true` for ActiveSupport::TimeWithZone instances
+    #
+    #: (top) -> bool
     def ===(other)
       super || (self == Time && other.is_a?(ActiveSupport::TimeWithZone))
     end
@@ -360,6 +362,8 @@ class Time
 
   # Layers additional behavior on Time#eql? so that ActiveSupport::TimeWithZone instances
   # can be eql? to an equivalent Time
+  #
+  #: (top) -> bool
   def eql_with_coercion(other)
     # if other is an ActiveSupport::TimeWithZone, coerce a Time instance from it so we can do eql? comparison
     other = other.comparable_time if other.respond_to?(:comparable_time)

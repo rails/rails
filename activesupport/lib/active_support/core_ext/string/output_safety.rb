@@ -151,6 +151,7 @@ module ActiveSupport # :nodoc:
       frozen? ? dup : self
     end
 
+    #: () -> bool
     def html_safe?
       @html_unsafe.nil?
     end

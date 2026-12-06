@@ -1252,7 +1252,7 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
   end
 
   def test_acts_like_time
-    assert_predicate Time.new, :acts_like_time?
+    assert_true Time.new.acts_like_time?
   end
 
   def test_formatted_offset_with_utc
@@ -1407,9 +1407,9 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
   end
 
   def test_case_equality
-    assert Time === Time.utc(2000)
-    assert Time === ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"])
-    assert Time === Class.new(Time).utc(2000)
+    assert_true Time === Time.utc(2000)
+    assert_true Time === ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"])
+    assert_true Time === Class.new(Time).utc(2000)
     assert_false Time === DateTime.civil(2000)
     assert_false Class.new(Time) === Time.utc(2000)
     assert_false Class.new(Time) === ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"])
