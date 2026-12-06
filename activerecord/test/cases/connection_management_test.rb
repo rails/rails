@@ -63,6 +63,25 @@ module ActiveRecord
         ActiveRecord::Base.connection_pool.unpin_connection!
       end
 
+      test "a borrowed pinned connection is cleared even inside the pinning thread's joinable transaction" do
+        pool = ActiveRecord::Base.connection_pool
+        pool.pin_connection!(Thread.current)
+        connection = pool.lease_connection
+        connection.begin_transaction(joinable: false, _lazy: false)
+        connection.begin_transaction(_lazy: false)
+
+        Thread.new do
+          executor.wrap { assert_same connection, ActiveRecord::Base.lease_connection }
+          assert_not ActiveRecord::Base.connection_handler.active_connections?(:all)
+        end.join
+
+        executor.wrap { ActiveRecord::Base.lease_connection }
+        assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+      ensure
+        connection.rollback_transaction while connection.transaction_open?
+        pool.unpin_connection!
+      end
+
       def test_active_connections_are_not_cleared_on_body_close_during_transaction
         ActiveRecord::Base.transaction do
           _, _, body = @management.call(@env)
