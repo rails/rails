@@ -7,6 +7,14 @@ module ActiveSupport
     # Serializes duration to string according to ISO 8601 Duration format.
     class ISO8601Serializer # :nodoc:
       DATE_COMPONENTS = %i(years months days).freeze
+      # Each part that a fraction can be carried from, the part it goes to,
+      # how many of that part make up one of the larger, and all smaller parts.
+      FRACTION_CARRIES = [
+        [:weeks, :days, 7, %i(days hours minutes seconds).freeze],
+        [:days, :hours, 24, %i(hours minutes seconds).freeze],
+        [:hours, :minutes, 60, %i(minutes seconds).freeze],
+        [:minutes, :seconds, 60, %i(seconds).freeze],
+      ].freeze
 
       def initialize(duration, precision: nil)
         @duration = duration
@@ -47,7 +55,43 @@ module ActiveSupport
             parts[:days] += parts.delete(:weeks) * SECONDS_PER_WEEK / SECONDS_PER_DAY
           end
 
+          carry_fractions(parts)
           parts
+        end
+
+        # ISO 8601 only allows the smallest part to have a fraction, so the
+        # fraction of a larger part is moved into the next smaller one, taking
+        # a week as 7 days and a day as 24 hours, as Time#advance does. Weeks
+        # can't be written next to days, so they all become days. Years and
+        # months have no fixed size and are left as they are.
+        def carry_fractions(parts)
+          FRACTION_CARRIES.each do |unit, smaller, ratio, smaller_units|
+            number = parts[unit]
+            next unless fractional?(number) && smaller_units.any? { |smaller_unit| parts.key?(smaller_unit) }
+
+            # Work with exact fractions. A float is read with the digits of
+            # Float#to_s, so 1.1 carries 0.1 and not 0.10000000000000009.
+            number = number.is_a?(Float) ? Rational(number.to_s) : number.to_r
+            whole = unit == :weeks ? 0 : number.truncate
+            fraction = number - whole
+            set_part(parts, unit, whole)
+
+            carried = parts[smaller] + fraction * ratio
+            carried = carried.to_i if carried.is_a?(Rational) && carried.denominator == 1
+            set_part(parts, smaller, carried)
+          end
+        end
+
+        def set_part(parts, unit, number)
+          if number.zero?
+            parts.delete(unit)
+          else
+            parts[unit] = number
+          end
+        end
+
+        def fractional?(number)
+          (!number.is_a?(Float) || number.finite?) && number % 1 != 0
         end
 
         def week_mixed_with_date?(parts)
