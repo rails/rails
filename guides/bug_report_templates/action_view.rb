@@ -8,6 +8,8 @@ gemfile(true) do
   gem "rails"
   # If you want to test against edge Rails replace the previous line with this:
   # gem "rails", github: "rails/rails", branch: "main"
+
+  gem "minitest"
 end
 
 require "action_controller/railtie"

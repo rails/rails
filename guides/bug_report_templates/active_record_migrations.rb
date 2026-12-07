@@ -9,6 +9,7 @@ gemfile(true) do
   # If you want to test against edge Rails replace the previous line with this:
   # gem "rails", github: "rails/rails", branch: "main"
 
+  gem "minitest"
   gem "sqlite3"
 end
 
