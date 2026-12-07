@@ -93,10 +93,8 @@ module ActionView
         end
 
         def hash_from_body(body)
-          body.to_h do |hash_node|
-            return nil if hash_node.type != :assoc_new
-
-            [hash_node[0], hash_node[1]]
+          body.each_with_object({}) do |hash_node, hash|
+            hash[hash_node[0]] = hash_node[1] if hash_node.type == :assoc_new
           end
         end
 
@@ -257,12 +255,11 @@ module ActionView
 
           return unless hash
 
-          hash.transform_keys do |key_node|
+          # Only literal symbol keys can be read statically, so other keys
+          # are ignored.
+          hash.each_with_object({}) do |(key_node, value), symbols|
             key = parse_sym(key_node)
-
-            return unless key
-
-            key
+            symbols[key] = value if key
           end
         end
 
@@ -272,11 +269,6 @@ module ActionView
 
           if (keys & RENDER_TYPE_KEYS).size < 1
             # Must have at least one of render keys
-            return nil
-          end
-
-          if (keys - ALL_KNOWN_KEYS).any?
-            # de-opt in case of unknown option
             return nil
           end
 
