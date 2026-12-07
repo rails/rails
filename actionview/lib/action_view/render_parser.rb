@@ -86,17 +86,16 @@ module ActionView
         end
 
         # We are only looking for arguments that are either a string with an
-        # array of locals or a keyword hash with symbol keys.
+        # array of locals or a keyword hash. Only literal symbol keys can be
+        # read statically, so double splats and other keys are ignored.
         options =
           if (length == 1 || length == 2) && !arguments[0].is_a?(Prism::KeywordHashNode)
             { partial: arguments[0], locals: arguments[1] }
-          elsif length == 1 &&
-                arguments[0].is_a?(Prism::KeywordHashNode) &&
-                arguments[0].elements.all? do |element|
-                  element.is_a?(Prism::AssocNode) && element.key.is_a?(Prism::SymbolNode)
-                end
-            arguments[0].elements.to_h do |element|
-              [element.key.unescaped.to_sym, element.value]
+          elsif length == 1 && arguments[0].is_a?(Prism::KeywordHashNode)
+            arguments[0].elements.each_with_object({}) do |element, hash|
+              if element.is_a?(Prism::AssocNode) && element.key.is_a?(Prism::SymbolNode)
+                hash[element.key.unescaped.to_sym] = element.value
+              end
             end
           end
 

@@ -119,6 +119,16 @@ module SharedTrackerTests
     assert_equal ["messages/actions", "messages/footer", "messages/form", "messages/header", "messages/message"], tracker.dependencies.sort
   end
 
+  def test_dependencies_of_partials_rendered_with_splatted_or_string_keyed_options
+    template = FakeTemplate.new(%{
+      <%= render partial: "messages/message", collection: @messages, **options %>
+      <%= render partial: "messages/header", "cached" => true %>
+    }, :erb)
+    tracker = make_tracker("messages/index", template)
+
+    assert_equal ["messages/header", "messages/message"], tracker.dependencies.sort
+  end
+
   def test_dependency_of_template_layout_standalone
     template = FakeTemplate.new("<%= render layout: 'messages/layout' do %>", :erb)
     tracker = make_tracker("messages/layout", template)
