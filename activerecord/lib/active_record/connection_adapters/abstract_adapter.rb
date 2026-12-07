@@ -103,6 +103,11 @@ module ActiveRecord
         end
       end
 
+      # Returns an aggregate when the database can count distinct tuples directly.
+      def self.count_distinct_columns(columns) # :nodoc:
+        nil
+      end
+
       # The RactorConnectionHandler::AbstractProxyAdapter subclass standing in for this adapter's
       # connections on worker Ractors.
       def self.ractor_connection_proxy_class # :nodoc:
