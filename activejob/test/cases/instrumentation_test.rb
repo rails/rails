@@ -82,4 +82,24 @@ class InstrumentationTest < ActiveSupport::TestCase
     assert_equal job.executions, report.context[:job].executions
     assert_equal job.serialize["arguments"], report.context[:job].serialize["arguments"]
   end
+
+  class UnserializableArgumentJob < ActiveJob::Base
+    def perform(_object)
+      raise ArgumentError
+    end
+  end
+
+  test "an escaping job error can be marshalled when the job arguments can't be serialized" do
+    job = UnserializableArgumentJob.new(Object.new)
+    assert_raises(ActiveJob::SerializationError) { job.serialize }
+
+    error = assert_raises(ArgumentError) { job.perform_now }
+    loaded = Marshal.load(Marshal.dump(error))
+
+    report = assert_error_reported(ArgumentError) do
+      ActiveSupport.error_reporter.report(loaded)
+    end
+
+    assert_nil report.context[:job]
+  end
 end
