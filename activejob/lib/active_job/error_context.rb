@@ -11,10 +11,12 @@ module ActiveJob
 
       def marshal_dump
         @job.serialize
+      rescue SerializationError
+        nil
       end
 
       def marshal_load(data)
-        @job = ActiveJob::Base.deserialize(data)
+        @job = ActiveJob::Base.deserialize(data) if data
       end
     end
 
