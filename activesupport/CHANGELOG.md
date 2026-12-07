@@ -1,3 +1,11 @@
+*   Make `minitest` an optional dependency.
+
+    Minitest is only needed for testing, so Active Support no longer depends on it.
+    Applications and plugins need to add `gem "minitest"` to their Gemfile to keep
+    using `ActiveSupport::TestCase`.
+
+    *Karol Bucek*
+
 *   Add `assert_true` and `assert_false` to `ActiveSupport::Testing::Assertions`.
 
     These assertions require the exact boolean values `true` and `false`,

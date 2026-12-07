@@ -1,3 +1,10 @@
+*   Add `minitest` to the Gemfile of generated applications and plugins.
+
+    Active Support no longer depends on `minitest`, so it is now added to the
+    `:test` group (unless `--skip-test` is given).
+
+    *Karol Bucek*
+
 *   Generate the ERB scaffold record partial at the model's lookup path when `--model-name` selects a different model. Existing shared model partials are preserved when generating or removing the scaffold.
 
     *Andy Wang*
