@@ -41,7 +41,7 @@ class Array
   # [ 1, 2, 3 ].including(4, 5) # => [ 1, 2, 3, 4, 5 ]
   # [ [ 0, 1 ] ].including([ [ 1, 0 ] ]) # => [ [ 0, 1 ], [ 1, 0 ] ]
   # ```
-  #: (*untyped) -> Array[untyped]
+  #: (*top) -> Array[top]
   def including(*elements)
     self + elements.flatten(1)
   end
@@ -55,7 +55,7 @@ class Array
   #
   # Note: This is an optimization of `Enumerable#excluding` that uses `Array#-`
   # instead of `Array#reject` for performance reasons.
-  #: (*untyped) -> Array[E]
+  #: (*top) -> Array[E]
   def excluding(*elements)
     self - elements.flatten(1)
   end
