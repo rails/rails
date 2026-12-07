@@ -652,14 +652,18 @@ module ActionController # :nodoc:
         end
       end
 
+      # Resolves the action against the path of the page the form is on, the
+      # way a browser does when it submits the form (RFC 3986 section 5.2).
+      #
+      # The page is `request.path`, the path a token is verified against, with
+      # the trailing slash of the original path. That slash decides the result
+      # ("edit" is "/posts/edit" on "/posts/", but "/edit" on "/posts") and the
+      # router does not keep it: it strips it, and adds one at a mount point.
       def normalize_relative_action_path(rel_action_path)
-        uri = URI.parse(request.path)
-        # add the action path to the request.path
-        uri.path += "/#{rel_action_path}"
-        # relative path with "./path"
-        uri.path.gsub!("/./", "/")
+        page_path = request.path.chomp("/")
+        page_path += "/" if request.original_fullpath.partition("?").first.end_with?("/")
 
-        uri.path.chomp("/")
+        URI::HTTP.build(path: page_path).merge(rel_action_path).path.chomp("/")
       end
 
       def generate_csrf_token
