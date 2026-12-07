@@ -1,3 +1,7 @@
+*   Print usable test rerun paths when the application directory contains regexp characters or shares a prefix with a sibling directory.
+
+    *Andy Wang*
+
 *   Show a readable error in `credentials:edit`, `credentials:show`,
     `credentials:fetch`, `encrypted:edit` and `encrypted:show` when the key has
     the wrong length.
