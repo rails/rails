@@ -122,21 +122,35 @@ module ActionDispatch
       super
       self.class.driven_by(:selenium) unless self.class.driver?
       self.class.driver.use
+      self.class.use_app
     end
 
     def self.start_application # :nodoc:
-      Capybara.app = Rack::Builder.new do
-        use SystemTesting::PendingResponses
-
-        map "/" do
-          run Rails.application
+      @default_app = Capybara.app = SystemTesting::PendingResponses.new(
+        Rack::Builder.new do
+          map "/" do
+            run Rails.application
+          end
         end
-      end
+      )
 
       SystemTesting::Server.new.run
     end
 
+    # Serves the app given to `served_by`, or else the Rails application. An app
+    # set with `Capybara.app=` is left as it is.
+    def self.use_app # :nodoc:
+      if app
+        Capybara.app = app
+      elsif Capybara.app.is_a?(SystemTesting::PendingResponses)
+        Capybara.app = SystemTestCase.default_app
+      end
+    end
+
+    singleton_class.attr_reader :default_app # :nodoc:
+
     class_attribute :driver, instance_accessor: false
+    class_attribute :app, instance_accessor: false # :nodoc:
 
     # System Test configuration options
     #
@@ -164,10 +178,25 @@ module ActionDispatch
 
     # Configuration for the System Test application server.
     #
-    # By default this is localhost. This method allows the host and port to be specified manually.
-    def self.served_by(host:, port:)
-      Capybara.server_host = host
-      Capybara.server_port = port
+    # By default the server listens on localhost, on a random port, and serves
+    # the Rails application. `:host` and `:port` set where it listens:
+    #
+    #     served_by host: "0.0.0.0", port: 3001
+    #
+    # `:app` sets the Rack application it serves, for example to serve files
+    # next to the Rails application:
+    #
+    #     served_by app: Rack::Builder.new {
+    #       map("/fixtures") { run Rack::Files.new(Rails.root.join("test/fixtures/files")) }
+    #       run Rails.application
+    #     }
+    #
+    # Like the Rails application, the app's responses, streamed ones included,
+    # finish before a test is torn down.
+    def self.served_by(host: nil, port: nil, app: nil)
+      Capybara.server_host = host if host
+      Capybara.server_port = port if port
+      self.app = SystemTesting::PendingResponses.new(app) if app
     end
 
     private

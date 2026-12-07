@@ -1,3 +1,20 @@
+*   Add `app:` to `ActionDispatch::SystemTestCase.served_by` to serve another
+    Rack application in system tests.
+
+    ```ruby
+    class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
+      served_by app: Rack::Builder.new {
+        map("/tiles") { run Rack::Files.new(Rails.root.join("test/fixtures/files/tiles")) }
+        run Rails.application
+      }
+    end
+    ```
+
+    Unlike an app set with `Capybara.app=`, its responses finish before the
+    test is torn down. `served_by` no longer requires both `:host` and `:port`.
+
+    *Rafael Mendonça França*
+
 *   System tests wait for streaming responses to finish before tearing down.
 
     A response that was still streaming when its test ended, like an
