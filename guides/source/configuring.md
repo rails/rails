@@ -71,6 +71,7 @@ Below are the default values associated with each target version. In cases of co
 - [`config.active_record.association_scope_keeps_owner_conditions`](#config-active-record-association-scope-keeps-owner-conditions): `true`
 - [`config.active_record.postgresql_adapter_decode_bytea`](#config-active-record-postgresql-adapter-decode-bytea): `true`
 - [`config.active_record.postgresql_adapter_decode_money`](#config-active-record-postgresql-adapter-decode-money): `true`
+- [`config.active_record.postgresql_adapter_unqualified_extension_names`](#config-active-record-postgresql-adapter-unqualified-extension-names): `true`
 - [`config.active_storage.analyze`](#config-active-storage-analyze): `:immediately`
 - [`config.active_storage.s3_public_uploads_via_acl`](#config-active-storage-s3-public-uploads-via-acl): `false`
 - [`config.active_support.message_serializer`](#config-active-support-message-serializer): `:json`
@@ -1718,6 +1719,25 @@ ActiveRecord::Base.connection
      .select_value("select '12.34'::money").class #=> BigDecimal
 ```
 
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+#### `config.active_record.postgresql_adapter_unqualified_extension_names`
+
+Specifies whether `PostgreSQLAdapter#extensions` returns extension names only.
+When `false`, it can return a schema-qualified name, such as
+`"heroku_ext.pgcrypto"`.
+
+```ruby
+ActiveRecord::Base.lease_connection.extensions
+# => ["pgcrypto", "plpgsql"]            when true
+# => ["heroku_ext.pgcrypto", "plpgsql"] when false
+```
 
 The default value depends on the `config.load_defaults` target version:
 

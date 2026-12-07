@@ -166,6 +166,17 @@ module ActiveRecord
 
       ##
       # :singleton-method:
+      # Toggles whether #extensions returns extension names only.
+      #
+      # ```
+      # ActiveRecord::Base.lease_connection.extensions #=> ["heroku_ext.pgcrypto", "plpgsql"]
+      # ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names = true
+      # ActiveRecord::Base.lease_connection.extensions #=> ["pgcrypto", "plpgsql"]
+      # ```
+      class_attribute :unqualified_extension_names, default: false
+
+      ##
+      # :singleton-method:
       # Toggles automatic decoding of bytea columns.
       #
       # ```
@@ -646,7 +657,11 @@ module ActiveRecord
       end
 
       def extensions
-        extensions_with_schemas.map { |name, schema| [schema, name].compact.join(".") }
+        if unqualified_extension_names
+          query_values("SELECT extname FROM pg_extension")
+        else
+          extensions_with_schemas.map { |name, schema| [schema, name].compact.join(".") }
+        end
       end
 
       def extensions_with_schemas # :nodoc:

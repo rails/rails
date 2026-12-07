@@ -73,6 +73,13 @@
 # Rails.application.config.active_record.postgresql_adapter_decode_money = true
 
 ###
+# Controls whether `ActiveRecord::Base.lease_connection.extensions` returns PostgreSQL extension names only.
+#
+# When false, it can return a schema-qualified name, as in "heroku_ext.pgcrypto" instead of "pgcrypto".
+#++
+# Rails.application.config.active_record.postgresql_adapter_unqualified_extension_names = true
+
+###
 # Always apply the conditions tying the records of an association to the owner (the foreign key,
 # and the polymorphic type of an `as:` association), even when the association scope removes or
 # replaces them with `unscope(where: ...)`, `unscope(:where)`, or `rewhere`.

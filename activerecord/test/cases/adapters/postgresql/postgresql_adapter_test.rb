@@ -1357,6 +1357,20 @@ module ActiveRecord
         @connection.execute("DROP EXTENSION IF EXISTS hstore")
       end
 
+      def test_extensions_returns_names_only_with_unqualified_extension_names
+        @connection.disable_extension("hstore")
+        @connection.create_schema("customschema")
+        @connection.enable_extension("hstore", schema: "customschema")
+
+        extensions = PostgreSQLAdapter.with(unqualified_extension_names: true) { @connection.extensions }
+
+        assert_includes extensions, "hstore"
+        assert_not_includes extensions, "customschema.hstore"
+      ensure
+        @connection.disable_extension("hstore")
+        @connection.drop_schema("customschema", if_exists: true)
+      end
+
       def test_extensions_omits_schema_fixed_by_the_control_file
         # plpgsql is installed in every database and its control file fixes the schema to pg_catalog
         assert_includes @connection.extensions, "plpgsql"
