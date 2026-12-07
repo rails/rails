@@ -49,6 +49,23 @@ module ApplicationTests
       end
     end
 
+    test "engine generators can extend frozen application defaults" do
+      with_bare_config do |c|
+        c.generators.hide_namespace("shared")
+        c.generators.after_generate { :shared }
+        c.generators.freeze
+
+        generators = Rails::Engine::Configuration.new.generators
+        generators.hide_namespace("engine")
+        generators.after_generate { :engine }
+
+        assert_equal ["shared", "engine"], generators.hidden_namespaces
+        assert_equal [:shared, :engine], generators.after_generate_callbacks.map(&:call)
+        assert_equal ["shared"], c.generators.hidden_namespaces
+        assert_equal [:shared], c.generators.after_generate_callbacks.map(&:call)
+      end
+    end
+
     test "generators set rails options" do
       with_bare_config do |c|
         c.generators.orm            = :data_mapper
