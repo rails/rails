@@ -60,7 +60,7 @@ module Rails
 
     def relative_path_for(file)
       if app_root
-        File.expand_path(file).sub(/^#{app_root}\/?/, "")
+        File.expand_path(file).delete_prefix("#{File.expand_path(app_root)}/")
       else
         file
       end
