@@ -223,6 +223,30 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
           assert_empty @connection.unique_constraints("sections")
         end
 
+        def test_remove_unique_constraint_using_index
+          @connection.add_unique_constraint :sections, :id, name: "other_constraint"
+          @connection.add_index :sections, :position, name: "unique_index", unique: true
+          @connection.add_unique_constraint :sections, using_index: "unique_index"
+
+          @connection.remove_unique_constraint :sections, using_index: "unique_index"
+
+          assert_equal ["other_constraint"], @connection.unique_constraints("sections").map(&:name)
+        end
+
+        def test_remove_unique_constraint_without_a_matching_identifier
+          @connection.add_unique_constraint :sections, :position, name: "unique_constraint"
+
+          assert_raises(ArgumentError, match: /Table 'sections' has no unique constraint/) do
+            @connection.remove_unique_constraint :sections, using_index: "missing"
+          end
+
+          assert_raises(ArgumentError, match: /Table 'sections' has no unique constraint/) do
+            @connection.remove_unique_constraint :sections
+          end
+
+          assert @connection.unique_constraint_exists?(:sections, name: "unique_constraint")
+        end
+
         def test_remove_non_existing_unique_constraint
           assert_raises(ArgumentError, match: /Table 'sections' has no unique constraint/) do
             @connection.remove_unique_constraint :sections, name: "nonexistent"
