@@ -437,7 +437,7 @@
 
     *Darron Schall*
 
-*   Fix explicit `nil` values being ignored for nullable columns with default functions when `partial_inserts = false`.
+*   Fix explicit `nil` values being ignored for nullable columns with default functions.
 
     Previously, explicitly setting a nullable column to `nil` would be ignored and the
     database default function would be used instead.
@@ -446,17 +446,16 @@
     # Schema: nullable column with default function
     t.timestamp :perform_at, default: -> { "CURRENT_TIMESTAMP" }
 
-    class Model < ApplicationRecord
-      self.partial_inserts = false
-    end
-
     # Before
     Model.create!(perform_at: nil).perform_at # => CURRENT_TIMESTAMP
     # After
     Model.create!(perform_at: nil).perform_at # => nil
     ```
 
-    *Max Romaniv*
+    This applies with and without partial inserts. Columns that are not
+    assigned still get their database default.
+
+    *Max Romaniv*, *Andy Wang*
 
 *   Fix duplicate `after_commit` callback registration for `dependent: :destroy_async` in class inheritance.
 
