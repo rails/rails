@@ -769,8 +769,8 @@ module ActiveRecord
         @operations << DropColumn.new(column_name)
       end
 
-      def remove_columns(*column_names, **)
-        column_names.each { |column_name| remove_column(column_name) }
+      def remove_columns(*column_names, type: nil, **options)
+        column_names.each { |column_name| remove_column(column_name, type, **options) }
       end
 
       def change_column_default(column_name, default_or_changes)

@@ -1,3 +1,7 @@
+*   Honor MySQL `algorithm:` and `lock:` options when removing multiple columns.
+
+    *Andy Wang*
+
 *   Don't wrap an ordered recursive CTE term in parentheses on SQLite.
 
     `with_recursive` with an `ORDER BY` in the recursive term generated

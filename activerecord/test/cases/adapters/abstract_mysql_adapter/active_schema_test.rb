@@ -169,6 +169,34 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
     end
   end
 
+  def test_remove_columns_with_algorithm_and_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.string :name; t.string :email; t.string :phone }
+      expected = "ALTER TABLE `delete_me` DROP COLUMN `name`, DROP COLUMN `email`, ALGORITHM = INPLACE, LOCK = NONE"
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.remove_columns(:delete_me, :name, :email, algorithm: :inplace, lock: :none)
+      end
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :name)
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :email)
+
+      assert_raises(ArgumentError) do
+        ActiveRecord::Base.lease_connection.remove_columns(:delete_me, :phone, algorithm: :invalid)
+      end
+      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :phone)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_columns_with_algorithm_and_lock_in_bulk_change
+    expected = "ALTER TABLE `people` DROP COLUMN `first_name`, DROP COLUMN `last_name`, ALGORITHM = INPLACE, LOCK = NONE"
+    assert_queries_match(expected) do
+      ActiveRecord::Base.lease_connection.change_table(:people, bulk: true) do |t|
+        t.remove :first_name, :last_name, algorithm: :inplace, lock: :none
+      end
+    end
+  end
+
   def test_index_in_bulk_change
     %w(SPATIAL FULLTEXT UNIQUE).each do |type|
       expected = "ALTER TABLE `people` ADD #{type} INDEX `index_people_on_last_name` (`last_name`)"

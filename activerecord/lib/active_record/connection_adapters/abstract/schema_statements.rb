@@ -748,13 +748,19 @@ module ActiveRecord
       # +type+ and other column options can be passed to make migration reversible.
       #
       #    remove_columns(:suppliers, :qualification, :experience, type: :string, null: false)
+      #
+      # Removes the columns with a specific algorithm and lock mode:
+      #
+      #   remove_columns(:suppliers, :qualification, :experience, algorithm: :inplace, lock: :none)
+      #
+      # Note: only supported by MySQL.
       def remove_columns(table_name, *column_names, type: nil, **options)
         if column_names.empty?
           raise ArgumentError.new("You must specify at least one column name. Example: remove_columns(:people, :first_name)")
         end
 
         at = build_alter_table_definition(table_name)
-        column_names.each { |column_name| at.remove_column(column_name) }
+        at.remove_columns(*column_names, type: type, **options)
         execute_alter_table(at)
       end
 
