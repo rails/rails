@@ -89,6 +89,10 @@ module ActiveJob
       end
     end
 
+    initializer "active_job.error_context" do
+      ActiveSupport.error_reporter.add_middleware(ActiveJob::ErrorContext)
+    end
+
     initializer "active_job.query_log_tags" do |app|
       query_logs_tags_enabled = app.config.respond_to?(:active_record) &&
         app.config.active_record.query_log_tags_enabled &&

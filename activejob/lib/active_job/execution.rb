@@ -57,6 +57,9 @@ module ActiveJob
         run_after_discard_procs(exception)
         raise
       end
+    rescue Exception => exception
+      ErrorContext.attach(exception, self)
+      raise
     end
 
     def perform(*)
