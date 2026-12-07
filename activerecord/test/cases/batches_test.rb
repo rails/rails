@@ -586,6 +586,60 @@ class EachTest < ActiveRecord::TestCase
     c.remove_index(:posts, :title)
   end
 
+  def test_in_batches_when_loaded_update_all_scopes_each_batch
+    Post.update_all(author_id: 0)
+    posts = Post.all.load
+
+    updated = posts.in_batches(of: 2).update_all("author_id = author_id + 1")
+
+    assert_equal @total, updated
+    assert_equal [1] * @total, Post.pluck(:author_id)
+  end
+
+  def test_in_batches_when_loaded_delete_all_respects_start_and_finish
+    posts = Post.order(:id).load
+    start_id = posts[1].id
+    finish_id = posts[-2].id
+
+    deleted = posts.in_batches(of: 2, start: start_id, finish: finish_id).delete_all
+
+    assert_equal @total - 2, deleted
+    assert_equal [posts.first.id, posts.last.id], Post.order(:id).pluck(:id)
+  end
+
+  def test_in_batches_when_loaded_with_limit_and_offset_scopes_each_batch
+    Post.update_all(author_id: 0)
+    posts = Post.order(:id).offset(1).limit(3).load
+
+    updated = posts.in_batches(of: 2).update_all("author_id = author_id + 1")
+
+    assert_equal 3, updated
+    assert_equal posts.map(&:id).sort, Post.where(author_id: 1).order(:id).pluck(:id)
+    assert_equal @total - 3, Post.where(author_id: 0).count
+  end
+
+  def test_in_batches_when_loaded_scopes_cpk_batches
+    orders = Cpk::Order.order(:shop_id, :id).load
+    start_id = orders[1].id
+    finish_id = orders[-2].id
+
+    deleted = orders.in_batches(of: 1, start: start_id, finish: finish_id).delete_all
+
+    assert_equal orders.size - 2, deleted
+    assert_equal [orders.first.id, orders.last.id], Cpk::Order.order(:shop_id, :id).pluck(:shop_id, :id)
+  end
+
+  def test_in_batches_when_loaded_scopes_chained_queries_without_overlapping
+    posts = Post.where(id: Post.limit(4).pluck(:id)).load
+    seen_ids = []
+
+    posts.in_batches(of: 2) do |batch|
+      seen_ids.concat(batch.where("id > 0").pluck(:id))
+    end
+
+    assert_equal posts.map(&:id).sort, seen_ids.sort
+  end
+
   def test_in_batches_should_return_relations
     assert_queries_count(@total + 1) do
       Post.in_batches(of: 1) do |relation|
