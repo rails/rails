@@ -1,3 +1,7 @@
+*   Print usable test rerun paths when the application directory contains regexp characters or shares a prefix with a sibling directory.
+
+    *Andy Wang*
+
 *   Allow engines to extend inherited generator callbacks and hidden namespaces independently, including when the application defaults are frozen.
 
     *Andy Wang*
