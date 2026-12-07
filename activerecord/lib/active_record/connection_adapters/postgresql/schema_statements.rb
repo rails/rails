@@ -846,6 +846,8 @@ module ActiveRecord
         # to provide this in a migration's `change` method so it can be reverted.
         # In that case, `column_name` will be used by #add_unique_constraint.
         def remove_unique_constraint(table_name, column_name = nil, **options)
+          options[:name] ||= unique_constraint_name(table_name, column: column_name, **options)
+
           at = build_alter_table_definition(table_name)
           at.remove_unique_constraint(column_name, **options)
 
