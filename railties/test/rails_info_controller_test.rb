@@ -195,6 +195,16 @@ class InfoControllerTest < ActionController::TestCase
     assert fuzzy_results.size == 0, "should match optional parts of route literally"
   end
 
+  test "info controller search matches the displayed route path literally" do
+    path = "/rails/info/routes(.:format)"
+    get :routes, params: { query: path }, as: :json
+
+    assert_equal [path], fuzzy_results
+
+    get :routes, params: { query: "/rails/info/routes(" }, as: :json
+    assert_equal [path], fuzzy_results
+  end
+
   # Intentionally ignoring fuzzy match of HTTP Verb methods. There's not much value to 'GE' returning 'GET' results.
 
   test "info controller search returns fuzzy matches for route Controller#Action(s)" do
