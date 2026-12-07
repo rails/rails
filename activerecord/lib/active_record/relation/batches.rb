@@ -441,8 +441,11 @@ module ActiveRecord
           compare_values_for_order(values1, values2, order)
         end
 
+        base_relation = relation.except(:limit, :offset, :order, :fallback_order)
+
         records.each_slice(batch_limit) do |subrecords|
-          subrelation = relation.spawn
+          values = subrecords.pluck(*cursor)
+          subrelation = base_relation.rewhere(cursor => values)
           subrelation.load_records(subrecords)
 
           yield subrelation
