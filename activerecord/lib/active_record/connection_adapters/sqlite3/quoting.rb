@@ -58,6 +58,8 @@ module ActiveRecord
             else
               "'#{value}'"
             end
+          when String
+            value.include?("\0") ? quote_nul_bytes_as_char(value) : super
           else
             super
           end
@@ -97,7 +99,11 @@ module ActiveRecord
               value
             end
           else
-            super
+            value = column.cast_type.serialize(value)
+            if value.is_a?(String) && value.include?("\0")
+              raise ArgumentError, "SQLite column defaults can't contain a NUL byte, because SQLite can't read them back from the schema"
+            end
+            quote(value)
           end
         end
 
@@ -115,6 +121,17 @@ module ActiveRecord
             super
           end
         end
+
+        private
+          def quote_nul_bytes_as_char(value)
+            pieces = quote_string(value).split("\0", -1).map { |s| "'#{s}'" }
+            concat_under_depth_limit(pieces.flat_map { |s| [s, "char(0)"] }[0...-1])
+          end
+
+          def concat_under_depth_limit(pieces)
+            pieces = pieces.each_slice(100).map { |s| "(#{s.join(" || ")})" } while pieces.size > 1
+            pieces.first
+          end
       end
     end
   end

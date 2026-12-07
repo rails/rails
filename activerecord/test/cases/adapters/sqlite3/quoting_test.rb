@@ -5,6 +5,10 @@ require "bigdecimal"
 require "securerandom"
 
 class SQLite3QuotingTest < ActiveRecord::SQLite3TestCase
+  skip_under_ractor_proxy :test_insert_all_with_nul_byte,
+    :test_string_column_default_with_nul_byte_raises,
+    :test_binary_column_default_with_nul_byte
+
   def setup
     super
     @conn = ActiveRecord::Base.lease_connection
@@ -12,6 +16,67 @@ class SQLite3QuotingTest < ActiveRecord::SQLite3TestCase
 
   def test_quote_string
     assert_equal "''", @conn.quote_string("'")
+  end
+
+  def test_quote_string_with_nul_byte
+    value = "a\0b"
+
+    assert_equal value, @conn.select_value("SELECT #{@conn.quote(value)}")
+  end
+
+  def test_quote_string_with_many_nul_bytes
+    value = "a\0" * 5000
+
+    assert_equal value, @conn.select_value("SELECT #{@conn.quote(value)}")
+  end
+
+  def test_quote_string_with_nul_byte_in_another_encoding
+    value = "é\0".encode(Encoding::ISO_8859_1)
+
+    assert_equal "é\0", @conn.select_value("SELECT #{@conn.quote(value)}")
+  end
+
+  def test_quote_string_with_nul_byte_in_utf16_database
+    conn = ActiveRecord::ConnectionAdapters::SQLite3Adapter.new(database: ":memory:", pragmas: { encoding: "UTF-16le" })
+    conn.execute("CREATE TABLE nul_bytes (title TEXT)")
+
+    conn.execute("INSERT INTO nul_bytes (title) VALUES (#{conn.quote("a\0b")})")
+
+    assert_equal "a\0b", conn.select_value("SELECT title FROM nul_bytes")
+  ensure
+    conn&.disconnect!
+  end
+
+  def test_insert_all_with_nul_byte
+    @conn.create_table :nul_bytes, force: true do |t|
+      t.string :title
+    end
+    klass = Class.new(ActiveRecord::Base) { self.table_name = "nul_bytes" }
+
+    klass.insert_all([{ title: "a\0b" }])
+
+    assert_equal "a\0b", klass.pick(:title)
+  ensure
+    @conn.drop_table :nul_bytes, if_exists: true
+  end
+
+  def test_string_column_default_with_nul_byte_raises
+    error = assert_raises(ArgumentError) do
+      @conn.create_table(:nul_bytes, force: true) { |t| t.string :title, default: "a\0b" }
+    end
+    assert_equal "SQLite column defaults can't contain a NUL byte, because SQLite can't read them back from the schema", error.message
+  ensure
+    @conn.drop_table :nul_bytes, if_exists: true
+  end
+
+  def test_binary_column_default_with_nul_byte
+    @conn.create_table(:nul_bytes, force: true) { |t| t.binary :data, default: "a\0b" }
+    @conn.change_column :nul_bytes, :data, :binary, null: true
+    klass = Class.new(ActiveRecord::Base) { self.table_name = "nul_bytes" }
+
+    assert_equal "a\0b", klass.create!.reload.data
+  ensure
+    @conn.drop_table :nul_bytes, if_exists: true
   end
 
   def test_quote_column_name
