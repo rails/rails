@@ -9,6 +9,7 @@ require "action_dispatch/system_testing/driver"
 require "action_dispatch/system_testing/browser"
 require "action_dispatch/system_testing/server"
 require "action_dispatch/system_testing/test_helpers/screenshot_helper"
+require "action_dispatch/system_testing/pending_responses"
 require "action_dispatch/system_testing/test_helpers/setup_and_teardown"
 
 module ActionDispatch
@@ -125,6 +126,8 @@ module ActionDispatch
 
     def self.start_application # :nodoc:
       Capybara.app = Rack::Builder.new do
+        use SystemTesting::PendingResponses
+
         map "/" do
           run Rails.application
         end

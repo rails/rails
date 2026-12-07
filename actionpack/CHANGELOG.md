@@ -1,3 +1,12 @@
+*   System tests wait for streaming responses to finish before tearing down.
+
+    A response that was still streaming when its test ended, like an
+    `ActionController::Live` action, kept running after the test released
+    its database connection. Its writes were committed outside the test
+    transaction or showed up in the next test.
+
+    *Rafael Mendonça França*
+
 *   Fix per-form CSRF tokens for forms with a relative action.
 
     The token of a form such as `form_with url: "search"` was generated for the
