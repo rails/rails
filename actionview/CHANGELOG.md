@@ -1,3 +1,12 @@
+*   Fix the `:ruby` render tracker skipping `render` calls that pass an option
+    it doesn't recognize, like `cached:`, `locale:`, `variants:`, or `handlers:`,
+    or that pass a double splat or a key that isn't a symbol.
+
+    A `cache` block around such a call didn't change its digest when the
+    rendered partial changed, so it kept serving the old fragment.
+
+    *Jose Farias*
+
 *   Fix an unused block warning when the default value of a strict local uses
     the safe navigation operator.
 
