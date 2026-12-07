@@ -968,6 +968,21 @@ class DirtyTest < ActiveRecord::TestCase
     end
   end
 
+  test "partial insert on with explicit nil for nullable default function attribute" do
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.database_version < "8.0"
+      skip "MySQL < 8.0 does not preserve explicit NULL for timestamp defaults"
+    end
+
+    with_partial_writes Aircraft, true do
+      aircraft = Aircraft.create!(name: "Boeing", id: nil)
+      assert_not_nil aircraft.reload.manufactured_at
+      assert_no_queries_match(/INSERT INTO .*wheels_owned_at/i) do
+        aircraft = Aircraft.create!(name: "Boeing", manufactured_at: nil, wheels_owned_at: nil)
+      end
+      assert_nil aircraft.reload.manufactured_at
+    end
+  end
+
   test "partial insert off with explicit nil for nullable default function attribute" do
     if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.database_version < "8.0"
       skip "MySQL < 8.0 does not preserve explicit NULL for timestamp defaults"
