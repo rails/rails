@@ -1649,6 +1649,52 @@ module ActiveRecord
         end
       end
 
+      def test_checkout_racing_a_disconnect_gets_a_connection_once_it_finishes
+        with_single_connection_pool(checkout_timeout: 1.0) do |pool|
+          release = Concurrent::Event.new
+          holder = new_thread { pool.with_connection { release.wait } }
+          pass_to(holder) until pool.stat[:busy] == 1
+
+          # Blocks new connections, then waits for the holder's connection
+          disconnecter = new_thread { pool.disconnect }
+          pass_to(disconnecter) until pool.num_waiting_in_queue == 1
+
+          # Let the disconnect finish once this checkout has found new connections
+          # blocked: it must still get a connection, not wait for its timeout
+          listener = Object.new
+          listener.define_singleton_method(:start) do |_name, _id, _payload|
+            release.set
+            disconnecter.join
+          end
+          listener.define_singleton_method(:finish) { |_name, _id, _payload| }
+          subscriber = ActiveSupport::Notifications.subscribe("checkout_wait.active_record", listener)
+
+          assert_predicate pool.checkout, :in_use?
+        ensure
+          ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+          release.set
+          holder&.join
+          disconnecter&.join
+        end
+      end
+
+      def test_flush_makes_a_connection_for_a_waiting_thread_it_took_one_from
+        with_single_connection_pool(checkout_timeout: 1.0) do |pool|
+          conn = pool.checkout
+          waiter = new_thread { pool.checkout }
+          pass_to(waiter) until pool.num_waiting_in_queue == 1
+
+          # The checkin signals the waiting thread, and the flush takes the
+          # connection before that thread runs
+          pool.synchronize do
+            pool.checkin(conn)
+            pool.flush(0)
+          end
+
+          assert_predicate waiter.value, :in_use?
+        end
+      end
+
       def test_full_pool_blocks
         cs = @pool.size.times.map { @pool.checkout }
         t = new_thread { @pool.checkout }

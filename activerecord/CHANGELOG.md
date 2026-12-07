@@ -1,3 +1,15 @@
+*   Fix a connection checkout waiting for its whole `checkout_timeout` while the pool has room.
+
+    A checkout that found new connections blocked by a `disconnect` or
+    `clear_reloadable_connections` in another thread could start to wait only
+    after that operation had finished and made connections for the waiting
+    threads, so nothing woke it. `flush` could also take the connection a
+    checkin had just handed to a waiting thread, and unlike `remove` it did not
+    make a new one for it. Either way the checkout raised
+    `ActiveRecord::ConnectionTimeoutError` on a pool below its maximum size.
+
+    *Rafael Mendonça França*
+
 *   Deprecate passing a schema-qualified extension name to `enable_extension`
     and `disable_extension` on PostgreSQL in favor of the `:schema` option.
 
