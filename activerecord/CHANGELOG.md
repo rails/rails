@@ -1,3 +1,10 @@
+*   Honor MySQL `algorithm:` and `lock:` options in `remove_timestamps`.
+
+    This also applies them when `change_table` removes timestamps and when
+    a migration reverts `add_timestamps`.
+
+    *Kengo Johira*
+
 *   Honor MySQL `algorithm:` and `lock:` options when removing multiple columns.
 
     *Andy Wang*
