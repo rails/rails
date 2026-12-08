@@ -144,7 +144,7 @@ module ActiveRecord
         elsif custom_update_sql_provided?
           @update_sql = on_duplicate
           @on_duplicate = :update
-        elsif @on_duplicate == :update && updatable_columns.empty?
+        elsif @on_duplicate == :update && (update_only&.empty? || updatable_columns.empty?)
           @on_duplicate = :skip
         end
       end
