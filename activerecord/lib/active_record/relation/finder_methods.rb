@@ -583,7 +583,7 @@ module ActiveRecord
       end
 
       def find_some(ids)
-        return find_some_ordered(ids) unless order_values.present?
+        return find_some_ordered(ids) unless effective_order_values.present?
 
         expected_size =
           if limit_value && ids.size > limit_value
