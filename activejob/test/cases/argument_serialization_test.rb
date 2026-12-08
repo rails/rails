@@ -288,6 +288,25 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
     assert_instance_of GlobalID::Locator::RecordUnavailable, error.cause
   end
 
+  test "preserves a missing record error raised by a nested serializer" do
+    serialized = ActiveJob::Arguments.serialize([Person.new(404)..])
+
+    error = assert_raises ActiveJob::DeserializationError::RecordNotFound do
+      ActiveJob::Arguments.deserialize(serialized)
+    end
+    assert_instance_of GlobalID::Locator::RecordNotFound, error.cause
+  end
+
+  test "preserves the original cause of a nested serializer failure" do
+    serialized = ActiveJob::Arguments.serialize([Person.new(500)..])
+
+    error = assert_raises ActiveJob::DeserializationError do
+      ActiveJob::Arguments.deserialize(serialized)
+    end
+    assert_instance_of ActiveJob::DeserializationError, error
+    assert_instance_of GlobalID::Locator::RecordUnavailable, error.cause
+  end
+
   test "locates an Array of records referenced by Global IDs together" do
     people = [Person.new(1), Person.new(2), Person.new(1)]
     deserialized = ActiveJob::Arguments.deserialize(ActiveJob::Arguments.serialize([people])).first
