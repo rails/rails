@@ -48,6 +48,14 @@ module ActiveRecord
       assert_not_predicate deferred_posts, :scheduled?
     end
 
+    def test_null_reset
+      deferred_null_posts = Post.none.load_async
+      assert_equal [], deferred_null_posts.where(author_id: 1).to_a
+
+      deferred_null_posts.reset
+      assert_not_predicate deferred_null_posts, :scheduled?
+    end
+
     unless in_memory_db?
       def test_load_async_has_many_association
         post = Post.first
