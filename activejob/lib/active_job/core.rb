@@ -68,7 +68,7 @@ module ActiveJob
     module ClassMethods
       # Creates a new job instance from a hash created with `serialize`
       def deserialize(job_data)
-        job_class = job_data["job_class"].safe_constantize
+        job_class = job_data["job_class"]&.safe_constantize
         raise UnknownJobClassError, job_data["job_class"] unless job_class
 
         job = job_class.new

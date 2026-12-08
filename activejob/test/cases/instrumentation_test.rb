@@ -89,6 +89,27 @@ class InstrumentationTest < ActiveSupport::TestCase
     end
   end
 
+  test "an escaping error from an anonymous job survives marshalling" do
+    job = Class.new(UnserializableArgumentJob).new("argument")
+    error = assert_raises(ArgumentError) { job.perform_now }
+
+    loaded = Marshal.load(Marshal.dump(error))
+    report = assert_error_reported(ArgumentError) { ActiveSupport.error_reporter.report(loaded) }
+    assert_nil report.context[:job]
+  end
+
+  test "an escaping error survives marshalling after its job class is removed" do
+    dump = stub_const(Object, :TemporaryJob, Class.new(UnserializableArgumentJob), exists: false) do
+      error = assert_raises(ArgumentError) { TemporaryJob.perform_now("argument") }
+      Marshal.dump(error)
+    end
+
+    loaded = Marshal.load(dump)
+    report = assert_error_reported(ArgumentError) { ActiveSupport.error_reporter.report(loaded) }
+    assert_nil report.context[:job]
+    assert_instance_of ArgumentError, Marshal.load(Marshal.dump(loaded))
+  end
+
   test "an escaping job error can be marshalled when the job arguments can't be serialized" do
     job = UnserializableArgumentJob.new(Object.new)
     assert_raises(ActiveJob::SerializationError) { job.serialize }
