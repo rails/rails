@@ -62,6 +62,10 @@ module ActiveRecord
           configuration_hash.merge(database: nil)
         end
 
+        def find_cmd(*commands)
+          commands.find { |command| ConnectionAdapters::AbstractAdapter.find_cmd(command) } || commands.last
+        end
+
         def run_cmd(cmd, *args, **opts)
           fail run_cmd_error(cmd, args, opts) unless Kernel.system(cmd, *args, opts)
         end
