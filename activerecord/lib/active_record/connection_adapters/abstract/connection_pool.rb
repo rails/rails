@@ -1129,8 +1129,9 @@ module ActiveRecord
           collected_conns = synchronize do
             reap # No need to wait for dead owners
 
-            # account for our own connections
-            @connections.select { |conn| conn.owner == ActiveSupport::IsolatedExecutionState.context }
+            # account for our own connections, and for the pinned one, which
+            # every checkout would return again
+            @connections.select { |conn| conn.owner == ActiveSupport::IsolatedExecutionState.context || conn.equal?(@pinned_connection) }
           end
 
           newly_checked_out = []
@@ -1175,7 +1176,8 @@ module ActiveRecord
         #--
         # Must be called in a synchronize block.
         def checkout_for_exclusive_access(checkout_timeout)
-          checkout(checkout_timeout)
+          # Bypass the pinned connection: we need the connections other threads hold.
+          checkout_and_verify(acquire_connection(checkout_timeout))
         rescue ConnectionTimeoutError
           # this block can't be easily moved into attempt_to_checkout_all_existing_connections's
           # rescue block, because doing so would put it outside of synchronize section, without

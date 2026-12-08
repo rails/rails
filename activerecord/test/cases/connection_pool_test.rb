@@ -1335,6 +1335,55 @@ module ActiveRecord
         @pool.unpin_connection!
       end
 
+      def test_disconnect_with_a_pinned_connection_waits_for_connections_other_threads_hold
+        @pool.checkout_timeout = 0.05
+        held = nil
+        child = new_thread do
+          held = @pool.checkout
+          stop_thread
+        end
+        pass_to_until(child, "the other thread did not check out a connection") { held }
+        @pool.pin_connection!(true)
+        pinned = true
+
+        assert_raises(ExclusiveConnectionTimeoutError) { @pool.disconnect }
+        assert_predicate held, :in_use?
+        assert_includes @pool.connections, held
+      ensure
+        child&.terminate
+        child&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      def test_disconnect_with_a_pinned_connection_times_out_while_another_thread_connects
+        @pool.checkout_timeout = 0.05
+        @pool.lease_connection
+
+        connecting = false
+        test = self
+        @pool.singleton_class.class_eval do
+          define_method(:new_connection) do
+            unless connecting
+              connecting = true
+              test.send(:stop_thread)
+            end
+            super()
+          end
+        end
+        child = new_thread { @pool.checkout }
+        pass_to_until(child, "the other thread did not start connecting") { connecting }
+        @pool.pin_connection!(true)
+        pinned = true
+
+        assert_raises(ExclusiveConnectionTimeoutError) do
+          Timeout.timeout(5) { @pool.disconnect }
+        end
+      ensure
+        child&.terminate
+        child&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
       def test_inspect_does_not_show_secrets
         assert_match(/#<ActiveRecord::ConnectionAdapters::ConnectionPool env_name="\w+" role=:writing>/, @pool.inspect)
 
@@ -1432,6 +1481,14 @@ module ActiveRecord
       private
         def active_connections(pool)
           pool.connections.find_all(&:in_use?)
+        end
+
+        def pass_to_until(thread, message)
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+          until yield
+            flunk message if !thread.alive? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+            pass_to(thread)
+          end
         end
 
         def with_single_connection_pool(**options)
