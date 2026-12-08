@@ -454,14 +454,13 @@ class ActiveStorage::Blob < ActiveStorage::Record
       file.rewind
 
       if block_given?
-        begin
-          yield file
-        ensure
-          file.close!
-        end
+        yield file
       else
+        keep_file = true
         file
       end
+    ensure
+      file&.close! unless keep_file
     end
 
     def extract_content_type(io)
