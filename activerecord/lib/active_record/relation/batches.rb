@@ -425,8 +425,18 @@ module ActiveRecord
 
       def batch_on_unloaded_relation(relation:, start:, finish:, load:, cursor:, order:, use_ranges:, remaining:, batch_limit:)
         batch_orders = build_batch_orders(cursor, order)
+        yielded_scope = relation.except(:limit, :offset)
         relation = relation.reorder(batch_orders.to_h).limit(batch_limit)
         relation = apply_limits(relation, cursor, start, finish, batch_orders)
+
+        if offset_value
+          # The offset applies only once, so turn it into a start cursor and
+          # leave it out of the batch queries.
+          start = relation.pick(*cursor)
+          return if start.nil?
+          relation = apply_start_limit(relation.except(:offset), cursor, start, batch_orders)
+        end
+
         relation.skip_query_cache! # Retaining the results in the query cache would undermine the point of batching
         batch_relation = relation
         empty_scope = to_sql == model.unscoped.all.to_sql
@@ -437,7 +447,7 @@ module ActiveRecord
             values = records.pluck(*cursor)
             values_size = values.size
             values_last = values.last
-            yielded_relation = rewhere(cursor => values)
+            yielded_relation = yielded_scope.rewhere(cursor => values)
             yielded_relation.load_records(records)
           elsif (empty_scope && use_ranges != false) || use_ranges
             # Efficiently peak at the last value for the next batch using offset and limit.
@@ -462,7 +472,7 @@ module ActiveRecord
             values = batch_relation.pluck(*cursor)
             values_size = values.size
             values_last = values.last
-            yielded_relation = rewhere(cursor => values)
+            yielded_relation = yielded_scope.rewhere(cursor => values)
           end
 
           break if values_size == 0
