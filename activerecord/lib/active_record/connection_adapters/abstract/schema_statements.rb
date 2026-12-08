@@ -1630,8 +1630,13 @@ module ActiveRecord
       #
       #  remove_timestamps(:suppliers)
       #
+      # Removes the timestamp columns with a specific algorithm and lock mode:
+      #
+      #  remove_timestamps(:suppliers, algorithm: :inplace, lock: :none)
+      #
+      # Note: only supported by MySQL.
       def remove_timestamps(table_name, **options)
-        remove_columns table_name, :updated_at, :created_at
+        remove_columns table_name, :updated_at, :created_at, **options
       end
 
       def update_table_definition(table_name, base) # :nodoc:

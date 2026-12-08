@@ -197,6 +197,103 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
     end
   end
 
+  def test_remove_timestamps_with_algorithm_and_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.timestamps }
+      expected = "ALTER TABLE `delete_me` DROP COLUMN `updated_at`, DROP COLUMN `created_at`, ALGORITHM = INPLACE, LOCK = NONE"
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.remove_timestamps(:delete_me, algorithm: :inplace, lock: :none)
+      end
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_timestamps_with_invalid_algorithm
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.timestamps }
+      assert_raises(ArgumentError) do
+        ActiveRecord::Base.lease_connection.remove_timestamps(:delete_me, algorithm: :invalid)
+      end
+      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_timestamps_with_invalid_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.timestamps }
+      assert_raises(ArgumentError) do
+        ActiveRecord::Base.lease_connection.remove_timestamps(:delete_me, lock: :invalid)
+      end
+      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_timestamps_with_algorithm_and_lock_in_bulk_change
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.string :name; t.timestamps }
+      expected = "ALTER TABLE `delete_me` DROP COLUMN `name`, DROP COLUMN `updated_at`, DROP COLUMN `created_at`, ALGORITHM = INPLACE, LOCK = NONE"
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.change_table(:delete_me, bulk: true) do |t|
+          t.remove :name
+          t.remove_timestamps algorithm: :inplace, lock: :none
+        end
+      end
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :name)
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_timestamps_with_algorithm_and_lock_in_change_table
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.timestamps }
+      expected = "ALTER TABLE `delete_me` DROP COLUMN `updated_at`, DROP COLUMN `created_at`, ALGORITHM = INPLACE, LOCK = NONE"
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.change_table(:delete_me) do |t|
+          t.remove_timestamps algorithm: :inplace, lock: :none
+        end
+      end
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_revert_add_timestamps_with_algorithm_and_lock
+    migration = Class.new(ActiveRecord::Migration::Current) do
+      def change
+        add_timestamps :delete_me, algorithm: :inplace, lock: :none
+      end
+    end
+
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me)
+      migration.new.suppress_messages do
+        migration.migrate(:up)
+        expected = "ALTER TABLE `delete_me` DROP COLUMN `updated_at`, DROP COLUMN `created_at`, ALGORITHM = INPLACE, LOCK = NONE"
+        assert_queries_match(expected) do
+          migration.migrate(:down)
+        end
+      end
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
   def test_index_in_bulk_change
     %w(SPATIAL FULLTEXT UNIQUE).each do |type|
       expected = "ALTER TABLE `people` ADD #{type} INDEX `index_people_on_last_name` (`last_name`)"

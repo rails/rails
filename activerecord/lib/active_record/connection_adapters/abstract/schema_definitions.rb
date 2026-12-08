@@ -795,9 +795,8 @@ module ActiveRecord
         add_column(:updated_at, :datetime, **options)
       end
 
-      def remove_timestamps(**)
-        remove_column(:updated_at)
-        remove_column(:created_at)
+      def remove_timestamps(**options)
+        remove_columns(:updated_at, :created_at, **options)
       end
 
       def add_foreign_key(to_table, **options)
