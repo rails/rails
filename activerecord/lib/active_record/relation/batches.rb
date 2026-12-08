@@ -481,8 +481,18 @@ module ActiveRecord
       def batch_on_unloaded_relation(relation:, start:, finish:, load:, cursor:, order:, use_ranges:, remaining:, batch_limit:)
         batch_directions = build_batch_directions(cursor, order)
         batch_predicate = build_batch_predicate(cursor, batch_directions)
+        yielded_scope = relation.except(:limit, :offset)
         relation = relation.reorder(cursor.zip(batch_directions).to_h).limit(batch_limit)
         relation = apply_limits(relation, start, finish, batch_directions, batch_predicate)
+
+        if offset_value
+          # The offset applies only once, so turn it into a start cursor and
+          # leave it out of the batch queries.
+          start = relation.pick(*cursor)
+          return if start.nil?
+          relation = apply_start_limit(relation.except(:offset), start, batch_directions, batch_predicate)
+        end
+
         relation.skip_query_cache! # Retaining the results in the query cache would undermine the point of batching
         batch_relation = relation
         empty_scope = to_sql == model.unscoped.all.to_sql
@@ -510,7 +520,7 @@ module ActiveRecord
             values = load ? records.pluck(*cursor) : batch_relation.pluck(*cursor)
             values_size = values.size
             values_last = values.last
-            yielded_relation = rewhere(cursor => values)
+            yielded_relation = yielded_scope.rewhere(cursor => values)
             yielded_relation.load_records(records) if load
           end
 

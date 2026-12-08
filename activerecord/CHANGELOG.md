@@ -1,3 +1,17 @@
+*   Fix `in_batches` and `find_each` on a relation with an offset.
+
+    The offset was applied again to every batch query and kept on the yielded
+    relations, so batches skipped records and `update_all` / `delete_all` on
+    them missed records.
+
+    ```ruby
+    Post.order(:id).offset(1).limit(3).in_batches(of: 2).update_all(views: 1)
+    # Before: updates 1 record
+    # After:  updates 3 records
+    ```
+
+    *Ryuta Kamizono*
+
 *   Honor MySQL `algorithm:` and `lock:` options in `remove_timestamps`.
 
     This also applies them when `change_table` removes timestamps and when
