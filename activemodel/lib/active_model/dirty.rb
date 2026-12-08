@@ -443,11 +443,15 @@ module ActiveModel
       end
 
       def mutations_from_database
-        @mutations_from_database ||= if defined?(@attributes)
+        return @mutations_from_database if @mutations_from_database
+
+        tracker = if defined?(@attributes)
           ActiveModel::AttributeMutationTracker.new(@attributes)
         else
           ActiveModel::ForcedMutationTracker.new(self)
         end
+        # A frozen model can't memoize, so it gets a fresh tracker on each call.
+        frozen? ? tracker : (@mutations_from_database = tracker)
       end
 
       def forget_attribute_assignments
@@ -455,7 +459,7 @@ module ActiveModel
       end
 
       def mutations_before_last_save
-        @mutations_before_last_save ||= ActiveModel::NullMutationTracker.instance
+        @mutations_before_last_save || ActiveModel::NullMutationTracker.instance
       end
 
       # Dispatch target for `*_change` attribute methods.
