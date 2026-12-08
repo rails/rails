@@ -122,6 +122,13 @@ class FinderTest < ActiveRecord::TestCase
     assert_equal "The Third Topic of the day", records[1].title
   end
 
+  def test_find_with_ids_and_fallback_order_clause
+    records = Topic.fallback_order(:author_name).find([5, 3, 1])
+    assert_equal "The Third Topic of the day", records[0].title
+    assert_equal "The First Topic",            records[1].title
+    assert_equal "The Fifth Topic of the day", records[2].title
+  end
+
   def test_find_with_ids_and_limit
     records = Topic.limit(3).find([3, 2, 5, 1, 4])
     assert_equal 3, records.size
