@@ -1,3 +1,10 @@
+*   Fix threads and fibers started during a request changing the locale of the request.
+
+    With i18n 1.15 and later, they inherit a copy of `ActionView::I18nProxy`,
+    which still wrote locale changes into the request's I18n config and lookup context.
+
+    *M Ibtehaj Nasar*
+
 *   Fix `collection_radio_buttons` and `collection_check_boxes` generating
     an input `id` that does not match the label `for` attribute when a
     collection value is an empty string.
