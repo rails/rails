@@ -657,7 +657,7 @@ module ActiveRecord
               end
               conn.disconnect! if conn.requires_reloading?
             end
-            @connections.delete_if(&:requires_reloading?)
+            @connections.delete_if { |conn| conn.requires_reloading? && !@pinned_connection.equal?(conn) }
             @available.clear
           end
         end

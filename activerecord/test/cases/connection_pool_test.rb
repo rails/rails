@@ -1420,6 +1420,27 @@ module ActiveRecord
         @pool.unpin_connection! if pinned
       end
 
+      def test_clear_reloadable_connections_keeps_the_pinned_connection_in_the_pool
+        with_single_connection_pool(checkout_timeout: 0.1, reaping_frequency: nil) do |pool|
+          pinned_connection = pool.lease_connection
+          def pinned_connection.requires_reloading?
+            true
+          end
+          pool.pin_connection!(true)
+          pinned = true
+
+          pool.clear_reloadable_connections
+          pool.unpin_connection!
+          pinned = false
+
+          assert_equal [pinned_connection], pool.connections
+          assert_same pinned_connection, pool.checkout
+          assert_raises(ConnectionTimeoutError) { pool.checkout }
+        ensure
+          pool.unpin_connection! if pinned
+        end
+      end
+
       def test_inspect_does_not_show_secrets
         assert_match(/#<ActiveRecord::ConnectionAdapters::ConnectionPool env_name="\w+" role=:writing>/, @pool.inspect)
 
