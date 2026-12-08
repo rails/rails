@@ -446,8 +446,10 @@ module ActiveRecord
         _run_rollback_callbacks
       end
     ensure
+      # If the transaction the state was remembered in rolled back, nothing done since then persisted.
+      force_restore_state ||= @_start_transaction_state&.[](:transaction_state)&.rolledback?
       restore_transaction_record_state(force_restore_state)
-      clear_transaction_record_state
+      clear_transaction_record_state(force_restore_state)
       @_trigger_update_callback = @_trigger_destroy_callback = false if force_restore_state
     end
 
@@ -501,7 +503,8 @@ module ActiveRecord
           destroyed: @destroyed,
           attributes: @attributes,
           frozen?: frozen?,
-          level: 0
+          level: 0,
+          transaction_state: self.class.with_connection { |connection| connection.current_transaction.state }
         }
         @_start_transaction_state[:level] += 1
 
@@ -513,10 +516,10 @@ module ActiveRecord
       end
 
       # Clear the new record state and id of a record.
-      def clear_transaction_record_state
+      def clear_transaction_record_state(force = false)
         return unless @_start_transaction_state
         @_start_transaction_state[:level] -= 1
-        @_start_transaction_state = nil if @_start_transaction_state[:level] < 1
+        @_start_transaction_state = nil if force || @_start_transaction_state[:level] < 1
       end
 
       # Restore the new record state and id of a record that was previously saved by a call to save_record_state.
