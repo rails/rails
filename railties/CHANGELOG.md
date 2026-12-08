@@ -1,3 +1,10 @@
+*   Exclude the `test` gem group from the generated Dockerfile's bundle.
+
+    Gems in `group :development, :test` (debug, brakeman, rubocop, bundler-audit) and
+    `group :test` (capybara, selenium-webdriver) were installed into the production image.
+
+    *Matthew Nguyen*
+
 *   Match partial or complete route paths literally when searching the routes page, and return empty search results for a missing JSON query.
 
     *Andy Wang*

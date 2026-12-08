@@ -1305,6 +1305,14 @@ class AppGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_dockerfile_excludes_development_and_test_gems
+    run_generator
+
+    assert_file "Dockerfile" do |content|
+      assert_match(/BUNDLE_WITHOUT="development:test"/, content)
+    end
+  end
+
   def test_inclusion_of_ruby_version
     run_generator
 
