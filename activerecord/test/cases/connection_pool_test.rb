@@ -792,6 +792,42 @@ module ActiveRecord
         end
       end
 
+      def test_disconnect_during_keepalive_does_not_leave_checkouts_waiting_for_maintenance
+        pool = new_pool_with_options(max_connections: 2, reaping_frequency: nil, async: false)
+        conn = pool.checkout
+        pool.checkin conn
+
+        pinging = Queue.new
+        resume = Queue.new
+        conn.define_singleton_method(:active?) do
+          pinging << true
+          resume.pop
+          true
+        end
+
+        # A real thread, so the stuck ping does not block disconnect!
+        maintenance = Thread.new do
+          pool.keep_alive(-1)
+          nil
+        rescue ActiveRecordError => error
+          error
+        end
+        assert pinging.pop(timeout: 5), "keep_alive did not ping the connection"
+
+        # Gives up waiting for the connection under maintenance and takes it
+        pool.disconnect!
+        resume << true
+        assert maintenance.join(5), "keep_alive did not return"
+        assert_equal "Cannot expire connection, it is not currently leased.", maintenance.value&.message
+
+        new_conn = pool.checkout
+        assert_not_same conn, new_conn
+        pool.checkin new_conn
+      ensure
+        resume << true
+        maintenance&.join(5)
+      end
+
       def test_remove_connection
         conn = @pool.checkout
         assert_predicate conn, :in_use?

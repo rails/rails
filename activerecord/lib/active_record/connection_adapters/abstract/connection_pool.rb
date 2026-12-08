@@ -1093,6 +1093,7 @@ module ActiveRecord
           synchronize do
             conn.expire(false)
             @available.add_back(conn)
+          ensure
             @maintaining -= 1
           end
         end
