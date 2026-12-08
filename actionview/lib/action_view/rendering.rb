@@ -18,8 +18,18 @@ module ActionView
       @original_config.locale
     end
 
+    def initialize_copy(other)
+      super
+      @original_config = @original_config.dup
+      @lookup_context = nil
+    end
+
     def locale=(value)
-      @lookup_context.locale = value
+      if @lookup_context
+        @lookup_context.locale = value
+      else
+        @original_config.locale = value
+      end
     end
   end
 
