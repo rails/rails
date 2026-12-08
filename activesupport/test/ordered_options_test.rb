@@ -8,6 +8,10 @@ require "active_support/testing/ractors_assertions"
 class OrderedOptionsTest < ActiveSupport::TestCase
   include ActiveSupport::Testing::RactorsAssertions
 
+  def test_extractable_options
+    assert_true ActiveSupport::OrderedOptions.new.extractable_options?
+  end
+
   def test_usage
     a = ActiveSupport::OrderedOptions.new
 
@@ -266,11 +270,11 @@ class OrderedOptionsTest < ActiveSupport::TestCase
     object["one"] = "first value override"
     object[:two] = "second value override"
 
-    assert object.overridden?(:one)
+    assert_true object.overridden?(:one)
     assert_equal "first value override", object.one
-    assert object.overridden?(:two)
+    assert_true object.overridden?(:two)
     assert_equal "second value override", object.two
-    assert_not object.overridden?(:three)
+    assert_false object.overridden?(:three)
     assert_equal "third value", object.three
   end
 
@@ -279,9 +283,9 @@ class OrderedOptionsTest < ActiveSupport::TestCase
     object["one"] = "first value override"
     object[:two] = "second value override"
 
-    assert_not object.overridden?(:one)
+    assert_false object.overridden?(:one)
     assert_equal "first value override", object.one
-    assert_not object.overridden?(:two)
+    assert_false object.overridden?(:two)
     assert_equal "second value override", object.two
   end
 
@@ -391,9 +395,9 @@ class OrderedOptionsTest < ActiveSupport::TestCase
 
     object.freeze
 
-    assert object.overridden?(:two)
-    assert_not object.overridden?(:one)
-    assert_not object.overridden?(:three)
+    assert_true object.overridden?(:two)
+    assert_false object.overridden?(:one)
+    assert_false object.overridden?(:three)
   end
 
   def test_new_child_over_a_frozen_parent

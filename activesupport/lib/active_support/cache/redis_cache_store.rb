@@ -71,6 +71,8 @@ module ActiveSupport
       end
 
       # Advertise cache versioning support.
+      #
+      #: () -> bool
       def self.supports_cache_versioning?
         true
       end

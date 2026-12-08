@@ -9,13 +9,13 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
   test "successful step" do
     output = capture_io { @CI.step "Success!", "true" }.to_s
     assert_match(/Success! passed/, output)
-    assert @CI.success?
+    assert_true @CI.success?
   end
 
   test "failed step" do
     output = capture_io { @CI.step "Failed!", "false" }.to_s
     assert_match(/Failed! failed/, output)
-    assert_not @CI.success?
+    assert_false @CI.success?
   end
 
   test "run with only successful steps combined gives success" do
@@ -27,7 +27,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
     end.to_s
 
     assert_match(/CI passed/, output)
-    assert @CI.success?
+    assert_true @CI.success?
   end
 
   test "run with successful and failed steps combined gives failure" do
@@ -41,7 +41,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
     end.to_s
 
     assert_match(/CI failed/, output)
-    assert_not @CI.success?
+    assert_false @CI.success?
   end
 
   test "run with successful and failed steps combined presents a failure summary" do
@@ -97,7 +97,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_match(/Pass 1 passed/, output)
     assert_match(/Pass 2 passed/, output)
   end
@@ -110,7 +110,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert_not @CI.success?
+    assert_false @CI.success?
     assert_match(/Fail failed/, output)
   end
 
@@ -122,7 +122,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_match(/Pass 1 passed/, output)
     assert_match(/Pass 2 passed/, output)
   end
@@ -135,7 +135,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert_not @CI.success?
+    assert_false @CI.success?
     assert_match(/Fail failed/, output)
   end
 
@@ -179,7 +179,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       assert elapsed < 0.35, "Expected parallel execution to complete in ~0.2s, took #{elapsed}s"
     end
 
-    assert @CI.success?
+    assert_true @CI.success?
   end
 
   test "sub-groups cannot be parallelized" do
@@ -206,7 +206,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_match(/Unit passed/, output)
     assert_match(/System passed/, output)
   end
@@ -222,7 +222,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_match(/Style passed/, output)
     assert_match(/Unit passed/, output)
     assert_match(/System passed/, output)
@@ -236,7 +236,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_equal 2, output.scan("Tests passed").size
   end
 
@@ -280,7 +280,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
         end
       end.to_s
 
-      assert_not @CI.success?
+      assert_false @CI.success?
       assert_match(/No permission failed/, output)
     end
   end
@@ -394,7 +394,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_equal 2, output.scan("Style passed").size
     assert_no_match(/Tests passed/, output)
   end
@@ -414,7 +414,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_equal 1, output.scan("Style passed").size
     assert_match(/ruby-style/, output)
     assert_no_match(/js-style/, output)

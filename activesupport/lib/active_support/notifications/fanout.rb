@@ -416,6 +416,7 @@ module ActiveSupport
         all_listeners_for(name).reject { |s| s.silenced?(name) }
       end
 
+      #: (String) -> bool
       def listening?(name)
         all_listeners_for(name).any? { |s| !s.silenced?(name) }
       end

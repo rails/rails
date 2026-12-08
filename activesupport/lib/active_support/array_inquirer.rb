@@ -16,10 +16,10 @@ module ActiveSupport
   # ```
   class ArrayInquirer < Array
     # Passes each element of `candidates` collection to ArrayInquirer collection.
-    # The method returns true if any element from the ArrayInquirer collection
+    # The method returns `true` if any element from the ArrayInquirer collection
     # is equal to the stringified or symbolized form of any element in the `candidates` collection.
     #
-    # If `candidates` collection is not given, method returns true.
+    # If `candidates` collection is not given, method returns `true`.
     #
     # ```
     # variants = ActiveSupport::ArrayInquirer.new([:phone, :tablet])
@@ -29,6 +29,8 @@ module ActiveSupport
     # variants.any?('phone', 'desktop')  # => true
     # variants.any?(:desktop, :watch)    # => false
     # ```
+    #
+    #: (*(_ToSym & _ToS)) ?{ (top) -> boolish } -> bool
     def any?(*candidates)
       if candidates.none?
         super

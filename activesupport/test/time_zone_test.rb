@@ -916,9 +916,18 @@ class TimeZoneTest < ActiveSupport::TestCase
 
   def test_zone_match?
     zone = ActiveSupport::TimeZone["Eastern Time (US & Canada)"]
-    assert zone.match?(/Eastern/)
-    assert zone.match?(/New_York/)
-    assert_not zone.match?(/Nonexistent_Place/)
+    assert_true zone.match?(/Eastern/)
+    assert_true zone.match?(/New_York/)
+    assert_false zone.match?(/Nonexistent_Place/)
+  end
+
+  def test_zone_match_with_string
+    zone = ActiveSupport::TimeZone["Eastern Time (US & Canada)"]
+    assert_true zone.match?("Eastern Time (US & Canada)")
+    assert_true zone.match?("America/New_York")
+    assert_false zone.match?("Eastern")
+    assert_false zone.match?("New_York")
+    assert_false zone.match?("Nonexistent_Place")
   end
 
   def test_to_s

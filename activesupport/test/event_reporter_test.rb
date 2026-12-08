@@ -104,18 +104,18 @@ module ActiveSupport
     end
 
     test "emitting? reports whether any subscriber would consume the event" do
-      assert @reporter.emitting?("some.event")
-      assert @reporter.emitting?(:some_event)
-      assert_not EventReporter.new(raise_on_error: true).emitting?("some.event")
-      assert_not EventReporter.new(SilencedSubscriber.new, raise_on_error: true).emitting?("some.event")
+      assert_true @reporter.emitting?("some.event")
+      assert_true @reporter.emitting?(:some_event)
+      assert_false EventReporter.new(raise_on_error: true).emitting?("some.event")
+      assert_false EventReporter.new(SilencedSubscriber.new, raise_on_error: true).emitting?("some.event")
     end
 
     test "emitting? honors subscription filters" do
       reporter = EventReporter.new(raise_on_error: true)
       reporter.subscribe(@subscriber) { |event| event[:name].start_with?("user.") }
 
-      assert reporter.emitting?("user.created")
-      assert_not reporter.emitting?("order.created")
+      assert_true reporter.emitting?("user.created")
+      assert_false reporter.emitting?("order.created")
     end
 
     test "#subscribe" do

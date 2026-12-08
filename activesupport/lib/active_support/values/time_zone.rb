@@ -382,8 +382,10 @@ module ActiveSupport
       re === name || re === MAPPING[name]
     end
 
-    # Compare #name and TZInfo identifier to a supplied regexp, returning `true`
-    # if a match is found.
+    # Compare #name and TZInfo identifier to a supplied string or regexp,
+    # returning `true` if a match is found. Strings must match exactly.
+    #
+    #: (String | Regexp) -> bool
     def match?(re)
       (re == name) || (re == MAPPING[name]) ||
         ((Regexp === re) && (re.match?(name) || re.match?(MAPPING[name])))

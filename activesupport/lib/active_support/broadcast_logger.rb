@@ -175,6 +175,8 @@ module ActiveSupport
 
     # True if the log level allows entries with severity `Logger::DEBUG` to be written
     # to at least one broadcast. False otherwise.
+    #
+    #: () -> bool
     def debug?
       @broadcasts.any? { |logger| logger.debug? }
     end
@@ -186,6 +188,8 @@ module ActiveSupport
 
     # True if the log level allows entries with severity `Logger::INFO` to be written
     # to at least one broadcast. False otherwise.
+    #
+    #: () -> bool
     def info?
       @broadcasts.any? { |logger| logger.info? }
     end
@@ -197,6 +201,8 @@ module ActiveSupport
 
     # True if the log level allows entries with severity `Logger::WARN` to be written
     # to at least one broadcast. False otherwise.
+    #
+    #: () -> bool
     def warn?
       @broadcasts.any? { |logger| logger.warn? }
     end
@@ -208,6 +214,8 @@ module ActiveSupport
 
     # True if the log level allows entries with severity `Logger::ERROR` to be written
     # to at least one broadcast. False otherwise.
+    #
+    #: () -> bool
     def error?
       @broadcasts.any? { |logger| logger.error? }
     end
@@ -219,6 +227,8 @@ module ActiveSupport
 
     # True if the log level allows entries with severity `Logger::FATAL` to be written
     # to at least one broadcast. False otherwise.
+    #
+    #: () -> bool
     def fatal?
       @broadcasts.any? { |logger| logger.fatal? }
     end
