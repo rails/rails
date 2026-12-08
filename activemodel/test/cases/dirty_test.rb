@@ -162,6 +162,14 @@ class DirtyTest < ActiveModel::TestCase
     assert_not @model.name_previously_changed?(from: "Pete")
   end
 
+  test "checking if an attribute was previously changed to a particular value is not affected by later changes" do
+    @model.name = "Ringo"
+    @model.save
+    @model.name = "Paul"
+    assert @model.name_previously_changed?(from: nil, to: "Ringo")
+    assert_not @model.name_previously_changed?(to: "Paul")
+  end
+
   test "previous value is preserved when changed after save" do
     assert_equal({}, @model.changed_attributes)
     @model.name = "Paul"
