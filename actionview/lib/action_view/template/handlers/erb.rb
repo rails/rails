@@ -92,10 +92,29 @@ module ActionView
             options[:postamble] = "@output_buffer.safe_append='<!-- END #{template.short_identifier} -->';@output_buffer"
           end
 
-          (implementation || implementation_for(template)).new(erb, options.merge(overrides)).src
+          implementation ||= implementation_for(template)
+          options.merge!(overrides)
+
+          if !ActiveSupport::Ractors.main? && herb?(implementation)
+            # Herb isn't Ractor-safe, so generate the source on the main Ractor.
+            args = ActiveSupport::Ractors.make_shareable([implementation, erb, options], copy: true)
+            src, message = ActiveSupport::Ractors.on_main(args) do
+              [self[0].new(self[1], self[2]).src, nil]
+            rescue ::Herb::Engine::CompilationError => error
+              # The error itself can't always be copied to another Ractor.
+              [nil, error.message]
+            end
+            message ? raise(SyntaxError, message) : src
+          else
+            implementation.new(erb, options).src
+          end
         end
 
       private
+        def herb?(implementation)
+          defined?(::Herb::Engine) && implementation <= ::Herb::Engine
+        end
+
         def implementation_for(template)
           implementation = self.class.erb_implementation
 
