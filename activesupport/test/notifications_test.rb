@@ -707,11 +707,11 @@ module Notifications
       silenceable = SilenceableSubscriber.new
       notifier.subscribe("silence.me", silenceable)
 
-      assert_not notifier.listening?("silence.me")
+      assert_false notifier.listening?("silence.me")
       assert_empty notifier.listeners_for("silence.me")
 
       silenceable.silenced = false
-      assert notifier.listening?("silence.me")
+      assert_true notifier.listening?("silence.me")
       assert_equal 1, notifier.listeners_for("silence.me").size
     end
   end

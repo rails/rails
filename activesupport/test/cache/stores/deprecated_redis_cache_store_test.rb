@@ -628,8 +628,8 @@ module ActiveSupport::Cache::DeprecatedRedisCacheStoreTests
       other_key = SecureRandom.uuid
       @cache.write(other_key, SecureRandom.alphanumeric)
       @cache.delete_matched("#{prefix}*")
-      assert_not @cache.exist?(key)
-      assert @cache.exist?(other_key)
+      assert_false @cache.exist?(key)
+      assert_true @cache.exist?(other_key)
     end
 
     test "fails with regexp matchers" do
@@ -646,8 +646,8 @@ module ActiveSupport::Cache::DeprecatedRedisCacheStoreTests
       @cache.write(key, SecureRandom.uuid)
       @cache.write(other_key, SecureRandom.uuid)
       @cache.clear
-      assert_not @cache.exist?(key)
-      assert_not @cache.exist?(other_key)
+      assert_false @cache.exist?(key)
+      assert_false @cache.exist?(other_key)
     end
 
     test "only clear namespace cache key" do
@@ -658,7 +658,7 @@ module ActiveSupport::Cache::DeprecatedRedisCacheStoreTests
       @cache.redis.set(other_key, SecureRandom.alphanumeric)
       @cache.clear
 
-      assert_not @cache.exist?(key)
+      assert_false @cache.exist?(key)
       assert @cache.redis.exists?(other_key)
       @cache.redis.del(other_key)
     end
@@ -670,8 +670,8 @@ module ActiveSupport::Cache::DeprecatedRedisCacheStoreTests
       cache.write("foo", "bar")
       cache.write("fu", "baz")
       cache.clear
-      assert_not cache.exist?("foo")
-      assert_not cache.exist?("fu")
+      assert_false cache.exist?("foo")
+      assert_false cache.exist?("fu")
     end
   end
 

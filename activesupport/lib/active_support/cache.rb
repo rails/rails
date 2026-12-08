@@ -711,9 +711,11 @@ module ActiveSupport
         end
       end
 
-      # Returns +true+ if the cache contains an entry for the given key.
+      # Returns `true` if the cache contains an entry for the given key.
       #
       # Options are passed to the underlying cache implementation.
+      #
+      #: (top, ?Hash[Symbol, top]?) -> bool
       def exist?(name, options = nil)
         options = merged_options(options)
         key = normalize_key(name, options)

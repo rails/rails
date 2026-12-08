@@ -430,15 +430,15 @@ module CacheStoreBehavior
   def test_nil_exist
     key = SecureRandom.alphanumeric
     @cache.write(key, nil)
-    assert @cache.exist?(key)
+    assert_true @cache.exist?(key)
   end
 
   def test_delete
     key = SecureRandom.alphanumeric
     @cache.write(key, "bar")
-    assert @cache.exist?(key)
+    assert_true @cache.exist?(key)
     assert_same true, @cache.delete(key)
-    assert_not @cache.exist?(key)
+    assert_false @cache.exist?(key)
   end
 
   def test_delete_returns_false_if_not_exist
@@ -449,13 +449,13 @@ module CacheStoreBehavior
   def test_delete_multi
     key = SecureRandom.alphanumeric
     @cache.write(key, "bar")
-    assert @cache.exist?(key)
+    assert_true @cache.exist?(key)
     other_key = SecureRandom.alphanumeric
     @cache.write(other_key, "world")
-    assert @cache.exist?(other_key)
+    assert_true @cache.exist?(other_key)
     assert_equal 2, @cache.delete_multi([key, SecureRandom.uuid, other_key])
-    assert_not @cache.exist?(key)
-    assert_not @cache.exist?(other_key)
+    assert_false @cache.exist?(key)
+    assert_false @cache.exist?(other_key)
   end
 
   def test_delete_multi_empty_list
@@ -475,8 +475,8 @@ module CacheStoreBehavior
     @cache.write(key, "bar")
     @cache.write(other_key, "world")
     assert_equal 2, @cache.delete_multi(names)
-    assert_not @cache.exist?(key)
-    assert_not @cache.exist?(other_key)
+    assert_false @cache.exist?(key)
+    assert_false @cache.exist?(other_key)
   end
 
   def test_original_store_objects_should_not_be_immutable

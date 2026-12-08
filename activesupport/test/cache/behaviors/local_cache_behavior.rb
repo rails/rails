@@ -201,8 +201,8 @@ module LocalCacheBehavior
       @cache.write(other_key, SecureRandom.alphanumeric)
       @cache.write(third_key, value)
       @cache.delete_matched("#{prefix}*")
-      assert_not @cache.exist?(key)
-      assert_not @cache.exist?(other_key)
+      assert_false @cache.exist?(key)
+      assert_false @cache.exist?(other_key)
       assert_equal value, @cache.read(third_key)
     end
   end
@@ -212,7 +212,7 @@ module LocalCacheBehavior
     @cache.with_local_cache do
       @cache.write(key, SecureRandom.alphanumeric)
       @peek.delete(key)
-      assert @cache.exist?(key)
+      assert_true @cache.exist?(key)
     end
   end
 

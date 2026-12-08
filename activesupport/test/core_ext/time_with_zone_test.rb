@@ -190,7 +190,7 @@ class TimeWithZoneTest < ActiveSupport::TestCase
   def test_xmlschema_and_to_s_with_zero_offset_non_utc_zone
     twz = ActiveSupport::TimeWithZone.new(@utc, ActiveSupport::TimeZone["Africa/Abidjan"])
 
-    assert_not_predicate twz, :utc?
+    assert_false twz.utc?
     assert_equal "2000-01-01T00:00:00+00:00", twz.xmlschema
     assert_equal "2000-01-01 00:00:00 +0000", twz.to_s
   end
@@ -588,7 +588,7 @@ class TimeWithZoneTest < ActiveSupport::TestCase
   end
 
   def test_acts_like_time
-    assert_predicate @twz, :acts_like_time?
+    assert_true @twz.acts_like_time?
     assert @twz.acts_like?(:time)
     assert ActiveSupport::TimeWithZone.new(DateTime.civil(2000), @time_zone).acts_like?(:time)
   end
