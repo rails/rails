@@ -2059,7 +2059,54 @@ module ActiveRecord
         change_isolation_level(@previous_isolation_level)
       end
 
+      def test_disconnect_and_clear_reloadable_connections_are_able_to_preempt_other_waiting_threads_with_fiber_isolation
+        with_single_connection_pool(checkout_timeout: 1.0) do |pool|
+          [:disconnect, :disconnect!, :clear_reloadable_connections, :clear_reloadable_connections!].each do |group_action_method|
+            conn               = pool.lease_connection # drain the only available connection
+            second_thread_done = Concurrent::Event.new
+            group_action_error = nil
+
+            begin
+              # Real threads, each running its own fiber, so that both can block in the queue at once
+              first_thread = Thread.new do
+                pool.with_connection { second_thread_done.wait }
+              end
+
+              wait_for_waiting_in_queue(pool, 1)
+
+              second_thread = Thread.new do
+                pool.send(group_action_method)
+              rescue ActiveRecord::ExclusiveConnectionTimeoutError => error
+                group_action_error = error
+              ensure
+                second_thread_done.set
+              end
+
+              wait_for_waiting_in_queue(pool, 2)
+
+              pool.checkin(conn)
+
+              assert second_thread.join(10), "#{group_action_method} got stuck"
+              assert_nil group_action_error, "#{group_action_method} is not able to preempt other waiting threads"
+            ensure
+              second_thread_done.set
+
+              raise "first_thread got stuck" if first_thread && !first_thread.join(10)
+              raise "second_thread got stuck" if second_thread && !second_thread.join(10)
+            end
+          end
+        end
+      end
+
       private
+        def wait_for_waiting_in_queue(pool, count)
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+          until pool.num_waiting_in_queue == count
+            flunk "expected #{count} waiting in the queue" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+            Thread.pass
+          end
+        end
+
         def change_isolation_level(isolation_level)
           without_pool_maintenance(ConnectionPool::Reaper.pools) do
             ActiveSupport::IsolatedExecutionState.isolation_level = isolation_level
