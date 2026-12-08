@@ -89,8 +89,9 @@ module ActiveRecord
 
           # If there's nothing in the database, @target should only contain new
           # records or be an empty array. This is a documented side-effect of
-          # the method that may avoid an extra SELECT.
-          if count == 0
+          # the method that may avoid an extra SELECT. A cached counter can be
+          # stale or not selected, so only a count from the database is used.
+          if count == 0 && !reflection.has_active_cached_counter?
             target.select!(&:new_record?)
             loaded!
           end

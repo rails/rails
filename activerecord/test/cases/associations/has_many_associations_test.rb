@@ -1495,6 +1495,14 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_no_queries { assert_equal 0, topic.replies.size }
   end
 
+  def test_size_from_a_stale_cached_counter_does_not_mark_the_association_as_loaded
+    topic = Topic.select(:id).find(topics(:first).id)
+    topic.replies.size
+
+    assert_not_predicate topic.replies, :loaded?
+    assert_equal topics(:first).replies.to_a, topic.replies.to_a
+  end
+
   def test_has_many_without_counter_cache_option
     # Ship has a conventionally named `treasures_count` column, but the counter_cache
     # option is not given on the association.
