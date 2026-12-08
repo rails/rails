@@ -366,6 +366,44 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     end
   end
 
+  test "open cleans up the tempfile when copying a local io fails" do
+    blob = create_blob(data: "local bytes")
+    blob.local_io = StringIO.new("local bytes")
+    file = Tempfile.new("local-io")
+    path = file.path
+
+    Tempfile.stub(:new, file) do
+      IO.stub(:copy_stream, ->(*) { raise IOError, "copy failed" }) do
+        assert_raises IOError do
+          blob.open { flunk "unexpected yield" }
+        end
+      end
+    end
+
+    assert_predicate file, :closed?
+    assert_not File.exist?(path)
+  ensure
+    file&.close!
+  end
+
+  test "open without a block cleans up the tempfile when copying a local io fails" do
+    blob = create_blob(data: "local bytes")
+    io = StringIO.new("local bytes")
+    io.close
+    blob.local_io = io
+    file = Tempfile.new("local-io")
+    path = file.path
+
+    Tempfile.stub(:new, file) do
+      assert_raises(IOError) { blob.open }
+    end
+
+    assert_predicate file, :closed?
+    assert_not File.exist?(path)
+  ensure
+    file&.close!
+  end
+
   test "open keeps a filename extension the content type accounts for" do
     create_file_blob(filename: "racecar.jpg", content_type: "image/jpeg").open do |file|
       assert file.path.end_with?(".jpg")
