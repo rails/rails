@@ -192,7 +192,7 @@ module ActiveRecord
       # ActiveRecord::RecordNotFound is rescued within the method, and it is
       # not reraised. The proxy is \reset and `nil` is the return value.
       def load_target
-        @target = find_target(async: false) if (@stale_state && stale_target?) || find_target?
+        @target = find_target(async: false) if stale_target? || find_target?
 
         loaded! unless loaded?
         target
@@ -201,7 +201,7 @@ module ActiveRecord
       end
 
       def async_load_target # :nodoc:
-        @target = find_target(async: true) if (@stale_state && stale_target?) || find_target?
+        @target = find_target(async: true) if stale_target? || find_target?
 
         loaded! unless loaded?
         nil

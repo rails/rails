@@ -1661,6 +1661,18 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
     assert_equal [author_address.id], AuthorAddress.destroyed_author_address_ids
   end
 
+  def test_dependent_destroy_with_belongs_to_read_before_the_foreign_key_was_set
+    author = Author.create!(name: "Jane")
+    author_address = AuthorAddress.create!
+
+    assert_nil author.author_address
+    author.update!(author_address_id: author_address.id)
+
+    assert_difference "AuthorAddress.count", -1 do
+      author.destroy
+    end
+  end
+
   def test_belongs_to_invalid_dependent_option_raises_exception
     error = assert_raise ArgumentError do
       Class.new(Author).belongs_to :special_author_address, dependent: :nullify
