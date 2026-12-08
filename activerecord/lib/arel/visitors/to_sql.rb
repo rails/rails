@@ -334,6 +334,7 @@ module Arel # :nodoc: all
         LOCK_CLAUSES = { update: "FOR UPDATE" }.freeze
 
         def visit_Arel_Nodes_Lock(o, collector)
+          collector.retryable = false
           if o.expr.is_a?(Symbol)
             collector << lock_clause_for(o.expr)
           else

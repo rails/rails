@@ -150,6 +150,15 @@ module Arel
         assert_false collector.retryable
       end
 
+      test "the to_sql visitor should mark collector as non-retryable when visiting lock node" do
+        node = Nodes::Lock.new(:update)
+        collector = Collectors::SQLString.new
+        collector.retryable = true
+        @visitor.accept(node, collector)
+
+        assert_false collector.retryable
+      end
+
       test "the to_sql visitor should visit built-in functions" do
         function = Nodes::Count.new([Arel.star])
         assert_equal "COUNT(*)", compile(function)
