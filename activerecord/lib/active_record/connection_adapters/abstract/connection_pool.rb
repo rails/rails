@@ -571,8 +571,10 @@ module ActiveRecord
           return if self.discarded?
 
           with_exclusively_acquired_all_connections(raise_on_acquisition_timeout) do
+            pinned_connection = nil
             synchronize do
               return if self.discarded?
+              pinned_connection = @pinned_connection
               @connections.each do |conn|
                 if conn.in_use?
                   conn.steal!
@@ -582,16 +584,27 @@ module ActiveRecord
                   end
                 end
 
+                next if conn.equal?(pinned_connection)
+
                 ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
                   conn.disconnect!
                 end
               end
-              @connections = @pinned_connection ? [@pinned_connection] : []
+              @connections = pinned_connection ? [pinned_connection] : []
               @leases.clear
               @available.clear
 
               # Stop maintaining the minimum size until reactivated
               @activated = false
+            end
+
+            # #checkout takes the pinned connection's lock before the monitor, so
+            # the pinned connection is disconnected outside of the monitor, under
+            # its lock.
+            if pinned_connection
+              ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+                pinned_connection.lock.synchronize { pinned_connection.disconnect! }
+              end
             end
           end
         end
@@ -649,16 +662,23 @@ module ActiveRecord
       #   `spec.db_config.checkout_timeout * 2` seconds).
       def clear_reloadable_connections(raise_on_acquisition_timeout = true)
         with_exclusively_acquired_all_connections(raise_on_acquisition_timeout) do
+          pinned_connection = nil
           synchronize do
+            pinned_connection = @pinned_connection
             @connections.each do |conn|
               if conn.in_use?
                 conn.steal!
                 checkin conn
               end
-              conn.disconnect! if conn.requires_reloading?
+              conn.disconnect! if conn.requires_reloading? && !conn.equal?(pinned_connection)
             end
-            @connections.delete_if { |conn| conn.requires_reloading? && !@pinned_connection.equal?(conn) }
+            @connections.delete_if { |conn| conn.requires_reloading? && !conn.equal?(pinned_connection) }
             @available.clear
+          end
+
+          # See #disconnect.
+          if pinned_connection&.requires_reloading?
+            pinned_connection.lock.synchronize { pinned_connection.disconnect! }
           end
         end
       end
@@ -769,8 +789,10 @@ module ActiveRecord
       def reap
         stale_connections = synchronize do
           return if self.discarded?
+          # The pinned connection is never returned to the pool, and resetting it
+          # would take its lock under the monitor.
           @connections.select do |conn|
-            conn.in_use? && !conn.owner.alive?
+            conn.in_use? && !conn.owner.alive? && !conn.equal?(@pinned_connection)
           end.each do |conn|
             conn.steal!
           end

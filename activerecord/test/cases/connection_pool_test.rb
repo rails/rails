@@ -1441,6 +1441,33 @@ module ActiveRecord
         end
       end
 
+      def test_reap_leaves_the_pinned_connection_of_an_ended_thread_alone
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        def connection.requires_reloading?; false; end
+        connection.begin_transaction(joinable: false, _lazy: false)
+
+        # A group action steals the pinned connection, and checking it in leaves
+        # it with its thief.
+        child = new_thread { @pool.clear_reloadable_connections }
+        child.join(5)
+        assert_not_predicate child, :alive?
+        owner = connection.owner
+        assert_same child, owner
+
+        @pool.reap
+
+        assert_same owner, connection.owner
+        assert_predicate connection, :transaction_open?
+        assert_same connection, @pool.checkout
+      ensure
+        child&.terminate
+        child&.join(5)
+        connection&.rollback_transaction if connection&.transaction_open?
+        @pool.unpin_connection! if pinned
+      end
+
       def test_inspect_does_not_show_secrets
         assert_match(/#<ActiveRecord::ConnectionAdapters::ConnectionPool env_name="\w+" role=:writing>/, @pool.inspect)
 
@@ -1636,6 +1663,127 @@ module ActiveRecord
           end
           assert_equal 1, enumerator.next
         end
+      end
+
+      # Fibers of one thread cannot wait for each other's lock, so the races
+      # with the pinned connection's lock need threads.
+      def test_disconnect_with_a_pinned_connection_waits_for_a_checkout_holding_its_lock
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        lock = connection.lock
+
+        has_lock = Queue.new
+        go = Queue.new
+        checked_out = Queue.new
+        release = Queue.new
+        borrower = Thread.new do
+          # #checkout takes the pinned connection's lock, then the monitor.
+          lock.synchronize do
+            has_lock << true
+            raise "the borrower was not let go" unless go.pop(timeout: 5)
+            checked_out << @pool.checkout
+            raise "the borrower was not released" unless release.pop(timeout: 5)
+          end
+        end
+        assert has_lock.pop(timeout: 5), "the borrower did not take the lock"
+
+        waiting = Queue.new
+        lock.define_singleton_method(:synchronize) do |&block|
+          waiting << Thread.current
+          super(&block)
+        end
+        disconnecter = Thread.new { @pool.disconnect }
+        assert_same disconnecter, waiting.pop(timeout: 5), "disconnect did not ask for the lock"
+        pass_to_until(disconnecter, "disconnect did not wait for the lock") { disconnecter.status == "sleep" }
+
+        go << true
+        assert_same connection, checked_out.pop(timeout: 5), "the checkout did not finish"
+        assert_predicate disconnecter, :alive?, "disconnect did not wait for the lock"
+
+        release << true
+        assert borrower.join(5), "the borrower did not finish"
+        assert disconnecter.join(5), "disconnect did not finish"
+      ensure
+        go&.close
+        release&.close
+        borrower&.kill&.join(5)
+        disconnecter&.kill&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      def test_clear_reloadable_connections_with_a_pinned_connection_does_not_wait_for_its_lock
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        def connection.requires_reloading?; false; end
+
+        # Another thread holds the lock, e.g. inside a transaction; it may itself
+        # wait for the group action's locks next.
+        clearer = nil
+        connection.lock.synchronize do
+          clearer = Thread.new { @pool.clear_reloadable_connections }
+          assert clearer.join(5), "clear_reloadable_connections waited for the pinned connection's lock"
+        end
+      ensure
+        clearer&.kill&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      def test_clear_reloadable_connections_does_not_reap_the_pinned_connection_of_an_ended_thread
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        def connection.requires_reloading?; false; end
+
+        # A group action in a thread that has ended leaves that thread as the
+        # pinned connection's owner.
+        thief = Thread.new { @pool.clear_reloadable_connections }
+        assert thief.join(5), "clear_reloadable_connections did not finish"
+        assert_same thief, connection.owner
+
+        clearer = nil
+        connection.lock.synchronize do
+          clearer = Thread.new { @pool.clear_reloadable_connections }
+          assert clearer.join(5), "clear_reloadable_connections reaped the pinned connection under its lock"
+        end
+      ensure
+        thief&.kill&.join(5)
+        clearer&.kill&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      def test_disconnect_closes_the_pinned_connection_under_its_lock
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        raw_connection = connection.instance_variable_get(:@raw_connection)
+        assert raw_connection, "the pinned connection is not connected"
+
+        closing = Queue.new
+        resume = Queue.new
+        raw_connection.define_singleton_method(:close) do
+          closing << true
+          raise "the close was not resumed" unless resume.pop(timeout: 5)
+        ensure
+          super()
+        end
+        disconnecter = Thread.new { @pool.disconnect }
+        assert closing.pop(timeout: 5), "disconnect did not close the pinned connection"
+
+        # A checkout of the pinned connection takes its lock first.
+        borrower = Thread.new { connection.lock.synchronize { } }
+        pass_to_until(borrower, "the pinned connection was closed outside its lock") { borrower.status == "sleep" }
+
+        resume << true
+        assert disconnecter.join(5), "disconnect did not finish"
+        assert borrower.join(5), "the borrower did not get the lock"
+        assert_not_predicate connection, :connected?
+      ensure
+        resume&.close
+        disconnecter&.kill&.join(5)
+        borrower&.kill&.join(5)
+        @pool.unpin_connection! if pinned
       end
 
       def test_disconnect_and_clear_reloadable_connections_are_able_to_preempt_other_waiting_threads
