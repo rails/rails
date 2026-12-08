@@ -333,6 +333,27 @@ class TransactionTest < ActiveRecord::TestCase
     ensure
       ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
     end
+
+    def test_connection_kept_when_nested_transaction_raises_isolation_error
+      connection = Topic.lease_connection
+      topic = topics(:fifth)
+
+      ActiveRecord::Base.transaction do
+        topic.update(title: "Updated title")
+
+        assert_raises(ActiveRecord::TransactionIsolationError) do
+          ActiveRecord::Base.transaction(requires_new: true, isolation: :read_committed) { }
+        end
+
+        assert_predicate connection, :active?
+        assert_same connection, Topic.lease_connection
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal "The Fifth Topic of the day", topic.reload.title
+    ensure
+      ActiveRecord::Base.connection_handler.clear_all_connections!(:all)
+    end
   end
 
   def test_rollback_dirty_changes_multiple_saves

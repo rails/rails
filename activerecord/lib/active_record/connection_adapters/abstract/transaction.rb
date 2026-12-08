@@ -666,6 +666,11 @@ module ActiveRecord
 
       def within_new_transaction(isolation: nil, joinable: true)
         isolation ||= @connection.pool.pool_transaction_isolation_level
+        # Raise before the block below, so an invalid argument doesn't throw away the connection.
+        if isolation && !@stack.empty?
+          raise ActiveRecord::TransactionIsolationError, "cannot set transaction isolation in a nested transaction"
+        end
+
         @connection.lock.synchronize do
           transaction = begin_transaction(isolation: isolation, joinable: joinable)
           begin
