@@ -1,13 +1,3 @@
-*   Carry fractions into smaller parts in `ActiveSupport::Duration#iso8601`.
-
-    ISO 8601 only allows the smallest part of a duration to have a fraction,
-    so `(1.5.hours + 15.minutes).iso8601` returned `"PT1.5H15M"`, which
-    `ActiveSupport::Duration.parse` rejects. The fraction is now carried into
-    the next smaller part, taking a week as 7 days and a day as 24 hours, so it
-    returns `"PT1H45M"`. Fractional years and months are left as they are.
-
-    *Faris Basha*
-
 *   Add `assert_true` and `assert_false` to `ActiveSupport::Testing::Assertions`.
 
     These assertions require the exact boolean values `true` and `false`,
