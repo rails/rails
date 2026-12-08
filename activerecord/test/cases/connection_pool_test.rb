@@ -1753,6 +1753,44 @@ module ActiveRecord
         @pool.unpin_connection! if pinned
       end
 
+      def test_group_action_inside_the_pinned_connections_lock_does_not_deadlock_with_a_disconnect
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        lock = connection.lock
+
+        has_lock = Queue.new
+        go = Queue.new
+        holder = Thread.new do
+          # A transaction on the pinned connection holds its lock around its block.
+          lock.synchronize do
+            has_lock << true
+            raise "the holder was not let go" unless go.pop(timeout: 5)
+            @pool.clear_reloadable_connections
+          end
+        end
+        assert has_lock.pop(timeout: 5), "the holder did not take the lock"
+
+        waiting = Queue.new
+        lock.define_singleton_method(:synchronize) do |&block|
+          waiting << Thread.current
+          super(&block)
+        end
+        disconnecter = Thread.new { @pool.disconnect }
+        assert_same disconnecter, waiting.pop(timeout: 5), "disconnect did not ask for the lock"
+        pass_to_until(disconnecter, "disconnect did not wait for the lock") { disconnecter.status == "sleep" }
+
+        go << true
+        assert holder.join(5), "the group action inside the lock did not finish"
+        assert disconnecter.join(5), "disconnect did not finish"
+        assert_not_predicate connection, :connected?
+      ensure
+        go&.close
+        holder&.kill&.join(5)
+        disconnecter&.kill&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
       def test_disconnect_closes_the_pinned_connection_under_its_lock
         @pool.pin_connection!(true)
         pinned = true
