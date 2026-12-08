@@ -803,6 +803,7 @@ module ActiveRecord
       def flush(minimum_idle = @idle_timeout)
         return if minimum_idle.nil?
 
+        new_connections_needed = 0
         removed_connections = synchronize do
           return if self.discarded?
 
@@ -829,11 +830,19 @@ module ActiveRecord
             @available.delete conn
             @connections.delete conn
           end
+
+          # As in #remove: a checkin may have signaled a waiting thread for one of
+          # these connections, and that thread can't establish a new one itself.
+          new_connections_needed = [idle_connections.size, @available.num_waiting - @maintaining].min
+
+          idle_connections
         end
 
         removed_connections.each do |conn|
           conn.disconnect!
         end
+
+        bulk_make_new_connections(new_connections_needed) if new_connections_needed > 0
       end
 
       # Disconnect all currently idle connections. Connections currently checked
@@ -1100,8 +1109,8 @@ module ActiveRecord
 
         #--
         # this is unfortunately not concurrent
-        def bulk_make_new_connections(num_new_conns_needed)
-          num_new_conns_needed.times do
+        def bulk_make_new_connections(new_connections_needed)
+          new_connections_needed.times do
             ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
               # try_to_checkout_new_connection will not exceed pool's @max_connections limit
               if new_conn = try_to_checkout_new_connection
@@ -1252,7 +1261,7 @@ module ActiveRecord
               conn
             else
               ActiveSupport::Notifications.instrument("checkout_wait.active_record", connection_pool: self, checkout_timeout: checkout_timeout) do
-                @available.poll(checkout_timeout)
+                try_to_checkout_new_connection(checkout_timeout)
               end
             end
           end
@@ -1303,7 +1312,10 @@ module ActiveRecord
         #--
         # Implementation constraint: a newly established connection returned by this
         # method must be in the +.leased+ state.
-        def try_to_checkout_new_connection
+        #
+        # If +checkout_timeout+ is given and no new connection can be established,
+        # waits up to +checkout_timeout+ seconds for a connection to be checked in.
+        def try_to_checkout_new_connection(checkout_timeout = nil)
           # first in synchronized section check if establishing new conns is allowed
           # and increment @now_connecting, to prevent overstepping this pool's @max_connections
           # constraint
@@ -1316,6 +1328,11 @@ module ActiveRecord
               end
 
               @now_connecting += 1
+            elsif checkout_timeout
+              # Start waiting in the same synchronized section, so that whoever makes
+              # room in the pool next (the end of +with_new_connections_blocked+,
+              # +remove+) counts this thread as waiting.
+              return @available.poll(checkout_timeout)
             end
           end
           if do_checkout
