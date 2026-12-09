@@ -7,15 +7,18 @@ require "models/bird"
 require "models/post"
 require "models/comment"
 require "models/category"
+require "models/circular_child"
 require "models/company"
 require "models/contract"
 require "models/customer"
 require "models/developer"
 require "models/computer"
+require "models/circular_grandparent"
 require "models/invoice"
 require "models/line_item"
 require "models/mouse"
 require "models/order"
+require "models/circular_parent"
 require "models/parrot"
 require "models/person"
 require "models/pirate"
@@ -2463,6 +2466,106 @@ class TestAutosaveAssociationOnABelongsToAssociationDefinedAsRecord < ActiveReco
     translation.build_attachment(record: author)
     assert_nothing_raised do
       translation.save!
+    end
+  end
+end
+
+class TestCircularAutosaveAssociations < ActiveRecord::TestCase
+  def setup
+    super
+    @parent = CircularParent.create!(name: "P")
+    @child = CircularChild.new(name: "Hi!")
+    @child.parent = @parent
+
+    @child.save!
+  end
+
+  def test_previous_changes_are_present_after_saves
+    @grandparent = CircularGrandparent.new(name: "G")
+    @parent = CircularParent.new(name: "P", grandparent: @grandparent)
+    @child = CircularChild.new(name: "Hi!")
+    @child.parent = @parent
+
+    @child.save!
+
+    assert_equal [nil, "G"], @grandparent.previous_changes[:name]
+    assert_equal [nil, "P"], @parent.previous_changes[:name]
+    assert_equal [nil, "Hi!"], @child.previous_changes[:name]
+
+    @parent.class.class_variable_set("@@after_save_foo", 0)
+    @parent.class.class_variable_set("@@after_validation_foo", 0)
+
+    @parent.update!(name: "pp")
+    assert_equal 1, @parent.class.class_variable_get("@@after_save_foo")
+    assert_equal 1, @parent.class.class_variable_get("@@after_validation_foo")
+  end
+
+  # The case below fail, because
+  # https://github.com/rails/rails/blob/v4.2.7.1/activerecord/lib/active_record/autosave_association.rb#L441
+  # there `record.changed_for_autosave?` is true through it's not changed.
+  # It's true because `child` is changed.
+  # Therefore child is being saved in the wrong place, then saved one more time
+  # where it should be saved and as a result we see that `child.previous_changes` is {}
+  def test_previous_changes_are_present_after_save
+    assert_equal [nil, "Hi!"], @child.previous_changes[:name]
+  end
+
+  # This case pass because of another thing
+  # https://github.com/rails/rails/blob/v4.2.7.1/activerecord/lib/active_record/autosave_association.rb#L432
+  # association there is nil. But if I put debugger there and eval `parent` manually it would work
+  # as the third case.
+  def test_prev_changes_pass
+    child2 = CircularChild.create!(name: "2", parent_id: @parent.id)
+    assert_equal [nil, "2"], child2.previous_changes[:name]
+  end
+
+  # This also fail for the same reason as test_prev_changes
+  def test_prev_changes2
+    child3 = CircularChild.create!(name: "3", parent: @parent)
+    assert_equal [nil, "3"], child3.previous_changes[:name]
+  end
+
+  # This case fails because of similar behaviour in different place
+  def test_after_validation
+    @parent.class.class_variable_set("@@after_validation_foo", 0)
+    @parent.update!(name: "pp")
+    assert_equal 1, @parent.class.class_variable_get("@@after_validation_foo")
+  end
+end
+
+class TestCircularAutosaveThroughHasManyInverse < ActiveRecord::TestCase
+  class Parent < ActiveRecord::Base
+    self.table_name = "circular_parents"
+    has_many :children, class_name: "TestCircularAutosaveThroughHasManyInverse::Child",
+      foreign_key: :parent_id, inverse_of: :parent, autosave: true
+  end
+
+  class Child < ActiveRecord::Base
+    self.table_name = "circular_children"
+    belongs_to :parent, class_name: "TestCircularAutosaveThroughHasManyInverse::Parent",
+      inverse_of: :children, autosave: true
+
+    attr_reader :committed_changes
+    after_commit { (@committed_changes ||= []) << saved_changes.keys }
+  end
+
+  # With has_many_inversing, reading child.parent adds the child to
+  # parent.children. Saving the child then autosaves the parent, whose
+  # children autosave must not save the child again while it is mid-save:
+  # that inner save would consume the outer save's changes.
+  def test_changes_survive_a_save_reached_back_through_a_has_many_inverse
+    with_has_many_inversing do
+      parent = Parent.create!(name: "P")
+      child = Child.find(Child.create!(name: "C", parent: parent).id)
+
+      assert_includes child.parent.children.target, child
+
+      child.name = "C2"
+      child.save!
+
+      assert_equal ["C", "C2"], child.previous_changes["name"]
+      assert_equal [["name"]], child.committed_changes.map { |keys| keys - ["updated_at"] }
+      assert_equal "C2", child.reload.name
     end
   end
 end

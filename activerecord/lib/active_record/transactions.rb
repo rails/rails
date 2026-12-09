@@ -462,8 +462,17 @@ module ActiveRecord
         connection.pool.with_pool_transaction_isolation_level(ActiveRecord.default_transaction_isolation_level, connection.transaction_open?) do
           status = nil
           ensure_finalize = !connection.transaction_open?
+          autosave_tracker = false
 
           implicit_persistence_transaction(connection) do
+            if connection.instance_variable_get(:@autosave_tracker).nil?
+              connection.instance_variable_set(:@autosave_tracker, {
+                "#{self.class}##{object_id}_save" => true,
+                "#{self.class}##{object_id}_valid" => true
+              })
+              autosave_tracker = true
+            end
+
             add_to_transaction(ensure_finalize || has_transactional_callbacks?)
             remember_transaction_record_state
 
@@ -472,6 +481,8 @@ module ActiveRecord
           end
           @_last_transaction_return_status = status
           status
+        ensure
+          connection.instance_variable_set(:@autosave_tracker, nil) if autosave_tracker
         end
       end
     end

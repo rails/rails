@@ -339,16 +339,41 @@ module ActiveRecord
       def nested_records_changed_for_autosave?
         @_nested_records_changed_for_autosave_already_called ||= false
         return false if @_nested_records_changed_for_autosave_already_called
-        begin
-          @_nested_records_changed_for_autosave_already_called = true
-          self.class._reflections.values.any? do |reflection|
-            if reflection.options[:autosave]
-              association = association_instance_get(reflection.name)
-              association && Array.wrap(association.target).any?(&:changed_for_autosave?)
-            end
+        @_nested_records_changed_for_autosave_already_called = true
+        self.class._reflections.values.any? do |reflection|
+          if reflection.options[:autosave]
+            association = association_instance_get(reflection.name)
+            association && Array.wrap(association.target).any?(&:changed_for_autosave?)
           end
-        ensure
-          @_nested_records_changed_for_autosave_already_called = false
+        end
+      ensure
+        @_nested_records_changed_for_autosave_already_called = false
+      end
+
+      def autosave_tracker
+        self.class.with_connection { |connection| connection.instance_variable_get(:@autosave_tracker) }
+      end
+
+      def autosave_visited?(record, forr)
+        if tracker = autosave_tracker
+          tracker.has_key?("#{record.class}##{record.object_id}_#{forr}")
+        else
+          false
+        end
+      end
+
+      def visit_autosave(record, forr)
+        if tracker = autosave_tracker
+          if tracker.has_key?("#{record.class}##{record.object_id}_#{forr}")
+            tracker["#{record.class}##{record.object_id}_#{forr}"]
+          else
+            tracker["#{record.class}##{record.object_id}_#{forr}"] = :visiting
+            value = yield
+            tracker["#{record.class}##{record.object_id}_#{forr}"] = value
+            value
+          end
+        else
+          yield
         end
       end
 
@@ -400,7 +425,7 @@ module ActiveRecord
         return true if record.destroyed? || (association.options[:autosave] && record.marked_for_destruction?)
 
         context = validation_context if custom_validation_context?
-        return true if record.valid?(context)
+        return true if visit_autosave(record, :valid) { record.valid?(context) }
 
         if context || record.changed_for_autosave?
           associated_errors = record.errors.objects
@@ -481,7 +506,7 @@ module ActiveRecord
                   end
                 end
               elsif autosave
-                saved = record.save(validate: false)
+                saved = visit_autosave(record, :save) { record.save(validate: false) }
               end
 
               raise(RecordInvalid.new(association.owner)) unless saved
@@ -517,7 +542,7 @@ module ActiveRecord
           inverse_association = reflection.inverse_of && record.association(reflection.inverse_of.name)
           return if inverse_association && record.autosaving_belongs_to_for?(inverse_association)
 
-          saved = record.save(validate: !autosave)
+          saved = visit_autosave(record, :save) { record.save(validate: !autosave) }
           raise ActiveRecord::Rollback if !saved && autosave
           saved
         end
@@ -546,7 +571,7 @@ module ActiveRecord
               begin
                 @autosaving_belongs_to_for ||= {}
                 @autosaving_belongs_to_for[association] = true
-                record.save(validate: !autosave)
+                visit_autosave(record, :save) { record.save(validate: !autosave) }
               ensure
                 @autosaving_belongs_to_for[association] = false
               end

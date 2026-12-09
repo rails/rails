@@ -158,6 +158,11 @@ ActiveRecord::Schema.define do
     t.date :updated_on
   end
 
+  create_table :circular_children, force: :cascade do |t|
+    t.string :name
+    t.references :parent
+  end
+
   create_table :book_identifiers, id: :integer, force: true do |t|
     t.references :book
     t.string :id_type, null: false
@@ -689,6 +694,10 @@ ActiveRecord::Schema.define do
     t.string :where
   end
 
+  create_table :circular_grandparents, force: :cascade do |t|
+    t.string :name
+  end
+
   create_table :guids, force: true do |t|
     t.column :key, :string
   end
@@ -919,6 +928,11 @@ ActiveRecord::Schema.define do
     t.column :updated_at, :datetime
     t.column :happy_at,   :datetime
     t.string :essay_id
+  end
+
+  create_table :circular_parents, force: :cascade do |t|
+    t.string :name
+    t.references :grandparent
   end
 
   create_table :paint_colors, force: true do |t|
