@@ -10,7 +10,7 @@ module ActiveStorage
     include ActiveSupport::Testing::EventReporterAssertions
 
     test "service_upload" do
-      event = assert_event_reported("active_storage.service_upload", payload: { key: /.*/, checksum: /.*/ }) do
+      event = assert_event_reported("active_storage.service_upload", payload: { service: "Disk", key: /.*/, checksum: /.*/ }) do
         User.create!(name: "Test", avatar: { io: StringIO.new, filename: "avatar.jpg" })
       end
 
@@ -21,7 +21,7 @@ module ActiveStorage
       blob = create_blob(filename: "avatar.jpg")
       user = User.create!(name: "Test", avatar: blob)
 
-      event = assert_event_reported("active_storage.service_download", payload: { key: user.avatar.key }) do
+      event = assert_event_reported("active_storage.service_download", payload: { service: "Disk", key: user.avatar.key }) do
         user.avatar.download
       end
 
@@ -32,7 +32,7 @@ module ActiveStorage
       blob = create_blob(filename: "avatar.jpg")
       user = User.create!(name: "Test", avatar: blob)
 
-      event = assert_event_reported("active_storage.service_streaming_download", payload: { key: user.avatar.key }) do
+      event = assert_event_reported("active_storage.service_streaming_download", payload: { service: "Disk", key: user.avatar.key }) do
         user.avatar.download { }
       end
 
@@ -43,7 +43,7 @@ module ActiveStorage
       blob = create_file_blob(filename: "cropped.pdf", content_type: "application/pdf")
       user = User.create!(name: "Test", avatar: blob)
 
-      event = assert_event_reported("active_storage.preview", payload: { key: user.avatar.key }) do
+      event = assert_event_reported("active_storage.preview", payload: { service: "Disk", key: user.avatar.key }) do
         user.avatar.preview(resize_to_limit: [640, 280]).processed
       end
 
@@ -54,7 +54,7 @@ module ActiveStorage
       blob = create_blob(filename: "avatar.jpg")
       user = User.create!(name: "Test", avatar: blob)
 
-      event = assert_event_reported("active_storage.service_delete", payload: { key: user.avatar.key }) do
+      event = assert_event_reported("active_storage.service_delete", payload: { service: "Disk", key: user.avatar.key }) do
         user.avatar.purge
       end
 
@@ -65,7 +65,7 @@ module ActiveStorage
       blob = create_file_blob(fixture: "colors.bmp")
       user = User.create!(name: "Test", avatar: blob)
 
-      event = assert_event_reported("active_storage.service_delete_prefixed", payload: { prefix: /variants\/.*/ }) do
+      event = assert_event_reported("active_storage.service_delete_prefixed", payload: { service: "Disk", prefix: /variants\/.*/ }) do
         user.avatar.purge
       end
 
@@ -77,7 +77,7 @@ module ActiveStorage
       user = User.create!(name: "Test", avatar: blob)
 
       event = with_debug_event_reporting do
-        assert_event_reported("active_storage.service_exist", payload: { key: /.*/, exist: true }) do
+        assert_event_reported("active_storage.service_exist", payload: { service: "Disk", key: /.*/, exist: true }) do
           user.avatar.service.exist? user.avatar.key
         end
       end
@@ -90,7 +90,7 @@ module ActiveStorage
       user = User.create!(name: "Test", avatar: blob)
 
       event = with_debug_event_reporting do
-        assert_event_reported("active_storage.service_url", payload: { key: /.*/, url: /.*/ }) do
+        assert_event_reported("active_storage.service_url", payload: { service: "Disk", key: /.*/, url: /.*/ }) do
           user.avatar.url
         end
       end
@@ -115,7 +115,7 @@ module ActiveStorage
       service.upload blob.key, StringIO.new(blob.download), checksum: blob.checksum
 
       event = with_debug_event_reporting do
-        assert_event_reported("active_storage.service_mirror", payload: { key: /.*/, url: /.*/ }) do
+        assert_event_reported("active_storage.service_mirror", payload: { service: "Mirror", key: blob.key, checksum: blob.checksum }) do
           service.mirror blob.key, checksum: blob.checksum
         end
       end
