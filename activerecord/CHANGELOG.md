@@ -1,3 +1,13 @@
+*   Prevent data-modifying CTEs and multiple statements while preventing writes.
+
+    `while_preventing_writes` classified a query by its first keyword only, so
+    a query starting with `WITH` or `SELECT` could still write, e.g.
+    `WITH x AS (DELETE FROM ...) SELECT ...` or `SELECT 1; DELETE FROM ...`.
+    The read-query check now also rejects multiple statements and
+    data-modifying statements hiding inside a common table expression.
+
+    *Azmi Muwahid*
+
 *   Fix a connection checkout waiting for its whole `checkout_timeout` while the pool has room.
 
     A checkout that found new connections blocked by a `disconnect` or
