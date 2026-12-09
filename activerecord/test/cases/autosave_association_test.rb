@@ -7,18 +7,18 @@ require "models/bird"
 require "models/post"
 require "models/comment"
 require "models/category"
-require "models/child"
+require "models/circular_child"
 require "models/company"
 require "models/contract"
 require "models/customer"
 require "models/developer"
 require "models/computer"
-require "models/grandparent"
+require "models/circular_grandparent"
 require "models/invoice"
 require "models/line_item"
 require "models/mouse"
 require "models/order"
-require "models/parent"
+require "models/circular_parent"
 require "models/parrot"
 require "models/person"
 require "models/pirate"
@@ -2473,17 +2473,17 @@ end
 class TestCircularAutosaveAssociations < ActiveRecord::TestCase
   def setup
     super
-    @parent = Parent.create!(name: "P")
-    @child = Child.new(name: "Hi!")
+    @parent = CircularParent.create!(name: "P")
+    @child = CircularChild.new(name: "Hi!")
     @child.parent = @parent
 
     @child.save!
   end
 
   def test_previous_changes_are_present_after_saves
-    @grandparent = Grandparent.new(name: "G")
-    @parent = Parent.new(name: "P", grandparent: @grandparent)
-    @child = Child.new(name: "Hi!")
+    @grandparent = CircularGrandparent.new(name: "G")
+    @parent = CircularParent.new(name: "P", grandparent: @grandparent)
+    @child = CircularChild.new(name: "Hi!")
     @child.parent = @parent
 
     @child.save!
@@ -2515,13 +2515,13 @@ class TestCircularAutosaveAssociations < ActiveRecord::TestCase
   # association there is nil. But if I put debugger there and eval `parent` manually it would work
   # as the third case.
   def test_prev_changes_pass
-    child2 = Child.create!(name: "2", parent_id: @parent.id)
+    child2 = CircularChild.create!(name: "2", parent_id: @parent.id)
     assert_equal [nil, "2"], child2.previous_changes[:name]
   end
 
   # This also fail for the same reason as test_prev_changes
   def test_prev_changes2
-    child3 = Child.create!(name: "3", parent: @parent)
+    child3 = CircularChild.create!(name: "3", parent: @parent)
     assert_equal [nil, "3"], child3.previous_changes[:name]
   end
 
