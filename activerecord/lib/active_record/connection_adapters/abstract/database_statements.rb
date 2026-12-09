@@ -406,8 +406,14 @@ module ActiveRecord
         @transaction_manager = ConnectionAdapters::TransactionManager.new(self)
 
         if block_given?
-          # Reconfigure the connection without any transaction state in the way
-          result = yield
+          begin
+            # Reconfigure the connection without any transaction state in the way
+            result = yield
+          rescue Exception
+            # Put the transaction state back, so a retry can still restore it
+            @transaction_manager = old_state if old_state
+            raise
+          end
 
           # Now the connection's fully established, we can swap back
           if old_state
