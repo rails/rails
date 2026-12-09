@@ -177,6 +177,7 @@ module ActiveRecord
         @records = nil
         @isolation_level = isolation
         @materialized = false
+        @restoring = false
         @joinable = joinable
         @run_commit_callbacks = run_commit_callbacks
         @lazy_enrollment_records = nil
@@ -271,7 +272,14 @@ module ActiveRecord
         if materialized?
           incomplete!
           @materialized = false
+          @restoring = true
+        end
+
+        # A restore whose BEGIN failed is resumed by the next one, as
+        # reconnect! retries.
+        if @restoring
           materialize!
+          @restoring = false
         end
       end
 
