@@ -441,6 +441,16 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_encrypted_attribute EncryptedBookAttribute.create!(name: "2024-01-01"), :name, Date.new(2024, 1, 1)
   end
 
+  test "encryption methods work when encrypts is declared before enum" do
+    book = EncryptedBookWithEnumSecond.create!(format: :hardcover)
+    assert book.encrypted_attribute?(:format)
+    assert_equal [:format], EncryptedBookWithEnumSecond.deterministic_encrypted_attributes
+    assert_equal [book], EncryptedBookWithEnumSecond.where(format: :hardcover).to_a
+
+    book.decrypt
+    assert_equal "hardcover", UnencryptedBook.find(book.id).format
+  end
+
   private
     def build_derived_key_provider_with(hash_digest_class)
       ActiveRecord::Encryption.with_encryption_context(key_generator: ActiveRecord::Encryption::KeyGenerator.new(hash_digest_class: hash_digest_class)) do
