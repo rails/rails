@@ -1240,6 +1240,9 @@ module ActiveRecord
     #   Post.where(published: true).load # => #<ActiveRecord::Relation>
     def load(&block)
       if !loaded? || scheduled?
+        # A scheduled relation is already marked as loaded; reset that, so that
+        # it is queried again if the query fails.
+        @loaded = nil
         @records = exec_queries(&block)
         @loaded = true
       end
