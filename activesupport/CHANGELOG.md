@@ -1,3 +1,12 @@
+*   Fix `String#truncate` returning an `html_safe` `ActiveSupport::SafeBuffer`.
+
+    Slicing `self` kept the result html_safe, so the `truncate` view helper
+    skipped escaping and could output a cut-open HTML tag. Slicing `to_str`
+    instead returns a plain `String` for a `SafeBuffer` while keeping the
+    single-copy behavior for a plain `String`.
+
+    *Azmi Muwahid*
+
 *   Add `assert_true` and `assert_false` to `ActiveSupport::Testing::Assertions`.
 
     These assertions require the exact boolean values `true` and `false`,

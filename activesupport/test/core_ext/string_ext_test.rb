@@ -461,6 +461,16 @@ class StringInflectionsTest < ActiveSupport::TestCase
     assert_not_predicate "<b>Hello</b> World!".html_safe.truncate(8), :html_safe?
   end
 
+  def test_truncate_on_safe_buffer_returns_plain_string
+    # A SafeBuffer keeps html_safe through #[] (#59110), so the truncate view
+    # helper would skip escaping the cut HTML. Truncating to_str keeps the
+    # result a plain String (#59129).
+    truncated = "<a title=\"hello world\">x</a>".html_safe.truncate(15)
+    assert_equal "<a title=\"he...", truncated
+    assert_not_predicate truncated, :html_safe?
+    assert_instance_of String, truncated
+  end
+
   def test_truncate_bytes_of_html_safe_string_should_not_escape_or_be_html_safe
     truncated = "<b>hello world</b>".html_safe.truncate_bytes(10)
 
