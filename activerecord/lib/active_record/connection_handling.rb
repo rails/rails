@@ -155,8 +155,9 @@ module ActiveRecord
     # ```
     #
     # The `prevent_writes` option can be passed to block writes on a connection;
-    # it defaults to `true` when using the `reading` role.
-    def connected_to(role: nil, shard: nil, prevent_writes: role == ActiveRecord.reading_role, &blk)
+    # it defaults to `true` when using the `reading` role. Without a `role`, the
+    # enclosing `prevent_writes` is kept.
+    def connected_to(role: nil, shard: nil, prevent_writes: (role == ActiveRecord.reading_role if role), &blk)
       if self != Base && !abstract_class
         raise NotImplementedError, "calling `connected_to` is only allowed on ActiveRecord::Base or abstract classes."
       end
