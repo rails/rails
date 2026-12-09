@@ -115,6 +115,16 @@ module ActiveRecord
       assert_equal(["shard_one_reading", "shard_two_reading"], results)
     end
 
+    def test_connected_to_all_shards_without_a_role_keeps_preventing_writes
+      results = ActiveRecord::Base.while_preventing_writes do
+        ShardedBase.connected_to_all_shards do
+          ShardedBase.current_preventing_writes
+        end
+      end
+
+      assert_equal([true, true], results)
+    end
+
     def test_connected_to_all_shards_respects_preventing_writes
       assert_not ShardedBase.current_preventing_writes
 

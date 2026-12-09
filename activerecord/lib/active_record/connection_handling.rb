@@ -6,6 +6,7 @@ module ActiveRecord
   module ConnectionHandling
     RAILS_ENV   = -> { (Rails.env if defined?(Rails.env)) || ENV["RAILS_ENV"].presence || ENV["RACK_ENV"].presence }
     DEFAULT_ENV = -> { RAILS_ENV.call || "default_env" }
+    UNSET = Object.new.freeze # :nodoc:
 
     # Establishes the connection to the database. Accepts a hash as input where
     # the `:adapter` key must be specified with the name of a database adapter (in lower-case)
@@ -155,8 +156,9 @@ module ActiveRecord
     # ```
     #
     # The `prevent_writes` option can be passed to block writes on a connection;
-    # it defaults to `true` when using the `reading` role.
-    def connected_to(role: nil, shard: nil, prevent_writes: role == ActiveRecord.reading_role, &blk)
+    # it defaults to `true` when using the `reading` role. Without a `role`, the
+    # enclosing `prevent_writes` is kept.
+    def connected_to(role: nil, shard: nil, prevent_writes: UNSET, &blk)
       if self != Base && !abstract_class
         raise NotImplementedError, "calling `connected_to` is only allowed on ActiveRecord::Base or abstract classes."
       end
@@ -167,6 +169,10 @@ module ActiveRecord
 
       unless role || shard
         raise ArgumentError, "must provide a `shard` and/or `role`."
+      end
+
+      if prevent_writes == UNSET
+        prevent_writes = role ? role == ActiveRecord.reading_role : nil
       end
 
       if role == ActiveRecord.reading_role && !prevent_writes
@@ -221,8 +227,9 @@ module ActiveRecord
     #
     # Optionally, `role` and/or `prevent_writes` can be passed which
     # will be forwarded to each `connected_to` call. `prevent_writes`
-    # defaults to `true` when using the `reading` role.
-    def connected_to_all_shards(role: nil, prevent_writes: role == ActiveRecord.reading_role, &blk)
+    # defaults to `true` when using the `reading` role. Without a `role`, the
+    # enclosing `prevent_writes` is kept.
+    def connected_to_all_shards(role: nil, prevent_writes: UNSET, &blk)
       if shard_keys.empty?
         raise ArgumentError, "`connected_to_all_shards` cannot be called on a model that is not connected to any shards."
       end
