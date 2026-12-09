@@ -1346,7 +1346,8 @@ module ActiveRecord
         # method must be in the +.leased+ state.
         #
         # If +checkout_timeout+ is given and no new connection can be established,
-        # waits up to +checkout_timeout+ seconds for a connection to be checked in.
+        # waits up to +checkout_timeout+ seconds for a connection to be checked in,
+        # or for room to establish one.
         def try_to_checkout_new_connection(checkout_timeout = nil)
           # first in synchronized section check if establishing new conns is allowed
           # and increment @now_connecting, to prevent overstepping this pool's @max_connections
@@ -1354,17 +1355,23 @@ module ActiveRecord
           do_checkout = synchronize do
             return if self.discarded?
 
-            if @threads_blocking_new_connections.zero? && (@max_connections.nil? || (@connections.size + @now_connecting) < @max_connections) && (!block_given? || yield)
+            if checkout_timeout && !can_establish_new_connection?
+              # Start waiting in the same synchronized section, so that whoever makes
+              # room in the pool next (the end of +with_new_connections_blocked+,
+              # +remove+) counts this thread as waiting.
+              #
+              # A connection another thread fails to establish makes room without
+              # checking anything in: the thread is woken up to establish its own.
+              conn = @available.poll(checkout_timeout) { self.discarded? || can_establish_new_connection? }
+              return conn if conn || self.discarded?
+            end
+
+            if can_establish_new_connection? && (!block_given? || yield)
               if @connections.size > 0 || @original_context != ActiveSupport::IsolatedExecutionState.context
                 @activated = true
               end
 
               @now_connecting += 1
-            elsif checkout_timeout
-              # Start waiting in the same synchronized section, so that whoever makes
-              # room in the pool next (the end of +with_new_connections_blocked+,
-              # +remove+) counts this thread as waiting.
-              return @available.poll(checkout_timeout)
             end
           end
           if do_checkout
@@ -1383,10 +1390,21 @@ module ActiveRecord
                     # returned conn needs to be already leased
                     conn.lease
                   end
+                elsif !self.discarded? && can_establish_new_connection?
+                  # There is room for the connection this thread failed to establish.
+                  # While a group action blocks new connections there is none, and
+                  # waking the threads up would let them get ahead of it.
+                  @available.wake_all
                 end
               end
             end
           end
+        end
+
+        #--
+        # Must be called in a synchronize block.
+        def can_establish_new_connection?
+          @threads_blocking_new_connections.zero? && (@max_connections.nil? || (@connections.size + @now_connecting) < @max_connections)
         end
 
         def adopt_connection(conn)

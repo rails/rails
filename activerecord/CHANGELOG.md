@@ -1,3 +1,15 @@
+*   Fix a connection checkout waiting for its whole `checkout_timeout` after
+    another thread failed to establish a connection.
+
+    A connection that is being established counts towards the size of the pool,
+    so a checkout that found the pool full because of one started to wait for
+    a connection to be checked in. When that connection could not be
+    established, nothing woke the waiting checkout, which raised
+    `ActiveRecord::ConnectionTimeoutError` on a pool below its maximum size.
+    It now establishes its own connection.
+
+    *Rafael Mendonça França*
+
 *   Fix a connection checkout waiting for its whole `checkout_timeout` while the pool has room.
 
     A checkout that found new connections blocked by a `disconnect` or
