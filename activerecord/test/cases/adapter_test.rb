@@ -980,7 +980,59 @@ module ActiveRecord
       ensure
         connection&.disconnect!
       end
+
+      test "reconnect! restores a materialized transaction when its BEGIN loses the connection" do
+        connection = ActiveRecord::Base.connection_pool.send(:new_connection)
+        connection.begin_transaction
+        connection.materialize_transactions
+        assert raw_transaction_open?(connection)
+
+        drop_begin_once(connection)
+        connection.stub(:backoff, ->(_) { }) do
+          connection.reconnect!(restore_transactions: true)
+        end
+
+        assert_predicate connection, :transaction_open?
+        assert_predicate connection.current_transaction, :materialized?
+        assert raw_transaction_open?(connection)
+      ensure
+        connection&.disconnect!
+      end
+
+      test "rollback after a restored transaction lost its BEGIN does not commit" do
+        connection = ActiveRecord::Base.connection_pool.send(:new_connection)
+        count = "SELECT COUNT(*) FROM posts"
+        before = connection.select_value(count)
+
+        connection.stub(:backoff, ->(_) { }) do
+          connection.transaction do
+            connection.materialize_transactions
+            drop_begin_once(connection)
+            connection.reconnect!(restore_transactions: true)
+            connection.insert("INSERT INTO posts (title, body) VALUES ('lost', 'begin')")
+            raise ActiveRecord::Rollback
+          end
+        end
+
+        assert_equal before, connection.select_value(count)
+      ensure
+        connection&.disconnect!
+      end
     end
+
+    private
+      def drop_begin_once(connection)
+        dropped = false
+        connection.singleton_class.define_method(:begin_db_transaction) do
+          with_raw_connection(allow_retry: true, materialize_transactions: false) do
+            unless dropped
+              dropped = true
+              raise ActiveRecord::ConnectionFailed.new("connection dropped")
+            end
+          end
+          super()
+        end
+      end
   end
 
   class AdapterThreadSafetyTest < ActiveRecord::TestCase
