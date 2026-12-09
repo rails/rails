@@ -158,7 +158,7 @@ ActiveRecord::Schema.define do
     t.date :updated_on
   end
 
-  create_table :children, force: :cascade do |t|
+  create_table :circular_children, force: :cascade do |t|
     t.string :name
     t.references :parent
   end
@@ -694,7 +694,7 @@ ActiveRecord::Schema.define do
     t.string :where
   end
 
-  create_table :grandparents, force: :cascade do |t|
+  create_table :circular_grandparents, force: :cascade do |t|
     t.string :name
   end
 
@@ -930,7 +930,7 @@ ActiveRecord::Schema.define do
     t.string :essay_id
   end
 
-  create_table :parents, force: :cascade do |t|
+  create_table :circular_parents, force: :cascade do |t|
     t.string :name
     t.references :grandparent
   end

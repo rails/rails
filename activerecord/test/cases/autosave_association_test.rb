@@ -2535,13 +2535,13 @@ end
 
 class TestCircularAutosaveThroughHasManyInverse < ActiveRecord::TestCase
   class Parent < ActiveRecord::Base
-    self.table_name = "parents"
+    self.table_name = "circular_parents"
     has_many :children, class_name: "TestCircularAutosaveThroughHasManyInverse::Child",
       foreign_key: :parent_id, inverse_of: :parent, autosave: true
   end
 
   class Child < ActiveRecord::Base
-    self.table_name = "children"
+    self.table_name = "circular_children"
     belongs_to :parent, class_name: "TestCircularAutosaveThroughHasManyInverse::Parent",
       inverse_of: :children, autosave: true
 
