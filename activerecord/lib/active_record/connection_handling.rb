@@ -5,6 +5,7 @@ module ActiveRecord
   module ConnectionHandling
     RAILS_ENV   = -> { (Rails.env if defined?(Rails.env)) || ENV["RAILS_ENV"].presence || ENV["RACK_ENV"].presence }
     DEFAULT_ENV = -> { RAILS_ENV.call || "default_env" }
+    UNSET = Object.new.freeze # :nodoc:
 
     # Establishes the connection to the database. Accepts a hash as input where
     # the <tt>:adapter</tt> key must be specified with the name of a database adapter (in lower-case)
@@ -133,7 +134,11 @@ module ActiveRecord
     #   ActiveRecord::Base.connected_to(role: :reading, shard: :shard_one_replica) do
     #     Dog.first # finds first Dog record stored on the shard one replica
     #   end
-    def connected_to(role: nil, shard: nil, prevent_writes: false, &blk)
+    #
+    # The +prevent_writes+ option can be passed to block writes on a connection;
+    # it defaults to +true+ when using the +reading+ role. Without a +role+, the
+    # enclosing +prevent_writes+ is kept.
+    def connected_to(role: nil, shard: nil, prevent_writes: UNSET, &blk)
       if self != Base && !abstract_class
         raise NotImplementedError, "calling `connected_to` is only allowed on ActiveRecord::Base or abstract classes."
       end
@@ -144,6 +149,10 @@ module ActiveRecord
 
       unless role || shard
         raise ArgumentError, "must provide a `shard` and/or `role`."
+      end
+
+      if prevent_writes == UNSET
+        prevent_writes = role ? role == ActiveRecord.reading_role : nil
       end
 
       with_role_and_shard(role, shard, prevent_writes, &blk)
@@ -184,8 +193,10 @@ module ActiveRecord
     # results in an array.
     #
     # Optionally, +role+ and/or +prevent_writes+ can be passed which
-    # will be forwarded to each +connected_to+ call.
-    def connected_to_all_shards(role: nil, prevent_writes: false, &blk)
+    # will be forwarded to each +connected_to+ call. +prevent_writes+
+    # defaults to +true+ when using the +reading+ role. Without a +role+, the
+    # enclosing +prevent_writes+ is kept.
+    def connected_to_all_shards(role: nil, prevent_writes: UNSET, &blk)
       shard_keys.map do |shard|
         connected_to(shard: shard, role: role, prevent_writes: prevent_writes, &blk)
       end
