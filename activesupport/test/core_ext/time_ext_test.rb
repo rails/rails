@@ -1109,103 +1109,103 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
 
   def test_today_with_time_local
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, Time.local(1999, 12, 31, 23, 59, 59).today?
-      assert_equal true,  Time.local(2000, 1, 1, 0).today?
-      assert_equal true,  Time.local(2000, 1, 1, 23, 59, 59).today?
-      assert_equal false, Time.local(2000, 1, 2, 0).today?
+      assert_false Time.local(1999, 12, 31, 23, 59, 59).today?
+      assert_true Time.local(2000, 1, 1, 0).today?
+      assert_true Time.local(2000, 1, 1, 23, 59, 59).today?
+      assert_false Time.local(2000, 1, 2, 0).today?
     end
   end
 
   def test_today_with_time_utc
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, Time.utc(1999, 12, 31, 23, 59, 59).today?
-      assert_equal true,  Time.utc(2000, 1, 1, 0).today?
-      assert_equal true,  Time.utc(2000, 1, 1, 23, 59, 59).today?
-      assert_equal false, Time.utc(2000, 1, 2, 0).today?
+      assert_false Time.utc(1999, 12, 31, 23, 59, 59).today?
+      assert_true Time.utc(2000, 1, 1, 0).today?
+      assert_true Time.utc(2000, 1, 1, 23, 59, 59).today?
+      assert_false Time.utc(2000, 1, 2, 0).today?
     end
   end
 
   def test_yesterday_with_time_local
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal true,  Time.local(1999, 12, 31, 23, 59, 59).yesterday?
-      assert_equal false, Time.local(2000, 1, 1, 0).yesterday?
-      assert_equal true,  Time.local(1999, 12, 31).yesterday?
-      assert_equal false, Time.local(2000, 1, 2, 0).yesterday?
+      assert_true Time.local(1999, 12, 31, 23, 59, 59).yesterday?
+      assert_false Time.local(2000, 1, 1, 0).yesterday?
+      assert_true Time.local(1999, 12, 31).yesterday?
+      assert_false Time.local(2000, 1, 2, 0).yesterday?
     end
   end
 
   def test_yesterday_with_time_utc
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal true,  Time.utc(1999, 12, 31, 23, 59, 59).yesterday?
-      assert_equal false, Time.utc(2000, 1, 1, 0).yesterday?
-      assert_equal true,  Time.utc(1999, 12, 31).yesterday?
-      assert_equal false, Time.utc(2000, 1, 2, 0).yesterday?
+      assert_true Time.utc(1999, 12, 31, 23, 59, 59).yesterday?
+      assert_false Time.utc(2000, 1, 1, 0).yesterday?
+      assert_true Time.utc(1999, 12, 31).yesterday?
+      assert_false Time.utc(2000, 1, 2, 0).yesterday?
     end
   end
 
   def test_prev_day_with_time_local
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal true,  Time.local(1999, 12, 31, 23, 59, 59).prev_day?
-      assert_equal false, Time.local(2000, 1, 1, 0).prev_day?
-      assert_equal true,  Time.local(1999, 12, 31).prev_day?
-      assert_equal false, Time.local(2000, 1, 2, 0).prev_day?
+      assert_true Time.local(1999, 12, 31, 23, 59, 59).prev_day?
+      assert_false Time.local(2000, 1, 1, 0).prev_day?
+      assert_true Time.local(1999, 12, 31).prev_day?
+      assert_false Time.local(2000, 1, 2, 0).prev_day?
     end
   end
 
   def test_prev_day_with_time_utc
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal true,  Time.utc(1999, 12, 31, 23, 59, 59).prev_day?
-      assert_equal false, Time.utc(2000, 1, 1, 0).prev_day?
-      assert_equal true,  Time.utc(1999, 12, 31).prev_day?
-      assert_equal false, Time.utc(2000, 1, 2, 0).prev_day?
+      assert_true Time.utc(1999, 12, 31, 23, 59, 59).prev_day?
+      assert_false Time.utc(2000, 1, 1, 0).prev_day?
+      assert_true Time.utc(1999, 12, 31).prev_day?
+      assert_false Time.utc(2000, 1, 2, 0).prev_day?
     end
   end
 
   def test_tomorrow_with_time_local
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, Time.local(1999, 12, 31, 23, 59, 59).tomorrow?
-      assert_equal true,  Time.local(2000, 1, 2, 0).tomorrow?
-      assert_equal true,  Time.local(2000, 1, 2, 23, 59, 59).tomorrow?
-      assert_equal false, Time.local(2000, 1, 1, 0).tomorrow?
+      assert_false Time.local(1999, 12, 31, 23, 59, 59).tomorrow?
+      assert_true Time.local(2000, 1, 2, 0).tomorrow?
+      assert_true Time.local(2000, 1, 2, 23, 59, 59).tomorrow?
+      assert_false Time.local(2000, 1, 1, 0).tomorrow?
     end
   end
 
   def test_tomorrow_with_time_utc
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, Time.utc(1999, 12, 31, 23, 59, 59).tomorrow?
-      assert_equal true,  Time.utc(2000, 1, 2, 0).tomorrow?
-      assert_equal true,  Time.utc(2000, 1, 2, 23, 59, 59).tomorrow?
-      assert_equal false, Time.utc(2000, 1, 1, 0).tomorrow?
+      assert_false Time.utc(1999, 12, 31, 23, 59, 59).tomorrow?
+      assert_true Time.utc(2000, 1, 2, 0).tomorrow?
+      assert_true Time.utc(2000, 1, 2, 23, 59, 59).tomorrow?
+      assert_false Time.utc(2000, 1, 1, 0).tomorrow?
     end
   end
 
   def test_next_day_with_time_local
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, Time.local(1999, 12, 31, 23, 59, 59).next_day?
-      assert_equal true,  Time.local(2000, 1, 2, 0).next_day?
-      assert_equal true,  Time.local(2000, 1, 2, 23, 59, 59).next_day?
-      assert_equal false, Time.local(2000, 1, 1, 0).next_day?
+      assert_false Time.local(1999, 12, 31, 23, 59, 59).next_day?
+      assert_true Time.local(2000, 1, 2, 0).next_day?
+      assert_true Time.local(2000, 1, 2, 23, 59, 59).next_day?
+      assert_false Time.local(2000, 1, 1, 0).next_day?
     end
   end
 
   def test_next_day_with_time_utc
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, Time.utc(1999, 12, 31, 23, 59, 59).next_day?
-      assert_equal true,  Time.utc(2000, 1, 2, 0).next_day?
-      assert_equal true,  Time.utc(2000, 1, 2, 23, 59, 59).next_day?
-      assert_equal false, Time.utc(2000, 1, 1, 0).next_day?
+      assert_false Time.utc(1999, 12, 31, 23, 59, 59).next_day?
+      assert_true Time.utc(2000, 1, 2, 0).next_day?
+      assert_true Time.utc(2000, 1, 2, 23, 59, 59).next_day?
+      assert_false Time.utc(2000, 1, 1, 0).next_day?
     end
   end
 
   def test_past_with_time_current_as_time_local
     with_env_tz "US/Eastern" do
       Time.stub(:current, Time.local(2005, 2, 10, 15, 30, 45)) do
-        assert_equal true,  Time.local(2005, 2, 10, 15, 30, 44).past?
-        assert_equal false,  Time.local(2005, 2, 10, 15, 30, 45).past?
-        assert_equal false,  Time.local(2005, 2, 10, 15, 30, 46).past?
-        assert_equal true,  Time.utc(2005, 2, 10, 20, 30, 44).past?
-        assert_equal false,  Time.utc(2005, 2, 10, 20, 30, 45).past?
-        assert_equal false,  Time.utc(2005, 2, 10, 20, 30, 46).past?
+        assert_true Time.local(2005, 2, 10, 15, 30, 44).past?
+        assert_false Time.local(2005, 2, 10, 15, 30, 45).past?
+        assert_false Time.local(2005, 2, 10, 15, 30, 46).past?
+        assert_true Time.utc(2005, 2, 10, 20, 30, 44).past?
+        assert_false Time.utc(2005, 2, 10, 20, 30, 45).past?
+        assert_false Time.utc(2005, 2, 10, 20, 30, 46).past?
       end
     end
   end
@@ -1214,12 +1214,12 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
     with_env_tz "US/Eastern" do
       twz = Time.utc(2005, 2, 10, 15, 30, 45).in_time_zone("Central Time (US & Canada)")
       Time.stub(:current, twz) do
-        assert_equal true,  Time.local(2005, 2, 10, 10, 30, 44).past?
-        assert_equal false,  Time.local(2005, 2, 10, 10, 30, 45).past?
-        assert_equal false,  Time.local(2005, 2, 10, 10, 30, 46).past?
-        assert_equal true,  Time.utc(2005, 2, 10, 15, 30, 44).past?
-        assert_equal false,  Time.utc(2005, 2, 10, 15, 30, 45).past?
-        assert_equal false,  Time.utc(2005, 2, 10, 15, 30, 46).past?
+        assert_true Time.local(2005, 2, 10, 10, 30, 44).past?
+        assert_false Time.local(2005, 2, 10, 10, 30, 45).past?
+        assert_false Time.local(2005, 2, 10, 10, 30, 46).past?
+        assert_true Time.utc(2005, 2, 10, 15, 30, 44).past?
+        assert_false Time.utc(2005, 2, 10, 15, 30, 45).past?
+        assert_false Time.utc(2005, 2, 10, 15, 30, 46).past?
       end
     end
   end
@@ -1227,12 +1227,12 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
   def test_future_with_time_current_as_time_local
     with_env_tz "US/Eastern" do
       Time.stub(:current, Time.local(2005, 2, 10, 15, 30, 45)) do
-        assert_equal false,  Time.local(2005, 2, 10, 15, 30, 44).future?
-        assert_equal false,  Time.local(2005, 2, 10, 15, 30, 45).future?
-        assert_equal true,  Time.local(2005, 2, 10, 15, 30, 46).future?
-        assert_equal false,  Time.utc(2005, 2, 10, 20, 30, 44).future?
-        assert_equal false,  Time.utc(2005, 2, 10, 20, 30, 45).future?
-        assert_equal true,  Time.utc(2005, 2, 10, 20, 30, 46).future?
+        assert_false Time.local(2005, 2, 10, 15, 30, 44).future?
+        assert_false Time.local(2005, 2, 10, 15, 30, 45).future?
+        assert_true Time.local(2005, 2, 10, 15, 30, 46).future?
+        assert_false Time.utc(2005, 2, 10, 20, 30, 44).future?
+        assert_false Time.utc(2005, 2, 10, 20, 30, 45).future?
+        assert_true Time.utc(2005, 2, 10, 20, 30, 46).future?
       end
     end
   end
@@ -1241,18 +1241,18 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
     with_env_tz "US/Eastern" do
       twz = Time.utc(2005, 2, 10, 15, 30, 45).in_time_zone("Central Time (US & Canada)")
       Time.stub(:current, twz) do
-        assert_equal false,  Time.local(2005, 2, 10, 10, 30, 44).future?
-        assert_equal false,  Time.local(2005, 2, 10, 10, 30, 45).future?
-        assert_equal true,  Time.local(2005, 2, 10, 10, 30, 46).future?
-        assert_equal false,  Time.utc(2005, 2, 10, 15, 30, 44).future?
-        assert_equal false,  Time.utc(2005, 2, 10, 15, 30, 45).future?
-        assert_equal true,  Time.utc(2005, 2, 10, 15, 30, 46).future?
+        assert_false Time.local(2005, 2, 10, 10, 30, 44).future?
+        assert_false Time.local(2005, 2, 10, 10, 30, 45).future?
+        assert_true Time.local(2005, 2, 10, 10, 30, 46).future?
+        assert_false Time.utc(2005, 2, 10, 15, 30, 44).future?
+        assert_false Time.utc(2005, 2, 10, 15, 30, 45).future?
+        assert_true Time.utc(2005, 2, 10, 15, 30, 46).future?
       end
     end
   end
 
   def test_acts_like_time
-    assert_predicate Time.new, :acts_like_time?
+    assert_true Time.new.acts_like_time?
   end
 
   def test_formatted_offset_with_utc
@@ -1373,9 +1373,9 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
   end
 
   def test_eql?
-    assert_equal true, Time.utc(2000).eql?(ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"]))
-    assert_equal true, Time.utc(2000).eql?(ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["Hawaii"]))
-    assert_equal false, Time.utc(2000, 1, 1, 0, 0, 1).eql?(ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"]))
+    assert_true Time.utc(2000).eql?(ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"]))
+    assert_true Time.utc(2000).eql?(ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["Hawaii"]))
+    assert_false Time.utc(2000, 1, 1, 0, 0, 1).eql?(ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"]))
   end
 
   def test_minus_with_time_with_zone
@@ -1407,12 +1407,12 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
   end
 
   def test_case_equality
-    assert Time === Time.utc(2000)
-    assert Time === ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"])
-    assert Time === Class.new(Time).utc(2000)
-    assert_equal false, Time === DateTime.civil(2000)
-    assert_equal false, Class.new(Time) === Time.utc(2000)
-    assert_equal false, Class.new(Time) === ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"])
+    assert_true Time === Time.utc(2000)
+    assert_true Time === ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"])
+    assert_true Time === Class.new(Time).utc(2000)
+    assert_false Time === DateTime.civil(2000)
+    assert_false Class.new(Time) === Time.utc(2000)
+    assert_false Class.new(Time) === ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"])
   end
 
   def test_all_day

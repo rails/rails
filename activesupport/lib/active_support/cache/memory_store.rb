@@ -88,6 +88,8 @@ module ActiveSupport
       end
 
       # Advertise cache versioning support.
+      #
+      #: () -> bool
       def self.supports_cache_versioning?
         true
       end
@@ -132,7 +134,9 @@ module ActiveSupport
         end
       end
 
-      # Returns true if the cache is currently being pruned.
+      # Returns `true` if the cache is currently being pruned.
+      #
+      #: () -> bool
       def pruning?
         @pruning
       end

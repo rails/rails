@@ -1,3 +1,48 @@
+*   Add `app:` to `ActionDispatch::SystemTestCase.served_by` to serve another
+    Rack application in system tests.
+
+    ```ruby
+    class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
+      served_by app: Rack::Builder.new {
+        map("/tiles") { run Rack::Files.new(Rails.root.join("test/fixtures/files/tiles")) }
+        run Rails.application
+      }
+    end
+    ```
+
+    Unlike an app set with `Capybara.app=`, its responses finish before the
+    test is torn down. `served_by` no longer requires both `:host` and `:port`.
+
+    *Rafael Mendonça França*
+
+*   System tests wait for streaming responses to finish before tearing down.
+
+    A response that was still streaming when its test ended, like an
+    `ActionController::Live` action, kept running after the test released
+    its database connection. Its writes were committed outside the test
+    transaction or showed up in the next test.
+
+    *Rafael Mendonça França*
+
+*   Fix per-form CSRF tokens for forms with a relative action.
+
+    The token of a form such as `form_with url: "search"` was generated for the
+    action appended to the path of the current request. A browser resolves the
+    action against the URL of the page instead, so from `/posts` the form is
+    submitted to `/search`, not `/posts/search`, and the token failed
+    verification there. The action is now resolved against the path of the
+    page, including `./` and `../` segments.
+
+    *Singye Dorji*
+
+*   Filter `rack.request.form_pairs` from `ActionDispatch::Request#filtered_env`.
+
+    Since Rack 3, the parsed form body is cached in the env as `rack.request.form_pairs`,
+    which `filter_parameters` did not apply to, so raw POST data could show up in
+    error pages and exception notifications.
+
+    *Joe Francis*
+
 *   Deprecate a blank `password:` in `http_basic_authenticate_with` and
     `http_basic_authenticate_or_request_with`.
 

@@ -91,10 +91,14 @@ module ActiveModel
         end
         defaults << :"#{i18n_scope}.errors.messages.#{type}"
 
-        catch(:exception) do
-          translation = I18n.translate(defaults.first, **options, default: defaults.drop(1), throw: true)
-          return translation unless translation.nil?
-        end unless options[:message]
+        unless options[:message]
+          [defaults.drop(1), [:"errors.attributes.#{attribute}.#{type}", :"errors.messages.#{type}"]].each do |other_keys|
+            catch(:exception) do
+              translation = I18n.translate(defaults.first, **options, default: other_keys, throw: true)
+              return translation unless translation.nil?
+            end
+          end
+        end
       else
         defaults = []
       end

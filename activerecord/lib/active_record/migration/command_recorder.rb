@@ -270,11 +270,14 @@ module ActiveRecord
         alias :invert_remove_belongs_to :invert_remove_reference
 
         def invert_change_column_default(args, kwargs)
-          unless kwargs.has_key?(:from) && kwargs.has_key?(:to)
+          table_name, column_name, changes = args
+          changes ||= kwargs
+
+          unless changes.is_a?(Hash) && changes.has_key?(:from) && changes.has_key?(:to)
             raise ActiveRecord::IrreversibleMigration, "change_column_default is only reversible if given a :from and :to option."
           end
 
-          [:change_column_default, args, { from: kwargs[:to], to: kwargs[:from] }]
+          [:change_column_default, [table_name, column_name], { from: changes[:to], to: changes[:from] }]
         end
 
         def invert_change_column_null(args, kwargs)
@@ -310,19 +313,25 @@ module ActiveRecord
         end
 
         def invert_change_column_comment(args, kwargs)
-          unless kwargs.has_key?(:from) && kwargs.has_key?(:to)
+          table_name, column_name, changes = args
+          changes ||= kwargs
+
+          unless changes.is_a?(Hash) && changes.has_key?(:from) && changes.has_key?(:to)
             raise ActiveRecord::IrreversibleMigration, "change_column_comment is only reversible if given a :from and :to option."
           end
 
-          [:change_column_comment, args, { from: kwargs[:to], to: kwargs[:from] }]
+          [:change_column_comment, [table_name, column_name], { from: changes[:to], to: changes[:from] }]
         end
 
         def invert_change_table_comment(args, kwargs)
-          unless kwargs.has_key?(:from) && kwargs.has_key?(:to)
+          table_name, changes = args
+          changes ||= kwargs
+
+          unless changes.is_a?(Hash) && changes.has_key?(:from) && changes.has_key?(:to)
             raise ActiveRecord::IrreversibleMigration, "change_table_comment is only reversible if given a :from and :to option."
           end
 
-          [:change_table_comment, args, { from: kwargs[:to], to: kwargs[:from] }]
+          [:change_table_comment, [table_name], { from: changes[:to], to: changes[:from] }]
         end
 
         def invert_add_check_constraint(args, kwargs)

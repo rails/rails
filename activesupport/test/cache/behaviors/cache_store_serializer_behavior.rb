@@ -45,7 +45,7 @@ module CacheStoreSerializerBehavior
       key = "key#{rand}"
 
       @cache.write(key, klass.new)
-      assert_not @cache.exist?(key)
+      assert_false @cache.exist?(key)
       assert_equal({}, @cache.read_multi(key))
       assert_equal "recomputed", @cache.fetch(key) { "recomputed" }
       assert_equal "recomputed", @cache.read(key)

@@ -26,14 +26,16 @@ module ActiveRecord
             @extension_member_tables = members.fetch("table", []).map(&:last).to_set
             @extension_member_enum_types = members.fetch("enum", []).map(&:last).to_set
             @extension_member_schemas = members.fetch("schema", []).map(&:last)
-            @extensions = connection.extensions
+            @extensions = connection.extensions_with_schemas
           end
 
           def extensions(stream)
             if @extensions.any?
               stream.puts "  # These are extensions that must be enabled in order to support this database"
-              @extensions.sort.each do |extension|
-                stream.puts "  enable_extension #{extension.inspect}"
+              @extensions.sort_by(&:first).each do |name, schema|
+                statement = +"  enable_extension #{name.inspect}"
+                statement << ", schema: #{schema.inspect}" if schema
+                stream.puts statement
               end
               stream.puts
             end
@@ -69,8 +71,7 @@ module ActiveRecord
           end
 
           def extension_schemas
-            @extensions.filter_map { |extension| extension.split(".", 2).first if extension.include?(".") }
-              .uniq.grep_v(/\Apg_/) - ["public"]
+            @extensions.filter_map { |_name, schema| schema }.uniq.grep_v(/\Apg_/) - ["public"]
           end
 
           def tables(stream)
@@ -136,16 +137,23 @@ module ActiveRecord
             end
 
             spec[:enum_type] = relation_name(column.sql_type).inspect if column.enum?
+            spec[:identity] = "true" if column.identity?
 
             spec
           end
 
+          def column_spec_for_primary_key(column)
+            spec = super
+            spec.delete(:identity) if column.type == :integer && column.identity?
+            spec
+          end
+
           def default_primary_key?(column)
-            schema_type(column) == :bigserial
+            column.bigint? && column.identity?
           end
 
           def explicit_primary_key_default?(column)
-            column.type == :uuid || (column.type == :integer && !column.serial?)
+            column.type == :uuid || (column.type == :integer && !column.auto_incremented_by_db?)
           end
 
           def schema_type(column)

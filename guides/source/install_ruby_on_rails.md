@@ -35,6 +35,9 @@ $ source ~/.zshrc
 
 # Install Ruby globally with Mise
 $ mise use -g ruby@4
+
+# Use .ruby-version files to pick each app's Ruby
+$ mise settings add idiomatic_version_file_enable_tools ruby
 ```
 
 ### Install Ruby on Ubuntu
@@ -51,6 +54,9 @@ $ source ~/.bashrc
 
 # Install Ruby globally with Mise
 $ mise use -g ruby@4
+
+# Use .ruby-version files to pick each app's Ruby
+$ mise settings add idiomatic_version_file_enable_tools ruby
 ```
 
 ### Install Ruby on Windows
@@ -79,6 +85,9 @@ $ source ~/.bashrc
 
 # Install Ruby globally with Mise
 $ mise use -g ruby@4
+
+# Use .ruby-version files to pick each app's Ruby
+$ mise settings add idiomatic_version_file_enable_tools ruby
 ```
 
 Verifying Your Ruby Install

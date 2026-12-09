@@ -208,7 +208,7 @@ class StoreTest < ActiveRecord::TestCase
     # Make a second change to test key_before_last_save
     @john.enable_friend_requests = false
     @john.save
-    assert_equal true, @john.enable_friend_requests_before_last_save
+    assert_true @john.enable_friend_requests_before_last_save
   end
 
   test "reading a store accessor on a null structured column does not mutate or persist the store" do
@@ -233,12 +233,12 @@ class StoreTest < ActiveRecord::TestCase
   end
 
   test "object initialization with not nullable column" do
-    assert_equal true, @john.remember_login
+    assert_true @john.remember_login
   end
 
   test "writing with not nullable column" do
     @john.remember_login = false
-    assert_equal false, @john.remember_login
+    assert_false @john.remember_login
   end
 
   test "overriding a write accessor" do
@@ -256,7 +256,7 @@ class StoreTest < ActiveRecord::TestCase
   test "preserve store attributes data in HashWithIndifferentAccess format without any conversion" do
     @john.json_data = ActiveSupport::HashWithIndifferentAccess.new(:height => "tall", "weight" => "heavy")
     @john.height = "low"
-    assert_equal true, @john.json_data.instance_of?(ActiveSupport::HashWithIndifferentAccess)
+    assert_true @john.json_data.instance_of?(ActiveSupport::HashWithIndifferentAccess)
     assert_equal "low", @john.json_data[:height]
     assert_equal "low", @john.json_data["height"]
     assert_equal "heavy", @john.json_data[:weight]
@@ -267,7 +267,7 @@ class StoreTest < ActiveRecord::TestCase
     user = Admin::User.find_by_name("Jamis")
     user.update(settings: { "color" => { "jenny" => "blue" }, homepage: "rails" })
 
-    assert_equal true, user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
+    assert_true user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
     assert_equal "blue", user.settings[:color][:jenny]
     assert_equal "blue", user.color[:jenny]
   end
@@ -286,23 +286,23 @@ class StoreTest < ActiveRecord::TestCase
     assert_equal "symbol",  user.settings["symbol"]
     assert_equal "string",  user.settings[:string]
     assert_equal "string",  user.settings["string"]
-    assert_equal true,      user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
+    assert_true user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
 
     user.height = "low"
     assert_equal "symbol",  user.settings[:symbol]
     assert_equal "symbol",  user.settings["symbol"]
     assert_equal "string",  user.settings[:string]
     assert_equal "string",  user.settings["string"]
-    assert_equal true,      user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
+    assert_true user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
   end
 
   test "convert store attributes from any format other than Hash or HashWithIndifferentAccess losing the data" do
     @john.json_data = "somedata"
     @john.height = "low"
-    assert_equal true, @john.json_data.instance_of?(ActiveSupport::HashWithIndifferentAccess)
+    assert_true @john.json_data.instance_of?(ActiveSupport::HashWithIndifferentAccess)
     assert_equal "low", @john.json_data[:height]
     assert_equal "low", @john.json_data["height"]
-    assert_equal false, @john.json_data.delete_if { |k, v| k == "height" }.any?
+    assert_false @john.json_data.delete_if { |k, v| k == "height" }.any?
   end
 
   test "reading store attributes through accessors encoded with JSON" do
@@ -331,12 +331,12 @@ class StoreTest < ActiveRecord::TestCase
   end
 
   test "object initialization with not nullable column encoded with JSON" do
-    assert_equal true, @john.is_a_good_guy
+    assert_true @john.is_a_good_guy
   end
 
   test "writing with not nullable column encoded with JSON" do
     @john.is_a_good_guy = false
-    assert_equal false, @john.is_a_good_guy
+    assert_false @john.is_a_good_guy
   end
 
   test "all stored attributes are returned" do
@@ -388,12 +388,12 @@ class StoreTest < ActiveRecord::TestCase
 
   test "read store attributes through accessors with default suffix" do
     @john.configs[:two_factor_auth] = true
-    assert_equal true, @john.two_factor_auth_configs
+    assert_true @john.two_factor_auth_configs
   end
 
   test "write store attributes through accessors with default suffix" do
     @john.two_factor_auth_configs = false
-    assert_equal false, @john.configs[:two_factor_auth]
+    assert_false @john.configs[:two_factor_auth]
   end
 
   test "read store attributes through accessors with custom suffix" do

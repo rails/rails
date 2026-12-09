@@ -26,61 +26,84 @@ module DateAndTime
       advance(days: 1)
     end
 
-    # Returns true if the date/time is today.
+    # Returns `true` if the date/time is today.
+    #
+    #: () -> bool
     def today?
       to_date == ::Date.current
     end
 
-    # Returns true if the date/time is tomorrow.
+    # Returns `true` if the date/time is tomorrow.
+    #
+    #: () -> bool
     def tomorrow?
       to_date == ::Date.current.tomorrow
     end
     alias :next_day? :tomorrow?
 
-    # Returns true if the date/time is yesterday.
+    # Returns `true` if the date/time is yesterday.
+    #
+    #: () -> bool
     def yesterday?
       to_date == ::Date.current.yesterday
     end
     alias :prev_day? :yesterday?
 
-    # Returns true if the date/time is in the past.
+    # Returns `true` if the date/time is in the past.
+    #
+    #: () -> bool
     def past?
       self < self.class.current
     end
 
-    # Returns true if the date/time is in the future.
+    # Returns `true` if the date/time is in the future.
+    #
+    #: () -> bool
     def future?
       self > self.class.current
     end
 
-    # Returns true if the date/time falls on a Saturday or Sunday.
+    # Returns `true` if the date/time falls on a Saturday or Sunday.
+    #
+    #: () -> bool
     def on_weekend?
       WEEKEND_DAYS.include?(wday)
     end
 
-    # Returns true if the date/time does not fall on a Saturday or Sunday.
+    # Returns `true` if the date/time does not fall on a Saturday or Sunday.
+    #
+    #: () -> bool
     def on_weekday?
       !WEEKEND_DAYS.include?(wday)
     end
 
-    # Returns true if the date/time falls within the current week.
+    # Returns `true` if the date/time falls within the current week.
+    #
     # Week is assumed to start on `start_day`, default is
     # `Date.beginning_of_week` or `config.beginning_of_week` when set.
+    #
+    #: (?Symbol) -> bool
     def this_week?(start_day = Date.beginning_of_week)
       ::Date.current.all_week(start_day).cover?(to_date)
     end
 
-    # Returns true if the date/time falls within the current month.
+    # Returns `true` if the date/time falls within the current month.
+    #
+    #: () -> bool
     def this_month?
       ::Date.current.all_month.cover?(to_date)
     end
 
-    # Returns true if the date/time falls within the current quarter.
+    # Returns `true` if the date/time falls within the current quarter.
+    #
+    #: () -> bool
     def this_quarter?
       ::Date.current.all_quarter.cover?(to_date)
     end
 
-    # Returns true if the date/time falls within the current year.
+    # Returns `true` if the date/time falls within the current year.
+    #
+    #: () -> bool
     def this_year?
       ::Date.current.all_year.cover?(to_date)
     end

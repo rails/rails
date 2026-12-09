@@ -66,6 +66,8 @@ module ActiveSupport
     # Check if any of the entries were updated. If so, the watched and/or
     # updated_at values are cached until the block is executed via `execute`
     # or `execute_if_updated`.
+    #
+    #: () -> bool
     def updated?
       current_watched = watched
       if @last_watched.size != current_watched.size

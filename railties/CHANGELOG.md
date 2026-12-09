@@ -1,3 +1,29 @@
+*   Match partial or complete route paths literally when searching the routes page, and return empty search results for a missing JSON query.
+
+    *Andy Wang*
+
+*   Print usable test rerun paths when the application directory contains regexp characters or shares a prefix with a sibling directory.
+
+    *Andy Wang*
+
+*   Allow engines to extend inherited generator callbacks and hidden namespaces independently, including when the application defaults are frozen.
+
+    *Andy Wang*
+
+*   Generate the ERB scaffold record partial at the model's lookup path when `--model-name` selects a different model. Existing shared model partials are preserved when generating or removing the scaffold.
+
+    *Andy Wang*
+
+*   Generate model-named route helpers when a scaffold uses a different controller name. For example,
+    `scaffold_controller Account --model-name=User` now generates `user_path` and `users_path` for the
+    existing `/accounts` routes.
+
+    *Andy Wang*
+
+*   Update the Bun version used as a fallback for new applications to 1.4.5
+
+    *Matthias Neumayr*
+
 *   Add `bin/rails credentials:keys` to list the keys in the credentials without their values.
 
     It prints the path of every key, one per line, in the same dot notation as `credentials:fetch`,

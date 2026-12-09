@@ -30,7 +30,7 @@ class GzipTest < ActiveSupport::TestCase
     gzipped_by_best_compression = ActiveSupport::Gzip.compress(source_string, Zlib::BEST_COMPRESSION)
     assert_equal 9, Zlib::GzipReader.new(StringIO.new(gzipped_by_best_compression)).level
 
-    assert_equal true, (gzipped_by_best_compression.bytesize < gzipped_by_speed.bytesize)
+    assert_true (gzipped_by_best_compression.bytesize < gzipped_by_speed.bytesize)
   end
 
   def test_decompress_checks_crc

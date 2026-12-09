@@ -35,7 +35,7 @@ class FileUpdateCheckerTest < ActiveSupport::TestCase
       checker.execute
     end
 
-    assert_not checker.updated?, "Should not reload after time travel when state is preserved"
+    assert_false checker.updated?, "Should not reload after time travel when state is preserved"
 
     final_state = checker.instance_variable_get(:@last_update_at)
     assert_not_equal Time.at(0), final_state,

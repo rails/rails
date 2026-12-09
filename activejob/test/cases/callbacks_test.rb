@@ -51,7 +51,7 @@ class CallbacksTest < ActiveSupport::TestCase
   end
 
   test "#enqueue returns false when before_enqueue aborts callback chain" do
-    assert_equal false, AbortBeforeEnqueueJob.new.enqueue
+    assert_false AbortBeforeEnqueueJob.new.enqueue
   end
 
   test "#enqueue does not run after_enqueue callbacks when previous callbacks aborted" do

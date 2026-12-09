@@ -215,7 +215,7 @@ module JSONSharedTestCases
 
   def test_assigning_boolean
     json = klass.create!(payload: true)
-    assert_equal true, json.payload
+    assert_true json.payload
   end
 
   def test_not_compatible_with_serialize_json

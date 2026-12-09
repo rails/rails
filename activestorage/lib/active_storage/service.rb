@@ -227,14 +227,13 @@ module ActiveStorage
 
         verify_integrity_of(tempfile, checksum: checksum) if verify
         if block_given?
-          begin
-            yield tempfile
-          ensure
-            tempfile.close!
-          end
+          yield tempfile
         else
+          keep_tempfile = true
           tempfile
         end
+      ensure
+        tempfile&.close! unless keep_tempfile
       end
 
       def verify_integrity_of(file, checksum:)

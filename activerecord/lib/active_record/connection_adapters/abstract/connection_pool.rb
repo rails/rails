@@ -244,7 +244,9 @@ module ActiveRecord
             ConnectionPool.each_used_pool do |pool|
               if (connection = pool.active_connection?)
                 transaction = connection.current_transaction
-                if transaction.closed? || !transaction.joinable?
+                # An open transaction on a borrowed connection is the pinning
+                # thread's, not ours.
+                if transaction.closed? || !transaction.joinable? || connection.borrowed?
                   pool.release_connection
                 else
                   (kept ||= []) << pool
@@ -565,12 +567,15 @@ module ActiveRecord
       #   connections in the pool within a timeout interval (default duration is
       #   `spec.db_config.checkout_timeout * 2` seconds).
       def disconnect(raise_on_acquisition_timeout = true)
+        pinned_connection = nil
+
         @reaper_lock.synchronize do
           return if self.discarded?
 
           with_exclusively_acquired_all_connections(raise_on_acquisition_timeout) do
             synchronize do
               return if self.discarded?
+              pinned_connection = @pinned_connection
               @connections.each do |conn|
                 if conn.in_use?
                   conn.steal!
@@ -580,17 +585,25 @@ module ActiveRecord
                   end
                 end
 
+                next if conn.equal?(pinned_connection)
+
                 ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
                   conn.disconnect!
                 end
               end
-              @connections = @pinned_connection ? [@pinned_connection] : []
+              @connections = pinned_connection ? [pinned_connection] : []
               @leases.clear
               @available.clear
 
               # Stop maintaining the minimum size until reactivated
               @activated = false
             end
+          end
+        end
+
+        if pinned_connection
+          ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+            disconnect_pinned_connection(pinned_connection)
           end
         end
       end
@@ -646,19 +659,24 @@ module ActiveRecord
       #   connections in the pool within a timeout interval (default duration is
       #   `spec.db_config.checkout_timeout * 2` seconds).
       def clear_reloadable_connections(raise_on_acquisition_timeout = true)
+        pinned_connection = nil
+
         with_exclusively_acquired_all_connections(raise_on_acquisition_timeout) do
           synchronize do
+            pinned_connection = @pinned_connection
             @connections.each do |conn|
               if conn.in_use?
                 conn.steal!
                 checkin conn
               end
-              conn.disconnect! if conn.requires_reloading?
+              conn.disconnect! if conn.requires_reloading? && !conn.equal?(pinned_connection)
             end
-            @connections.delete_if(&:requires_reloading?)
+            @connections.delete_if { |conn| conn.requires_reloading? && !conn.equal?(pinned_connection) }
             @available.clear
           end
         end
+
+        disconnect_pinned_connection(pinned_connection) if pinned_connection&.requires_reloading?
       end
 
       # Clears reloadable connections from the pool and re-connects connections that
@@ -767,8 +785,10 @@ module ActiveRecord
       def reap
         stale_connections = synchronize do
           return if self.discarded?
+          # The pinned connection is never returned to the pool, and resetting it
+          # would take its lock under the monitor.
           @connections.select do |conn|
-            conn.in_use? && !conn.owner.alive?
+            conn.in_use? && !conn.owner.alive? && !conn.equal?(@pinned_connection)
           end.each do |conn|
             conn.steal!
           end
@@ -801,6 +821,7 @@ module ActiveRecord
       def flush(minimum_idle = @idle_timeout)
         return if minimum_idle.nil?
 
+        new_connections_needed = 0
         removed_connections = synchronize do
           return if self.discarded?
 
@@ -827,11 +848,19 @@ module ActiveRecord
             @available.delete conn
             @connections.delete conn
           end
+
+          # As in #remove: a checkin may have signaled a waiting thread for one of
+          # these connections, and that thread can't establish a new one itself.
+          new_connections_needed = [idle_connections.size, @available.num_waiting - @maintaining].min
+
+          idle_connections
         end
 
         removed_connections.each do |conn|
           conn.disconnect!
         end
+
+        bulk_make_new_connections(new_connections_needed) if new_connections_needed > 0
       end
 
       # Disconnect all currently idle connections. Connections currently checked
@@ -1091,6 +1120,7 @@ module ActiveRecord
           synchronize do
             conn.expire(false)
             @available.add_back(conn)
+          ensure
             @maintaining -= 1
           end
         end
@@ -1098,8 +1128,8 @@ module ActiveRecord
 
         #--
         # this is unfortunately not concurrent
-        def bulk_make_new_connections(num_new_conns_needed)
-          num_new_conns_needed.times do
+        def bulk_make_new_connections(new_connections_needed)
+          new_connections_needed.times do
             ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
               # try_to_checkout_new_connection will not exceed pool's @max_connections limit
               if new_conn = try_to_checkout_new_connection
@@ -1108,6 +1138,17 @@ module ActiveRecord
               end
             end
           end
+        end
+
+        # Disconnects the pinned connection for a group action, once the action has
+        # released both of the pool's locks, as the connection's lock is taken
+        # before either of them:
+        #
+        # - #checkout takes it before the monitor.
+        # - A thread inside a transaction on the pinned connection holds it, and
+        #   may call a group action from there, which takes <tt>@reaper_lock</tt>.
+        def disconnect_pinned_connection(connection)
+          connection.lock.synchronize { connection.disconnect! }
         end
 
         # Take control of all existing connections so a "group" action such as
@@ -1127,8 +1168,9 @@ module ActiveRecord
           collected_conns = synchronize do
             reap # No need to wait for dead owners
 
-            # account for our own connections
-            @connections.select { |conn| conn.owner == ActiveSupport::IsolatedExecutionState.context }
+            # account for our own connections, and for the pinned one, which
+            # every checkout would return again
+            @connections.select { |conn| conn.owner == ActiveSupport::IsolatedExecutionState.context || conn.equal?(@pinned_connection) }
           end
 
           newly_checked_out = []
@@ -1173,7 +1215,8 @@ module ActiveRecord
         #--
         # Must be called in a synchronize block.
         def checkout_for_exclusive_access(checkout_timeout)
-          checkout(checkout_timeout)
+          # Bypass the pinned connection: we need the connections other threads hold.
+          checkout_and_verify(acquire_connection(checkout_timeout))
         rescue ConnectionTimeoutError
           # this block can't be easily moved into attempt_to_checkout_all_existing_connections's
           # rescue block, because doing so would put it outside of synchronize section, without
@@ -1250,7 +1293,7 @@ module ActiveRecord
               conn
             else
               ActiveSupport::Notifications.instrument("checkout_wait.active_record", connection_pool: self, checkout_timeout: checkout_timeout) do
-                @available.poll(checkout_timeout)
+                try_to_checkout_new_connection(checkout_timeout)
               end
             end
           end
@@ -1301,7 +1344,10 @@ module ActiveRecord
         #--
         # Implementation constraint: a newly established connection returned by this
         # method must be in the +.leased+ state.
-        def try_to_checkout_new_connection
+        #
+        # If +checkout_timeout+ is given and no new connection can be established,
+        # waits up to +checkout_timeout+ seconds for a connection to be checked in.
+        def try_to_checkout_new_connection(checkout_timeout = nil)
           # first in synchronized section check if establishing new conns is allowed
           # and increment @now_connecting, to prevent overstepping this pool's @max_connections
           # constraint
@@ -1314,6 +1360,11 @@ module ActiveRecord
               end
 
               @now_connecting += 1
+            elsif checkout_timeout
+              # Start waiting in the same synchronized section, so that whoever makes
+              # room in the pool next (the end of +with_new_connections_blocked+,
+              # +remove+) counts this thread as waiting.
+              return @available.poll(checkout_timeout)
             end
           end
           if do_checkout

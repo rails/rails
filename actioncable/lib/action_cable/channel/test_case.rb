@@ -264,6 +264,10 @@ module ActionCable
           super(broadcasting_for(stream_or_object), *args)
         end
 
+        def capture_broadcasts(stream_or_object, &block)
+          super(broadcasting_for(stream_or_object), &block)
+        end
+
         # Asserts that no streams have been started.
         #
         #     def test_assert_no_started_stream

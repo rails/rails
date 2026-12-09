@@ -177,6 +177,10 @@ module ActiveRecord
         end
       end
 
+      def supports_enforced_check_constraints?
+        !mariadb? && database_version >= "8.0.16"
+      end
+
       def supports_views?
         true
       end
@@ -879,6 +883,7 @@ module ActiveRecord
                 AND fk.table_schema = #{schema}
                 AND rc.constraint_schema = #{schema}
                 AND fk.table_name #{table_name_predicate(group)} AND rc.table_name #{table_name_predicate(group)}
+                AND fk.table_name = rc.table_name
             SQL
 
             group.index_with { |table| build_foreign_keys(table, rows_for(by_name, table)) }
@@ -892,15 +897,16 @@ module ActiveRecord
             sql = +<<~SQL
               SELECT tc.table_name AS 'table',
                      cc.constraint_name AS 'name',
-                     cc.check_clause AS 'expression'
+                     cc.check_clause AS 'expression'#{", tc.enforced AS 'enforced'" if supports_enforced_check_constraints?}
               FROM information_schema.check_constraints cc
               JOIN information_schema.table_constraints tc
               USING (constraint_schema, constraint_name)
               WHERE tc.table_schema = #{schema}
                 AND tc.table_name #{table_name_predicate(group)}
+                AND tc.constraint_type = 'CHECK'
                 AND cc.constraint_schema = #{schema}
             SQL
-            sql << " AND cc.table_name #{table_name_predicate(group)}" if mariadb?
+            sql << " AND cc.table_name #{table_name_predicate(group)} AND cc.table_name = tc.table_name" if mariadb?
 
             by_name = query_all(sql).group_by { |row| row["table"] }
 
@@ -948,6 +954,7 @@ module ActiveRecord
         def build_check_constraints(table_name, chk_info)
           chk_info.map do |row|
             options = { name: row["name"] }
+            options[:enforced] = row["enforced"] == "YES" if supports_enforced_check_constraints?
             expression = row["expression"]
             expression = expression[1..-2] if expression.start_with?("(") && expression.end_with?(")")
             expression = strip_whitespace_characters(expression)

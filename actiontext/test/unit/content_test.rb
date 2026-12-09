@@ -125,6 +125,138 @@ class ActionText::ContentTest < ActiveSupport::TestCase
     assert_equal [ blob ], attachables
   end
 
+  test "an Attachable.from_node override sees attachables the bulk lookup located" do
+    blobs = 2.times.map { create_file_blob(filename: "racecar.jpg", content_type: "image/jpeg") }
+    html = "<div>#{blobs.map { |blob| %Q(<action-text-attachment sgid="#{blob.attachable_sgid}" presentation="gallery"></action-text-attachment>) }.join}</div>"
+    hide = ->(node) { ActionText::Attachables::MissingAttachable.new(node["sgid"]) }
+
+    ActionText::Attachable.stub(:from_node, hide) do
+      content = ActionText::Content.new(html)
+      rendered = []
+      content.render_attachments { |attachment| rendered << attachment.attachable; attachment.node }
+
+      [ content.attachables, content.attachments.map(&:attachable), rendered, content.gallery_attachments.map(&:attachable) ].each do |attachables|
+        assert_equal 2, attachables.size
+        assert attachables.all?(ActionText::Attachables::MissingAttachable)
+      end
+    end
+  end
+
+  test "an Attachment.from_node override picks the attachable for attachments the bulk lookup located" do
+    blobs = 2.times.map { create_file_blob(filename: "racecar.jpg", content_type: "image/jpeg") }
+    html = "<div>#{blobs.map { |blob| %Q(<action-text-attachment sgid="#{blob.attachable_sgid}" presentation="gallery"></action-text-attachment>) }.join}</div>"
+    from_node = ActionText::Attachment.method(:from_node)
+    hide = ->(node, attachable = nil) { from_node.(node, attachable || ActionText::Attachables::MissingAttachable.new(node["sgid"])) }
+
+    ActionText::Attachment.stub(:from_node, hide) do
+      content = ActionText::Content.new(html)
+      rendered = []
+      content.render_attachments { |attachment| rendered << attachment.attachable; attachment.node }
+
+      [ content.attachments.map(&:attachable), rendered, content.gallery_attachments.map(&:attachable) ].each do |attachables|
+        assert_equal 2, attachables.size
+        assert attachables.all?(ActionText::Attachables::MissingAttachable)
+      end
+    end
+  end
+
+  test "Attachable.from_node returns the attachables the bulk lookup located without another query" do
+    blobs = 2.times.map { create_file_blob(filename: "racecar.jpg", content_type: "image/jpeg") }
+    html = blobs.map { |blob| %Q(<action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>) }.join
+    from_node = ActionText::Attachable.method(:from_node)
+    returned = []
+
+    ActionText::Attachable.stub(:from_node, ->(node) { from_node.(node).tap { |attachable| returned << attachable } }) do
+      assert_queries_count(1) do
+        assert_equal blobs, ActionText::Content.new(html).attachables
+      end
+    end
+
+    assert_equal blobs, returned
+  end
+
+  test "a from_node call in the block given to render_attachments locates the attachable again" do
+    person = Person.create! name: "Before"
+    html = %Q(<action-text-attachment sgid="#{person.attachable_sgid}"></action-text-attachment>)
+
+    names = []
+    ActionText::Content.new(html).render_attachments(with_full_attributes: false) do |attachment|
+      person.update!(name: "After")
+      names << attachment.attachable.name << ActionText::Attachable.from_node(attachment.node).name
+      attachment.node
+    end
+
+    assert_equal [ "Before", "After" ], names
+  end
+
+  test "a from_node call after an Attachment.from_node override raises locates the attachable again" do
+    person = Person.create! name: "Before"
+    html = %Q(<action-text-attachment sgid="#{person.attachable_sgid}"></action-text-attachment>)
+    raised_for = nil
+
+    ActionText::Attachment.stub(:from_node, ->(node, *) { raised_for = node; raise "hidden" }) do
+      assert_raises(RuntimeError) { ActionText::Content.new(html).attachments }
+    end
+
+    person.update!(name: "After")
+    assert_equal "After", ActionText::Attachable.from_node(raised_for).name
+  end
+
+  test "an Attachable.from_node override that reads another Content gets the attachable the bulk lookup located" do
+    person, nested_person = Person.create!(name: "Before"), Person.create!(name: "Nested")
+    html = %Q(<action-text-attachment sgid="#{person.attachable_sgid}"></action-text-attachment>)
+    nested_html = %Q(<action-text-attachment sgid="#{nested_person.attachable_sgid}"></action-text-attachment>)
+    from_node = ActionText::Attachable.method(:from_node)
+    outer_node = nested_attachables = nil
+    read_nested = ->(node) do
+      outer_node ||= node
+      if node.equal?(outer_node)
+        nested_attachables = ActionText::Content.new(nested_html).attachables
+        person.update!(name: "After")
+      end
+      from_node.(node)
+    end
+
+    ActionText::Attachable.stub(:from_node, read_nested) do
+      assert_equal [ "Before" ], ActionText::Content.new(html).attachables.map(&:name)
+    end
+
+    assert_equal [ nested_person ], nested_attachables
+  end
+
+  test "a from_node call for another node with the same sgid locates the attachable again" do
+    person = Person.create! name: "Before"
+    html = %Q(<action-text-attachment sgid="#{person.attachable_sgid}"></action-text-attachment>)
+    other_node = ActionText::Content.new(html).fragment.find_all(ActionText::Attachment.tag_name).first
+    from_node = ActionText::Attachment.method(:from_node)
+    names = []
+    locate_other_node = ->(node, *args) do
+      person.update!(name: "After")
+      names << ActionText::Attachable.from_node(other_node).name
+      from_node.(node, *args)
+    end
+
+    ActionText::Attachment.stub(:from_node, locate_other_node) do
+      assert_equal [ "Before" ], ActionText::Content.new(html).attachments.map { |attachment| attachment.attachable.name }
+    end
+
+    assert_equal [ "After", "After" ], names
+  end
+
+  test "an Attachment.from_node override that replaces the node's sgid gets the attachable for the new sgid" do
+    person, replacement = Person.create!(name: "Original"), Person.create!(name: "Replacement")
+    html = %Q(<action-text-attachment sgid="#{person.attachable_sgid}"></action-text-attachment>)
+    from_node = ActionText::Attachment.method(:from_node)
+    replace_sgid = ->(node, *args) do
+      node["sgid"] = replacement.attachable_sgid
+      from_node.(node, *args)
+    end
+
+    ActionText::Attachment.stub(:from_node, replace_sgid) do
+      assert_equal [ replacement ], ActionText::Content.new(html).attachments.map(&:attachable)
+    end
+  end
+
   test "renders attachments without an sgid before looking up the others" do
     person = Person.create! name: "Before"
     html = %Q(<action-text-attachment content-type="image" url="http://example.com/cat.jpg"></action-text-attachment><action-text-attachment sgid="#{person.attachable_sgid}"></action-text-attachment>)

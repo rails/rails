@@ -21,12 +21,12 @@ class Array
   # ["3", "4"]
   # ["5"]
   # ```
-  #: (Integer, ?nil) -> Array[Array[Elem?]]
-  #: (Integer, ?nil) { (Array[Elem?]) -> void } -> Array[Elem?]
-  #: (Integer, false) -> Array[Array[Elem]]
-  #: (Integer, false) { (Array[Elem]) -> void } -> Array[Elem]
-  #: [FillType] (Integer, FillType) -> Array[Array[Elem | FillType]]
-  #: [FillType] (Integer, FillType) { (Array[Elem | FillType]) -> void } -> Array[Elem | FillType]
+  #: (Integer, ?nil) -> Array[Array[E?]]
+  #: (Integer, ?nil) { (Array[E?]) -> void } -> Array[E?]
+  #: (Integer, false) -> Array[Array[E]]
+  #: (Integer, false) { (Array[E]) -> void } -> Array[E]
+  #: [FillType] (Integer, FillType) -> Array[Array[E | FillType]]
+  #: [FillType] (Integer, FillType) { (Array[E | FillType]) -> void } -> Array[E | FillType]
   def in_groups_of(number, fill_with = nil, &block)
     if number.to_i <= 0
       raise ArgumentError,
@@ -69,9 +69,9 @@ class Array
   # ["4", "5"]
   # ["6", "7"]
   # ```
-  #: (Integer, ?nil) ?{ (Array[Elem?]) -> void } -> Array[Array[Elem?]]
-  #: (Integer, false) ?{ (Array[Elem]) -> void } -> Array[Array[Elem]]
-  #: [FillType] (Integer, FillType) ?{ (Array[Elem | FillType]) -> void } -> Array[Array[Elem | FillType]]
+  #: (Integer, ?nil) ?{ (Array[E?]) -> void } -> Array[Array[E?]]
+  #: (Integer, false) ?{ (Array[E]) -> void } -> Array[Array[E]]
+  #: [FillType] (Integer, FillType) ?{ (Array[E | FillType]) -> void } -> Array[Array[E | FillType]]
   def in_groups(number, fill_with = nil, &block)
     if number.to_i <= 0
       raise ArgumentError,
@@ -111,7 +111,7 @@ class Array
   # [1, 2, 3, 4, 5].split(3)              # => [[1, 2], [4, 5]]
   # (1..10).to_a.split { |i| i % 3 == 0 } # => [[1, 2], [4, 5], [7, 8], [10]]
   # ```
-  #: (?untyped) ?{ (Elem) -> untyped } -> Array[Array[Elem]]
+  #: (?top) ?{ (E) -> boolish } -> Array[Array[E]]
   def split(value = nil, &block)
     arr = dup
     result = []

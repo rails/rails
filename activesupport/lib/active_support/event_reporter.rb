@@ -393,6 +393,8 @@ module ActiveSupport
     #   Rails.event.notify("user.created", expensive_payload_for(user))
     # end
     # ```
+    #
+    #: (String | Symbol) -> bool
     def emitting?(name)
       name = resolve_name(name)
       event = { name: name }

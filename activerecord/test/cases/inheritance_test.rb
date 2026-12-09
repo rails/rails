@@ -539,8 +539,8 @@ class InheritanceTest < ActiveRecord::TestCase
       def test_finder_needs_type_condition_can_be_computed_from_a_ractor_for_an_sti_subclass
         model, sti_model = ractor_sti_models
 
-        assert_equal true, on_ractor { sti_model.finder_needs_type_condition? }
-        assert_equal false, on_ractor { model.finder_needs_type_condition? }
+        assert_true on_ractor { sti_model.finder_needs_type_condition? }
+        assert_false on_ractor { model.finder_needs_type_condition? }
       end
 
       private

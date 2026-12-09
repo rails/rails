@@ -64,7 +64,7 @@ module ActiveModel
       assert_equal BigDecimal("12.3"), data.decimal_field
       assert_equal "default string", data.string_with_default
       assert_equal Date.new(2016, 1, 1), data.date_field
-      assert_equal false, data.boolean_field
+      assert_false data.boolean_field
 
       data.integer_field = 10
       data.string_with_default = nil
@@ -72,7 +72,7 @@ module ActiveModel
 
       assert_equal 10, data.integer_field
       assert_nil data.string_with_default
-      assert_equal true, data.boolean_field
+      assert_true data.boolean_field
     end
 
     test "integer attributes do not truncate 64-bit integer strings" do

@@ -12,11 +12,11 @@ module ActiveRecord
         end
 
         def test_type_cast_true
-          assert_equal true, @conn.type_cast(true)
+          assert_true @conn.type_cast(true)
         end
 
         def test_type_cast_false
-          assert_equal false, @conn.type_cast(false)
+          assert_false @conn.type_cast(false)
         end
 
         def test_quote_float_nan
@@ -102,6 +102,14 @@ module ActiveRecord
           value = 9223372036854775807 + 1
           assert_equal "9223372036854775808", @conn.quote(value)
           ActiveRecord.raise_int_wider_than_64bit = @raise_int_wider_than_64bit
+        end
+
+        def test_quoted_table_names_are_not_cached_when_the_name_is_too_large_but_its_quoted_form_is_not
+          name = "\"users\".\"id\".#{"x" * 4_096}"
+
+          assert_no_difference -> { PostgreSQLAdapter::QUOTED_TABLE_NAMES.size } do
+            assert_equal '"users"."id"', PostgreSQLAdapter.quote_table_name(name)
+          end
         end
       end
     end

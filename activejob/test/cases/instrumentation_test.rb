@@ -51,4 +51,55 @@ class InstrumentationTest < ActiveSupport::TestCase
     assert_equal job.job_id, report.context[:job]&.job_id
     assert_nil ActiveSupport::ExecutionContext.to_h[:job]
   end
+
+  test "unhandled job errors are reported once when wrapped in an executor" do
+    job = AfterDiscardRetryJob.new("AfterDiscardRetryJob::UnhandledError", 2)
+
+    reports = capture_error_reports do
+      assert_raises(AfterDiscardRetryJob::UnhandledError) { ActiveSupport::Executor.wrap { job.perform_now } }
+    end
+
+    assert_equal 1, reports.size
+    report = reports.first
+    assert_not_predicate report, :handled?
+    assert_equal job.job_id, report.context[:job]&.job_id
+    assert_nil ActiveSupport::ExecutionContext.to_h[:job]
+  end
+
+  test "an escaping job error can be marshalled without dumping arbitrary job state" do
+    job = AfterDiscardRetryJob.new("AfterDiscardRetryJob::UnhandledError", 2)
+    job.instance_variable_set(:@callback, -> { })
+    assert_raises(TypeError) { Marshal.dump(job) }
+
+    error = assert_raises(AfterDiscardRetryJob::UnhandledError) { job.perform_now }
+    loaded = Marshal.load(Marshal.dump(error))
+
+    report = assert_error_reported(AfterDiscardRetryJob::UnhandledError) do
+      ActiveSupport.error_reporter.report(loaded)
+    end
+
+    assert_equal job.job_id, report.context[:job]&.job_id
+    assert_equal job.executions, report.context[:job].executions
+    assert_equal job.serialize["arguments"], report.context[:job].serialize["arguments"]
+  end
+
+  class UnserializableArgumentJob < ActiveJob::Base
+    def perform(_object)
+      raise ArgumentError
+    end
+  end
+
+  test "an escaping job error can be marshalled when the job arguments can't be serialized" do
+    job = UnserializableArgumentJob.new(Object.new)
+    assert_raises(ActiveJob::SerializationError) { job.serialize }
+
+    error = assert_raises(ArgumentError) { job.perform_now }
+    loaded = Marshal.load(Marshal.dump(error))
+
+    report = assert_error_reported(ArgumentError) do
+      ActiveSupport.error_reporter.report(loaded)
+    end
+
+    assert_nil report.context[:job]
+  end
 end

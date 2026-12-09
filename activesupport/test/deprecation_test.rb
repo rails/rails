@@ -311,7 +311,7 @@ class DeprecationTest < ActiveSupport::TestCase
     report = assert_error_reported(ActiveSupport::DeprecationException) do
       @deprecator.warn
     end
-    assert_equal true, report.handled
+    assert_true report.handled
     assert_equal :warning, report.severity
     assert_equal "application", report.source
   end

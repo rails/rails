@@ -66,6 +66,25 @@ module ActionDispatch
                            :LITERAL,
                            :SYMBOL
                          ]],
+          ["/foo:", [
+                     :SLASH,
+                     :LITERAL,
+                     :LITERAL
+                   ]],
+          ["/foo:-bar", [
+                         :SLASH,
+                         :LITERAL,
+                         :LITERAL,
+                         :LITERAL
+                       ]],
+          ["/*", [
+                  :SLASH,
+                  :LITERAL
+                ]],
+          ["/*-bar", [
+                      :SLASH,
+                      :LITERAL
+                    ]],
         ].freeze
 
         CASES.each do |pattern, expected_tokens|

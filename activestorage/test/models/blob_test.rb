@@ -341,6 +341,69 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     end
   end
 
+  test "open without a block returns a separate tempfile for local uploads" do
+    blob = create_blob(data: "local bytes")
+    Tempfile.create([ "upload", ".txt" ], binmode: true) do |source|
+      source.write("local bytes")
+      Dir.mktmpdir do |dir|
+        [source, StringIO.new("local bytes")].each do |io|
+          blob.local_io = io
+          file = blob.open(tmpdir: dir)
+
+          begin
+            assert_predicate file, :binmode?
+            assert_equal 0, file.pos
+            assert_equal dir, File.dirname(file.path)
+            assert_equal ".txt", File.extname(file.path)
+            assert_equal "local bytes", file.read
+          ensure
+            file.close!
+          end
+          assert_equal "local bytes", io.read
+        end
+        assert File.exist?(source.path)
+      end
+    end
+  end
+
+  test "open cleans up the tempfile when copying a local io fails" do
+    blob = create_blob(data: "local bytes")
+    blob.local_io = StringIO.new("local bytes")
+    file = Tempfile.new("local-io")
+    path = file.path
+
+    Tempfile.stub(:new, file) do
+      IO.stub(:copy_stream, ->(*) { raise IOError, "copy failed" }) do
+        assert_raises IOError do
+          blob.open { flunk "unexpected yield" }
+        end
+      end
+    end
+
+    assert_predicate file, :closed?
+    assert_not File.exist?(path)
+  ensure
+    file&.close!
+  end
+
+  test "open without a block cleans up the tempfile when copying a local io fails" do
+    blob = create_blob(data: "local bytes")
+    io = StringIO.new("local bytes")
+    io.close
+    blob.local_io = io
+    file = Tempfile.new("local-io")
+    path = file.path
+
+    Tempfile.stub(:new, file) do
+      assert_raises(IOError) { blob.open }
+    end
+
+    assert_predicate file, :closed?
+    assert_not File.exist?(path)
+  ensure
+    file&.close!
+  end
+
   test "open keeps a filename extension the content type accounts for" do
     create_file_blob(filename: "racecar.jpg", content_type: "image/jpeg").open do |file|
       assert file.path.end_with?(".jpg")

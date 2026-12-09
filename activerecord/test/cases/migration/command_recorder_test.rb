@@ -278,6 +278,22 @@ module ActiveRecord
         assert_equal [:change_column_default, [:table, :column], { from: false, to: true }], @recorder.commands.first
       end
 
+      def test_invert_change_column_default_with_from_and_to_as_positional_hash
+        @recorder.revert do
+          @recorder.change_column_default(:table, :column, { from: "old_value", to: "new_value" })
+        end
+        assert_equal [:change_column_default, [:table, :column], { from: "new_value", to: "old_value" }], @recorder.commands.first
+      end
+
+      def test_invert_change_table_with_change_default
+        @recorder.revert do
+          @recorder.change_table :fruits do |t|
+            t.change_default :kind, from: "old_value", to: "new_value"
+          end
+        end
+        assert_equal [:change_column_default, [:fruits, :kind], { from: "new_value", to: "old_value" }], @recorder.commands.first
+      end
+
       if ActiveRecord::Base.lease_connection.supports_comments?
         def test_invert_change_column_comment
           assert_raises(ActiveRecord::IrreversibleMigration) do
@@ -301,6 +317,13 @@ module ActiveRecord
           assert_equal [:change_column_comment, [:table, :column], { from: "new_value", to: nil }], @recorder.commands.first
         end
 
+        def test_invert_change_column_comment_with_from_and_to_as_positional_hash
+          @recorder.revert do
+            @recorder.change_column_comment(:table, :column, { from: "old_value", to: "new_value" })
+          end
+          assert_equal [:change_column_comment, [:table, :column], { from: "new_value", to: "old_value" }], @recorder.commands.first
+        end
+
         def test_invert_change_table_comment
           assert_raises(ActiveRecord::IrreversibleMigration) do
             @recorder.revert do
@@ -321,6 +344,13 @@ module ActiveRecord
             @recorder.change_table_comment(:table, from: nil, to: "new_value")
           end
           assert_equal [:change_table_comment, [:table], { from: "new_value", to: nil }], @recorder.commands.first
+        end
+
+        def test_invert_change_table_comment_with_from_and_to_as_positional_hash
+          @recorder.revert do
+            @recorder.change_table_comment(:table, { from: "old_value", to: "new_value" })
+          end
+          assert_equal [:change_table_comment, [:table], { from: "new_value", to: "old_value" }], @recorder.commands.first
         end
       end
 
@@ -558,6 +588,13 @@ module ActiveRecord
           @recorder.enable_extension("uuid-ossp")
         end
         assert_equal [:disable_extension, ["uuid-ossp"], {}, nil], @recorder.commands.first
+      end
+
+      def test_invert_enable_extension_with_schema
+        @recorder.revert do
+          @recorder.enable_extension("hstore", schema: "custom_schema")
+        end
+        assert_equal [:disable_extension, ["hstore"], { schema: "custom_schema" }, nil], @recorder.commands.first
       end
 
       def test_invert_disable_extension

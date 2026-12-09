@@ -27,7 +27,7 @@ module ActionText
       #     attachment_node = fragment.find_all(ActionText::Attachment.tag_name).first
       #     ActionText::Attachable.from_node(attachment_node) # => person
       def from_node(node)
-        if attachable = attachable_from_sgid(node["sgid"])
+        if attachable = located_attachable(node) || attachable_from_sgid(node["sgid"])
           attachable
         elsif attachable = ActionText::Attachables::ContentAttachment.from_node(node)
           attachable
@@ -81,11 +81,29 @@ module ActionText
         attachables_by_sgid
       end
 
+      # Runs the block with +from_node+ using +attachable+, the record the bulk
+      # lookup located, for +node+ while it carries the same SGID. +from_node+
+      # looks up the SGID itself only when there is none. This is how a record
+      # located in bulk reaches +from_node+, so that an application's override
+      # of it sees every attachable.
+      def with_located_attachable(node, attachable) # :nodoc:
+        previous = ActiveSupport::IsolatedExecutionState[:action_text_located_attachable]
+        ActiveSupport::IsolatedExecutionState[:action_text_located_attachable] = [ node, node["sgid"], attachable ]
+        yield
+      ensure
+        ActiveSupport::IsolatedExecutionState[:action_text_located_attachable] = previous
+      end
+
       private
         def attachable_from_sgid(sgid)
           from_attachable_sgid(sgid)
         rescue ActiveRecord::RecordNotFound
           nil
+        end
+
+        def located_attachable(node)
+          located_node, located_sgid, attachable = ActiveSupport::IsolatedExecutionState[:action_text_located_attachable]
+          attachable if node.equal?(located_node) && node["sgid"] == located_sgid
         end
     end
 

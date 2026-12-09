@@ -9,6 +9,7 @@ class Hash
   # hash.slice!(:a, :b)  # => {:c=>3, :d=>4}
   # hash                 # => {:a=>1, :b=>2}
   # ```
+  #: (*top) -> Hash[K, V]
   def slice!(*keys)
     omit = slice(*self.keys - keys)
     hash = slice(*keys)
@@ -25,6 +26,7 @@ class Hash
   # hash.extract!(:a, :b) # => {:a=>1, :b=>2}
   # hash                  # => {:c=>3, :d=>4}
   # ```
+  #: (*top) -> Hash[K, V]
   def extract!(*keys)
     result = self.class.new
     keys.each do |key|

@@ -14,7 +14,7 @@ class TestFixturesTest < ActiveRecord::TestCase
   end
 
   def test_use_transactional_tests_defaults_to_true
-    assert_equal true, @klass.use_transactional_tests
+    assert_true @klass.use_transactional_tests
   end
 
   def test_use_transactional_tests_can_be_overridden

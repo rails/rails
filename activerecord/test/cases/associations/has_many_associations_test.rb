@@ -338,13 +338,13 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal "exotic", bulb.name
 
     bulb = car.awesome_bulbs.build(frickinawesome: false)
-    assert_equal false, bulb.frickinawesome
+    assert_false bulb.frickinawesome
 
     bulb = car.awesome_bulbs.create(frickinawesome: false)
-    assert_equal false, bulb.frickinawesome
+    assert_false bulb.frickinawesome
 
     bulb = car.awesome_bulbs.create!(frickinawesome: false)
-    assert_equal false, bulb.frickinawesome
+    assert_false bulb.frickinawesome
   end
 
   def test_build_and_create_from_association_should_respect_unscope_over_default_scope
@@ -360,13 +360,13 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_nil bulb.name
 
     bulb = car.awesome_bulbs.unscope(where: :frickinawesome).build
-    assert_equal false, bulb.frickinawesome
+    assert_false bulb.frickinawesome
 
     bulb = car.awesome_bulbs.unscope(where: :frickinawesome).create
-    assert_equal false, bulb.frickinawesome
+    assert_false bulb.frickinawesome
 
     bulb = car.awesome_bulbs.unscope(where: :frickinawesome).create!
-    assert_equal false, bulb.frickinawesome
+    assert_false bulb.frickinawesome
   end
 
   def test_association_unscope_with_hash_in_array_removes_default_scope_condition
@@ -2211,7 +2211,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
   end
 
   def test_included_in_collection
-    assert_equal true, companies(:first_firm).clients.include?(Client.find(2))
+    assert_true companies(:first_firm).clients.include?(Client.find(2))
   end
 
   def test_included_in_collection_for_composite_keys
@@ -2245,7 +2245,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
   def test_included_in_collection_for_new_records
     client = Client.create(name: "Persisted")
     assert_nil client.client_of
-    assert_equal false, Firm.new.clients_of_firm.include?(client),
+    assert_false Firm.new.clients_of_firm.include?(client),
      "includes a client that does not belong to any firm"
   end
 
@@ -2273,7 +2273,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     firm.save
     firm.reload
     assert_equal 2, firm.clients.length
-    assert_equal false, firm.clients.include?(:first_client)
+    assert_false firm.clients.include?(:first_client)
   end
 
   def test_replace_failure
@@ -2427,7 +2427,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     firm.save!
 
     assert_equal 2, firm.clients.reload.size
-    assert_equal true, firm.clients.include?(companies(:second_client))
+    assert_true firm.clients.include?(companies(:second_client))
   end
 
   def test_get_ids_for_through
@@ -2470,7 +2470,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
 
     assert_no_queries do
       assert_predicate firm.clients, :loaded?
-      assert_equal true, firm.clients.include?(client)
+      assert_true firm.clients.include?(client)
     end
   end
 
@@ -2481,7 +2481,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     firm.reload
     assert_not_predicate firm.clients, :loaded?
     assert_queries_count(1) do
-      assert_equal true, firm.clients.include?(client)
+      assert_true firm.clients.include?(client)
     end
     assert_not_predicate firm.clients, :loaded?
   end
@@ -2491,7 +2491,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     client = Client.create!(name: "Not Associated")
 
     assert_not_predicate firm.clients, :loaded?
-    assert_equal false, firm.clients.include?(client)
+    assert_false firm.clients.include?(client)
   end
 
   def test_calling_first_nth_or_last_on_association_should_not_load_association
@@ -2795,7 +2795,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
   def test_include_method_in_has_many_association_should_return_true_for_instance_added_with_build
     post = Post.new
     comment = post.comments.build
-    assert_equal true, post.comments.include?(comment)
+    assert_true post.comments.include?(comment)
   end
 
   def test_load_target_respects_protected_attributes
@@ -2816,7 +2816,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     # assignment is used, it won't get updated and will still be false.
     first = topic.replies.to_a.first
     assert_equal reply.id, first.id
-    assert_equal true, first.approved?
+    assert_true first.approved?
   end
 
   def test_to_a_should_dup_target
@@ -3635,7 +3635,7 @@ class AsyncHasManyAssociationsTest < ActiveRecord::TestCase
       end
 
       assert_equal 1, events.size
-      assert_equal true, events.first.payload[:async]
+      assert_true events.first.payload[:async]
     end
   end
 end

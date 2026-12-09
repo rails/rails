@@ -191,7 +191,7 @@ module ApplicationTests
       RUBY
 
       app("development")
-      assert_equal true, ActionDispatch::Http::URL.secure_protocol
+      assert_true ActionDispatch::Http::URL.secure_protocol
     end
 
     # AS

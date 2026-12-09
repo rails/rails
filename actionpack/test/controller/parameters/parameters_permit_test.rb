@@ -627,7 +627,7 @@ class ParametersPermitTest < ActiveSupport::TestCase
   test "#permitted? is false by default" do
     params = ActionController::Parameters.new
 
-    assert_equal false, params.permitted?
+    assert_false params.permitted?
   end
 
   test "only String and Symbol keys are allowed" do

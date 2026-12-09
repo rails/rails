@@ -329,6 +329,16 @@ class BroadcastsTestChannelTest < ActionCable::Channel::TestCase
       perform :broadcast_to_user, message: "SOS"
     end
   end
+
+  def test_capture_broadcasts_to_object
+    user = User.new(2017)
+
+    messages = capture_broadcasts(user) do
+      perform :broadcast_to_user, message: "SOS"
+    end
+
+    assert_equal [{ "text" => "SOS" }], messages
+  end
 end
 
 class PeriodicCounterChannel < ActionCable::Channel::Base

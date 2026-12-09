@@ -102,7 +102,7 @@ class PersistenceTest < ActiveRecord::TestCase
 
       sql = capture_sql { record_with_defaults.update!(random_number: 105) }.first
 
-      assert_equal false, (/RETURNING.*id/).match?(sql)
+      assert_false (/RETURNING.*id/).match?(sql)
     end
   elsif current_adapter?(:SQLite3Adapter)
     def test_fills_auto_populated_columns_on_creation
@@ -634,6 +634,26 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_not_equal original.object_id, clone.object_id
   end
 
+  def test_becomes_keeps_strict_loading_association_cache
+    ship = Ship.create!(name: "Endurance", developer: Developer.first)
+    developer = Developer.preload(:strict_loading_ship).find(ship.developer_id)
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub.association(:strict_loading_ship), :loaded?
+    assert_equal ship, sub.strict_loading_ship
+  end
+
+  def test_becomes_without_loaded_associations
+    developer = Developer.find(developers(:david).id)
+    sub = developer.becomes(SubDeveloper)
+    assert_not_predicate sub.association(:strict_loading_ship), :loaded?
+  end
+
+  def test_becomes_does_not_copy_non_strict_loading_association_cache
+    firm = Firm.preload(:account).first!
+    agency = firm.becomes(Agency)
+    assert_not_predicate agency.association(:account), :loaded?
+  end
+
   def test_delete_many
     original_count = Topic.count
     Topic.delete(deleting = [1, 2])
@@ -1004,7 +1024,7 @@ class PersistenceTest < ActiveRecord::TestCase
     record = Default.create
     record.update!(char1: "B")
 
-    assert_equal true, record.after_update_commit_called
+    assert_true record.after_update_commit_called
   end
 
   def test_delete_doesnt_run_callbacks
@@ -1502,7 +1522,7 @@ class PersistenceTest < ActiveRecord::TestCase
 
   def test_update_columns_returns_boolean
     topic = Topic.find(1)
-    assert_equal true, topic.update_columns(title: "New title")
+    assert_true topic.update_columns(title: "New title")
   end
 
   def test_update_columns_with_default_scope
@@ -1573,31 +1593,31 @@ class PersistenceTest < ActiveRecord::TestCase
 
   def test_destroyed_returns_boolean
     developer = Developer.first
-    assert_equal false, developer.destroyed?
+    assert_false developer.destroyed?
     developer.destroy
-    assert_equal true, developer.destroyed?
+    assert_true developer.destroyed?
 
     developer = Developer.last
-    assert_equal false, developer.destroyed?
+    assert_false developer.destroyed?
     developer.delete
-    assert_equal true, developer.destroyed?
+    assert_true developer.destroyed?
   end
 
   def test_persisted_returns_boolean
     developer = Developer.new(name: "Jose")
-    assert_equal false, developer.persisted?
+    assert_false developer.persisted?
     developer.save!
-    assert_equal true, developer.persisted?
+    assert_true developer.persisted?
 
     developer = Developer.first
-    assert_equal true, developer.persisted?
+    assert_true developer.persisted?
     developer.destroy
-    assert_equal false, developer.persisted?
+    assert_false developer.persisted?
 
     developer = Developer.last
-    assert_equal true, developer.persisted?
+    assert_true developer.persisted?
     developer.delete
-    assert_equal false, developer.persisted?
+    assert_false developer.persisted?
   end
 
   def test_class_level_destroy

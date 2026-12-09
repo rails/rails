@@ -7,9 +7,9 @@ module CacheDeleteMatchedBehavior
     @cache.write("foo/bar", "baz")
     @cache.write("fu/baz", "bar")
     @cache.delete_matched(/oo/)
-    assert_not @cache.exist?("foo")
-    assert @cache.exist?("fu")
-    assert_not @cache.exist?("foo/bar")
-    assert @cache.exist?("fu/baz")
+    assert_false @cache.exist?("foo")
+    assert_true @cache.exist?("fu")
+    assert_false @cache.exist?("foo/bar")
+    assert_true @cache.exist?("fu/baz")
   end
 end

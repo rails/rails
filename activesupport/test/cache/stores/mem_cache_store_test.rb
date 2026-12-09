@@ -221,8 +221,8 @@ class MemCacheStoreTest < ActiveSupport::TestCase
   end
 
   def test_write_with_unless_exist
-    assert_equal true, @cache.write("foo", 1)
-    assert_equal false, @cache.write("foo", 1, unless_exist: true)
+    assert_true @cache.write("foo", 1)
+    assert_false @cache.write("foo", 1, unless_exist: true)
   end
 
   def test_increment_expires_in
@@ -379,7 +379,7 @@ class MemCacheStoreTest < ActiveSupport::TestCase
 
     @cache.instance_variable_get(:@data).with { |c| c.set(@cache.send(:normalize_key, key, nil), false, 0, compress: false) }
     assert_nil @cache.read(key)
-    assert_equal false, @cache.fetch(key) { false }
+    assert_false @cache.fetch(key) { false }
   end
 
   def test_can_load_raw_values_from_dalli_store_with_local_cache
@@ -398,7 +398,7 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     @cache.instance_variable_get(:@data).with { |c| c.set(@cache.send(:normalize_key, key, nil), false, 0, compress: false) }
     @cache.with_local_cache do
       assert_nil @cache.read(key)
-      assert_equal false, @cache.fetch(key) { false }
+      assert_false @cache.fetch(key) { false }
     end
   end
 

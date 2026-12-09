@@ -101,6 +101,8 @@ module ActiveJob
     # GlobalID.
     def deserialize(arguments)
       arguments.map { |argument| deserialize_argument(argument) }
+    rescue DeserializationError
+      raise
     rescue GlobalID::Locator::RecordNotFound
       raise DeserializationError::RecordNotFound
     rescue

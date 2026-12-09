@@ -318,6 +318,14 @@ module ActiveRecord
           case type
           when :virtual
             type = options[:type]
+          when :primary_key
+            type = :bigint
+            options = options.except(:limit, :precision)
+            options[:primary_key] = true
+          end
+
+          unless [true, false, nil].include?(options[:identity])
+            raise ArgumentError, "The :identity option must be true or false, got #{options[:identity].inspect}"
           end
 
           super
@@ -325,7 +333,7 @@ module ActiveRecord
 
         private
           def valid_column_definition_options
-            super + [:array, :using, :cast_as, :as, :type, :enum_type, :stored]
+            super + [:array, :using, :cast_as, :as, :type, :enum_type, :stored, :identity]
           end
 
           def aliased_types(name, fallback)
@@ -333,11 +341,11 @@ module ActiveRecord
           end
 
           def integer_like_primary_key_type(type, options)
-            if type == :bigint || options[:limit] == 8
-              :bigserial
-            else
-              :serial
+            unless options[:identity] == false
+              options[:identity] = true
             end
+
+            type
           end
       end
 
@@ -459,6 +467,10 @@ module ActiveRecord
         end
 
         def change_column(column_name, type, **options)
+          if options.key?(:identity)
+            raise ArgumentError, "change_column does not support the :identity option"
+          end
+
           cd = @td.new_column_definition(column_name, type, **options)
           @operations << ChangeColumnDefinition.new(cd, column_name)
           defer_comment(column_name, options[:comment]) if options.key?(:comment)

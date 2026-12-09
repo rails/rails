@@ -347,9 +347,9 @@ module ActiveModel
     test "==(other) is safe to use with any instance" do
       attribute_set = AttributeSet.new(IndexedRow::Mutable[{}])
 
-      assert_equal false, attribute_set == nil
-      assert_equal false, attribute_set == 1
-      assert_equal true, attribute_set == attribute_set
+      assert_false attribute_set == nil
+      assert_false attribute_set == 1
+      assert_true attribute_set == attribute_set
     end
 
     class CustomMutableType < ::ActiveModel::Type::Value

@@ -170,6 +170,7 @@ module ActionController
         [AbstractController::Base, *AbstractController::Base.descendants].each do |controller|
           Ractor.make_shareable(controller.config)
           Ractor.make_shareable(controller._wrapper_options) if controller.include?(ActionController::ParamsWrapper)
+          Ractor.make_shareable(controller.etaggers) if controller.include?(ActionController::ConditionalGet)
           Ractor.make_shareable(controller.renderer) if controller.respond_to?(:renderer)
         end
       end

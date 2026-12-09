@@ -30,14 +30,14 @@ module ApplicationTests
       require "rails"
       Rails.env = "development"
       require "#{app_path}/config/environment"
-      assert_equal true, ActionDispatch::Cookies::CookieJar.always_write_cookie
+      assert_true ActionDispatch::Cookies::CookieJar.always_write_cookie
     end
 
     test "always_write_cookie is false by default in production" do
       require "rails"
       Rails.env = "production"
       require "#{app_path}/config/environment"
-      assert_equal false, ActionDispatch::Cookies::CookieJar.always_write_cookie
+      assert_false ActionDispatch::Cookies::CookieJar.always_write_cookie
     end
 
     test "always_write_cookie can be overridden" do
@@ -48,7 +48,7 @@ module ApplicationTests
       require "rails"
       Rails.env = "development"
       require "#{app_path}/config/environment"
-      assert_equal false, ActionDispatch::Cookies::CookieJar.always_write_cookie
+      assert_false ActionDispatch::Cookies::CookieJar.always_write_cookie
     end
 
     test "signed cookies with SHA512 digest and marshal serializer and rotated out SHA256 and SHA1 digests" do

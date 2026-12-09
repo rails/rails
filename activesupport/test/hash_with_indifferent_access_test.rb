@@ -50,6 +50,10 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     @nested_illegal_symbols = { [] => { [] => 3 } }
   end
 
+  def test_extractable_options
+    assert_true HashWithIndifferentAccess.new.extractable_options?
+  end
+
   def test_symbolize_keys_for_hash_with_indifferent_access
     assert_instance_of Hash, @symbols.with_indifferent_access.symbolize_keys
     assert_equal @symbols, @symbols.with_indifferent_access.symbolize_keys
@@ -209,7 +213,7 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     hash = HashWithIndifferentAccess.new(foo: 1)
 
     assert_nil hash.fetch(:bar, nil)
-    assert_equal false, hash.fetch(:bar, false)
+    assert_false hash.fetch(:bar, false)
     assert_equal 1, hash.fetch(:foo, nil)
   end
 
@@ -259,8 +263,8 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     hash["d"] = nil
 
     assert_equal 1, hash[:a]
-    assert_equal true, hash[:b]
-    assert_equal false, hash[:c]
+    assert_true hash[:b]
+    assert_false hash[:c]
     assert_nil hash[:d]
     assert_nil hash[:e]
   end
@@ -273,8 +277,8 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     hash["d"] = nil
 
     assert_equal 1, hash[:a]
-    assert_equal true, hash[:b]
-    assert_equal false, hash[:c]
+    assert_true hash[:b]
+    assert_false hash[:c]
     assert_nil hash[:d]
     assert_equal 1, hash[:e]
   end
@@ -284,8 +288,8 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     source["a"] = 1
     hash = HashWithIndifferentAccess.new(source)
 
-    assert_equal false, hash.default
-    assert_equal false, hash[:missing]
+    assert_false hash.default
+    assert_false hash[:missing]
     assert_equal 1, hash[:a]
   end
 
@@ -388,8 +392,8 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
 
     replaced = hash.replace(b: 12)
 
-    assert hash.key?("b")
-    assert_not hash.key?(:a)
+    assert_true hash.key?("b")
+    assert_false hash.key?(:a)
     assert_equal 12, hash[:b]
     assert_same hash, replaced
   end
@@ -400,8 +404,8 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
 
     replaced = hash.replace(HashByConversion.new(b: 12))
 
-    assert hash.key?("b")
-    assert_not hash.key?(:a)
+    assert_true hash.key?("b")
+    assert_false hash.key?(:a)
     assert_equal 12, hash[:b]
     assert_same hash, replaced
   end
@@ -966,7 +970,7 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
 
   def test_new_with_to_hash_conversion
     hash = HashWithIndifferentAccess.new(HashByConversion.new(a: 1))
-    assert hash.key?("a")
+    assert_true hash.key?("a")
     assert_equal 1, hash[:a]
   end
 

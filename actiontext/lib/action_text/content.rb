@@ -63,7 +63,7 @@ module ActionText
     #     content.attachments # => [#<ActionText::Attachment attachable=#<ActiveStorage::Blob...
     def attachments
       @attachments ||= attachment_nodes.map do |node|
-        attachment_for_node(node)
+        with_located_attachable(node) { attachment_for_node(node) }
       end
     end
 
@@ -85,7 +85,7 @@ module ActionText
     #     content.attachables # => [attachable]
     def attachables
       @attachables ||= attachment_nodes.map do |node|
-        attachable_for_node(node)
+        with_located_attachable(node) { ActionText::Attachable.from_node(node) }
       end
     end
 
@@ -100,7 +100,7 @@ module ActionText
           sanitized_content = sanitize_content_attachment(node.remove_attribute("content").to_s)
           node["content"] = sanitized_content if sanitized_content.present?
         end
-        block.call(attachment_for_node(node, **options))
+        block.call(with_located_attachable(node) { attachment_for_node(node, **options) })
       end
       self.class.new(content, canonicalize: false).tap { |rendered| rendered.attachables_by_sgid = attachables_by_sgid }
     end
@@ -236,20 +236,14 @@ module ActionText
       end
 
       def attachment_for_node(node, with_full_attributes: true)
-        sgid = node["sgid"]
-        attachable = attachables_by_sgid[sgid] if sgid.present?
-        attachment = ActionText::Attachment.from_node(node, attachable)
+        attachment = ActionText::Attachment.from_node(node)
         with_full_attributes ? attachment.with_full_attributes : attachment
       end
 
-      def attachable_for_node(node)
+      def with_located_attachable(node, &block)
         sgid = node["sgid"]
-
-        if sgid.present? && attachables_by_sgid.key?(sgid)
-          attachables_by_sgid[sgid]
-        else
-          ActionText::Attachable.from_node(node)
-        end
+        attachable = attachables_by_sgid[sgid] if sgid.present?
+        ActionText::Attachable.with_located_attachable(node, attachable, &block)
       end
 
       def attachables_by_sgid

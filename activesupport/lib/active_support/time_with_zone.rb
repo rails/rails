@@ -95,7 +95,7 @@ module ActiveSupport
     end
     alias_method :getlocal, :localtime
 
-    # Returns true if the current time is within Daylight Savings \Time for the
+    # Returns `true` if the current time is within Daylight Savings \Time for the
     # specified time zone.
     #
     # ```
@@ -103,12 +103,14 @@ module ActiveSupport
     # Time.zone.parse("2012-5-30").dst?           # => true
     # Time.zone.parse("2012-11-30").dst?          # => false
     # ```
+    #
+    #: () -> bool
     def dst?
       period.dst?
     end
     alias_method :isdst, :dst?
 
-    # Returns true if the current time zone is set to UTC.
+    # Returns `true` if the current time zone is set to UTC.
     #
     # ```
     # Time.zone = 'UTC'                           # => 'UTC'
@@ -116,6 +118,8 @@ module ActiveSupport
     # Time.zone = 'Eastern Time (US & Canada)'    # => 'Eastern Time (US & Canada)'
     # Time.zone.now.utc?                          # => false
     # ```
+    #
+    #: () -> bool
     def utc?
       if @is_utc.nil?
         @is_utc = time_zone.utc? || zone == "UTC" || zone == "UCT"
@@ -281,32 +285,42 @@ module ActiveSupport
       utc.between?(min, max)
     end
 
-    # Returns true if the current object's time is in the past.
+    # Returns `true` if the current object's time is in the past.
+    #
+    #: () -> bool
     def past?
       utc.past?
     end
 
-    # Returns true if the current object's time falls within
+    # Returns `true` if the current object's time falls within
     # the current day.
+    #
+    #: () -> bool
     def today?
       time.today?
     end
 
-    # Returns true if the current object's time falls within
+    # Returns `true` if the current object's time falls within
     # the next day (tomorrow).
+    #
+    #: () -> bool
     def tomorrow?
       time.tomorrow?
     end
     alias :next_day? :tomorrow?
 
-    # Returns true if the current object's time falls within
+    # Returns `true` if the current object's time falls within
     # the previous day (yesterday).
+    #
+    #: () -> bool
     def yesterday?
       time.yesterday?
     end
     alias :prev_day? :yesterday?
 
-    # Returns true if the current object's time is in the future.
+    # Returns `true` if the current object's time is in the future.
+    #
+    #: () -> bool
     def future?
       utc.future?
     end
@@ -574,6 +588,8 @@ module ActiveSupport
     end
 
     # So that `self` `acts_like?(:time)`.
+    #
+    #: () -> bool
     def acts_like_time?
       true
     end

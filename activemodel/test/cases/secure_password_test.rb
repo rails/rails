@@ -318,19 +318,19 @@ class SecurePasswordTest < ActiveModel::TestCase
     @user.password = "secret"
     @user.recovery_password = "42password"
 
-    assert_equal false, @user.authenticate("wrong")
+    assert_false @user.authenticate("wrong")
     assert_equal @user, @user.authenticate("secret")
 
-    assert_equal false, @user.authenticate_password("wrong")
+    assert_false @user.authenticate_password("wrong")
     assert_equal @user, @user.authenticate_password("secret")
 
-    assert_equal false, @user.authenticate_recovery_password("wrong")
+    assert_false @user.authenticate_recovery_password("wrong")
     assert_equal @user, @user.authenticate_recovery_password("42password")
   end
 
   test "authenticate should return false and not raise when password digest is blank" do
     @user.password_digest = " "
-    assert_equal false, @user.authenticate(" ")
+    assert_false @user.authenticate(" ")
   end
 
   test "password_salt" do
@@ -396,10 +396,10 @@ class SecurePasswordTest < ActiveModel::TestCase
     user_with_diff_algo.password = "secret"
     assert_equal "hashed-secret", user_with_diff_algo.password_digest
 
-    assert_equal false, user_with_diff_algo.authenticate("wrong")
+    assert_false user_with_diff_algo.authenticate("wrong")
     assert_equal user_with_diff_algo, user_with_diff_algo.authenticate("secret")
 
-    assert_equal false, user_with_diff_algo.authenticate_password("wrong")
+    assert_false user_with_diff_algo.authenticate_password("wrong")
     assert_equal user_with_diff_algo, user_with_diff_algo.authenticate_password("secret")
 
     assert_equal "custom-salt", user_with_diff_algo.password_salt
@@ -413,7 +413,7 @@ class SecurePasswordTest < ActiveModel::TestCase
     user.password = "secret"
     assert_equal "hashed-secret", user.password_digest
 
-    assert_equal false, user.authenticate("wrong")
+    assert_false user.authenticate("wrong")
     assert_equal user, user.authenticate("secret")
 
     assert_equal "custom-salt", user.password_salt
@@ -457,7 +457,7 @@ class SecurePasswordArgon2Test < ActiveModel::TestCase
     @argonaut.password = "secret"
     assert_match(/\A\$argon2/, @argonaut.password_digest)
     assert_equal @argonaut, @argonaut.authenticate("secret")
-    assert_equal false, @argonaut.authenticate("wrong")
+    assert_false @argonaut.authenticate("wrong")
     assert_equal :argon2, @argonaut.password_algorithm
   end
 

@@ -181,7 +181,7 @@ class EnumerableTests < ActiveSupport::TestCase
     assert_raises(NoMethodError) { (1..4).sum(nil) }
     assert_raises(NoMethodError) { (1..4).sum(false) }
     assert_nil (10..0).sum(nil)
-    assert_equal false, (10..0).sum(false)
+    assert_false (10..0).sum(false)
   end
 
   def test_array_sums
@@ -289,28 +289,33 @@ class EnumerableTests < ActiveSupport::TestCase
   end
 
   def test_many
-    assert_equal false, GenericEnumerable.new([]).many?
-    assert_equal false, GenericEnumerable.new([ 1 ]).many?
-    assert_equal true,  GenericEnumerable.new([ 1, 2 ]).many?
+    assert_false GenericEnumerable.new([]).many?
+    assert_false GenericEnumerable.new([ 1 ]).many?
+    assert_true GenericEnumerable.new([ 1, 2 ]).many?
 
-    assert_equal false, GenericEnumerable.new([]).many? { |x| x > 1 }
-    assert_equal false, GenericEnumerable.new([ 2 ]).many? { |x| x > 1 }
-    assert_equal false, GenericEnumerable.new([ 1, 2 ]).many? { |x| x > 1 }
-    assert_equal true,  GenericEnumerable.new([ 1, 2, 2 ]).many? { |x| x > 1 }
-    assert_equal true,  GenericEnumerable.new([ 1, 2, 3]).each_with_index.many? { |x, i| x == i + 1 }
-    assert_equal true,  GenericEnumerable.new([ [1, 2], [3, 4] ]).many? { |x| x.sum > 1 }
+    assert_false GenericEnumerable.new([]).many? { |x| x > 1 }
+    assert_false GenericEnumerable.new([ 2 ]).many? { |x| x > 1 }
+    assert_false GenericEnumerable.new([ 1, 2 ]).many? { |x| x > 1 }
+    assert_true GenericEnumerable.new([ 1, 2, 2 ]).many? { |x| x > 1 }
+    assert_true GenericEnumerable.new([ 1, 2, 3]).each_with_index.many? { |x, i| x == i + 1 }
+    assert_true GenericEnumerable.new([ [1, 2], [3, 4] ]).many? { |x| x.sum > 1 }
   end
 
   def test_many_iterates_only_on_what_is_needed
     infinity = 1.0 / 0.0
     very_long_enum = 0..infinity
-    assert_equal true, very_long_enum.many?
-    assert_equal true, very_long_enum.many? { |x| x > 100 }
+    assert_true very_long_enum.many?
+    assert_true very_long_enum.many? { |x| x > 100 }
+  end
+
+  def test_many_with_truthy_and_falsey_block_results
+    assert_true GenericEnumerable.new([0, "", nil, false]).many? { |value| value }
+    assert_false GenericEnumerable.new([0, nil, false]).many? { |value| value }
   end
 
   def test_exclude?
-    assert_equal true,  GenericEnumerable.new([ 1 ]).exclude?(2)
-    assert_equal false, GenericEnumerable.new([ 1 ]).exclude?(1)
+    assert_true GenericEnumerable.new([ 1 ]).exclude?(2)
+    assert_false GenericEnumerable.new([ 1 ]).exclude?(1)
   end
 
   def test_excluding

@@ -125,9 +125,10 @@ Configuration options follow a consistent pattern across components:
 
 ### Changelog Updates
 
-When fixing bugs or adding features:
+When adding, removing, or changing a feature, or adding a deprecation notice:
 
 - Add an entry to the top of `<component>/CHANGELOG.md`
+- Refactorings, minor bug fixes, and documentation changes generally should not go to the CHANGELOG
 - Format: Brief description, then `*Your Name*` on new line
 - See existing entries for style
 

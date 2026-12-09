@@ -77,25 +77,25 @@ class ErrorsTest < ActiveModel::TestCase
   def test_has_key?
     errors = ActiveModel::Errors.new(Person.new)
     errors.add(:foo, "omg")
-    assert_equal true, errors.has_key?(:foo), "errors should have key :foo"
-    assert_equal true, errors.has_key?("foo"), "errors should have key 'foo' as :foo"
+    assert_true errors.has_key?(:foo), "errors should have key :foo"
+    assert_true errors.has_key?("foo"), "errors should have key 'foo' as :foo"
   end
 
   def test_has_no_key
     errors = ActiveModel::Errors.new(Person.new)
-    assert_equal false, errors.has_key?(:name), "errors should not have key :name"
+    assert_false errors.has_key?(:name), "errors should not have key :name"
   end
 
   def test_key?
     errors = ActiveModel::Errors.new(Person.new)
     errors.add(:foo, "omg")
-    assert_equal true, errors.key?(:foo), "errors should have key :foo"
-    assert_equal true, errors.key?("foo"), "errors should have key 'foo' as :foo"
+    assert_true errors.key?(:foo), "errors should have key :foo"
+    assert_true errors.key?("foo"), "errors should have key 'foo' as :foo"
   end
 
   def test_no_key
     errors = ActiveModel::Errors.new(Person.new)
-    assert_equal false, errors.key?(:name), "errors should not have key :name"
+    assert_false errors.key?(:name), "errors should not have key :name"
   end
 
   test "where returns errors filtered by attribute" do

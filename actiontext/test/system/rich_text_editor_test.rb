@@ -15,7 +15,7 @@ class ActionText::RichTextEditorTest < ApplicationSystemTestCase
     end
     click_button "Create Message"
 
-    within class: "trix-content" do
+    within "#content" do
       assert_selector :element, "img", src: %r{/rails/active_storage/representations/redirect/.*/#{image_file.basename}\Z}
     end
   end

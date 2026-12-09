@@ -389,13 +389,13 @@ class BasicsTest < ActiveRecord::TestCase
   def test_create_after_initialize_without_block
     cb = CustomBulb.create(name: "Dude")
     assert_equal("Dude", cb.name)
-    assert_equal(true, cb.frickinawesome)
+    assert_true(cb.frickinawesome)
   end
 
   def test_create_after_initialize_with_block
     cb = CustomBulb.create { |c| c.name = "Dude" }
     assert_equal("Dude", cb.name)
-    assert_equal(true, cb.frickinawesome)
+    assert_true(cb.frickinawesome)
   end
 
   def test_create_after_initialize_with_array_param
@@ -618,7 +618,7 @@ class BasicsTest < ActiveRecord::TestCase
 
   def test_equality_of_new_records
     assert_not_equal Topic.new, Topic.new
-    assert_equal false, Topic.new == Topic.new
+    assert_false Topic.new == Topic.new
   end
 
   def test_equality_of_destroyed_records
@@ -1001,14 +1001,14 @@ class BasicsTest < ActiveRecord::TestCase
   end
 
   def test_new_record_returns_boolean
-    assert_equal false, Topic.new.persisted?
-    assert_equal true, Topic.find(1).persisted?
+    assert_false Topic.new.persisted?
+    assert_true Topic.find(1).persisted?
   end
 
   def test_previously_new_record_returns_boolean
-    assert_equal false, Topic.new.previously_new_record?
-    assert_equal true, Topic.create.previously_new_record?
-    assert_equal false, Topic.find(1).previously_new_record?
+    assert_false Topic.new.previously_new_record?
+    assert_true Topic.create.previously_new_record?
+    assert_false Topic.find(1).previously_new_record?
   end
 
   def test_previously_new_record_on_destroyed_record
@@ -1020,11 +1020,11 @@ class BasicsTest < ActiveRecord::TestCase
   end
 
   def test_previously_persisted_returns_boolean
-    assert_equal false, Topic.new.previously_persisted?
-    assert_equal false, Topic.new.destroy.previously_persisted?
-    assert_equal false, Topic.first.previously_persisted?
-    assert_equal true, Topic.first.destroy.previously_persisted?
-    assert_equal true, Topic.first.delete.previously_persisted?
+    assert_false Topic.new.previously_persisted?
+    assert_false Topic.new.destroy.previously_persisted?
+    assert_false Topic.first.previously_persisted?
+    assert_true Topic.first.destroy.previously_persisted?
+    assert_true Topic.first.delete.previously_persisted?
   end
 
   def test_dup

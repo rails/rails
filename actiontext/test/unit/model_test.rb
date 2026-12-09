@@ -10,6 +10,28 @@ class ActionText::ModelTest < ActiveSupport::TestCase
     assert_equal %Q(<div class="trix-content">\n  <h1>Hello world</h1>\n</div>\n), "#{message.content}"
   end
 
+  test "rendering via render_in" do
+    alice = people(:alice)
+    html = %Q(<action-text-attachment sgid="#{alice.attachable_sgid}"></action-text-attachment>)
+    message = Message.new(subject: "Greetings", content: html)
+    view_context = ActionController::Base.new.view_context
+
+    ActionText::Content.with_renderer MessagesController.renderer do
+      rendered = view_context.render(message.content, role: "admin")
+      assert_includes rendered, "Alice (admin)"
+      assert_predicate rendered, :html_safe?
+    end
+  end
+
+  test "rendering via render_in when body is nil" do
+    message = Message.create!(subject: "Greetings")
+    view_context = ActionController::Base.new.view_context
+
+    assert_equal "", message.content.render_in(view_context)
+    assert_equal "", view_context.render(message.content)
+    assert_equal "", view_context.render(message.content, role: "admin")
+  end
+
   test "plain text conversion" do
     message = Message.new(subject: "Greetings", content: "<h1>Hello world</h1>")
     assert_equal "Hello world", message.content.to_plain_text
@@ -18,7 +40,7 @@ class ActionText::ModelTest < ActiveSupport::TestCase
   test "without content" do
     assert_difference("ActionText::RichText.count" => 0) do
       message = Message.create!(subject: "Greetings")
-      assert_equal true, message.content.nil?
+      assert_true message.content.nil?
       assert_predicate message.content, :blank?
       assert_predicate message.content, :empty?
       assert_not message.content?
@@ -146,7 +168,7 @@ class ActionText::ModelTest < ActiveSupport::TestCase
   test "with blank content and store_if_blank: false" do
     assert_difference("ActionText::RichText.count" => 0) do
       message = MessageWithoutBlanks.create!(subject: "Greetings", content: "")
-      assert_equal true, message.content.nil?
+      assert_true message.content.nil?
       assert_predicate message.content, :blank?
       assert_predicate message.content, :empty?
       assert_not message.content?

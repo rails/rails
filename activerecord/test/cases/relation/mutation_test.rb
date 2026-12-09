@@ -110,7 +110,7 @@ module ActiveRecord
     test "#with_recursive!" do
       assert relation.with_recursive!(foo: "bar").equal?(relation)
       assert_equal [{ foo: "bar" }], relation.with_values
-      assert_equal true, relation.with_recursive_value
+      assert_true relation.with_recursive_value
     end
 
     test "#from!" do

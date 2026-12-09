@@ -808,7 +808,7 @@ class OptimisticLockingWithSchemaChangeTest < ActiveRecord::TestCase
     p1.reload
     assert_equal 1, p1.personal_legacy_things_count
     assert p1.destroy
-    assert_equal true, p1.frozen?
+    assert_true p1.frozen?
     assert_raises(ActiveRecord::RecordNotFound) { Person.find(p1.id) }
     assert_raises(ActiveRecord::RecordNotFound) { PersonalLegacyThing.find(t.id) }
   ensure
@@ -986,11 +986,11 @@ class PessimisticLockingTest < ActiveRecord::TestCase
       person = Person.find 1
       Person.transaction do
         outer_transaction = Person.lease_connection.transaction_manager.current_transaction
-        assert_equal true, outer_transaction.joinable?
+        assert_true outer_transaction.joinable?
         person.with_lock(requires_new: true, joinable: false) do
           current_transaction = Person.lease_connection.transaction_manager.current_transaction
           assert_not_equal outer_transaction, current_transaction
-          assert_equal false, current_transaction.joinable?
+          assert_false current_transaction.joinable?
         end
       end
     end

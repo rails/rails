@@ -49,7 +49,7 @@ class EnvConfigurationTest < ActiveSupport::TestCase
   end
 
   test "optional missing key with default block returning false returns false" do
-    assert_equal false, @config.option(:missing, default: -> { false })
+    assert_false @config.option(:missing, default: -> { false })
   end
 
   test "optional missing key with default block returning nil returns nil" do
@@ -60,7 +60,7 @@ class EnvConfigurationTest < ActiveSupport::TestCase
     set_env("EXISTS" => "value") do
       called = false
       assert_equal "value", @config.option(:exists, default: -> { called = true; "default" })
-      assert_equal false, called
+      assert_false called
     end
   end
 

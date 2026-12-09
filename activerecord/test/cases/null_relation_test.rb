@@ -45,7 +45,7 @@ class NullRelationTest < ActiveRecord::TestCase
       assert_equal 0,     Developer.none.delete_all
       assert_equal 0,     Developer.none.update_all(name: "David")
       assert_equal 0,     Developer.none.delete(1)
-      assert_equal false, Developer.none.exists?(1)
+      assert_false Developer.none.exists?(1)
     end
   end
 
@@ -53,11 +53,11 @@ class NullRelationTest < ActiveRecord::TestCase
     assert_no_queries do
       assert_equal 0,     Developer.none.size
       assert_equal 0,     Developer.none.count
-      assert_equal true,  Developer.none.empty?
-      assert_equal true,  Developer.none.none?
-      assert_equal false, Developer.none.any?
-      assert_equal false, Developer.none.one?
-      assert_equal false, Developer.none.many?
+      assert_true Developer.none.empty?
+      assert_true Developer.none.none?
+      assert_false Developer.none.any?
+      assert_false Developer.none.one?
+      assert_false Developer.none.many?
     end
   end
 

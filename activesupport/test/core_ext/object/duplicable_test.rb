@@ -22,9 +22,9 @@ class DuplicableTest < ActiveSupport::TestCase
       end
 
       if duplicable
-        assert_predicate v, :duplicable?
+        assert_true v.duplicable?
       else
-        assert_not_predicate v, :duplicable?
+        assert_false v.duplicable?
       end
     end
   end

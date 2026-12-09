@@ -151,6 +151,8 @@ module Rails
         @options.default_proc = proc { |h, k| h[k] = {} }
         @fallbacks = @fallbacks.deep_dup
         @templates = @templates.dup
+        @hidden_namespaces = @hidden_namespaces.dup
+        @after_generate_callbacks = @after_generate_callbacks.dup
       end
 
       def hide_namespace(namespace)

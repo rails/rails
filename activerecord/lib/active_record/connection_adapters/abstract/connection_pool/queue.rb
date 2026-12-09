@@ -181,7 +181,7 @@ module ActiveRecord
           end
 
           def wait(timeout)
-            if Thread.current == @preferred_thread
+            if ActiveSupport::IsolatedExecutionState.context == @preferred_thread
               @num_waiting_on_real_cond += 1
               @real_cond
             else

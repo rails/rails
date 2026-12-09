@@ -69,9 +69,7 @@ module ActiveRecord
     # ## Lock strengths
     #
     # Instead of a raw SQL clause, you can request a named lock strength as a
-    # `Symbol`. The clause is resolved by the database adapter, and an
-    # `ArgumentError` is raised when the adapter does not support the requested
-    # strength:
+    # `Symbol`. For example, on PostgreSQL:
     #
     # ```
     # account.with_lock(:no_key_update) do
@@ -81,7 +79,7 @@ module ActiveRecord
     # ```
     #
     # * `:update` - `FOR UPDATE`. The strongest row lock — what `true` requests.
-    #   All adapters.
+    #   PostgreSQL and MySQL.
     # * `:no_key_update` - `FOR NO KEY UPDATE`. Behaves like `FOR UPDATE` towards
     #   other writers, but does not conflict with `FOR KEY SHARE`.
     #   PostgreSQL only.
@@ -89,6 +87,9 @@ module ActiveRecord
     #   (MySQL). A shared lock: blocks writers, allows other shared locks.
     # * `:key_share` - `FOR KEY SHARE`. The weakest strength: only blocks
     #   key-modifying writes and `DELETE`. PostgreSQL only.
+    #
+    # PostgreSQL and MySQL raise `ArgumentError` for an unsupported strength.
+    # SQLite ignores all lock clauses, including unknown lock strengths.
     #
     # ### Row locks and foreign keys (PostgreSQL)
     #

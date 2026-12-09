@@ -526,15 +526,31 @@ class PrimaryKeysTest < ActiveRecord::TestCase
 
   if current_adapter?(:PostgreSQLAdapter)
     def test_serial_with_quoted_sequence_name
-      column = MixedCaseMonkey.columns_hash[MixedCaseMonkey.primary_key]
-      assert_equal "nextval('\"mixed_case_monkeys_monkeyID_seq\"'::regclass)", column.default_function
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table :serial_monkeys, primary_key: "monkeyID", id: :bigserial, force: true
+
+      column = connection.columns(:serial_monkeys).find { |c| c.name == "monkeyID" }
+      assert_equal "nextval('\"serial_monkeys_monkeyID_seq\"'::regclass)", column.default_function
       assert_predicate column, :serial?
+    ensure
+      connection.drop_table :serial_monkeys, if_exists: true
     end
 
     def test_serial_with_unquoted_sequence_name
-      column = Topic.columns_hash[Topic.primary_key]
-      assert_equal "nextval('topics_id_seq'::regclass)", column.default_function
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table :serial_monkeys, id: :bigserial, force: true
+
+      column = connection.columns(:serial_monkeys).find { |c| c.name == "id" }
+      assert_equal "nextval('serial_monkeys_id_seq'::regclass)", column.default_function
       assert_predicate column, :serial?
+    ensure
+      connection.drop_table :serial_monkeys, if_exists: true
+    end
+
+    def test_identity_primary_key_has_no_default_function
+      column = Topic.columns_hash[Topic.primary_key]
+      assert_nil column.default_function
+      assert_predicate column, :identity?
     end
   end
 

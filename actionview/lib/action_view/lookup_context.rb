@@ -290,12 +290,10 @@ module ActionView
           values.concat(defaults)
           values.uniq!
         end
-
-        if (values.length == 1) && (values[0] == :js)
-          values << :html
-          @html_fallback_for_js = true
-        end
       end
+
+      @html_fallback_for_js = values && values.length == 1 && values[0] == :js
+      values << :html if @html_fallback_for_js
       super(values)
     end
 

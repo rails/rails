@@ -273,7 +273,7 @@ Accepts an array of paths from which Rails will autoload constants that won't be
 
 #### `config.autoload_paths`
 
-Accepts an array of paths from which Rails will autoload constants. Default is an empty array. Since [Rails 6](upgrading_ruby_on_rails.html#autoloading), it is not recommended to adjust this. See [Autoloading and Reloading Constants](autoloading_and_reloading_constants.html#config-autoload-paths).
+Accepts an array of paths from which Rails will autoload constants. Default is an empty array. Since [Rails 6](upgrading_ruby_on_rails.html#autoloading), it is not recommended to adjust this. See [Autoloading and Reloading Constants](autoloading_and_reloading_constants.html#adding-autoload-paths).
 
 #### `config.beginning_of_week`
 
@@ -1362,6 +1362,12 @@ Controls which database schemas will be dumped when calling `db:schema:dump`.
 The options are `:schema_search_path` (the default) which dumps any schemas listed in `schema_search_path`,
 `:all` which always dumps all schemas regardless of the `schema_search_path`,
 or a string of comma separated schemas.
+
+PostgreSQL extensions are database-level objects rather than schema objects, so
+`enable_extension` statements are dumped regardless of this setting. So is
+`create_schema "name", if_not_exists: true` for a schema that one of them names
+with `schema:`, other than `public` and system schemas. See
+[Extensions](active_record_postgresql.html#extensions) in the PostgreSQL guide.
 
 #### `config.active_record.before_committed_on_all_records`
 
