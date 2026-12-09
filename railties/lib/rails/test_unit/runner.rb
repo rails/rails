@@ -99,18 +99,18 @@ module Rails
             # Extract absolute and relative paths but skip -n /.*/ regexp filters.
             argv.filter_map do |path|
               path = path.tr("\\", "/")
-              case
-              when /(:\d+(-\d+)?)+$/.match?(path)
-                file, *lines = path.split(":")
-                filters << [ file, lines ]
-                file
-              when Dir.exist?(path)
-                "#{path}/**/*_test.rb"
-              else
-                filters << [ path, [] ]
-                path
+              if line_suffix = path.slice!(/(:\d+(?:-\d+)?)+\z/)
+                lines = line_suffix.delete_prefix(":").split(":")
+              elsif Dir.exist?(path)
+                next "#{escape_glob(path)}/**/*_test.rb"
               end
+              filters << [path, lines || []]
+              File.file?(path) ? escape_glob(path) : path
             end
+          end
+
+          def escape_glob(path)
+            path.gsub(Rake::FileList::GLOB_PATTERN) { |character| "\\#{character}" }
           end
 
           def default_test_glob
