@@ -101,16 +101,24 @@ module ActiveStorage::Blob::Representable
   #
   def variant(transformations)
     if variable?
-      variant_class.new(self, ActiveStorage::Variation.wrap(transformations).default_to(default_variant_transformations))
+      variation = ActiveStorage::Variation.wrap(transformations)
+      variation = variation.default_to(format: default_variant_format) unless variation.transformations.key?(:format)
+      variant_class.new(self, variation)
     else
       raise ActiveStorage::InvariableError, "Can't transform blob with ID=#{id} and content_type=#{content_type}"
     end
   end
 
-  # Returns true if the variant processor can transform the blob (its content
-  # type is in +ActiveStorage.variable_content_types+).
+  # Returns true if the content type is a variable image type, or if any registered transformer
+  # accepts the blob. By default, this will return true for image content types in
+  # +ActiveStorage.variable_content_types+.
   def variable?
-    ActiveStorage.variable_content_types.include?(content_type)
+    variable_image? || transformer_class.present?
+  end
+
+  def transformer_class # :nodoc:
+    ActiveStorage.transformers.detect { |klass| klass.accept?(self) } ||
+      (ActiveStorage.variant_transformer if variable_image?)
   end
 
 
@@ -167,15 +175,19 @@ module ActiveStorage::Blob::Representable
   end
 
   private
-    def default_variant_transformations
-      { format: default_variant_format }
+    def variable_image?
+      ActiveStorage.variable_content_types.include?(content_type)
     end
 
     def default_variant_format
       if web_image?
         format || :png
-      else
+      elsif variable_image?
+        # An image the variant processor can transform, but which browsers may not display.
         :png
+      else
+        # Variable because a transformer accepts it, the format has to be specified.
+        format || raise(ActiveStorage::InvariableError, "Can't choose a variant format for blob with ID=#{id} and content_type=#{content_type}, include :format in the transformations given to #variant or #representation")
       end
     end
 
