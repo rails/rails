@@ -49,6 +49,16 @@ module ActiveRecord
     end
 
     unless in_memory_db?
+      def test_failed_query_raises_again
+        deferred_posts = Post.where("no_such_column = 1").load_async
+
+        assert_raises(ActiveRecord::StatementInvalid) { deferred_posts.to_a }
+        assert_not_predicate deferred_posts, :loaded?
+        assert_raises(ActiveRecord::StatementInvalid) { deferred_posts.to_a }
+      end
+    end
+
+    unless in_memory_db?
       def test_load_async_has_many_association
         post = Post.first
 
