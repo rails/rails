@@ -1,7 +1,9 @@
-*   Keep the enclosing `prevent_writes` when `connected_to` swaps only the shard.
+*   Keep the enclosing `prevent_writes` when `connected_to` or `connected_to_all_shards`
+    swaps only the shard.
 
-    Writes inside `connected_to(shard:)` within `while_preventing_writes` or
-    `connected_to(..., prevent_writes: true)` now raise `ActiveRecord::ReadOnlyError`.
+    Writes inside `connected_to(shard:)` or `connected_to_all_shards` within
+    `while_preventing_writes` or `connected_to(..., prevent_writes: true)` now
+    raise `ActiveRecord::ReadOnlyError`.
 
     *Asım Mirza Çiftler*
 
