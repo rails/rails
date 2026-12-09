@@ -56,6 +56,11 @@ class QueryLogsTest < ActiveRecord::TestCase
     assert_equal "* * //; DROP TABLE USERS;// * *", ActiveRecord::QueryLogs.send(:escape_sql_comment, "* *//; DROP TABLE USERS;//* *")
   end
 
+  def test_escaping_comment_with_nul_byte
+    assert_equal "app:foo", ActiveRecord::QueryLogs.send(:escape_sql_comment, "app:f\0oo")
+    assert_equal "* /; DROP TABLE USERS;", ActiveRecord::QueryLogs.send(:escape_sql_comment, "*\0/; DROP TABLE USERS;")
+  end
+
   def test_basic_commenting
     ActiveRecord::QueryLogs.tags = [ :application ]
 

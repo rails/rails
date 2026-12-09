@@ -1,12 +1,16 @@
-*   Quote strings containing a NUL byte correctly on SQLite.
+*   Handle NUL bytes in SQL written by the SQLite adapter.
 
     SQLite stops reading a statement at a NUL byte, so a string literal
     containing one cut the statement short and raised `unrecognized token`.
     Bound parameters stored such strings fine, so a saved value could break
-    later `insert_all`/`upsert_all` calls. Each NUL is now written as `char(0)`.
+    later `insert_all`/`upsert_all` calls. Each NUL is now written as `char(0)`,
+    in `quote` (strings, symbols, classes), in `quote_string` (and so `%s` in
+    `sanitize_sql_array`), and in string column defaults, which are read back
+    from the schema.
 
-    Column defaults containing a NUL byte now raise `ArgumentError`, because
-    SQLite can't read them back from the schema.
+    NUL bytes are removed from SQL comments (`annotate`, `optimizer_hints`,
+    query log tags) on all adapters. SQLite table and column names containing
+    a NUL byte raise `ArgumentError`.
 
     *Ricky Chilcott*
 

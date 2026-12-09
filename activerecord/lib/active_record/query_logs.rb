@@ -307,6 +307,7 @@ module ActiveRecord
           # Then follows that by replacing any internal "*/" or "/ *" with
           # "* /" or "/ *"
           comment = content.to_s.dup
+          comment.delete!("\0")
           comment.gsub!(%r{\A\s*/\*\+?\s?|\s?\*/\s*\Z}, "")
           comment.gsub!("*/", "* /")
           comment.gsub!("/*", "/ *")

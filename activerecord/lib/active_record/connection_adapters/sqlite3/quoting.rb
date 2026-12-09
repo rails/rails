@@ -42,12 +42,19 @@ module ActiveRecord
           end
 
           def quote_column_name(name)
-            cache_quoted_name(QUOTED_COLUMN_NAMES, name) { %Q("#{name.to_s.gsub('"', '""')}") }
+            cache_quoted_name(QUOTED_COLUMN_NAMES, name) { %Q("#{identifier_without_nul_bytes(name).gsub('"', '""')}") }
           end
 
           def quote_table_name(name)
-            cache_quoted_name(QUOTED_TABLE_NAMES, name) { %Q("#{name.to_s.gsub('"', '""').gsub(".", "\".\"")}") }
+            cache_quoted_name(QUOTED_TABLE_NAMES, name) { %Q("#{identifier_without_nul_bytes(name).gsub('"', '""').gsub(".", "\".\"")}") }
           end
+
+          private
+            def identifier_without_nul_bytes(name)
+              name = name.to_s
+              raise ArgumentError, "SQLite identifiers can't contain a NUL byte: #{name.inspect}" if name.include?("\0")
+              name
+            end
         end
 
         def quote(value) # :nodoc:
@@ -58,15 +65,18 @@ module ActiveRecord
             else
               "'#{value}'"
             end
-          when String
-            value.include?("\0") ? quote_nul_bytes_as_char(value) : super
+          when String, Symbol, Class
+            value = value.to_s
+            quoted = "'#{quote_string(value)}'"
+            value.include?("\0") ? "(#{quoted})" : quoted
           else
             super
           end
         end
 
         def quote_string(s)
-          ::SQLite3::Database.quote(s)
+          quoted = ::SQLite3::Database.quote(s)
+          quoted.include?("\0") ? quote_nul_bytes_as_char(quoted) : quoted
         end
 
         def quote_table_name_for_assignment(table, attr)
@@ -99,11 +109,7 @@ module ActiveRecord
               value
             end
           else
-            value = column.cast_type.serialize(value)
-            if value.is_a?(String) && value.include?("\0")
-              raise ArgumentError, "SQLite column defaults can't contain a NUL byte, because SQLite can't read them back from the schema"
-            end
-            quote(value)
+            quote(column.cast_type.serialize(value))
           end
         end
 
@@ -123,9 +129,12 @@ module ActiveRecord
         end
 
         private
-          def quote_nul_bytes_as_char(value)
-            pieces = quote_string(value).split("\0", -1).map { |s| "'#{s}'" }
-            concat_under_depth_limit(pieces.flat_map { |s| [s, "char(0)"] }[0...-1])
+          # Returns text that, once the caller wraps it in quotes, reads as
+          # 'first' || char(0) || ... || 'last'
+          def quote_nul_bytes_as_char(quoted)
+            parts = quoted.b.split("\0".b, -1).map { |s| s.force_encoding(quoted.encoding) }
+            pieces = parts.flat_map { |s| ["'#{s}'", "char(0)"] }[0...-1]
+            "#{parts.first}' || #{concat_under_depth_limit(pieces[1...-1])} || '#{parts.last}"
           end
 
           def concat_under_depth_limit(pieces)

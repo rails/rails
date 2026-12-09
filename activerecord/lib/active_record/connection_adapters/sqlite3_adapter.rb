@@ -651,6 +651,8 @@ module ActiveRecord
 
         def extract_value_from_default(default)
           case default
+          when /char\(0\)/
+            extract_string_with_nul_bytes(default)
           when /^null$/i
             nil
           when /^false$/i
@@ -674,6 +676,14 @@ module ActiveRecord
             # and we can't know the value of that, so return nil.
             nil
           end
+        end
+
+        # Reads back a string default with a NUL byte, which Quoting#quote writes as 'a' || char(0) || 'b'
+        def extract_string_with_nul_bytes(default)
+          piece = /'((?:[^']|'')*)'|char\(0\)/
+          return unless default.gsub(piece, "").gsub(/\|\||[\s()]/, "").empty?
+
+          default.scan(piece).map { |(literal)| literal ? literal.gsub("''", "'") : "\0" }.join
         end
 
         def extract_default_function(default_value, default)
