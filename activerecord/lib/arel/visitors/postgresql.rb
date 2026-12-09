@@ -89,6 +89,10 @@ module Arel # :nodoc: all
           infix_value o, collector, op
         end
 
+        def emulate_distinct_on?(o)
+          false
+        end
+
         def visit_Arel_Nodes_DistinctOn(o, collector)
           collector << "DISTINCT ON ( "
           visit(o.expr, collector) << " )"

@@ -133,6 +133,8 @@ module Arel # :nodoc: all
         end
 
         def visit_Arel_Nodes_SelectStatement(o, collector)
+          return visit(emulate_distinct_on(o), collector) if emulate_distinct_on?(o)
+
           if o.with
             collector = visit o.with, collector
             collector << " "
@@ -181,6 +183,108 @@ module Arel # :nodoc: all
 
         def visit_Arel_Nodes_Comment(o, collector)
           collector << o.values.map { |v| "/* #{sanitize_as_sql_comment(v)} */" }.join(" ")
+        end
+
+        def emulate_distinct_on?(o)
+          Nodes::DistinctOn === o.cores.first.set_quantifier
+        end
+
+        # Databases without DISTINCT ON keep the first row of each partition
+        # with a window function instead:
+        #
+        #   SELECT __ar_column_0 AS "id", ... FROM (
+        #     SELECT "posts"."id" AS __ar_column_0, ...,
+        #       ROW_NUMBER() OVER (PARTITION BY "posts"."author_id" ORDER BY ...) AS __ar_row_number__,
+        #       ROW_NUMBER() OVER (ORDER BY ...) AS __ar_order__
+        #     FROM "posts"
+        #   ) __ar_distinct_on__ WHERE __ar_row_number__ = 1 ORDER BY __ar_order__
+        #
+        # Every projection gets an alias in the subquery and its original name
+        # back outside of it, so the result has the same columns as with
+        # DISTINCT ON.
+        def emulate_distinct_on(o)
+          core = o.cores.first.clone
+          partitions = Array.wrap(core.set_quantifier.expr)
+          core.set_quantifier = nil
+
+          outer_projections = []
+          core.projections = core.projections.flat_map { |projection| distinct_on_projections(projection, core) }
+            .each_with_index.map do |(expr, name), i|
+              column = Nodes::SqlLiteral.new("__ar_column_#{i}", retryable: true)
+              outer_projections << Nodes::As.new(column, name)
+              Nodes::As.new(expr, column)
+            end
+
+          window = Nodes::Window.new
+          window.partitions = partitions
+          window.orders = o.orders
+          core.projections << row_number_over(window, "__ar_row_number__")
+
+          unless o.orders.empty?
+            window = Nodes::Window.new
+            window.orders = o.orders
+            core.projections << row_number_over(window, "__ar_order__")
+          end
+
+          inner = Nodes::SelectStatement.new
+          inner.cores[0] = core
+
+          outer = Nodes::SelectStatement.new
+          outer.with, outer.limit, outer.offset, outer.lock = o.with, o.limit, o.offset, o.lock
+          outer.orders = [Nodes::SqlLiteral.new("__ar_order__", retryable: true)] unless o.orders.empty?
+          outer_core = outer.cores.first
+          outer_core.from = Nodes::TableAlias.new(Nodes::Grouping.new(inner), Nodes::SqlLiteral.new("__ar_distinct_on__", retryable: true))
+          outer_core.projections = outer_projections
+          outer_core.wheres << Nodes::SqlLiteral.new("__ar_row_number__ = 1", retryable: true)
+          outer
+        end
+
+        def row_number_over(window, name)
+          Nodes::NamedFunction.new("ROW_NUMBER", []).over(window).as(name)
+        end
+
+        # Returns the expression and the quoted column name of each column the
+        # projection selects.
+        def distinct_on_projections(projection, core)
+          case projection
+          when Nodes::As
+            [[projection.left, projection.right]]
+          when Attributes::Attribute
+            if projection.name == "*"
+              distinct_on_columns(projection.relation)
+            else
+              [[projection, column_alias(projection.name)]]
+            end
+          when String
+            case projection
+            when "*"
+              unless Table === core.from && core.source.right.empty?
+                raise ArgumentError, "Cannot emulate DISTINCT ON with SELECT * over several tables, select the columns explicitly"
+              end
+              distinct_on_columns(core.from)
+            when /\A(?:["`]?(\w+)["`]?\.)\*\z/
+              distinct_on_columns(Table.new($1))
+            when /\A(.+)\s+AS\s+(\S+)\z/im
+              [[Nodes::SqlLiteral.new($1), Nodes::SqlLiteral.new($2)]]
+            when /\A(?:\S+\.)?["`]?(\w+)["`]?\z/
+              [[projection, column_alias($1)]]
+            else
+              [[projection, column_alias(projection.to_s)]]
+            end
+          else
+            [[projection, column_alias(compile(projection))]]
+          end
+        end
+
+        def column_alias(name)
+          Nodes::SqlLiteral.new(quote_column_name(name), retryable: true)
+        end
+
+        def distinct_on_columns(table)
+          table_name = table.respond_to?(:table_name) ? table.table_name : table.name
+          @connection.schema_cache.columns(table_name).map do |column|
+            [table[column.name], column_alias(column.name)]
+          end
         end
 
         def collect_nodes_for(nodes, collector, spacer, connector = ", ")
