@@ -52,12 +52,12 @@ module ActiveStorage
 
     # Delete the file at the `key` on all services.
     def delete(key)
-      perform_across_services :delete, key
+      perform_across_services { |service| service.delete(key) }
     end
 
     # Delete files at keys starting with the `prefix` on all services.
     def delete_prefixed(prefix)
-      perform_across_services :delete_prefixed, prefix
+      perform_across_services { |service| service.delete_prefixed(prefix) }
     end
 
     def mirror_later(key, checksum:) # :nodoc:
@@ -87,6 +87,12 @@ module ActiveStorage
     end
 
     private
+      def update_metadata_for(key, **metadata)
+        perform_across_services do |service|
+          service.update_metadata(key, **metadata) if service.equal?(primary) || service.exist?(key)
+        end
+      end
+
       def mirrors_needing_mirroring(key)
         tasks = mirrors.map do |service|
           [ service, Concurrent::Promise.execute(executor: @executor) { service.exist?(key) } ]
@@ -94,14 +100,10 @@ module ActiveStorage
         tasks.reject { |_, promise| promise.value! }.map(&:first)
       end
 
-      def each_service(&block)
-        [ primary, *mirrors ].each(&block)
-      end
-
-      def perform_across_services(method, *args)
-        tasks = each_service.collect do |service|
+      def perform_across_services
+        tasks = [ primary, *mirrors ].collect do |service|
           Concurrent::Promise.execute(executor: @executor) do
-            service.public_send method, *args
+            yield service
           end
         end
         tasks.each(&:value!)
