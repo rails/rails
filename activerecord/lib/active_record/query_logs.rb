@@ -304,10 +304,11 @@ module ActiveRecord
           # Sanitize a string to appear within an SQL comment
           # For compatibility, this also surrounding "/*+", "/*", and "*/"
           # characters, possibly with single surrounding space.
+          # NUL bytes are removed first, so "*\0/" can't turn into "*/".
           # Then follows that by replacing any internal "*/" or "/ *" with
           # "* /" or "/ *"
           comment = content.to_s.dup
-          comment.delete!("\0") # before the escaping below, so "*\0/" can't become "*/"
+          comment.delete!("\0")
           comment.gsub!(%r{\A\s*/\*\+?\s?|\s?\*/\s*\Z}, "")
           comment.gsub!("*/", "* /")
           comment.gsub!("/*", "/ *")
