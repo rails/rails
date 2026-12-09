@@ -85,6 +85,10 @@ module ActiveSupport
             result = Minitest::Result.new("parallelize_teardown")
             result.klass = "Parallelization worker #{worker_number}"
             result.time = 0
+            # Rails::TestUnitReporter builds its rerun snippet from the
+            # result's source location, so give these synthetic results one
+            # instead of leaving it nil (see Minitest::Result.from).
+            result.source_location = ["unknown", -1]
             result.failures << Minitest::UnexpectedError.new(error)
             @reporter.synchronize do
               @reporter.prerecord(PrerecordResultClass.new(result.klass), result.name)

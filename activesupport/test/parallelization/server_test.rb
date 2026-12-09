@@ -73,6 +73,25 @@ class ServerTest < ActiveSupport::TestCase
     assert_includes failure.failures.first.message, "cleanup failed in worker 0"
   end
 
+  test "record_worker_errors gives each failed result a source location" do
+    # Rails::TestUnitReporter builds its rerun snippet from it with
+    # File.expand_path, which raises TypeError when it is nil.
+    distributor = ActiveSupport::Testing::Parallelization::SharedQueueDistributor.new
+    server = ActiveSupport::Testing::Parallelization::Server.new(distributor: distributor)
+    reporter = FakeParallelizationReporter.new
+
+    result = Minitest::Result.new("test_passes")
+    result.klass = "SomeTest"
+    server.record(reporter, result)
+    server.report_worker_error(0, RuntimeError.new("cleanup failed in worker 0"))
+
+    server.record_worker_errors
+
+    file, line = reporter.results.last.source_location
+    assert_kind_of String, file
+    assert_kind_of Integer, line
+  end
+
   test "record_worker_errors raises when no result was ever recorded" do
     distributor = ActiveSupport::Testing::Parallelization::SharedQueueDistributor.new
     server = ActiveSupport::Testing::Parallelization::Server.new(distributor: distributor)
