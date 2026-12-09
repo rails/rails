@@ -1238,7 +1238,7 @@ module ActiveRecord
       end
 
       def load_migration
-        Object.send(:remove_const, name) rescue nil
+        Object.send(:remove_const, name) if Object.const_defined?(name, false)
 
         load(File.expand_path(filename))
         name.constantize.new(name, version)

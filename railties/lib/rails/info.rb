@@ -104,7 +104,7 @@ module Rails
     end
 
     property "Database schema version" do
-      ActiveRecord::Base.connection_pool.migration_context.current_version rescue nil
+      ActiveRecord::Base.connection_pool.migration_context.current_version
     end
   end
 end
