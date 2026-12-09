@@ -1,3 +1,8 @@
+*   Fix `encrypts` in a subclass adding the attribute to the `encrypted_attributes`
+    of its parent and siblings.
+
+    *Asım Mirza Çiftler*
+
 *   Add `ActiveRecord::Relation#distinct_on` to keep the first record of each set
     of records with the same values in the given columns.
 
