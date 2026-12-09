@@ -2533,6 +2533,43 @@ class TestCircularAutosaveAssociations < ActiveRecord::TestCase
   end
 end
 
+class TestCircularAutosaveThroughHasManyInverse < ActiveRecord::TestCase
+  class Parent < ActiveRecord::Base
+    self.table_name = "parents"
+    has_many :children, class_name: "TestCircularAutosaveThroughHasManyInverse::Child",
+      foreign_key: :parent_id, inverse_of: :parent, autosave: true
+  end
+
+  class Child < ActiveRecord::Base
+    self.table_name = "children"
+    belongs_to :parent, class_name: "TestCircularAutosaveThroughHasManyInverse::Parent",
+      inverse_of: :children, autosave: true
+
+    attr_reader :committed_changes
+    after_commit { (@committed_changes ||= []) << saved_changes.keys }
+  end
+
+  # With has_many_inversing, reading child.parent adds the child to
+  # parent.children. Saving the child then autosaves the parent, whose
+  # children autosave must not save the child again while it is mid-save:
+  # that inner save would consume the outer save's changes.
+  def test_changes_survive_a_save_reached_back_through_a_has_many_inverse
+    with_has_many_inversing do
+      parent = Parent.create!(name: "P")
+      child = Child.find(Child.create!(name: "C", parent: parent).id)
+
+      assert_includes child.parent.children.target, child
+
+      child.name = "C2"
+      child.save!
+
+      assert_equal ["C", "C2"], child.previous_changes["name"]
+      assert_equal [["name"]], child.committed_changes.map { |keys| keys - ["updated_at"] }
+      assert_equal "C2", child.reload.name
+    end
+  end
+end
+
 class TestAutosaveAssociationWithNestedAttributes < ActiveRecord::TestCase
   class Part < ActiveRecord::Base
     self.table_name = "ship_parts"

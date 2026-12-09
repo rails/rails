@@ -506,7 +506,7 @@ module ActiveRecord
                   end
                 end
               elsif autosave
-                saved = record.save(validate: false)
+                saved = visit_autosave(record, :save) { record.save(validate: false) }
               end
 
               raise(RecordInvalid.new(association.owner)) unless saved
