@@ -435,7 +435,7 @@ GEM
       protobug_well_known_protos (= 0.1.0)
     protobug_well_known_protos (0.1.0)
       protobug (= 0.1.0)
-    psych (5.3.1)
+    psych (5.5.2)
       date
       stringio
     public_suffix (7.0.5)
