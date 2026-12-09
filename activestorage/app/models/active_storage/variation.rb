@@ -56,9 +56,9 @@ class ActiveStorage::Variation
 
   # Accepts a File object, performs the `transformations` against it, and
   # saves the transformed image into a temporary file.
-  def transform(file, &block)
+  def transform(file, transformer: ActiveStorage.variant_transformer, &block)
     ActiveSupport::Notifications.instrument("transform.active_storage") do
-      transformer.transform(file, format: format, &block)
+      transformer.new(transformations.except(:format)).transform(file, format: format, &block)
     end
   end
 
@@ -82,9 +82,4 @@ class ActiveStorage::Variation
   def digest
     OpenSSL::Digest::SHA1.base64digest Marshal.dump(transformations)
   end
-
-  private
-    def transformer
-      ActiveStorage.variant_transformer.new(transformations.except(:format))
-    end
 end
