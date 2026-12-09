@@ -567,11 +567,12 @@ module ActiveRecord
       #   connections in the pool within a timeout interval (default duration is
       #   `spec.db_config.checkout_timeout * 2` seconds).
       def disconnect(raise_on_acquisition_timeout = true)
+        pinned_connection = nil
+
         @reaper_lock.synchronize do
           return if self.discarded?
 
           with_exclusively_acquired_all_connections(raise_on_acquisition_timeout) do
-            pinned_connection = nil
             synchronize do
               return if self.discarded?
               pinned_connection = @pinned_connection
@@ -597,15 +598,12 @@ module ActiveRecord
               # Stop maintaining the minimum size until reactivated
               @activated = false
             end
+          end
+        end
 
-            # #checkout takes the pinned connection's lock before the monitor, so
-            # the pinned connection is disconnected outside of the monitor, under
-            # its lock.
-            if pinned_connection
-              ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
-                pinned_connection.lock.synchronize { pinned_connection.disconnect! }
-              end
-            end
+        if pinned_connection
+          ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+            disconnect_pinned_connection(pinned_connection)
           end
         end
       end
@@ -661,8 +659,9 @@ module ActiveRecord
       #   connections in the pool within a timeout interval (default duration is
       #   `spec.db_config.checkout_timeout * 2` seconds).
       def clear_reloadable_connections(raise_on_acquisition_timeout = true)
+        pinned_connection = nil
+
         with_exclusively_acquired_all_connections(raise_on_acquisition_timeout) do
-          pinned_connection = nil
           synchronize do
             pinned_connection = @pinned_connection
             @connections.each do |conn|
@@ -675,12 +674,9 @@ module ActiveRecord
             @connections.delete_if { |conn| conn.requires_reloading? && !conn.equal?(pinned_connection) }
             @available.clear
           end
-
-          # See #disconnect.
-          if pinned_connection&.requires_reloading?
-            pinned_connection.lock.synchronize { pinned_connection.disconnect! }
-          end
         end
+
+        disconnect_pinned_connection(pinned_connection) if pinned_connection&.requires_reloading?
       end
 
       # Clears reloadable connections from the pool and re-connects connections that
@@ -1142,6 +1138,17 @@ module ActiveRecord
               end
             end
           end
+        end
+
+        # Disconnects the pinned connection for a group action, once the action has
+        # released both of the pool's locks, as the connection's lock is taken
+        # before either of them:
+        #
+        # - #checkout takes it before the monitor.
+        # - A thread inside a transaction on the pinned connection holds it, and
+        #   may call a group action from there, which takes <tt>@reaper_lock</tt>.
+        def disconnect_pinned_connection(connection)
+          connection.lock.synchronize { connection.disconnect! }
         end
 
         # Take control of all existing connections so a "group" action such as
