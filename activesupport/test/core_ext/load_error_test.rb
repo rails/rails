@@ -20,6 +20,14 @@ class TestLoadError < ActiveSupport::TestCase
 
   def test_is_missing_with_nil_path
     error = LoadError.new(nil)
-    assert_nothing_raised { error.is_missing?("anything") }
+    assert_false error.is_missing?("anything")
+  end
+
+  def test_is_missing
+    error = assert_raises(LoadError) { load "missing_file_for_is_missing.rb" }
+
+    assert_true error.is_missing?("missing_file_for_is_missing.rb")
+    assert_true error.is_missing?("missing_file_for_is_missing")
+    assert_false error.is_missing?("another_file.rb")
   end
 end

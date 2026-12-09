@@ -4,8 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="turbo-visit-control" content="reload">
+  <meta name="csp-nonce" content="<%= content_security_policy_nonce %>">
   <title>Action Controller: Exception caught</title>
-  <style>
+  <style nonce="<%= content_security_policy_nonce %>">
     body {
       background-color: #FAFAFA;
       color: #333;
@@ -38,6 +39,22 @@
       padding: 0.5em 1.5em;
     }
 
+    header button {
+      appearance: none;
+      background-color: hsl(0 0% 0% / 0.2);
+      border: 0;
+      border-radius: 14px;
+      color: white;
+      float: right;
+      font-weight: 500;
+      height: 28px;
+      padding-inline: 14px;
+      margin: 0.35em 0;
+    }
+    header button:active {
+      background-color: hsl(0 0% 0% / 0.25);
+    }
+
     h1 {
       overflow-wrap: break-word;
       margin: 0.2em 0;
@@ -52,6 +69,30 @@
 
     code.traces {
       font-size: 11px;
+    }
+
+    .trace-container {
+      margin-top: 10px;
+    }
+
+    code.traces .trace {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .edit-icon {
+      width: 16px;
+      height: 16px;
+      display: flex;
+      font-size: 13px;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+    }
+
+    .edit-icon:hover {
+      scale: 1.05;
     }
 
     .response-heading, .request-heading {
@@ -89,6 +130,20 @@
       text-decoration: none;
       background: #C52F24;
       border-bottom: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    a.summary::before {
+      content: "▶";
+      font-size: 0.9em;
+      transition: transform 0.2s ease;
+      display: inline-block;
+    }
+
+    a.summary.expanded::before {
+      transform: rotate(90deg);
     }
 
     .details pre {
@@ -257,9 +312,12 @@
     <%= yield :style %>
   </style>
 
-  <script>
-    var toggle = function(id) {
+  <script nonce="<%= content_security_policy_nonce %>">
+    var toggle = function(id, element) {
       document.getElementById(id).classList.toggle('hidden');
+      if (element) {
+        element.classList.toggle('expanded');
+      }
       return false;
     }
     var show = function(id) {
@@ -268,17 +326,50 @@
     var hide = function(id) {
       document.getElementById(id).style.display = 'none';
     }
-    var toggleSessionDump = function() {
-      return toggle('session_dump');
-    }
-    var toggleEnvDump = function() {
-      return toggle('env_dump');
+    var copyAsText = function() {
+      const text = document.getElementById("exception-message-for-copy").value;
+
+      navigator.clipboard.writeText(text).then(() => {
+        const beforeText = this.innerText;
+        this.innerText = "Copied!"
+        setTimeout(() => this.innerText = beforeText, 1000)
+      })
     }
   </script>
 </head>
 <body>
 
   <%= yield %>
+  <textarea hidden id="exception-message-for-copy"><%= @exception_message_for_copy %></textarea>
 
+  <script nonce="<%= content_security_policy_nonce %>">
+    document.querySelectorAll('[data-toggle-traces]').forEach(el => {
+      el.addEventListener('click', event => {
+        event.preventDefault();
+
+        const actions = JSON.parse(event.currentTarget.dataset.toggleTraces);
+
+        show(actions.show);
+
+        for(const id of actions.hide) {
+          hide(id);
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-toggle]').forEach(el => {
+      el.addEventListener('click', event => {
+        event.preventDefault();
+
+        toggle(event.currentTarget.dataset.toggle, event.currentTarget);
+      });
+    });
+
+    document.querySelectorAll('[data-copy-on-click]').forEach(el => {
+      el.addEventListener('click', event => {
+        copyAsText.bind(event.currentTarget)();
+      });
+    });
+  </script>
 </body>
 </html>

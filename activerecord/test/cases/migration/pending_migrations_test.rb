@@ -6,6 +6,8 @@ require "active_support/core_ext/hash/deep_merge"
 module ActiveRecord
   class Migration
     class PendingMigrationsTest < ActiveRecord::TestCase
+      skip_under_ractor_proxy
+
       if current_adapter?(:SQLite3Adapter) && !in_memory_db?
         self.use_transactional_tests = false
 
@@ -24,7 +26,7 @@ module ActiveRecord
         end
 
         def run_migrations
-          migrator = Base.connection.migration_context
+          migrator = Base.connection_pool.migration_context
           capture(:stdout) { migrator.migrate }
         end
 
@@ -42,11 +44,6 @@ module ActiveRecord
         def test_errors_if_pending
           create_migration "01", "create_foo"
           assert_pending_migrations("01_create_foo.rb")
-        end
-
-        def test_errors_if_pending_with_deprecated_method
-          create_migration "01", "create_foo"
-          assert_deprecated_check_pending("01_create_foo.rb")
         end
 
         def test_checks_if_supported
@@ -92,25 +89,6 @@ module ActiveRecord
         end
 
         private
-          def assert_deprecated_check_pending(*expected_migrations)
-            2.times do
-              assert_raises ActiveRecord::PendingMigrationError do
-                assert_deprecated(ActiveRecord.deprecator) do
-                  ActiveRecord::Migration.check_pending!
-                end
-              end
-
-              error = assert_raises ActiveRecord::PendingMigrationError do
-                CheckPending.new(proc { flunk }).call({})
-              end
-
-              assert_includes error.message, "Migrations are pending."
-              expected_migrations.each do |migration|
-                assert_includes error.message, migration
-              end
-            end
-          end
-
           def assert_pending_migrations(*expected_migrations)
             2.times do
               assert_raises ActiveRecord::PendingMigrationError do

@@ -2,16 +2,18 @@
 
 module ActiveRecord
   module Type
-    class Serialized < DelegateClass(ActiveModel::Type::Value) # :nodoc:
+    class Serialized < ActiveSupport::Delegation::DelegateClass(ActiveModel::Type::Value) # :nodoc:
       undef to_yaml if method_defined?(:to_yaml)
 
       include ActiveModel::Type::Helpers::Mutable
+      include QueryPredicates::Decorator
 
       attr_reader :subtype, :coder
 
-      def initialize(subtype, coder)
+      def initialize(subtype, coder, comparable: false)
         @subtype = subtype
         @coder = coder
+        @comparable = comparable
         super(subtype)
       end
 
@@ -30,15 +32,24 @@ module ActiveRecord
         end
       end
 
-      def inspect
-        Kernel.instance_method(:inspect).bind_call(self)
-      end
+      define_method(:inspect, Kernel.instance_method(:inspect))
 
       def changed_in_place?(raw_old_value, value)
         return false if value.nil?
+
+        if @comparable
+          return deserialize(raw_old_value) != value
+        end
+
         raw_new_value = encoded(value)
-        raw_old_value.nil? != raw_new_value.nil? ||
+
+        return true if raw_old_value.nil? != raw_new_value.nil?
+
+        if subtype.mutable?
           subtype.changed_in_place?(raw_old_value, raw_new_value)
+        else
+          raw_old_value != subtype.serialize(raw_new_value)
+        end
       end
 
       def accessor
@@ -59,7 +70,16 @@ module ActiveRecord
         true
       end
 
+      def freezable? # :nodoc:
+        false
+      end
+
       private
+        # Prevent Ruby 4.0 "delegator does not forward private method" warning.
+        # Kernel#inspect calls instance_variables_to_inspect which, without this,
+        # triggers Delegator#respond_to_missing? for a private method.
+        define_method(:instance_variables_to_inspect, Kernel.instance_method(:instance_variables))
+
         def default_value?(value)
           value == coder.load(nil)
         end

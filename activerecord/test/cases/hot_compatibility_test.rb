@@ -4,12 +4,14 @@ require "cases/helper"
 require "support/connection_helper"
 
 class HotCompatibilityTest < ActiveRecord::TestCase
+  skip_under_ractor_proxy
+
   self.use_transactional_tests = false
   include ConnectionHelper
 
   setup do
     @klass = Class.new(ActiveRecord::Base) do
-      connection.create_table :hot_compatibilities, force: true do |t|
+      lease_connection.create_table :hot_compatibilities, force: true do |t|
         t.string :foo
         t.string :bar
       end
@@ -19,7 +21,8 @@ class HotCompatibilityTest < ActiveRecord::TestCase
   end
 
   teardown do
-    ActiveRecord::Base.connection.drop_table :hot_compatibilities
+    ActiveRecord::Base.lease_connection.drop_table :hot_compatibilities
+    @klass.reset_column_information
   end
 
   test "insert after remove_column" do
@@ -30,7 +33,7 @@ class HotCompatibilityTest < ActiveRecord::TestCase
     assert_equal 3, @klass.columns.length
 
     # remove one of them
-    @klass.connection.remove_column :hot_compatibilities, :bar
+    @klass.lease_connection.remove_column :hot_compatibilities, :bar
 
     # we still have 3 columns in the cache
     assert_equal 3, @klass.columns.length
@@ -45,7 +48,7 @@ class HotCompatibilityTest < ActiveRecord::TestCase
   test "update after remove_column" do
     record = @klass.create! foo: "foo"
     assert_equal 3, @klass.columns.length
-    @klass.connection.remove_column :hot_compatibilities, :bar
+    @klass.lease_connection.remove_column :hot_compatibilities, :bar
     assert_equal 3, @klass.columns.length
 
     record.reload
@@ -56,7 +59,84 @@ class HotCompatibilityTest < ActiveRecord::TestCase
     assert_equal "bar", record.foo
   end
 
-  if current_adapter?(:PostgreSQLAdapter) && ActiveRecord::Base.connection.prepared_statements
+  test "read a record loaded before remove_column and reset_column_information" do
+    @klass.create!(foo: "foo", bar: "bar")
+    record = @klass.first
+
+    @klass.lease_connection.remove_column :hot_compatibilities, :foo
+    @klass.reset_column_information
+    @klass.first
+
+    assert_equal "bar", record.bar
+    record.bar = "changed"
+    assert_equal "changed", record.bar
+  end
+
+  test "read a record loaded before add_column and reset_column_information" do
+    @klass.create!(foo: "foo", bar: "bar")
+    record = @klass.first
+
+    @klass.lease_connection.add_column :hot_compatibilities, :baz, :string
+    @klass.reset_column_information
+    @klass.first
+
+    assert_equal "foo", record.foo
+    assert_equal "bar", record.bar
+  end
+
+  test "read an added column on a record loaded with extra select columns" do
+    @klass.create!
+    record = @klass.select("hot_compatibilities.*, 1 AS one").first
+
+    @klass.lease_connection.add_column :hot_compatibilities, :baz, :string
+    @klass.reset_column_information
+    @klass.first
+
+    assert_nil record.baz
+    assert_equal 1, record.one
+  end
+
+  test "read a record loaded with extra select columns before reset_column_information" do
+    @klass.create!(foo: "foo", bar: "bar")
+    record = @klass.select("hot_compatibilities.*, 1 AS one").first
+
+    @klass.lease_connection.remove_column :hot_compatibilities, :foo
+    @klass.reset_column_information
+    @klass.first
+
+    assert_equal "bar", record.bar
+    assert_equal 1, record.one
+  end
+
+  test "read a declared attribute of a record loaded before add_column and reset_column_information" do
+    @klass.attribute :virtual, :string
+    @klass.create!(foo: "foo")
+    record = @klass.first
+    record.virtual = "virtual"
+
+    @klass.lease_connection.add_column :hot_compatibilities, :baz, :string
+    @klass.reset_column_information
+    @klass.first
+
+    assert_equal "virtual", record.virtual
+  end
+
+  test "read a declared attribute that moves back after reset_column_information" do
+    @klass.attribute :virtual, :string
+    @klass.create!(foo: "foo")
+    @klass.lease_connection.add_column :hot_compatibilities, :baz, :string
+    @klass.reset_column_information
+    record = @klass.first
+    record.virtual = "virtual"
+
+    @klass.lease_connection.remove_column :hot_compatibilities, :baz
+    @klass.reset_column_information
+    @klass.first
+
+    assert_equal "virtual", record.virtual
+  end
+
+  if current_adapter?(:PostgreSQLAdapter) && ActiveRecord::Base.lease_connection.prepared_statements
     test "cleans up after prepared statement failure in a transaction" do
       with_two_connections do |original_connection, ddl_connection|
         record = @klass.create! bar: "bar"
@@ -66,7 +146,7 @@ class HotCompatibilityTest < ActiveRecord::TestCase
           record.reload
         end
 
-        assert get_prepared_statement_cache(@klass.connection).any?,
+        assert_predicate get_prepared_statement_cache(@klass.lease_connection), :any?,
           "expected prepared statement cache to have something in it"
 
         # add a new column
@@ -78,7 +158,7 @@ class HotCompatibilityTest < ActiveRecord::TestCase
           end
         end
 
-        assert_empty get_prepared_statement_cache(@klass.connection),
+        assert_empty get_prepared_statement_cache(@klass.lease_connection),
           "expected prepared statement cache to be empty but it wasn't"
       end
     end
@@ -92,7 +172,7 @@ class HotCompatibilityTest < ActiveRecord::TestCase
           record.reload
         end
 
-        assert get_prepared_statement_cache(@klass.connection).any?,
+        assert_predicate get_prepared_statement_cache(@klass.lease_connection), :any?,
           "expected prepared statement cache to have something in it"
 
         # add a new column
@@ -108,7 +188,7 @@ class HotCompatibilityTest < ActiveRecord::TestCase
           end
         end
 
-        assert_empty get_prepared_statement_cache(@klass.connection),
+        assert_empty get_prepared_statement_cache(@klass.lease_connection),
           "expected prepared statement cache to be empty but it wasn't"
       end
     end

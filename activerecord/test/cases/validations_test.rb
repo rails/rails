@@ -20,7 +20,7 @@ class ValidationsTest < ActiveRecord::TestCase
     r = WrongReply.new
     r.title = "Wrong Create"
     assert_not_predicate r, :valid?
-    assert r.errors[:title].any?, "A reply with a bad title should mark that attribute as invalid"
+    assert_predicate r.errors[:title], :any?, "A reply with a bad title should mark that attribute as invalid"
     assert_equal ["is Wrong Create"], r.errors[:title], "A reply with a bad content should contain an error"
   end
 
@@ -33,7 +33,7 @@ class ValidationsTest < ActiveRecord::TestCase
     r.title = "Wrong Update"
     assert_not r.valid?, "Second validation should fail"
 
-    assert r.errors[:title].any?, "A reply with a bad title should mark that attribute as invalid"
+    assert_predicate r.errors[:title], :any?, "A reply with a bad title should mark that attribute as invalid"
     assert_equal ["is Wrong Update"], r.errors[:title], "A reply with a bad content should contain an error"
   end
 
@@ -157,6 +157,20 @@ class ValidationsTest < ActiveRecord::TestCase
     klass.validates_acceptance_of(:approved)
     topic = klass.create("approved" => true)
     assert topic["approved"]
+  end
+
+  def test_validating_a_column_that_was_not_selected_raises
+    Topic.validates_presence_of :title
+    topic = Topic.select(:id, :content).first
+
+    assert_raises(ActiveModel::MissingAttributeError) { topic.valid? }
+  end
+
+  def test_errors_on_an_attribute_that_is_not_a_column
+    topic = Topic.select(:id).first
+    topic.errors.add(:foo_bar, :invalid)
+
+    assert_equal ["Foo bar is invalid"], topic.errors.full_messages
   end
 
   def test_validators

@@ -24,15 +24,19 @@ module ActiveRecord
       end
 
       def test_quote_column_name
-        assert_equal "foo", @quoter.quote_column_name("foo")
+        assert_raises NotImplementedError do
+          @quoter.quote_column_name("foo")
+        end
       end
 
       def test_quote_table_name
-        assert_equal "foo", @quoter.quote_table_name("foo")
+        assert_raises NotImplementedError do
+          @quoter.quote_table_name("foo")
+        end
       end
 
       def test_quote_table_name_calls_quote_column_name
-        @quoter.extend(Module.new {
+        @quoter.class.extend(Module.new {
           def quote_column_name(string)
             "lol"
           end
@@ -185,20 +189,36 @@ module ActiveRecord
         assert_equal "'lo\\\\l'", @quoter.quote('lo\l')
       end
 
-      def test_quote_as_mb_chars_no_column
-        string = ActiveSupport::Multibyte::Chars.new('lo\l')
-        assert_equal "'lo\\\\l'", @quoter.quote(string)
+      def test_quote_duration
+        exception = assert_raises(TypeError) { @quoter.quote(30.minutes) }
+        assert_equal "can't quote ActiveSupport::Duration", exception.message
+      end
+    end
+
+    class QuotedNameCacheTest < ActiveRecord::TestCase
+      def test_quoted_names_are_not_cached_when_the_cache_is_full
+        adapter_class = ActiveRecord::Base.adapter_class
+
+        stub_const(Quoting::ClassMethods, :QUOTED_NAMES_CACHE_LIMIT, 0) do
+          assert_no_difference -> { adapter_class::QUOTED_COLUMN_NAMES.size } do
+            assert_includes adapter_class.quote_column_name("not_cached"), "not_cached"
+          end
+        end
       end
 
-      def test_quote_duration
-        expected = assert_deprecated(ActiveRecord.deprecator) { @quoter.quote(30.minutes) }
-        assert_equal "1800", expected
+      def test_quoted_names_are_not_cached_when_the_name_is_too_large
+        adapter_class = ActiveRecord::Base.adapter_class
+        name = "x" * 4_096
+
+        assert_no_difference -> { adapter_class::QUOTED_COLUMN_NAMES.size } do
+          assert_includes adapter_class.quote_column_name(name), name
+        end
       end
     end
 
     class TypeCastingTest < ActiveRecord::TestCase
       def setup
-        @conn = ActiveRecord::Base.connection
+        @conn = ActiveRecord::Base.lease_connection
       end
 
       def test_type_cast_symbol
@@ -246,7 +266,7 @@ module ActiveRecord
 
     class QuoteBooleanTest < ActiveRecord::TestCase
       def setup
-        @connection = ActiveRecord::Base.connection
+        @connection = ActiveRecord::Base.lease_connection
       end
 
       def test_quote_returns_frozen_string

@@ -11,7 +11,7 @@ class UnsignedTypeTest < ActiveRecord::AbstractMysqlTestCase
   end
 
   setup do
-    @connection = ActiveRecord::Base.connection
+    @connection = ActiveRecord::Base.lease_connection
     @connection.create_table("unsigned_types", force: true) do |t|
       t.integer :unsigned_integer, unsigned: true
       t.bigint  :unsigned_bigint,  unsigned: true
@@ -30,7 +30,7 @@ class UnsignedTypeTest < ActiveRecord::AbstractMysqlTestCase
     assert_equal expected, UnsignedType.find_by(unsigned_integer: 4294967295)
   end
 
-  test "minus value is out of range" do
+  test "minus value is out of range on create" do
     assert_raise(ActiveModel::RangeError) do
       UnsignedType.create(unsigned_integer: -10)
     end
@@ -45,12 +45,25 @@ class UnsignedTypeTest < ActiveRecord::AbstractMysqlTestCase
     end
   end
 
+  test "minus value is out of range on update" do
+    assert_raise(ActiveModel::RangeError) do
+      UnsignedType.create!.update(unsigned_integer: -10)
+    end
+    assert_raise(ActiveModel::RangeError) do
+      UnsignedType.create!.update(unsigned_bigint: -10)
+    end
+    assert_raise(ActiveRecord::RangeError) do
+      UnsignedType.create!.update(unsigned_float: -10.0)
+    end
+    assert_raise(ActiveRecord::RangeError) do
+      UnsignedType.create!.update(unsigned_decimal: -10.0)
+    end
+  end
+
   test "schema definition can use unsigned as the type" do
     @connection.change_table("unsigned_types") do |t|
       t.unsigned_integer :unsigned_integer_t
       t.unsigned_bigint  :unsigned_bigint_t
-      t.unsigned_float   :unsigned_float_t
-      t.unsigned_decimal :unsigned_decimal_t, precision: 10, scale: 2
     end
 
     @connection.columns("unsigned_types").select { |c| /^unsigned_/.match?(c.name) }.each do |column|

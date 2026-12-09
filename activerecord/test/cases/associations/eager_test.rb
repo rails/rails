@@ -54,7 +54,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
             :owners, :pets, :author_favorites, :jobs, :references, :subscribers, :subscriptions, :books,
             :developers, :projects, :developers_projects, :members, :memberships, :clubs, :sponsors,
             :pirates, :mateys, :sharded_blogs, :sharded_blog_posts, :sharded_comments, :sharded_blog_posts_tags,
-            :sharded_tags
+            :sharded_tags, :cpk_authors, :cpk_orders, :cpk_books, :cpk_order_agreements
 
   def test_eager_with_has_one_through_join_model_with_conditions_on_the_through
     member = Member.all.merge!(includes: :favorite_club).find(members(:some_other_guy).id)
@@ -91,7 +91,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   def test_loading_conditions_with_or
     posts = authors(:david).posts.references(:comments).merge(
       includes: :comments,
-      where: "comments.body like 'Normal%' OR comments.#{QUOTED_TYPE} = 'SpecialComment'"
+      where: "comments.body like 'Normal%' OR comments.#{ARTest::QUOTED_TYPE} = 'SpecialComment'"
     ).to_a
     assert_nil posts.detect { |p| p.author_id != authors(:david).id },
       "expected to find only david's posts"
@@ -227,6 +227,18 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_eager_loaded_has_many_association_without_primary_key_with_multiple_owners
+    blackbeard, redbeard = pirates(:blackbeard), pirates(:redbeard)
+    blackbeard.mateys.create!(target: blackbeard, weight: 20)
+    redbeard.mateys.create!(target: blackbeard, weight: 30)
+
+    pirates = Pirate.where(id: [blackbeard, redbeard]).order(:id)
+    expected = pirates.map { |pirate| pirate.mateys.order(:weight).map(&:attributes) }
+    eager_loaded = pirates.eager_load(:mateys).order("mateys.weight")
+
+    assert_equal expected, eager_loaded.map { |pirate| pirate.mateys.map(&:attributes) }
+  end
+
   def test_type_cast_in_where_references_association_name
     parent = comments(:greetings)
     child = parent.children.create!(label: "child", body: "hi", post_id: parent.post_id)
@@ -299,12 +311,12 @@ class EagerAssociationTest < ActiveRecord::TestCase
     second_category = Category.create! name: "Second!", posts: [post]
 
     categories = Category.where(id: [first_category.id, second_category.id]).includes(posts: :special_comments)
-    assert_equal categories.map { |category| category.posts.first.special_comments.loaded? }, [true, true]
+    assert_equal [true, true], categories.map { |category| category.posts.first.special_comments.loaded? }
   end
 
   def test_finding_with_includes_on_has_many_association_with_same_include_includes_only_once
     author_id = authors(:david).id
-    author = assert_queries(3) { Author.all.merge!(includes: { posts_with_comments: :comments }).find(author_id) } # find the author, then find the posts, then find the comments
+    author = assert_queries_count(3) { Author.all.merge!(includes: { posts_with_comments: :comments }).find(author_id) } # find the author, then find the posts, then find the comments
     author.posts_with_comments.each do |post_with_comments|
       assert_equal post_with_comments.comments.length, post_with_comments.comments.count
       assert_nil post_with_comments.comments.to_a.uniq!
@@ -315,7 +327,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
     author = authors(:david)
     post = author.post_about_thinking_with_last_comment
     last_comment = post.last_comment
-    author = assert_queries(3) { Author.all.merge!(includes: { post_about_thinking_with_last_comment: :last_comment }).find(author.id) } # find the author, then find the posts, then find the comments
+    author = assert_queries_count(3) { Author.all.merge!(includes: { post_about_thinking_with_last_comment: :last_comment }).find(author.id) } # find the author, then find the posts, then find the comments
     assert_no_queries do
       assert_equal post, author.post_about_thinking_with_last_comment
       assert_equal last_comment, author.post_about_thinking_with_last_comment.last_comment
@@ -326,7 +338,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
     post = posts(:welcome)
     author = post.author
     author_address = author.author_address
-    post = assert_queries(3) { Post.all.merge!(includes: { author_with_address: :author_address }).find(post.id) } # find the post, then find the author, then find the address
+    post = assert_queries_count(3) { Post.all.merge!(includes: { author_with_address: :author_address }).find(post.id) } # find the post, then find the author, then find the address
     assert_no_queries do
       assert_equal author, post.author_with_address
       assert_equal author_address, post.author_with_address.author_address
@@ -336,17 +348,26 @@ class EagerAssociationTest < ActiveRecord::TestCase
   def test_finding_with_includes_on_null_belongs_to_association_with_same_include_includes_only_once
     post = posts(:welcome)
     post.update!(author: nil)
-    post = assert_queries(1) { Post.all.merge!(includes: { author_with_address: :author_address }).find(post.id) }
+    post = assert_queries_count(1) { Post.all.merge!(includes: { author_with_address: :author_address }).find(post.id) }
     # find the post, then find the author which is null so no query for the author or address
     assert_no_queries do
       assert_nil post.author_with_address
     end
   end
 
+  def test_finding_with_includes_on_null_composite_belongs_to_association_includes_only_once
+    book = cpk_books(:cpk_great_author_first_book)
+    book.update_columns(shop_id: nil, order_id: nil)
+    book = assert_queries_count(1) { Cpk::Book.all.merge!(includes: :order).find(book.id) }
+    assert_no_queries do
+      assert_nil book.order
+    end
+  end
+
   def test_finding_with_includes_on_null_belongs_to_polymorphic_association
     sponsor = sponsors(:moustache_club_sponsor_for_groucho)
     sponsor.update!(sponsorable: nil)
-    sponsor = assert_queries(1) { Sponsor.all.merge!(includes: :sponsorable).find(sponsor.id) }
+    sponsor = assert_queries_count(1) { Sponsor.all.merge!(includes: :sponsorable).find(sponsor.id) }
     assert_no_queries do
       assert_nil sponsor.sponsorable
     end
@@ -355,7 +376,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   def test_finding_with_includes_on_empty_polymorphic_type_column
     sponsor = sponsors(:moustache_club_sponsor_for_groucho)
     sponsor.update!(sponsorable_type: "", sponsorable_id: nil) # sponsorable_type column might be declared NOT NULL
-    sponsor = assert_queries(1) do
+    sponsor = assert_queries_count(1) do
       assert_nothing_raised { Sponsor.all.merge!(includes: :sponsorable).find(sponsor.id) }
     end
     assert_no_queries do
@@ -379,7 +400,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   # Regression test for 21c75e5
   def test_nested_loading_does_not_raise_exception_when_association_does_not_exist
     assert_nothing_raised do
-      Post.all.merge!(includes: { author: :author_addresss }).find(posts(:authorless).id)
+      Post.all.merge!(includes: { author: :non_existing_association }).find(posts(:authorless).id)
     end
   end
 
@@ -497,22 +518,20 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_association_loading_with_belongs_to_and_conditions_string_with_quoted_table_name
-    quoted_posts_id = Comment.connection.quote_table_name("posts") + "." + Comment.connection.quote_column_name("id")
     assert_nothing_raised do
-      Comment.includes(:post).references(:posts).where("#{quoted_posts_id} = ?", 4)
+      Comment.includes(:post).references(:posts).where("#{quote_table_name("posts.id")} = ?", 4)
     end
   end
 
   def test_eager_association_loading_with_belongs_to_and_order_string_with_unquoted_table_name
     assert_nothing_raised do
-      Comment.all.merge!(includes: :post, order: "posts.id").to_a
+      Comment.includes(:post).references(:posts).order("posts.id")
     end
   end
 
   def test_eager_association_loading_with_belongs_to_and_order_string_with_quoted_table_name
-    quoted_posts_id = Comment.connection.quote_table_name("posts") + "." + Comment.connection.quote_column_name("id")
     assert_nothing_raised do
-      Comment.includes(:post).references(:posts).order(quoted_posts_id)
+      Comment.includes(:post).references(:posts).order(quote_table_name("posts.id"))
     end
   end
 
@@ -572,7 +591,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
 
     Subscription.create!(subscriber_id: "PL", book_id: b.id)
     s.reload
-    s.book_ids = s.book_ids
+    assert_equal [b.id], s.book_ids
   end
 
   def test_eager_load_has_many_through_with_string_keys
@@ -615,6 +634,14 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal [comments(:does_it_hurt)], assert_no_queries { author.special_post_comments }
   end
 
+  def test_preloading_sti_keeps_type_condition_when_association_scope_has_a_type_condition
+    post = Post.preload(:special_comments_except_sub, :special_comments_except_sub_ratings).find(posts(:sti_comments).id)
+
+    assert_equal [comments(:eager_sti_on_associations_s_comment1), comments(:eager_sti_on_associations_s_comment2)],
+      assert_no_queries { post.special_comments_except_sub.sort_by(&:id) }
+    assert_equal [ratings(:special_comment_rating)], assert_no_queries { post.special_comments_except_sub_ratings.to_a }
+  end
+
   def test_preloading_with_has_one_through_an_sti_with_after_initialize
     author_a = Author.create!(name: "A")
     author_b = Author.create!(name: "B")
@@ -638,6 +665,70 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_preloading_nested_association_under_already_preloaded_has_many_through
+    author = Author.preload(:comments, comments: :ratings).find(authors(:david).id)
+
+    assert_no_queries do
+      assert_equal 3, author.comments.sum { |comment| comment.ratings.size }
+    end
+  end
+
+  def test_preloading_nested_association_under_ordered_has_many_through_loaded_on_some_owners
+    loaded_author = authors(:david)
+    loaded_author.comments_desc.load
+    other_author = Author.create!(name: "alice")
+    other_author.posts.create!(title: "Hello", body: "World").comments.create!([{ body: "Nice" }, { body: "Great" }])
+
+    ActiveRecord::Associations::Preloader.new(records: [loaded_author, other_author], associations: { comments_desc: :ratings }).call
+
+    assert_no_queries do
+      assert_equal 3, loaded_author.comments_desc.sum { |comment| comment.ratings.size }
+      assert_equal 0, other_author.comments_desc.sum { |comment| comment.ratings.size }
+    end
+  end
+
+  def test_preloading_ordered_nested_has_many_through_keeps_the_order_across_its_through_records
+    author = Author.create!(name: "alice")
+    author.posts.create!(title: "Hello", body: "World").comments.create!(body: "Nice").ratings.create!([{ value: 5 }, { value: 1 }])
+    author.posts.create!(title: "Bye", body: "World").comments.create!(body: "Great").ratings.create!([{ value: 4 }, { value: 2 }])
+
+    preloaded = Author.preload(:ratings_desc).find(author.id).ratings_desc
+
+    assert_equal [5, 4, 2, 1], preloaded.map(&:value)
+  end
+
+  def test_preloading_nested_association_under_has_many_through_with_two_objects_for_the_same_owner
+    category = Category.find(categories(:general).id)
+    category.categorizations.create!(author: authors(:david), post: posts(:thinking))
+    loaded_author, other_copy = category.authors.load.select { |author| author.id == authors(:david).id }
+    assert_not_same loaded_author, other_copy
+    loaded_author.comments.load
+
+    categorization = category.categorizations.preload(category: { authors: { comments: :ratings } }).first
+
+    assert_same category, categorization.category
+
+    assert_no_queries do
+      assert_equal 3, loaded_author.comments.sum { |comment| comment.ratings.size }
+      assert_equal 3, other_copy.comments.sum { |comment| comment.ratings.size }
+    end
+  end
+
+  def test_preloading_ordered_nested_has_many_through_with_a_new_record_in_a_loaded_source
+    persisted = developers(:david).project_developers_by_salary.map(&:salary)
+    developer = Developer.find(developers(:david).id)
+    developer.contracts.create!(company: companies(:first_firm))
+    project = developer.projects.load.first
+    project.developers_by_salary.load
+    project.developers_by_salary.build(name: "alice", salary: 1_000_000)
+    project.developers_by_salary.build(name: "bob", salary: 2_000_000)
+
+    contract = developer.contracts.preload(developer: :project_developers_by_salary).first
+
+    assert_same developer, contract.developer
+    assert_equal [*persisted, 1_000_000, 2_000_000], developer.project_developers_by_salary.map(&:salary)
+  end
+
   def test_eager_with_has_many_through_an_sti_join_model_with_conditions_on_both
     author = Author.all.merge!(includes: :special_nonexistent_post_comments, order: "authors.id").first
     assert_equal [], author.special_nonexistent_post_comments
@@ -657,6 +748,19 @@ class EagerAssociationTest < ActiveRecord::TestCase
     author_comments = Author.all.merge!(includes: :comments_with_include).find(authors(:david).id).comments_with_include.to_a
     assert_no_queries do
       author_comments.first.post.title
+    end
+  end
+
+  def test_preload_has_many_through_with_conditions_and_preload_or_eager_load_in_scope
+    expected = authors(:david).comments_with_include.map { |comment| [comment.id, comment.ratings.map(&:id).sort] }.sort
+    assert expected.any? { |_, ratings| ratings.any? }
+
+    [:comments_with_preload, :comments_with_eager_load].each do |association|
+      comments = Author.preload(association).find(authors(:david).id).public_send(association).to_a
+      assert comments.all? { |comment| comment.association(:ratings).loaded? }
+      assert_no_queries do
+        assert_equal expected, comments.map { |comment| [comment.id, comment.ratings.map(&:id).sort] }.sort
+      end
     end
   end
 
@@ -704,7 +808,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_with_has_many_and_limit_and_high_offset_and_multiple_array_conditions
-    assert_queries(1) do
+    assert_queries_count(1) do
       posts = Post.references(:authors, :comments).
         merge(includes: [ :author, :comments ], limit: 2, offset: 10,
           where: [ "authors.name = ? and comments.body = ?", "David", "go wild" ]).to_a
@@ -713,7 +817,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_with_has_many_and_limit_and_high_offset_and_multiple_hash_conditions
-    assert_queries(1) do
+    assert_queries_count(1) do
       posts = Post.all.merge!(includes: [ :author, :comments ], limit: 2, offset: 10,
         where: { "authors.name" => "David", "comments.body" => "go wild" }).to_a
       assert_equal 0, posts.size
@@ -772,7 +876,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
     posts =
       authors(:david).posts
         .includes(:comments)
-        .where("comments.body like 'Normal%' OR comments.#{QUOTED_TYPE}= 'SpecialComment'")
+        .where("comments.body like 'Normal%' OR comments.#{ARTest::QUOTED_TYPE}= 'SpecialComment'")
         .references(:comments)
         .limit(2)
         .to_a
@@ -780,7 +884,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
 
     count =
       Post.includes(:comments, :author)
-        .where("authors.name = 'David' AND (comments.body like 'Normal%' OR comments.#{QUOTED_TYPE}= 'SpecialComment')")
+        .where("authors.name = 'David' AND (comments.body like 'Normal%' OR comments.#{ARTest::QUOTED_TYPE}= 'SpecialComment')")
         .references(:authors, :comments)
         .limit(2)
         .count
@@ -790,7 +894,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   def test_eager_with_has_many_and_limit_and_scoped_conditions_on_the_eagers
     posts = nil
     Post.includes(:comments)
-      .where("comments.body like 'Normal%' OR comments.#{QUOTED_TYPE}= 'SpecialComment'")
+      .where("comments.body like 'Normal%' OR comments.#{ARTest::QUOTED_TYPE}= 'SpecialComment'")
       .references(:comments)
       .scoping do
       posts = authors(:david).posts.limit(2).to_a
@@ -798,7 +902,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
 
     Post.includes(:comments, :author)
-      .where("authors.name = 'David' AND (comments.body like 'Normal%' OR comments.#{QUOTED_TYPE}= 'SpecialComment')")
+      .where("authors.name = 'David' AND (comments.body like 'Normal%' OR comments.#{ARTest::QUOTED_TYPE}= 'SpecialComment')")
       .references(:authors, :comments)
       .scoping do
       count = Post.limit(2).count
@@ -816,7 +920,8 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_with_inheritance
-    SpecialPost.all.merge!(includes: [ :comments ]).to_a
+    posts = SpecialPost.all.merge!(includes: [ :comments ]).to_a
+    assert_equal 1, posts.size
   end
 
   def test_eager_has_one_with_association_inheritance
@@ -880,11 +985,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
     error = assert_raise(ActiveRecord::AssociationNotFoundError) {
       Post.all.merge!(includes: :taggingz).find(6)
     }
-    if error.respond_to?(:detailed_message)
-      assert_match "Did you mean?  tagging", error.detailed_message
-    else
-      assert_match "Did you mean?  tagging\n", error.message
-    end
+    assert_match "Did you mean?  tagging", error.detailed_message
   end
 
   def test_eager_has_many_through_with_order
@@ -995,6 +1096,13 @@ class EagerAssociationTest < ActiveRecord::TestCase
     )
   end
 
+  def test_limited_eager_with_fallback_order
+    posts = Post.includes(:author, :comments).where("authors.name" => "David").limit(2).offset(1)
+
+    assert_equal posts(:thinking, :sti_comments), posts.fallback_order("UPPER(posts.title)").to_a
+    assert_equal posts(:sti_post_and_comments, :sti_comments), posts.fallback_order("UPPER(posts.title) DESC").to_a
+  end
+
   def test_limited_eager_with_multiple_order_columns
     assert_equal(
       posts(:thinking, :sti_comments),
@@ -1031,11 +1139,6 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_with_multiple_associations_with_same_table_has_many_and_habtm
-    # Eager includes of has many and habtm associations aren't necessarily sorted in the same way
-    def assert_equal_after_sort(item1, item2, item3 = nil)
-      assert_equal(item1.sort { |a, b| a.id <=> b.id }, item2.sort { |a, b| a.id <=> b.id })
-      assert_equal(item3.sort { |a, b| a.id <=> b.id }, item2.sort { |a, b| a.id <=> b.id }) if item3
-    end
     # Test regular association, association with conditions, association with
     # STI, and association with conditions assured not to be true
     post_types = [:posts, :other_posts, :special_posts]
@@ -1091,7 +1194,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_with_floating_point_numbers
-    assert_queries(2) do
+    assert_queries_count(2) do
       # Before changes, the floating-point numbers will be interpreted as table names and will cause this to run in one query
       Comment.all.merge!(where: "123.456 = 123.456", includes: :post).to_a
     end
@@ -1146,43 +1249,23 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_association_loading_notification
-    notifications = messages_for("instantiation.active_record") do
+    notification = assert_notification("instantiation.active_record", class_name: Developer.name) do
       Developer.all.merge!(includes: "projects", where: { "developers_projects.access_level" => 1 }, limit: 5).to_a.size
     end
 
-    message = notifications.first
-    payload = message.last
     count = Developer.all.merge!(includes: "projects", where: { "developers_projects.access_level" => 1 }, limit: 5).to_a.size
 
     # eagerloaded row count should be greater than just developer count
-    assert_operator payload[:record_count], :>, count
-    assert_equal Developer.name, payload[:class_name]
+    assert_operator notification.payload[:record_count], :>, count
   end
 
   def test_base_messages
-    notifications = messages_for("instantiation.active_record") do
-      Developer.all.to_a
-    end
-    message = notifications.first
-    payload = message.last
-
-    assert_equal Developer.all.to_a.count, payload[:record_count]
-    assert_equal Developer.name, payload[:class_name]
-  end
-
-  def messages_for(name)
-    notifications = []
-    ActiveSupport::Notifications.subscribe(name) do |*args|
-      notifications << args
-    end
-    yield
-    notifications
-  ensure
-    ActiveSupport::Notifications.unsubscribe(name)
+    expected_payload = { record_count: Developer.all.to_a.count, class_name: Developer.name }
+    assert_notification("instantiation.active_record", expected_payload) { Developer.all.to_a }
   end
 
   def test_load_with_sti_sharing_association
-    assert_queries(2) do # should not do 1 query per subclass
+    assert_queries_count(2) do # should not do 1 query per subclass
       Comment.includes(:post).to_a
     end
   end
@@ -1202,7 +1285,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_loading_with_order_on_joined_table_preloads
-    posts = assert_queries(2) do
+    posts = assert_queries_count(2) do
       Post.all.merge!(joins: :comments, includes: :author, order: "comments.id DESC").to_a
     end
     assert_equal posts(:eager_other), posts[2]
@@ -1210,21 +1293,267 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_loading_with_conditions_on_joined_table_preloads
-    posts = assert_queries(2) do
+    posts = assert_queries_count(2) do
       Post.all.merge!(select: "distinct posts.*", includes: :author, joins: [:comments], where: "comments.body like 'Thank you%'", order: "posts.id").to_a
     end
     assert_equal [posts(:welcome)], posts
     assert_equal authors(:david), assert_no_queries { posts[0].author }
 
-    posts = assert_queries(2) do
+    posts = assert_queries_count(2) do
       Post.all.merge!(includes: :author, joins: { taggings: :tag }, where: "tags.name = 'General'", order: "posts.id").to_a
     end
     assert_equal posts(:welcome, :thinking), posts
 
-    posts = assert_queries(2) do
+    posts = assert_queries_count(2) do
       Post.all.merge!(includes: :author, joins: { taggings: { tag: :taggings } }, where: "taggings_tags.super_tag_id=2", order: "posts.id").to_a
     end
     assert_equal posts(:welcome, :thinking), posts
+  end
+
+  def test_preload_unscoped_and_scoped_has_many_through_on_the_same_through_association
+    author = Author.create!(name: "Preload Test")
+    Categorization.create!(author: author, post: posts(:thinking), category: categories(:general))
+    Categorization.create!(author: author, post: posts(:welcome), category: categories(:technology))
+    Categorization.create!(author: author, post: posts(:welcome), category: categories(:cooking))
+
+    author_with_preloads = Author.preload(:categories, :categories_like_general).find(author.id)
+    assert_equal 3, author_with_preloads.categories.size
+    assert_equal [categories(:general)], author_with_preloads.categories_like_general
+
+    author_with_preloads = Author.preload(:categories_like_general, :categories).find(author.id)
+    assert_equal [categories(:general)], author_with_preloads.categories_like_general
+    assert_equal 3, author_with_preloads.categories.size
+  end
+
+  def test_preload_scoped_has_many_through_reuses_eager_loaded_source_records
+    author = Author.create!(name: "Preload Test")
+    Categorization.create!(author: author, post: posts(:thinking), category: categories(:general))
+
+    author_with_preloads = assert_queries_count(2) do
+      Author.preload(:categories_like_general).find(author.id)
+    end
+    assert_no_queries do
+      assert_equal [categories(:general)], author_with_preloads.categories_like_general
+    end
+  end
+
+  def test_preload_scoped_has_many_through_without_conditions_reuses_loaded_source_records
+    author = authors(:david)
+    expected = author.unique_categorized_posts.to_a
+
+    author_with_preloads = assert_queries_count(3) do
+      Author.preload(:categorized_posts, :unique_categorized_posts).find(author.id)
+    end
+    assert_no_queries do
+      assert_equal expected, author_with_preloads.unique_categorized_posts
+    end
+  end
+
+  def test_preload_ordered_has_many_through_after_unordered_one_on_the_same_through_association
+    author = Author.create!(name: "Preload Test")
+    Categorization.create!(author: author, post: posts(:thinking), category: categories(:general))
+    Categorization.create!(author: author, post: posts(:welcome), category: categories(:general))
+    expected = [posts(:thinking), posts(:welcome)]
+
+    author_with_preloads = Author.preload(:categorized_posts, :categorized_posts_desc).find(author.id)
+    assert_equal expected, author_with_preloads.categorized_posts_desc
+  end
+
+  def test_preload_customized_has_many_through_after_uncustomized_one_on_the_same_through_association
+    author = Author.create!(name: "Preload Test")
+    Categorization.create!(author: author, post: posts(:welcome), category: categories(:general))
+    Categorization.create!(author: author, post: posts(:authorless), category: categories(:general))
+
+    %i[commented_categorized_posts readonly_categorized_posts first_categorized_posts].each do |association|
+      expected = Author.preload(association).find(author.id).public_send(association).to_a
+      preloaded = Author.preload(:categorized_posts, association).find(author.id).public_send(association)
+
+      assert_equal expected, preloaded, association
+      assert_equal expected.map(&:readonly?), preloaded.map(&:readonly?), association
+    end
+  end
+
+  def test_preload_customized_nested_has_many_through_after_uncustomized_one_on_the_same_through_association
+    %i[post_categories_desc readonly_post_categories].each do |association|
+      expected = authors(:david).public_send(association).to_a
+      preloaded = Author.preload(:post_categories, association).find(authors(:david).id).public_send(association)
+
+      assert_equal expected, preloaded, association
+      assert_equal expected.map(&:readonly?), preloaded.map(&:readonly?), association
+    end
+  end
+
+  def test_preload_readonly_filtered_has_many_through
+    Rating.create!(comment: comments(:greetings), value: 1)
+
+    %i[readonly_welcome_post_comments readonly_plain_comment_ratings].each do |association|
+      expected = authors(:david).public_send(association).sort_by(&:id)
+      assert_not_empty expected, association
+
+      preloaded = Author.preload(association).find(authors(:david).id).public_send(association).sort_by(&:id)
+
+      assert_equal expected, preloaded, association
+      preloaded.each { |record| assert_predicate record, :readonly?, association }
+    end
+  end
+
+  def test_preload_filtered_has_many_through_a_nested_one_after_a_sibling
+    Rating.create!(comment: comments(:greetings), value: 9)
+    expected = authors(:david).good_ratings.to_a
+    assert_not_empty expected
+
+    assert_equal expected, Author.preload(:post_comment_ratings, :good_ratings).find(authors(:david).id).good_ratings
+  end
+
+  # The nested through's own conditions need its through table, so the source
+  # records its through scope eager loads are reused rather than queried alone.
+  def test_preload_filtered_has_many_through_a_nested_one_filtered_on_its_through_table
+    Rating.create!(comment: comments(:greetings), value: 9)
+    Rating.create!(comment: comments(:greetings), value: 1)
+    expected = authors(:david).good_welcome_post_ratings.to_a
+    assert_equal [9], expected.map(&:value)
+
+    assert_equal expected, Author.preload(:good_welcome_post_ratings).find(authors(:david).id).good_welcome_post_ratings
+  end
+
+  # The nested through loads the comments with its own query, which loads their
+  # ratings without the condition of the outer association.
+  def test_preload_filtered_has_many_through_a_nested_one_loading_the_source_records
+    Rating.create!(comment: comments(:greetings), value: 9)
+    Rating.create!(comment: comments(:greetings), value: 1)
+
+    %i[good_ratings_of_comments_with_preload good_ratings_of_comments_with_eager_load].each do |association|
+      preloaded = Author.preload(association).find(authors(:david).id).public_send(association)
+      assert_equal [9], preloaded.map(&:value), association
+    end
+  end
+
+  def test_preload_has_many_through_with_fallback_order
+    author = Author.create!(name: "Preload Test")
+    [posts(:welcome), posts(:sti_post_and_comments), posts(:sti_comments), posts(:thinking)].each do |post|
+      Categorization.create!(author: author, post: post, category: categories(:general))
+    end
+    expected = [posts(:sti_post_and_comments), posts(:sti_comments), posts(:thinking), posts(:welcome)]
+
+    assert_equal expected, Author.preload(:categorized_posts_by_default_desc).find(author.id).categorized_posts_by_default_desc
+    assert_equal expected, Author.preload(:categorized_posts, :categorized_posts_by_default_desc).find(author.id).categorized_posts_by_default_desc
+    assert_equal expected.map(&:id), Author.preload(:categorized_posts_with_fallback_order_scope).find(author.id).categorized_posts_with_fallback_order_scope.map(&:id)
+
+    expected = [posts(:sti_post_and_comments), posts(:sti_comments), posts(:welcome)]
+    assert_equal expected, Author.preload(:popular_categorized_posts_by_default_desc).find(author.id).popular_categorized_posts_by_default_desc
+    assert_equal expected, Author.preload(:popular_categorized_posts_reordered_by_default_desc).find(author.id).popular_categorized_posts_reordered_by_default_desc
+  end
+
+  def test_preload_has_many_through_with_fallback_order_keeps_the_explicit_order_of_the_through_association
+    author = Author.create!(name: "Preload Test")
+    expected = [posts(:welcome), posts(:sti_comments), posts(:thinking)]
+    expected.each do |post|
+      Categorization.create!(author: author, post: post, category: categories(:general))
+    end
+
+    assert_equal expected, author.ordered_categorized_posts_by_default_desc.to_a
+    assert_equal expected, Author.preload(:ordered_categorized_posts_by_default_desc).find(author.id).ordered_categorized_posts_by_default_desc
+  end
+
+  def test_preload_has_many_through_with_conditions_on_the_through_table_and_order_on_the_source_table
+    author = Author.create!(name: "Preload Test")
+    [categories(:technology), categories(:cooking), categories(:general)].each do |category|
+      Categorization.create!(author: author, post: posts(:welcome), category: category, special: true)
+    end
+    expected = [categories(:cooking), categories(:general), categories(:technology)]
+
+    assert_equal expected, author.special_categories_by_name.to_a
+    assert_equal expected, Author.preload(:special_categories_by_name).find(author.id).special_categories_by_name
+  end
+
+  def test_preload_has_many_through_with_conditions_on_the_through_and_source_tables_and_order_on_the_source_table
+    author = Author.create!(name: "Preload Test")
+    [categories(:technology), categories(:cooking), categories(:general)].each do |category|
+      Categorization.create!(author: author, post: posts(:welcome), category: category, special: true)
+    end
+    expected = [categories(:cooking), categories(:technology)]
+
+    assert_equal expected, author.special_categories_except_general_by_name.to_a
+    assert_equal expected, Author.preload(:special_categories_except_general_by_name).find(author.id).special_categories_except_general_by_name
+  end
+
+  def test_preload_has_many_through_with_source_type_ignores_other_types_in_loaded_through_records
+    tag = tags(:general)
+    expected = tag.tagged_posts.sort_by(&:id)
+    assert tag.taggings.any? { |tagging| tagging.taggable_type == "FakeModel" }
+
+    tag_with_preloads = assert_queries_count(3) do
+      Tag.preload(:taggings, :tagged_posts).find(tag.id)
+    end
+    assert_no_queries do
+      assert_equal expected, tag_with_preloads.tagged_posts.sort_by(&:id)
+    end
+  end
+
+  def test_preload_has_one_through_with_symbol_source_type_and_loaded_through_record
+    club = clubs(:moustache_club)
+    expected = club.sponsored_member
+    assert_not_nil expected
+
+    club_with_preloads = Club.preload(:sponsor, :sponsored_member).find(club.id)
+    assert_no_queries do
+      assert_equal expected, club_with_preloads.sponsored_member
+    end
+  end
+
+  def test_preload_has_many_through_with_source_type_and_conditions_ignores_loaded_source_records
+    tag = tags(:blue)
+    expected = tag.tagged_posts_by_bob.to_a
+    assert_not_equal tag.tagged_posts.to_a, expected
+
+    tag_with_preloads = Tag.preload(taggings: :taggable).preload(:tagged_posts_by_bob).find(tag.id)
+    assert_no_queries do
+      assert_equal expected, tag_with_preloads.tagged_posts_by_bob
+    end
+  end
+
+  def test_preload_has_many_through_with_source_type_and_conditions_on_through_table
+    tags = Tag.where(id: [tags(:misc).id, tags(:blue).id]).order(:id).to_a
+    assert_equal [[], [posts(:misc_by_bob)]], tags.map { |tag| tag.second_tagged_posts.to_a }
+
+    tags_with_preloads = Tag.where(id: tags.map(&:id)).order(:id)
+    assert_queries_count(2) do
+      assert_equal [[], [posts(:misc_by_bob)]], tags_with_preloads.preload(:second_tagged_posts).map { |tag| tag.second_tagged_posts.to_a }
+    end
+  end
+
+  def test_preload_has_many_through_with_source_type_and_conditions_and_preload_in_scope
+    post = posts(:misc_by_bob)
+    expected = post.taggings.map { |tagging| [tagging.id, tagging.taggable] }.sort_by(&:first)
+    assert_not_empty expected
+
+    posts = Tag.preload(:second_tagged_posts_with_taggings).find(tags(:blue).id).second_tagged_posts_with_taggings.to_a
+    assert_equal [post], posts
+    assert_no_queries do
+      assert_equal expected, posts.first.taggings.map { |tagging| [tagging.id, tagging.taggable] }.sort_by(&:first)
+    end
+  end
+
+  def test_preload_has_many_through_with_source_type_and_conditions_on_through_and_source_tables_ignores_loaded_through_records
+    tag = tags(:blue)
+    expected = [posts(:misc_by_bob), posts(:other_by_bob)]
+    assert_equal expected, tag.first_tagged_posts_by_bob.sort_by(&:id)
+
+    tag_with_preloads = Tag.preload(taggings: :taggable).preload(:first_tagged_posts_by_bob).find(tag.id)
+    assert_no_queries do
+      assert_equal expected, tag_with_preloads.first_tagged_posts_by_bob.sort_by(&:id)
+    end
+  end
+
+  def test_preload_has_many_through_with_disable_joins_and_conditions_ignores_loaded_source_records
+    author = authors(:david)
+    expected = author.no_joins_good_ratings.to_a
+    assert_not_equal author.ratings.to_a, expected
+
+    author_with_preloads = Author.preload(comments: :ratings).preload(:no_joins_good_ratings).find(author.id)
+    assert_no_queries do
+      assert_equal expected, author_with_preloads.no_joins_good_ratings
+    end
   end
 
   def test_preload_has_many_with_association_condition_and_default_scope
@@ -1240,13 +1569,13 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_loading_with_conditions_on_string_joined_table_preloads
-    posts = assert_queries(2) do
+    posts = assert_queries_count(2) do
       Post.all.merge!(select: "distinct posts.*", includes: :author, joins: "INNER JOIN comments on comments.post_id = posts.id", where: "comments.body like 'Thank you%'", order: "posts.id").to_a
     end
     assert_equal [posts(:welcome)], posts
     assert_equal authors(:david), assert_no_queries { posts[0].author }
 
-    posts = assert_queries(2) do
+    posts = assert_queries_count(2) do
       Post.all.merge!(select: "distinct posts.*", includes: :author, joins: ["INNER JOIN comments on comments.post_id = posts.id"], where: "comments.body like 'Thank you%'", order: "posts.id").to_a
     end
     assert_equal [posts(:welcome)], posts
@@ -1254,7 +1583,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_loading_with_select_on_joined_table_preloads
-    posts = assert_queries(2) do
+    posts = assert_queries_count(2) do
       Post.all.merge!(select: "posts.*, authors.name as author_name", includes: :comments, joins: :author, order: "posts.id").to_a
     end
     assert_equal "David", posts[0].author_name
@@ -1262,7 +1591,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   def test_eager_loading_with_conditions_on_join_model_preloads
-    authors = assert_queries(2) do
+    authors = assert_queries_count(2) do
       Author.all.merge!(includes: :author_address, joins: :comments, where: "posts.title like 'Welcome%'").to_a
     end
     assert_equal authors(:david), authors[0]
@@ -1294,6 +1623,12 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_preloading_has_many_without_selecting_the_owner_key
+    firm = Firm.select(:id).preload(:clients_using_primary_key).find(companies(:first_firm).id)
+
+    assert_no_queries { assert_empty firm.clients_using_primary_key }
+  end
+
   def test_include_has_many_using_primary_key
     expected = Firm.find(1).clients_using_primary_key.sort_by(&:name)
     firm = Firm.all.merge!(includes: :clients_using_primary_key, order: "clients_using_primary_keys_companies.name").find(1)
@@ -1321,7 +1656,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   def test_preloading_empty_belongs_to
     c = Client.create!(name: "Foo", client_of: Company.maximum(:id) + 1)
 
-    client = assert_queries(2) { Client.preload(:firm).find(c.id) }
+    client = assert_queries_count(2) { Client.preload(:firm).find(c.id) }
     assert_no_queries { assert_nil client.firm }
     assert_equal c.client_of, client.client_of
   end
@@ -1329,7 +1664,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   def test_preloading_empty_belongs_to_polymorphic
     t = Tagging.create!(taggable_type: "Post", taggable_id: Post.maximum(:id) + 1, tag: tags(:general))
 
-    tagging = assert_queries(2) { Tagging.preload(:taggable).find(t.id) }
+    tagging = assert_queries_count(2) { Tagging.preload(:taggable).find(t.id) }
     assert_no_queries { assert_nil tagging.taggable }
     assert_equal t.taggable_id, tagging.taggable_id
   end
@@ -1337,8 +1672,8 @@ class EagerAssociationTest < ActiveRecord::TestCase
   def test_preloading_through_empty_belongs_to
     c = Client.create!(name: "Foo", client_of: Company.maximum(:id) + 1)
 
-    client = assert_queries(2) { Client.preload(:accounts).find(c.id) }
-    assert_no_queries { assert client.accounts.empty? }
+    client = assert_queries_count(2) { Client.preload(:accounts).find(c.id) }
+    assert_no_queries { assert_predicate client.accounts, :empty? }
   end
 
   def test_preloading_has_many_through_with_distinct
@@ -1369,14 +1704,14 @@ class EagerAssociationTest < ActiveRecord::TestCase
     sponsor = sponsors(:moustache_club_sponsor_for_groucho)
     groucho = members(:groucho)
 
-    sponsor = assert_queries(2) {
+    sponsor = assert_queries_count(2) {
       Sponsor.includes(:thing).where(id: sponsor.id).first
     }
     assert_no_queries { assert_equal groucho, sponsor.thing }
   end
 
   def test_joins_with_includes_should_preload_via_joins
-    post = assert_queries(1) { Post.includes(:comments).joins(:comments).order("posts.id desc").to_a.first }
+    post = assert_queries_count(1) { Post.includes(:comments).joins(:comments).order("posts.id desc").to_a.first }
 
     assert_no_queries do
       assert_not_equal 0, post.comments.to_a.count
@@ -1395,8 +1730,8 @@ class EagerAssociationTest < ActiveRecord::TestCase
     posts[0].categories[0].categorizations.length
 
     posts = Post.all.merge!(includes: { categories: :categorizations }, order: "posts.id").to_a
-    assert_no_queries { assert_equal 2, posts[0].categories[0].categorizations.length }
-    assert_no_queries { assert_equal 1, posts[0].categories[1].categorizations.length }
+    assert_no_queries { assert_equal 2, posts[0].categories.sort_by(&:id)[0].categorizations.length }
+    assert_no_queries { assert_equal 1, posts[0].categories.sort_by(&:id)[1].categorizations.length }
     assert_no_queries { assert_equal 2, posts[1].categories[0].categorizations.length }
   end
 
@@ -1439,9 +1774,9 @@ class EagerAssociationTest < ActiveRecord::TestCase
     comments = Post.find(1).comments.to_a
 
     Comment.where("1=0").scoping do
-      assert_equal comments, Post.find(1).comments
-      assert_equal comments, Post.preload(:comments).find(1).comments
-      assert_equal comments, Post.eager_load(:comments).find(1).comments
+      assert_equal_unordered comments, Post.find(1).comments
+      assert_equal_unordered comments, Post.preload(:comments).find(1).comments
+      assert_equal_unordered comments, Post.eager_load(:comments).find(1).comments
     end
   end
 
@@ -1501,7 +1836,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   test "preloading associations with string joins and order references" do
-    author = assert_queries(2) {
+    author = assert_queries_count(2) {
       Author.includes(:posts).joins("LEFT JOIN posts ON posts.author_id = authors.id").order("posts.title DESC").first
     }
     assert_no_queries {
@@ -1510,7 +1845,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   test "including associations with where.not adds implicit references" do
-    author = assert_queries(2) {
+    author = assert_queries_count(2) {
       Author.includes(:posts).where.not(posts: { title: "Welcome to the weblog" }).last
     }
 
@@ -1556,10 +1891,15 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   test "preload with invalid argument" do
-    exception = assert_raises(ActiveRecord::AssociationNotFoundError) do
+    exception = assert_raises(ArgumentError) do
       Author.preload(10).to_a
     end
-    assert_match(/Association named '10' was not found on Author; perhaps you misspelled it\?/, exception.message)
+    assert_match(/Association names must be Symbol or String, got: Integer/, exception.message)
+
+    exception = assert_raises(ActiveRecord::AssociationNotFoundError) do
+      Author.preload(:does_not_exists).to_a
+    end
+    assert_match(/Association named 'does_not_exists' was not found on Author; perhaps you misspelled it\?/, exception.message)
   end
 
   test "associations with extensions are not instance dependent" do
@@ -1651,22 +1991,22 @@ class EagerAssociationTest < ActiveRecord::TestCase
 
   test "preloading through a polymorphic association doesn't require the association to exist" do
     sponsors = []
-    assert_queries 5 do
+    assert_queries_count 5 do
       sponsors = Sponsor.where(sponsorable_id: 1).preload(sponsorable: [:post, :membership]).to_a
     end
     # check the preload worked
-    assert_queries 0 do
+    assert_queries_count 0 do
       sponsors.map(&:sponsorable).map { |s| s.respond_to?(:posts) ? s.post.author : s.membership }
     end
   end
 
   test "preloading a regular association through a polymorphic association doesn't require the association to exist on all types" do
     sponsors = []
-    assert_queries 6 do
+    assert_queries_count 6 do
       sponsors = Sponsor.where(sponsorable_id: 1).preload(sponsorable: [{ post: :first_comment }, :membership]).to_a
     end
     # check the preload worked
-    assert_queries 0 do
+    assert_queries_count 0 do
       sponsors.map(&:sponsorable).map { |s| s.respond_to?(:posts) ? s.post.author : s.membership }
     end
   end
@@ -1686,6 +2026,20 @@ class EagerAssociationTest < ActiveRecord::TestCase
     post = posts.find { |post| post.id == sharded_blog_posts(:great_post_blog_one).id }
     expected_comments = Sharded::Comment.where(blog_id: post.blog_id, blog_post_id: post.id).to_a
     assert_equal(post.comments.sort, expected_comments.sort)
+  end
+
+  test "preloading belongs_to association SQL" do
+    blog_ids = [sharded_blogs(:sharded_blog_one).id, sharded_blogs(:sharded_blog_two).id]
+    posts = Sharded::BlogPost.where(blog_id: blog_ids).includes(:comments)
+
+    sql = capture_sql do
+      comments_collection = posts.map(&:comments)
+      assert_equal 3, comments_collection.size
+    end.last
+
+    quoted_blog_id = Regexp.escape(quote_table_name("sharded_comments.blog_id"))
+    quoted_blog_post_id = Regexp.escape(quote_table_name("sharded_comments.blog_post_id"))
+    assert_match(/WHERE #{quoted_blog_id} IN \(.+\) AND #{quoted_blog_post_id} IN \(.+\)/, sql)
   end
 
   test "preloading has_many association associated by a composite query_constraints" do
@@ -1714,6 +2068,26 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal(expected_tag_ids.sort, blog_post.tags.map(&:id).sort)
   end
 
+  test "preloading belongs_to CPK model with one of the keys being shared between models" do
+    post1 = Cpk::Post.create!(title: "post1", author: "the_same_author")
+    Cpk::Comment.create!(post: post1, text: "great post1!")
+
+    post2 = Cpk::Post.create!(title: "post2", author: "the_same_author")
+    Cpk::Comment.create!(post: post2, text: "great post2!")
+
+    comments = Cpk::Comment.eager_load(:post).to_a
+    expected = {
+      "great post1!" => "post1",
+      "great post2!" => "post2"
+    }
+
+    actual = comments.each_with_object({}) do |comment, hash|
+      hash[comment.text] = comment.post.title
+    end
+
+    assert_equal expected, actual
+  end
+
   test "preloading belongs_to with cpk" do
     order = Cpk::Order.create!(shop_id: 2)
     order_agreement = Cpk::OrderAgreement.create!(order: order)
@@ -1721,9 +2095,30 @@ class EagerAssociationTest < ActiveRecord::TestCase
   end
 
   test "preloading has_many with cpk" do
-    order = Cpk::Order.create!(shop_id: 2)
-    order_agreement = Cpk::OrderAgreement.create!(order: order)
-    assert_equal [order_agreement], Cpk::Order.eager_load(:order_agreements).find_by(id: order.id).order_agreements
+    order_1 = Cpk::Order.create!(shop_id: 200)
+    order_2 = Cpk::Order.create!(shop_id: 300)
+    agreement_1 = order_1.order_agreements.create!(signature: "A")
+    agreement_2 = order_1.order_agreements.create!(signature: "Z")
+    agreement_3 = order_2.order_agreements.create!(signature: "A")
+    agreement_4 = order_2.order_agreements.create!(signature: "Z")
+
+    relation = Cpk::Order.where(shop_id: [200, 300]).eager_load(:order_agreements)
+    results = relation.to_a.sort_by(&:shop_id)
+
+    assert_equal [order_1, order_2], results
+    assert_equal [agreement_1, agreement_2], results.first.order_agreements.sort_by(&:signature)
+    assert_equal [agreement_3, agreement_4], results.last.order_agreements.sort_by(&:signature)
+  end
+
+  test "preloading has_many with cpk and explicit select" do
+    order = Cpk::Order.create!(shop_id: 200)
+    agreement = order.order_agreements.create!(signature: "A")
+
+    relation = Cpk::Order.where(id: order.id).eager_load(:order_agreements).select("cpk_orders.status")
+    loaded_order = relation.to_a.first
+
+    assert_equal order, loaded_order
+    assert_equal [agreement], loaded_order.order_agreements
   end
 
   test "preloading has_one with cpk" do
@@ -1735,5 +2130,11 @@ class EagerAssociationTest < ActiveRecord::TestCase
   private
     def find_all_ordered(klass, include = nil)
       klass.order("#{klass.table_name}.#{klass.primary_key}").includes(include).to_a
+    end
+
+    # Eager includes of has many and habtm associations aren't necessarily sorted in the same way
+    def assert_equal_after_sort(item1, item2, item3 = nil)
+      assert_equal(item1.sort { |a, b| a.id <=> b.id }, item2.sort { |a, b| a.id <=> b.id })
+      assert_equal(item3.sort { |a, b| a.id <=> b.id }, item2.sort { |a, b| a.id <=> b.id }) if item3
     end
 end

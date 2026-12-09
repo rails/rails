@@ -1,5 +1,10 @@
 # frozen_string_literal: true
 
+require "models/tag"
+require "models/tagging"
+require "models/comment"
+require "models/category"
+
 class Post < ActiveRecord::Base
   class CategoryPost < ActiveRecord::Base
     self.table_name = "categories_posts"
@@ -37,7 +42,7 @@ class Post < ActiveRecord::Base
   scope :most_commented, lambda { |comments_count|
     joins(:comments)
     .group("posts.id")
-    .having("count(comments.id) >= #{comments_count}")
+    .having("count(comments.id) >= ?", comments_count)
   }
 
   belongs_to :author
@@ -86,6 +91,8 @@ class Post < ActiveRecord::Base
     end
   end
 
+  has_many :ordered_comments, class_name: "Comment", fallback_order: :body
+
   has_many :comments_with_extend, extend: NamedExtension, class_name: "Comment", foreign_key: "post_id" do
     def greeting
       "hello"
@@ -107,10 +114,18 @@ class Post < ActiveRecord::Base
   has_one  :very_special_comment
   has_one  :very_special_comment_with_post, -> { includes(:post) }, class_name: "VerySpecialComment"
   has_one :very_special_comment_with_post_with_joins, -> { joins(:post).order("posts.id") }, class_name: "VerySpecialComment"
+  has_one :very_special_comment_with_string_joins, -> {
+    joins("JOIN posts AS p1 ON comments.post_id = p1.id")
+    .where.not(p1: { id: 999999 })
+  }, class_name: "VerySpecialComment"
   has_many :special_comments
+  has_many :special_comments_except_sub, -> { where.not(type: "SubSpecialComment") }, class_name: "SpecialComment"
   has_many :nonexistent_comments, -> { where "comments.id < 0" }, class_name: "Comment"
 
   has_many :special_comments_ratings, through: :special_comments, source: :ratings
+  has_many :special_comments_except_sub_ratings, through: :special_comments_except_sub, source: :ratings
+  has_many :comment_ratings, through: :comments, source: :ratings
+  has_many :plain_comment_ratings, -> { where(comments: { type: "Comment" }) }, through: :comments, source: :ratings
   has_many :special_comments_ratings_taggings, through: :special_comments_ratings, source: :taggings
 
   has_many :category_posts, class_name: "CategoryPost"
@@ -118,6 +133,13 @@ class Post < ActiveRecord::Base
   has_many :hmt_special_categories, -> { where.not(name: nil) },  through: :category_posts, source: :category, class_name: "SpecialCategory"
   has_and_belongs_to_many :categories
   has_and_belongs_to_many :special_categories, join_table: "categories_posts", association_foreign_key: "category_id"
+
+  has_many :essays, through: :categories
+  has_many :authors_of_essays_named_bob,
+    -> { where(name: "Bob") },
+    through: :essays,
+    source: :writer,
+    source_type: "Author"
 
   has_many :taggings, as: :taggable, counter_cache: :tags_count
   has_many :tags, through: :taggings do
@@ -127,6 +149,8 @@ class Post < ActiveRecord::Base
         .to_a
     end
   end
+
+  has_many :no_joins_tags, through: :taggings, source: :tag, disable_joins: true
 
   has_many :indestructible_taggings, as: :taggable, counter_cache: :indestructible_tags_count
   has_many :indestructible_tags, through: :indestructible_taggings, source: :tag
@@ -159,6 +183,8 @@ class Post < ActiveRecord::Base
   has_many :authors_using_author_id, through: :categorizations_using_author_id, source: :author
 
   has_many :taggings_using_author_id, primary_key: :author_id, as: :taggable, class_name: "Tagging"
+  has_many :taggings_unscoping_type, -> { unscope(where: :taggable_type) }, as: :taggable, class_name: "Tagging"
+  has_many :no_joins_tags_unscoping_type, through: :taggings_unscoping_type, source: :tag, disable_joins: true
   has_many :tags_using_author_id, through: :taggings_using_author_id, source: :tag
 
   has_many :images, as: :imageable, foreign_key: :imageable_identifier, foreign_type: :imageable_class
@@ -266,6 +292,23 @@ class PostWithDefaultScope < ActiveRecord::Base
   default_scope { order(:title) }
 end
 
+class PostWithFallbackOrderScope < ActiveRecord::Base
+  self.inheritance_column = :disabled
+  self.table_name = "posts"
+  default_scope { fallback_order(id: :desc) }
+end
+
+class PostWithWhereDefaultScope < ActiveRecord::Base
+  self.inheritance_column = :disabled
+  self.table_name = "posts"
+  default_scope { where(deleted_at: nil) }
+
+  belongs_to :author
+  has_many :comments, -> { unscope(where: :deleted_at) }, class_name: "CommentOnPostWithWhereDefaultScope", foreign_key: :post_id
+  has_many :comments_unscoped_by_hash_in_array, -> { unscope(where: [:body, { comments: :deleted_at }]) }, class_name: "CommentOnPostWithWhereDefaultScope", foreign_key: :post_id
+  has_many :comments_unscoped_by_arel_attribute_in_array, -> { unscope(where: [:body, Comment.arel_table[:deleted_at]]) }, class_name: "CommentOnPostWithWhereDefaultScope", foreign_key: :post_id
+end
+
 class PostWithPreloadDefaultScope < ActiveRecord::Base
   self.table_name = "posts"
 
@@ -329,16 +372,30 @@ end
 class SubConditionalStiPost < ConditionalStiPost
 end
 
+class PostWithDestroyCallback < ActiveRecord::Base
+  self.inheritance_column = :disabled
+  self.table_name = "posts"
+
+  before_destroy do
+    throw :abort if id == 1
+  end
+end
+
 class FakeKlass
   extend ActiveRecord::Delegation::DelegateCache
+  include ActiveRecord::Sanitization
 
   class << self
     def scope_registry
       ActiveRecord::Scoping::ScopeRegistry.instance
     end
 
-    def connection
-      Post.connection
+    def adapter_class
+      Post.adapter_class
+    end
+
+    def lease_connection
+      Post.lease_connection
     end
 
     def table_name
@@ -347,18 +404,6 @@ class FakeKlass
 
     def attribute_aliases
       {}
-    end
-
-    def sanitize_sql(sql)
-      sql
-    end
-
-    def sanitize_sql_for_order(sql)
-      sql
-    end
-
-    def disallow_raw_sql!(*args)
-      # noop
     end
 
     def columns_hash
@@ -402,4 +447,11 @@ class PostRecord < ActiveRecord::Base
       ActiveModel::Name.new(self, nil, "Post")
     end
   end
+end
+
+class PostWithAliasedAuthorId < ActiveRecord::Base
+  self.table_name = "posts"
+  self.inheritance_column = nil
+  alias_attribute :writer_id, :author_id
+  belongs_to :author, foreign_key: :writer_id, inverse_of: :posts_with_aliased_author_id
 end

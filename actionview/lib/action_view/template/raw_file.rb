@@ -2,7 +2,8 @@
 
 module ActionView # :nodoc:
   class Template # :nodoc:
-    # = Action View RawFile Template
+    # Action View RawFile Template
+    # ============================
     class RawFile # :nodoc:
       attr_accessor :type, :format
 
@@ -19,6 +20,10 @@ module ActionView # :nodoc:
 
       def render(*args)
         ::File.read(@filename)
+      end
+
+      def supports_streaming?
+        false
       end
     end
   end

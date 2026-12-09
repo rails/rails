@@ -143,18 +143,6 @@ class DateHelperTest < ActionView::TestCase
     assert_equal "10 minutes", distance_of_time_in_words(Time.at(600), 0)
   end
 
-  def test_distance_in_words_doesnt_use_the_quotient_operator
-    jruby_skip "Date is written in Ruby and relies on Integer#/"
-
-    # Make sure that we avoid Integer#/ (redefined by mathn)
-    Integer.send :private, :/
-
-    from = Time.utc(2004, 6, 6, 21, 45, 0)
-    assert_distance_of_time_in_words(from)
-  ensure
-    Integer.send :public, :/
-  end
-
   def test_time_ago_in_words_passes_include_seconds
     assert_equal "less than 20 seconds", time_ago_in_words(15.seconds.ago, include_seconds: true)
     assert_equal "less than a minute", time_ago_in_words(15.seconds.ago, include_seconds: false)
@@ -215,6 +203,28 @@ class DateHelperTest < ActionView::TestCase
     assert_equal "about 1 year", time_ago_in_words(1.year.ago - 1.day)
   end
 
+  def test_relative_time_when_time_is_in_the_past
+    assert_equal "3 minutes ago", relative_time_in_words(3.minutes.ago)
+  end
+
+  def test_relative_time_when_time_is_in_the_future
+    assert_equal "in 3 minutes", relative_time_in_words(3.minutes.from_now)
+  end
+
+  def test_relative_time_delegates_options_to_time_ago_in_words
+    assert_equal "less than 20 seconds ago", relative_time_in_words(10.seconds.ago, include_seconds: true)
+  end
+
+  def test_relative_time_accepts_numeric_input
+    assert_equal "3 minutes ago", relative_time_in_words(3.minutes.ago.to_i)
+    assert_match(/\Ain /, relative_time_in_words(3.minutes.from_now.to_i))
+  end
+
+  def test_relative_time_accepts_date_input
+    assert_match(/ ago\z/, relative_time_in_words(Date.yesterday))
+    assert_match(/\Ain /, relative_time_in_words(Date.tomorrow))
+  end
+
   def test_select_day
     expected = +%(<select id="date_day" name="date[day]">\n)
     expected << %(<option value="1">1</option>\n<option value="2">2</option>\n<option value="3">3</option>\n<option value="4">4</option>\n<option value="5">5</option>\n<option value="6">6</option>\n<option value="7">7</option>\n<option value="8">8</option>\n<option value="9">9</option>\n<option value="10">10</option>\n<option value="11">11</option>\n<option value="12">12</option>\n<option value="13">13</option>\n<option value="14">14</option>\n<option value="15">15</option>\n<option value="16" selected="selected">16</option>\n<option value="17">17</option>\n<option value="18">18</option>\n<option value="19">19</option>\n<option value="20">20</option>\n<option value="21">21</option>\n<option value="22">22</option>\n<option value="23">23</option>\n<option value="24">24</option>\n<option value="25">25</option>\n<option value="26">26</option>\n<option value="27">27</option>\n<option value="28">28</option>\n<option value="29">29</option>\n<option value="30">30</option>\n<option value="31">31</option>\n)
@@ -250,7 +260,7 @@ class DateHelperTest < ActionView::TestCase
     assert_dom_equal expected, select_day(2, use_two_digit_numbers: true)
   end
 
-  def test_select_day_with_day_fomat
+  def test_select_day_with_day_format
     expected = +%(<select id="date_day" name="date[day]">\n)
     expected << %(<option value="1">1st</option>\n<option selected="selected" value="2">2nd</option>\n<option value="3">3rd</option>\n<option value="4">4th</option>\n<option value="5">5th</option>\n<option value="6">6th</option>\n<option value="7">7th</option>\n<option value="8">8th</option>\n<option value="9">9th</option>\n<option value="10">10th</option>\n<option value="11">11th</option>\n<option value="12">12th</option>\n<option value="13">13th</option>\n<option value="14">14th</option>\n<option value="15">15th</option>\n<option value="16">16th</option>\n<option value="17">17th</option>\n<option value="18">18th</option>\n<option value="19">19th</option>\n<option value="20">20th</option>\n<option value="21">21st</option>\n<option value="22">22nd</option>\n<option value="23">23rd</option>\n<option value="24">24th</option>\n<option value="25">25th</option>\n<option value="26">26th</option>\n<option value="27">27th</option>\n<option value="28">28th</option>\n<option value="29">29th</option>\n<option value="30">30th</option>\n<option value="31">31st</option>\n)
     expected << "</select>\n"
@@ -2762,7 +2772,7 @@ class DateHelperTest < ActionView::TestCase
     # The love zone is UTC+0
     mytz = Class.new(ActiveSupport::TimeZone) {
       attr_accessor :now
-    }.create("tenderlove", 0, ActiveSupport::TimeZone.find_tzinfo("UTC"))
+    }.create("tenderlove", 0, ActiveSupport::TimeZone.find_tzinfo("UTC")).dup
 
     now       = Time.mktime(2004, 6, 15, 16, 35, 0)
     mytz.now  = now
@@ -2860,13 +2870,17 @@ class DateHelperTest < ActionView::TestCase
   def test_datetime_select_with_integer
     @post = Post.new
     @post.updated_at = 3
-    datetime_select("post", "updated_at")
+    assert_nothing_raised do
+      datetime_select("post", "updated_at")
+    end
   end
 
   def test_datetime_select_with_infinity # Float
     @post = Post.new
     @post.updated_at = (-1.0 / 0)
-    datetime_select("post", "updated_at")
+    assert_nothing_raised do
+      datetime_select("post", "updated_at")
+    end
   end
 
   def test_datetime_select_with_default_prompt

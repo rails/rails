@@ -4,7 +4,8 @@ require "active_support/core_ext/enumerable"
 require "active_support/syntax_error_proxy"
 
 module ActionView
-  # = Action View Errors
+  # Action View Errors
+  # ==================
   class ActionViewError < StandardError # :nodoc:
   end
 
@@ -24,6 +25,17 @@ module ActionView
       "encoding by inserting the following as the first line " \
       "of the template:\n\n# encoding: <name of correct encoding>.\n\n" \
       "The source of your template was:\n\n#{@string}"
+    end
+  end
+
+  class StrictLocalsError < ArgumentError # :nodoc:
+    def initialize(argument_error, template)
+      message = argument_error.message.
+                  gsub("unknown keyword:", "unknown local:").
+                  gsub("missing keyword:", "missing local:").
+                  gsub("no keywords accepted", "no locals accepted").
+                  concat(" for #{template.short_identifier}")
+      super(message)
     end
   end
 
@@ -209,6 +221,12 @@ module ActionView
         @sub_templates << template_path
       end
 
+      # The templates that were rendering when the error was raised: the one
+      # that raised it, then each template that rendered it, outwards.
+      def templates
+        @sub_templates ? [@template, *@sub_templates] : [@template]
+      end
+
       def line_number
         @line_number ||=
           if file_name
@@ -249,9 +267,13 @@ module ActionView
     end
 
     def message
-      <<~MESSAGE
-        Encountered a syntax error while rendering template: check #{@offending_code_string}
-      MESSAGE
+      if template.is_a?(Template::Inline)
+        <<~MESSAGE
+          Encountered a syntax error while rendering template: check #{@offending_code_string}
+        MESSAGE
+      else
+        "Encountered a syntax error while rendering template located at: #{template.short_identifier}"
+      end
     end
 
     def annotated_source_code

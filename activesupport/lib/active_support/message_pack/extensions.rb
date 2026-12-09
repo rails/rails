@@ -4,10 +4,12 @@ require "bigdecimal"
 require "date"
 require "ipaddr"
 require "pathname"
-require "uri/generic"
+require "uri"
 require "msgpack/bigint"
 require "active_support/hash_with_indifferent_access"
+require "active_support/core_ext/string/output_safety"
 require "active_support/time"
+require "active_support/core_ext/object/json"
 
 module ActiveSupport
   module MessagePack
@@ -86,8 +88,9 @@ module ActiveSupport
           unpacker: URI.method(:parse)
 
         registry.register_type 14, IPAddr,
-          packer: :to_s,
-          unpacker: :new
+          packer: method(:write_ipaddr),
+          unpacker: method(:read_ipaddr),
+          recursive: true
 
         registry.register_type 15, Pathname,
           packer: :to_s,
@@ -100,6 +103,11 @@ module ActiveSupport
         registry.register_type 17, ActiveSupport::HashWithIndifferentAccess,
           packer: method(:write_hash_with_indifferent_access),
           unpacker: method(:read_hash_with_indifferent_access),
+          recursive: true
+
+        registry.register_type 18, ActiveSupport::SafeBuffer,
+          packer: method(:write_safe_buffer),
+          unpacker: method(:read_safe_buffer),
           recursive: true
       end
 
@@ -172,7 +180,7 @@ module ActiveSupport
       end
 
       def read_time_with_zone(unpacker)
-        ActiveSupport::TimeWithZone.new(read_time(unpacker), read_time_zone(unpacker))
+        ActiveSupport::TimeWithZone.new(read_time(unpacker).utc, read_time_zone(unpacker))
       end
 
       def dump_time_zone(time_zone)
@@ -221,12 +229,40 @@ module ActiveSupport
         Set.new(unpacker.read)
       end
 
+      def write_ipaddr(ipaddr, packer)
+        if ipaddr.prefix < 32 || (ipaddr.ipv6? && ipaddr.prefix < 128)
+          packer.write("#{ipaddr}/#{ipaddr.prefix}")
+        else
+          packer.write(ipaddr.to_s)
+        end
+      end
+
+      def read_ipaddr(unpacker)
+        IPAddr.new(unpacker.read)
+      end
+
       def write_hash_with_indifferent_access(hwia, packer)
         packer.write(hwia.to_h)
       end
 
       def read_hash_with_indifferent_access(unpacker)
         ActiveSupport::HashWithIndifferentAccess.new(unpacker.read)
+      end
+
+      def write_safe_buffer(buffer, packer)
+        unless buffer.html_safe?
+          packer.write(false)
+        end
+        packer.write(buffer.to_str)
+      end
+
+      def read_safe_buffer(unpacker)
+        string_or_safe = unpacker.read
+        if string_or_safe
+          ActiveSupport::SafeBuffer.new(string_or_safe)
+        else
+          unpacker.read
+        end
       end
 
       def raise_unserializable(object, *)
@@ -245,7 +281,7 @@ module ActiveSupport
       def load_class(name)
         Object.const_get(name)
       rescue NameError => error
-        if error.name.to_s == name
+        if name.split("::").include?(error.name.to_s)
           raise MissingClassError, "Missing class: #{name}"
         else
           raise

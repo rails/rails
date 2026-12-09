@@ -3,6 +3,7 @@
 require "fileutils"
 require "abstract_unit"
 require "lib/controller/fake_models"
+require "active_support/testing/ractors_assertions"
 
 CACHE_DIR = "test_cache"
 # Don't change '/../temp/' cavalierly or you might hose something you don't want hosed
@@ -39,6 +40,9 @@ end
 class FragmentCachingTestController < CachingController
   def some_action; end
 end
+
+# +combined_fragment_cache_key+ generates a URL for the action it is given.
+draw_controller_routes(SharedTestRoutes, FragmentCachingTestController)
 
 class FragmentCachingTest < ActionController::TestCase
   ModelWithKeyAndVersion = Struct.new(:cache_key, :cache_version)
@@ -255,19 +259,9 @@ Ciao
   end
 
   def test_fragment_cache_instrumentation
-    payload = nil
-
-    subscriber = proc do |*args|
-      event = ActiveSupport::Notifications::Event.new(*args)
-      payload = event.payload
-    end
-
-    ActiveSupport::Notifications.subscribed(subscriber, "read_fragment.action_controller") do
+    assert_notification("read_fragment.action_controller", controller: "functional_caching", action: "inline_fragment_cached") do
       get :inline_fragment_cached
     end
-
-    assert_equal "functional_caching", payload[:controller]
-    assert_equal "inline_fragment_cached", payload[:action]
   end
 
   def test_html_formatted_fragment_caching
@@ -353,6 +347,8 @@ class CacheHelperOutputBufferTest < ActionController::TestCase
 end
 
 class ViewCacheDependencyTest < ActionController::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
   class NoDependenciesController < ActionController::Base
   end
 
@@ -367,6 +363,16 @@ class ViewCacheDependencyTest < ActionController::TestCase
 
   def test_view_cache_dependencies_are_listed_in_declaration_order
     assert_equal %w(trombone flute), HasDependenciesController.new.view_cache_dependencies
+  end
+
+  def test_view_cache_dependencies_are_ractor_safe
+    ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+      controller = Class.new(ActionController::Base) do
+        view_cache_dependency { "foo" }
+      end
+
+      assert_ractor_shareable controller._view_cache_dependencies
+    end
   end
 end
 
@@ -424,7 +430,7 @@ class CollectionCacheTest < ActionController::TestCase
 
     get :index_ordered
     assert_equal 3, @controller.partial_rendered_times
-    assert_select ":root", "david, 1\n  david, 2\n  david, 3"
+    assert_select ":root", /david, 1\s+david, 2\s+david, 3/
   end
 
   def test_explicit_render_call_with_options
@@ -455,6 +461,8 @@ class FragmentCacheKeyTestController < CachingController
 end
 
 class FragmentCacheKeyTest < ActionController::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
   def setup
     super
     @store = ActiveSupport::Cache::MemoryStore.new
@@ -479,5 +487,28 @@ class FragmentCacheKeyTest < ActionController::TestCase
     assert_equal [ :views, "66", "v1", "what a key" ], @controller.combined_fragment_cache_key("what a key")
   ensure
     ENV["RAILS_CACHE_ID"] = ENV["RAILS_APP_VERSION"] = nil
+  end
+
+  def test_combined_fragment_cache_key_without_fragment_cache_keys_from_a_non_main_ractor
+    assert_equal [ :views, "what a key" ], on_ractor { CachingController.new.combined_fragment_cache_key("what a key") }
+    assert_ractor_shareable CachingController.fragment_cache_keys
+  end
+
+  def test_fragment_cache_keys_are_ractor_safe
+    controller = ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+      Class.new(CachingController) do
+        attr_accessor :account_id
+
+        fragment_cache_key "v1"
+        fragment_cache_key { account_id }
+      end
+    end
+
+    assert_equal [ :views, "v1", "123", "what a key" ], on_ractor(controller) { |klass|
+      instance = klass.new
+      instance.account_id = "123"
+      instance.combined_fragment_cache_key("what a key")
+    }
+    assert_ractor_shareable controller.fragment_cache_keys
   end
 end

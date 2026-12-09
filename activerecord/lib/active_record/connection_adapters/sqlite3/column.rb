@@ -6,10 +6,11 @@ module ActiveRecord
       class Column < ConnectionAdapters::Column # :nodoc:
         attr_reader :rowid
 
-        def initialize(*, auto_increment: nil, rowid: false, **)
+        def initialize(*, auto_increment: nil, rowid: false, generated_type: nil, **)
           super
           @auto_increment = auto_increment
           @rowid = rowid
+          @generated_type = generated_type
         end
 
         def auto_increment?
@@ -18,6 +19,18 @@ module ActiveRecord
 
         def auto_incremented_by_db?
           auto_increment? || rowid
+        end
+
+        def virtual?
+          !@generated_type.nil?
+        end
+
+        def virtual_stored?
+          virtual? && @generated_type == :stored
+        end
+
+        def has_default?
+          super && !virtual?
         end
 
         def init_with(coder)
@@ -33,16 +46,24 @@ module ActiveRecord
         def ==(other)
           other.is_a?(Column) &&
             super &&
-            auto_increment? == other.auto_increment?
+            auto_increment? == other.auto_increment? &&
+            rowid == other.rowid &&
+            generated_type == other.generated_type
         end
         alias :eql? :==
 
         def hash
-          Column.hash ^
-            super.hash ^
-            auto_increment?.hash ^
-            rowid.hash
+          [
+            Column,
+            super,
+            @auto_increment,
+            @rowid,
+            @generated_type,
+          ].hash
         end
+
+        protected
+          attr_reader :generated_type
       end
     end
   end

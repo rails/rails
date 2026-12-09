@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
+# :markup: rdoc
+
 require "openssl"
 require "base64"
 require "active_support/core_ext/object/blank"
+require "active_support/inspect_backport"
 require "active_support/security_utils"
 require "active_support/messages/codec"
 require "active_support/messages/rotator"
@@ -29,6 +32,18 @@ module ActiveSupport
   #   if time.future?
   #     self.current_user = User.find(id)
   #   end
+  #
+  # === Signing is not encryption
+  #
+  # The signed messages are not encrypted. The payload is merely encoded (Base64 by default) and can be decoded by
+  # anyone. The signature is just assuring that the message wasn't tampered with. For example:
+  #
+  #     message = Rails.application.message_verifier('my_purpose').generate('never put secrets here')
+  #     # => "BAhJIhtuZXZlciBwdXQgc2VjcmV0cyBoZXJlBjoGRVQ=--a0c1c0827919da5e949e989c971249355735e140"
+  #     Base64.decode64(message.split("--").first) # no key needed
+  #     # => 'never put secrets here'
+  #
+  # If you also need to encrypt the contents, you must use ActiveSupport::MessageEncryptor instead.
   #
   # === Confine messages to a specific purpose
   #
@@ -142,6 +157,8 @@ module ActiveSupport
     #   not URL-safe. In other words, they can contain "+" and "/". If you want to
     #   generate URL-safe strings (in compliance with "Base 64 Encoding with URL
     #   and Filename Safe Alphabet" in RFC 4648), you can pass +true+.
+    #   Note that MessageVerifier will always accept both URL-safe and URL-unsafe
+    #   encoded messages, to allow a smooth transition between the two settings.
     #
     # [+:force_legacy_metadata_serializer+]
     #   Whether to use the legacy metadata serializer, which serializes the
@@ -166,6 +183,8 @@ module ActiveSupport
     #
     #   tampered_message = signed_message.chop # editing the message invalidates the signature
     #   verifier.valid_message?(tampered_message) # => false
+    #
+    #: (String?) -> bool
     def valid_message?(message)
       !!catch_and_ignore(:invalid_message_format) { extract_encoded(message) }
     end
@@ -301,11 +320,28 @@ module ActiveSupport
       deserialize_with_metadata(decode(extract_encoded(message)), **options)
     end
 
-    def inspect # :nodoc:
-      "#<#{self.class.name}:#{'%#016x' % (object_id << 1)}>"
+    def freeze # :nodoc:
+      return self if frozen?
+
+      @hmac = nil
+      digest_length_in_hex
+      super
     end
 
+    ActiveSupport::InspectBackport.apply(self)
+
     private
+      def instance_variables_to_inspect
+        [].freeze
+      end
+
+      def decode(encoded, url_safe: @url_safe)
+        catch :invalid_message_format do
+          return super
+        end
+        super(encoded, url_safe: !url_safe)
+      end
+
       def sign_encoded(encoded)
         digest = generate_digest(encoded)
         encoded << SEPARATOR << digest
@@ -329,7 +365,15 @@ module ActiveSupport
       end
 
       def generate_digest(data)
-        OpenSSL::HMAC.hexdigest(@digest, @secret, data)
+        if frozen?
+          OpenSSL::HMAC.hexdigest(@digest, @secret, data)
+        else
+          hmac.dup.update(data).hexdigest
+        end
+      end
+
+      def hmac
+        @hmac ||= OpenSSL::HMAC.new(@secret, @digest)
       end
 
       def digest_length_in_hex

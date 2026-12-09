@@ -100,14 +100,23 @@ class TransactionCallbacksTest < ActiveRecord::TestCase
   def test_before_commit_exception_should_pop_transaction_stack
     @first.before_commit_block { raise "better pop this txn from the stack!" }
 
-    original_txn = @first.class.connection.current_transaction
+    original_txn = @first.class.lease_connection.current_transaction
 
     begin
       @first.save!
       fail
     rescue
-      assert_equal original_txn, @first.class.connection.current_transaction
+      assert_equal original_txn, @first.class.lease_connection.current_transaction
     end
+  end
+
+  def test_before_commit_rollback_rolls_back_the_savepoint
+    @first.before_commit_block { raise ActiveRecord::Rollback }
+    @first.title = "rolled back"
+
+    @first.save
+
+    assert_not_equal "rolled back", @first.reload.title
   end
 
   def test_call_after_commit_after_transaction_commits
@@ -314,7 +323,7 @@ class TransactionCallbacksTest < ActiveRecord::TestCase
 
     assert_raises RuntimeError do
       @first.transaction do
-        tx = @first.class.connection.transaction_manager.current_transaction
+        tx = @first.class.lease_connection.transaction_manager.current_transaction
         def tx.commit
           raise
         end
@@ -503,7 +512,9 @@ class TransactionCallbacksTest < ActiveRecord::TestCase
 
   def test_saving_two_records_that_override_object_id_should_run_after_commit_callbacks_for_both
     klass = Class.new(TopicWithCallbacks) do
-      define_method(:object_id) { 42 }
+      silence_warnings do
+        define_method(:object_id) { 42 }
+      end
     end
 
     records = [klass.new, klass.new]
@@ -521,7 +532,9 @@ class TransactionCallbacksTest < ActiveRecord::TestCase
 
   def test_saving_two_records_that_override_object_id_should_run_after_rollback_callbacks_for_both
     klass = Class.new(TopicWithCallbacks) do
-      define_method(:object_id) { 42 }
+      silence_warnings do
+        define_method(:object_id) { 42 }
+      end
     end
 
     records = [klass.new, klass.new]
@@ -643,7 +656,7 @@ end
 class CallbackOrderTest < ActiveRecord::TestCase
   self.use_transactional_tests = false
 
-  module Behaviour
+  module Behavior
     extend ActiveSupport::Concern
 
     included do
@@ -651,6 +664,8 @@ class CallbackOrderTest < ActiveRecord::TestCase
 
       after_commit { |record| record.history << 3 }
       after_commit { |record| record.history << 4 }
+      after_commit(prepend: true) { |record| record.history << "prepend 1" }
+      after_commit(prepend: true) { |record| record.history << "prepend 2" }
       after_save_commit { |record| record.history << "save" }
       after_create_commit { |record| record.history << "create" }
       after_update_commit { |record| record.history << "update" }
@@ -675,26 +690,26 @@ class CallbackOrderTest < ActiveRecord::TestCase
   run_after_transaction_callbacks_in_order_defined_was = ActiveRecord.run_after_transaction_callbacks_in_order_defined
   ActiveRecord.run_after_transaction_callbacks_in_order_defined = true
   class TopicWithCallbacksWithSpecificOrderWithSettingTrue < ActiveRecord::Base
-    include Behaviour
+    include Behavior
   end
   ActiveRecord.run_after_transaction_callbacks_in_order_defined = run_after_transaction_callbacks_in_order_defined_was
 
   run_after_transaction_callbacks_in_order_defined_was = ActiveRecord.run_after_transaction_callbacks_in_order_defined
   ActiveRecord.run_after_transaction_callbacks_in_order_defined = false
   class TopicWithCallbacksWithSpecificOrderWithSettingFalse < ActiveRecord::Base
-    include Behaviour
+    include Behavior
   end
   ActiveRecord.run_after_transaction_callbacks_in_order_defined = run_after_transaction_callbacks_in_order_defined_was
 
   def test_callbacks_run_in_order_defined_in_model_if_using_run_after_transaction_callbacks_in_order_defined
     topic = TopicWithCallbacksWithSpecificOrderWithSettingTrue.new
     topic.save
-    assert_equal [1, 2, 3, 4, "save", "create"], topic.history
+    assert_equal [1, 2, "prepend 2", "prepend 1", 3, 4, "save", "create"], topic.history
 
     topic.clear_history
     topic.approved = true
     topic.save
-    assert_equal [1, 2, 3, 4, "save", "update"], topic.history
+    assert_equal [1, 2, "prepend 2", "prepend 1", 3, 4, "save", "update"], topic.history
 
     topic.clear_history
     topic.transaction do
@@ -706,18 +721,18 @@ class CallbackOrderTest < ActiveRecord::TestCase
 
     topic.clear_history
     topic.destroy
-    assert_equal [1, 2, 3, 4, "destroy"], topic.history
+    assert_equal [1, 2, "prepend 2", "prepend 1", 3, 4, "destroy"], topic.history
   end
 
-  def test_callbacks_run_in_order_defined_in_model_if_not_using_run_after_transaction_callbacks_in_order_defined
+  def test_callbacks_run_in_reverse_order_defined_in_model_if_not_using_run_after_transaction_callbacks_in_order_defined
     topic = TopicWithCallbacksWithSpecificOrderWithSettingFalse.new
     topic.save
-    assert_equal [1, 2, "create", "save", 4, 3], topic.history
+    assert_equal [1, 2, "create", "save", 4, 3, "prepend 1", "prepend 2"], topic.history
 
     topic.clear_history
     topic.approved = true
     topic.save
-    assert_equal [1, 2, "update", "save", 4, 3], topic.history
+    assert_equal [1, 2, "update", "save", 4, 3, "prepend 1", "prepend 2"], topic.history
 
     topic.clear_history
     topic.transaction do
@@ -729,7 +744,7 @@ class CallbackOrderTest < ActiveRecord::TestCase
 
     topic.clear_history
     topic.destroy
-    assert_equal [1, 2, "destroy", 4, 3], topic.history
+    assert_equal [1, 2, "destroy", 4, 3, "prepend 1", "prepend 2"], topic.history
   end
 end
 
@@ -1026,6 +1041,76 @@ class CallbacksOnMultipleInstancesInATransactionTest < ActiveRecord::TestCase
     if model != ActiveRecord::Base && !old
       # reset the class_attribute
       model.singleton_class.remove_method(:run_commit_callbacks_on_first_saved_instances_in_transaction)
+    end
+  end
+end
+
+class SetCallbackTest < ActiveRecord::TestCase
+  self.use_transactional_tests = false
+
+  class TopicWithHistory < ActiveRecord::Base
+    self.table_name = :topics
+    self.run_commit_callbacks_on_first_saved_instances_in_transaction = true
+
+    def self.clear_history
+      @@history = []
+    end
+
+    def self.history
+      @@history ||= []
+    end
+  end
+
+  class TopicWithCallbacksOnUpdate < TopicWithHistory
+    after_commit :after_commit_on_update_1, on: :update
+    after_update_commit :after_commit_on_update_2
+
+    private
+      def after_commit_on_update_1
+        self.class.history << :after_commit_on_update_1
+      end
+
+      def after_commit_on_update_2
+        self.class.history << :after_commit_on_update_2
+      end
+  end
+
+  def test_set_callback_with_on
+    topic = TopicWithCallbacksOnUpdate.create!(title: "New topic", written_on: Date.today)
+    assert_empty TopicWithCallbacksOnUpdate.history
+
+    topic.update!(title: "Updated topic 1")
+    expected_history = [:after_commit_on_update_2, :after_commit_on_update_1]
+    assert_equal expected_history, TopicWithCallbacksOnUpdate.history
+
+    TopicWithCallbacksOnUpdate.skip_callback(:commit, :after, :after_commit_on_update_2)
+    topic.update!(title: "Updated topic 2")
+    expected_history << :after_commit_on_update_1
+    assert_equal expected_history, TopicWithCallbacksOnUpdate.history
+
+    TopicWithCallbacksOnUpdate.set_callback(:commit, :after, :after_commit_on_update_2, on: :update)
+    topic = TopicWithCallbacksOnUpdate.create!(title: "New topic", written_on: Date.today)
+    topic.update!(title: "Updated topic 3")
+    expected_history << :after_commit_on_update_2
+    expected_history << :after_commit_on_update_1
+    assert_equal expected_history, TopicWithCallbacksOnUpdate.history
+  end
+
+  if RUBY_VERSION >= "4.0"
+    def test_transaction_callbacks_with_on_option_are_ractor_shareable
+      ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+        assert_nothing_raised do
+          klass = Class.new do
+            include ActiveSupport::Callbacks
+            include ActiveRecord::Transactions
+
+            def noop; end
+          end
+
+          klass.after_commit :noop, on: [:create, :update]
+          klass.after_rollback :noop, on: :destroy
+        end
+      end
     end
   end
 end

@@ -1,24 +1,28 @@
 # frozen_string_literal: true
 
 require "active_support/core_ext/enumerable"
-require "active_support/core_ext/module/delegation"
-require "active_support/core_ext/string/filters"
 require "active_support/parameter_filter"
+require "active_support/ractors"
+require "active_support/weak_key_map"
 require "concurrent/map"
 
 module ActiveRecord
-  # = Active Record \Core
+  # Active Record \Core
+  # ===================
   module Core
     extend ActiveSupport::Concern
     include ActiveModel::Access
 
     included do
+      @arel_table = Arel::Table.new(klass: self)
+
       ##
       # :singleton-method:
       #
-      # Accepts a logger conforming to the interface of Log4r which is then
-      # passed on to any new database connections made and which can be
-      # retrieved on both a class and instance level by calling +logger+.
+      # Accepts a logger conforming to the interface of Log4r or the default
+      # Ruby `Logger` class, which is then passed on to any new database
+      # connections made. You can retrieve this logger by calling `logger` on
+      # either an Active Record model class or an Active Record model instance.
       class_attribute :logger, instance_writer: false
 
       class_attribute :_destroy_association_async_job, instance_accessor: false, default: "ActiveRecord::DestroyAssociationAsyncJob"
@@ -40,10 +44,10 @@ module ActiveRecord
       # :singleton-method:
       #
       # Specifies the maximum number of records that will be destroyed in a
-      # single background job by the +dependent: :destroy_async+ association
-      # option. When +nil+ (default), all dependent records will be destroyed
-      # in a single background job. If specified, the records to be destroyed
-      # will be split into multiple background jobs.
+      # single background job by the `dependent: :destroy_async`
+      # association option. When `nil` (default), all dependent records will be
+      # destroyed in a single background job. If specified, the records to be
+      # destroyed will be split into multiple background jobs.
       class_attribute :destroy_association_async_batch_size, instance_writer: false, instance_predicate: false, default: nil
 
       ##
@@ -52,28 +56,32 @@ module ActiveRecord
       #
       # For example, the following database.yml...
       #
-      #   development:
-      #     adapter: sqlite3
-      #     database: storage/development.sqlite3
+      # ```
+      # development:
+      #   adapter: sqlite3
+      #   database: storage/development.sqlite3
       #
-      #   production:
-      #     adapter: sqlite3
-      #     database: storage/production.sqlite3
+      # production:
+      #   adapter: sqlite3
+      #   database: storage/production.sqlite3
+      # ```
       #
       # ...would result in ActiveRecord::Base.configurations to look like this:
       #
-      #   #<ActiveRecord::DatabaseConfigurations:0x00007fd1acbdf800 @configurations=[
-      #     #<ActiveRecord::DatabaseConfigurations::HashConfig:0x00007fd1acbded10 @env_name="development",
-      #       @name="primary", @config={adapter: "sqlite3", database: "storage/development.sqlite3"}>,
-      #     #<ActiveRecord::DatabaseConfigurations::HashConfig:0x00007fd1acbdea90 @env_name="production",
-      #       @name="primary", @config={adapter: "sqlite3", database: "storage/production.sqlite3"}>
-      #   ]>
+      # ```
+      # #<ActiveRecord::DatabaseConfigurations:0x00007fd1acbdf800 @configurations=[
+      #   #<ActiveRecord::DatabaseConfigurations::HashConfig:0x00007fd1acbded10 @env_name="development",
+      #     @name="primary", @config={adapter: "sqlite3", database: "storage/development.sqlite3"}>,
+      #   #<ActiveRecord::DatabaseConfigurations::HashConfig:0x00007fd1acbdea90 @env_name="production",
+      #     @name="primary", @config={adapter: "sqlite3", database: "storage/production.sqlite3"}>
+      # ]>
+      # ```
       def self.configurations=(config)
         @@configurations = ActiveRecord::DatabaseConfigurations.new(config)
       end
       self.configurations = {}
 
-      # Returns fully resolved ActiveRecord::DatabaseConfigurations object
+      # Returns a fully resolved ActiveRecord::DatabaseConfigurations object.
       def self.configurations
         @@configurations
       end
@@ -81,14 +89,15 @@ module ActiveRecord
       ##
       # :singleton-method:
       # Force enumeration of all columns in SELECT statements.
-      # e.g. <tt>SELECT first_name, last_name FROM ...</tt> instead of <tt>SELECT * FROM ...</tt>
-      # This avoids +PreparedStatementCacheExpired+ errors when a column is added
+      # e.g. `SELECT first_name, last_name FROM ...` instead of `SELECT * FROM ...`
+      # This avoids `PreparedStatementCacheExpired` errors when a column is added
       # to the database while the app is running.
       class_attribute :enumerate_columns_in_select_statements, instance_accessor: false, default: false
 
       class_attribute :belongs_to_required_by_default, instance_accessor: false
 
       class_attribute :strict_loading_by_default, instance_accessor: false, default: false
+      class_attribute :strict_loading_mode, instance_accessor: false, default: :all
 
       class_attribute :has_many_inversing, instance_accessor: false, default: false
 
@@ -101,6 +110,25 @@ module ActiveRecord
       class_attribute :default_shard, instance_writer: false
 
       class_attribute :shard_selector, instance_accessor: false, default: nil
+
+      ##
+      # :singleton-method:
+      #
+      # Specifies the attributes that will be included in the output of the #inspect
+      # method:
+      #
+      # ```
+      # Post.attributes_for_inspect = [:id, :title]
+      # Post.first.inspect #=> "#<Post id: 1, title: "Hello, World!">"
+      # ```
+      #
+      # When set to `:all` inspect will list all the record's attributes:
+      #
+      # ```
+      # Post.attributes_for_inspect = :all
+      # Post.first.inspect #=> "#<Post id: 1, title: "Hello, World!", published_at: "2023-10-23 14:28:11 +0000">"
+      # ```
+      class_attribute :attributes_for_inspect, instance_accessor: false, default: :all
 
       def self.application_record_class? # :nodoc:
         if ActiveRecord.application_record_class
@@ -115,11 +143,17 @@ module ActiveRecord
       self.filter_attributes = []
 
       def self.connection_handler
-        ActiveSupport::IsolatedExecutionState[:active_record_connection_handler] || default_connection_handler
+        ActiveSupport::IsolatedExecutionState[:active_record_connection_handler] ||
+          ractor_connection_handler ||
+          default_connection_handler
       end
 
       def self.connection_handler=(handler)
         ActiveSupport::IsolatedExecutionState[:active_record_connection_handler] = handler
+      end
+
+      def self.ractor_connection_handler # :nodoc:
+        ConnectionAdapters::RactorConnectionHandler.instance unless ActiveSupport::Ractors.main?
       end
 
       def self.asynchronous_queries_session # :nodoc:
@@ -133,13 +167,15 @@ module ActiveRecord
 
       # Returns the symbol representing the current connected role.
       #
-      #   ActiveRecord::Base.connected_to(role: :writing) do
-      #     ActiveRecord::Base.current_role #=> :writing
-      #   end
+      # ```
+      # ActiveRecord::Base.connected_to(role: :writing) do
+      #   ActiveRecord::Base.current_role #=> :writing
+      # end
       #
-      #   ActiveRecord::Base.connected_to(role: :reading) do
-      #     ActiveRecord::Base.current_role #=> :reading
-      #   end
+      # ActiveRecord::Base.connected_to(role: :reading) do
+      #   ActiveRecord::Base.current_role #=> :reading
+      # end
+      # ```
       def self.current_role
         connected_to_stack.reverse_each do |hash|
           return hash[:role] if hash[:role] && hash[:klasses].include?(Base)
@@ -151,13 +187,15 @@ module ActiveRecord
 
       # Returns the symbol representing the current connected shard.
       #
-      #   ActiveRecord::Base.connected_to(role: :reading) do
-      #     ActiveRecord::Base.current_shard #=> :default
-      #   end
+      # ```
+      # ActiveRecord::Base.connected_to(role: :reading) do
+      #   ActiveRecord::Base.current_shard #=> :default
+      # end
       #
-      #   ActiveRecord::Base.connected_to(role: :writing, shard: :one) do
-      #     ActiveRecord::Base.current_shard #=> :one
-      #   end
+      # ActiveRecord::Base.connected_to(role: :writing, shard: :one) do
+      #   ActiveRecord::Base.current_shard #=> :one
+      # end
+      # ```
       def self.current_shard
         connected_to_stack.reverse_each do |hash|
           return hash[:shard] if hash[:shard] && hash[:klasses].include?(Base)
@@ -170,17 +208,30 @@ module ActiveRecord
       # Returns the symbol representing the current setting for
       # preventing writes.
       #
-      #   ActiveRecord::Base.connected_to(role: :reading) do
-      #     ActiveRecord::Base.current_preventing_writes #=> true
-      #   end
+      # ```
+      # ActiveRecord::Base.connected_to(role: :reading) do
+      #   ActiveRecord::Base.current_preventing_writes #=> true
+      # end
       #
-      #   ActiveRecord::Base.connected_to(role: :writing) do
-      #     ActiveRecord::Base.current_preventing_writes #=> false
-      #   end
+      # ActiveRecord::Base.connected_to(role: :writing) do
+      #   ActiveRecord::Base.current_preventing_writes #=> false
+      # end
+      # ```
       def self.current_preventing_writes
         connected_to_stack.reverse_each do |hash|
           return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].include?(Base)
           return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].include?(connection_class_for_self)
+        end
+
+        false
+      end
+
+      # Intended to behave like `.current_preventing_writes` given the class name as input.
+      # See PoolConfig and ConnectionHandler::ConnectionDescriptor.
+      def self.preventing_writes?(class_name) # :nodoc:
+        connected_to_stack.reverse_each do |hash|
+          return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].include?(Base)
+          return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].any? { |klass| klass.name == class_name }
         end
 
         false
@@ -237,7 +288,11 @@ module ActiveRecord
 
     module ClassMethods
       def initialize_find_by_cache # :nodoc:
-        @find_by_statement_cache = { true => Concurrent::Map.new, false => Concurrent::Map.new }
+        ActiveSupport::Ractors[find_by_statement_cache_key] = ActiveSupport::WeakKeyMap.new
+      end
+
+      def find_by_statement_cache_key # :nodoc:
+        @find_by_statement_cache_key ||= "active_record_find_by_statement_cache_#{object_id}".to_sym
       end
 
       def find(*ids) # :nodoc:
@@ -250,7 +305,7 @@ module ActiveRecord
         return super if StatementCache.unsupported_value?(id)
 
         cached_find_by([primary_key], [id]) ||
-          raise(RecordNotFound.new("Couldn't find #{name} with '#{primary_key}'=#{id}", name, primary_key, id))
+          raise(RecordNotFound.new("Couldn't find #{name} with '#{primary_key}'=#{id.inspect}", name, primary_key, id))
       end
 
       def find_by(*args) # :nodoc:
@@ -270,12 +325,36 @@ module ActiveRecord
           if !reflection
             value = value.id if value.respond_to?(:id)
           elsif reflection.belongs_to? && !reflection.polymorphic?
-            key = reflection.join_foreign_key
-            pkey = reflection.join_primary_key
-            value = value.public_send(pkey) if value.respond_to?(pkey)
+            destination_class = if value.is_a?(Relation)
+              value.model
+            elsif value.is_a?(Base)
+              value.class
+            else
+              reflection.klass
+            end
+            route = reflection.association_route(origin_class: self, destination_class: destination_class)
+            key = route.origin_key.name
+            pkey = route.destination_key.name
+
+            if pkey.is_a?(Array)
+              if pkey.all? { |attribute| value.respond_to?(attribute) }
+                value = pkey.map do |attribute|
+                  if attribute == "id"
+                    value.id_value
+                  else
+                    value.public_send(attribute)
+                  end
+                end
+                return super if value.any? { |component| StatementCache.unsupported_value?(component) }
+                composite_primary_key = true
+              end
+            else
+              value = value.public_send(pkey) if value.respond_to?(pkey)
+            end
           end
 
-          if !columns_hash.key?(key) || StatementCache.unsupported_value?(value)
+          if !composite_primary_key &&
+            (!columns_hash.key?(key) || StatementCache.unsupported_value?(value))
             return super
           end
 
@@ -303,19 +382,31 @@ module ActiveRecord
         end
       end
 
-      # Returns columns which shouldn't be exposed while calling +#inspect+.
+      # Returns columns which shouldn't be exposed while calling `#inspect`.
       def filter_attributes
         if @filter_attributes.nil?
-          superclass.filter_attributes
+          if superclass <= Base
+            superclass.filter_attributes
+          else
+            nil
+          end
         else
           @filter_attributes
         end
       end
 
-      # Specifies columns which shouldn't be exposed while calling +#inspect+.
+      # Specifies columns which shouldn't be exposed while calling `#inspect`.
       def filter_attributes=(filter_attributes)
         @inspection_filter = nil
-        @filter_attributes = filter_attributes
+        previous = if @filter_attributes
+          self.filter_attributes
+        else
+          Base.filter_attributes
+        end
+        changes = @filter_attributes = filter_attributes
+
+        changes -= previous if previous
+        FilterAttributeHandler.sensitive_attribute_was_declared(self, changes)
       end
 
       def inspection_filter # :nodoc:
@@ -331,12 +422,12 @@ module ActiveRecord
 
       # Returns a string like 'Post(id:integer, title:string, body:text)'
       def inspect # :nodoc:
-        if self == Base
+        if self == Base || singleton_class?
           super
         elsif abstract_class?
           "#{super}(abstract)"
-        elsif !connected?
-          "#{super} (call '#{super}.connection' to establish a connection)"
+        elsif !schema_loaded? && !connected?
+          "#{super} (call '#{super}.load_schema' to load schema information)"
         elsif table_exists?
           attr_list = attribute_types.map { |name, type| "#{name}: #{type.type}" } * ", "
           "#{super}(#{attr_list})"
@@ -345,27 +436,23 @@ module ActiveRecord
         end
       end
 
-      # Override the default class equality method to provide support for decorated models.
-      def ===(object) # :nodoc:
-        object.is_a?(self)
-      end
-
-      # Returns an instance of +Arel::Table+ loaded with the current table name.
+      # Returns an instance of `Arel::Table` loaded with the current table name.
       def arel_table # :nodoc:
-        @arel_table ||= Arel::Table.new(table_name, klass: self)
+        @arel_table
       end
 
       def predicate_builder # :nodoc:
-        @predicate_builder ||= PredicateBuilder.new(table_metadata)
+        @predicate_builder || ActiveSupport::Ractors.on_main(self) do
+          @predicate_builder ||= PredicateBuilder.new(TableMetadata.new(self, arel_table))
+        end
       end
 
       def type_caster # :nodoc:
         TypeCaster::Map.new(self)
       end
 
-      def cached_find_by_statement(key, &block) # :nodoc:
-        cache = @find_by_statement_cache[connection.prepared_statements]
-        cache.compute_if_absent(key) { StatementCache.create(connection, &block) }
+      def cached_find_by_statement(connection, key, &block) # :nodoc:
+        schema_context.cached_find_by_statement(connection, key, &block)
       end
 
       private
@@ -383,11 +470,11 @@ module ActiveRecord
           end
 
           subclass.class_eval do
-            @arel_table = nil
-            @predicate_builder = nil
+            @arel_table = Arel::Table.new(klass: self)
+            @predicate_builder = PredicateBuilder.new(TableMetadata.new(self, @arel_table))
             @inspection_filter = nil
-            @filter_attributes = nil
-            @generated_association_methods = nil
+            @filter_attributes ||= nil
+            @generated_association_methods ||= nil
           end
         end
 
@@ -395,26 +482,30 @@ module ActiveRecord
           relation = Relation.create(self)
 
           if finder_needs_type_condition? && !ignore_default_scope?
-            relation.where!(type_condition)
+            relation._where!(type_condition)
           else
             relation
           end
         end
 
-        def table_metadata
-          TableMetadata.new(self, arel_table)
-        end
-
         def cached_find_by(keys, values)
-          statement = cached_find_by_statement(keys) { |params|
-            wheres = keys.index_with { params.bind }
-            where(wheres).limit(1)
-          }
+          with_connection do |connection|
+            statement = cached_find_by_statement(connection, keys) { |params|
+              wheres = keys.index_with do |key|
+                if key.is_a?(Array)
+                  [key.map { params.bind }]
+                else
+                  params.bind
+                end
+              end
+              where(wheres).limit(1)
+            }
 
-          begin
-            statement.execute(values, connection).first
-          rescue TypeError
-            raise ActiveRecord::StatementInvalid
+            statement.execute(values.flatten, connection).then do |r|
+              r.first
+            rescue TypeError
+              raise ActiveRecord::StatementInvalid
+            end
           end
         end
     end
@@ -424,45 +515,52 @@ module ActiveRecord
     # In both instances, valid attribute keys are determined by the column names of the associated table --
     # hence you can't have attributes that aren't part of the table columns.
     #
-    # ==== Example
-    #   # Instantiates a single new object
-    #   User.new(first_name: 'Jamie')
+    # #### Example
+    #
+    # ```
+    # # Instantiates a single new object
+    # User.new(first_name: 'Jamie')
+    # ```
+    #: (?Hash[untyped, untyped]?) ?{ (self) -> void } -> void
     def initialize(attributes = nil)
       @new_record = true
-      @attributes = self.class._default_attributes.deep_dup
+      @attributes = self.class.attributes_builder.build_from_initialize
 
       init_internals
       initialize_internals_callback
 
-      assign_attributes(attributes) if attributes
+      super
 
       yield self if block_given?
       _run_initialize_callbacks
     end
 
-    # Initialize an empty model object from +coder+. +coder+ should be
-    # the result of previously encoding an Active Record model, using
-    # #encode_with.
+    # Initialize an empty model object from `coder`. `coder` should be
+    # the result of previously encoding an Active Record model, using #encode_with.
     #
-    #   class Post < ActiveRecord::Base
-    #   end
+    # ```
+    # class Post < ActiveRecord::Base
+    # end
     #
-    #   old_post = Post.new(title: "hello world")
-    #   coder = {}
-    #   old_post.encode_with(coder)
+    # old_post = Post.new(title: "hello world")
+    # coder = {}
+    # old_post.encode_with(coder)
     #
-    #   post = Post.allocate
-    #   post.init_with(coder)
-    #   post.title # => 'hello world'
+    # post = Post.allocate
+    # post.init_with(coder)
+    # post.title # => 'hello world'
+    # ```
+    #: (Psych::Coder | Hash[String, untyped]) ?{ (self) -> void } -> self
     def init_with(coder, &block)
       coder = LegacyYamlAdapter.convert(coder)
-      attributes = self.class.yaml_encoder.decode(coder)
+      attributes = ActiveModel::AttributeSet::YAMLEncoder.decode(coder, self.class.attribute_types)
+      attributes = self.class.attributes_builder.relayout_attributes(attributes)
       init_with_attributes(attributes, coder["new_record"], &block)
     end
 
     ##
-    # Initialize an empty model object from +attributes+.
-    # +attributes+ should be an attributes object, and unlike the
+    # Initialize an empty model object from `attributes`.
+    # `attributes` should be an attributes object, and unlike the
     # `initialize` method, no assignment calls are made per attribute.
     def init_with_attributes(attributes, new_record = false) # :nodoc:
       @new_record = new_record
@@ -484,16 +582,18 @@ module ActiveRecord
     # That means that modifying attributes of the clone will modify the original, since they will both point to the
     # same attributes hash. If you need a copy of your attributes hash, please use the #dup method.
     #
-    #   user = User.first
-    #   new_user = user.clone
-    #   user.name               # => "Bob"
-    #   new_user.name = "Joe"
-    #   user.name               # => "Joe"
+    # ```
+    # user = User.first
+    # new_user = user.clone
+    # user.name               # => "Bob"
+    # new_user.name = "Joe"
+    # user.name               # => "Joe"
     #
-    #   user.object_id == new_user.object_id            # => false
-    #   user.name.object_id == new_user.name.object_id  # => true
+    # user.object_id == new_user.object_id            # => false
+    # user.name.object_id == new_user.name.object_id  # => true
     #
-    #   user.name.object_id == user.dup.name.object_id  # => false
+    # user.name.object_id == user.dup.name.object_id  # => false
+    # ```
 
     ##
     # :method: dup
@@ -502,17 +602,12 @@ module ActiveRecord
     # only, not its associations. The extent of a "deep" copy is application
     # specific and is therefore left to the application to implement according
     # to its need.
-    # The dup method does not preserve the timestamps (created|updated)_(at|on)
+    # The dup method does not preserve the timestamps (created|updated)\_(at|on)
     # and locking column.
 
     ##
     def initialize_dup(other) # :nodoc:
-      @attributes = @attributes.deep_dup
-      if self.class.composite_primary_key?
-        @primary_key.each { |key| @attributes.reset(key) }
-      else
-        @attributes.reset(@primary_key)
-      end
+      @attributes = init_attributes(other)
 
       _run_initialize_callbacks
 
@@ -524,33 +619,81 @@ module ActiveRecord
       super
     end
 
-    # Populate +coder+ with attributes about this record that should be
-    # serialized. The structure of +coder+ defined in this method is
-    # guaranteed to match the structure of +coder+ passed to the #init_with
+    def init_attributes(_) # :nodoc:
+      attrs = @attributes.deep_dup
+
+      if primary_key_is_composite?
+        @primary_key.each { |key| attrs.reset(key) }
+      elsif @primary_key
+        attrs.reset(@primary_key)
+      end
+
+      attrs
+    end
+
+    # Populate `coder` with attributes about this record that should be
+    # serialized. The structure of `coder` defined in this method is
+    # guaranteed to match the structure of `coder` passed to the #init_with
     # method.
     #
     # Example:
     #
-    #   class Post < ActiveRecord::Base
-    #   end
-    #   coder = {}
-    #   Post.new.encode_with(coder)
-    #   coder # => {"attributes" => {"id" => nil, ... }}
+    # ```
+    # class Post < ActiveRecord::Base
+    # end
+    # coder = {}
+    # Post.new.encode_with(coder)
+    # coder # => {"attributes" => {"id" => nil, ... }}
+    # ```
     def encode_with(coder)
-      self.class.yaml_encoder.encode(@attributes, coder)
+      ActiveModel::AttributeSet::YAMLEncoder.encode(@attributes, coder, self.class.attribute_types)
       coder["new_record"] = new_record?
       coder["active_record_yaml_version"] = 2
     end
 
-    # Returns true if +comparison_object+ is the same exact object, or +comparison_object+
-    # is of the same type and +self+ has an ID and it is equal to +comparison_object.id+.
+    ##
+    # :method: slice
+    #
+    # :call-seq: slice(*methods)
+    #
+    # Returns a hash of the given methods with their names as keys and returned
+    # values as values.
+    #
+    # ```
+    # topic = Topic.new(title: "Budget", author_name: "Jason")
+    # topic.slice(:title, :author_name)
+    # # => { "title" => "Budget", "author_name" => "Jason" }
+    # ```
+    #
+    #--
+    # Implemented by ActiveModel::Access#slice.
+
+    ##
+    # :method: values_at
+    #
+    # :call-seq: values_at(*methods)
+    #
+    # Returns an array of the values returned by the given methods.
+    #
+    # ```
+    # topic = Topic.new(title: "Budget", author_name: "Jason")
+    # topic.values_at(:title, :author_name)
+    # # => ["Budget", "Jason"]
+    # ```
+    #
+    #--
+    # Implemented by ActiveModel::Access#values_at.
+
+    # Returns true if `comparison_object` is the same exact object, or `comparison_object`
+    # is of the same type and `self` has an ID and it is equal to `comparison_object.id`.
     #
     # Note that new records are different from any other record by definition, unless the
     # other record is the receiver itself. Besides, if you fetch existing records with
-    # +select+ and leave the ID out, you're on your own, this predicate will return false.
+    # `select` and leave the ID out, you're on your own, this predicate will return false.
     #
     # Note also that destroying a record preserves its ID in the model instance, so deleted
     # models are still comparable.
+    #: (top) -> bool
     def ==(comparison_object)
       super ||
         comparison_object.instance_of?(self.class) &&
@@ -560,12 +703,15 @@ module ActiveRecord
     alias :eql? :==
 
     # Delegates to id in order to allow two records of the same type and id to work with something like:
-    #   [ Person.find(1), Person.find(2), Person.find(3) ] & [ Person.find(1), Person.find(4) ] # => [ Person.find(1) ]
+    #
+    # ```
+    # [ Person.find(1), Person.find(2), Person.find(3) ] & [ Person.find(1), Person.find(4) ] # => [ Person.find(1) ]
+    # ```
     def hash
       id = self.id
 
-      if primary_key_values_present?
-        self.class.hash ^ id.hash
+      if primary_key_is_composite? ? primary_key_values_present? : id
+        [self.class, id].hash
       else
         super
       end
@@ -579,7 +725,7 @@ module ActiveRecord
       self
     end
 
-    # Returns +true+ if the attributes hash has been frozen.
+    # Returns `true` if the attributes hash has been frozen.
     def frozen?
       @attributes.frozen?
     end
@@ -601,12 +747,12 @@ module ActiveRecord
       false
     end
 
-    # Returns +true+ if the record is read only.
+    # Returns `true` if the record is read only.
     def readonly?
       @readonly
     end
 
-    # Returns +true+ if the record is in strict_loading mode.
+    # Returns `true` if the record is in strict_loading mode.
     def strict_loading?
       @strict_loading
     end
@@ -614,29 +760,38 @@ module ActiveRecord
     # Sets the record to strict_loading mode. This will raise an error
     # if the record tries to lazily load an association.
     #
-    #   user = User.first
-    #   user.strict_loading! # => true
-    #   user.comments
-    #   => ActiveRecord::StrictLoadingViolationError
+    # NOTE: Strict loading is disabled during validation in order to let the record validate its association.
     #
-    # ==== Parameters
+    # ```
+    # user = User.first
+    # user.strict_loading! # => true
+    # user.address.city
+    # # => ActiveRecord::StrictLoadingViolationError
+    # user.comments.to_a
+    # # => ActiveRecord::StrictLoadingViolationError
+    # ```
     #
-    # * +value+ - Boolean specifying whether to enable or disable strict loading.
-    # * <tt>:mode</tt> - Symbol specifying strict loading mode. Defaults to :all. Using
+    # #### Parameters
+    #
+    # * `value` - Boolean specifying whether to enable or disable strict loading.
+    # * `:mode` - Symbol specifying strict loading mode. Defaults to :all. Using
     #   :n_plus_one_only mode will only raise an error if an association that
     #   will lead to an n plus one query is lazily loaded.
     #
-    # ==== Examples
+    # #### Examples
     #
-    #   user = User.first
-    #   user.strict_loading!(false) # => false
-    #   user.comments
-    #   => #<ActiveRecord::Associations::CollectionProxy>
+    # ```
+    # user = User.first
+    # user.strict_loading!(false) # => false
+    # user.address.city # => "Tatooine"
+    # user.comments.to_a # => [#<Comment:0x00...]
     #
-    #   user.strict_loading!(mode: :n_plus_one_only)
-    #   user.address.city # => "Tatooine"
-    #   user.comments
-    #   => ActiveRecord::StrictLoadingViolationError
+    # user.strict_loading!(mode: :n_plus_one_only)
+    # user.address.city # => "Tatooine"
+    # user.comments.to_a # => [#<Comment:0x00...]
+    # user.comments.first.ratings.to_a
+    # # => ActiveRecord::StrictLoadingViolationError
+    # ```
     def strict_loading!(value = true, mode: :all)
       unless [:all, :n_plus_one_only].include?(mode)
         raise ArgumentError, "The :mode option must be one of [:all, :n_plus_one_only] but #{mode.inspect} was provided."
@@ -648,12 +803,45 @@ module ActiveRecord
 
     attr_reader :strict_loading_mode
 
-    # Returns +true+ if the record uses strict_loading with +:n_plus_one_only+ mode enabled.
+    # Returns `true` if the record uses strict_loading with `:n_plus_one_only` mode enabled.
     def strict_loading_n_plus_one_only?
       @strict_loading_mode == :n_plus_one_only
     end
 
-    # Marks this record as read only.
+    # Returns `true` if the record uses strict_loading with `:all` mode enabled.
+    def strict_loading_all?
+      @strict_loading_mode == :all
+    end
+
+    # Prevents records from being written to the database:
+    #
+    # ```
+    # customer = Customer.new
+    # customer.readonly!
+    # customer.save # raises ActiveRecord::ReadOnlyRecord
+    #
+    # customer = Customer.first
+    # customer.readonly!
+    # customer.update(name: 'New Name') # raises ActiveRecord::ReadOnlyRecord
+    # ```
+    #
+    # Read-only records cannot be deleted from the database either:
+    #
+    # ```
+    # customer = Customer.first
+    # customer.readonly!
+    # customer.destroy # raises ActiveRecord::ReadOnlyRecord
+    # ```
+    #
+    # Please, note that the objects themselves are still mutable in memory:
+    #
+    # ```
+    # customer = Customer.new
+    # customer.readonly!
+    # customer.name = 'New Name' # OK
+    # ```
+    #
+    # but you won't be able to persist the changes.
     def readonly!
       @readonly = true
     end
@@ -662,39 +850,52 @@ module ActiveRecord
       self.class.connection_handler
     end
 
-    # Returns the contents of the record as a nicely formatted string.
+    # Returns the attributes of the record as a nicely formatted string.
+    #
+    # ```
+    # Post.first.inspect
+    # #=> "#<Post id: 1, title: "Hello, World!", published_at: "2023-10-23 14:28:11 +0000">"
+    # ```
+    #
+    # The attributes can be limited by setting `.attributes_for_inspect`.
+    #
+    # ```
+    # Post.attributes_for_inspect = [:id, :title]
+    # Post.first.inspect
+    # #=> "#<Post id: 1, title: "Hello, World!">"
+    # ```
     def inspect
-      # We check defined?(@attributes) not to issue warnings if the object is
-      # allocated but not initialized.
-      inspection = if defined?(@attributes) && @attributes
-        attribute_names.filter_map do |name|
-          if _has_attribute?(name)
-            "#{name}: #{attribute_for_inspect(name)}"
-          end
-        end.join(", ")
-      else
-        "not initialized"
-      end
-
-      "#<#{self.class} #{inspection}>"
+      inspect_with_attributes(attributes_for_inspect)
     end
 
-    # Takes a PP and prettily prints this record to it, allowing you to get a nice result from <tt>pp record</tt>
+    # Returns all attributes of the record as a nicely formatted string,
+    # ignoring `.attributes_for_inspect`.
+    #
+    # ```
+    # Post.first.full_inspect
+    # #=> "#<Post id: 1, title: "Hello, World!", published_at: "2023-10-23 14:28:11 +0000">"
+    # ```
+    #
+    def full_inspect
+      inspect_with_attributes(all_attributes_for_inspect)
+    end
+
+    # Takes a PP and prettily prints this record to it, allowing you to get a nice result from `pp record`
     # when pp is required.
     def pretty_print(pp)
       return super if custom_inspect_method_defined?
       pp.object_address_group(self) do
-        if defined?(@attributes) && @attributes
-          attr_names = self.class.attribute_names.select { |name| _has_attribute?(name) }
+        if @attributes
+          attr_names = attributes_for_inspect.select { |name| _has_attribute?(name.to_s) }
           pp.seplist(attr_names, proc { pp.text "," }) do |attr_name|
+            attr_name = attr_name.to_s
             pp.breakable " "
             pp.group(1) do
               pp.text attr_name
               pp.text ":"
               pp.breakable
-              value = _read_attribute(attr_name)
-              value = inspection_filter.filter_param(attr_name, value) unless value.nil?
-              pp.pp value
+              value = attribute_for_inspect(attr_name)
+              pp.text value
             end
           end
         else
@@ -704,34 +905,13 @@ module ActiveRecord
       end
     end
 
-    ##
-    # :method: values_at
-    #
-    # :call-seq: values_at(*methods)
-    #
-    # Returns an array of the values returned by the given methods.
-    #
-    #--
-    # Implemented by ActiveModel::Access#values_at.
-
-    ##
-    # :method: slice
-    #
-    # :call-seq: slice(*methods)
-    #
-    # Returns a hash of the given methods with their names as keys and returned
-    # values as values.
-    #
-    #--
-    # Implemented by ActiveModel::Access#slice.
-
     private
-      # +Array#flatten+ will call +#to_ary+ (recursively) on each of the elements of
-      # the array, and then rescues from the possible +NoMethodError+. If those elements are
-      # +ActiveRecord::Base+'s, then this triggers the various +method_missing+'s that we have,
+      # +Array#flatten+ will call `#to_ary` (recursively) on each of the elements of
+      # the array, and then rescues from the possible `NoMethodError`. If those elements are
+      # `ActiveRecord::Base`'s, then this triggers the various `method_missing`'s that we have,
       # which significantly impacts upon performance.
       #
-      # So we can avoid the +method_missing+ hit by explicitly defining +#to_ary+ as +nil+ here.
+      # So we can avoid the `method_missing` hit by explicitly defining `#to_ary` as `nil` here.
       #
       # See also https://tenderlovemaking.com/2011/06/28/til-its-ok-to-return-nil-from-to_ary.html
       def to_ary
@@ -750,10 +930,9 @@ module ActiveRecord
 
         @primary_key         = klass.primary_key
         @strict_loading      = klass.strict_loading_by_default
-        @strict_loading_mode = :all
+        @strict_loading_mode = klass.strict_loading_mode
 
         klass.define_attribute_methods
-        klass.generate_alias_attributes
       end
 
       def initialize_internals_callback
@@ -763,7 +942,7 @@ module ActiveRecord
         self.class.instance_method(:inspect).owner != ActiveRecord::Base.instance_method(:inspect).owner
       end
 
-      class InspectionMask < DelegateClass(::String)
+      class InspectionMask < ActiveSupport::Delegation::DelegateClass(::String)
         def pretty_print(pp)
           pp.text __getobj__
         end
@@ -772,6 +951,31 @@ module ActiveRecord
 
       def inspection_filter
         self.class.inspection_filter
+      end
+
+      def inspect_with_attributes(attributes_to_list)
+        inspection = if @attributes
+          attributes_to_list.filter_map do |name|
+            name = name.to_s
+            if _has_attribute?(name)
+              "#{name}: #{attribute_for_inspect(name)}"
+            end
+          end.join(", ")
+        else
+          "not initialized"
+        end
+
+        "#<#{self.class} #{inspection}>"
+      end
+
+      def attributes_for_inspect
+        self.class.attributes_for_inspect == :all ? all_attributes_for_inspect : self.class.attributes_for_inspect
+      end
+
+      def all_attributes_for_inspect
+        return [] unless @attributes
+
+        attribute_names
       end
   end
 end

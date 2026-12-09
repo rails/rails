@@ -5,9 +5,9 @@ require "bundler/inline"
 gemfile(true) do
   source "https://rubygems.org"
 
-  git_source(:github) { |repo| "https://github.com/#{repo}.git" }
-
-  gem "rails", github: "rails/rails", branch: "main"
+  gem "rails"
+  # If you want to test against edge Rails replace the previous line with this:
+  # gem "rails", github: "rails/rails", branch: "main"
   gem "benchmark-ips"
 end
 
@@ -34,7 +34,7 @@ SCENARIOS = {
   "Two Spaces"        => "  ",
   "Mixed Whitespaces" => " \t\r\n",
   "Very Long String"  => " " * 100
-}
+}.freeze
 
 SCENARIOS.each_pair do |name, value|
   puts

@@ -2,28 +2,29 @@
 
 require "time"
 require "active_support/json"
+require "active_support/core_ext/time/calculations"
 require_relative "serializer_with_fallback"
 
 module ActiveSupport
   module Messages # :nodoc:
     module Metadata # :nodoc:
-      singleton_class.attr_accessor :use_message_serializer_for_metadata
+      singleton_class.attr_accessor :use_message_serializer_for_metadata, :envelope_serializers, :timestamp_serializers
 
-      ENVELOPE_SERIALIZERS = [
+      self.envelope_serializers = [
         *SerializerWithFallback::SERIALIZERS.values,
         ActiveSupport::JSON,
         ::JSON,
         Marshal,
-      ]
+      ].freeze
 
-      TIMESTAMP_SERIALIZERS = [
+      self.timestamp_serializers = [
         SerializerWithFallback::SERIALIZERS.fetch(:message_pack),
         SerializerWithFallback::SERIALIZERS.fetch(:message_pack_allow_marshal),
-      ]
+      ].freeze
 
       ActiveSupport.on_load(:message_pack) do
-        ENVELOPE_SERIALIZERS << ActiveSupport::MessagePack
-        TIMESTAMP_SERIALIZERS << ActiveSupport::MessagePack
+        ActiveSupport::Messages::Metadata.envelope_serializers = (ActiveSupport::Messages::Metadata.envelope_serializers | [ActiveSupport::MessagePack]).freeze
+        ActiveSupport::Messages::Metadata.timestamp_serializers = (ActiveSupport::Messages::Metadata.timestamp_serializers | [ActiveSupport::MessagePack]).freeze
       end
 
       private
@@ -32,7 +33,7 @@ module ActiveSupport
 
           if has_metadata && !use_message_serializer_for_metadata?
             data_string = serialize_to_json_safe_string(data)
-            envelope = wrap_in_metadata_envelope({ "message" => data_string }, **metadata)
+            envelope = wrap_in_metadata_legacy_envelope({ "message" => data_string }, **metadata)
             serialize_to_json(envelope)
           else
             data = wrap_in_metadata_envelope({ "data" => data }, **metadata) if has_metadata
@@ -58,13 +59,20 @@ module ActiveSupport
         end
 
         def use_message_serializer_for_metadata?
-          Metadata.use_message_serializer_for_metadata && Metadata::ENVELOPE_SERIALIZERS.include?(serializer)
+          Metadata.use_message_serializer_for_metadata && Metadata.envelope_serializers.include?(serializer)
         end
 
         def wrap_in_metadata_envelope(hash, expires_at: nil, expires_in: nil, purpose: nil)
           expiry = pick_expiry(expires_at, expires_in)
           hash["exp"] = expiry if expiry
           hash["pur"] = purpose.to_s if purpose
+          { "_rails" => hash }
+        end
+
+        def wrap_in_metadata_legacy_envelope(hash, expires_at: nil, expires_in: nil, purpose: nil)
+          expiry = pick_expiry(expires_at, expires_in)
+          hash["exp"] = expiry
+          hash["pur"] = purpose
           { "_rails" => hash }
         end
 
@@ -75,7 +83,7 @@ module ActiveSupport
             throw :invalid_message_content, "expired"
           end
 
-          if hash["pur"] != purpose&.to_s
+          if hash["pur"].to_s != purpose.to_s
             throw :invalid_message_content, "mismatched purpose"
           end
 
@@ -92,12 +100,12 @@ module ActiveSupport
 
         def pick_expiry(expires_at, expires_in)
           expiry = if expires_at
-            expires_at.utc
+            expires_at.getutc
           elsif expires_in
             Time.now.utc.advance(seconds: expires_in)
           end
 
-          unless Metadata::TIMESTAMP_SERIALIZERS.include?(serializer)
+          unless Metadata.timestamp_serializers.include?(serializer)
             expiry = expiry&.iso8601(3)
           end
 

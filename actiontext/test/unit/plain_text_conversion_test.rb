@@ -17,6 +17,20 @@ class ActionText::PlainTextConversionTest < ActiveSupport::TestCase
     )
   end
 
+  test "<blockquote> tag with whitespace" do
+    assert_converted_to(
+      "   “Hello world!” ",
+      "<blockquote>   Hello world! </blockquote>"
+    )
+  end
+
+  test "<blockquote> tag with only whitespace" do
+    assert_converted_to(
+      "“”",
+      "<blockquote> </blockquote>"
+    )
+  end
+
   test "<ol> tags are separated by two new lines" do
     assert_converted_to(
       "Hello world!\n\n1. list1\n\n1. list2\n\nHow are you?",
@@ -36,6 +50,15 @@ class ActionText::PlainTextConversionTest < ActiveSupport::TestCase
       "Hello world!\n\nHow are you?",
       "<h1>Hello world!</h1><div>How are you?</div>"
     )
+  end
+
+  test "<h2> through <h6> tags are separated by two new lines" do
+    (2..6).each do |level|
+      assert_converted_to(
+        "Hello world!\n\nHow are you?",
+        "<h#{level}>Hello world!</h#{level}><div>How are you?</div>"
+      )
+    end
   end
 
   test "<li> tags are separated by one new line" do
@@ -64,6 +87,53 @@ class ActionText::PlainTextConversionTest < ActiveSupport::TestCase
       "1. Item 1\n  1. Item 2",
       "<ol><li>Item 1<ol><li>Item 2</li></ol></li></ol>"
     )
+  end
+
+  test "<ol> items are numbered in order" do
+    items = 1..120
+
+    assert_converted_to(
+      items.map { |n| "#{n}. Item #{n}" }.join("\n"),
+      "<ol>#{items.map { |n| "<li>Item #{n}</li>" }.join}</ol>"
+    )
+  end
+
+  test "<ol> items are numbered by position among their sibling elements" do
+    assert_converted_to(
+      "1. a\nx\n\n3. b\n\n  • u\n\n5. c",
+      "<ol><li>a</li><p>x</p><li>b</li><ul><li>u</li></ul><li>c</li></ol>"
+    )
+  end
+
+  test "<ol> numbering ignores text, whitespace, and comment siblings" do
+    fragment = Nokogiri::HTML5::DocumentFragment.parse(
+      "<ol>\n<!-- first -->before<li>one</li>\n<!-- second -->between<li>two</li></ol>"
+    )
+
+    assert_equal "before1. one\nbetween2. two", ActionText::PlainTextConversion.node_to_plain_text(fragment)
+  end
+
+  test "<li> inside a non-list parent is numbered among that parent's element children" do
+    fragment = Nokogiri::HTML5::DocumentFragment.parse(
+      "<ol><li>outer</li><div><span>prefix</span><li>inner one</li><li>inner two</li></div></ol>"
+    )
+
+    assert_equal "1. outer\nprefix2. inner one\n3. inner two", ActionText::PlainTextConversion.node_to_plain_text(fragment)
+  end
+
+  test "an attached <li> retains its sibling position when converted on its own" do
+    fragment = Nokogiri::HTML5::DocumentFragment.parse("<ol><li>one</li><span>other</span><li>two</li></ol>")
+    item = fragment.css("li").last
+
+    assert_equal "3. two", ActionText::PlainTextConversion.node_to_plain_text(item)
+  end
+
+  test "<ol> items are renumbered when the same document is converted again" do
+    fragment = Nokogiri::HTML5::DocumentFragment.parse("<ol><li>one</li><li>two</li></ol>")
+    assert_equal "1. one\n2. two", ActionText::PlainTextConversion.node_to_plain_text(fragment)
+
+    fragment.at_css("ol").prepend_child("<li>zero</li>")
+    assert_equal "1. zero\n2. one\n3. two", ActionText::PlainTextConversion.node_to_plain_text(fragment)
   end
 
   test "complex nested / mixed list tags are indented" do
@@ -106,7 +176,7 @@ class ActionText::PlainTextConversionTest < ActiveSupport::TestCase
       "Hello world!\nHow are you?",
       ActionText::Fragment.wrap("<div>Hello world!</div><div></div>").tap do |fragment|
         node = fragment.source.children.last
-        1_000.times do
+        10_000.times do
           child = node.clone
           child.parent = node
           node = child
@@ -127,6 +197,30 @@ class ActionText::PlainTextConversionTest < ActiveSupport::TestCase
     assert_converted_to(
       "Hello\nHow are you?",
       "<strong>Hello<br></strong>How are you?"
+    )
+  end
+
+  test "script tags are ignored" do
+    assert_converted_to(
+      "Hello world!",
+      <<~HTML
+        <script type="javascript">
+          console.log("message");
+        </script>
+        <div><strong>Hello </strong>world!</div>
+      HTML
+    )
+  end
+
+  test "style tags are ignored" do
+    assert_converted_to(
+      "Hello world!",
+      <<~HTML
+        <style type="text/css">
+          body { color: red; }
+        </style>
+        <div><strong>Hello </strong>world!</div>
+      HTML
     )
   end
 

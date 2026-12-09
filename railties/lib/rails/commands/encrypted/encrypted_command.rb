@@ -20,6 +20,9 @@ module Rails
         ensure_encrypted_configuration_has_been_added
 
         change_encrypted_configuration_in_system_editor
+      rescue ActiveSupport::EncryptedFile::InvalidKeyLengthError => error
+        say_error error.message
+        exit 1
       end
 
       desc "show", "Show the decrypted contents of the file"
@@ -27,6 +30,9 @@ module Rails
         load_environment_config!
 
         say encrypted_configuration.read.presence || missing_encrypted_configuration_message
+      rescue ActiveSupport::EncryptedFile::InvalidKeyLengthError => error
+        say_error error.message
+        exit 1
       end
 
       private
@@ -45,7 +51,6 @@ module Rails
         def ensure_encryption_key_has_been_added
           return if encrypted_configuration.key?
           encryption_key_file_generator.add_key_file(key_path)
-          encryption_key_file_generator.ignore_key_file(key_path)
         end
 
         def ensure_encrypted_configuration_has_been_added
@@ -58,10 +63,8 @@ module Rails
             say "File encrypted and saved."
             warn_if_encrypted_configuration_is_invalid
           end
-        rescue ActiveSupport::EncryptedFile::MissingKeyError => error
+        rescue ActiveSupport::EncryptedFile::MissingKeyError, ActiveSupport::EncryptedConfiguration::DecryptionError => error
           say error.message
-        rescue ActiveSupport::MessageEncryptor::InvalidMessage
-          say "Couldn't decrypt #{content_path}. Perhaps you passed the wrong key?"
         end
 
         def warn_if_encrypted_configuration_is_invalid

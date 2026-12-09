@@ -29,7 +29,7 @@ module Rails
       end
 
       hook_for :resource_route, required: true do |route|
-        invoke route unless options.skip_routes?
+        invoke_scaffold_resource_route(route)
       end
 
       hook_for :test_framework, as: :scaffold

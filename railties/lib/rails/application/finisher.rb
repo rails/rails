@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "set"
 require "active_support/core_ext/string/inflections"
 require "active_support/core_ext/array/conversions"
 require "active_support/descendants_tracker"
@@ -78,6 +77,7 @@ module Rails
         if config.eager_load
           ActiveSupport.run_load_hooks(:before_eager_load, self)
           Zeitwerk::Loader.eager_load_all
+          Rails.eager_load!
           config.eager_load_namespaces.each(&:eager_load!)
 
           if config.reloading_enabled?
@@ -142,10 +142,12 @@ module Rails
           app.routes.prepend do
             get "/rails/info/properties" => "rails/info#properties", internal: true
             get "/rails/info/routes"     => "rails/info#routes",     internal: true
+            get "/rails/info/notes"      => "rails/info#notes",      internal: true
             get "/rails/info"            => "rails/info#index",      internal: true
+            get ".well-known/appspecific/com.chrome.devtools.json" => "rails/devtools#show",      internal: true
           end
 
-          routes_reloader.run_after_load_paths = -> do
+          routes_reloader.run_once_after_load_paths = -> do
             app.routes.append do
               get "/" => "rails/welcome#index", internal: true
             end
@@ -158,22 +160,28 @@ module Rails
       initializer :set_routes_reloader_hook do |app|
         reloader = routes_reloader
         reloader.eager_load = app.config.eager_load
-        reloader.execute
         reloaders << reloader
+
+        app.reloader.singleton_class.attr_accessor :routes_reloader
+        app.reloader.routes_reloader = reloader
         app.reloader.to_run do
           # We configure #execute rather than #execute_if_updated because if
           # autoloaded constants are cleared we need to reload routes also in
           # case any was used there, as in
           #
-          #   mount MailPreview => 'mail_view'
+          # ```
+          # mount MailPreview => 'mail_view'
+          # ```
           #
           # This means routes are also reloaded if i18n is updated, which
           # might not be necessary, but in order to be more precise we need
           # some sort of reloaders dependency support, to be added.
           require_unload_lock!
-          reloader.execute
+          self.class.routes_reloader.execute
           ActiveSupport.run_load_hooks(:after_routes_loaded, self)
         end
+
+        reloader.execute_unless_loaded if !app.routes.is_a?(Engine::LazyRouteSet) || app.config.eager_load
       end
 
       # Set clearing dependencies after the finisher hook to ensure paths
@@ -193,8 +201,6 @@ module Rails
           else
             app.reloader.check = lambda { true }
           end
-        else
-          app.reloader.check = lambda { false }
         end
 
         if config.reloading_enabled?
@@ -221,6 +227,18 @@ module Rails
           end
         else
           ActiveSupport::DescendantsTracker.disable_clear!
+        end
+      end
+
+      initializer :enable_yjit do
+        # Only one JIT can be enabled at a time: ZJIT, when asked for and
+        # available, otherwise YJIT.
+        if config.zjit && defined?(RubyVM::ZJIT.enable)
+          options = config.zjit.is_a?(Hash) ? config.zjit : {}
+          RubyVM::ZJIT.enable(**options)
+        elsif config.yjit && defined?(RubyVM::YJIT.enable)
+          options = config.yjit.is_a?(Hash) ? config.yjit : {}
+          RubyVM::YJIT.enable(**options)
         end
       end
     end

@@ -42,7 +42,7 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
 
     Dir.chdir(app_path) do
       gitignore = File.read(".gitignore")
-      assert_equal 1, gitignore.scan(%r|config/master\.key|).length
+      assert_equal 1, gitignore.scan("config/*.key").length
     end
   end
 
@@ -61,7 +61,7 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
     run_edit_command
 
     assert_file "config/master.key"
-    assert_match "config/master.key", read_file(".gitignore")
+    assert_match "config/*.key", read_file(".gitignore")
   end
 
   test "edit command does not overwrite master key file if it already exists" do
@@ -74,7 +74,7 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
   test "edit command does not add duplicate master key entries to gitignore" do
     2.times { run_edit_command }
 
-    assert_equal 1, read_file(".gitignore").scan("config/master.key").length
+    assert_equal 1, read_file(".gitignore").scan("config/*.key").length
   end
 
   test "edit command can add master key when require_master_key is true" do
@@ -129,6 +129,7 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
   end
 
   test "edit command does not raise when an initializer tries to access non-existent credentials" do
+    File.write(app_path("config", "environments", "qa.rb"), "")
     app_file "config/initializers/raise_when_loaded.rb", <<-RUBY
       Rails.application.credentials.missing_key!
     RUBY
@@ -153,6 +154,20 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
     assert_match %r/provides_secret_key_base: true/, run_edit_command
   end
 
+  test "edit command prints an error and does not open the editor when the master key has the wrong length" do
+    app_file "config/master.key", read_file("config/master.key").chop
+    encrypted_content = File.binread(app_path("config/credentials.yml.enc"))
+    editor_marker = app_path("editor_opened")
+
+    output = run_edit_command(visual: %(ruby -e "File.write '#{editor_marker}', ''"), allow_failure: true)
+
+    assert_not_predicate $?, :success?
+    assert_match(/Encryption key must be exactly 32 characters/, output)
+    assert_no_match(/\.rb:\d+:in /, output)
+    assert_not File.exist?(editor_marker)
+    assert_equal encrypted_content, File.binread(app_path("config/credentials.yml.enc"))
+  end
+
   test "edit command does not display save confirmation message if interrupted" do
     assert_match %r/file encrypted and saved/i, run_edit_command
 
@@ -170,7 +185,6 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
     assert_match %r/foo: bar: bad/, run_edit_command
   end
 
-
   test "show credentials" do
     assert_match DEFAULT_CREDENTIALS_PATTERN, run_show_command
   end
@@ -186,7 +200,18 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
     remove_file "config/master.key"
     add_to_config "config.require_master_key = false"
 
-    assert_match(/Missing 'config\/master\.key' to decrypt credentials/, run_show_command)
+    stderr_output = capture(:stderr) { run_show_command(stderr: true, allow_failure: true) }
+    assert_match(/Missing 'config\/master\.key' to decrypt credentials/, stderr_output)
+  end
+
+  test "show command prints an error when the master key has the wrong length" do
+    app_file "config/master.key", read_file("config/master.key").chop
+
+    output = run_show_command(allow_failure: true)
+
+    assert_not_predicate $?, :success?
+    assert_match(/Encryption key must be exactly 32 characters/, output)
+    assert_no_match(/\.rb:\d+:in /, output)
   end
 
   test "show command displays content specified by environment option" do
@@ -285,6 +310,29 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
     assert_match(raw_content, run_diff_command("config/credentials.yml.enc"))
   end
 
+  test "diff when master key has the wrong length" do
+    app_file "config/master.key", read_file("config/master.key").chop
+
+    raw_content = File.read(app_path("config", "credentials.yml.enc"))
+    assert_match(raw_content, run_diff_command("config/credentials.yml.enc"))
+  end
+
+  test "diff for custom environment" do
+    File.write(app_path("config", "environments", "custom.rb"), "")
+    run_edit_command(environment: "custom")
+
+    assert_match(/access_key_id: 123/, run_diff_command("config/credentials/custom.yml.enc"))
+  end
+
+  test "diff for custom environment when key is not available" do
+    File.write(app_path("config", "environments", "custom.rb"), "")
+    run_edit_command(environment: "custom")
+    remove_file "config/credentials/custom.key"
+
+    raw_content = File.read(app_path("config", "credentials", "custom.yml.enc"))
+    assert_match(raw_content, run_diff_command("config/credentials/custom.yml.enc"))
+  end
+
   test "diff returns raw encrypted content when errors occur" do
     run_edit_command(environment: "development")
 
@@ -336,6 +384,59 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
     assert_credentials_paths "config/credentials/production.yml.enc", key_path, environment: "production"
   end
 
+  test "fetch value for given path" do
+    write_credentials({ "foo" => { "bar" => { "baz" => 42 } } }.to_yaml)
+
+    assert_match(/42/, run_fetch_command("foo.bar.baz"))
+  end
+
+  test "fetch missing key" do
+    write_credentials({ "foo" => { "bar" => { "baz" => 42 } } }.to_yaml)
+
+
+    stderr_output = capture(:stderr) { run_fetch_command("egg.spam", stderr: true, allow_failure: true) }
+    assert_match("Invalid or missing credential path: egg.spam", stderr_output)
+  end
+
+  test "keys lists the path of every key without the values" do
+    write_credentials <<~YAML
+      # Commented out: true
+      foo:
+        bar:
+          baz: secret-baz
+        qux: secret-qux
+      list: [secret-1, secret-2]
+      empty:
+    YAML
+
+    output = run_keys_command
+    assert_equal "foo.bar.baz\nfoo.qux\nlist\nempty\n", output
+    assert_no_match "secret", output
+  end
+
+  test "keys command lists keys of the credentials specified by environment option" do
+    write_credentials "foo: bar", environment: "production"
+
+    assert_equal "foo\n", run_keys_command(environment: "production")
+  end
+
+  test "keys command does not raise error when require_master_key is false and master key does not exist" do
+    remove_file "config/master.key"
+    add_to_config "config.require_master_key = false"
+
+    stderr_output = capture(:stderr) { run_keys_command(stderr: true, allow_failure: true) }
+    assert_match(/Missing 'config\/master\.key' to decrypt credentials/, stderr_output)
+  end
+
+  test "keys command prints an error when the master key has the wrong length" do
+    app_file "config/master.key", read_file("config/master.key").chop
+
+    output = run_keys_command(allow_failure: true)
+
+    assert_not_predicate $?, :success?
+    assert_equal "Encryption key must be exactly 32 characters.\n", output
+  end
+
   private
     DEFAULT_CREDENTIALS_PATTERN = /access_key_id: 123\n.*secret_key_base: \h{128}\n/m
 
@@ -356,6 +457,15 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
     def run_diff_command(path = nil, enroll: nil, disenroll: nil, **options)
       args = [path, ("--enroll" if enroll), ("--disenroll" if disenroll)].compact
       rails "credentials:diff", args, **options
+    end
+
+    def run_fetch_command(path, **options)
+      rails "credentials:fetch", path, **options
+    end
+
+    def run_keys_command(environment: nil, **options)
+      args = environment ? ["--environment", environment] : []
+      rails "credentials:keys", args, **options
     end
 
     def write_credentials(content, **options)

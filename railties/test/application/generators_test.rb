@@ -42,10 +42,27 @@ module ApplicationTests
 
     test "generators default values" do
       with_bare_config do |c|
-        assert_equal(true, c.generators.colorize_logging)
+        assert_true(c.generators.colorize_logging)
         assert_equal({}, c.generators.aliases)
         assert_equal({}, c.generators.options)
         assert_equal({}, c.generators.fallbacks)
+      end
+    end
+
+    test "engine generators can extend frozen application defaults" do
+      with_bare_config do |c|
+        c.generators.hide_namespace("shared")
+        c.generators.after_generate { :shared }
+        c.generators.freeze
+
+        generators = Rails::Engine::Configuration.new.generators
+        generators.hide_namespace("engine")
+        generators.after_generate { :engine }
+
+        assert_equal ["shared", "engine"], generators.hidden_namespaces
+        assert_equal [:shared, :engine], generators.after_generate_callbacks.map(&:call)
+        assert_equal ["shared"], c.generators.hidden_namespaces
+        assert_equal [:shared], c.generators.after_generate_callbacks.map(&:call)
       end
     end
 
@@ -120,7 +137,7 @@ module ApplicationTests
     test "generators with string and hash for options should generate symbol keys" do
       with_bare_config do |c|
         c.generators do |g|
-          g.orm    "data_mapper", migration: false
+          g.orm "data_mapper", migration: false
         end
 
         expected = {
@@ -146,8 +163,8 @@ module ApplicationTests
       assert_includes Rails::Generators.hidden_namespaces, "js"
       assert_includes Rails::Generators.hidden_namespaces, "css"
       assert Rails::Generators.options[:rails][:api]
-      assert_equal false, Rails::Generators.options[:rails][:assets]
-      assert_equal false, Rails::Generators.options[:rails][:helper]
+      assert_false Rails::Generators.options[:rails][:assets]
+      assert_false Rails::Generators.options[:rails][:helper]
       assert_nil Rails::Generators.options[:rails][:template_engine]
     end
 
@@ -188,7 +205,9 @@ module ApplicationTests
       end
 
       quietly do
-        Rails::Command.invoke(:generate, ["check_argv", "expected"]) # should not raise
+        assert_nothing_raised do
+          Rails::Command.invoke(:generate, ["check_argv", "expected"]) # should not raise
+        end
       end
     end
 
@@ -201,6 +220,15 @@ module ApplicationTests
         output = rails("destroy", "--help")
         assert_no_match "active_record:migration", output
       end
+    end
+
+    test "help hides test_unit when using another test_framework" do
+      add_to_config <<-RUBY
+        config.generators.test_framework :rspec
+      RUBY
+
+      output = rails("generate", "--help")
+      assert_no_match "test_unit", output
     end
 
     test "skip collision check" do
@@ -240,7 +268,6 @@ module ApplicationTests
             app/views/posts/_form.html.erb
             app/views/posts/_post.html.erb
             test/controllers/posts_controller_test.rb
-            test/system/posts_test.rb
             app/helpers/posts_helper.rb
           )
           assert_equal expected, files
@@ -254,6 +281,25 @@ module ApplicationTests
       end
 
       assert_match(/# Add comment to model/, File.read(model_file))
+    end
+
+    test "generators with apply_rubocop_autocorrect_after_generate!" do
+      with_config do |c|
+        c.generators.apply_rubocop_autocorrect_after_generate!
+      end
+
+      output = rails("generate", "model", "post", "title:string", "body:string")
+      assert_no_match(/3 files inspected, no offenses detected/, output)
+    end
+
+    test "generators with apply_rubocop_autocorrect_after_generate! and pretend" do
+      with_config do |c|
+        c.generators.apply_rubocop_autocorrect_after_generate!
+      end
+
+      assert_nothing_raised do
+        rails("generate", "model", "post", "title:string", "body:string", "--pretend")
+      end
     end
   end
 end

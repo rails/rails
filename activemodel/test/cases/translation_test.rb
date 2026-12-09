@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/object/with"
 require "cases/helper"
 require "models/person"
 
@@ -103,6 +104,16 @@ class ActiveModelI18nTests < ActiveModel::TestCase
     assert_equal "person model", Child.model_name.human
   end
 
+  def test_translated_attributes_when_nil
+    I18n.backend.store_translations "en", activemodel: { attributes: { "person/addresses": { street: "Person Address Street" } } }
+    assert_equal("Addresses", Person.human_attribute_name("addresses.#{nil}"))
+  end
+
+  def test_translated_deeply_nested_attributes_when_nil
+    I18n.backend.store_translations "en", activemodel: { attributes: { "person/contacts/addresses": { street: "Deeply Nested Address Street" } } }
+    assert_equal("Addresses/contacts", Person.human_attribute_name("addresses.contacts.#{nil}"))
+  end
+
   def test_translated_subclass_model_when_missing_translation
     assert_equal "Child", Child.model_name.human
   end
@@ -115,6 +126,23 @@ class ActiveModelI18nTests < ActiveModel::TestCase
     assert_equal "Person", Person.model_name.human(default: :this_key_does_not_exist)
   end
 
+  def test_translated_model_name_with_count
+    I18n.backend.store_translations "en", activemodel: { models: { person: { one: "Person", other: "People" } } }
+    assert_equal "Person", Person.model_name.human
+    assert_equal "Person", Person.model_name.human(count: 1)
+    assert_equal "People", Person.model_name.human(count: 2)
+  end
+
+  def test_translated_model_name_with_count_defaults_to_one
+    I18n.backend.store_translations "en", activemodel: { models: { person: { one: "Person", other: "People" } } }
+    assert_equal "Person", Person.model_name.human
+  end
+
+  def test_translated_model_name_with_count_without_locale_entries
+    assert_equal "Person", Person.model_name.human(count: 1)
+    assert_equal "Person", Person.model_name.human(count: 2)
+  end
+
   def test_human_does_not_modify_options
     options = { default: "person model" }
     Person.model_name.human(options)
@@ -125,5 +153,13 @@ class ActiveModelI18nTests < ActiveModel::TestCase
     options = { default: "Cool gender" }
     Person.human_attribute_name("gender", options)
     assert_equal({ default: "Cool gender" }, options)
+  end
+
+  def test_raise_on_missing_translations
+    ActiveModel::Translation.with(raise_on_missing_translations: true) do
+      assert_raises I18n::MissingTranslationData do
+        Person.human_attribute_name("name")
+      end
+    end
   end
 end

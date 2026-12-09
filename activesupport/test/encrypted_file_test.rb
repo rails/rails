@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require_relative "abstract_unit"
-require "active_support/core_ext/object/with"
 require "active_support/encrypted_file"
 
 class EncryptedFileTest < ActiveSupport::TestCase
@@ -52,6 +51,14 @@ class EncryptedFileTest < ActiveSupport::TestCase
     assert_equal "#{@content} and went by the lake", @encrypted_file.read
   end
 
+  test "change sets restricted permissions" do
+    @encrypted_file.write(@content)
+    @encrypted_file.change do |file|
+      assert_predicate file, :owned?
+      assert_equal "100600", file.stat.mode.to_s(8), "Incorrect mode for #{file}"
+    end
+  end
+
   test "raise MissingKeyError when key is missing" do
     assert_raise ActiveSupport::EncryptedFile::MissingKeyError do
       encrypted_file(@content_path, key_path: "", env_key: "").read
@@ -85,14 +92,14 @@ class EncryptedFileTest < ActiveSupport::TestCase
   end
 
   test "key? is true when key file exists" do
-    assert @encrypted_file.key?
+    assert_predicate @encrypted_file, :key?
   end
 
   test "key? is true when env key is present" do
     FileUtils.rm_rf @key_path
     ENV["CONTENT_KEY"] = @key
 
-    assert @encrypted_file.key?
+    assert_predicate @encrypted_file, :key?
   end
 
   test "key? is false and does not raise when the key is missing" do
@@ -104,18 +111,53 @@ class EncryptedFileTest < ActiveSupport::TestCase
   end
 
   test "raise InvalidKeyLengthError when key is too short" do
-    File.write(@key_path, ActiveSupport::EncryptedFile.generate_key[0..-2])
+    @encrypted_file.write(@content)
+    File.write(@key_path, @key.chop)
 
-    assert_raise ActiveSupport::EncryptedFile::InvalidKeyLengthError do
-      @encrypted_file.write(@content)
-    end
+    assert_raise(ActiveSupport::EncryptedFile::InvalidKeyLengthError) { encrypted_file(@content_path).read }
+    assert_raise(ActiveSupport::EncryptedFile::InvalidKeyLengthError) { encrypted_file(@content_path).write(@content) }
   end
 
   test "raise InvalidKeyLengthError when key is too long" do
-    File.write(@key_path, ActiveSupport::EncryptedFile.generate_key + "0")
+    @encrypted_file.write(@content)
+    File.write(@key_path, @key + "0")
+
+    assert_raise(ActiveSupport::EncryptedFile::InvalidKeyLengthError) { encrypted_file(@content_path).read }
+    assert_raise(ActiveSupport::EncryptedFile::InvalidKeyLengthError) { encrypted_file(@content_path).write(@content) }
+  end
+
+  test "key? does not raise when the key has the wrong length" do
+    File.write(@key_path, @key.chop)
+
+    assert_nothing_raised do
+      assert_predicate encrypted_file(@content_path), :key?
+    end
+  end
+
+  test "reading and writing with comma-separated env keys" do
+    FileUtils.rm_rf @key_path
+    old_key = ActiveSupport::EncryptedFile.generate_key
+
+    ENV["CONTENT_KEY"] = old_key
+    encrypted_file(@content_path).write(@content)
+
+    ENV["CONTENT_KEY"] = "#{@key},#{old_key}"
+    assert_equal @content, encrypted_file(@content_path).read
+
+    encrypted_file(@content_path).write(@content)
+    ENV["CONTENT_KEY"] = @key
+    assert_equal @content, encrypted_file(@content_path).read
+  end
+
+  test "raise InvalidKeyLengthError when one of the comma-separated env keys has the wrong length" do
+    FileUtils.rm_rf @key_path
+    ENV["CONTENT_KEY"] = @key
+    @encrypted_file.write(@content)
+
+    ENV["CONTENT_KEY"] = "#{@key},#{@key.chop}"
 
     assert_raise ActiveSupport::EncryptedFile::InvalidKeyLengthError do
-      @encrypted_file.write(@content)
+      encrypted_file(@content_path).read
     end
   end
 
@@ -153,6 +195,30 @@ class EncryptedFileTest < ActiveSupport::TestCase
     ActiveSupport::Messages::Codec.with(default_serializer: :json) do
       assert_equal @content, encrypted_file(@content_path).read
     end
+  end
+
+  test "inspect does not show the key or decrypted content but shows paths" do
+    @encrypted_file.write @content
+    @encrypted_file.read
+
+    assert_no_match(/#{@key}/, @encrypted_file.inspect)
+    assert_no_match(/#{@content}/, @encrypted_file.inspect)
+    assert_match(/@content_path=#{Regexp.escape(Pathname.new(@content_path).inspect)}/, @encrypted_file.inspect)
+    assert_match(/@key_path=#{Regexp.escape(Pathname.new(@key_path).inspect)}/, @encrypted_file.inspect)
+    assert_match(/\A#<ActiveSupport::EncryptedFile:0x[0-9a-f]+ @content_path=#<Pathname:.*>, @key_path=#<Pathname:.*>>\z/, @encrypted_file.inspect)
+  end
+
+  test "inspect does not show the env key or decrypted content but shows paths" do
+    FileUtils.rm_rf @key_path
+    ENV["CONTENT_KEY"] = @key
+    @encrypted_file.write @content
+    @encrypted_file.read
+
+    assert_no_match(/#{@key}/, @encrypted_file.inspect)
+    assert_no_match(/#{@content}/, @encrypted_file.inspect)
+    assert_match(/@content_path=#{Regexp.escape(Pathname.new(@content_path).inspect)}/, @encrypted_file.inspect)
+    assert_match(/@key_path=#{Regexp.escape(Pathname.new(@key_path).inspect)}/, @encrypted_file.inspect)
+    assert_match(/\A#<ActiveSupport::EncryptedFile:0x[0-9a-f]+ @content_path=#<Pathname:.*>, @key_path=#<Pathname:.*>>\z/, @encrypted_file.inspect)
   end
 
   private

@@ -18,6 +18,14 @@ class Rails::ConsoleTest < ActiveSupport::TestCase
     end
   end
 
+  def setup
+    @prev_rails_env = Rails.env
+  end
+
+  def teardown
+    Rails.env = @prev_rails_env
+  end
+
   def test_sandbox_option
     console = Rails::Console.new(app, parse_arguments(["--sandbox"]))
     assert_predicate console, :sandbox?
@@ -31,6 +39,12 @@ class Rails::ConsoleTest < ActiveSupport::TestCase
   def test_no_options
     console = Rails::Console.new(app, parse_arguments([]))
     assert_not_predicate console, :sandbox?
+    assert_predicate console, :banner?
+  end
+
+  def test_no_banner_option
+    console = Rails::Console.new(app, parse_arguments(["--no-banner"]))
+    assert_not_predicate console, :banner?
   end
 
   def test_start
@@ -38,6 +52,15 @@ class Rails::ConsoleTest < ActiveSupport::TestCase
 
     assert_predicate app.console, :started?
     assert_match(/Loading \w+ environment \(Rails/, output)
+    assert_match(/Type 'help' for help/, output)
+  end
+
+  def test_start_with_no_banner
+    start ["--no-banner"]
+
+    assert_predicate app.console, :started?
+    assert_no_match(/Loading \w+ environment/, output)
+    assert_no_match(/Type 'help' for help/, output)
   end
 
   def test_start_with_sandbox
@@ -46,6 +69,7 @@ class Rails::ConsoleTest < ActiveSupport::TestCase
     assert_predicate app.console, :started?
     assert app.sandbox
     assert_match(/Loading \w+ environment in sandbox \(Rails/, output)
+    assert_match(/Type 'help' for help/, output)
   end
 
   def test_console_with_environment
@@ -58,45 +82,71 @@ class Rails::ConsoleTest < ActiveSupport::TestCase
     assert_equal "IRB", Rails::Console.new(app).console.name
   end
 
-  def test_console_disables_IRB_auto_completion_in_non_local
-    original_use_autocomplete = ENV["IRB_USE_AUTOCOMPLETE"]
-    ENV["IRB_USE_AUTOCOMPLETE"] = nil
+  def test_prompt_env_colorization
+    app = build_app(nil)
+    irb_console = Rails::Console.new(app).console
+    red = "\e[31m"
+    blue = "\e[34m"
+    magenta = "\e[35m"
+    clear = "\e[0m"
 
-    with_rack_env "production" do
-      app = build_app(nil)
-      assert_not_predicate Rails.env, :local?
-      assert_equal "IRB", Rails::Console.new(app).console.name
-      assert_equal "false", ENV["IRB_USE_AUTOCOMPLETE"]
-    end
-  ensure
-    ENV["IRB_USE_AUTOCOMPLETE"] = original_use_autocomplete
+    Rails.env = "development"
+    assert_equal("#{blue}dev#{clear}", irb_console.colorized_short_env)
+
+    Rails.env = "test"
+    assert_equal("#{blue}test#{clear}", irb_console.colorized_short_env)
+
+    Rails.env = "production"
+    assert_equal("#{red}prod#{clear}", irb_console.colorized_short_env)
+
+    Rails.env = "custom_env"
+    assert_equal("#{magenta}custom_env#{clear}", irb_console.colorized_short_env)
   end
 
-  def test_console_accepts_override_on_IRB_auto_completion_flag
-    original_use_autocomplete = ENV["IRB_USE_AUTOCOMPLETE"]
-    ENV["IRB_USE_AUTOCOMPLETE"] = "true"
+  def test_banner_env_colorization
+    app = build_app(nil)
+    irb_console = Rails::Console.new(app).console
+    red = "\e[31m"
+    blue = "\e[34m"
+    magenta = "\e[35m"
+    clear = "\e[0m"
 
-    with_rack_env "production" do
-      app = build_app(nil)
-      assert_equal "IRB", Rails::Console.new(app).console.name
-      assert_equal "true", ENV["IRB_USE_AUTOCOMPLETE"]
-    end
-  ensure
-    ENV["IRB_USE_AUTOCOMPLETE"] = original_use_autocomplete
+    Rails.env = "development"
+    assert_equal("#{blue}development#{clear}", irb_console.colorized_env)
+
+    Rails.env = "production"
+    assert_equal("#{red}production#{clear}", irb_console.colorized_env)
+
+    Rails.env = "custom_env"
+    assert_equal("#{magenta}custom_env#{clear}", irb_console.colorized_env)
   end
 
-  def test_console_doesnt_disable_IRB_auto_completion_in_local
-    original_use_autocomplete = ENV["IRB_USE_AUTOCOMPLETE"]
-    ENV["IRB_USE_AUTOCOMPLETE"] = nil
+  def test_show_startup_banner
+    app = build_app(nil)
+    irb_console = Rails::Console.new(app).console
 
-    with_rails_env nil do
-      app = build_app(nil)
-      assert_predicate Rails.env, :local?
-      assert_equal "IRB", Rails::Console.new(app).console.name
-      assert_nil ENV["IRB_USE_AUTOCOMPLETE"]
+    IRB.conf[:SHOW_BANNER] = true
+    out = capture(:stderr) { irb_console.show_startup_banner }
+    assert_match(/Rails/, out)
+    assert_match(/v#{Regexp.escape(Rails.version)}/, out)
+    assert_match(/Ruby #{Regexp.escape(RUBY_VERSION)}/, out)
+    assert_match(/TIP: /, out)
+
+    IRB.conf[:SHOW_BANNER] = false
+    out = capture(:stderr) { irb_console.show_startup_banner }
+    assert_match(/Loading \w+ environment/, out)
+    assert_match(/Type 'help' for help/, out)
+  end
+
+  def test_show_startup_banner_without_tips
+    app = build_app(nil)
+    irb_console = Rails::Console.new(app).console
+    IRB.conf[:SHOW_BANNER] = true
+
+    switch_env "RAILS_TIPS", "false" do
+      out = capture(:stderr) { irb_console.show_startup_banner }
+      assert_no_match(/TIP: /, out)
     end
-  ensure
-    ENV["IRB_USE_AUTOCOMPLETE"] = original_use_autocomplete
   end
 
   def test_default_environment_with_no_rails_env
@@ -167,9 +217,9 @@ class Rails::ConsoleTest < ActiveSupport::TestCase
     end
 
     def build_app(console)
-      mocked_console = Class.new do
+      mocked_app = Class.new do
         attr_accessor :sandbox
-        attr_reader :console, :disable_sandbox
+        attr_reader :console, :disable_sandbox, :sandbox_by_default
 
         def initialize(console)
           @console = console
@@ -182,7 +232,7 @@ class Rails::ConsoleTest < ActiveSupport::TestCase
         def load_console
         end
       end
-      mocked_console.new(console)
+      mocked_app.new(console)
     end
 
     def parse_arguments(args)

@@ -10,11 +10,11 @@ module ActiveRecord
         include ConnectionHelper
 
         setup do
-          @connection = ActiveRecord::Base.connection
+          @connection = ActiveRecord::Base.lease_connection
         end
 
         def teardown
-          reset_connection
+          reset_pool
         end
 
         def test_boolean_types

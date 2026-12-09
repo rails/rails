@@ -4,7 +4,8 @@ require "monitor"
 
 module ActiveSupport
   module Cache
-    # = Memory \Cache \Store
+    # Memory \Cache \Store
+    # ====================
     #
     # A cache store implementation which stores everything into memory in the
     # same process. If you're running multiple Ruby on \Rails server processes
@@ -13,19 +14,21 @@ module ActiveSupport
     # to share cache data with each other and this may not be the most
     # appropriate cache in that scenario.
     #
-    # This cache has a bounded size specified by the +:size+ options to the
+    # This cache has a bounded size specified by the `:size` options to the
     # initializer (default is 32Mb). When the cache exceeds the allotted size,
     # a cleanup will occur which tries to prune the cache down to three quarters
     # of the maximum size by removing the least recently used entries.
     #
-    # Unlike other Cache store implementations, MemoryStore does not compress
-    # values by default. MemoryStore does not benefit from compression as much
+    # Unlike other Cache store implementations, `MemoryStore` does not compress
+    # values by default. `MemoryStore` does not benefit from compression as much
     # as other Store implementations, as it does not send data over a network.
     # However, when compression is enabled, it still pays the full cost of
     # compression in terms of cpu use.
     #
-    # MemoryStore is thread-safe.
+    # `MemoryStore` is thread-safe.
     class MemoryStore < Store
+      prepend Strategy::LocalCache
+
       module DupCoder # :nodoc:
         extend self
 
@@ -72,6 +75,7 @@ module ActiveSupport
 
       def initialize(options = nil)
         options ||= {}
+        options[:coder] = DupCoder unless options.key?(:coder) || options.key?(:serializer)
         # Disable compression by default.
         options[:compress] ||= false
         super(options)
@@ -84,6 +88,8 @@ module ActiveSupport
       end
 
       # Advertise cache versioning support.
+      #
+      #: () -> bool
       def self.supports_cache_versioning?
         true
       end
@@ -99,10 +105,10 @@ module ActiveSupport
       # Preemptively iterates through all stored keys and removes the ones which have expired.
       def cleanup(options = nil)
         options = merged_options(options)
-        _instrument(:cleanup, size: @data.size) do
+        instrument(:cleanup, nil, size: @data.size) do
           keys = synchronize { @data.keys }
           keys.each do |key|
-            entry = @data[key]
+            entry = deserialize_entry(@data[key])
             delete_entry(key, **options) if entry && entry.expired?
           end
         end
@@ -128,47 +134,62 @@ module ActiveSupport
         end
       end
 
-      # Returns true if the cache is currently being pruned.
+      # Returns `true` if the cache is currently being pruned.
+      #
+      #: () -> bool
       def pruning?
         @pruning
       end
 
       # Increment a cached integer value. Returns the updated value.
       #
-      # If the key is unset, it will be set to +amount+:
+      # If the key is unset, it will be set to `amount`:
       #
-      #   cache.increment("foo") # => 1
-      #   cache.increment("bar", 100) # => 100
+      # ```
+      # cache.increment("foo") # => 1
+      # cache.increment("bar", 100) # => 100
+      # ```
       #
       # To set a specific value, call #write:
       #
-      #   cache.write("baz", 5)
-      #   cache.increment("baz") # => 6
+      # ```
+      # cache.write("baz", 5)
+      # cache.increment("baz") # => 6
+      # ```
       #
-      def increment(name, amount = 1, options = nil)
-        modify_value(name, amount, options)
+      def increment(name, amount = 1, **options)
+        instrument(:increment, normalize_key(name, options), amount: amount) do
+          modify_value(name, amount, **options)
+        end
       end
 
       # Decrement a cached integer value. Returns the updated value.
       #
-      # If the key is unset or has expired, it will be set to +-amount+.
+      # If the key is unset or has expired, it will be set to `-amount`.
       #
-      #   cache.decrement("foo") # => -1
+      # ```
+      # cache.decrement("foo") # => -1
+      # ```
       #
       # To set a specific value, call #write:
       #
-      #   cache.write("baz", 5)
-      #   cache.decrement("baz") # => 4
+      # ```
+      # cache.write("baz", 5)
+      # cache.decrement("baz") # => 4
+      # ```
       #
-      def decrement(name, amount = 1, options = nil)
-        modify_value(name, -amount, options)
+      def decrement(name, amount = 1, **options)
+        instrument(:decrement, normalize_key(name, options), amount: amount) do
+          modify_value(name, -amount, **options)
+        end
       end
 
       # Deletes cache entries if the cache key matches a given pattern.
       def delete_matched(matcher, options = nil)
         options = merged_options(options)
+        matcher = key_matcher(matcher, options)
+
         instrument(:delete_matched, matcher.inspect) do
-          matcher = key_matcher(matcher, options)
           keys = synchronize { @data.keys }
           keys.each do |key|
             delete_entry(key, **options) if key.match(matcher)
@@ -189,10 +210,6 @@ module ActiveSupport
       private
         PER_ENTRY_OVERHEAD = 240
 
-        def default_coder
-          DupCoder
-        end
-
         def cached_size(key, payload)
           key.to_s.bytesize + payload.bytesize + PER_ENTRY_OVERHEAD
         end
@@ -212,7 +229,7 @@ module ActiveSupport
         def write_entry(key, entry, **options)
           payload = serialize_entry(entry, **options)
           synchronize do
-            return false if options[:unless_exist] && exist?(key)
+            return false if options[:unless_exist] && exist?(key, namespace: nil)
 
             old_payload = @data[key]
             if old_payload
@@ -235,22 +252,24 @@ module ActiveSupport
         end
 
         # Modifies the amount of an integer value that is stored in the cache.
-        # If the key is not found it is created and set to +amount+.
-        def modify_value(name, amount, options)
+        # If the key is not found it is created and set to `amount`.
+        def modify_value(name, amount, **options)
           options = merged_options(options)
           key     = normalize_key(name, options)
           version = normalize_version(name, options)
 
-          entry = read_entry(key, **options)
+          synchronize do
+            entry = read_entry(key, **options)
 
-          if !entry || entry.expired? || entry.mismatched?(version)
-            write(name, Integer(amount), options)
-            amount
-          else
-            num = entry.value.to_i + amount
-            entry = Entry.new(num, expires_at: entry.expires_at, version: entry.version)
-            write_entry(key, entry)
-            num
+            if !entry || entry.expired? || entry.mismatched?(version)
+              write(name, Integer(amount), options)
+              amount
+            else
+              num = entry.value.to_i + amount
+              entry = Entry.new(num, expires_at: entry.expires_at, version: entry.version)
+              write_entry(key, entry)
+              num
+            end
           end
         end
     end

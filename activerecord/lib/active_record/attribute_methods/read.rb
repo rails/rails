@@ -2,47 +2,84 @@
 
 module ActiveRecord
   module AttributeMethods
-    # = Active Record Attribute Methods \Read
+    # Active Record Attribute Methods \Read
+    # =====================================
     module Read
       extend ActiveSupport::Concern
 
       module ClassMethods # :nodoc:
+        def resolve_alias(attr_name) # :nodoc:
+          attribute_aliases[attr_name] || attr_name
+        end
+
         private
-          def define_method_attribute(name, owner:)
-            ActiveModel::AttributeMethods::AttrNames.define_attribute_accessor_method(
-              owner, name
-            ) do |temp_method_name, attr_name_expr|
-              owner.define_cached_method(name, as: temp_method_name, namespace: :active_record) do |batch|
-                batch <<
-                  "def #{temp_method_name}" <<
-                  "  _read_attribute(#{attr_name_expr}) { |n| missing_attribute(n, caller) }" <<
-                  "end"
-              end
+          #: (String, owner: ActiveSupport::CodeGenerator, ?as: String) -> void
+          def define_method_attribute(canonical_name, owner:, as: canonical_name)
+            slot = attributes_builder.indexes[canonical_name]
+            unless slot
+              raise ArgumentError, "#{self.name} has no attribute `#{canonical_name}` to define a reader for"
+            end
+
+            if @attribute_reader_layout == false
+              define_proxy_call(owner, canonical_name, "_read_attribute!", nil, canonical_name, namespace: :active_record, as: as)
+            else
+              define_proxy_call(
+                owner, "_read_attribute_#{slot}", "_read_attribute_at!", nil, slot,
+                namespace: :active_record_slot, as: as
+              )
             end
           end
       end
 
-      # Returns the value of the attribute identified by +attr_name+ after it
+      # Returns the value of the attribute identified by `attr_name` after it
       # has been type cast. For example, a date attribute will cast "2004-12-12"
-      # to <tt>Date.new(2004, 12, 12)</tt>. (For information about specific type
+      # to `Date.new(2004, 12, 12)`. (For information about specific type
       # casting behavior, see the types under ActiveModel::Type.)
       def read_attribute(attr_name, &block)
-        name = attr_name.to_s
-        name = self.class.attribute_aliases[name] || name
+        name = resolve_alias(attr_name.to_s)
 
-        return @attributes.fetch_value(name, &block) unless name == "id" && @primary_key
-
-        if self.class.composite_primary_key?
-          @primary_key.map { |col| @attributes.fetch_value(col, &block) }
-        else
-          @attributes.fetch_value(@primary_key, &block)
-        end
+        @attributes.fetch_value(name, &block)
       end
 
-      # This method exists to avoid the expensive primary_key check internally, without
-      # breaking compatibility with the read_attribute API
-      def _read_attribute(attr_name, &block) # :nodoc:
-        @attributes.fetch_value(attr_name, &block)
+      # Like #read_attribute, but +attr_name+ must be a String and no block is
+      # forwarded. An uninitialized attribute returns nil.
+      def read_attr(attr_name) # :nodoc:
+        attr_name = resolve_alias(attr_name)
+        @attributes.fetch_value!(attr_name)
+      rescue ActiveModel::MissingAttributeError
+        raise if @attributes.key?(attr_name)
+      end
+
+      # Internal read without alias resolution. An uninitialized attribute returns nil.
+      def _read_attribute(attr_name) # :nodoc:
+        @attributes.fetch_value!(attr_name)
+      rescue ActiveModel::MissingAttributeError
+        raise if @attributes.key?(attr_name)
+      end
+
+      # Internal read without alias resolution that raises for uninitialized attributes.
+      def _read_attribute!(attr_name) # :nodoc:
+        @attributes.fetch_value!(attr_name)
+      rescue ActiveModel::MissingAttributeError
+        raise if @attributes.key?(attr_name)
+        missing_attribute(attr_name, RUBY_VERSION >= "3.4" ? caller_locations : caller)
+      end
+
+      # Like #_read_attribute, but takes the attribute's +index+ (its slot)
+      # instead of its name, and raises for uninitialized attributes. Called
+      # by the generated reader methods.
+      #: (Integer) -> untyped
+      def _read_attribute_at!(index) # :nodoc:
+        @attributes.fetch_value_at!(index)
+      rescue ActiveModel::MissingAttributeError
+        attr_name = @attributes.name_at(index)
+        raise if @attributes.key?(attr_name)
+        missing_attribute(attr_name, RUBY_VERSION >= "3.4" ? caller_locations : caller)
+      rescue ActiveModel::LazyAttributeSet::NotLaidOut
+        # Loaded from a Rails 6.1 Marshal dump, so the attributes need the
+        # model's layout before they can be read by slot.
+        @attributes = self.class.attributes_builder.relayout_attributes(@attributes)
+        retry
       end
 
       alias :attribute :_read_attribute

@@ -8,7 +8,7 @@ module ActionDispatch
       class Builder # :nodoc:
         DUMMY_END_NODE = Nodes::Dummy.new
 
-        attr_reader :root, :ast, :endpoints
+        attr_reader :root, :ast
 
         def initialize(root)
           @root      = root
@@ -36,7 +36,6 @@ module ActionDispatch
               if u.all? { |pos| pos == DUMMY_END_NODE }
                 to = state_id[Object.new]
                 dtrans[from, to] = sym
-                dtrans.add_accepting(to)
 
                 ps.each { |state| dtrans.add_memo(to, state.memo) }
               else
@@ -49,8 +48,6 @@ module ActionDispatch
                       dtrans.add_memo(to, state.memo)
                     end
                   end
-
-                  dtrans.add_accepting(to)
                 end
               end
 
@@ -66,9 +63,8 @@ module ActionDispatch
           when Nodes::Group
             true
           when Nodes::Star
-            # the default star regex is /(.+)/ which is NOT nullable
-            # but since different constraints can be provided we must
-            # actually check if this is the case or not.
+            # the default star regex is /(.+)/ which is NOT nullable but since different
+            # constraints can be provided we must actually check if this is the case or not.
             node.regexp.match?("")
           when Nodes::Or
             node.children.any? { |c| nullable?(c) }

@@ -1,10 +1,11 @@
 # frozen_string_literal: true
 
-require "active_support/testing/strict_warnings"
+require_relative "../../../tools/strict_warnings"
 require "active_support"
 require "active_support/testing/autorun"
 require "active_support/testing/method_call_assertions"
 require "active_support/testing/stream"
+require "active_record/testing/query_assertions"
 require "active_record/fixtures"
 
 require "cases/validations_repair_helper"
@@ -12,6 +13,7 @@ require_relative "../support/config"
 require_relative "../support/connection"
 require_relative "../support/adapter_helper"
 require_relative "../support/load_schema_helper"
+require_relative "../support/postgresql_config"
 
 module ActiveRecord
   # = Active Record Test Case
@@ -20,6 +22,7 @@ module ActiveRecord
   class TestCase < ActiveSupport::TestCase # :nodoc:
     include ActiveSupport::Testing::MethodCallAssertions
     include ActiveSupport::Testing::Stream
+    include ActiveRecord::Assertions::QueryAssertions
     include ActiveRecord::TestFixtures
     include ActiveRecord::ValidationsRepairHelper
     include AdapterHelper
@@ -31,49 +34,137 @@ module ActiveRecord
     self.use_instantiated_fixtures = false
     self.use_transactional_tests = true
 
-    def create_fixtures(*fixture_set_names, &block)
-      ActiveRecord::FixtureSet.create_fixtures(ActiveRecord::TestCase.fixture_paths, fixture_set_names, fixture_class_names, &block)
-    end
+    # Schema statements only run on the main Ractor's real connection, never
+    # through a proxied one. Like the adapter-specific test cases below, tests
+    # that emit DDL are left out of a ractor proxy run.
+    def self.skip_under_ractor_proxy(*tests)
+      return unless ractor_proxy?
 
-    def teardown
-      SQLCounter.clear_log
-    end
-
-    def capture_sql
-      ActiveRecord::Base.connection.materialize_transactions
-      SQLCounter.clear_log
-      yield
-      SQLCounter.log.dup
-    end
-
-    def assert_sql(*patterns_to_match, &block)
-      _assert_nothing_raised_or_warn("assert_sql") { capture_sql(&block) }
-
-      failed_patterns = []
-      patterns_to_match.each do |pattern|
-        failed_patterns << pattern unless SQLCounter.log_all.any? { |sql| pattern === sql }
-      end
-      assert failed_patterns.empty?, "Query pattern(s) #{failed_patterns.map(&:inspect).join(', ')} not found.#{SQLCounter.log.size == 0 ? '' : "\nQueries:\n#{SQLCounter.log.join("\n")}"}"
-    end
-
-    def assert_queries(num = 1, options = {}, &block)
-      ignore_none = options.fetch(:ignore_none) { num == :any }
-      ActiveRecord::Base.connection.materialize_transactions
-      SQLCounter.clear_log
-      x = _assert_nothing_raised_or_warn("assert_queries", &block)
-      the_log = ignore_none ? SQLCounter.log_all : SQLCounter.log
-      if num == :any
-        assert_operator the_log.size, :>=, 1, "1 or more queries expected, but none were executed."
+      if tests.empty?
+        define_singleton_method(:run) { |*| }
       else
-        mesg = "#{the_log.size} instead of #{num} queries were executed.#{the_log.size == 0 ? '' : "\nQueries:\n#{the_log.join("\n")}"}"
-        assert_equal num, the_log.size, mesg
+        excluded = tests.map(&:to_s)
+        define_singleton_method(:runnable_methods) { super() - excluded }
       end
-      x
     end
 
-    def assert_no_queries(options = {}, &block)
-      options.reverse_merge! ignore_none: true
-      assert_queries(0, options, &block)
+    def after_teardown
+      super
+      check_connection_leaks
+    end
+
+    def check_connection_leaks(connection_pools = nil)
+      return if in_memory_db?
+
+      # Leak checking is physical-pool maintenance (reaper, owner threads);
+      # inspect the real pools, not the Ractor facades a self-proxy run
+      # resolves by default.
+      connection_pools ||= without_ractor_proxy do
+        ActiveRecord::Base.connection_handler.each_connection_pool.to_a
+      end
+
+      # Make sure tests didn't leave a connection owned by some background thread
+      # which could lead to some slow wait in a subsequent thread.
+      leaked_conn = []
+      connection_pools.each do |pool|
+        # Ensure all in flights tasks are completed.
+        # Otherwise they may still hold a connection.
+        if pool.async_executor
+          if pool.async_executor.scheduled_task_count != pool.async_executor.completed_task_count
+            pool.connections.each do |conn|
+              if conn.in_use? && conn.owner != Fiber.current && conn.owner != Thread.current
+                if conn.owner.respond_to?(:join)
+                  conn.owner&.join(0.5)
+                end
+              end
+            end
+          end
+        end
+
+        # Avoid racing the pool reaper while it is performing maintenance.
+        pool.reaper_lock do
+          wait_for_pool_maintenance(pool)
+
+          pool.reap
+          pool.connections.each do |conn|
+            if conn.in_use?
+              if conn.owner != Fiber.current && conn.owner != Thread.current
+                leaked_conn << [conn.owner, conn.owner.backtrace]
+                conn.owner&.kill
+              end
+              conn.steal!
+              pool.checkin(conn)
+            end
+          end
+        end
+      end
+
+      if leaked_conn.size > 0
+        puts "Found #{leaked_conn.size} leaked connections"
+        leaked_conn.each do |owner, backtrace|
+          puts "owner: #{owner}"
+          puts "backtrace:\n#{backtrace}"
+          puts
+        end
+        raise "Found #{leaked_conn.size} leaked connection after #{self.class.name}##{name}"
+      end
+    end
+
+    def wait_for_pool_maintenance(pool)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+
+      while Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+        pool.synchronize do
+          executor = pool.async_executor
+
+          return if pool.instance_variable_get(:@maintaining).zero? &&
+            executor&.completed_task_count == executor&.scheduled_task_count
+        end
+
+        sleep 0.05
+      end
+    end
+
+    def create_fixtures(*fixture_set_names)
+      ActiveRecord::FixtureSet.create_fixtures(ActiveRecord::TestCase.fixture_paths, fixture_set_names, fixture_class_names)
+    end
+
+    def capture_sql(include_schema: false)
+      counter = SQLCounter.new
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") do
+        yield
+        if include_schema
+          counter.log_all
+        else
+          counter.log
+        end
+      end
+    end
+
+    def capture_sql_and_binds
+      counter = SQLCounter.new
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") do
+        yield
+        counter.log_full
+      end
+    end
+
+    # Redefine existing assertion method to explicitly not materialize transactions.
+    def assert_queries_match(match, count: nil, include_schema: false, &block)
+      counter = SQLCounter.new
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") do
+        result = _assert_nothing_raised_or_warn("assert_queries_match", &block)
+        queries = include_schema ? counter.log_all : counter.log
+        matched_queries = queries.select { |query| match === query }
+
+        if count
+          assert_equal count, matched_queries.size, "#{matched_queries.size} instead of #{count} queries were executed.#{queries.empty? ? '' : "\nQueries:\n#{queries.join("\n")}"}"
+        else
+          assert_operator matched_queries.size, :>=, 1, "1 or more queries expected, but none were executed.#{queries.empty? ? '' : "\nQueries:\n#{queries.join("\n")}"}"
+        end
+
+        result
+      end
     end
 
     def assert_column(model, column_name, msg = nil)
@@ -86,15 +177,25 @@ module ActiveRecord
       assert_not_includes model.column_names, column_name.to_s, msg
     end
 
+    def assert_equal_unordered(expected, actual, message = nil)
+      expected = expected.to_a
+      actual = actual.to_a
+
+      unmatched = actual.dup
+      aligned = expected.each_with_object([]) do |element, result|
+        index = unmatched.index(element)
+        result << unmatched.delete_at(index) if index
+      end
+
+      assert_equal expected, aligned + unmatched, message
+    end
+
     def with_has_many_inversing(model = ActiveRecord::Base)
       old = model.has_many_inversing
       model.has_many_inversing = true
       yield
     ensure
       model.has_many_inversing = old
-      if model != ActiveRecord::Base && !old
-        model.singleton_class.remove_method(:has_many_inversing) # reset the class_attribute
-      end
     end
 
     def with_automatic_scope_inversing(*reflections)
@@ -121,13 +222,13 @@ module ActiveRecord
       ActiveRecord.db_warnings_action = action
       ActiveRecord.db_warnings_ignore = warnings_to_ignore
 
-      ActiveRecord::Base.connection.disconnect! # Disconnect from the db so that we reconfigure the connection
+      ActiveRecord::Base.lease_connection.disconnect! # Disconnect from the db so that we reconfigure the connection
 
       yield
     ensure
       ActiveRecord.db_warnings_action = @original_db_warnings_action
       ActiveRecord.db_warnings_ignore = original_db_warnings_ignore
-      ActiveRecord::Base.connection.disconnect!
+      ActiveRecord::Base.lease_connection.disconnect!
     end
 
     def reset_callbacks(klass, kind)
@@ -144,6 +245,15 @@ module ActiveRecord
       end
     end
 
+    def with_temporary_connection_pool(&block)
+      pool_config = without_ractor_proxy { ActiveRecord::Base.connection_pool }.pool_config
+      new_pool = ActiveRecord::ConnectionAdapters::ConnectionPool.new(pool_config)
+
+      pool_config.stub(:pool, new_pool, &block)
+    ensure
+      new_pool&.disconnect!
+    end
+
     def with_postgresql_datetime_type(type)
       adapter = ActiveRecord::ConnectionAdapters::PostgreSQLAdapter
       adapter.remove_instance_variable(:@native_database_types) if adapter.instance_variable_defined?(:@native_database_types)
@@ -156,7 +266,7 @@ module ActiveRecord
       adapter.remove_instance_variable(:@native_database_types) if adapter.instance_variable_defined?(:@native_database_types)
     end
 
-    def with_env_tz(new_tz = "US/Eastern")
+    def with_env_tz(new_tz = "America/New_York")
       old_tz, ENV["TZ"] = ENV["TZ"], new_tz
       yield
     ensure
@@ -194,7 +304,7 @@ module ActiveRecord
     # This method makes sure that tests don't leak global state related to time zones.
     EXPECTED_ZONE = nil
     EXPECTED_DEFAULT_TIMEZONE = :utc
-    EXPECTED_AWARE_TYPES = [:datetime, :time]
+    EXPECTED_AWARE_TYPES = [:datetime, :time].freeze
     EXPECTED_TIME_ZONE_AWARE_ATTRIBUTES = false
     def verify_default_timezone_config
       if Time.zone != EXPECTED_ZONE
@@ -232,13 +342,31 @@ module ActiveRecord
     end
 
     def clean_up_connection_handler
-      handler = ActiveRecord::Base.connection_handler
-      handler.instance_variable_get(:@connection_name_to_pool_manager).each do |owner, pool_manager|
+      # Physical pool-manager surgery: inspect the real pools, not the Ractor
+      # facades a self-proxy run resolves by default.
+      pool_managers = without_ractor_proxy do
+        ActiveRecord::Base.connection_handler.send(:connection_name_to_pool_manager)
+      end
+      removed_pool_configs = []
+
+      pool_managers.each do |owner, pool_manager|
         pool_manager.role_names.each do |role_name|
-          next if role_name == ActiveRecord::Base.default_role
-          pool_manager.remove_role(role_name)
+          next if role_name == ActiveRecord::Base.default_role &&
+                  # TODO: Remove this helper when `remove_connection` for different shards is fixed.
+                  # See https://github.com/rails/rails/pull/49382.
+                  ["ActiveRecord::Base", "ARUnit2Model", "Contact", "ContactSti"].include?(owner)
+          removed_pool_configs.concat(pool_manager.remove_role(role_name)&.values || [])
         end
       end
+
+      remaining_pool_configs = pool_managers.values.flat_map(&:pool_configs)
+      removed_pool_configs.compact.uniq.each do |pool_config|
+        pool_config.disconnect! unless remaining_pool_configs.include?(pool_config)
+      end
+    end
+
+    def quote_table_name(name)
+      ActiveRecord::Base.adapter_class.quote_table_name(name)
     end
 
     # Connect to the database
@@ -255,7 +383,7 @@ module ActiveRecord
 
   class AbstractMysqlTestCase < TestCase
     def self.run(*args)
-      super if current_adapter?(:Mysql2Adapter) || current_adapter?(:TrilogyAdapter)
+      super if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
     end
   end
 
@@ -271,29 +399,9 @@ module ActiveRecord
     end
   end
 
-
   class SQLite3TestCase < TestCase
     def self.run(*args)
       super if current_adapter?(:SQLite3Adapter)
     end
   end
-
-  class SQLCounter
-    class << self
-      attr_accessor :ignored_sql, :log, :log_all
-      def clear_log; self.log = []; self.log_all = []; end
-    end
-
-    clear_log
-
-    def call(name, start, finish, message_id, values)
-      return if values[:cached]
-
-      sql = values[:sql]
-      self.class.log_all << sql
-      self.class.log << sql unless ["SCHEMA", "TRANSACTION"].include? values[:name]
-    end
-  end
-
-  ActiveSupport::Notifications.subscribe("sql.active_record", SQLCounter.new)
 end

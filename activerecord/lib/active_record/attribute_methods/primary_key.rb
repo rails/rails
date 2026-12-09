@@ -1,10 +1,9 @@
 # frozen_string_literal: true
 
-require "set"
-
 module ActiveRecord
   module AttributeMethods
-    # = Active Record Attribute Methods Primary Key
+    # Active Record Attribute Methods Primary Key
+    # ===========================================
     module PrimaryKey
       extend ActiveSupport::Concern
 
@@ -12,84 +11,64 @@ module ActiveRecord
       # available.
       def to_key
         key = id
-        [key] if key
+        Array(key) if key
       end
 
-      # Returns the primary key column's value.
+      # Returns the primary key column's value. If the primary key is composite,
+      # returns an array of the primary key column values.
       def id
-        return _read_attribute(@primary_key) unless @primary_key.is_a?(Array)
-
-        @primary_key.map { |pk| _read_attribute(pk) }
+        _read_attribute(@primary_key)
       end
 
       def primary_key_values_present? # :nodoc:
-        return id.all? if self.class.composite_primary_key?
-
         !!id
       end
 
-      # Sets the primary key column's value.
+      # Sets the primary key column's value. If the primary key is composite,
+      # raises TypeError when the set value not enumerable.
       def id=(value)
-        if self.class.composite_primary_key?
-          raise TypeError, "Expected value matching #{self.class.primary_key.inspect}, got #{value.inspect}." unless value.is_a?(Enumerable)
-          @primary_key.zip(value) { |attr, value| _write_attribute(attr, value) }
-        else
-          _write_attribute(@primary_key, value)
-        end
+        _write_attribute(@primary_key, value)
       end
 
-      # Queries the primary key column's value.
+      # Queries the primary key column's value. If the primary key is composite,
+      # all primary key column values must be queryable.
       def id?
-        if self.class.composite_primary_key?
-          @primary_key.all? { |col| _query_attribute(col) }
-        else
-          _query_attribute(@primary_key)
-        end
+        _query_attribute(@primary_key)
       end
 
-      # Returns the primary key column's value before type cast.
+      # Returns the primary key column's value before type cast. If the primary key is composite,
+      # returns an array of primary key column values before type cast.
       def id_before_type_cast
-        if self.class.composite_primary_key?
-          @primary_key.map { |col| attribute_before_type_cast(col) }
-        else
-          attribute_before_type_cast(@primary_key)
-        end
+        attribute_before_type_cast(@primary_key)
       end
 
-      # Returns the primary key column's previous value.
+      # Returns the primary key column's previous value. If the primary key is composite,
+      # returns an array of primary key column previous values.
       def id_was
-        if self.class.composite_primary_key?
-          @primary_key.map { |col| attribute_was(col) }
-        else
-          attribute_was(@primary_key)
-        end
+        attribute_was(@primary_key)
       end
 
-      # Returns the primary key column's value from the database.
+      # Returns the primary key column's value from the database. If the primary key is composite,
+      # returns an array of primary key column values from database.
       def id_in_database
-        if self.class.composite_primary_key?
-          @primary_key.map { |col| attribute_in_database(col) }
-        else
-          attribute_in_database(@primary_key)
-        end
+        attribute_in_database(@primary_key)
       end
 
       def id_for_database # :nodoc:
-        if self.class.composite_primary_key?
-          @primary_key.map { |col| @attributes[col].value_for_database }
-        else
-          @attributes[@primary_key].value_for_database
-        end
+        @attributes[@primary_key].value_for_database
       end
 
       private
+        def primary_key_is_composite?
+          false
+        end
+
         def attribute_method?(attr_name)
           attr_name == "id" || super
         end
 
         module ClassMethods
-          ID_ATTRIBUTE_METHODS = %w(id id= id? id_before_type_cast id_was id_in_database id_for_database).to_set
-          PRIMARY_KEY_NOT_SET = BasicObject.new
+          ID_ATTRIBUTE_METHODS = %w(id id= id? id_before_type_cast id_was id_in_database id_for_database).to_set.freeze
 
           def instance_method_already_implemented?(method_name)
             super || primary_key && ID_ATTRIBUTE_METHODS.include?(method_name)
@@ -100,84 +79,95 @@ module ActiveRecord
           end
 
           # Defines the primary key field -- can be overridden in subclasses.
-          # Overwriting will negate any effect of the +primary_key_prefix_type+
+          # Overwriting will negate any effect of the `primary_key_prefix_type`
           # setting, though.
           def primary_key
-            if PRIMARY_KEY_NOT_SET.equal?(@primary_key)
-              @primary_key = reset_primary_key
+            if table = loaded_mapped_table
+              table._primary_key
+            elsif @schema_context
+              schema_context.primary_key
+            elsif definition = configured_primary_key_definition
+              definition.name
+            else
+              schema_context.primary_key
             end
-            @primary_key
           end
 
           def composite_primary_key? # :nodoc:
-            primary_key.is_a?(Array)
+            primary_key_definition&.composite?
           end
 
-          # Returns a quoted version of the primary key name, used to construct
-          # SQL statements.
-          def quoted_primary_key
-            @quoted_primary_key ||= connection.quote_column_name(primary_key)
+          def primary_key_definition # :nodoc:
+            if table = loaded_mapped_table
+              return table.primary_key_definition
+            end
+
+            definition =
+              if @schema_context
+                schema_context.primary_key_definition
+              else
+                configured_primary_key_definition || schema_context.primary_key_definition
+              end
+            key = primary_key
+            return definition if key == definition.name
+
+            definition = ActiveRecord::Key.for(key)
+            include CompositePrimaryKey if definition.composite?
+            definition
           end
 
-          def reset_primary_key # :nodoc:
-            if base_class?
-              self.primary_key = get_primary_key(base_class.name)
-            else
-              self.primary_key = base_class.primary_key
+          def declared_primary_key_definition # :nodoc:
+            @primary_key_definition || (superclass.declared_primary_key_definition unless self == Base)
+          end
+
+          def configured_primary_key_definition # :nodoc:
+            if definition = declared_primary_key_definition
+              definition
+            elsif key = primary_key_from_prefix(base_class.name)
+              ActiveRecord::Key.for(key)
             end
           end
 
-          def get_primary_key(base_name) # :nodoc:
-            if base_name && primary_key_prefix_type == :table_name
-              base_name.foreign_key(false)
-            elsif base_name && primary_key_prefix_type == :table_name_with_underscore
-              base_name.foreign_key
-            else
-              if ActiveRecord::Base != self && table_exists?
-                connection.schema_cache.primary_keys(table_name)
-              else
-                "id"
-              end
+          # Returns a quoted version of the primary key name.
+          def quoted_primary_key
+            adapter_class.quote_column_name(primary_key)
+          end
+
+          def reset_primary_key # :nodoc:
+            ActiveSupport::Ractors.on_main(self) do
+              @primary_key_definition = nil
+              reload_schema_from_cache
+              primary_key
             end
           end
 
           # Sets the name of the primary key column.
           #
-          #   class Project < ActiveRecord::Base
-          #     self.primary_key = 'sysid'
-          #   end
-          #
-          # You can also define the #primary_key method yourself:
-          #
-          #   class Project < ActiveRecord::Base
-          #     def self.primary_key
-          #       'foo_' + super
-          #     end
-          #   end
-          #
-          #   Project.primary_key # => "foo_id"
+          # ```
+          # class Project < ActiveRecord::Base
+          #   self.primary_key = 'sysid'
+          # end
+          # ```
           def primary_key=(value)
-            @primary_key        = derive_primary_key(value)
-            @quoted_primary_key = nil
-            @attributes_builder = nil
-          end
-
-          private
-            def derive_primary_key(value)
-              return unless value
-
-              return -value.to_s unless value.is_a?(Array)
-
-              value.map { |v| -v.to_s }.freeze
-            end
-
-            def inherited(base)
-              super
-              base.class_eval do
-                @primary_key = PRIMARY_KEY_NOT_SET
-                @quoted_primary_key = nil
+            definition = ActiveRecord::Key.for(value)
+            @primary_key_definition = definition
+            include CompositePrimaryKey if definition.composite?
+            reload_schema_from_cache
+            # Regenerate so the id_value reader is replaced by an alias.
+            if definition.composite?
+              ([self] + descendants).each do |model|
+                model.undefine_attribute_methods if model.attribute_methods_generated?
               end
             end
+          end
+
+          def primary_key_from_prefix(base_name) # :nodoc:
+            if base_name && primary_key_prefix_type == :table_name
+              base_name.foreign_key(false)
+            elsif base_name && primary_key_prefix_type == :table_name_with_underscore
+              base_name.foreign_key
+            end
+          end
         end
     end
   end

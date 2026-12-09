@@ -5,6 +5,7 @@ require "logger"
 require "stringio"
 require "active_support/core_ext/enumerable"
 require "active_support/testing/stream"
+require "active_support/testing/ractors_assertions"
 
 class Deprecatee
   attr_accessor :fubar, :foo_bar
@@ -24,6 +25,7 @@ end
 
 class DeprecationTest < ActiveSupport::TestCase
   include ActiveSupport::Testing::Stream
+  include ActiveSupport::Testing::RactorsAssertions
 
   def setup
     @deprecator = ActiveSupport::Deprecation.new
@@ -39,8 +41,8 @@ class DeprecationTest < ActiveSupport::TestCase
     end
   end
 
-  test "assert_deprecated is deprecated without a deprecator" do
-    assert_deprecated(ActiveSupport.deprecator) do
+  test "assert_deprecated requires a deprecator" do
+    assert_raises(ArgumentError) do
       assert_deprecated do
         ActiveSupport::Deprecation._instance.warn
       end
@@ -53,8 +55,8 @@ class DeprecationTest < ActiveSupport::TestCase
     end
   end
 
-  test "assert_not_deprecated is deprecated without a deprecator" do
-    assert_deprecated(ActiveSupport.deprecator) do
+  test "assert_not_deprecated requires a deprecator" do
+    assert_raises(ArgumentError) do
       assert_not_deprecated { }
     end
   end
@@ -69,8 +71,8 @@ class DeprecationTest < ActiveSupport::TestCase
     assert_match "DEPRECATION WARNING:", result.last.sole
   end
 
-  test "collect_deprecations is deprecated without a deprecator" do
-    assert_deprecated(ActiveSupport.deprecator) do
+  test "collect_deprecations requires a deprecator" do
+    assert_raises(ArgumentError) do
       collect_deprecations { }
     end
   end
@@ -108,14 +110,10 @@ class DeprecationTest < ActiveSupport::TestCase
     end
   end
 
-  test "Module::deprecate without a deprecator is deprecated" do
+  test "Module::deprecate requires a deprecator" do
     klass = Class.new(Deprecatee)
-    _, deprecations = collect_deprecations(ActiveSupport.deprecator) do
+    assert_raises(ArgumentError) do
       klass.deprecate :zero
-    end
-    assert_match "Module.deprecate without a deprecator is deprecated", deprecations.sole
-    assert_deprecated(/zero is deprecated/, ActiveSupport::Deprecation._instance) do
-      klass.new.zero
     end
   end
 
@@ -124,10 +122,36 @@ class DeprecationTest < ActiveSupport::TestCase
     assert_deprecated(/:bomb:/, @deprecator) { deprecated_object.to_s }
   end
 
-  test "DeprecatedObjectProxy without a deprecator is deprecated" do
-    assert_deprecated(ActiveSupport.deprecator) do
+  test "DeprecatedObjectProxy can set the target afterwards" do
+    list = []
+    deprecated_object = ActiveSupport::Deprecation::DeprecatedObjectProxy.new(list, ":bomb:", @deprecator)
+
+    list = [1]
+    assert_deprecated(/:bomb:/, @deprecator) do
+      assert_not_includes(deprecated_object, 1)
+    end
+
+    deprecated_object.target = list
+
+    assert_deprecated(/:bomb:/, @deprecator) do
+      assert_includes(deprecated_object, 1)
+    end
+  end
+
+  test "DeprecatedObjectProxy requires a deprecator" do
+    assert_raises(ArgumentError) do
       ActiveSupport::Deprecation::DeprecatedObjectProxy.new(Object.new, ":bomb:")
     end
+  end
+
+  test "DeprecatedObjectProxy forwards keyword arguments" do
+    object = Object.new
+    def object.kw(a:)
+      a
+    end
+    deprecated_object = ActiveSupport::Deprecation::DeprecatedObjectProxy.new(object, ":bomb:", @deprecator)
+    result = assert_deprecated(/:bomb:/, @deprecator) { deprecated_object.kw(a: 42) }
+    assert_equal 42, result
   end
 
   test "nil behavior is ignored" do
@@ -192,11 +216,22 @@ class DeprecationTest < ActiveSupport::TestCase
     assert_match "call stack!", output
   end
 
+  class CallerLocation
+    attr_reader :path, :lineno, :label
+    alias_method :absolute_path, :path
+
+    def initialize(label, lineno)
+      @path = __FILE__
+      @lineno = lineno
+      @label = label
+    end
+  end
+
   test ":stderr behavior with #warn" do
     @deprecator.behavior = :stderr
 
     output = capture(:stderr) do
-      @deprecator.warn("Instance error!", ["instance call stack!"])
+      @deprecator.warn("Instance error!", [CallerLocation.new("instance call stack!", __LINE__)])
     end
 
     assert_match(/Instance error!/, output)
@@ -256,20 +291,17 @@ class DeprecationTest < ActiveSupport::TestCase
     @deprecator.behavior = :notify
     behavior = @deprecator.behavior.first
 
-    begin
-      events = []
-      ActiveSupport::Notifications.subscribe("deprecation.my_gem_custom") { |*args|
-        events << args.extract_options!
-      }
+    expected_payload = {
+      message: "Some error!",
+      callstack: ["call stack!"],
+      deprecation_horizon: "horizon",
+      gem_name: "MyGem::Custom"
+    }
 
-      behavior.call("Some error!", ["call stack!"], @deprecator)
-      assert_equal 1, events.size
-      assert_equal "Some error!", events.first[:message]
-      assert_equal ["call stack!"], events.first[:callstack]
-      assert_equal "horizon", events.first[:deprecation_horizon]
-      assert_equal "MyGem::Custom", events.first[:gem_name]
-    ensure
-      ActiveSupport::Notifications.unsubscribe("deprecation.my_gem_custom")
+    assert_notifications_count("deprecation.my_gem_custom", 1) do
+      assert_notification("deprecation.my_gem_custom", expected_payload) do
+        behavior.call("Some error!", ["call stack!"], @deprecator)
+      end
     end
   end
 
@@ -279,7 +311,7 @@ class DeprecationTest < ActiveSupport::TestCase
     report = assert_error_reported(ActiveSupport::DeprecationException) do
       @deprecator.warn
     end
-    assert_equal true, report.handled
+    assert_true report.handled
     assert_equal :warning, report.severity
     assert_equal "application", report.source
   end
@@ -294,7 +326,7 @@ class DeprecationTest < ActiveSupport::TestCase
 
   test "DeprecatedInstanceVariableProxy" do
     instance = Deprecatee.new
-    instance.fubar = ActiveSupport::Deprecation::DeprecatedInstanceVariableProxy.new(instance, :foo_bar, "@fubar", @deprecator)
+    instance.fubar = ActiveSupport::Deprecation::DeprecatedInstanceVariableProxy.new(instance, :foo_bar, "@fubar", deprecator: @deprecator)
     instance.foo_bar = "foo bar!"
 
     fubar_size = assert_deprecated("@fubar.size", @deprecator) { instance.fubar.size }
@@ -304,17 +336,31 @@ class DeprecationTest < ActiveSupport::TestCase
     assert_equal instance.foo_bar.to_s, fubar_s
   end
 
+  test "DeprecatedInstanceVariableProxy forwards keyword arguments" do
+    instance = Deprecatee.new
+    instance.fubar = ActiveSupport::Deprecation::DeprecatedInstanceVariableProxy.new(instance, :foo_bar, "@fubar", deprecator: @deprecator)
+    instance.foo_bar = Object.new
+    def (instance.foo_bar).kw(a:)
+      a
+    end
+
+    result = assert_deprecated(/@fubar\.kw\. Args: #{Regexp.escape([{ a: 42 }].inspect)}/, @deprecator) do
+      instance.fubar.kw(a: 42)
+    end
+    assert_equal 42, result
+  end
+
   test "DeprecatedInstanceVariableProxy does not warn on inspect" do
     instance = Deprecatee.new
-    instance.fubar = ActiveSupport::Deprecation::DeprecatedInstanceVariableProxy.new(instance, :foo_bar, "@fubar", @deprecator)
+    instance.fubar = ActiveSupport::Deprecation::DeprecatedInstanceVariableProxy.new(instance, :foo_bar, "@fubar", deprecator: @deprecator)
     instance.foo_bar = "foo bar!"
 
     fubar_inspected = assert_not_deprecated(@deprecator) { instance.fubar.inspect }
     assert_equal instance.foo_bar.inspect, fubar_inspected
   end
 
-  test "DeprecatedInstanceVariableProxy without a deprecator is deprecated" do
-    assert_deprecated(ActiveSupport.deprecator) do
+  test "DeprecatedInstanceVariableProxy requires a deprecator" do
+    assert_raises(ArgumentError) do
       ActiveSupport::Deprecation::DeprecatedInstanceVariableProxy.new(Deprecatee.new, :foobar, "@fubar")
     end
   end
@@ -346,8 +392,8 @@ class DeprecationTest < ActiveSupport::TestCase
     end
   end
 
-  test "DeprecatedConstantProxy without a deprecator is deprecated" do
-    assert_deprecated(ActiveSupport.deprecator) do
+  test "DeprecatedConstantProxy requires a deprecator" do
+    assert_raise(ArgumentError) do
       ActiveSupport::Deprecation::DeprecatedConstantProxy.new("Fuu", "Undeprecated::Foo")
     end
   end
@@ -375,9 +421,9 @@ class DeprecationTest < ActiveSupport::TestCase
     end
   end
 
-  test "deprecate_constant is deprecated without a deprecator" do
+  test "deprecate_constant requires a deprecator" do
     legacy = Module.new.include(ActiveSupport::Deprecation::DeprecatedConstantAccessor)
-    assert_deprecated("DeprecatedConstantAccessor.deprecate_constant without a deprecator is deprecated", ActiveSupport.deprecator) do
+    assert_raises(ArgumentError) do
       legacy.deprecate_constant "OLD", "NEW"
     end
   end
@@ -581,7 +627,7 @@ class DeprecationTest < ActiveSupport::TestCase
   end
 
   test "disallowed_warnings is empty by default" do
-    assert_equal @deprecator.disallowed_warnings, []
+    assert_equal [], @deprecator.disallowed_warnings
   end
 
   test "disallowed_warnings can be configured" do
@@ -770,178 +816,39 @@ class DeprecationTest < ActiveSupport::TestCase
     end
   end
 
-  test "warn delegator is deprecated" do
-    _, deprecations = collect_deprecations(ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.warn "foo"
-    end
-    assert_equal 2, deprecations.size
-    assert_match("foo", deprecations.first)
-    assert_match("use your own Deprecation object instead", deprecations.last)
+  test "a frozen deprecator warns with its default behavior" do
+    @deprecator.freeze
+
+    assert_match(/fubar/, capture(:stderr) { @deprecator.warn("fubar") })
   end
 
-  test "deprecate_methods delegator is deprecated" do
-    assert_deprecated("use your own Deprecation object instead", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.deprecate_methods(Deprecatee)
-    end
+  test "a frozen deprecator raises disallowed warnings with its default disallowed behavior" do
+    @deprecator.disallowed_warnings = :all
+    @deprecator.freeze
+
+    assert_raises(ActiveSupport::DeprecationException) { @deprecator.warn("fubar") }
   end
 
-  test "silence delegator is deprecated" do
-    assert_deprecated("use Rails.application.deprecators.silence instead", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.silence { }
+  test "warn from a non-main Ractor" do
+    @deprecator.behavior = :raise
+    ActiveSupport::Ractors.make_shareable(@deprecator)
+
+    message = on_ractor(@deprecator) do |deprecator|
+      deprecator.warn("fubar")
+    rescue ActiveSupport::DeprecationException => error
+      error.message
     end
+
+    assert_match(/fubar/, message)
   end
 
-  test "silence delegator is deprecated and delegates to the application's deprecators when available" do
-    with_rails_application_deprecators do
-      assert_deprecated("use Rails.application.deprecators.silence instead", ActiveSupport.deprecator) do
-        ActiveSupport::Deprecation.silence do
-          assert_not_deprecated(@deprecator) do
-            @deprecator.warn
-          end
-        end
-      end
-    end
-  end
+  test "silence and allow from a non-main Ractor" do
+    @deprecator.behavior = :silence
+    @deprecator.disallowed_warnings = :all
+    ActiveSupport::Ractors.make_shareable(@deprecator)
 
-  test "allow delegator is deprecated" do
-    assert_deprecated("use Rails.application.deprecators[framework].allow", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.allow { }
-    end
-  end
-
-  test "behavior delegators are deprecated" do
-    old_behavior = ActiveSupport::Deprecation._instance.behavior
-    assert_deprecated("use Rails.application.deprecators[framework].behavior", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.behavior
-    end
-    assert_deprecated("use Rails.application.deprecators.behavior= instead", ActiveSupport.deprecator) do
-      # we have to keep the same behavior for assert_deprecated to work
-      ActiveSupport::Deprecation.behavior = ActiveSupport.deprecator.behavior
-    end
-  ensure
-    ActiveSupport::Deprecation._instance.behavior = old_behavior
-  end
-
-  test "behavior= delegator is deprecated and delegates to the application's deprecators when available" do
-    with_rails_application_deprecators do
-      called = false
-      assert_deprecated("use Rails.application.deprecators.behavior= instead", ActiveSupport.deprecator) do
-        ActiveSupport::Deprecation.behavior = ->(*) { called = true }
-        @deprecator.warn
-      end
-      assert called
-    end
-  end
-
-  test "disallowed_behavior delegators are deprecated" do
-    old_behavior = ActiveSupport::Deprecation._instance.disallowed_behavior
-    assert_deprecated("use Rails.application.deprecators[framework].disallowed_behavior", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.disallowed_behavior
-    end
-    assert_deprecated("use Rails.application.deprecators.disallowed_behavior= instead", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.disallowed_behavior = ->(*) { }
-    end
-  ensure
-    ActiveSupport::Deprecation._instance.disallowed_behavior = old_behavior
-  end
-
-  test "disallowed_behavior= delegators is deprecated and delegates to the application's deprecators when available" do
-    with_rails_application_deprecators do
-      called = false
-      assert_deprecated("use Rails.application.deprecators.disallowed_behavior= instead", ActiveSupport.deprecator) do
-        ActiveSupport::Deprecation.disallowed_behavior = ->(*) { called = true }
-      end
-      @deprecator.disallowed_warnings = :all
-      @deprecator.warn
-      assert called
-    end
-  end
-
-  test "debug delegators are deprecated" do
-    old_debug = ActiveSupport::Deprecation._instance.debug
-    assert_deprecated("use Rails.application.deprecators[framework].debug", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.debug
-    end
-    assert_deprecated("use Rails.application.deprecators.debug= instead", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.debug = true
-    end
-  ensure
-    ActiveSupport::Deprecation._instance.debug = old_debug
-  end
-
-  test "debug= delegator is deprecated and delegates to the application's deprecators when available" do
-    with_rails_application_deprecators do
-      assert_deprecated("use Rails.application.deprecators.debug= instead", ActiveSupport.deprecator) do
-        ActiveSupport::Deprecation.debug = true
-      end
-      assert @deprecator.debug
-    end
-  end
-
-  test "silenced delegators are deprecated" do
-    old_silenced = ActiveSupport::Deprecation._instance.silenced
-    assert_deprecated("use Rails.application.deprecators[framework].silenced", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.silenced
-    end
-    assert_deprecated("use Rails.application.deprecators.silenced= instead", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.silenced = false
-    end
-  ensure
-    ActiveSupport::Deprecation._instance.silenced = old_silenced
-  end
-
-  test "silenced= delegator is deprecated and delegates to the application's deprecators when available" do
-    with_rails_application_deprecators do
-      assert_deprecated("use Rails.application.deprecators.silenced= instead", ActiveSupport.deprecator) do
-        ActiveSupport::Deprecation.silenced = true
-      end
-      assert @deprecator.silenced
-    end
-  end
-
-  test "disallowed_warnings delegators are deprecated" do
-    old_disallowed_warnings = ActiveSupport::Deprecation._instance.disallowed_warnings
-    assert_deprecated("use Rails.application.deprecators[framework].disallowed_warnings", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.disallowed_warnings
-    end
-    assert_deprecated("use Rails.application.deprecators.disallowed_warnings= instead", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.disallowed_warnings = []
-    end
-  ensure
-    ActiveSupport::Deprecation._instance.disallowed_warnings = old_disallowed_warnings
-  end
-
-  test "disallowed_warnings= delegator is deprecated and delegates to the application's deprecators when available" do
-    with_rails_application_deprecators do
-      assert_deprecated("use Rails.application.deprecators.disallowed_warnings= instead", ActiveSupport.deprecator) do
-        ActiveSupport::Deprecation.disallowed_warnings = :all
-      end
-      assert_equal :all, @deprecator.disallowed_warnings
-    end
-  end
-
-  test "gem_name delegators are deprecated" do
-    old_gem_name = ActiveSupport::Deprecation._instance.gem_name
-    assert_deprecated("use your own Deprecation object instead", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.gem_name
-    end
-    assert_deprecated("use your own Deprecation object instead", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.gem_name = "MyGem"
-    end
-  ensure
-    ActiveSupport::Deprecation._instance.gem_name = old_gem_name
-  end
-
-  test "deprecation_horizon delegators are deprecated" do
-    old_deprecation_horizon = ActiveSupport::Deprecation._instance.deprecation_horizon
-    assert_deprecated("use your own Deprecation object instead", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.deprecation_horizon
-    end
-    assert_deprecated("use your own Deprecation object instead", ActiveSupport.deprecator) do
-      ActiveSupport::Deprecation.deprecation_horizon = "2.0"
-    end
-  ensure
-    ActiveSupport::Deprecation._instance.deprecation_horizon = old_deprecation_horizon
+    assert_nil on_ractor(@deprecator) { |deprecator| deprecator.silence { deprecator.warn("fubar") } }
+    assert_match(/fubar/, on_ractor(@deprecator) { |deprecator| deprecator.allow { deprecator.warn("fubar") } })
   end
 
   test "warn deprecation skips the internal caller locations" do
@@ -951,17 +858,40 @@ class DeprecationTest < ActiveSupport::TestCase
     assert_equal __LINE__ - 2, @callstack.first.lineno
   end
 
+  class_eval(<<~RUBY, "/path/to/template.html.erb", 1)
+    def generated_method_that_call_deprecation(deprecator)
+      deprecator.warn("Here", caller_locations(0, 10))
+    end
+  RUBY
+
+  test "warn deprecation can blame code generated with eval" do
+    @deprecator.behavior = ->(message, *) { @message = message }
+    generated_method_that_call_deprecation(@deprecator)
+    if RUBY_VERSION >= "3.4"
+      assert_equal "DEPRECATION WARNING: Here (called from DeprecationTest#generated_method_that_call_deprecation at /path/to/template.html.erb:2)", @message
+    else
+      assert_equal "DEPRECATION WARNING: Here (called from generated_method_that_call_deprecation at /path/to/template.html.erb:2)", @message
+    end
+  end
+
+  test "warn deprecation can blame code from internal methods" do
+    @deprecator.behavior = ->(message, *) { @message = message }
+    method_that_emits_deprecation_with_internal_method(@deprecator)
+
+    assert_includes(@message, "/path/to/user/code.rb")
+  end
+
+  class_eval(<<~RUBY, "/path/to/user/code.rb", 1)
+    def method_that_emits_deprecation_with_internal_method(deprecator)
+      [1].each { deprecator.warn }
+    end
+  RUBY
+
   private
     def method_that_emits_deprecation(deprecator)
       deprecator.warn
     end
 
-    def with_rails_application_deprecators(&block)
-      application = Struct.new(:deprecators).new(ActiveSupport::Deprecation::Deprecators.new)
-      rails = Struct.new(:application).new(application)
-      rails.application.deprecators[:deprecator] = @deprecator
-      stub_const(Object, :Rails, rails, &block)
-    end
 
     def deprecator_with_messages
       klass = Class.new(ActiveSupport::Deprecation)

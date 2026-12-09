@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
+require "rails/generators/js_package_manager"
+
 module Rails
   module Generators
     class ChannelGenerator < NamedBase
+      include JsPackageManager
       source_root File.expand_path("templates", __dir__)
 
       argument :actions, type: :array, default: [], banner: "method method"
@@ -24,7 +27,7 @@ module Rails
 
             if using_importmap?
               pin_javascript_dependencies
-            elsif using_node?
+            elsif using_js_runtime?
               install_javascript_dependencies
             end
           end
@@ -57,22 +60,22 @@ module Rails
         def create_channel_javascript_file
           channel_js_path = File.join("app/javascript/channels", class_path, "#{file_name}_channel")
           js_template "javascript/channel", channel_js_path
-          gsub_file "#{channel_js_path}.js", /\.\/consumer/, "channels/consumer" unless using_node?
+          gsub_file "#{channel_js_path}.js", /\.\/consumer/, "channels/consumer" if using_importmap?
         end
 
         def import_channels_in_javascript_entrypoint
           append_to_file "app/javascript/application.js",
-            using_node? ? %(import "./channels"\n) : %(import "channels"\n)
+            using_importmap? ? %(import "channels"\n) : %(import "./channels"\n)
         end
 
         def import_channel_in_javascript_entrypoint
           append_to_file "app/javascript/channels/index.js",
-            using_node? ? %(import "./#{file_name}_channel"\n) : %(import "channels/#{file_name}_channel"\n)
+            using_importmap? ? %(import "channels/#{file_name}_channel"\n) : %(import "./#{file_name}_channel"\n)
         end
 
         def install_javascript_dependencies
           say "Installing JavaScript dependencies", :green
-          run "yarn add @rails/actioncable"
+          run package_add_command("@rails/actioncable")
         end
 
         def pin_javascript_dependencies
@@ -81,7 +84,6 @@ pin "@rails/actioncable", to: "actioncable.esm.js"
 pin_all_from "app/javascript/channels", under: "channels"
           RUBY
         end
-
 
         def file_name
           @_file_name ||= super.sub(/_channel\z/i, "")
@@ -93,10 +95,6 @@ pin_all_from "app/javascript/channels", under: "channels"
 
         def using_javascript?
           @using_javascript ||= options[:assets] && root.join("app/javascript").exist?
-        end
-
-        def using_node?
-          @using_node ||= root.join("package.json").exist?
         end
 
         def using_importmap?

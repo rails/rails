@@ -33,11 +33,18 @@ class FileStoreTest < ActiveSupport::TestCase
   include CacheStoreVersionBehavior
   include CacheStoreCoderBehavior
   include CacheStoreCompressionBehavior
+  include CacheStoreSerializerBehavior
   include CacheStoreFormatVersionBehavior
   include CacheDeleteMatchedBehavior
   include CacheIncrementDecrementBehavior
   include CacheInstrumentationBehavior
   include CacheLoggingBehavior
+
+  def test_inspect_shows_cache_path_and_options
+    assert_match(/\A#<ActiveSupport::Cache::FileStore:0x[0-9a-f]+/, @cache.inspect)
+    assert_match(/@cache_path=/, @cache.inspect)
+    assert_match(/@options=/, @cache.inspect)
+  end
 
   def test_clear
     gitkeep = File.join(cache_dir, ".gitkeep")
@@ -90,6 +97,18 @@ class FileStoreTest < ActiveSupport::TestCase
     assert_equal "B", File.basename(path)
   end
 
+  def test_delete_matched_when_key_exceeds_max_filename_size
+    submaximal_key = "_" * (ActiveSupport::Cache::FileStore::FILENAME_MAX_SIZE - 1)
+
+    @cache.write(submaximal_key + "AB", "value")
+    @cache.delete_matched(/AB/)
+    assert_false @cache.exist?(submaximal_key + "AB")
+
+    @cache.write(submaximal_key + "/A", "value")
+    @cache.delete_matched(/A/)
+    assert_false @cache.exist?(submaximal_key + "/A")
+  end
+
   # If nothing has been stored in the cache, there is a chance the cache directory does not yet exist
   # Ensure delete_matched gracefully handles this case
   def test_delete_matched_when_cache_directory_does_not_exist
@@ -124,9 +143,9 @@ class FileStoreTest < ActiveSupport::TestCase
     @cache.write("quux", "corge", expires_in: 20)
     Time.stub(:now, time + 15) do
       @cache.cleanup
-      assert_not @cache.exist?("foo")
-      assert @cache.exist?("baz")
-      assert @cache.exist?("quux")
+      assert_false @cache.exist?("foo")
+      assert_true @cache.exist?("baz")
+      assert_true @cache.exist?("quux")
       assert_equal 2, Dir.glob(File.join(cache_dir, "**")).size
     end
   end
@@ -140,9 +159,14 @@ class FileStoreTest < ActiveSupport::TestCase
   end
 
   def test_write_with_unless_exist
-    assert_equal true, @cache.write(1, "aaaaaaaaaa")
-    assert_equal false, @cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_true @cache.write(1, "aaaaaaaaaa")
+    assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
     @cache.write(1, nil)
-    assert_equal false, @cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
   end
+
+  private
+    def key_pattern(key, namespace: nil)
+      /.+\/#{Regexp.escape namespace.to_s}#{/%3A/i if namespace}#{Regexp.escape key}/
+    end
 end

@@ -10,7 +10,7 @@ class MySQLBooleanTest < ActiveRecord::AbstractMysqlTestCase
   end
 
   setup do
-    @connection = ActiveRecord::Base.connection
+    @connection = ActiveRecord::Base.lease_connection
     @connection.clear_cache!
     @connection.create_table("mysql_booleans") do |t|
       t.boolean "archived"
@@ -77,7 +77,7 @@ class MySQLBooleanTest < ActiveRecord::AbstractMysqlTestCase
   test "with booleans stored as 1 and 0" do
     @connection.execute "INSERT INTO mysql_booleans(archived, published) VALUES(1, '1')"
     boolean = BooleanType.first
-    assert_equal true, boolean.archived
+    assert_true boolean.archived
     assert_equal "1", boolean.published
   end
 

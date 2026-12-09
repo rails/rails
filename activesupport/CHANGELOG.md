@@ -1,947 +1,733 @@
-*   Don't show secrets for `ActiveSupport::KeyGenerator#inspect`.
+*   Add `assert_true` and `assert_false` to `ActiveSupport::Testing::Assertions`.
 
-    Before:
+    These assertions require the exact boolean values `true` and `false`,
+    respectively, rather than checking truthiness or falsiness.
 
-    ```ruby
-    ActiveSupport::KeyGenerator.new(secret).inspect
-    "#<ActiveSupport::KeyGenerator:0x0000000104888038 ... @secret=\"\\xAF\\bFh]LV}q\\nl\\xB2U\\xB3 ... >"
-    ```
+    *Xavier Noria*
 
-    After:
+*   Add group and step filtering to `ActiveSupport::ContinuousIntegration`.
 
-    ```ruby
-    ActiveSupport::KeyGenerator::Aes256Gcm(secret).inspect
-    "#<ActiveSupport::KeyGenerator:0x0000000104888038>"
-    ```
+    Use `bin/ci --group Checks` (`-g`) to run a named group or
+    `bin/ci --step "Style: Ruby"` (`-s`) to run a named step. Names match
+    exactly and case-insensitively. Either option can be repeated, and
+    `--group` scopes `--step` when both are given. Use `bin/ci --help` (`-h`)
+    to see all options.
 
-    *Petrik de Heus*
+    *Thibaud Guillaume-Gentil*
 
-*   Improve error message when EventedFileUpdateChecker is used without a
-    compatible version of the Listen gem
-
-    *Hartley McGuire*
-
-*   Add `:report` behavior for Deprecation
-
-    Setting `config.active_support.deprecation = :report` uses the error
-    reporter to report deprecation warnings to `ActiveSupport::ErrorReporter`.
-
-    Deprecations are reported as handled errors, with a severity of `:warning`.
-
-    Useful to report deprecations happening in production to your bug tracker.
-
-    *Étienne Barrié*
-
-*   Rename `Range#overlaps?` to `#overlap?` and add alias for backwards compatibility
-
-    *Christian Schmidt*
-
-*   Fix `EncryptedConfiguration` returning incorrect values for some `Hash`
-    methods
-
-    *Hartley McGuire*
-
-*   Don't show secrets for `MessageEncryptor#inspect`.
-
-    Before:
-
-    ```ruby
-    ActiveSupport::MessageEncryptor.new(secret, cipher: "aes-256-gcm").inspect
-    "#<ActiveSupport::MessageEncryptor:0x0000000104888038 ... @secret=\"\\xAF\\bFh]LV}q\\nl\\xB2U\\xB3 ... >"
-    ```
-
-    After:
-
-    ```ruby
-    ActiveSupport::MessageEncryptor.new(secret, cipher: "aes-256-gcm").inspect
-    "#<ActiveSupport::MessageEncryptor:0x0000000104888038>"
-    ```
-
-    *Petrik de Heus*
-
-*   Don't show contents for `EncryptedConfiguration#inspect`.
-
-    Before:
-    ```ruby
-    Rails.application.credentials.inspect
-    "#<ActiveSupport::EncryptedConfiguration:0x000000010d2b38e8 ... @config={:secret=>\"something secret\"} ... @key_file_contents=\"915e4ea054e011022398dc242\" ...>"
-    ```
-
-    After:
-    ```ruby
-    Rails.application.credentials.inspect
-    "#<ActiveSupport::EncryptedConfiguration:0x000000010d2b38e8>"
-    ```
-
-    *Petrik de Heus*
-
-*   `ERB::Util.html_escape_once` always returns an `html_safe` string.
-
-    This method previously maintained the `html_safe?` property of a string on the return
-    value. Because this string has been escaped, however, not marking it as `html_safe` causes
-    entities to be double-escaped.
-
-    As an example, take this view snippet:
-
-      ```html
-      <p><%= html_escape_once("this & that &amp; the other") %></p>
-      ```
-
-    Before this change, that would be double-escaped and render as:
-
-      ```html
-      <p>this &amp;amp; that &amp;amp; the other</p>
-      ```
-
-    After this change, it renders correctly as:
-
-      ```html
-      <p>this &amp; that &amp; the other</p>
-      ```
-
-    Fixes #48256
-
-    *Mike Dalessio*
-
-*   Deprecate `SafeBuffer#clone_empty`.
-
-    This method has not been used internally since Rails 4.2.0.
-
-    *Mike Dalessio*
-
-*   `MessageEncryptor`, `MessageVerifier`, and `config.active_support.message_serializer`
-    now accept `:message_pack` and `:message_pack_allow_marshal` as serializers.
-    These serializers require the [`msgpack` gem](https://rubygems.org/gems/msgpack)
-    (>= 1.7.0).
-
-    The Message Pack format can provide improved performance and smaller payload
-    sizes. It also supports round-tripping some Ruby types that are not supported
-    by JSON. For example:
-
-      ```ruby
-      verifier = ActiveSupport::MessageVerifier.new("secret")
-      data = [{ a: 1 }, { b: 2 }.with_indifferent_access, 1.to_d, Time.at(0, 123)]
-      message = verifier.generate(data)
-
-      # BEFORE with config.active_support.message_serializer = :json
-      verifier.verified(message)
-      # => [{"a"=>1}, {"b"=>2}, "1.0", "1969-12-31T18:00:00.000-06:00"]
-      verifier.verified(message).map(&:class)
-      # => [Hash, Hash, String, String]
-
-      # AFTER with config.active_support.message_serializer = :message_pack
-      verifier.verified(message)
-      # => [{:a=>1}, {"b"=>2}, 0.1e1, 1969-12-31 18:00:00.000123 -0600]
-      verifier.verified(message).map(&:class)
-      # => [Hash, ActiveSupport::HashWithIndifferentAccess, BigDecimal, Time]
-      ```
-
-    The `:message_pack` serializer can fall back to deserializing with
-    `ActiveSupport::JSON` when necessary, and the `:message_pack_allow_marshal`
-    serializer can fall back to deserializing with `Marshal` as well as
-    `ActiveSupport::JSON`. Additionally, the `:marshal`, `:json`, and
-    `:json_allow_marshal` serializers can now fall back to deserializing with
-    `ActiveSupport::MessagePack` when necessary. These behaviors ensure old
-    messages can still be read so that migration is easier.
-
-    *Jonathan Hefner*
-
-*   A new `7.1` cache format is available which includes an optimization for
-    bare string values such as view fragments.
-
-    The `7.1` cache format is used by default for new apps, and existing apps
-    can enable the format by setting `config.load_defaults 7.1` or by setting
-    `config.active_support.cache_format_version = 7.1` in `config/application.rb`
-    or a `config/environments/*.rb` file.
-
-    Cache entries written using the `6.1` or `7.0` cache formats can be read
-    when using the `7.1` format. To perform a rolling deploy of a Rails 7.1
-    upgrade, wherein servers that have not yet been upgraded must be able to
-    read caches from upgraded servers, leave the cache format unchanged on the
-    first deploy, then enable the `7.1` cache format on a subsequent deploy.
-
-    The new `:message_pack` cache coder also includes this optimization.
-
-    *Jonathan Hefner*
-
-*   The `:coder` option for Active Support cache stores now supports a
-    `:message_pack` value:
-
-      ```ruby
-      config.cache_store = :redis_cache_store, { coder: :message_pack }
-      ```
-
-    The `:message_pack` coder can reduce cache entry sizes and improve
-    performance, but requires the [`msgpack` gem](https://rubygems.org/gems/msgpack)
-    (>= 1.7.0).
-
-    The `:message_pack` coder can read cache entries written by the default
-    coder, and the default coder can now read entries written by the
-    `:message_pack` coder. These behaviors make it easy to migrate between
-    coders without invalidating the entire cache.
-
-    *Jonathan Hefner*
-
-*   `Object#deep_dup` no longer duplicate named classes and modules.
-
-    Before:
-
-    ```ruby
-    hash = { class: Object, module: Kernel }
-    hash.deep_dup # => {:class=>#<Class:0x00000001063ffc80>, :module=>#<Module:0x00000001063ffa00>}
-    ```
-
-    After:
-
-    ```ruby
-    hash = { class: Object, module: Kernel }
-    hash.deep_dup # => {:class=>Object, :module=>Kernel}
-    ```
-
-    *Jean Boussier*
-
-*   Consistently raise an `ArgumentError` if the `ActiveSupport::Cache` key is blank.
-
-    *Joshua Young*
-
-*   Deprecate usage of the singleton `ActiveSupport::Deprecation`.
-
-    All usage of `ActiveSupport::Deprecation` as a singleton is deprecated, the most common one being
-    `ActiveSupport::Deprecation.warn`. Gem authors should now create their own deprecator (`ActiveSupport::Deprecation`
-    object), and use it to emit deprecation warnings.
-
-    Calling any of the following without specifying a deprecator argument is also deprecated:
-      * Module.deprecate
-      * deprecate_constant
-      * DeprecatedObjectProxy
-      * DeprecatedInstanceVariableProxy
-      * DeprecatedConstantProxy
-      * deprecation-related test assertions
-
-    Use of `ActiveSupport::Deprecation.silence` and configuration methods like `behavior=`, `disallowed_behavior=`,
-    `disallowed_warnings=` should now be aimed at the [application's deprecators](https://api.rubyonrails.org/classes/Rails/Application.html#method-i-deprecators).
-
-    ```ruby
-    Rails.application.deprecators.silence do
-      # code that emits deprecation warnings
-    end
-    ```
-
-    If your gem has a Railtie or Engine, it's encouraged to add your deprecator to the application's deprecators, that
-    way the deprecation related configuration options will apply to it as well, e.g.
-    `config.active_support.report_deprecations` set to `false` in the production environment will also disable your
-    deprecator.
-
-    ```ruby
-    initializer "my_gem.deprecator" do |app|
-      app.deprecators[:my_gem] = MyGem.deprecator
-    end
-    ```
-
-    *Étienne Barrié*
-
-*   Add `Object#with` to set and restore public attributes around a block
-
-    ```ruby
-    client.timeout # => 5
-    client.with(timeout: 1) do
-      client.timeout # => 1
-    end
-    client.timeout # => 5
-    ```
-
-    *Jean Boussier*
-
-*   Remove deprecated support to generate incorrect RFC 4122 UUIDs when providing a namespace ID that is not one of the
-    constants defined on `Digest::UUID`.
-
-    *Rafael Mendonça França*
-
-*   Deprecate `config.active_support.use_rfc4122_namespaced_uuids`.
-
-    *Rafael Mendonça França*
-
-*   Remove implicit conversion of objects into `String` by `ActiveSupport::SafeBuffer`.
-
-    *Rafael Mendonça França*
-
-*   Remove deprecated `active_support/core_ext/range/include_time_with_zone` file.
-
-    *Rafael Mendonça França*
-
-*   Deprecate `config.active_support.remove_deprecated_time_with_zone_name`.
-
-    *Rafael Mendonça França*
-
-*   Remove deprecated override of `ActiveSupport::TimeWithZone.name`.
-
-    *Rafael Mendonça França*
-
-*   Deprecate `config.active_support.disable_to_s_conversion`.
-
-    *Rafael Mendonça França*
-
-*   Remove deprecated option to passing a format to `#to_s` in `Array`, `Range`, `Date`, `DateTime`, `Time`,
-    `BigDecimal`, `Float` and, `Integer`.
-
-    *Rafael Mendonça França*
-
-*   Remove deprecated `ActiveSupport::PerThreadRegistry`.
-
-    *Rafael Mendonça França*
-
-*   Remove deprecated override of `Enumerable#sum`.
-
-    *Rafael Mendonça França*
-
-*   Deprecated initializing a `ActiveSupport::Cache::MemCacheStore` with an instance of `Dalli::Client`.
-
-    Deprecate the undocumented option of providing an already-initialized instance of `Dalli::Client` to `ActiveSupport::Cache::MemCacheStore`. Such clients could be configured with unrecognized options, which could lead to unexpected behavior. Instead, provide addresses as documented.
-
-    *aledustet*
-
-*   Stub `Time.new()` in `TimeHelpers#travel_to`
-
-      ```ruby
-      travel_to Time.new(2004, 11, 24) do
-        # Inside the `travel_to` block `Time.new` is stubbed
-        assert_equal Time.new.year, 2004
-      end
-      ```
-
-    *fatkodima*
-
-*   Raise `ActiveSupport::MessageEncryptor::InvalidMessage` from
-    `ActiveSupport::MessageEncryptor#decrypt_and_verify` regardless of cipher.
-    Previously, when a `MessageEncryptor` was using a non-AEAD cipher such as
-    AES-256-CBC, a corrupt or tampered message would raise
-    `ActiveSupport::MessageVerifier::InvalidSignature`.  Now, all ciphers raise
-    the same error:
-
-      ```ruby
-      encryptor = ActiveSupport::MessageEncryptor.new("x" * 32, cipher: "aes-256-gcm")
-      message = encryptor.encrypt_and_sign("message")
-      encryptor.decrypt_and_verify(message.next)
-      # => raises ActiveSupport::MessageEncryptor::InvalidMessage
-
-      encryptor = ActiveSupport::MessageEncryptor.new("x" * 32, cipher: "aes-256-cbc")
-      message = encryptor.encrypt_and_sign("message")
-      encryptor.decrypt_and_verify(message.next)
-      # BEFORE:
-      # => raises ActiveSupport::MessageVerifier::InvalidSignature
-      # AFTER:
-      # => raises ActiveSupport::MessageEncryptor::InvalidMessage
-      ```
-
-    *Jonathan Hefner*
-
-*   Support `nil` original values when using `ActiveSupport::MessageVerifier#verify`.
-    Previously, `MessageVerifier#verify` did not work with `nil` original
-    values, though both `MessageVerifier#verified` and
-    `MessageEncryptor#decrypt_and_verify` do:
-
-      ```ruby
-      encryptor = ActiveSupport::MessageEncryptor.new(secret)
-      message = encryptor.encrypt_and_sign(nil)
-
-      encryptor.decrypt_and_verify(message)
-      # => nil
-
-      verifier = ActiveSupport::MessageVerifier.new(secret)
-      message = verifier.generate(nil)
-
-      verifier.verified(message)
-      # => nil
-
-      verifier.verify(message)
-      # BEFORE:
-      # => raises ActiveSupport::MessageVerifier::InvalidSignature
-      # AFTER:
-      # => nil
-      ```
-
-    *Jonathan Hefner*
-
-*   Maintain `html_safe?` on html_safe strings when sliced with `slice`, `slice!`, or `chr` method.
-
-    Previously, `html_safe?` was only maintained when the html_safe strings were sliced
-    with `[]` method. Now, `slice`, `slice!`, and `chr` methods will maintain `html_safe?` like `[]` method.
-
-    ```ruby
-    string = "<div>test</div>".html_safe
-    string.slice(0, 1).html_safe? # => true
-    string.slice!(0, 1).html_safe? # => true
-    # maintain html_safe? after the slice!
-    string.html_safe? # => true
-    string.chr # => true
-    ```
-
-    *Michael Go*
-
-*   Add `Object#in?` support for open ranges.
-
-    ```ruby
-    assert Date.today.in?(..Date.tomorrow)
-    assert_not Date.today.in?(Date.tomorrow..)
-    ```
-
-    *Ignacio Galindo*
-
-*   `config.i18n.raise_on_missing_translations = true` now raises on any missing translation.
-
-    Previously it would only raise when called in a view or controller. Now it will raise
-    anytime `I18n.t` is provided an unrecognised key.
-
-    If you do not want this behaviour, you can customise the i18n exception handler. See the
-    upgrading guide or i18n guide for more information.
-
-    *Alex Ghiculescu*
-
-*   `ActiveSupport::CurrentAttributes` now raises if a restricted attribute name is used.
-
-    Attributes such as `set` and `reset` cannot be used as they clash with the
-    `CurrentAttributes` public API.
-
-    *Alex Ghiculescu*
-
-*   `HashWithIndifferentAccess#transform_keys` now takes a Hash argument, just
-    as Ruby's `Hash#transform_keys` does.
+*   `Symbol#to_s` now returns `Symbol#name`, the symbol's interned frozen String,
+    on Rubies before 4.1, which made that change in Ruby itself
+    ([Feature #22137](https://bugs.ruby-lang.org/issues/22137)). Mutating the
+    returned String raises `FrozenError`; Ruby 3.4 and 4.0 already warned about it.
 
     *Akira Matsuda*
 
-*   `delegate` now defines method with proper arity when delegating to a Class.
-    With this change, it defines faster method (3.5x faster with no argument).
-    However, in order to gain this benefit, the delegation target method has to
-    be defined before declaring the delegation.
+*   Fix `Time#change` in the hour repeated when clocks are set back, for times
+    with a zone object.
+
+    With a `TZInfo::Timezone` zone and TZInfo's default ambiguity settings, or
+    with an `ActiveSupport::TimeZone` when both occurrences have the same DST
+    flag, it raised `TZInfo::AmbiguousTime`, also from Active Model's datetime
+    cast when precision truncation is needed. Where the zone picks the other
+    occurrence of the hour, as `ActiveSupport::TimeZone` does for Europe/Dublin,
+    whose winter time counts as DST, it moved the time by an hour. It now keeps
+    the time's UTC offset when the new local time can have it. When neither
+    occurrence has the original offset, the zone picks as before.
+
+    *Thomas Klemm*
+
+*   Honor `Time::DATE_FORMATS` and `Date::DATE_FORMATS` overrides of built-in formats.
+
+    `to_fs(:short)` kept the frozen built-in format whenever that key existed,
+    so assigning `DATE_FORMATS[:short]` had no effect. An override now applies.
+    `ActiveSupport::TimeFormats.register` and `ActiveSupport::DateFormats.register`
+    still replace a built-in format.
+
+    *Aditya*
+
+*   Return a plain `String` when `String#truncate_bytes` cuts an `html_safe` string.
+
+    Truncating a `SafeBuffer` escaped its markup and could return more bytes than
+    requested. The cut result is now a plain, unescaped `String`, like `String#truncate`.
 
     ```ruby
-    # This defines 3.5 times faster method than before
-    class C
-      def self.x() end
-      delegate :x, to: :class
-    end
-
-    class C
-      # This works but silently falls back to old behavior because
-      # `delegate` cannot find the definition of `x`
-      delegate :x, to: :class
-      def self.x() end
-    end
+    "<b>hello world</b>".html_safe.truncate_bytes(10)
+    # Before: "&lt;b&gt;…" (12 bytes, html_safe)
+    # After: "<b>hell…"
     ```
+
+    *Carlos Daniel Pohlod*
+
+*   Raise `ActiveSupport::EncryptedFile::InvalidKeyLengthError` when reading
+    with a key of the wrong length, not only when writing.
+
+    A key that lost its last character could still decrypt the file if that
+    character was a `0`, so `EncryptedFile#read` and `EncryptedConfiguration`
+    accepted it while `#write` raised. Reading now raises
+    `InvalidKeyLengthError` for all keys of the wrong length, including keys
+    that are two or more characters short, which used to raise OpenSSL's
+    `ArgumentError`. With comma-separated keys, each key is checked.
+
+    *Dennis Paagman*
+
+*   Don't show the encryption key in `ActiveSupport::EncryptedFile#inspect`.
+
+    Previously the key, read from the key file or environment variable, was
+    included in the default `inspect` output, so it could end up in logs or
+    error pages.
+
+    *Dennis Paagman*
+
+*   Shift a local time in a DST spring-forward gap forward by the gap's length
+    instead of one hour.
+
+    `TimeZone#local`, `TimeZone#parse`, and `TimeWithZone#change` assumed every
+    gap was one hour long, which overshot in zones with a shorter gap and
+    collapsed distinct local times onto the same instant in zones with a longer
+    one.
+
+    ```ruby
+    ActiveSupport::TimeZone["Australia/Lord_Howe"].local(2025, 10, 5, 2, 15)
+    # Before: 2025-10-05 03:15:00 +1100
+    # After:  2025-10-05 02:45:00 +1100
+    ```
+
+    *Kenta Ishizaki*
+
+*   Fix `FrozenError` when using a frozen `ActiveSupport::MessageVerifier` or
+    `ActiveSupport::MessageEncryptor` that had not verified or decrypted a
+    message yet, as after `Ractor.make_shareable`, and when freezing an already
+    frozen `ActiveSupport::CachingKeyGenerator`.
+
+    A `MessageVerifier` with an unknown digest now raises when it is frozen,
+    instead of when it first signs or verifies a message.
+
+    *Clément Joubert*
+
+*   `ActiveSupport::MessagePack` no longer deserializes an unsafe
+    `ActiveSupport::SafeBuffer` as `html_safe`.
+
+    A `SafeBuffer` that was no longer `html_safe?`, for example after an
+    in-place `gsub!`, was deserialized as an `html_safe` `SafeBuffer`. It is now
+    serialized with an unsafe marker and deserialized as a `String`. Earlier
+    versions of Rails cannot read an unsafe buffer serialized this way.
+
+    [GHSA-2w9f-fxwj-w2qf]
+
+    *Jean Boussier*
+
+*   `ActiveSupport::Inflector#safe_constantize` matches the constant name in a
+    `LoadError` message as a literal string instead of building a `Regexp`
+    from it.
+
+    The name's segments were interpolated unescaped into the pattern, so input
+    that reaches `safe_constantize`, such as the channel identifier in an Action
+    Cable subscribe command, chose the source passed to the regexp compiler.
+
+    [GHSA-8474-xrp6-wh69]
+
+    *Jeremy Daer*
+
+*   Write `ActiveSupport::Duration#iso8601` values as plain decimal numbers.
+
+    Very small or very large float parts were written in scientific notation and
+    rational parts as fractions, which are not valid ISO 8601 and can't be read
+    back with `ActiveSupport::Duration.parse`.
+
+    ```ruby
+    0.00005.seconds.iso8601     # => "PT0.00005S" (was "PT5.0e-05S")
+    Rational(3, 2).days.iso8601 # => "P1.5D" (was "P3/2D")
+    ```
+
+    *Wleeaf*
+
+*   Add `Northwest Territories` to `ActiveSupport::TimeZone::MAPPING`.
+
+    The Northwest Territories no longer shares winter clocks with US Mountain
+    time. The existing `Mountain Time (US & Canada)` entry remains mapped to
+    `America/Denver` for compatibility. Prefer `Northwest Territories` (or the
+    IANA identifier `America/Inuvik`) for users in that region.
+
+    *Andrew Quinn*
+
+*   `Symbol#to_param` now returns `Symbol#name`, the symbol's interned frozen
+    String, instead of allocating a new one on every call before Ruby 4.1.
 
     *Akira Matsuda*
 
-*   `assert_difference` message now includes what changed.
-
-    This makes it easier to debug non-obvious failures.
-
-    Before:
-
-    ```
-    "User.count" didn't change by 32.
-    Expected: 1611
-      Actual: 1579
-    ```
-
-    After:
-
-    ```
-    "User.count" didn't change by 32, but by 0.
-    Expected: 1611
-      Actual: 1579
-    ```
-
-    *Alex Ghiculescu*
-
-*   Add ability to match exception messages to `assert_raises` assertion
-
-    Instead of this
-    ```ruby
-    error = assert_raises(ArgumentError) do
-      perform_service(param: 'exception')
-    end
-    assert_match(/incorrect param/i, error.message)
-    ```
-
-    you can now write this
-    ```ruby
-    assert_raises(ArgumentError, match: /incorrect param/i) do
-      perform_service(param: 'exception')
-    end
-    ```
-
-    *fatkodima*
-
-*   Add `Rails.env.local?` shorthand for `Rails.env.development? || Rails.env.test?`.
-
-    *DHH*
-
-*   `ActiveSupport::Testing::TimeHelpers` now accepts named `with_usec` argument
-    to `freeze_time`, `travel`, and `travel_to` methods. Passing true prevents
-    truncating the destination time with `change(usec: 0)`.
-
-    *KevSlashNull*, and *serprex*
-
-*   `ActiveSupport::CurrentAttributes.resets` now accepts a method name
-
-    The block API is still the recommended approach, but now both APIs are supported:
+*   Fix `CurrentAttributes` defaults for attribute names given as strings.
 
     ```ruby
     class Current < ActiveSupport::CurrentAttributes
-      resets { Time.zone = nil }
-      resets :clear_time_zone
+      attribute "currency", default: "USD"
+    end
+
+    Current.currency # => "USD" (was nil)
+    ```
+
+    *Ryuta Kamizono*
+
+*   `ActiveSupport::Deprecation::DeprecatedObjectProxy` and
+    `DeprecatedInstanceVariableProxy` now inherit from `BasicObject`, so methods
+    added to `Object` after Active Support loads (such as `to_json`, `to_param`,
+    `blank?` or `in?`) are forwarded to the deprecated object with a warning
+    instead of running against the proxy itself.
+
+    *Akira Matsuda*
+
+*   Default `config.active_support.message_serializer` to `:json` for new apps.
+
+    With `config.load_defaults 8.2`, messages from `MessageVerifier` and
+    `MessageEncryptor` (signed IDs, signed GlobalIDs, Active Storage keys, etc.)
+    no longer fall back to deserializing `Marshal` payloads.
+
+    *Ben Sheldon*
+
+*   `ActiveSupport::ParameterFilter#filter_param` now passes `{ key => value }` to
+    `Proc` filters as their third argument, the same hash `filter` would pass for that
+    single pair, instead of `nil`.
+
+    *Kengo Johira, Akira Matsuda*
+
+*   Skip building `ActiveSupport::EventReporter` events that no subscriber would consume.
+
+    Subscribers can define `consumes?(name)` to say whether they would act on an
+    event with that name. `Rails.event.notify` now returns before resolving the
+    payload, capturing the source location and building the event when every
+    matching subscriber declines, and `Rails.event.emitting?(name)` exposes the
+    same answer so emitters can skip assembling payloads that would go nowhere:
+
+    ```ruby
+    if Rails.event.emitting?("user.created")
+      Rails.event.notify("user.created", expensive_payload_for(user))
     end
     ```
 
-    *Alex Ghiculescu*
+    The framework log subscribers implement `consumes?` from their logger's level,
+    so a production app logging at `:warn` no longer builds the per-request
+    `action_controller.request_started` and `request_completed` events.
 
-*   Ensure `ActiveSupport::Testing::Isolation::Forking` closes pipes
+    *Akira Matsuda*
 
-    Previously, `Forking.run_in_isolation` opened two ends of a pipe. The fork
-    process closed the read end, wrote to it, and then terminated (which
-    presumably closed the file descriptors on its end). The parent process
-    closed the write end, read from it, and returned, never closing the read
-    end.
+*   Freeze events emitted by `ActiveSupport::EventReporter`.
 
-    This resulted in an accumulation of open file descriptors, which could
-    cause errors if the limit is reached.
+    Subscribers can no longer change the event seen by later subscribers.
+    Modifying the event in place now raises `FrozenError`, so `dup` it first.
 
-    *Sam Bostock*
+    *Keshav Biswa*
 
-*   Fix `Time#change` and `Time#advance` for times around the end of Daylight
-    Saving Time.
+*   Speed up JSON escaping with `String#tr!` on Ruby 4.1+.
 
-    Previously, when `Time#change` or `Time#advance` constructed a time inside
-    the final stretch of Daylight Saving Time (DST), the non-DST offset would
-    always be chosen for local times:
+    `ActiveSupport::JSON.encode` escaped `<`, `>`, `&`, U+2028 and U+2029 by
+    forcing the generated JSON to BINARY and running `gsub!` over it. Ruby 4.1
+    accepts a Hash of pairs in `String#tr!`, which does the same substitution in
+    a single pass, with no Regexp and no encoding round-trip.
 
-    ```ruby
-    # DST ended just before 2021-11-07 2:00:00 AM in US/Eastern.
-    ENV["TZ"] = "US/Eastern"
+    Escaping is 2x to 10x faster on documents that are large or contain many
+    escapable characters, and allocates fewer intermediate strings. Documents
+    smaller than roughly 128 bytes with nothing to escape are marginally
+    slower, since `tr!` builds a translation table where a pre-compiled Regexp
+    just fails to match. Raises `ArgumentError` when the passed
+    JSON isn't valid UTF-8.
 
-    time = Time.local(2021, 11, 07, 00, 59, 59) + 1
-    # => 2021-11-07 01:00:00 -0400
-    time.change(day: 07)
-    # => 2021-11-07 01:00:00 -0500
-    time.advance(seconds: 0)
-    # => 2021-11-07 01:00:00 -0500
+    *Jean Boussier*, *Federico Carrocera*
 
-    time = Time.local(2021, 11, 06, 01, 00, 00)
-    # => 2021-11-06 01:00:00 -0400
-    time.change(day: 07)
-    # => 2021-11-07 01:00:00 -0500
-    time.advance(days: 1)
-    # => 2021-11-07 01:00:00 -0500
-    ```
+*   Add `Manitoba` to `ActiveSupport::TimeZone::MAPPING`.
 
-    And the DST offset would always be chosen for times with a `TimeZone`
-    object:
+    Manitoba no longer shares winter clocks with US Central time. The existing
+    `Central Time (US & Canada)` entry remains mapped to `America/Chicago` for
+    compatibility. Prefer `Manitoba` (or the IANA identifier `America/Winnipeg`)
+    for users in that region.
+
+    *Dan Williams*
+
+*   Fix `ActiveSupport::BroadcastLogger#tagged` when broadcasting to more than
+    one tagging logger..
 
     ```ruby
-    Time.zone = "US/Eastern"
-
-    time = Time.new(2021, 11, 07, 02, 00, 00, Time.zone) - 3600
-    # => 2021-11-07 01:00:00 -0500
-    time.change(day: 07)
-    # => 2021-11-07 01:00:00 -0400
-    time.advance(seconds: 0)
-    # => 2021-11-07 01:00:00 -0400
-
-    time = Time.new(2021, 11, 8, 01, 00, 00, Time.zone)
-    # => 2021-11-08 01:00:00 -0500
-    time.change(day: 07)
-    # => 2021-11-07 01:00:00 -0400
-    time.advance(days: -1)
-    # => 2021-11-07 01:00:00 -0400
+    broadcast = ActiveSupport::BroadcastLogger.new(logger1, logger2)
+    broadcast.tagged("BCX").info("Hello") # => both loggers log "[BCX] Hello"
     ```
 
-    Now, `Time#change` and `Time#advance` will choose the offset that matches
-    the original time's offset when possible:
+    *Ben Younes*
+
+*   Preserve the requested key order in `ActiveSupport::Cache::Store#read_multi`
+    when a local cache is active.
+
+    `fetch_multi` was fixed for this, but `read_multi` still returned the local
+    cache hits first instead of following the order of the requested keys.
+
+    *Carlos Daniel Pohlod*
+
+*   Preserve the requested key order in `ActiveSupport::Cache::Store#fetch_multi`
+    when a local cache is active.
+
+    Previously, if some keys were served from the local cache and others from the
+    underlying store, `fetch_multi` returned the local cache hits first instead of
+    following the order of the requested keys.
+
+    *Mueez Afzal*
+
+*   Return a UTC time from `Time.rfc3339` for strings with the "Z" UTC designator
+    or the "-00:00" offset.
 
     ```ruby
-    ENV["TZ"] = "US/Eastern"
+    Time.rfc3339("2026-08-07T10:00:00Z")
+    # Before: 2026-08-07 10:00:00 +0000 (utc? => false)
+    # After:  2026-08-07 10:00:00 UTC   (utc? => true)
 
-    time = Time.local(2021, 11, 07, 00, 59, 59) + 1
-    # => 2021-11-07 01:00:00 -0400
-    time.change(day: 07)
-    # => 2021-11-07 01:00:00 -0400
-    time.advance(seconds: 0)
-    # => 2021-11-07 01:00:00 -0400
-
-    time = Time.local(2021, 11, 06, 01, 00, 00)
-    # => 2021-11-06 01:00:00 -0400
-    time.change(day: 07)
-    # => 2021-11-07 01:00:00 -0400
-    time.advance(days: 1)
-    # => 2021-11-07 01:00:00 -0400
-
-    Time.zone = "US/Eastern"
-
-    time = Time.new(2021, 11, 07, 02, 00, 00, Time.zone) - 3600
-    # => 2021-11-07 01:00:00 -0500
-    time.change(day: 07)
-    # => 2021-11-07 01:00:00 -0500
-    time.advance(seconds: 0)
-    # => 2021-11-07 01:00:00 -0500
-
-    time = Time.new(2021, 11, 8, 01, 00, 00, Time.zone)
-    # => 2021-11-08 01:00:00 -0500
-    time.change(day: 07)
-    # => 2021-11-07 01:00:00 -0500
-    time.advance(days: -1)
-    # => 2021-11-07 01:00:00 -0500
+    Time.rfc3339("2026-08-07T10:00:00-00:00")
+    # Before: 2026-08-07 10:00:00 +0000 (utc? => false)
+    # After:  2026-08-07 10:00:00 UTC   (utc? => true)
     ```
 
-    *Kevin Hall*, *Takayoshi Nishida*, and *Jonathan Hefner*
+    This matches Ruby's `Time.rfc3339`, which is expected to be included in
+    Ruby 4.1. "+00:00" still returns a time with a fixed offset, as it does in
+    Ruby.
+    The resulting time value is unchanged, but serialized forms such as
+    `as_json` now end in "Z" instead of "+00:00". Call `getlocal("+00:00")`
+    to keep the previous representation:
 
-*   Fix MemoryStore to preserve entries TTL when incrementing or decrementing
+    ```ruby
+    Time.rfc3339("2026-08-07T10:00:00Z").getlocal("+00:00")
+    # => 2026-08-07 10:00:00 +0000 (utc? => false)
+    ```
 
-    This is to be more consistent with how MemCachedStore and RedisCacheStore behaves.
+    *Yasuo Honda*
+
+*   Add `Pacific Time (Canada)` and `Alberta` to `ActiveSupport::TimeZone::MAPPING`.
+
+    British Columbia and Alberta no longer share winter clocks with US Pacific
+    and Mountain time. The existing `Pacific Time (US & Canada)` and
+    `Mountain Time (US & Canada)` entries remain mapped to `America/Los_Angeles`
+    and `America/Denver` for compatibility. Prefer `Pacific Time (Canada)` /
+    `Alberta` (or the IANA identifiers `America/Vancouver` /
+    `America/Edmonton`) for users in those regions.
+
+    *Said Kaldybaev*
+
+*   Fix `Range#sum` with a falsey initial value.
+
+    Summing an integer range with a falsey starting value (such as nil or false)
+    treated that value as zero. It now keeps the starting value as given, matching
+    array and enumerable sum.
+
+    *Said Kaldybaev*
+
+*   Add `ActiveSupport.raise_on_invalid_time_zone_parse`.
+
+    Raise `ArgumentError` on `ActiveSupport::TimeZone#parse` for any invalid
+    string. Historically, strings without recognizable date information
+    (e.g. `"foobar"`) returned `nil`, while strings with out-of-range date
+    components (e.g. `"9000"`) raised `ArgumentError`. When enabled, both
+    cases raise `ArgumentError`, matching the Ruby standard library's `Time.parse`.
+
+    *Said Kaldybaev*
+
+*   Raise `ActiveSupport::ConfigurationFile::FormatError` when parsing malformed YAML.
+
+    *Nikita Vasilevsky*
+
+*   Preserve sub-second precision when subtracting a `DateTime` from a `Time`.
+
+    `Time - DateTime` converted both sides via `to_f`, so microsecond-level
+    `DateTime` values lost precision. The difference is now computed from exact
+    rational timestamps, matching `Time.at(DateTime)` and
+    `ActiveSupport::TimeWithZone - DateTime`.
+
+    *Said Kaldybaev*
+
+*   Deprecate `ActiveSupport::Cache::RedisCacheStore::DEFAULT_REDIS_OPTIONS`.
+
+    The `redis-client` implementation no longer reads this constant. Pass
+    timeout options to `RedisCacheStore` or a configured `RedisClient` instead.
+
+    *Nikita Vasilevsky*
+
+*   Add `#this_quarter?` to Date/Time.
+
+    It returns true if the date/time falls within the current quarter.
+
+    ```ruby
+    Date.current #=> Tue, 15 Feb 2000
+    Date.new(2000, 3, 31).this_quarter?  # => true
+    Date.new(2000, 4, 1).this_quarter?   # => false
+    ```
+
+    *Kenta Ishizaki*
+
+*   Added `ActiveSupport::ProxyLogger`.
+
+    The proxy logger, is a logger that forwards all received logs to another
+    logger, but has its own independent severity level.
+
+    This is useful when you want some library you have no control over to use
+    the same logger as the rest of your application, but to have a different severity
+    level because it is logging too much:
+
+    ```ruby
+    SomeLibrary.logger = ActiveSupport::ProxyLogger.new(Rails.logger, :error)
+    ```
+
+    Almost all of the standard Logger interface is supported.
+
+    In addition it can be set to ignore messages matching given patterns.
+
+    Useful to silence noisy logs from gems that your application may not care
+    about, without needing to change the log level and losing other useful logs.
+
+    ```ruby
+    SomeLibrary.logger = ActiveSupport::ProxyLogger.new(Rails.logger).ignore(/Noisy/)
+    ```
+
+    *Jean Boussier*, *Federico Carrocera*
+
+*   Include call options in `Cache#exist?` instrumentation payload,
+    consistent with `read`, `write`, and `delete`.
+
+    *Kenta Ishizaki*
+
+*   Declare `assert_not_pattern` as an alias for `refute_pattern`
+
+    *Sean Doyle*
+
+*   `assert_difference`, `assert_no_difference`, `assert_changes`, and
+    `assert_no_changes` now raise `ArgumentError` when given an expression that
+    is not a callable (like a Proc), String, or Symbol.
+
+    This helps catch issues where you accidentally pass a single static value
+    (like `assert_no_changes(a.size)`). The same value would seen before
+    and after the block, so no change would ever be found, silently passing
+    the assertion even if there *was* an unexpected change.
+
+    To be reevaluated correctly, the expression should wrapped in a lambda like
+    `assert_no_changes(-> { a.size })`, or quoted in a String that can be `eval`-ed.
+
+    *Alexander Momchilov*
+
+*   Add `ActiveSupport::Notifications::NullInstrumenter`, a stateless no-op
+    instrumenter that executes blocks without publishing any notifications.
+
+    Available via `ActiveSupport::Notifications.null_instrumenter`, this is
+    useful for suppressing instrumentation on specific components, such as
+    database connections that don't need SQL notification overhead.
+
+    *Rosa Gutierrez*
+
+*   `ActiveSupport::Cache::RedisCacheStore` entirely reimplemented.
+
+    Now depends on the much lighter `redis-client >= 0.28.0` instead of `redis >= 4.0.1`.
+
+    The change shouldn't be noticeable unless the cache is configured with the `:redis` argument.
+    In such case it will keep working for now, but will issue a deprecation warning.
+
+    Prefer configuring Redis Cache Store with an `:url` argument instead, but if you need advanced options
+    not supported by Redis Cache Store constructor, you can alternatively pass a custom `RedisClient::Config` instance
+    via the `:client` argument.
 
     *Jean Boussier*
 
-*   `Rails.error.handle` and `Rails.error.record` filter now by multiple error classes.
+*   Fix `NumberHelper` raising `FloatDomainError` for `Infinity` / `NaN` with
+    `significant: true`.
+
+    `number_to_rounded(Float::INFINITY, precision: 3, significant: true)` (and
+    its callers `number_to_percentage`, `number_to_currency`, etc.) raised
+    `FloatDomainError` because `RoundingHelper#digit_count` called
+    `Math.log10(Float::INFINITY).floor`. The non-`significant` path already
+    formatted these values as `"Inf"` / `"-Inf"` / `"NaN"`; the two paths now
+    agree.
+
+    *Kenta Ishizaki*
+
+*   Fix `number_to_delimited` mangling non-finite floats.
+
+    `number_to_delimited(Float::INFINITY)` returned `"In,fin,ity"` because the
+    fast-path manual slicing introduced in commit `2d485aecf5` and made the
+    default in commit `33fbedb1b1` treated `Float::INFINITY.to_s` (the string
+    `"Infinity"`) as a sequence of digits to group every three characters.
+    `-Float::INFINITY` was similarly mangled to `"-In,fin,ity"`. `Float::NAN`
+    happened to survive only because `"NaN"` is exactly three characters long.
+
+    Now returns the underlying string representation (`"Infinity"`,
+    `"-Infinity"`, `"NaN"`) for non-finite floats, matching the pre-`2d485aecf5`
+    behavior.
+
+    *Kenta Ishizaki*
+
+*   Duplicate the `context` hash passed to `ActiveSupport::ErrorReport#handle` for each subscriber.
+    This prevents mutations done on the `context` by one subscriber from effecting the others.
+
+    *Andrew Novoselac*
+
+*   Fix `ActiveSupport::Concurrency::ShareLock` to honor `isolation_level`.
+
+    Lock ownership was keyed on `Thread.current`. Under
+    `config.active_support.isolation_level = :fiber`, all request fibers
+    on the same thread were treated as a single owner, and the reloader
+    interlock could admit an exclusive `:unload` while another fiber
+    still held a share — clearing autoloaded constants mid-request.
+
+    `ShareLock` now keys ownership on
+    `ActiveSupport::IsolatedExecutionState.context`, the same scope used
+    by `CurrentAttributes` and other per-execution state. Behavior under
+    `:thread` isolation is unchanged.
+
+    *Joel Junström*
+
+*   Introduce `ActiveSupport::TimeFormats` and `ActiveSupport::DateFormats`
+    for registering custom date formats.
+
+    This allows adding custom date formats to `to_fs` without modifying the
+    global `Time::DATE_FORMATS` or `Date::DATE_FORMATS` hashes. Custom formats
+    are added via `ActiveSupport::TimeFormats.register` or
+    `ActiveSupport::DateFormats.register`, and will only be available to
+    `Time#to_fs`, and `Date#to_fs` respectively.
+
+    At the same time, the existing `Time::DATE_FORMATS` and `Date::DATE_FORMATS`
+    constants are still supported for backward compatibility, but they are now
+    deprecated and will be removed in the next version of Rails. This encourages
+    users to migrate to the new approach for better encapsulation and to avoid
+    potential conflicts with other libraries that may also modify the global
+    date formats.
 
     ```ruby
-    Rails.error.handle(IOError, ArgumentError) do
-      1 + '1' # raises TypeError
+    ActiveSupport::TimeFormats.register(:month_and_year, '%B %Y')
+    ActiveSupport::DateFormats.register(
+      :short_ordinal,
+      ->(date) { date.strftime("%B #{date.day.ordinalize}") }
+    )
+
+    Time.now.to_fs(:month_and_year) # => "February 2024"
+    Date.today.to_fs(:short_ordinal)  # => "February 21st"
+    ```
+
+    *Ufuk Kayserilioglu*
+
+*   Add `start_day` argument to `this_week?` for consistency with `all_week`
+
+    `this_week?` now accepts an optional `start_day` argument, matching the
+    existing interface of `all_week`, `beginning_of_week`, and `end_of_week`.
+
+        date.this_week?              # Uses Date.beginning_of_week (default)
+        date.this_week?(:sunday)     # Checks against Sun-Sat week
+
+    *Kenta Ishizaki*
+
+*   Add `delete: true` option to `Rails.cache.read` for atomic read-and-delete (only supported by Redis cache store).
+
+    Uses the Redis [GETDEL](https://redis.io/docs/latest/commands/getdel/) command to atomically return a cached value and remove
+    it in a single operation. Useful for single-use values like OTP codes or
+    one-time tokens.
+
+    ```ruby
+    Rails.cache.write("otp", "123456")
+    Rails.cache.read("otp", delete: true)  # => "123456"
+    Rails.cache.read("otp")                # => nil
+    ```
+
+    *Glauco Custodio*
+
+*   Introduce `ActiveSupport::TestCase.around`
+
+    Add a callback, which runs between `TestCase#setup` and `TestCase#teardown`.
+    Yields the test class instance and the test case to the block:
+
+    ```ruby
+    class ClientTest < ActiveSupport::TestCase
+      around do |test_case, block|
+        Client.with(stubbed: true, &block)
+      end
     end
-    1 + 1 # TypeErrors are not IOErrors or ArgumentError, so this will *not* be handled
     ```
 
-    *Martin Spickermann*
+    *Sean Doyle*
 
-*   `Class#subclasses` and `Class#descendants` now automatically filter reloaded classes.
+*   Add `prepend: true` option to `ActiveSupport::Notifications.subscribe`.
 
-    Previously they could return old implementations of reloadable classes that have been
-    dereferenced but not yet garbage collected.
+      When `prepend: true` is passed, the subscriber is added to the front of
+      the subscriber list for the given event, ensuring it runs before any
+      previously registered subscribers. This allows mutating the event payload
+      before other subscribers process it.
 
-    They now automatically filter such classes like `DescendantTracker#subclasses` and
-    `DescendantTracker#descendants`.
+      ```ruby
+      ActiveSupport::Notifications.subscribe("sql.active_record", prepend: true) do |event|
+        event.payload[:name] = "[IDC] #{event.payload[:name]}"
+      end
+      ```
 
-    *Jean Boussier*
+      *Jean Boussier*, *Federico Carrocera*
 
-*   `Rails.error.report` now marks errors as reported to avoid reporting them twice.
+*   Deprecate `require_dependency`.
 
-    In some cases, users might want to report errors explicitly with some extra context
-    before letting it bubble up.
+    `require_dependency` is deprecated without replacement and will be removed in Rails 9.
 
-    This also allows to safely catch and report errors outside of the execution context.
+    - Recommendations for applications:
 
-    *Jean Boussier*
+        - If the call is an old one written in the days of the classic
+          autoloader to ensure a certain constant is loaded for constant lookup
+          to work as expected, you can simply remove it.
 
-*   Add `assert_error_reported` and `assert_no_error_reported`
+        - In order to preload classes when the application boots, which may be
+          necessary for things like STIs or Kafka consumers, please check the
+          autoloading guide for modern approaches.
 
-    Allows to easily asserts an error happened but was handled
+    - Recommendations for engines that depend on Rails >= 7.0:
+
+      Same recommendations as for applications, since the classic autoloader is
+      no longer available starting with Rails 7.0.
+
+    - Recommendations for engines that support Rails < 7.0:
+
+      Guard the call with a version check just in case the parent application is
+      using the classic autoloader:
+
+      ```ruby
+      require_dependency "some_file" if Rails::VERSION::MAJOR < 7
+      ```
+
+    *Xavier Noria*
+
+*   Add `group` method to `ActiveSupport::ContinuousIntegration` for parallel step execution.
+
+    Groups collect steps and run them concurrently using a thread pool, reducing CI times
+    by running independent checks in parallel. Sub-groups run sequentially within a single
+    parallel slot allowing dependent steps to be grouped together.
 
     ```ruby
-    report = assert_error_reported(IOError) do
-      # ...
+    CI.run do
+      step "Setup", "bin/setup --skip-server"
+
+      group "Checks", parallel: 2 do
+        step "Style: Ruby", "bin/rubocop"
+        step "Security: Brakeman", "bin/brakeman --quiet"
+        step "Security: Gem audit", "bin/bundler-audit"
+
+        group "Tests" do
+          step "Tests: Rails", "bin/rails test"
+          step "Tests: Seeds", "env RAILS_ENV=test bin/rails db:seed:replant"
+        end
+      end
     end
-    assert_equal "Oops", report.error.message
-    assert_equal "admin", report.context[:section]
-    assert_equal :warning, report.severity
-    assert_predicate report, :handled?
     ```
+
+    *Donal McBreen*
+
+*   Introduce `this_week?`, `this_month?`, and `this_year?` methods to Date/Time
+
+    Similar to `today?`, `tomorrow?`, and `yesterday?`, these methods are useful to
+    query time instances against the current period.
+
+    ```ruby
+    unless post.created_at.this_week?
+      link_to "See week recap", week_recap_path(date)
+    end
+    ```
+
+    *Matheus Richard*
+
+*   Removed the deprecated `ActiveSupport::Multibyte::Chars` class.
+
+    As well as `String#mb_chars`
 
     *Jean Boussier*
 
-*   `ActiveSupport::Deprecation` behavior callbacks can now receive the
-    deprecator instance as an argument.  This makes it easier for such callbacks
-    to change their behavior based on the deprecator's state.  For example,
-    based on the deprecator's `debug` flag.
+*   Changed `ActiveSupport::EventReporter#subscribe` to only provide the event name during filtering.
 
-    3-arity and splat-args callbacks such as the following will now be passed
-    the deprecator instance as their third argument:
+    Otherwise the event reporter would need to always build the expensive payload even when there is
+    no active subscriber, which is very wasteful.
 
-    * `->(message, callstack, deprecator) { ... }`
-    * `->(*args) { ... }`
-    * `->(message, *other_args) { ... }`
+    *Jean Boussier*
 
-    2-arity and 4-arity callbacks such as the following will continue to behave
-    the same as before:
-
-    * `->(message, callstack) { ... }`
-    * `->(message, callstack, deprecation_horizon, gem_name) { ... }`
-    * `->(message, callstack, *deprecation_details) { ... }`
-
-    *Jonathan Hefner*
-
-*   `ActiveSupport::Deprecation#disallowed_warnings` now affects the instance on
-    which it is configured.
-
-    This means that individual `ActiveSupport::Deprecation` instances can be
-    configured with their own disallowed warnings, and the global
-    `ActiveSupport::Deprecation.disallowed_warnings` now only affects the global
-    `ActiveSupport::Deprecation.warn`.
-
-    **Before**
+*   Fix inflections to better handle overlapping acronyms.
 
     ```ruby
-    ActiveSupport::Deprecation.disallowed_warnings = ["foo"]
-    deprecator = ActiveSupport::Deprecation.new("2.0", "MyCoolGem")
-    deprecator.disallowed_warnings = ["bar"]
+    ActiveSupport::Inflector.inflections(:en) do |inflect|
+      inflect.acronym "USD"
+      inflect.acronym "USDC"
+    end
 
-    ActiveSupport::Deprecation.warn("foo") # => raise ActiveSupport::DeprecationException
-    ActiveSupport::Deprecation.warn("bar") # => print "DEPRECATION WARNING: bar"
-    deprecator.warn("foo")                 # => raise ActiveSupport::DeprecationException
-    deprecator.warn("bar")                 # => print "DEPRECATION WARNING: bar"
+    "USDC".underscore # => "usdc"
     ```
 
-    **After**
+    *Said Kaldybaev*
+
+*   Add `ActiveSupport::CombinedConfiguration` to offer interchangeable access to configuration provided by
+    either ENV or encrypted credentials. Used by Rails to first look at ENV, then look in encrypted credentials,
+    but can be configured separately with any number of API-compatible backends in a first-look order.
+
+    The object is inspect safe and will only show keys, not values.
+
+    *DHH*, *Emmanuel Hayford*
+
+*   Add `ActiveSupport::EnvConfiguration` to provide access to ENV variables in a way that's compatible with
+    `ActiveSupport::EncryptedConfiguration` and therefore can be used by `ActiveSupport::CombinedConfiguration`.
+
+    The object is inspect safe and will only show keys, not values.
+
+    Examples:
 
     ```ruby
-    ActiveSupport::Deprecation.disallowed_warnings = ["foo"]
-    deprecator = ActiveSupport::Deprecation.new("2.0", "MyCoolGem")
-    deprecator.disallowed_warnings = ["bar"]
-
-    ActiveSupport::Deprecation.warn("foo") # => raise ActiveSupport::DeprecationException
-    ActiveSupport::Deprecation.warn("bar") # => print "DEPRECATION WARNING: bar"
-    deprecator.warn("foo")                 # => print "DEPRECATION WARNING: foo"
-    deprecator.warn("bar")                 # => raise ActiveSupport::DeprecationException
+    conf = ActiveSupport::EnvConfiguration.new
+    conf.require(:db_host) # ENV.fetch("DB_HOST")
+    conf.require(:aws, :access_key_id) # ENV.fetch("AWS__ACCESS_KEY_ID")
+    conf.option(:cache_host) # ENV["CACHE_HOST"]
+    conf.option(:cache_host, default: "cache-host-1") # ENV["CACHE_HOST"] || "cache-host-1"
+    conf.option(:cache_host, default: -> { "cache-host-1" }) # ENV["CACHE_HOST"] || "cache-host-1"
     ```
 
-    Note that global `ActiveSupport::Deprecation` methods such as `ActiveSupport::Deprecation.warn`
-    and `ActiveSupport::Deprecation.disallowed_warnings` have been deprecated.
+    *DHH*, *Emmanuel Hayford*
 
-    *Jonathan Hefner*
+*   Make flaky parallel tests easier to diagnose by deterministically assigning
+    tests to workers.
 
-*   Add italic and underline support to `ActiveSupport::LogSubscriber#color`
+    Rails assigns tests to workers in round-robin order so the same `--seed`
+    and worker count will result in the same sequence of tests running on each
+    worker (whether processes or threads) increasing the odds of reproducing
+    test failures caused by test interdependence.
 
-    Previously, only bold text was supported via a positional argument.
-    This allows for bold, italic, and underline options to be specified
-    for colored logs.
+    This can make test runtime slower and spikier when one worker gets most of
+    the slow tests. Enable `work_stealing: true` to allow idle workers to steal
+    tests from busy workers in deterministic order, smoothing out runtime at the
+    cost of less reproducible flaky-test failures.
+
+    *Jeremy Daer*
+
+*   Make `ActiveSupport::EventReporter#debug_mode?` true by default to emit debug events
+    outside of Rails application contexts.
+
+    *Gannon McGibbon*
+
+*   Add `SecureRandom.base32` for generating case-insensitive keys that are unambiguous to humans.
+
+    *Stanko Krtalic Rusendic & Miha Rekar*
+
+*   Add a fast failure mode to `ActiveSupport::ContinuousIntegration` that stops the rest of
+    the run after a step fails. Invoke by running `bin/ci --fail-fast` or `bin/ci -f`.
+
+    *Dennis Paagman*
+
+*   Implement LocalCache strategy on `ActiveSupport::Cache::MemoryStore`. The memory store
+    needs to respond to the same interface as other cache stores (e.g. `ActiveSupport::NullStore`).
+
+    *Mikey Gough*
+
+*   Add a detailed failure summary to `ActiveSupport::ContinuousIntegration`.
+
+    *Mike Dalessio*
+
+*   Introduce `ActiveSupport::EventReporter::LogSubscriber` structured event logging.
 
     ```ruby
-    info color("Hello world!", :red, bold: true, underline: true)
+    class MyLogSubscriber < ActiveSupport::EventReporter::LogSubscriber
+      self.namespace = "test"
+
+      def something(event)
+        info { "Event #{event[:name]} emitted." }
+      end
+    end
     ```
 
     *Gannon McGibbon*
 
-*   Add `String#downcase_first` method.
 
-    This method is the corollary of `String#upcase_first`.
-
-    *Mark Schneider*
-
-*   `thread_mattr_accessor` will call `.dup.freeze` on non-frozen default values.
-
-    This provides a basic level of protection against different threads trying
-    to mutate a shared default object.
-
-    *Jonathan Hefner*
-
-*   Add `raise_on_invalid_cache_expiration_time` config to `ActiveSupport::Cache::Store`
-
-    Specifies if an `ArgumentError` should be raised if `Rails.cache` `fetch` or
-    `write` are given an invalid `expires_at` or `expires_in` time.
-
-    Options are `true`, and `false`. If `false`, the exception will be reported
-    as `handled` and logged instead. Defaults to `true` if `config.load_defaults >= 7.1`.
-
-     *Trevor Turk*
-
-*   `ActiveSupport::Cache:Store#fetch` now passes an options accessor to the block.
-
-    It makes possible to override cache options:
-
-        Rails.cache.fetch("3rd-party-token") do |name, options|
-          token = fetch_token_from_remote
-          # set cache's TTL to match token's TTL
-          options.expires_in = token.expires_in
-          token
-        end
-
-    *Andrii Gladkyi*, *Jean Boussier*
-
-*   `default` option of `thread_mattr_accessor` now applies through inheritance and
-    also across new threads.
-
-    Previously, the `default` value provided was set only at the moment of defining
-    the attribute writer, which would cause the attribute to be uninitialized in
-    descendants and in other threads.
-
-    Fixes #43312.
-
-    *Thierry Deo*
-
-*   Redis cache store is now compatible with redis-rb 5.0.
-
-    *Jean Boussier*
-
-*   Add `skip_nil:` support to `ActiveSupport::Cache::Store#fetch_multi`.
-
-    *Daniel Alfaro*
-
-*   Add `quarter` method to date/time
-
-    *Matt Swanson*
-
-*   Fix `NoMethodError` on custom `ActiveSupport::Deprecation` behavior.
-
-    `ActiveSupport::Deprecation.behavior=` was supposed to accept any object
-    that responds to `call`, but in fact its internal implementation assumed that
-    this object could respond to `arity`, so it was restricted to only `Proc` objects.
-
-    This change removes this `arity` restriction of custom behaviors.
-
-    *Ryo Nakamura*
-
-*   Support `:url_safe` option for `MessageEncryptor`.
-
-    The `MessageEncryptor` constructor now accepts a `:url_safe` option, similar
-    to the `MessageVerifier` constructor.  When enabled, this option ensures
-    that messages use a URL-safe encoding.
-
-    *Jonathan Hefner*
-
-*   Add `url_safe` option to `ActiveSupport::MessageVerifier` initializer
-
-    `ActiveSupport::MessageVerifier.new` now takes optional `url_safe` argument.
-    It can generate URL-safe strings by passing `url_safe: true`.
-
-    ```ruby
-    verifier = ActiveSupport::MessageVerifier.new(url_safe: true)
-    message = verifier.generate(data) # => URL-safe string
-    ```
-
-    This option is `false` by default to be backwards compatible.
-
-    *Shouichi Kamiya*
-
-*   Enable connection pooling by default for `MemCacheStore` and `RedisCacheStore`.
-
-    If you want to disable connection pooling, set `:pool` option to `false` when configuring the cache store:
-
-    ```ruby
-    config.cache_store = :mem_cache_store, "cache.example.com", pool: false
-    ```
-
-    *fatkodima*
-
-*   Add `force:` support to `ActiveSupport::Cache::Store#fetch_multi`.
-
-    *fatkodima*
-
-*   Deprecated `:pool_size` and `:pool_timeout` options for configuring connection pooling in cache stores.
-
-    Use `pool: true` to enable pooling with default settings:
-
-    ```ruby
-    config.cache_store = :redis_cache_store, pool: true
-    ```
-
-    Or pass individual options via `:pool` option:
-
-    ```ruby
-    config.cache_store = :redis_cache_store, pool: { size: 10, timeout: 2 }
-    ```
-
-    *fatkodima*
-
-*   Allow #increment and #decrement methods of `ActiveSupport::Cache::Store`
-    subclasses to set new values.
-
-    Previously incrementing or decrementing an unset key would fail and return
-    nil. A default will now be assumed and the key will be created.
-
-    *Andrej Blagojević*, *Eugene Kenny*
-
-*   Add `skip_nil:` support to `RedisCacheStore`
-
-    *Joey Paris*
-
-*   `ActiveSupport::Cache::MemoryStore#write(name, val, unless_exist:true)` now
-    correctly writes expired keys.
-
-    *Alan Savage*
-
-*   `ActiveSupport::ErrorReporter` now accepts and forward a `source:` parameter.
-
-    This allow libraries to signal the origin of the errors, and reporters
-    to easily ignore some sources.
-
-    *Jean Boussier*
-
-*   Fix and add protections for XSS in `ActionView::Helpers` and `ERB::Util`.
-
-    Add the method `ERB::Util.xml_name_escape` to escape dangerous characters
-    in names of tags and names of attributes, following the specification of XML.
-
-    *Álvaro Martín Fraguas*
-
-*   Respect `ActiveSupport::Logger.new`'s `:formatter` keyword argument
-
-    The stdlib `Logger::new` allows passing a `:formatter` keyword argument to
-    set the logger's formatter. Previously `ActiveSupport::Logger.new` ignored
-    that argument by always setting the formatter to an instance of
-    `ActiveSupport::Logger::SimpleFormatter`.
-
-    *Steven Harman*
-
-*   Deprecate preserving the pre-Ruby 2.4 behavior of `to_time`
-
-    With Ruby 2.4+ the default for +to_time+ changed from converting to the
-    local system time to preserving the offset of the receiver. At the time Rails
-    supported older versions of Ruby so a compatibility layer was added to assist
-    in the migration process. From Rails 5.0 new applications have defaulted to
-    the Ruby 2.4+ behavior and since Rails 7.0 now only supports Ruby 2.7+
-    this compatibility layer can be safely removed.
-
-    To minimize any noise generated the deprecation warning only appears when the
-    setting is configured to `false` as that is the only scenario where the
-    removal of the compatibility layer has any effect.
-
-    *Andrew White*
-
-*   `Pathname.blank?` only returns true for `Pathname.new("")`
-
-    Previously it would end up calling `Pathname#empty?` which returned true
-    if the path existed and was an empty directory or file.
-
-    That behavior was unlikely to be expected.
-
-    *Jean Boussier*
-
-*   Deprecate `Notification::Event`'s `#children` and `#parent_of?`
-
-    *John Hawthorn*
-
-*   Change the default serializer of `ActiveSupport::MessageVerifier` from
-    `Marshal` to `ActiveSupport::JSON` when using `config.load_defaults 7.1`.
-
-    Messages serialized with `Marshal` can still be read, but new messages will
-    be serialized with `ActiveSupport::JSON`. For more information, see
-    https://guides.rubyonrails.org/v7.1/configuring.html#config-active-support-message-serializer.
-
-    *Saba Kiaei*, *David Buckley*, and *Jonathan Hefner*
-
-*   Change the default serializer of `ActiveSupport::MessageEncryptor` from
-    `Marshal` to `ActiveSupport::JSON` when using `config.load_defaults 7.1`.
-
-    Messages serialized with `Marshal` can still be read, but new messages will
-    be serialized with `ActiveSupport::JSON`. For more information, see
-    https://guides.rubyonrails.org/v7.1/configuring.html#config-active-support-message-serializer.
-
-    *Zack Deveau*, *Martin Gingras*, and *Jonathan Hefner*
-
-*   Add `ActiveSupport::TestCase#stub_const` to stub a constant for the duration of a yield.
-
-    *DHH*
-
-*   Fix `ActiveSupport::EncryptedConfiguration` to be compatible with Psych 4
-
-    *Stephen Sugden*
-
-*   Improve `File.atomic_write` error handling
-
-    *Daniel Pepper*
-
-*   Fix `Class#descendants` and `DescendantsTracker#descendants` compatibility with Ruby 3.1.
-
-    [The native `Class#descendants` was reverted prior to Ruby 3.1 release](https://bugs.ruby-lang.org/issues/14394#note-33),
-    but `Class#subclasses` was kept, breaking the feature detection.
-
-    *Jean Boussier*
-
-Please check [7-0-stable](https://github.com/rails/rails/blob/7-0-stable/activesupport/CHANGELOG.md) for previous changes.
+Please check [8-1-stable](https://github.com/rails/rails/blob/8-1-stable/activesupport/CHANGELOG.md) for previous changes.

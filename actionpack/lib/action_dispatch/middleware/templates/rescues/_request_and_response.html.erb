@@ -4,12 +4,12 @@
 <% end %>
 
 <div class="details">
-  <div class="summary"><a href="#" onclick="return toggleSessionDump()">Toggle session dump</a></div>
+  <div class="summary"><a href="#" data-toggle="session_dump">Toggle session dump</a></div>
   <div id="session_dump" class="hidden"><pre><%= debug_hash @request.session %></pre></div>
 </div>
 
 <div class="details">
-  <div class="summary"><a href="#" onclick="return toggleEnvDump()">Toggle env dump</a></div>
+  <div class="summary"><a href="#" data-toggle="env_dump">Toggle env dump</a></div>
   <div id="env_dump" class="hidden"><pre><%= debug_hash @request.env.slice(*@request.class::ENV_METHODS) %></pre></div>
 </div>
 

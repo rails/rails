@@ -30,7 +30,7 @@ class GzipTest < ActiveSupport::TestCase
     gzipped_by_best_compression = ActiveSupport::Gzip.compress(source_string, Zlib::BEST_COMPRESSION)
     assert_equal 9, Zlib::GzipReader.new(StringIO.new(gzipped_by_best_compression)).level
 
-    assert_equal true, (gzipped_by_best_compression.bytesize < gzipped_by_speed.bytesize)
+    assert_true (gzipped_by_best_compression.bytesize < gzipped_by_speed.bytesize)
   end
 
   def test_decompress_checks_crc
@@ -41,5 +41,10 @@ class GzipTest < ActiveSupport::TestCase
     assert_raises(Zlib::GzipFile::CRCError) do
       ActiveSupport::Gzip.decompress(compressed)
     end
+  end
+
+  def test_sets_mtime_to_zero
+    compressed = ActiveSupport::Gzip.compress("Hello World")
+    assert_equal Time.at(0), Zlib::GzipReader.new(StringIO.new(compressed)).mtime
   end
 end

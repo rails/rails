@@ -24,6 +24,7 @@ require "models/user"
 require "models/room"
 require "models/contract"
 require "models/subscription"
+require "models/subscriber"
 require "models/book"
 require "models/branch"
 require "models/cpk"
@@ -35,10 +36,10 @@ class AutomaticInverseFindingTests < ActiveRecord::TestCase
     monkey_reflection = MixedCaseMonkey.reflect_on_association(:human)
     human_reflection = Human.reflect_on_association(:mixed_case_monkey)
 
-    assert monkey_reflection.has_inverse?, "The monkey reflection should have an inverse"
+    assert_predicate monkey_reflection, :has_inverse?, "The monkey reflection should have an inverse"
     assert_equal human_reflection, monkey_reflection.inverse_of, "The monkey reflection's inverse should be the human reflection"
 
-    assert human_reflection.has_inverse?, "The human reflection should have an inverse"
+    assert_predicate human_reflection, :has_inverse?, "The human reflection should have an inverse"
     assert_equal monkey_reflection, human_reflection.inverse_of, "The human reflection's inverse should be the monkey reflection"
   end
 
@@ -46,7 +47,7 @@ class AutomaticInverseFindingTests < ActiveRecord::TestCase
     account_reflection = Admin::Account.reflect_on_association(:users)
     user_reflection = Admin::User.reflect_on_association(:account)
 
-    assert account_reflection.has_inverse?, "The Admin::Account reflection should have an inverse"
+    assert_predicate account_reflection, :has_inverse?, "The Admin::Account reflection should have an inverse"
     assert_equal user_reflection, account_reflection.inverse_of, "The Admin::Account reflection's inverse should be the Admin::User reflection"
   end
 
@@ -54,10 +55,10 @@ class AutomaticInverseFindingTests < ActiveRecord::TestCase
     car_reflection = Car.reflect_on_association(:bulb)
     bulb_reflection = Bulb.reflect_on_association(:car)
 
-    assert car_reflection.has_inverse?, "The Car reflection should have an inverse"
+    assert_predicate car_reflection, :has_inverse?, "The Car reflection should have an inverse"
     assert_equal bulb_reflection, car_reflection.inverse_of, "The Car reflection's inverse should be the Bulb reflection"
 
-    assert bulb_reflection.has_inverse?, "The Bulb reflection should have an inverse"
+    assert_predicate bulb_reflection, :has_inverse?, "The Bulb reflection should have an inverse"
     assert_equal car_reflection, bulb_reflection.inverse_of, "The Bulb reflection's inverse should be the Car reflection"
   end
 
@@ -65,7 +66,7 @@ class AutomaticInverseFindingTests < ActiveRecord::TestCase
     comment_reflection = Comment.reflect_on_association(:ratings)
     rating_reflection = Rating.reflect_on_association(:comment)
 
-    assert comment_reflection.has_inverse?, "The Comment reflection should have an inverse"
+    assert_predicate comment_reflection, :has_inverse?, "The Comment reflection should have an inverse"
     assert_equal rating_reflection, comment_reflection.inverse_of, "The Comment reflection's inverse should be the Rating reflection"
   end
 
@@ -83,11 +84,11 @@ class AutomaticInverseFindingTests < ActiveRecord::TestCase
     post_reflection = Post.reflect_on_association(:author)
 
     assert_respond_to author_reflection, :has_inverse?
-    assert author_reflection.has_inverse?, "The Author reflection should have an inverse"
+    assert_predicate author_reflection, :has_inverse?, "The Author reflection should have an inverse"
     assert_equal post_reflection, author_reflection.inverse_of, "The Author reflection's inverse should be the Post reflection"
 
     assert_respond_to author_child_reflection, :has_inverse?
-    assert author_child_reflection.has_inverse?, "The Author reflection should have an inverse"
+    assert_predicate author_child_reflection, :has_inverse?, "The Author reflection should have an inverse"
     assert_equal post_reflection, author_child_reflection.inverse_of, "The Author reflection's inverse should be the Post reflection"
   end
 
@@ -199,6 +200,18 @@ class AutomaticInverseFindingTests < ActiveRecord::TestCase
     assert_equal comment.body, rating.comment.body, "Changing the original Comment's body should change the Comment's body on the association"
   end
 
+  def test_belongs_to_should_find_inverse_has_many_automatically
+    assert_true Subscription.automatically_invert_plural_associations
+
+    book = Book.create!
+    subscriber = book.subscribers.new nick: "Nickname"
+
+    subscriber.save!
+
+    assert_equal [subscriber], book.reload.subscribers
+    assert_equal 1, book.reload.subscribers.count
+  end
+
   def test_polymorphic_and_has_many_through_relationships_should_not_have_inverses
     sponsor_reflection = Sponsor.reflect_on_association(:sponsorable)
 
@@ -213,6 +226,20 @@ class AutomaticInverseFindingTests < ActiveRecord::TestCase
     human_reflection = Human.reflect_on_association(:polymorphic_face_without_inverse)
 
     assert_predicate human_reflection, :has_inverse?
+  end
+
+  def test_has_many_inverse_of_derived_automatically_despite_of_composite_foreign_key
+    car_review_reflection = Cpk::Car.reflect_on_association(:car_reviews)
+
+    assert_predicate car_review_reflection, :has_inverse?
+    assert_equal Cpk::CarReview.reflect_on_association(:car), car_review_reflection.inverse_of
+  end
+
+  def test_belongs_to_inverse_of_derived_automatically_despite_of_composite_foreign_key
+    car_reflection = Cpk::CarReview.reflect_on_association(:car)
+
+    assert_predicate car_reflection, :has_inverse?
+    assert_equal Cpk::Car.reflect_on_association(:car_reviews), car_reflection.inverse_of
   end
 end
 
@@ -289,8 +316,8 @@ class InverseAssociationTests < ActiveRecord::TestCase
     Developer.create!(name: "Gorbypuff", firm: firm)
 
     new_project = Project.last
-    assert Project.reflect_on_association(:lead_developer).inverse_of.present?, "Expected inverse of to be present"
-    assert new_project.lead_developer.present?, "Expected lead developer to be present on the project"
+    assert_predicate Project.reflect_on_association(:lead_developer).inverse_of, :present?, "Expected inverse of to be present"
+    assert_predicate new_project.lead_developer, :present?, "Expected lead developer to be present on the project"
   end
 end
 
@@ -391,11 +418,7 @@ class InverseHasOneTests < ActiveRecord::TestCase
       Human.first.confused_face
     }
 
-    if error.respond_to?(:detailed_message)
-      assert_match "Did you mean?", error.detailed_message
-    else
-      assert_match "Did you mean?", error.message
-    end
+    assert_match "Did you mean?", error.detailed_message
     assert_equal "confused_human", error.corrections.first
   end
 end
@@ -609,7 +632,7 @@ class InverseHasManyTests < ActiveRecord::TestCase
     Cpk::Order.new(book: book, status: "paid")
     author.save!
 
-    assert book.association(:order).loaded?
+    assert_predicate book.association(:order), :loaded?
   end
 
   def test_raise_record_not_found_error_when_invalid_ids_are_passed
@@ -631,8 +654,8 @@ class InverseHasManyTests < ActiveRecord::TestCase
 
     exception = assert_raise(ActiveRecord::RecordNotFound) { human.interests.load.find() }
 
-    assert_equal exception.model, "Interest"
-    assert_equal exception.primary_key, "id"
+    assert_equal "Interest", exception.model
+    assert_equal "id", exception.primary_key
   end
 
   def test_trying_to_use_inverses_that_dont_exist_should_raise_an_error
@@ -690,6 +713,60 @@ class InverseHasManyTests < ActiveRecord::TestCase
     comment.update!(post_id: post2.id)
 
     assert_equal post2, comment.post
+  end
+
+  def test_inverse_from_queries_matches_keys_of_different_types
+    comment_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+      self.inheritance_column = nil
+      def self.name = "Comment"
+    end
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      self.inheritance_column = nil
+      def self.name = "Post"
+      has_many :body_comments, anonymous_class: comment_class, foreign_key: :body, inverse_of: :body_post
+    end
+    comment_class.belongs_to :body_post, anonymous_class: post_class, foreign_key: :body, inverse_of: :body_comments
+
+    post = post_class.create!(title: "Typed", body: "Typed")
+    comment_class.create!(post_id: post.id, body: post.id.to_s)
+
+    comment = post.body_comments.where(post_id: post.id).first
+    assert_same post, comment.body_post
+  end
+
+  def test_inverse_from_queries_does_not_match_a_through_inverse
+    comment_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+      self.inheritance_column = nil
+      def self.name = "Comment"
+    end
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      self.inheritance_column = nil
+      def self.name = "Post"
+      has_many :comments, anonymous_class: comment_class, inverse_of: :thread_post
+    end
+    comment_class.belongs_to :post, anonymous_class: post_class
+    comment_class.belongs_to :parent, anonymous_class: comment_class, optional: true
+    comment_class.has_one :thread_post, through: :parent, source: :post
+
+    post = post_class.create!(title: "Thread", body: "Thread")
+    comment_class.create!(post_id: post.id, body: "Parentless")
+
+    comment = post.comments.where(post_id: post.id).to_a.first
+    assert_nil comment.thread_post
+  end
+
+  def test_inverse_from_queries_only_matches_the_loaded_records_reference
+    grandparent = Comment.create!(post_id: posts(:welcome).id, body: "Grandparent")
+    parent = Comment.create!(post_id: posts(:welcome).id, body: "Parent", parent: grandparent)
+
+    loaded = parent.children.unscope(where: :parent_id).where(id: grandparent.id).to_a.first
+
+    assert_equal grandparent, loaded
+    assert_nil loaded.parent
   end
 end
 
@@ -885,11 +962,7 @@ class InverseBelongsToTests < ActiveRecord::TestCase
       Face.first.confused_human
     }
 
-    if error.respond_to?(:detailed_message)
-      assert_match "Did you mean?", error.detailed_message
-    else
-      assert_match "Did you mean?", error.message
-    end
+    assert_match "Did you mean?", error.detailed_message
     assert_equal "confused_face", error.corrections.first
   end
 
@@ -1025,6 +1098,61 @@ class InversePolymorphicBelongsToTests < ActiveRecord::TestCase
   def test_trying_to_set_polymorphic_inverses_that_dont_exist_at_all_should_raise_an_error
     # fails because no class has the correct inverse_of for puzzled_polymorphic_human
     assert_raise(ActiveRecord::InverseOfAssociationNotFoundError) { Face.first.puzzled_polymorphic_human = Human.first }
+  end
+
+  def test_loading_an_inverse_without_selecting_the_polymorphic_type
+    human = humans(:gordon)
+
+    face = human.polymorphic_face_with_partial_select
+
+    assert_not face.has_attribute?(:polymorphic_human_type)
+    assert_no_queries { assert_same human, face.polymorphic_human }
+  end
+
+  def test_preloading_an_inverse_without_selecting_the_polymorphic_type
+    human = Human.where(id: humans(:gordon).id).preload(:polymorphic_face_with_partial_select).first
+    face = human.polymorphic_face_with_partial_select
+
+    assert_not face.has_attribute?(:description)
+    assert_equal Human.polymorphic_name, face.polymorphic_human_type
+    assert_no_queries { assert_same human, face.polymorphic_human }
+  end
+
+  def test_replacing_an_inverse_without_selecting_the_polymorphic_type
+    human = humans(:gordon)
+    old_face = human.polymorphic_face_with_partial_select
+
+    human.polymorphic_face_with_partial_select = Face.new
+
+    assert_nil old_face.polymorphic_human
+    face = faces(:confused).reload
+    assert_nil face.polymorphic_human_id
+    assert_nil face.polymorphic_human_type
+  end
+
+  def test_changing_the_type_of_an_inverse_loaded_without_it_to_a_missing_class_raises
+    face = humans(:gordon).polymorphic_face_with_partial_select
+
+    face.polymorphic_human_type = "MissingCachedInverseClass"
+
+    assert_raises(NameError, match: /uninitialized constant MissingCachedInverseClass/) { face.polymorphic_human }
+  end
+
+  def test_changing_the_type_of_a_cached_nil_polymorphic_association_to_a_missing_class_raises
+    face = Face.new
+    assert_nil face.polymorphic_human
+
+    face.polymorphic_human_type = "MissingCachedInverseClass"
+
+    assert_raises(NameError, match: /uninitialized constant MissingCachedInverseClass/) { face.polymorphic_human }
+  end
+
+  def test_changing_the_type_of_a_cached_unsaved_polymorphic_target_to_a_missing_class_raises
+    face = Face.new(polymorphic_human: Human.new)
+
+    face.polymorphic_human_type = "MissingCachedInverseClass"
+
+    assert_raises(NameError, match: /uninitialized constant MissingCachedInverseClass/) { face.polymorphic_human }
   end
 
   def test_trying_to_set_polymorphic_inverses_that_dont_exist_on_the_instance_being_set_should_raise_an_error

@@ -4,6 +4,8 @@ require_relative "abstract_unit"
 require "openssl"
 require "active_support/time"
 require "active_support/json"
+require "active_support/core_ext/securerandom"
+require "active_support/testing/ractors_assertions"
 require_relative "messages/message_codec_tests"
 
 class MessageVerifierTest < ActiveSupport::TestCase
@@ -26,13 +28,14 @@ class MessageVerifierTest < ActiveSupport::TestCase
   end
 
   def test_valid_message
+    assert_true @verifier.valid_message?(@verifier.generate(@data))
     data, hash = @verifier.generate(@data).split("--")
-    assert_not @verifier.valid_message?(nil)
-    assert_not @verifier.valid_message?("")
-    assert_not @verifier.valid_message?("\xff") # invalid encoding
-    assert_not @verifier.valid_message?("#{data.reverse}--#{hash}")
-    assert_not @verifier.valid_message?("#{data}--#{hash.reverse}")
-    assert_not @verifier.valid_message?("purejunk")
+    assert_false @verifier.valid_message?(nil)
+    assert_false @verifier.valid_message?("")
+    assert_false @verifier.valid_message?("\xff") # invalid encoding
+    assert_false @verifier.valid_message?("#{data.reverse}--#{hash}")
+    assert_false @verifier.valid_message?("#{data}--#{hash.reverse}")
+    assert_false @verifier.valid_message?("purejunk")
   end
 
   def test_simple_round_tripping
@@ -81,6 +84,25 @@ class MessageVerifierTest < ActiveSupport::TestCase
       "Unable to assert that the message payload is unpadded, because it does not require padding"
   end
 
+  test "URL-safe and URL-unsafe can decode each other messages" do
+    safe_verifier = ActiveSupport::MessageVerifier.new(@secret, url_safe: true, serializer: JSON)
+    unsafe_verifier = ActiveSupport::MessageVerifier.new(@secret, url_safe: false, serializer: JSON)
+
+    data = "??"
+
+    assert_equal safe_verifier.generate(data), safe_verifier.generate(data)
+    assert_not_equal safe_verifier.generate(data), unsafe_verifier.generate(data)
+
+    assert_equal data, unsafe_verifier.verify(safe_verifier.generate(data))
+    assert_equal data, safe_verifier.verify(unsafe_verifier.generate(data))
+
+    50.times do
+      data = SecureRandom.base58(Random.rand(10..50))
+      assert_equal data, unsafe_verifier.verify(safe_verifier.generate(data))
+      assert_equal data, safe_verifier.verify(unsafe_verifier.generate(data))
+    end
+  end
+
   def test_alternative_serialization_method
     prev = ActiveSupport.use_standard_json_time_format
     ActiveSupport.use_standard_json_time_format = true
@@ -113,8 +135,58 @@ class MessageVerifierTest < ActiveSupport::TestCase
     assert_match(/\A#<ActiveSupport::MessageVerifier:0x[0-9a-f]+>\z/, @verifier.inspect)
   end
 
+  test "signs every message with the HMAC of its secret and digest" do
+    ["SHA1", "SHA256", "SHA512"].each do |digest|
+      verifier = ActiveSupport::MessageVerifier.new(@secret, digest: digest)
+
+      ["alice", "bob", "alice"].each do |name|
+        encoded, signature = verifier.generate(name).split("--")
+        assert_equal OpenSSL::HMAC.hexdigest(digest, @secret, encoded), signature
+      end
+    end
+  end
+
+  test "freezing a frozen verifier is a no-op" do
+    @verifier.generate("alice")
+    @verifier.freeze
+
+    assert_same @verifier, @verifier.freeze
+  end
+
+  test "a verifier frozen before its first verification verifies messages" do
+    message = ActiveSupport::MessageVerifier.new(@secret).generate("alice")
+
+    assert_equal "alice", ActiveSupport::MessageVerifier.new(@secret).freeze.verified(message)
+  end
+
   private
     def make_codec(**options)
       ActiveSupport::MessageVerifier.new(@secret, **options)
     end
+end
+
+class RactorMessageVerifierTest < ActiveSupport::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
+  setup do
+    @secret = SecureRandom.random_bytes(32)
+    @message = ActiveSupport::MessageVerifier.new(@secret, serializer: JSON).generate("alice")
+  end
+
+  test "a verifier shared across ractors signs and verifies messages" do
+    verifier = ActiveSupport::MessageVerifier.new(@secret, serializer: JSON)
+    ActiveSupport::Ractors.make_shareable(verifier)
+
+    assert_equal @message, on_ractor(verifier) { |verifier| verifier.generate("alice") }
+    assert_equal "alice", on_ractor(verifier, @message) { |verifier, message| verifier.verify(message) }
+  end
+
+  test "a verifier that signed messages before being shared across ractors signs and verifies them" do
+    verifier = ActiveSupport::MessageVerifier.new(@secret, serializer: JSON)
+    verifier.verify(verifier.generate("bob"))
+    ActiveSupport::Ractors.make_shareable(verifier)
+
+    assert_equal @message, on_ractor(verifier) { |verifier| verifier.generate("alice") }
+    assert_equal "alice", on_ractor(verifier, @message) { |verifier, message| verifier.verify(message) }
+  end
 end

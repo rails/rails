@@ -17,7 +17,7 @@ module Rails
         parse_attributes! if respond_to?(:attributes)
       end
 
-      # Overrides <tt>Thor::Actions#template</tt> so it can tell if
+      # Overrides `Thor::Actions#template` so it can tell if
       # a template is currently being created.
       no_tasks do
         def template(source, *args, &block)
@@ -127,7 +127,7 @@ module Rails
         end
 
         def route_url # :doc:
-          @route_url ||= controller_class_path.collect { |dname| "/" + dname }.join + "/" + plural_file_name
+          @route_url ||= "/#{controller_file_path}"
         end
 
         def url_helper_prefix # :doc:
@@ -149,7 +149,7 @@ module Rails
 
         def model_resource_name(base_name = singular_table_name, prefix: "") # :doc:
           resource_name = "#{prefix}#{base_name}"
-          if options[:model_name]
+          if options[:model_name] && !controller_class_path.empty?
             "[#{controller_class_path.map { |name| ":" + name }.join(", ")}, #{resource_name}]"
           else
             resource_name
@@ -158,7 +158,7 @@ module Rails
 
         def singular_route_name # :doc:
           if options[:model_name]
-            "#{controller_class_path.join('_')}_#{singular_table_name}"
+            [*controller_class_path, singular_table_name].join("_")
           else
             singular_table_name
           end
@@ -166,7 +166,7 @@ module Rails
 
         def plural_route_name # :doc:
           if options[:model_name]
-            "#{controller_class_path.join('_')}_#{plural_table_name}"
+            [*controller_class_path, plural_table_name].join("_")
           else
             plural_table_name
           end
@@ -202,11 +202,13 @@ module Rails
         end
 
         # Add a class collisions name to be checked on class initialization. You
-        # can supply a hash with a +:prefix+ or +:suffix+ to be tested.
+        # can supply a hash with a `:prefix` or `:suffix` to be tested.
         #
-        # ==== Examples
+        # #### Examples
         #
-        #   check_class_collision suffix: "Decorator"
+        # ```
+        # check_class_collision suffix: "Decorator"
+        # ```
         #
         # If the generator is invoked with class name Admin, it will check for
         # the presence of "AdminDecorator".

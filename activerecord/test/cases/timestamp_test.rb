@@ -9,6 +9,8 @@ require "models/pet"
 require "models/toy"
 require "models/car"
 require "models/task"
+require "models/cpk/book"
+require "models/cpk/order"
 
 class TimestampTest < ActiveRecord::TestCase
   fixtures :developers, :owners, :pets, :toys, :cars, :tasks
@@ -34,8 +36,6 @@ class TimestampTest < ActiveRecord::TestCase
   end
 
   def test_touching_a_record_updates_its_timestamp
-    sleep 1.0 unless supports_datetime_with_precision? # Remove once MySQL 5.5 support is dropped.
-
     previous_salary = @developer.salary
     @developer.salary = previous_salary + 10000
     @developer.touch
@@ -53,8 +53,6 @@ class TimestampTest < ActiveRecord::TestCase
   end
 
   def test_touching_a_record_with_default_scope_that_excludes_it_updates_its_timestamp
-    sleep 1.0 unless supports_datetime_with_precision? # Remove once MySQL 5.5 support is dropped.
-
     developer = @developer.becomes(DeveloperCalledJamis)
     developer.touch
 
@@ -122,11 +120,8 @@ class TimestampTest < ActiveRecord::TestCase
     task = Task.first
     previous_value = task.ending
     task.touch(:ending)
-
-    now = Time.now.change(usec: 0)
-
     assert_not_equal previous_value, task.ending
-    assert_in_delta now, task.ending, 1
+    assert_in_delta Time.now, task.ending, 1
   end
 
   def test_touching_an_attribute_updates_timestamp_with_given_time
@@ -147,12 +142,10 @@ class TimestampTest < ActiveRecord::TestCase
     previous_ending = task.ending
     task.touch(:starting, :ending)
 
-    now = Time.now.change(usec: 0)
-
     assert_not_equal previous_starting, task.starting
     assert_not_equal previous_ending, task.ending
-    assert_in_delta now, task.starting, 1
-    assert_in_delta now, task.ending, 1
+    assert_in_delta Time.now, task.starting, 1
+    assert_in_delta Time.now, task.ending, 1
   end
 
   def test_touching_a_record_without_timestamps_is_unexceptional
@@ -305,6 +298,40 @@ class TimestampTest < ActiveRecord::TestCase
     @developer.reload
 
     assert_equal @previously_updated_at, @developer.updated_at
+  end
+
+  def test_updating_a_changed_record_reads_the_current_time_once
+    time = Time.now.utc.change(usec: 0)
+
+    assert_called(Developer, :current_time_from_proper_timezone, returns: time) do
+      @developer.update!(name: "Jack Bauer")
+    end
+
+    assert_equal time, @developer.updated_at
+  end
+
+  def test_updating_a_changed_record_writes_the_same_time_to_every_update_timestamp
+    @developer.update!(name: "Jack Bauer")
+
+    assert_equal @developer.updated_at, @developer.updated_on
+  end
+
+  def test_updating_a_record_whose_before_update_callback_restores_the_timestamp_updates_it
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "developers"
+
+      include Developer::TimestampAliases
+
+      before_update { self.updated_at = updated_at_in_database }
+    end
+
+    developer = klass.find(@developer.id)
+
+    travel(1.second) do
+      developer.update!(name: "Jack Bauer")
+    end
+
+    assert_not_equal @previously_updated_at, developer.reload.updated_at
   end
 
   def test_saving_a_record_with_a_belongs_to_that_specifies_touching_the_parent_should_update_the_parent_updated_at
@@ -577,9 +604,73 @@ class TimestampTest < ActiveRecord::TestCase
     toy = Toy.first
     assert_equal ["created_at", "updated_at"], toy.send(:all_timestamp_attributes_in_model)
   end
+
+  def test_saving_cpk_record_with_touching_should_touch_parent
+    order = Cpk::Order.create!(id: [1, 2])
+    book = Cpk::Book.create!(id: [3, 4], order: order)
+
+    time = 3.days.ago.at_beginning_of_hour
+    order.update_columns(updated_at: time)
+
+    travel(1.second) do
+      book.update!(title: "Updated Title")
+    end
+
+    assert_not_equal time, order.reload.updated_at
+  end
+
+  def test_destroying_cpk_record_with_touching_should_touch_parent
+    order = Cpk::Order.create!(id: [1, 2])
+    book = Cpk::Book.create!(id: [3, 4], order: order)
+
+    time = 3.days.ago.at_beginning_of_hour
+    order.update_columns(updated_at: time)
+
+    travel(1.second) do
+      book.destroy
+    end
+
+    assert_not_equal time, order.reload.updated_at
+  end
+
+  def test_changing_cpk_parent_touches_both_new_and_old_parent_when_one_fk_component_changes
+    old_order = Cpk::Order.create!(id: [1, 2])
+    new_order = Cpk::Order.create!(id: [1, 3]) # same shop_id
+    book = Cpk::Book.create!(id: [3, 4], order: old_order)
+
+    time = 3.days.ago.at_beginning_of_hour
+    old_order.update_columns(updated_at: time)
+    new_order.update_columns(updated_at: time)
+
+    travel(1.second) do
+      book.update!(order: new_order)
+    end
+
+    assert_not_equal time, old_order.reload.updated_at
+    assert_not_equal time, new_order.reload.updated_at
+  end
+
+  def test_changing_cpk_parent_touches_both_new_and_old_parent_when_all_fk_components_change
+    old_order = Cpk::Order.create!(id: [1, 2])
+    new_order = Cpk::Order.create!(id: [3, 4]) # different shop_id
+    book = Cpk::Book.create!(id: [3, 4], order: old_order)
+
+    time = 3.days.ago.at_beginning_of_hour
+    old_order.update_columns(updated_at: time)
+    new_order.update_columns(updated_at: time)
+
+    travel(1.second) do
+      book.update!(order: new_order)
+    end
+
+    assert_not_equal time, old_order.reload.updated_at
+    assert_not_equal time, new_order.reload.updated_at
+  end
 end
 
 class TimestampsWithoutTransactionTest < ActiveRecord::TestCase
+  skip_under_ractor_proxy :test_index_is_created_for_both_timestamps
+
   include DdlHelper
   self.use_transactional_tests = false
 
@@ -588,7 +679,7 @@ class TimestampsWithoutTransactionTest < ActiveRecord::TestCase
   end
 
   def test_do_not_write_timestamps_on_save_if_they_are_not_attributes
-    with_example_table ActiveRecord::Base.connection, "timestamp_attribute_posts", "id integer primary key" do
+    with_example_table ActiveRecord::Base.lease_connection, "timestamp_attribute_posts", "id integer primary key" do
       post = TimestampAttributePost.new(id: 1)
       post.save! # should not try to assign and persist created_at, updated_at
       assert_nil post.created_at
@@ -597,13 +688,13 @@ class TimestampsWithoutTransactionTest < ActiveRecord::TestCase
   end
 
   def test_index_is_created_for_both_timestamps
-    ActiveRecord::Base.connection.create_table(:foos, force: true) do |t|
+    ActiveRecord::Base.lease_connection.create_table(:foos, force: true) do |t|
       t.timestamps null: true, index: true
     end
 
-    indexes = ActiveRecord::Base.connection.indexes("foos")
+    indexes = ActiveRecord::Base.lease_connection.indexes("foos")
     assert_equal ["created_at", "updated_at"], indexes.flat_map(&:columns).sort
   ensure
-    ActiveRecord::Base.connection.drop_table(:foos)
+    ActiveRecord::Base.lease_connection.drop_table(:foos)
   end
 end

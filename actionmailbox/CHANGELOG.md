@@ -1,19 +1,44 @@
-*   Added `bounce_now_with` to send the bounce email without going through a mailer queue.
+*   Only draw the conductor routes in the development and test environments,
+    and hide them from `bin/rails routes`.
 
-    *Ronan Limon Duparcmeur*
+    *Matt Robinson*
 
-*   Support configured primary key types in generated migrations.
+*   Reject Mailgun inbound emails whose timestamp is more than 2 minutes ahead
+    of local time.
 
-    *Nishiki Liu*
+    [GHSA-5957-c7qm-m469]
 
-*   Fixed ingress controllers' ability to accept emails that contain no UTF-8 encoded parts.
+    *Mike Dalessio*
 
-    Fixes #46297.
+*   Return `422 Unprocessable Content` for malformed Mailgun, Postmark, and SendGrid raw email parameters.
 
-    *Jan Honza Sterba*
+    *Andrii Furmanets*
 
-*   Add X-Forwarded-To addresses to recipients.
+*   Return `422 Unprocessable Content` for malformed Mailgun and Postmark original recipient parameters.
 
-    *Andrew Stewart*
+    *Andrii Furmanets*
 
-Please check [7-0-stable](https://github.com/rails/rails/blob/7-0-stable/actionmailbox/CHANGELOG.md) for previous changes.
+*   Return `401 Unauthorized` for malformed Mailgun signatures.
+
+    *Andrii Furmanets*
+
+*   Return `422 Unprocessable Content` for Mandrill inbound events that are missing a raw message.
+
+    *Andrii Furmanets*
+
+*   Return `422 Unprocessable Content` for Mandrill events payloads that don't parse to a JSON array of objects.
+
+    Previously, valid JSON of the wrong shape (e.g. `null`, a scalar, an object, or an array containing non-objects)
+    raised an unhandled `NoMethodError` and resulted in a 500. This now matches the existing behavior for invalid JSON.
+
+    *Nesan Vettivel*
+
+*   Return `422 Unprocessable Content` for malformed SendGrid envelopes.
+
+    *Andrii Furmanets*
+
+*   Deprecate `Mail::Address.wrap` because it isn't used.
+
+    *Gannon McGibbon*
+
+Please check [8-1-stable](https://github.com/rails/rails/blob/8-1-stable/actionmailbox/CHANGELOG.md) for previous changes.

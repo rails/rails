@@ -86,14 +86,14 @@ module ActionDispatch
       tf = Tempfile.new
       uf = Http::UploadedFile.new(tempfile: tf)
       uf.close
-      assert tf.closed?
+      assert_predicate tf, :closed?
     end
 
     def test_close_accepts_parameter
       tf = Tempfile.new
       uf = Http::UploadedFile.new(tempfile: tf)
       uf.close(true)
-      assert tf.closed?
+      assert_predicate tf, :closed?
       assert_nil tf.path
     end
 
@@ -118,9 +118,9 @@ module ActionDispatch
       tf = Tempfile.new
       tf << "thunderhorse"
       uf = Http::UploadedFile.new(tempfile: tf)
-      assert_equal true, uf.eof?
+      assert_true uf.eof?
       tf.rewind
-      assert_equal false, uf.eof?
+      assert_false uf.eof?
     end
 
     def test_delegate_to_path_to_tempfile

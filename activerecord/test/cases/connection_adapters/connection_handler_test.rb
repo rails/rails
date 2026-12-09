@@ -63,6 +63,20 @@ module ActiveRecord
         ENV["RAILS_ENV"] = previous_env
       end
 
+      def test_validates_db_configuration_and_raises_on_invalid_adapter
+        config = {
+          "development" => { "adapter" => "ridiculous" },
+        }
+
+        @prev_configs, ActiveRecord::Base.configurations = ActiveRecord::Base.configurations, config
+
+        assert_raises(ActiveRecord::AdapterNotFound) do
+          ActiveRecord::Base.establish_connection(:development)
+        end
+      ensure
+        ActiveRecord::Base.configurations = @prev_configs
+      end
+
       unless in_memory_db?
         def test_not_setting_writing_role_while_using_another_named_role_raises
           connection_handler = ActiveRecord::Base.connection_handler
@@ -136,7 +150,7 @@ module ActiveRecord
 
           ActiveRecord::Base.establish_connection
 
-          assert_match "test/db/primary.sqlite3", ActiveRecord::Base.connection.pool.db_config.database
+          assert_match "test/db/primary.sqlite3", ActiveRecord::Base.lease_connection.pool.db_config.database
         ensure
           ActiveRecord::Base.configurations = @prev_configs
           ENV["RAILS_ENV"] = previous_env
@@ -158,7 +172,7 @@ module ActiveRecord
 
           ActiveRecord::Base.establish_connection
 
-          assert_match "test/db/primary.sqlite3", ActiveRecord::Base.connection.pool.db_config.database
+          assert_match "test/db/primary.sqlite3", ActiveRecord::Base.lease_connection.pool.db_config.database
         ensure
           ActiveRecord::Base.configurations = @prev_configs
           ENV["RAILS_ENV"] = previous_env
@@ -173,7 +187,7 @@ module ActiveRecord
         @handler.establish_connection(:development)
 
         assert_not_nil pool = @handler.retrieve_connection_pool("development")
-        assert_not_predicate pool.connection, :preventing_writes?
+        assert_not_predicate pool.lease_connection, :preventing_writes?
         assert_equal "test/db/primary.sqlite3", pool.db_config.database
       ensure
         ActiveRecord::Base.configurations = @prev_configs
@@ -189,7 +203,7 @@ module ActiveRecord
         @handler.establish_connection(:development_readonly)
 
         assert_not_nil pool = @handler.retrieve_connection_pool("development_readonly")
-        assert_not_predicate pool.connection, :preventing_writes?
+        assert_not_predicate pool.lease_connection, :preventing_writes?
         assert_equal "test/db/readonly.sqlite3", pool.db_config.database
       ensure
         ActiveRecord::Base.configurations = @prev_configs
@@ -205,7 +219,7 @@ module ActiveRecord
         @handler.establish_connection(:development_readonly, owner_name: "custom_connection")
 
         assert_not_nil pool = @handler.retrieve_connection_pool("custom_connection")
-        assert_not_predicate pool.connection, :preventing_writes?
+        assert_not_predicate pool.lease_connection, :preventing_writes?
         assert_equal "test/db/readonly.sqlite3", pool.db_config.database
       ensure
         ActiveRecord::Base.configurations = @prev_configs
@@ -233,7 +247,7 @@ module ActiveRecord
           assert_instance_of String, db_config.env_name
           assert_instance_of String, db_config.name
 
-          db_config.configuration_hash.keys.each do |key|
+          db_config.configuration_hash.each_key do |key|
             assert_instance_of Symbol, key
           end
         end
@@ -268,31 +282,15 @@ module ActiveRecord
       def test_a_class_using_custom_pool_and_switching_back_to_primary
         klass2 = Class.new(Base) { def self.name; "klass2"; end }
 
-        assert_same klass2.connection, ActiveRecord::Base.connection
+        assert_same klass2.lease_connection, ActiveRecord::Base.lease_connection
 
         pool = klass2.establish_connection(ActiveRecord::Base.connection_pool.db_config.configuration_hash)
-        assert_same klass2.connection, pool.connection
-        assert_not_same klass2.connection, ActiveRecord::Base.connection
+        assert_same klass2.lease_connection, pool.lease_connection
+        assert_not_same klass2.lease_connection, ActiveRecord::Base.lease_connection
 
         klass2.remove_connection
 
-        assert_same klass2.connection, ActiveRecord::Base.connection
-      end
-
-      def test_remove_connection_with_name_argument_is_deprecated
-        klass2 = Class.new(Base) { def self.name; "klass2"; end }
-
-        assert_same klass2.connection, ActiveRecord::Base.connection
-
-        pool = klass2.establish_connection(ActiveRecord::Base.connection_pool.db_config.configuration_hash)
-        assert_same klass2.connection, pool.connection
-        assert_not_same klass2.connection, ActiveRecord::Base.connection
-
-        assert_deprecated(ActiveRecord.deprecator) do
-          ActiveRecord::Base.remove_connection("klass2")
-        end
-      ensure
-        ActiveRecord::Base.establish_connection :arunit
+        assert_same klass2.lease_connection, ActiveRecord::Base.lease_connection
       end
 
       class ApplicationRecord < ActiveRecord::Base
@@ -329,8 +327,8 @@ module ActiveRecord
       def test_remove_connection_should_not_remove_parent
         klass2 = Class.new(Base) { def self.name; "klass2"; end }
         klass2.remove_connection
-        assert_not_nil ActiveRecord::Base.connection
-        assert_same klass2.connection, ActiveRecord::Base.connection
+        assert_not_nil ActiveRecord::Base.lease_connection
+        assert_same klass2.lease_connection, ActiveRecord::Base.lease_connection
       end
 
       def test_default_handlers_are_writing_and_reading
@@ -338,9 +336,32 @@ module ActiveRecord
         assert_equal :reading, ActiveRecord.reading_role
       end
 
+      def test_clean_up_connection_handler_disconnects_pools
+        db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
+        pool_manager = without_ractor_proxy do
+          ActiveRecord::Base.connection_handler.send(:connection_name_to_pool_manager)["ActiveRecord::Base"]
+        end
+
+        leaked_pools = []
+        assert_nothing_raised do # "too many clients"
+          25.times do
+            pool_config = ConnectionAdapters::PoolConfig.new(ActiveRecord::Base, db_config, :reading, :default)
+            pool_manager.set_pool_config(:reading, :default, pool_config)
+
+            pool = pool_config.pool
+            connections = 5.times.map { pool.checkout }
+            connections.each { |c| c.execute("SELECT 1") }
+            connections.each { |c| pool.checkin(c) }
+            leaked_pools << pool
+
+            clean_up_connection_handler
+          end
+        end
+      end
+
       if Process.respond_to?(:fork)
         def test_connection_pool_per_pid
-          object_id = ActiveRecord::Base.connection.object_id
+          object_id = ActiveRecord::Base.lease_connection.object_id
 
           rd, wr = IO.pipe
           rd.binmode
@@ -348,7 +369,7 @@ module ActiveRecord
 
           pid = fork {
             rd.close
-            wr.write Marshal.dump ActiveRecord::Base.connection.object_id
+            wr.write Marshal.dump ActiveRecord::Base.lease_connection.object_id
             wr.close
             exit!
           }
@@ -361,8 +382,8 @@ module ActiveRecord
         end
 
         def test_forked_child_doesnt_mangle_parent_connection
-          object_id = ActiveRecord::Base.connection.object_id
-          assert_predicate ActiveRecord::Base.connection, :active?
+          object_id = ActiveRecord::Base.lease_connection.object_id
+          assert_predicate ActiveRecord::Base.lease_connection, :active?
 
           rd, wr = IO.pipe
           rd.binmode
@@ -371,7 +392,7 @@ module ActiveRecord
           pid = fork {
             rd.close
             wr.write Marshal.dump [
-              ActiveRecord::Base.connection.object_id,
+              ActiveRecord::Base.lease_connection.object_id,
             ]
             wr.close
 
@@ -385,27 +406,27 @@ module ActiveRecord
           assert_not_equal object_id, child_id
           rd.close
 
-          assert_equal 3, ActiveRecord::Base.connection.select_value("SELECT COUNT(*) FROM people")
+          assert_equal 3, ActiveRecord::Base.lease_connection.select_value("SELECT COUNT(*) FROM people")
         end
 
         unless in_memory_db?
           def test_forked_child_recovers_from_disconnected_parent
-            object_id = ActiveRecord::Base.connection.object_id
-            assert_predicate ActiveRecord::Base.connection, :active?
+            object_id = ActiveRecord::Base.lease_connection.object_id
+            assert_predicate ActiveRecord::Base.lease_connection, :active?
 
             rd, wr = IO.pipe
             rd.binmode
             wr.binmode
 
             outer_pid = fork {
-              ActiveRecord::Base.connection.disconnect!
+              ActiveRecord::Base.lease_connection.disconnect!
 
               pid = fork {
                 rd.close
                 wr.write Marshal.dump [
-                  !!ActiveRecord::Base.connection.active?,
-                  ActiveRecord::Base.connection.object_id,
-                  ActiveRecord::Base.connection.select_value("SELECT COUNT(*) FROM people"),
+                  !!ActiveRecord::Base.lease_connection.active?,
+                  ActiveRecord::Base.lease_connection.object_id,
+                  ActiveRecord::Base.lease_connection.select_value("SELECT COUNT(*) FROM people"),
                 ]
                 wr.close
 
@@ -420,19 +441,22 @@ module ActiveRecord
             Process.waitpid outer_pid
             active, child_id, child_count = Marshal.load(rd.read)
 
-            assert_equal false, active
+            # A Ractor self-proxy run checks out and registers a fresh
+            # token-pinned connection, which connects eagerly; the child's
+            # intermediate disconnected state is not observable through it.
+            assert_false active unless ractor_proxy?
             assert_not_equal object_id, child_id
             rd.close
 
             assert_equal 3, child_count
 
             # Outer connection is unaffected
-            assert_equal 6, ActiveRecord::Base.connection.select_value("SELECT 2 * COUNT(*) FROM people")
+            assert_equal 6, ActiveRecord::Base.lease_connection.select_value("SELECT 2 * COUNT(*) FROM people")
           end
         end
 
         def test_retrieve_connection_pool_copies_schema_cache_from_ancestor_pool
-          @pool.connection.schema_cache.add("posts")
+          @pool.schema_cache.add("posts")
 
           rd, wr = IO.pipe
           rd.binmode
@@ -441,7 +465,7 @@ module ActiveRecord
           pid = fork {
             rd.close
             pool = @handler.retrieve_connection_pool(@connection_name)
-            wr.write Marshal.dump pool.connection.schema_cache.size
+            wr.write Marshal.dump pool.schema_cache.size
             wr.close
             exit!
           }
@@ -449,7 +473,7 @@ module ActiveRecord
           wr.close
 
           Process.waitpid pid
-          assert_equal @pool.connection.schema_cache.size, Marshal.load(rd.read)
+          assert_equal @pool.schema_cache.size, Marshal.load(rd.read)
           rd.close
         end
 

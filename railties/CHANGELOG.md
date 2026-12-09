@@ -1,732 +1,522 @@
-*   Update default scaffold templates to set 303 (See Other) as status code
-    on redirect for the update action for XHR requests other than GET or POST
-    to avoid issues (e.g browsers trying to follow the redirect using the
-    original request method resulting in double PATCH/PUT)
+*   Match partial or complete route paths literally when searching the routes page, and return empty search results for a missing JSON query.
 
-    *Guillermo Iguaran*
+    *Andy Wang*
 
-*   The new `config.autoload_lib_once` is similar to `config.autoload_lib`,
-    except that it adds `lib` to `config.autoload_once_paths` instead.
+*   Print usable test rerun paths when the application directory contains regexp characters or shares a prefix with a sibling directory.
 
-    By calling `config.autoload_lib_once`, classes and modules in `lib` can be
-    autoloaded, even from application initializers, but won't be reloaded.
+    *Andy Wang*
 
-    Please, see further details in the [autoloading
-    guide](https://guides.rubyonrails.org/v7.1/autoloading_and_reloading_constants.html).
+*   Allow engines to extend inherited generator callbacks and hidden namespaces independently, including when the application defaults are frozen.
 
-    *Xavier Noria*
+    *Andy Wang*
 
-*   Add `config.action_dispatch.debug_exception_log_level` to configure the log
-    level used by `ActionDispatch::DebugExceptions`.
+*   Generate the ERB scaffold record partial at the model's lookup path when `--model-name` selects a different model. Existing shared model partials are preserved when generating or removing the scaffold.
 
-    The default is `:fatal`, but with `load_defaults "7.1"` the default will be
-    `:error`.
+    *Andy Wang*
 
-    *Hartley McGuire*
+*   Generate model-named route helpers when a scaffold uses a different controller name. For example,
+    `scaffold_controller Account --model-name=User` now generates `user_path` and `users_path` for the
+    existing `/accounts` routes.
 
-*   Add `DATABASE` option to `railties:install:migrations`
+    *Andy Wang*
 
-    This allows you to specify which database the migrations should be copied to
-    when running `rails railties:install:migrations`.
+*   Update the Bun version used as a fallback for new applications to 1.4.5
+
+    *Matthias Neumayr*
+
+*   Add `bin/rails credentials:keys` to list the keys in the credentials without their values.
+
+    It prints the path of every key, one per line, in the same dot notation as `credentials:fetch`,
+    so you can check which credentials are set, for example in another environment, without revealing any secret.
 
     ```bash
-    $ rails railties:install:migrations DATABASE=animals
+    $ bin/rails credentials:keys --environment production
+    aws.access_key_id
+    aws.secret_access_key
+    secret_key_base
     ```
 
-    *Matthew Hirst*
+    *Alessandro Rodi*
 
-*   The new method `config.autoload_lib(ignore:)` provides a simple way to
-    autoload from `lib`:
+*   Stop setting `config.action_mailer.delivery_job` in `config.load_defaults`.
+
+    Action Mailer already defaults to `ActionMailer::MailDeliveryJob`, and
+    setting it loaded Active Job as soon as Action Mailer loaded. Apps that use
+    Action Mailer without the `activejob` gem now boot.
+
+    *Thomas Klemm*
+
+*   Show a readable error in `credentials:edit`, `credentials:show`,
+    `credentials:fetch`, `encrypted:edit` and `encrypted:show` when the key has
+    the wrong length.
+
+    `credentials:edit` and `encrypted:edit` now fail before opening the
+    editor, instead of failing when saving and losing the changes.
+    `credentials:diff` prints the encrypted file, as it does when decryption
+    fails for other reasons.
+
+    *Dennis Paagman*
+
+*   Fix `db:system:change` to update Dockerfile packages for current and older
+    generated applications.
+
+    *Rafael Mendonça França*
+
+*   Replace `build-essential` with `gcc`, `g++`, and `make` for building Gems in Dockerfiles.
+
+    *Brian Clinkenbeard*
+
+*   Harden generated GitHub Actions workflows
+
+    Generated `ci.yml` pins versions of actions (except ruby/setup-ruby) to
+    mitigate repointed git tag attacks. Pins use dependabot-friendly format so
+    the sha and version comment will be kept up-to-date by the existing
+    `dependabot.yml` config. ruby/setup-ruby is not pinned so latest ruby
+    releases are available without having to re-pin and update `ci.yml` which
+    may hinder critical ruby security patches. Sets
+    `persist-credentials: false` for checkout actions to mitigate later steps
+    reading GitHub tokens from filesystem.
+
+    *Eliot Sykes*
+
+*   Detect Kamal in `bin/rails app:update`.
+
+    The update command didn't pass `skip_kamal`, so it rendered config files
+    as if every application deployed with Kamal. For applications without the
+    `kamal` gem, that proposed commenting out `config.assume_ssl` and
+    `config.force_ssl` in `config/environments/production.rb`.
+
+    *Richard Desmarais*
+
+*   Fix `/rails/info/notes` raising `Encoding::CompatibilityError` when notes
+    from Ruby and non-Ruby files contain non-ASCII characters.
+
+    Notes extracted from files such as ERB, YAML, JS or CSS are now UTF-8
+    like the ones extracted from Ruby files, with invalid bytes replaced.
+
+    *alexandre184*
+
+*   Fix `bin/rails test -n ClassName#test_name` running no tests.
+
+    This has been broken since Rails 7.1. It also made isolated tests fail on
+    platforms without `fork`, like JRuby and Windows.
+
+    *Sampo Kuokkanen*
+
+*   Add support for comma-separated values in ENV["RAILS_MASTER_KEY"].
+
+    When multiple keys are provided as comma-separated values, Rails will
+    try each key until it finds one that works.
+
+    *Jeff Tsang*
+
+*   Don't load Capybara and Selenium on boot in new applications.
+
+    The generated `Gemfile` now declares `capybara` and `selenium-webdriver`
+    with `require: false`. `ActionDispatch::SystemTestCase` already requires
+    both when a system test is loaded, so `Bundler.require` no longer loads
+    them into test processes that don't run system tests. Code that uses
+    Capybara outside of system tests, such as `Capybara.string` in a view
+    test, needs to `require "capybara"` itself.
+
+    *Mick Zijdel*
+
+*   Create the local development/test secret file (`tmp/local_secret.txt`) with
+    owner-only permissions (`0600`) instead of inheriting the process umask,
+    and tighten the permissions of an existing file on read on non-Windows
+    platforms.
+
+    The file holds the `secret_key_base` used in development and test to derive
+    keys for signing and encrypting cookies. With a common umask of `022` it was
+    created world-readable, so other local users able to access the application's
+    directory could read it and forge signed or encrypted cookies.
+    This brings it in line with how `config/master.key` and the other
+    credentials key files are created.
+
+    *Sebastian Stange*
+
+*   Add `config.zjit` to enable ZJIT after the application has booted.
+
+    Like `config.yjit`, it enables the JIT once boot is done, so it doesn't
+    compile code that only runs while booting, as `--zjit` or
+    `RUBY_ZJIT_ENABLE` would. When ZJIT is available it takes precedence over
+    `config.yjit`, since only one JIT can be enabled.
 
     ```ruby
-    # config/application.rb
-    config.autoload_lib(ignore: %w(assets tasks))
+    config.zjit = true
     ```
 
-    Please, see further details in the [autoloading
-    guide](https://guides.rubyonrails.org/v7.1/autoloading_and_reloading_constants.html).
+    *Sampo Kuokkanen*
 
-    *Xavier Noria*
+*   Add a `before_ractorize` load hook that runs in `Rails::Application#ractorize!`
+    so frameworks, engines, and gems can prepare their own state to be shared
+    with Ractors.
 
-*   Don't show secret_key_base for `Rails.application.config#inspect`.
-
-    Before:
-
-    ```ruby
-    Rails.application.config.inspect
-    "#<Rails::Application::Configuration:0x00000001132b02a0 @root=... @secret_key_base=\"b3c631c314c0bbca50c1b2843150fe33\" ... >"
-    ```
-
-    After:
+    Frameworks now use this hook instead of `ractorize!` reaching into them,
+    and gems can use it too:
 
     ```ruby
-    Rails.application.config.inspect
-    "#<Rails::Application::Configuration:0x00000001132b02a0>"
-    ```
-
-    *Petrik de Heus*
-
-*   Deprecate calling `Rails.application.secrets`.
-
-    Rails `secrets` have been deprecated in favor of `credentials`.
-    Calling `Rails.application.secrets` should show a deprecation warning.
-
-    *Petrik de Heus*
-
-*   Store `secret_key_base` in `Rails.config` for local environments.
-
-    Rails `secrets` have been deprecated in favor of `credentials`.
-    For the local environments the `secret_key_base` is now stored in
-    `Rails.config.secret_key_base` instead of the soft deprecated
-    `Rails.application.secrets.secret_key_base`.
-
-    *Petrik de Heus*
-
-*   Enable force_ssl=true in production by default: Force all access to the app over SSL,
-    use Strict-Transport-Security, and use secure cookies
-
-    *Justin Searls*, *Aaron Patterson*, *Guillermo Iguaran*, *Vinícius Bispo*
-
-*   Add engine's draw paths to application route set, so that the application
-    can draw route files defined in engine paths.
-
-    *Gannon McGibbon*
-
-*   Support `VISUAL` environment variable for commands which open an editor,
-    and prefer it over `EDITOR`.
-
-    *Summer ☀️*
-
-*   Add engine's `test/fixtures` path to `fixture_paths` in `on_load` hook if
-    path exists and is under the Rails application root.
-
-    *Chris Salzberg*
-
-*   `bin/rails app:template` now runs `bundle install` and any `after_bundle`
-    blocks after the template is executed.
-
-    *Jonathan Hefner* and *Gerry Caulfield*
-
-*   Enable passing column size to migration generator
-
-    Previously you could pass a limit to the migration generator:
-
-    `rails generate migration CreateAuthor name:text{65535}`
-
-    Now, a size attribute can be passed to the migration generator:
-
-    `rails generate migration CreateAuthor name:text{medium}`
-
-    This generates a migration which includes the size attribute:
-
-    ```ruby
-    class CreateAuthor < ActiveRecord::Migration[7.1]
-      def change
-        create_table :authors do |t|
-          t.text :name, size: :medium
-        end
-      end
+    ActiveSupport.on_load(:before_ractorize) do
+      MyGem.make_shareable!
     end
     ```
 
-    *Josh Broughton*, *Hartley McGuire*
+    *Ben Sheldon*
 
-*   Trying to set a config key with the same name of a method now raises:
+*   Automatically detect Aube as a javaScript package manager.
 
-    ```ruby
-    config.load_defaults = 7.0
-    # NoMethodError: Cannot assign to `load_defaults`, it is a configuration method
-    ```
+    Rails generators now detect Aube as the javaScript package manager
+    when `aube-lock.yaml` is present.
 
-    *Xavier Noria*
+    *Florent Beaurain*
 
-*   Deprecate `secrets:edit/show` and remove `secrets:setup`
+*   Fix `rails.deprecation` structured events not being emitted.
 
-    `bin/rails secrets:setup` has been deprecated since Rails 5.2 in favor of
-    credentials. This command has been removed.
+    *Azmi Muwahid*
 
-    `bin/rails secrets:show` and `bin/rails secrets:edit` have been deprecated
-    in favor of credentials.
+*   Log a warning on boot for each route that references a missing controller
+    when eager loading is enabled.
 
-    Run `bin/rails credentials:help` for more information
-
-    *Petrik de Heus*
-
-*   `bin/rails --help` will now list only framework and plugin commands. Rake
-    tasks defined in `lib/tasks/*.rake` files will no longer be included. For a
-    list of those tasks, use `rake -T`.
-
-    *Jonathan Hefner*
-
-*   Allow calling `bin/rails restart` outside of app directory.
-
-    The following would previously fail with a "No Rakefile found" error.
-
-    ```bash
-    $ blog/bin/rails restart
-    ```
-
-    *Petrik de Heus*
-
-*   Support prerelease rubies in Gemfile template if RubyGems version is 3.3.13 or higher.
-
-    *Yasuo Honda*, *David Rodríguez*
-
-*   Autoloading setup honors root directories manually set by the user.
-
-    This is relevant for custom namespaces. For example, if you'd like classes
-    and modules under `app/services` to be defined in the `Services` namespace
-    without an extra `app/services/services` directory, this is now enough:
-
-    ```ruby
-    # config/initializers/autoloading.rb
-
-    # The namespace has to exist.
-    #
-    # In this example we define the module on the spot. Could also be created
-    # elsewhere and its definition loaded here with an ordinary `require`. In
-    # any case, `push_dir` expects a class or module object.
-    module Services; end
-
-    Rails.autoloaders.main.push_dir("#{Rails.root}/app/services", namespace: Services)
-    ```
-
-    Check the autoloading guide for further details.
-
-    *Xavier Noria*
-
-*   Railties now requires the irb gem as a dependency, which means when you install Rails, irb will also
-    be installed as a gem. Rails will then use the installed version of irb for its console instead of
-    relying on Ruby's built-in version.
-    This ensures that Rails has access to the most up-to-date and reliable version of irb for its console.
-
-    *Stan Lo*
-
-*   Use infinitive form for all rails command descriptions verbs.
-
-    *Petrik de Heus*
-
-*   Credentials commands (e.g. `bin/rails credentials:edit`) now respect
-    `config.credentials.content_path` and `config.credentials.key_path` when set
-    in `config/application.rb` or `config/environments/#{Rails.env}.rb`.
-
-    Before:
-
-      * `bin/rails credentials:edit` ignored `RAILS_ENV`, and would always edit
-        `config/credentials.yml.enc`.
-
-      * `bin/rails credentials:edit --environment foo` would create and edit
-        `config/credentials/foo.yml.enc`.
-
-      * If `config.credentials.content_path` or `config.credentials.key_path`
-        was set, `bin/rails credentials:edit` could not be used to edit the
-        credentials.  Editing credentials required using `bin/rails
-        encrypted:edit path/to/credentials --key path/to/key`.
-
-    After:
-
-      * `bin/rails credentials:edit` will edit the credentials file that the app
-        would load for the current `RAILS_ENV`.
-
-      * `bin/rails credentials:edit` respects `config.credentials.content_path`
-        and `config.credentials.key_path` when set in `config/application.rb`
-        or `config/environments/#{Rails.env}.rb`.
-
-      * `bin/rails credentials:edit --environment foo` will create and edit
-        `config/credentials/foo.yml.enc` _if_ `config.credentials.content_path`
-        has not been set for the `foo` environment.  Ultimately, it will edit
-        the credentials file that the app would load for the `foo` environment.
-
-    *Jonathan Hefner*
-
-*   Add descriptions for non-Rake commands when running `rails -h`.
-
-    *Petrik de Heus*
-
-*   Show relevant commands when calling help
-
-    When running `rails -h` or just `rails` outside a Rails application,
-    Rails outputs all options for running the `rails new` command. This can be
-    confusing to users when they probably want to see the common Rails commands.
-
-    Instead, we should always show the common commands when running `rails -h`
-    inside or outside a Rails application.
-
-    As the relevant commands inside a Rails application differ from the
-    commands outside an application, the help USAGE file has been split to
-    show the most relevant commands for the context.
-
-    *Petrik de Heus*
-
-*   Add Rails::HealthController#show and map it to /up for newly generated applications.
-    Load balancers and uptime monitors all need a basic endpoint to tell whether the app is up.
-    This is a good starting point that'll work in many situations.
-
-    *DHH*
-
-*   Only use HostAuthorization middleware if `config.hosts` is not empty
-
-    *Hartley McGuire*
-
-*   Raise an exception when a `before_action`'s "only" or "except" filter
-    options reference an action that doesn't exist. This will be enabled by
-    default but can be overridden via config.
-
-    ```ruby
-    # config/environments/production.rb
-    config.action_controller.raise_on_missing_callback_actions = false
-    ```
-
-    *Jess Bees*
-
-*   Use physical processor count as the default Puma worker count in production.
-    This can be overridden by setting `ENV["WEB_CONCURRENCY"]` or editing the
-    generated "config/puma.rb" directly.
-
-    *DHH*
-
-*   Add Docker files by default to new apps: Dockerfile, .dockerignore, bin/docker-entrypoint.
-    These files can be skipped with `--skip-docker`. They're intended as a starting point for
-    a production deploy of the application. Not intended for development (see Docked Rails for that).
-
-    Example:
-
-    ```bash
-    $ docker build -t app .
-    $ docker volume create app-storage
-    $ docker run --rm -it -v app-storage:/rails/storage -p 3000:3000 --env RAILS_MASTER_KEY=<see config/master.key> app
-    ```
-
-    You can also start a console or a runner from this image:
-
-    ```bash
-    $ docker run --rm -it -v app-storage:/rails/storage --env RAILS_MASTER_KEY=<see config/master.key> app console
-    ```
-
-    To create a multi-platform image on Apple Silicon to deploy on AMD or Intel and push to Docker Hub for user/app:
-
-    ```bash
-    $ docker login -u <user>
-    $ docker buildx create --use
-    $ docker buildx build --push --platform=linux/amd64,linux/arm64 -t <user/image> .
-    ```
-
-    *DHH, Sam Ruby*
-
-*   Add ENV["SECRET_KEY_BASE_DUMMY"] for starting production environment with a generated secret base key,
-    which can be used to run tasks like `assets:precompile` without making the RAILS_MASTER_KEY available
-    to the build process.
-
-    Dockerfile layer example:
+    With `config.eager_load` on, every route that dispatches to a controller
+    now resolves it once the routes are loaded, so a typo or a deleted
+    controller is reported at boot rather than discovered on the first
+    request to that route:
 
     ```
-    RUN SECRET_KEY_BASE_DUMMY=1 bundle exec rails assets:precompile
+    GET /photos(.:format) references a missing controller: uninitialized constant PhotosController
     ```
 
-    *DHH*
+    *Aaron Patterson*
 
-*   Show descriptions for all commands in Rails help
+*   Stop probing for a local MySQL socket when generating `config/database.yml`.
 
-    When calling `rails help` most commands missed their description. We now
-    show the same descriptions as shown in `rails -T`.
+    *Ryuta Kamizono*
 
-    *Petrik de Heus*
+*   Mark the generated `public/*.html` error pages as `linguist-generated` in
+    the default `.gitattributes`.
 
-*   Always generate the storage/ directory with rails new to ensure there's a stable place to
-    put permanent files, and a single mount point for containers to map. Then default sqlite3 databases
-    to live there instead of db/, which is only meant for configuration, not data.
+    The five error pages generated since Rails 8.0 total about 36 KB of HTML,
+    more than the Ruby in a freshly generated application, so GitHub reported
+    new Rails applications as HTML repositories. Marking the pages as generated
+    excludes them from language statistics, as is already done for
+    `db/schema.rb`.
 
-    *DHH*
+    *Irina Nazarova*
 
-*   Rails console now disables `IRB`'s autocompletion feature in production by default.
-
-    Setting `IRB_USE_AUTOCOMPLETE=true` can override this default.
-
-    *Stan Lo*
-
-*   Add `config.precompile_filter_parameters`, which enables precompilation of
-    `config.filter_parameters` using `ActiveSupport::ParameterFilter.precompile_filters`.
-    Precompilation can improve filtering performance, depending on the quantity
-    and types of filters.
-
-    `config.precompile_filter_parameters` defaults to `true` for
-    `config.load_defaults 7.1` and above.
-
-    *Jonathan Hefner*
-
-*   Add `after_routes_loaded` hook to `Rails::Railtie::Configuration` for
-    engines to add a hook to be called after application routes have been
-    loaded.
-
-    ```ruby
-    MyEngine.config.after_routes_loaded do
-      # code that must happen after routes have been loaded
-    end
-    ```
-
-    *Chris Salzberg*
-
-*   Send 303 See Other status code back for the destroy action on newly generated
-    scaffold controllers.
+*   A generated application's ci.yml file now sets `timeout-minutes: 15` for
+    each job to prevent transisent network errors, etc. from hanging the
+    action until the default 360 minutes kicks in and potentially eat up an
+    org's allotted runner minutes.
 
     *Tony Drake*
 
-*   Add `Rails.application.deprecators` as a central point to manage deprecators
-    for an application.
+*   Make mounted route helpers (e.g. `main_app`, engine mount proxies) trigger
+    the lazy route load instead of raising `NoMethodError` when called before
+    routes are drawn.
 
-    Individual deprecators can be added and retrieved from the collection:
+    Named url helpers already loaded routes on demand, but mounted helpers are
+    only defined when `mount` runs during the route draw, so calling one first
+    (in the console or a test) failed until something else drew the routes.
 
-    ```ruby
-    Rails.application.deprecators[:my_gem] = ActiveSupport::Deprecation.new("2.0", "MyGem")
-    Rails.application.deprecators[:other_gem] = ActiveSupport::Deprecation.new("3.0", "OtherGem")
+    *Abdelkader Boudih*
+
+*   Report zero tests instead of raising a `LoadError` when a `bin/rails test:*`
+    folder command names a folder the application does not have.
+
+    A generated application has no `test/system` folder, so the `system-test`
+    job in the generated `.github/workflows/ci.yml` failed on the first push
+    with `cannot load such file -- <app>/test/system (LoadError)`. The same
+    happened for `bin/rails test:channels`, `test:jobs`, `test:mailboxes`,
+    `test:units`, `test:functionals`, and `test:generators`, which all name
+    folders that an application does not necessarily have.
+
+    *Ariel Rzezak*
+
+*   Add `--no-banner` to `bin/rails console` to suppress the startup banner.
+
+    Users can already set `IRB.conf[:SHOW_BANNER] = false` in `.irbrc`; this
+    flag is for one-off or scripted sessions without editing config.
+
+    ```bash
+    bin/rails console --no-banner
     ```
 
-    And the collection's configuration methods affect all deprecators in the
-    collection:
+    *Said Kaldybaev*
 
-    ```ruby
-    Rails.application.deprecators.debug = true
+*   Show a Rails-flavored startup banner (a small logo, Rails/Ruby
+    version, a rotating tip about console helpers like `app`/`reload!`, and
+    `Rails.root`) when starting `bin/rails console`.
 
-    Rails.application.deprecators[:my_gem].debug
-    # => true
-    Rails.application.deprecators[:other_gem].debug
-    # => true
-    ```
+    `rails console` bypassed IRB's normal startup path, so the banner IRB
+    shows when run directly via `irb` (see ruby/irb#1183) never appeared in
+    a Rails console session.
 
-    Additionally, all deprecators in the collection can be silenced for the
-    duration of a given block:
+    Set `RAILS_TIPS=false` to hide the rotating tip.
 
-    ```ruby
-    Rails.application.deprecators.silence do
-      Rails.application.deprecators[:my_gem].warn    # => silenced (no warning)
-      Rails.application.deprecators[:other_gem].warn # => silenced (no warning)
-    end
-    ```
+    *Elia Gamberi*
 
-    *Jonathan Hefner*
-
-*   Move dbconsole logic to Active Record connection adapter.
-
-    Instead of hosting the connection logic in the command object, the
-    database adapter should be responsible for connecting to a console session.
-    This patch moves #find_cmd_and_exec to the adapter and exposes a new API to
-    lookup the adapter class without instantiating it.
-
-    *Gannon McGibbon*, *Paarth Madan*
-
-*   Add `Rails.application.message_verifiers` as a central point to configure
-    and create message verifiers for an application.
-
-    This allows applications to, for example, rotate old `secret_key_base`
-    values:
-
-    ```ruby
-    config.before_initialize do |app|
-      app.message_verifiers.rotate(secret_key_base: "old secret_key_base")
-    end
-    ```
-
-    And for libraries to create preconfigured message verifiers:
-
-    ```ruby
-    ActiveStorage.verifier = Rails.application.message_verifiers["ActiveStorage"]
-    ```
-
-    *Jonathan Hefner*
-
-*   Support MySQL's ssl-mode option for the dbconsole command.
-
-    Verifying the identity of the database server requires setting the ssl-mode
-    option to VERIFY_CA or VERIFY_IDENTITY. This option was previously ignored
-    for the dbconsole command.
-
-    *Petrik de Heus*
-
-*   Delegate application record generator description to orm hooked generator.
+*   Don't filter nonexistent i18n paths on initialize. This negatively impacts
+    applications with lots of translation files.
 
     *Gannon McGibbon*
 
-*   Show BCC recipients when present in Action Mailer previews.
+*   Validate subcommand in `rails plugin` command.
 
-    *Akshay Birajdar*
+    `rails plugin foo bar` silently ignored the invalid subcommand "foo"
+    and proceeded to create a plugin named "bar". Now it prints an error
+    and exits with status 1.
 
-*   Extend `routes --grep` to also filter routes by matching against path.
+    Fixes #57430.
 
-    Example:
+    *Ruy Rocha*
 
-    ```bash
-    $ bin/rails routes --grep /cats/1
-    Prefix Verb   URI Pattern         Controller#Action
-       cat GET    /cats/:id(.:format) cats#show
-           PATCH  /cats/:id(.:format) cats#update
-           PUT    /cats/:id(.:format) cats#update
-           DELETE /cats/:id(.:format) cats#destroy
+*   Prevent the internal development welcome route from being duplicated on route reloads.
+
+    *Elliot Temple*
+
+*   Remove `new_framework_defaults` during `app:update` when `config.load_defaults`
+    already targets the current Rails version.
+
+    *Rune Philosof*
+
+*   Enable `config.asset_host` to read from environment by default
+
+    This makes it so no code changes are needed in order to setup a CDN to
+    serve static assets.
+
+    ```
+    config.asset_host = ENV["CDN_HOST"]
     ```
 
-    *Orhan Toy*
+    *Steve Polito*
 
-*   Improve `rails runner` output when given a file path that doesn't exist.
+*   Skip `CreateUsers` migration when the User model already exists in the authentication generator.
 
-    *Tekin Suleyman*
+    *John Topley*
 
-*   `config.allow_concurrency = false` now use a `Monitor` instead of a `Mutex`
+*   `app.reloaders` is now a `ReloadersCollection` that calls `deactivate`
+    on each reloader when `clear` or `delete` is called, giving reloaders a
+    chance to clean up external state.
 
-    This allows to enable `config.active_support.executor_around_test_case` even
-    when `config.allow_concurrency` is disabled.
+    *Dave Ariens*
+
+*   Enable Ruby `frozen_string_literal` by default.
+
+    New Rails apps now include a `config/bootsnap.rb` file that enables frozen string
+    literals. This only impact the application code, not the dependencies.
+
+    It is also possible to enable it for dependencies for reduce allocations, but
+    some older gems may not yet be compatible. If you do attempt this and run into
+    incompatibilities please do report it on the corresponding gem bug tracker.
+
+    Additionally, `.rubocop.yml` is configured to assume frozen string literals
+    are enabled, if you decide not to enable frozen string literals for your application,
+    make sure to update the rubocop configuration accordingly.
 
     *Jean Boussier*
 
-*   Add `routes --unused` option to detect extraneous routes.
+*   Add offline fallback page to the PWA scaffold.
 
-    Example:
+    New Rails apps now include an `app/views/pwa/offline.html.erb` template and
+    a commented `get "offline"` route in `config/routes.rb`, alongside the existing
+    manifest and service worker. The service worker template also includes a
+    commented example for caching and serving the offline page.
 
-    ```bash
-    $ bin/rails routes --unused
+    *Juan Vasquez*
 
-    Found 2 unused routes:
+*   Add `bin/rails query` command for running read-only database queries.
 
-    Prefix Verb URI Pattern    Controller#Action
-       one GET  /one(.:format) action#one
-       two GET  /two(.:format) action#two
-    ```
-
-    *Gannon McGibbon*
-
-*   Add `--parent` option to controller generator to specify parent class of job.
-
-    Example:
-
-    `bin/rails g controller admin/users --parent=admin_controller` generates:
-
-    ```ruby
-    class Admin::UsersController < AdminController
-      # ...
-    end
-    ```
-
-    *Gannon McGibbon*
-
-*   In-app custom credentials templates are now supported.  When a credentials
-    file does not exist, `rails credentials:edit` will now try to use
-    `lib/templates/rails/credentials/credentials.yml.tt` to generate the
-    credentials file, before falling back to the default template.
-
-    This allows e.g. an open-source Rails app (which would not include encrypted
-    credentials files in its repo) to include a credentials template, so that
-    users who install the app will get a custom pre-filled credentials file when
-    they run `rails credentials:edit`.
-
-    *Jonathan Hefner*
-
-*   Except for `dev` and `test` environments, newly generated per-environment
-    credentials files (e.g. `config/credentials/production.yml.enc`) now include
-    a `secret_key_base` for convenience, just as `config/credentials.yml.enc`
-    does.
-
-    *Jonathan Hefner*
-
-*   `--no-*` options now work with the app generator's `--minimal` option, and
-    are both comprehensive and precise.  For example:
+    Supports ActiveRecord expressions and raw SQL with JSON output.
+    Connects to the reading replica role by default and prevents writes.
+    Includes subcommands for schema introspection, model listing, and EXPLAIN.
 
     ```bash
-    $ rails new my_cool_app --minimal
-    Based on the specified options, the following options will also be activated:
-
-      --skip-active-job [due to --minimal]
-      --skip-action-mailer [due to --skip-active-job, --minimal]
-      --skip-active-storage [due to --skip-active-job, --minimal]
-      --skip-action-mailbox [due to --skip-active-storage, --minimal]
-      --skip-action-text [due to --skip-active-storage, --minimal]
-      --skip-javascript [due to --minimal]
-      --skip-hotwire [due to --skip-javascript, --minimal]
-      --skip-action-cable [due to --minimal]
-      --skip-bootsnap [due to --minimal]
-      --skip-dev-gems [due to --minimal]
-      --skip-system-test [due to --minimal]
-
-    ...
-
-    $ rails new my_cool_app --minimal --no-skip-active-storage
-    Based on the specified options, the following options will also be activated:
-
-      --skip-action-mailer [due to --minimal]
-      --skip-action-mailbox [due to --minimal]
-      --skip-action-text [due to --minimal]
-      --skip-javascript [due to --minimal]
-      --skip-hotwire [due to --skip-javascript, --minimal]
-      --skip-action-cable [due to --minimal]
-      --skip-bootsnap [due to --minimal]
-      --skip-dev-gems [due to --minimal]
-      --skip-system-test [due to --minimal]
-
-    ...
+    $ bin/rails query "Account.where(plan: 'premium').limit(10)"
+    $ bin/rails query --sql "SELECT COUNT(*) FROM accounts"
+    $ bin/rails query schema accounts
+    $ bin/rails query models
+    $ bin/rails query explain "Account.where(plan: 'premium')"
     ```
 
-    *Brad Trick* and *Jonathan Hefner*
+    *Lewis Buckley*
 
-*   Add `--skip-dev-gems` option to app generator to skip adding development
-    gems (like `web-console`) to the Gemfile.
+*   Avoid adding `Rack::Sendfile` to the middleware stack if `config.action_dispatch.x_sendfile_header` is `nil`.
 
-    *Brad Trick*
-
-*   Skip Active Storage and Action Mailer if Active Job is skipped.
-
-    *Étienne Barrié*
-
-*   Correctly check if frameworks are disabled when running app:update.
-
-    *Étienne Barrié* and *Paulo Barros*
-
-*   Delegate model generator description to orm hooked generator.
-
-    *Gannon McGibbon*
-
-*   Execute `rails runner` scripts inside the executor.
-
-    Enables error reporting, query cache, etc.
+    The middleware behave as a noop in such case so it's pointless to have it in the stack.
 
     *Jean Boussier*
 
-*   Avoid booting in development then test for test tasks.
+*   Set read-only permissions for GitHub Actions workflow generated by rails new
 
-    Running one of the rails test subtasks (e.g. test:system, test:models) would
-    go through Rake and cause the app to be booted twice. Now all the test:*
-    subtasks are defined as Thor tasks and directly load the test environment.
+    *Taketo Takashima*
 
-    *Étienne Barrié*
+*   `Rails.app.revision` now checks `ENV["REVISION"]` before falling back to the `REVISION` file or git.
 
-*   Deprecate `Rails::Generators::Testing::Behaviour` in favor of `Rails::Generators::Testing::Behavior`.
+    *Jonathan Baker*
 
-    *Gannon McGibbon*
+*   Detect JavaScript package manager from lockfiles in generators.
 
-*   Allow configuration of logger size for local and test environments
+    Rails generators now automatically detect bun, pnpm, npm, or yarn by looking
+    for project lockfiles instead of hardcoding `yarn`.
 
-    `config.log_file_size`
+    *David Lowenfels*
 
-    Defaults to `100` megabytes.
+*   Disable the Active Record query cache in the console by default when using the executor.
 
-    *Bernie Chiu*
+    The query cache is now off by default in the console. Pass `--query-cache` to enable it for the session.
 
-*   Enroll new apps in decrypted diffs of credentials by default.  This behavior
-    can be opted out of with the app generator's `--skip-decrypted-diffs` flag.
+    *Cam Allen*
 
-    *Jonathan Hefner*
+*   Console `reload!` will reset the console's executor, when present.
 
-*   Support declarative-style test name filters with `bin/rails test`.
+    *Ben Sheldon*
 
-    This makes it possible to run a declarative-style test such as:
+*   Add `libvips` to generated `ci.yml`
+
+    Conditionally adds `libvips` to `ci.yml`.
+
+    *Steve Polito*
+
+*   Add `Rails.app.revision` to provide a version identifier for error reporting, monitoring, cache keys, etc.
 
     ```ruby
-    class MyTest < ActiveSupport::TestCase
-      test "does something" do
-        # ...
+    Rails.app.revision # => "3d31d593e6cf0f82fa9bd0338b635af2f30d627b"
+    ```
+
+    By default it looks for a `REVISION` file at the root of the application, if absent it tries to extract
+    the revision from the local git repository.
+
+    If none of that is adequate, it can be set in the application config:
+
+    ```ruby
+    # config/application.rb
+    module MyApp
+      class Application < Rails::Application
+        config.revision = ENV["GIT_SHA"]
       end
     end
     ```
 
-    Using its declared name:
+    *Abdelkader Boudih*, *Jean Boussier*
 
-    ```bash
-    $ bin/rails test test/my_test.rb -n "does something"
+*   Add `Rails.app.creds` to provide combined access to credentials stored in either ENV or the encrypted credentials file,
+    and in development also .env credentials. Provides a new require/option API for accessing these values. Examples:
+
+    ```ruby
+    Rails.app.creds.require(:db_host) # ENV.fetch("DB_HOST") || Rails.app.credentials.require(:db_host)
+    Rails.app.creds.require(:aws, :access_key_id) # ENV.fetch("AWS__ACCESS_KEY_ID") || Rails.app.credentials.require(:aws, :access_key_id)
+    Rails.app.creds.option(:cache_host) # ENV["CACHE_HOST"] || Rails.app.credentials.option(:cache_host)
+    Rails.app.creds.option(:cache_host, default: "cache-host-1") # ENV["CACHE_HOST"] || Rails.app.credentials.option(:cache_host) || "cache-host-1"
+    Rails.app.creds.option(:cache_host, default: -> { "cache-host-1" }) # ENV["CACHE_HOST"] || Rails.app.credentials.option(:cache_host) || "cache-host-1"
     ```
 
-    Instead of having to specify its expanded method name:
+    It's also possible to assign your own combined configuration, if you need to use a different backend than just ENVs + encrypted files:
 
-    ```bash
-    $ bin/rails test test/my_test.rb -n test_does_something
+    ```ruby
+    Rails.app.creds = ActiveSupport::CombinedConfiguration.new(Rails.app.envs, OnePasswordConfiguration.new)
     ```
 
-    *Jonathan Hefner*
+    *DHH*
 
-*   Add `--js` and `--skip-javascript` options to `rails new`
+*   Add `Rails.app.dotenvs` to provide access to .env variables through symbol-based lookup with explicit methods
+    for required and optional values. This is the same interface offered by #credentials and can be accessed in a combined manner via #creds.
 
-    `--js` alias to `rails new --javascript ...`
+    It supports both variable interpolation with ${VAR} and command interpolation with $(echo "hello"). Otherwise the same as `Rails.app.envs`.
 
-    Same as `-j`, e.g. `rails new --js esbuild ...`
+    *DHH*
 
-    `--skip-js` alias to `rails new --skip-javascript ...`
+*   Add `Rails.app.envs` to provide access to ENV variables through symbol-based lookup with explicit methods
+    for required and optional values. This is the same interface offered by #credentials and can be accessed in a combined manner via #creds.
 
-    Same as `-J`, e.g. `rails new --skip-js ...`
-
-    *Dorian Marié*
-
-*   Allow relative paths with leading dot slash to be passed to `rails test`.
-
-    Fix `rails test ./test/model/post_test.rb` to run a single test file.
-
-    *Shouichi Kamiya* and *oljfte*
-
-*   Deprecate `config.enable_dependency_loading`. This flag addressed a limitation of the `classic` autoloader and has no effect nowadays. To fix this deprecation, please just delete the reference.
-
-    *Xavier Noria*
-
-*   Define `config.enable_reloading` to be `!config.cache_classes` for a more intuitive name. While `config.enable_reloading` and `config.reloading_enabled?` are preferred from now on, `config.cache_classes` is supported for backwards compatibility.
-
-    *Xavier Noria*
-
-*   Add JavaScript dependencies installation on bin/setup
-
-    Add  `yarn install` to bin/setup when using esbuild, webpack, or rollout.
-
-    *Carlos Ribeiro*
-
-*   Use `controller_class_path` in `Rails::Generators::NamedBase#route_url`
-
-    The `route_url` method now returns the correct path when generating
-    a namespaced controller with a top-level model using `--model-name`.
-
-    Previously, when running this command:
-
-    ``` sh
-    bin/rails generate scaffold_controller Admin/Post --model-name Post
+    ```ruby
+    Rails.app.envs.require(:db_password) # ENV,fetch("DB_PASSWORD")
+    Rails.app.envs.require(:aws, :access_key_id) # ENV.fetch("AWS__ACCESS_KEY_ID")
+    Rails.app.envs.option(:cache_host) # ENV["CACHE_HOST"]
+    Rails.app.envs.option(:cache_host, default: "cache-host-1") # ENV.fetch("CACHE_HOST", "cache-host-1")
+    Rails.app.envs.option(:cache_host, default: -> { HostProvider.cache }) # ENV.fetch("CACHE_HOST") { HostProvider.cache }
     ```
 
-    the comments above the controller action would look like:
+    *DHH*
 
-    ``` ruby
-    # GET /posts
-    def index
-      @posts = Post.all
-    end
+*   Add `Rails.app` as alias for `Rails.application`. Particularly helpful when accessing nested accessors inside application code,
+    like when using `Rails.app.credentials`.
+
+    *DHH*
+
+*   Remove duplicate unique index for token migrations
+
+    *zzak*, *Dan Bota*
+
+*   Do not clean directories directly under the application root with `Rails::BacktraceCleaner`
+
+    Improved `Rails.backtrace_cleaner` so that most paths located directly under the application's root directory are no longer silenced.
+
+    *alpaca-tc*
+
+*   Add `Rails::CodeStatistics#register_extension` to register file extensions for `rails stats`
+
+    ```ruby
+    Rails::CodeStatistics.register_extension("txt")
     ```
 
-    afterwards, they now look like this:
+    *Taketo Takashima*
 
-    ``` ruby
-    # GET /admin/posts
-    def index
-      @posts = Post.all
-    end
-    ```
+*   Wrap console command with an executor by default
 
-    Fixes #44662.
+    This can be disabled with `-w` or `--skip_executor`, same as runner.
 
-    *Andrew White*
+    *zzak*
 
-*   No longer add autoloaded paths to `$LOAD_PATH`.
+*   Add a new internal route in development to respond to chromium devtools GET request.
 
-    This means it won't be possible to load them with a manual `require` call, the class or module can be referenced instead.
+    This allows the app folder to be easily connected as a workspace in chromium-based browsers.
 
-    Reducing the size of `$LOAD_PATH` speed-up `require` calls for apps not using `bootsnap`, and reduce the
-    size of the `bootsnap` cache for the others.
+    *coorasse*
 
-    *Jean Boussier*
+*   Set `config.rake_eager_load` in generated test environment to match `config.eager_load` behavior in CI.
 
-*   Remove default `X-Download-Options` header
+    This ensures eager loading works consistently in CI when rake tasks invoke the `:environment` task before tests run.
 
-    This header is currently only used by Internet Explorer which
-    will be discontinued in 2022 and since Rails 7 does not fully
-    support Internet Explorer this header should not be a default one.
+    *Trevor Turk*
 
-    *Harun Sabljaković*
+*   Update the `.node-version` file conditionally generated for new applications to 26.13.1
 
-*   Add .node-version files for Rails apps that use Node.js
+    *Taketo Takashima*
 
-    Node version managers that make use of this file:
-      https://github.com/shadowspawn/node-version-usage#node-version-file-usage
+*   Do not assume and force SSL in production by default when using Kamal, to allow for out of the box Kamal deployments.
 
-    The generated Dockerfile will use the same node version.
+    It is still recommended to assume and force SSL in production as soon as you can.
 
-    *Sam Ruby*
+    *Jerome Dalbert*
 
-Please check [7-0-stable](https://github.com/rails/rails/blob/7-0-stable/railties/CHANGELOG.md) for previous changes.
+*   Add environment config file existence check
+
+    `Rails::Application` will raise an error if unable to load any environment file.
+
+    *Daniel Niknam*
+
+*   `Rails::Application::RoutesReloader` uses the configured `Rails.application.config.file_watcher`
+
+    *Jan Grodowski*
+
+*   Add structured event for Rails deprecations, when `config.active_support.deprecation` is set to `:notify`.
+
+    *zzak*
+
+*   Report unhandled exceptions to the Error Reporter when running rake tasks via Rails command.
+
+    *Akimichi Tanei*
+
+*   Show help hint when starting `bin/rails console`
+
+    *Petrik de Heus*
+
+*   Persist `/rails/info/routes` search query and results between page reloads.
+
+    *Ryan Kulp*
+
+*   Add `--update` option to the `bin/bundler-audit` script.
+
+    *Julien ANNE*
+
+Please check [8-1-stable](https://github.com/rails/rails/blob/8-1-stable/railties/CHANGELOG.md) for previous changes.

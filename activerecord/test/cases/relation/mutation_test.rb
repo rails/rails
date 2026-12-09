@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "models/comment"
 require "models/post"
 
 module ActiveRecord
   class RelationMutationTest < ActiveRecord::TestCase
-    (Relation::MULTI_VALUE_METHODS - [:extending, :order, :unscope, :select]).each do |method|
+    (Relation::MULTI_VALUE_METHODS - [:extending, :order, :fallback_order, :unscope, :select, :with]).each do |method|
       test "##{method}!" do
         assert relation.public_send("#{method}!", :foo).equal?(relation)
         assert_equal [:foo], relation.public_send("#{method}_values")
@@ -30,10 +31,47 @@ module ActiveRecord
       assert_equal "posts", node.expr.relation.name
     end
 
-    test "#order! on non-string does not attempt regexp match for references" do
-      obj = Object.new
-      assert relation.order!(obj)
-      assert_equal [obj], relation.order_values
+    test "#order! with Arel::Attribute extracts table reference" do
+      attr = Comment.arel_table[:body]
+      assert relation.order!(attr).equal?(relation)
+      assert_equal [attr], relation.order_values
+      assert_equal ["comments"], relation.references_values
+    end
+
+    test "#order! with Arel::Attribute of its own table does not add a reference" do
+      attr = Post.arel_table[:name]
+      assert relation.order!(attr).equal?(relation)
+      assert_equal [attr], relation.order_values
+      assert_empty relation.references_values
+    end
+
+    test "#order! with an SQL literal ordering of a qualified column adds a reference" do
+      node = Arel.sql("authors.name").desc
+      assert relation.order!(node).equal?(relation)
+      assert_equal [node], relation.order_values
+      assert_equal ["authors"], relation.references_values
+    end
+
+    test "#order! with an SQL literal as a hash key adds a reference" do
+      assert relation.order!(Arel.sql("authors.name") => :desc).equal?(relation)
+      assert_equal ["authors"], relation.references_values
+    end
+
+    test "#order! with an SQL literal ordering of an expression does not add a reference" do
+      node = Arel.sql("1.0 * authors.id").desc
+      assert relation.order!(node).equal?(relation)
+      assert_equal [node], relation.order_values
+      assert_empty relation.references_values
+    end
+
+    test "#order! with an SQL literal of an expression does not add a reference" do
+      assert relation.order!(Arel.sql("1.0 * authors.id DESC")).equal?(relation)
+      assert_empty relation.references_values
+    end
+
+    test "#fallback_order!" do
+      assert relation.fallback_order!("name ASC").equal?(relation)
+      assert_equal ["name ASC"], relation.fallback_order_values
     end
 
     test "extending!" do
@@ -52,11 +90,27 @@ module ActiveRecord
       assert_equal [], relation.extending_values
     end
 
-    (Relation::SINGLE_VALUE_METHODS - [:lock, :reordering, :reverse_order, :create_with, :skip_query_cache, :strict_loading]).each do |method|
+    test "#limit!" do
+      assert relation.limit!(5).equal?(relation)
+      assert_equal 5, relation.limit_value
+    end
+
+    test "#offset!" do
+      assert relation.offset!(5).equal?(relation)
+      assert_equal 5, relation.offset_value
+    end
+
+    (Relation::SINGLE_VALUE_METHODS - [:limit, :offset, :lock, :reordering, :reverse_order, :create_with, :skip_query_cache, :strict_loading, :with_recursive]).each do |method|
       test "##{method}!" do
         assert relation.public_send("#{method}!", :foo).equal?(relation)
         assert_equal :foo, relation.public_send("#{method}_value")
       end
+    end
+
+    test "#with_recursive!" do
+      assert relation.with_recursive!(foo: "bar").equal?(relation)
+      assert_equal [{ foo: "bar" }], relation.with_values
+      assert_true relation.with_recursive_value
     end
 
     test "#from!" do

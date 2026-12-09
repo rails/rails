@@ -30,30 +30,30 @@ class ObjectTests < ActiveSupport::TestCase
     dt     = DateTime.new
     duck   = DuckTime.new
 
-    assert_not object.acts_like?(:time)
-    assert_not object.acts_like?(:date)
+    assert_false object.acts_like?(:time)
+    assert_false object.acts_like?(:date)
 
-    assert time.acts_like?(:time)
-    assert_not time.acts_like?(:date)
+    assert_true time.acts_like?(:time)
+    assert_false time.acts_like?(:date)
 
-    assert_not date.acts_like?(:time)
-    assert date.acts_like?(:date)
+    assert_false date.acts_like?(:time)
+    assert_true date.acts_like?(:date)
 
-    assert dt.acts_like?(:time)
-    assert dt.acts_like?(:date)
+    assert_true dt.acts_like?(:time)
+    assert_true dt.acts_like?(:date)
 
-    assert duck.acts_like?(:time)
-    assert_not duck.acts_like?(:date)
+    assert_true duck.acts_like?(:time)
+    assert_false duck.acts_like?(:date)
   end
 
   def test_acts_like_string
     string = Stringish.new
     duck_string = DuckString.new
 
-    assert string.acts_like?(:string)
-    assert_not string.acts_like?(:invalid)
+    assert_true string.acts_like?(:string)
+    assert_false string.acts_like?(:invalid)
 
-    assert duck_string.acts_like?(:string)
-    assert_not duck_string.acts_like?(:invalid)
+    assert_true duck_string.acts_like?(:string)
+    assert_false duck_string.acts_like?(:invalid)
   end
 end

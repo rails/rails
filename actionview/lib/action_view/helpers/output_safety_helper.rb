@@ -4,7 +4,8 @@ require "active_support/core_ext/string/output_safety"
 
 module ActionView # :nodoc:
   module Helpers # :nodoc:
-    # = Action View Raw Output \Helpers
+    # Action View Raw Output \Helpers
+    # ===============================
     module OutputSafetyHelper
       # This method outputs without escaping a string. Since escaping tags is
       # now default, this can be used when you don't want \Rails to automatically
@@ -13,24 +14,28 @@ module ActionView # :nodoc:
       #
       # For example:
       #
-      #   raw @user.name
-      #   # => 'Jimmy <alert>Tables</alert>'
+      # ```
+      # raw @user.name
+      # # => 'Jimmy <alert>Tables</alert>'
+      # ```
       def raw(stringish)
         stringish.to_s.html_safe
       end
 
-      # This method returns an HTML safe string similar to what <tt>Array#join</tt>
+      # This method returns an HTML safe string similar to what `Array#join`
       # would return. The array is flattened, and all items, including
       # the supplied separator, are HTML escaped unless they are HTML
       # safe, and the returned string is marked as HTML safe.
       #
-      #   safe_join([raw("<p>foo</p>"), "<p>bar</p>"], "<br />")
-      #   # => "<p>foo</p>&lt;br /&gt;&lt;p&gt;bar&lt;/p&gt;"
+      # ```
+      # safe_join([tag.p("foo"), "<p>bar</p>"], "<br>")
+      # # => "<p>foo</p>&lt;br&gt;&lt;p&gt;bar&lt;/p&gt;"
       #
-      #   safe_join([raw("<p>foo</p>"), raw("<p>bar</p>")], raw("<br />"))
-      #   # => "<p>foo</p><br /><p>bar</p>"
+      # safe_join([tag.p("foo"), tag.p("bar")], tag.br)
+      # # => "<p>foo</p><br><p>bar</p>"
+      # ```
       #
-      def safe_join(array, sep = $,)
+      def safe_join(array, sep = nil)
         sep = ERB::Util.unwrapped_html_escape(sep)
 
         array.flatten.map! { |i| ERB::Util.unwrapped_html_escape(i) }.join(sep).html_safe
@@ -38,8 +43,7 @@ module ActionView # :nodoc:
 
       # Converts the array to a comma-separated sentence where the last element is
       # joined by the connector word. This is the html_safe-aware version of
-      # ActiveSupport's {Array#to_sentence}[https://api.rubyonrails.org/classes/Array.html#method-i-to_sentence].
-      #
+      # ActiveSupport's Array#to_sentence.
       def to_sentence(array, options = {})
         options.assert_valid_keys(:words_connector, :two_words_connector, :last_word_connector, :locale)
 

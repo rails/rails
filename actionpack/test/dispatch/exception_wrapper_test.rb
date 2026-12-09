@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "abstract_unit"
+require "active_support/testing/ractors_assertions"
 
 module ActionDispatch
   class ExceptionWrapperTest < ActionDispatch::IntegrationTest
@@ -28,6 +29,24 @@ module ActionDispatch
       end
     end
 
+    class TestTemplate
+      attr_reader :method_name
+
+      def initialize(method_name)
+        @method_name = method_name
+      end
+
+      def spot(backtrace_location)
+        { first_lineno: 1, script_lines: ["compiled @ #{backtrace_location.base_label}:#{backtrace_location.lineno}"] }
+      end
+
+      def translate_location(backtrace_location, spot)
+        # note: extract_source_fragment_lines pulls lines from script_lines for indexes near first_lineno
+        # since we're mocking the behavior, we need to leave the first_lineno close to 1
+        { first_lineno: 1, script_lines: ["translated @ #{backtrace_location.base_label}:#{backtrace_location.lineno}"] }
+      end
+    end
+
     setup do
       @cleaner = ActiveSupport::BacktraceCleaner.new
       @cleaner.remove_filters!
@@ -38,10 +57,12 @@ module ActionDispatch
 
     test "#source_extracts fetches source fragments for every backtrace entry" do
       exception = begin index; rescue TestError => ex; ex; end
+
       wrapper = ExceptionWrapper.new(nil, TopErrorProxy.new(exception, 1))
+      trace = wrapper.source_extracts.first[:trace]
 
       assert_called_with(wrapper, :source_fragment, ["lib/file.rb", 42], returns: "foo") do
-        assert_equal [ code: "foo", line_number: 42 ], wrapper.source_extracts
+        assert_equal [ code: "foo", line_number: 42, trace: trace ], wrapper.source_extracts
       end
     end
 
@@ -51,9 +72,10 @@ module ActionDispatch
       exc = begin ms_index; rescue TestError => ex; ex; end
 
       wrapper = ExceptionWrapper.new(nil, TopErrorProxy.new(exc, 1))
+      trace = wrapper.source_extracts.first[:trace]
 
       assert_called_with(wrapper, :source_fragment, ["c:/path/to/rails/app/controller.rb", 27], returns: "nothing") do
-        assert_equal [ code: "nothing", line_number: 27 ], wrapper.source_extracts
+        assert_equal [ code: "nothing", line_number: 27, trace: trace ], wrapper.source_extracts
       end
     end
 
@@ -63,28 +85,205 @@ module ActionDispatch
       exc = begin invalid_ex; rescue TestError => ex; ex; end
 
       wrapper = ExceptionWrapper.new(nil, TopErrorProxy.new(exc, 1))
+      trace = wrapper.source_extracts.first[:trace]
 
       assert_called_with(wrapper, :source_fragment, ["invalid", 0], returns: "nothing") do
-        assert_equal [ code: "nothing", line_number: 0 ], wrapper.source_extracts
+        assert_equal [ code: "nothing", line_number: 0, trace: trace ], wrapper.source_extracts
       end
     end
 
-    if defined?(ErrorHighlight) && Gem::Version.new(ErrorHighlight::VERSION) >= Gem::Version.new("0.4.0")
-      test "#source_extracts works with error_highlight" do
-        lineno = __LINE__
-        begin
-          1.time
-        rescue NameError => exc
-        end
+    class_eval "def throw_syntax_error; eval %(
+      pluralize { # create a syntax error without a parser warning
+    ); end", "lib/file.rb", 42
 
-        wrapper = ExceptionWrapper.new(nil, exc)
+    test "#source_extracts works with eval syntax error" do
+      exception = begin throw_syntax_error; rescue SyntaxError => ex; ex; end
 
-        code = {}
-        File.foreach(__FILE__).to_a.drop(lineno - 1).take(6).each_with_index do |line, i|
-          code[lineno + i] = line
+      wrapper = ExceptionWrapper.new(nil, TopErrorProxy.new(exception, 1))
+      trace = wrapper.source_extracts.first[:trace]
+
+      assert_called_with(wrapper, :source_fragment, ["lib/file.rb", 42], returns: "foo") do
+        assert_equal [ code: "foo", line_number: 42, trace: trace ], wrapper.source_extracts
+      end
+    end
+
+    class MultilineMessageSyntaxError < SyntaxError; end
+
+    test "#source_extracts only treats message lines with a location as trace entries" do
+      exception = begin
+        raise MultilineMessageSyntaxError, <<~MESSAGE
+          Compilation Errors:
+
+          Error #1: RubyParse
+            File: [source]
+            Location: Line 1, Column 8
+          lib/file.rb:42: unexpected end-of-input
+        MESSAGE
+      rescue SyntaxError => ex
+        ex
+      end
+
+      wrapper = ExceptionWrapper.new(nil, exception)
+      traces = wrapper.source_extracts.map { |extract| extract[:trace].to_s }
+
+      assert_includes traces, "lib/file.rb:42: unexpected end-of-input"
+      assert_not traces.any? { |trace| trace.include?("Compilation Errors") }
+    end
+
+    test "#source_fragment skips a path that is not a file" do
+      exception = begin index; rescue TestError => ex; ex; end
+
+      wrapper = ExceptionWrapper.new(nil, exception)
+
+      Rails.stub(:root, Pathname.new(File.expand_path("..", __dir__))) do
+        assert_nil wrapper.send(:source_fragment, "dispatch", 1)
+      end
+    end
+
+    test "#source_extracts works with nil backtrace_locations" do
+      exception = begin eval "class Foo; yield; end"; rescue SyntaxError => ex; ex; end
+
+      wrapper = ExceptionWrapper.new(nil, exception)
+
+      assert_empty wrapper.source_extracts
+    end
+
+    test "#source_extracts works with error_highlight" do
+      lineno = __LINE__
+      begin
+        1.time
+      rescue NameError => exc
+      end
+
+      wrapper = ExceptionWrapper.new(nil, exc)
+
+      code = {}
+      File.foreach(__FILE__).to_a.drop(lineno - 1).take(6).each_with_index do |line, i|
+        code[lineno + i] = line
+      end
+      code[lineno + 2] = ["        1", ".time", "\n"]
+      assert_equal({ code: code, line_number: lineno + 2, trace: wrapper.source_extracts.first[:trace] }, wrapper.source_extracts.first)
+    end
+
+    test "#source_extracts works without error_highlight" do
+      lineno = __LINE__
+      begin
+        1.time
+      rescue NameError => exc
+      end
+
+      error_highlight = Object.send(:remove_const, :ErrorHighlight) if defined?(ErrorHighlight) && ErrorHighlight
+      wrapper = ExceptionWrapper.new(nil, exc)
+
+      # Without error_highlight there is no column to mark: the source is read from the
+      # file, relative to Rails.root, as for any other exception.
+      code = {}
+      File.foreach(__FILE__).to_a.drop(lineno - 1).take(6).each_with_index do |line, i|
+        code[lineno + i] = line
+      end
+      Rails.stub(:root, Pathname.new(File.expand_path("../..", __dir__))) do
+        assert_equal({ code: code, line_number: lineno + 2, trace: wrapper.source_extracts.first[:trace] }, wrapper.source_extracts.first)
+      end
+    ensure
+      Object.const_set(:ErrorHighlight, error_highlight) if error_highlight
+    end
+
+    class_eval "def _app_views_tests_show_html_erb__1234_5678;
+      raise TestError; end", "app/views/tests/show.html.erb", 2
+
+    test "#source_extracts wraps template lines in a SourceMapLocation" do
+      exception = begin _app_views_tests_show_html_erb__1234_5678; rescue TestError => ex; ex; end
+
+      template = TestTemplate.new("_app_views_tests_show_html_erb__1234_5678")
+      resolver = Data.define(:built_templates).new(built_templates: [template])
+
+      assert_called(ActionView::PathRegistry, :all_resolvers, nil, returns: [resolver]) do
+        wrapper = ExceptionWrapper.new(nil, TopErrorProxy.new(exception, 1))
+
+        assert_equal [{
+          code: { 1 => "translated @ _app_views_tests_show_html_erb__1234_5678:3" },
+          line_number: 1,
+          trace: wrapper.source_extracts.first[:trace]
+        }], wrapper.source_extracts
+      end
+    end
+
+    class_eval "def _app_views_tests_nested_html_erb___1234_5678;
+      [1].each do
+        [2].each do
+          raise TestError
         end
-        code[lineno + 2] = ["          1", ".time", "\n"]
-        assert_equal({ code: code, line_number: lineno + 2 }, wrapper.source_extracts.first)
+      end
+    end", "app/views/tests/nested.html.erb", 2
+
+    test "#source_extracts works with nested template code" do
+      exception = begin _app_views_tests_nested_html_erb___1234_5678; rescue TestError => ex; ex; end
+
+      template = TestTemplate.new("_app_views_tests_nested_html_erb___1234_5678")
+      resolver = Data.define(:built_templates).new(built_templates: [template])
+
+      assert_called(ActionView::PathRegistry, :all_resolvers, nil, returns: [resolver]) do
+        wrapper = ExceptionWrapper.new(nil, TopErrorProxy.new(exception, 5))
+
+        extracts = wrapper.source_extracts
+        assert_equal({
+          code: { 1 => "translated @ _app_views_tests_nested_html_erb___1234_5678:5" },
+          line_number: 1,
+          trace: extracts[0][:trace]
+        }, extracts[0])
+        # extracts[1] is Array#each (unreliable backtrace across rubies)
+        assert_equal({
+          code: { 1 => "translated @ _app_views_tests_nested_html_erb___1234_5678:4" },
+          line_number: 1,
+          trace: extracts[2][:trace]
+        }, extracts[2])
+        # extracts[3] is Array#each (unreliable backtrace across rubies)
+        assert_equal({
+          code: { 1 => "translated @ _app_views_tests_nested_html_erb___1234_5678:3" },
+          line_number: 1,
+          trace: extracts[4][:trace]
+        }, extracts[4])
+      end
+    end
+
+    test "#source_extracts does not look up resolvers when no backtrace entry is in a template" do
+      exception = begin index; rescue TestError => ex; ex; end
+
+      assert_not_called(ActionView::PathRegistry, :all_resolvers) do
+        wrapper = ExceptionWrapper.new(nil, exception)
+
+        assert_equal exception.backtrace_locations.map(&:to_s), wrapper.source_extracts.map { |extract| extract[:trace].to_s }
+      end
+    end
+
+    test "#source_extracts maps the templates of a Template::Error without looking up resolvers" do
+      error = render_template_error(
+        "tests/show.html.erb" => "<%= render 'tests/item' %>",
+        "tests/_item.html.erb" => "<% [1].each do %><%= raise 'boom' %><% end %>"
+      )
+
+      assert_not_called(ActionView::PathRegistry, :all_resolvers) do
+        wrapper = ExceptionWrapper.new(nil, error)
+
+        assert_equal ["/tests/_item.html.erb", "/tests/show.html.erb"], template_paths(wrapper)
+        assert_equal ["/tests/_item.html.erb", "/tests/show.html.erb"], template_paths(wrapper.wrapped_causes.first)
+      end
+    end
+
+    test "#source_extracts maps a template from the resolvers when its error is not a Template::Error" do
+      template = ActionView::Template.new("<%= raise 'boom' %>", "virtual/template",
+        ActionView::Template.handler_for_extension(:erb), format: :html, locals: [], virtual_path: "custom/template")
+      error = begin
+        template.render(ActionView::Base.with_empty_template_cache.with_view_paths([]), {})
+      rescue ActionView::Template::Error => error
+        error
+      end
+      resolver = Data.define(:built_templates).new(built_templates: [template])
+
+      assert_called(ActionView::PathRegistry, :all_resolvers, nil, returns: [resolver]) do
+        wrapper = ExceptionWrapper.new(nil, error.cause)
+
+        assert_equal ["virtual/template"], template_paths(wrapper)
       end
     end
 
@@ -92,7 +291,11 @@ module ActionDispatch
       exception = begin index; rescue TestError => ex; ex; end
       wrapper = ExceptionWrapper.new(@cleaner, TopErrorProxy.new(exception, 1))
 
-      assert_equal [ "lib/file.rb:42:in `index'" ], wrapper.application_trace.map(&:to_s)
+      if RUBY_VERSION >= "3.4"
+        assert_equal [ "lib/file.rb:42:in 'ActionDispatch::ExceptionWrapperTest#index'" ], wrapper.application_trace.map(&:to_s)
+      else
+        assert_equal [ "lib/file.rb:42:in `index'" ], wrapper.application_trace.map(&:to_s)
+      end
     end
 
     test "#status_code returns 400 for Rack::Utils::ParameterTypeError" do
@@ -104,13 +307,13 @@ module ActionDispatch
     test "#rescue_response? returns false for an exception that's not in rescue_responses" do
       exception = RuntimeError.new
       wrapper = ExceptionWrapper.new(@cleaner, exception)
-      assert_equal false, wrapper.rescue_response?
+      assert_false wrapper.rescue_response?
     end
 
     test "#rescue_response? returns true for an exception that is in rescue_responses" do
       exception = ActionController::RoutingError.new("")
       wrapper = ExceptionWrapper.new(@cleaner, exception)
-      assert_equal true, wrapper.rescue_response?
+      assert_true wrapper.rescue_response?
     end
 
     test "#application_trace cannot be nil" do
@@ -160,30 +363,65 @@ module ActionDispatch
       exception = begin in_rack; rescue TestError => ex; TopErrorProxy.new(ex, 2); end
       wrapper = ExceptionWrapper.new(@cleaner, exception)
 
-      assert_equal({
-        "Application Trace" => [
-          exception_object_id: exception.object_id,
-          id: 0,
-          trace: "lib/file.rb:42:in `index'"
-        ],
-        "Framework Trace" => [
-          exception_object_id: exception.object_id,
-          id: 1,
-          trace: "/gems/rack.rb:43:in `in_rack'"
-        ],
-        "Full Trace" => [
-          {
+      if RUBY_VERSION >= "3.4"
+        assert_equal({
+          "Application Trace" => [
             exception_object_id: exception.object_id,
             id: 0,
-            trace: "lib/file.rb:42:in `index'"
-          },
-          {
+            trace: wrapper.source_extracts.first[:trace],
+            filtered_trace: "lib/file.rb:42:in 'ActionDispatch::ExceptionWrapperTest#index'"
+          ],
+          "Framework Trace" => [
             exception_object_id: exception.object_id,
             id: 1,
-            trace: "/gems/rack.rb:43:in `in_rack'"
-          }
-        ]
-      }.inspect, wrapper.traces.inspect)
+            trace: wrapper.source_extracts.second[:trace],
+            filtered_trace: "/gems/rack.rb:43:in 'ActionDispatch::ExceptionWrapperTest#in_rack'"
+          ],
+          "Full Trace" => [
+            {
+              exception_object_id: exception.object_id,
+              id: 0,
+              trace: wrapper.source_extracts.first[:trace],
+              filtered_trace: "lib/file.rb:42:in 'ActionDispatch::ExceptionWrapperTest#index'"
+            },
+            {
+              exception_object_id: exception.object_id,
+              id: 1,
+              trace: wrapper.source_extracts.second[:trace],
+              filtered_trace: "/gems/rack.rb:43:in 'ActionDispatch::ExceptionWrapperTest#in_rack'"
+            }
+          ]
+        }.inspect, wrapper.traces.inspect)
+      else
+        assert_equal({
+          "Application Trace" => [
+            exception_object_id: exception.object_id,
+            id: 0,
+            trace: wrapper.source_extracts.first[:trace],
+            filtered_trace: "lib/file.rb:42:in `index'"
+          ],
+          "Framework Trace" => [
+            exception_object_id: exception.object_id,
+            id: 1,
+            trace: wrapper.source_extracts.last[:trace],
+            filtered_trace: "/gems/rack.rb:43:in `in_rack'"
+          ],
+          "Full Trace" => [
+            {
+              exception_object_id: exception.object_id,
+              id: 0,
+              trace: wrapper.source_extracts.first[:trace],
+              filtered_trace: "lib/file.rb:42:in `index'"
+            },
+            {
+              exception_object_id: exception.object_id,
+              id: 1,
+              trace: wrapper.source_extracts.last[:trace],
+              filtered_trace: "/gems/rack.rb:43:in `in_rack'"
+            }
+          ]
+        }.inspect, wrapper.traces.inspect)
+      end
     end
 
     test "#show? returns false when using :rescuable and the exceptions is not rescuable" do
@@ -193,7 +431,7 @@ module ActionDispatch
       env = { "action_dispatch.show_exceptions" => :rescuable }
       request = ActionDispatch::Request.new(env)
 
-      assert_equal false, wrapper.show?(request)
+      assert_false wrapper.show?(request)
     end
 
     test "#show? returns true when using :rescuable and the exceptions is rescuable" do
@@ -203,7 +441,7 @@ module ActionDispatch
       env = { "action_dispatch.show_exceptions" => :rescuable }
       request = ActionDispatch::Request.new(env)
 
-      assert_equal true, wrapper.show?(request)
+      assert_true wrapper.show?(request)
     end
 
     test "#show? returns false when using :none and the exceptions is rescuable" do
@@ -213,7 +451,7 @@ module ActionDispatch
       env = { "action_dispatch.show_exceptions" => :none }
       request = ActionDispatch::Request.new(env)
 
-      assert_equal false, wrapper.show?(request)
+      assert_false wrapper.show?(request)
     end
 
     test "#show? returns true when using :all and the exceptions is not rescuable" do
@@ -223,37 +461,47 @@ module ActionDispatch
       env = { "action_dispatch.show_exceptions" => :all }
       request = ActionDispatch::Request.new(env)
 
-      assert_equal true, wrapper.show?(request)
+      assert_true wrapper.show?(request)
     end
 
-    test "#show? emits a deprecation when show_exceptions is true" do
-      exception = RuntimeError.new("")
-      wrapper = ExceptionWrapper.new(nil, exception)
-
-      env = { "action_dispatch.show_exceptions" => true }
-      request = ActionDispatch::Request.new(env)
-
-      msg = "Setting action_dispatch.show_exceptions to true is deprecated. Set to :all instead."
-      result = assert_deprecated(msg, ActionDispatch.deprecator) do
-        wrapper.show?(request)
+    private
+      def render_template_error(templates)
+        view_paths = ActionView::PathSet.new([ActionView::FixtureResolver.new(templates)])
+        ActionView::Base.with_empty_template_cache.with_view_paths(view_paths).render(template: "tests/show")
+      rescue ActionView::Template::Error => error
+        error
       end
 
-      assert_equal true, result
-    end
-
-    test "#show? emits a deprecation when show_exceptions is false" do
-      exception = RuntimeError.new("")
-      wrapper = ExceptionWrapper.new(nil, exception)
-
-      env = { "action_dispatch.show_exceptions" => false }
-      request = ActionDispatch::Request.new(env)
-
-      msg = "Setting action_dispatch.show_exceptions to false is deprecated. Set to :none instead."
-      result = assert_deprecated(msg, ActionDispatch.deprecator) do
-        wrapper.show?(request)
+      def template_paths(wrapper)
+        wrapper.source_extracts
+          .select { |extract| extract[:trace].is_a?(ExceptionWrapper::SourceMapLocation) }
+          .map { |extract| extract[:trace].path }.uniq.sort
       end
+  end
 
-      assert_equal false, result
+  class ExceptionWrapperRactorTest < ActiveSupport::TestCase
+    include ActiveSupport::Testing::Isolation
+    include ActiveSupport::Testing::RactorsAssertions
+
+    test "the rescue tables are readable from a non-main Ractor once shared" do
+      ActiveSupport::Ractors.make_shareable(ExceptionWrapper.rescue_responses)
+      ActiveSupport::Ractors.make_shareable(ExceptionWrapper.rescue_templates)
+      ActiveSupport::Ractors.make_shareable(ExceptionWrapper.wrapper_exceptions)
+      ActiveSupport::Ractors.make_shareable(ExceptionWrapper.silent_exceptions)
+
+      statuses = on_ractor {
+        [
+          ExceptionWrapper.rescue_responses["ActionController::RoutingError"],
+          ExceptionWrapper.rescue_templates["ActionController::RoutingError"],
+          ExceptionWrapper.wrapper_exceptions,
+          ExceptionWrapper.silent_exceptions,
+        ]
+      }
+
+      assert_equal :not_found, statuses[0]
+      assert_equal "routing_error", statuses[1]
+      assert_equal ExceptionWrapper.wrapper_exceptions, statuses[2]
+      assert_equal ExceptionWrapper.silent_exceptions, statuses[3]
     end
   end
 end

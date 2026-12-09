@@ -14,6 +14,11 @@ module RenderImplicitAction
   end
 
   class RenderImplicitActionTest < Rack::TestCase
+    draw do
+      get "/render_implicit_action/simple/hyphen-ated", to: "render_implicit_action/simple#hyphen-ated"
+      get "/render_implicit_action/simple/not_implemented", to: "render_implicit_action/simple#not_implemented"
+    end
+
     test "render a simple action with new explicit call to render" do
       get "/render_implicit_action/simple/hello_world"
 
@@ -50,10 +55,10 @@ module RenderImplicitAction
 
     test "available_action? does not allow File::SEPARATOR on the name" do
       action_name = %w(evil .. .. path).join(File::SEPARATOR)
-      assert_equal false, SimpleController.new.available_action?(action_name.to_sym)
+      assert_false SimpleController.new.available_action?(action_name.to_sym)
 
       action_name = %w(evil path).join(File::SEPARATOR)
-      assert_equal false, SimpleController.new.available_action?(action_name.to_sym)
+      assert_false SimpleController.new.available_action?(action_name.to_sym)
     end
   end
 end

@@ -8,6 +8,18 @@ class TagHelperTest < ActionView::TestCase
   tests ActionView::Helpers::TagHelper
 
   COMMON_DANGEROUS_CHARS = "&<>\"' %*+,/;=^|"
+  INVALID_TAG_CHARS = "> /"
+
+  class NameThatChangesWhenConverted
+    def initialize
+      @conversions = 0
+    end
+
+    def to_s
+      @conversions += 1
+      @conversions == 1 ? "first" : " "
+    end
+  end
 
   def test_tag
     assert_equal "<br />", tag("br")
@@ -26,16 +38,36 @@ class TagHelperTest < ActionView::TestCase
   end
 
   def test_tag_builder_void_tag_with_forced_content
-    assert_equal "<br>some content</br>", tag.br("some content")
+    assert_raises(ArgumentError) do
+      tag.br("some content")
+    end
+  end
+
+  def test_tag_builder_void_tag_with_empty_content
+    assert_raises(ArgumentError) do
+      tag.br("")
+    end
   end
 
   def test_tag_builder_self_closing_tag
     assert_equal "<svg><use href=\"#cool-icon\" /></svg>", tag.svg { tag.use("href" => "#cool-icon") }
     assert_equal "<svg><circle cx=\"5\" cy=\"5\" r=\"5\" /></svg>", tag.svg { tag.circle(cx: "5", cy: "5", r: "5") }
+    assert_equal "<animateMotion dur=\"10s\" repeatCount=\"indefinite\" />", tag.animate_motion(dur: "10s", repeatCount: "indefinite")
   end
 
   def test_tag_builder_self_closing_tag_with_content
-    assert_equal "<svg><circle><desc>A circle</desc></circle></svg>", tag.svg { tag.circle { tag.desc "A circle" } }
+    assert_equal "<svg><circle r=\"5\"><desc>A circle</desc></circle></svg>", tag.svg { tag.circle(r: "5") { tag.desc "A circle" } }
+  end
+
+  def test_tag_builder_defines_methods_to_build_html_elements
+    assert_respond_to tag, :div
+    assert_includes tag.public_methods, :div
+  end
+
+  def test_tag_builder_renders_unknown_html_elements
+    assert_respond_to tag, :turbo_frame
+
+    assert_equal "<turbo-frame id=\"rendered\">Rendered</turbo-frame>", tag.turbo_frame("Rendered", id: "rendered")
   end
 
   def test_tag_builder_is_singleton
@@ -86,6 +118,27 @@ class TagHelperTest < ActionView::TestCase
     assert_equal "<p included=\"\" />", tag("p", included: "")
   end
 
+  def test_tag_options_rejects_blank_key
+    assert_equal "<p />", tag("p", "" => "value")
+    assert_equal "<p />", tag("p", nil => "value")
+    assert_equal '<p class="a" />', tag("p", "" => "value", "class" => "a")
+    assert_equal '<p class="a" />', tag("p", nil => "value", "class" => "a")
+  end
+
+  def test_tag_options_rejects_blank_data_key
+    assert_equal "<p />", tag("p", data: { "" => "value" })
+    assert_equal "<p />", tag("p", data: { nil => "value" })
+    assert_equal '<p data-x="y" />', tag("p", data: { "" => "value", "x" => "y" })
+    assert_equal '<p data-x="y" />', tag("p", data: { nil => "value", "x" => "y" })
+  end
+
+  def test_tag_options_rejects_blank_aria_key
+    assert_equal "<p />", tag("p", aria: { "" => "value" })
+    assert_equal "<p />", tag("p", aria: { nil => "value" })
+    assert_equal '<p aria-x="y" />', tag("p", aria: { "" => "value", "x" => "y" })
+    assert_equal '<p aria-x="y" />', tag("p", aria: { nil => "value", "x" => "y" })
+  end
+
   def test_tag_builder_options_accepts_blank_option
     assert_equal "<p included=\"\"></p>", tag.p(included: "")
   end
@@ -108,6 +161,24 @@ class TagHelperTest < ActionView::TestCase
       tag.p(disabled: true, itemscope: true, multiple: true, readonly: true, allowfullscreen: true, seamless: true, typemustmatch: true, sortable: true, default: true, inert: true, truespeed: true, allowpaymentrequest: true, nomodule: true, playsinline: true)
   end
 
+  def test_tag_builder_options_converts_newer_html_boolean_options
+    assert_dom_equal '<template shadowrootmode="open" shadowrootclonable="shadowrootclonable" shadowrootcustomelementregistry="shadowrootcustomelementregistry"></template>',
+      tag.template(shadowrootmode: "open", shadowrootclonable: true, shadowrootcustomelementregistry: true, shadowrootdelegatesfocus: false, shadowrootserializable: false)
+    assert_dom_equal '<template shadowrootmode="open" shadowrootdelegatesfocus="shadowrootdelegatesfocus" shadowrootserializable="shadowrootserializable"></template>',
+      tag.template(shadowrootmode: "open", shadowrootdelegatesfocus: true, shadowrootserializable: true)
+    assert_dom_equal '<input type="color" alpha="alpha" />', tag.input(type: "color", alpha: true)
+    assert_dom_equal '<input type="color" />', tag.input(type: "color", alpha: false)
+    assert_dom_equal "<section></section>", tag.section(headingreset: false)
+  end
+
+  def test_tag_builder_options_hidden_with_keyword_value
+    assert_equal '<tr hidden="until-found"></tr>', tag.tr(hidden: "until-found")
+    assert_equal '<tr hidden="until-found"></tr>', tag.tr(hidden: :"until-found")
+    assert_equal '<tr hidden="hidden"></tr>', tag.tr(hidden: true)
+    assert_equal "<tr></tr>", tag.tr(hidden: false)
+    assert_equal '<div hidden="until-found"></div>', content_tag(:div, nil, "hidden" => "until-found")
+  end
+
   def test_tag_builder_with_options_builds_p_elements
     html = tag.with_options(id: "with-options") { |t| t.p("content") }
 
@@ -118,24 +189,25 @@ class TagHelperTest < ActionView::TestCase
     html_safe_str = '"'.html_safe
     assert_equal "<p value=\"&quot;\" />", tag("p", value: html_safe_str)
     assert_equal '"', html_safe_str
-    assert html_safe_str.html_safe?
+    assert_predicate html_safe_str, :html_safe?
   end
 
   def test_tag_with_dangerous_name
-    assert_equal "<#{"_" * COMMON_DANGEROUS_CHARS.size} />",
-                 tag(COMMON_DANGEROUS_CHARS)
-
-    assert_equal "<#{COMMON_DANGEROUS_CHARS} />",
-                 tag(COMMON_DANGEROUS_CHARS, nil, false, false)
+    INVALID_TAG_CHARS.each_char do |char|
+      tag_name = "asdf-#{char}"
+      assert_raise(ArgumentError, "expected #{tag_name.inspect} to be invalid") do
+        tag(tag_name)
+      end
+    end
   end
 
   def test_tag_builder_with_dangerous_name
-    escaped_dangerous_chars = "_" * COMMON_DANGEROUS_CHARS.size
-    assert_equal "<#{escaped_dangerous_chars}></#{escaped_dangerous_chars}>",
-                 tag.public_send(COMMON_DANGEROUS_CHARS.to_sym)
-
-    assert_equal "<#{COMMON_DANGEROUS_CHARS}></#{COMMON_DANGEROUS_CHARS}>",
-                 tag.public_send(COMMON_DANGEROUS_CHARS.to_sym, nil, escape: false)
+    INVALID_TAG_CHARS.each_char do |char|
+      tag_name = "asdf-#{char}".to_sym
+      assert_raise(ArgumentError, "expected #{tag_name.inspect} to be invalid") do
+        tag.public_send(tag_name)
+      end
+    end
   end
 
   def test_tag_with_dangerous_aria_attribute_name
@@ -183,6 +255,44 @@ class TagHelperTest < ActionView::TestCase
                  tag("the-name", { COMMON_DANGEROUS_CHARS => "the value" }, false, false)
   end
 
+  def test_tag_with_blank_attribute_name_generates_valid_markup
+    # https://hackerone.com/reports/3078929
+    html = tag("img", "src" => "/nonexistent.png", "" => "/onerror=alert(1)")
+    fragment = Nokogiri::HTML5::DocumentFragment.parse(html)
+    attrs = fragment.at_css("img").attribute_nodes.map(&:name)
+    assert_equal [ "src" ], attrs
+  end
+
+  def test_tag_with_whitespace_symbol_attribute_name_generates_valid_markup
+    # https://hackerone.com/reports/3904103
+    html = tag("img", "src" => "/nonexistent.png", :" " => "/onerror=alert(1)//")
+    fragment = Nokogiri::HTML5::DocumentFragment.parse(html)
+    attrs = fragment.at_css("img").attribute_nodes.map(&:name)
+    assert_equal [ "src" ], attrs
+  end
+
+  def test_tag_with_whitespace_symbol_data_attribute_name_is_skipped
+    assert_equal "<img />", tag("img", data: { " ": "/onerror=alert(1)//" })
+  end
+
+  def test_tag_with_whitespace_symbol_aria_attribute_name_is_skipped
+    assert_equal "<img />", tag("img", aria: { " ": "/onerror=alert(1)//" })
+  end
+
+  def test_tag_with_attribute_name_that_is_blank_before_conversion_is_skipped
+    assert_equal "<img />", tag("img", { false => "/onerror=alert(1)//" })
+    assert_equal "<img />", tag("img", { [] => "/onerror=alert(1)//" })
+    assert_equal "<img />", tag("img", { data: { false => "x" } })
+    assert_equal "<img />", tag("img", { aria: { false => "x" } })
+  end
+
+  def test_tag_with_attribute_name_that_changes_when_converted_generates_valid_markup
+    html = tag("img", "src" => "/nonexistent.png", NameThatChangesWhenConverted.new => "/onerror=alert(1)//")
+    fragment = Nokogiri::HTML5::DocumentFragment.parse(html)
+    attrs = fragment.at_css("img").attribute_nodes.map(&:name)
+    assert_equal [ "src", "first" ], attrs
+  end
+
   def test_tag_builder_with_dangerous_unknown_attribute_name
     escaped_dangerous_chars = "_" * COMMON_DANGEROUS_CHARS.size
     assert_equal "<the-name #{escaped_dangerous_chars}=\"the value\"></the-name>",
@@ -215,6 +325,26 @@ class TagHelperTest < ActionView::TestCase
     assert_equal "<p><script>evil_js</script></p>",
                  tag.p("<script>evil_js</script>", escape: false)
     assert_equal '<input pattern="\w+">', tag.input(pattern: /\w+/)
+  end
+
+  def test_tags_can_be_appended_to_without_changing_later_tags
+    [
+      -> { content_tag(:div, "Content", class: "card") },
+      -> { tag.div("Content", id: "post_1", class: "card") },
+      -> { tag.input(type: "hidden", name: "authenticity_token") },
+      -> { tag("input", type: "hidden", name: "authenticity_token") },
+    ].each do |build|
+      html = build.call
+      original = String.new(html)
+
+      assert_not_predicate html, :frozen?
+      html << "<b>"
+      html.safe_concat("<i>")
+
+      assert_equal original + "&lt;b&gt;<i>", html
+      assert_predicate html, :html_safe?
+      assert_equal original, build.call
+    end
   end
 
   def test_tag_builder_nested
@@ -426,6 +556,24 @@ class TagHelperTest < ActionView::TestCase
     assert_equal "<p class=\"song play>\">limelight</p>", str
   end
 
+  def test_content_tag_with_invalid_html_tag
+    invalid_tags = ["12p", "", "image file", "div/", "my>element", "_header"]
+    invalid_tags.each do |tag_name|
+      assert_raise(ArgumentError, "expected #{tag_name.inspect} to be invalid") do
+        content_tag(tag_name)
+      end
+    end
+  end
+
+  def test_tag_with_invalid_html_tag
+    invalid_tags = ["12p", "", "image file", "div/", "my>element", "_header"]
+    invalid_tags.each do |tag_name|
+      assert_raise(ArgumentError, "expected #{tag_name.inspect} to be invalid") do
+        tag(tag_name)
+      end
+    end
+  end
+
   def test_tag_builder_with_unescaped_conditional_hash_classes
     str = tag.p "limelight", class: { "song": true, "play>": true }, escape: false
     assert_equal "<p class=\"song play>\">limelight</p>", str
@@ -450,7 +598,40 @@ class TagHelperTest < ActionView::TestCase
       assert_equal "song", helper.("song", "song")
       assert_equal "song", helper.("song song")
       assert_equal "song", helper.("song\nsong")
+      assert_equal "song play", helper.(Set["song", { play: true, hidden: false }])
+      assert_equal "1..2", helper.(1..2)
+      assert_equal "1..2", helper.([1..2])
     end
+  end
+
+  def test_set_class_attributes
+    classes = Set["song", { "play>" => true, hidden: false }, nil]
+    assert_equal '<p class="song play&gt;"></p>', tag.p(class: classes)
+    assert_equal '<p class="song play&gt;">limelight</p>', content_tag("p", "limelight", class: classes)
+    assert_equal '<p class="song play&gt;" />', tag("p", class: classes)
+    assert_equal '<p class="song play>"></p>', tag.p(class: classes, escape: false)
+    assert_equal '<p class=""></p>', tag.p(class: Set.new)
+    assert_equal '<p class="before song play&gt;"></p>', tag.p(class: ["before", classes])
+    assert_equal '<p class="song play>"></p>', tag.p(class: [classes], escape: false)
+    assert_equal '<p title="song play&gt;"></p>', tag.p(title: Set["song", "play>"])
+    assert_equal '<p title="song play>"></p>', tag.p(title: Set["song", "play>"], escape: false)
+  end
+
+  def test_class_attribute_preserves_scalar_values
+    collection = Class.new do
+      include Enumerable
+      def each(&block) = ["song", "play"].each(&block)
+      def to_s = "collection"
+    end.new
+
+    assert_equal '<p class="false"></p>', tag.p(class: false)
+    assert_equal '<p class=" "></p>', tag.p(class: " ")
+    assert_equal '<p class="song"></p>', tag.p(class: /song/)
+    assert_equal '<p class="1..2"></p>', tag.p(class: 1..2)
+    assert_equal '<p class="1..2"></p>', tag.p(class: [1..2])
+    assert_equal '<p class="collection"></p>', tag.p(class: collection)
+    assert_equal "collection", class_names(collection)
+    assert_equal '<p title="1..2"></p>', tag.p(title: 1..2)
   end
 
   def test_token_list_and_class_names_returns_an_html_safe_string
@@ -481,9 +662,23 @@ class TagHelperTest < ActionView::TestCase
       content_tag("p", "limelight", data: { number: 1, string: "hello", string_with_quotes: 'double"quote"party"' })
   end
 
+  def test_content_tag_with_both_argument_and_block
+    assert_dom_equal "<p>limelight shines!</p>", tag.p("limelight") { " shines!" }
+  end
+
+  def test_content_tag_with_nested_html_attributes
+    assert_dom_equal '<p hx-number="1" hx-string="hello" hx-string-with-quotes="double&quot;quote&quot;party&quot;" hx-data="{&quot;open&quot;:false}"></p>',
+      content_tag("p", "", hx: { number: 1, string: "hello", string_with_quotes: 'double"quote"party"', data: { open: false } })
+  end
+
   def test_tag_builder_with_data_attributes
     assert_dom_equal '<p data-number="1" data-string="hello" data-string-with-quotes="double&quot;quote&quot;party&quot;">limelight</p>',
       tag.p("limelight", data: { number: 1, string: "hello", string_with_quotes: 'double"quote"party"' })
+  end
+
+  def test_tag_builder_with_nested_html_attributes
+    assert_dom_equal '<p hx-number="1" hx-string="hello" hx-string-with-quotes="double&quot;quote&quot;party&quot;" hx-data="{&quot;open&quot;:false}"></p>',
+      tag.p("", hx: { number: 1, string: "hello", string_with_quotes: 'double"quote"party"', data: { open: false } })
   end
 
   def test_cdata_section
@@ -530,6 +725,14 @@ class TagHelperTest < ActionView::TestCase
 
   def test_tag_attributes_empty
     assert_equal %(<input type="text" >), render_erb(%(<input type="text" <%= tag.attributes({}) %>>))
+  end
+
+  def test_tag_attributes_empty_double_splat
+    assert_equal %(<input type="text" >), render_erb(%(<% options = {} %><input type="text" <%= tag.attributes(**options) %>>))
+  end
+
+  def test_tag_attributes_without_arguments
+    assert_equal %(<input type="text" >), render_erb(%(<input type="text" <%= tag.attributes %>>))
   end
 
   def test_tag_honors_html_safe_for_param_values

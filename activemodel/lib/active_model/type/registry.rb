@@ -13,23 +13,19 @@ module ActiveModel
       end
 
       def register(type_name, klass = nil, &block)
-        unless block_given?
-          block = proc { |_, *args| klass.new(*args) }
-          block.ruby2_keywords if block.respond_to?(:ruby2_keywords)
-        end
+        block ||= proc { |_, *args, **kwargs| klass.new(*args, **kwargs) }
         registrations[type_name] = block
       end
 
-      def lookup(symbol, *args)
+      def lookup(symbol, ...)
         registration = registrations[symbol]
 
         if registration
-          registration.call(symbol, *args)
+          registration.call(symbol, ...)
         else
           raise ArgumentError, "Unknown type #{symbol.inspect}"
         end
       end
-      ruby2_keywords(:lookup)
 
       private
         attr_reader :registrations

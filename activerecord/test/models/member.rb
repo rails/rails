@@ -14,6 +14,7 @@ class Member < ActiveRecord::Base
   has_one :member_detail, inverse_of: false
   has_one :organization, through: :member_detail
   has_one :organization_without_joins, through: :member_detail, disable_joins: true, source: :organization
+  has_one :scoped_organization_without_joins, -> { select(:id, :name).readonly.strict_loading }, through: :member_detail, disable_joins: true, source: :organization
   belongs_to :member_type
 
   has_many :nested_member_types, through: :member_detail, source: :member_type
@@ -32,8 +33,10 @@ class Member < ActiveRecord::Base
   has_many :favorite_memberships, -> { where(favorite: true) }, class_name: "Membership"
   has_many :clubs, through: :favorite_memberships
 
-  has_many :tenant_memberships
-  has_many :tenant_clubs, through: :tenant_memberships, class_name: "Club", source: :club
+  has_many :memberships_with_default_scope_method,
+    class_name: "MembershipWithDefaultScopeMethod"
+  has_many :clubs_with_default_scope_method,
+    through: :memberships_with_default_scope_method, class_name: "Club", source: :club
 
   has_one :club_through_many, through: :favorite_memberships, source: :club
 
@@ -42,6 +45,13 @@ class Member < ActiveRecord::Base
 
   scope :unnamed, -> { where(name: nil)  }
   scope :with_member_type_id, -> (id) { where(member_type_id: id) }
+end
+
+class SimpleMember < ActiveRecord::Base
+  self.table_name = "members"
+
+  has_many :memberships
+  has_many :clubs, through: :memberships
 end
 
 class SelfMember < ActiveRecord::Base

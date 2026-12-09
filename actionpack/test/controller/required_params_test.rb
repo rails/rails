@@ -26,20 +26,12 @@ class ActionControllerRequiredParamsTest < ActionController::TestCase
     error = assert_raise ActionController::ParameterMissing do
       post :create, params: { boko: { name: "Mjallo!" } }
     end
-    if error.respond_to?(:detailed_message)
-      assert_match "Did you mean?", error.detailed_message
-    else
-      assert_match "Did you mean?", error.message
-    end
+    assert_match "Did you mean?", error.detailed_message
 
     error = assert_raise ActionController::ParameterMissing do
       post :create, params: { book: { naem: "Mjallo!" } }
     end
-    if error.respond_to?(:detailed_message)
-      assert_match "Did you mean?", error.detailed_message
-    else
-      assert_match "Did you mean?", error.message
-    end
+    assert_match "Did you mean?", error.detailed_message
   end
 
   test "required parameters that are present will not raise" do
@@ -55,7 +47,7 @@ end
 
 class ParametersRequireTest < ActiveSupport::TestCase
   test "required parameters should accept and return false value" do
-    assert_equal(false, ActionController::Parameters.new(person: false).require(:person))
+    assert_false(ActionController::Parameters.new(person: false).require(:person))
   end
 
   test "required parameters must not be nil" do

@@ -3,6 +3,7 @@
 require_relative "../../abstract_unit"
 require "active_support/core_ext/object/to_query"
 require "active_support/core_ext/string/output_safety"
+require "uri"
 
 class ToQueryTest < ActiveSupport::TestCase
   def test_simple_conversion
@@ -48,7 +49,25 @@ class ToQueryTest < ActiveSupport::TestCase
   end
 
   def test_empty_array
-    assert_equal "person%5B%5D=", [].to_query("person")
+    assert_equal "person%5B%5D", [].to_query("person")
+  end
+
+  def test_array_with_empty_hash
+    assert_query_equal "a%5B%5D=1&a%5B%5D=2", a: [1, {}, 2]
+  end
+
+  def test_array_with_empty_array
+    assert_query_equal "a%5B%5D=1&a%5B%5D=2", a: [1, [], 2]
+  end
+
+  def test_nested_values_with_an_empty_query_are_skipped
+    assert_query_equal "a%5B%5D=1&a%5B%5D=2", a: [1, [[]], { b: {} }, 2]
+    assert_query_equal "c=1", a: [[]], b: { d: [{}] }, c: 1
+  end
+
+  def test_nil_false_and_blank_values_in_arrays_are_kept
+    assert_equal "a%5B%5D&a%5B%5D=false&a%5B%5D=&b=1",
+      { a: [nil, false, "", [[]]], b: 1 }.to_query
   end
 
   def test_nested_empty_hash
@@ -58,7 +77,7 @@ class ToQueryTest < ActiveSupport::TestCase
       a: 1, b: { c: 3, d: {} }
     assert_query_equal "",
       a: { b: { c: {} } }
-    assert_query_equal "b%5Bc%5D=false&b%5Be%5D=&b%5Bf%5D=&p=12",
+    assert_query_equal "b%5Bc%5D=false&b%5Be%5D&b%5Bf%5D=&p=12",
       p: 12, b: { c: false, e: nil, f: "" }
     assert_query_equal "b%5Bc%5D=3&b%5Bf%5D=",
       b: { c: 3, k: {}, f: "" }

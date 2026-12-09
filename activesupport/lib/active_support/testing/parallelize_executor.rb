@@ -3,12 +3,14 @@
 module ActiveSupport
   module Testing
     class ParallelizeExecutor # :nodoc:
-      attr_reader :size, :parallelize_with, :threshold
+      attr_reader :size, :parallelize_with, :threshold, :work_stealing
 
-      def initialize(size:, with:, threshold: ActiveSupport.test_parallelization_threshold)
+      def initialize(size:, with:, threshold: ActiveSupport.test_parallelization_threshold, work_stealing: false)
         @size = size
         @parallelize_with = with
         @threshold = threshold
+        @work_stealing = work_stealing
+        @parallelized = false
       end
 
       def start
@@ -34,10 +36,13 @@ module ActiveSupport
         def build_parallel_executor
           case parallelize_with
           when :processes
-            Testing::Parallelization.new(size)
+            Testing::Parallelization.new(size, work_stealing: work_stealing)
           when :threads
             ActiveSupport::TestCase.lock_threads = false if defined?(ActiveSupport::TestCase.lock_threads)
-            Minitest::Parallel::Executor.new(size)
+            distributor = (work_stealing ? Testing::Parallelization::RoundRobinWorkStealingDistributor : Testing::Parallelization::RoundRobinDistributor).new \
+              worker_count: size
+
+            Testing::Parallelization::ThreadPoolExecutor.new(size: size, distributor: distributor)
           else
             raise ArgumentError, "#{parallelize_with} is not a supported parallelization executor."
           end
@@ -49,11 +54,15 @@ module ActiveSupport
         end
 
         def parallelized?
-          @parallelized if defined?(@parallelized)
+          @parallelized
         end
 
         def should_parallelize?
-          ENV["PARALLEL_WORKERS"] || tests_count > threshold
+          (ENV["PARALLEL_WORKERS"] || tests_count > threshold) && many_workers?
+        end
+
+        def many_workers?
+          size > 1
         end
 
         def tests_count
@@ -67,7 +76,7 @@ module ActiveSupport
         def execution_info
           if parallelized?
             "Running #{tests_count} tests in parallel using #{parallel_executor.size} #{parallelize_with}"
-          else
+          elsif many_workers?
             "Running #{tests_count} tests in a single process (parallelization threshold is #{threshold})"
           end
         end

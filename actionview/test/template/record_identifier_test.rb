@@ -30,6 +30,11 @@ class RecordIdentifierTest < ActiveSupport::TestCase
     assert_equal "#{@singular}_1", dom_id(@record)
   end
 
+  def test_dom_id_with_composite_primary_key_record
+    record = Cpk::Book.new(id: [1, 123])
+    assert_equal("cpk_book_1_123", dom_id(record))
+  end
+
   def test_dom_id_with_prefix
     @record.save
     assert_equal "edit_#{@singular}_1", dom_id(@record, :edit)
@@ -50,6 +55,16 @@ class RecordIdentifierTest < ActiveSupport::TestCase
 
   def test_dom_class_as_singleton_method
     assert_equal @singular, ActionView::RecordIdentifier.dom_class(@record)
+  end
+
+  def test_dom_target_with_multiple_objects
+    @record.save
+    assert_equal "foo_bar_comment_comment_1_new_comment", dom_target(:foo, "bar", @klass, @record, @klass.new)
+  end
+
+  def test_dom_target_as_singleton_method
+    @record.save
+    assert_equal "#{@singular}_#{@record.id}", ActionView::RecordIdentifier.dom_target(@record)
   end
 end
 
@@ -83,6 +98,12 @@ class RecordIdentifierWithoutActiveModelTest < ActiveSupport::TestCase
     assert_equal "edit_airplane_1", dom_id(@record, :edit)
   end
 
+  def test_dom_id_raises_useful_error_when_passed_nil
+    assert_raises ArgumentError do
+      ActionView::RecordIdentifier.dom_id(nil)
+    end
+  end
+
   def test_dom_class
     assert_equal "airplane", dom_class(@record)
   end
@@ -98,5 +119,15 @@ class RecordIdentifierWithoutActiveModelTest < ActiveSupport::TestCase
 
   def test_dom_class_as_singleton_method
     assert_equal "airplane", ActionView::RecordIdentifier.dom_class(@record)
+  end
+
+  def test_dom_target_with_multiple_objects
+    @record.save
+    assert_equal "foo_bar_airplane_airplane_1_new_airplane", dom_target(:foo, "bar", @klass, @record, @klass.new)
+  end
+
+  def test_dom_target_as_singleton_method
+    @record.save
+    assert_equal "airplane_1", ActionView::RecordIdentifier.dom_target(@record)
   end
 end

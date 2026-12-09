@@ -38,6 +38,14 @@ class CustomDeliveryMailer < TestHelperMailer
   self.delivery_job = CustomDeliveryJob
 end
 
+class CustomQueueDeliveryJob < ActionMailer::MailDeliveryJob
+  queue_as :delivery_job_queue
+end
+
+class CustomQueueDeliveryMailer < TestHelperMailer
+  self.delivery_job = CustomQueueDeliveryJob
+end
+
 class CustomQueueMailer < TestHelperMailer
   self.deliver_later_queue_name = :custom_queue
 end
@@ -95,16 +103,17 @@ class TestHelperMailerTest < ActionMailer::TestCase
     end
   end
 
-  def test_assert_emails_returns_the_emails_that_were_sent_if_a_block_is_given
+  def test_capture_emails
     assert_nothing_raised do
-      email = assert_emails 1 do
+      emails = capture_emails do
         TestHelperMailer.test.deliver_now
       end
+      email = emails.first
       assert_instance_of Mail::Message, email
       assert_equal "Hello, Earth", email.body.to_s
       assert_equal "Hi!", email.subject
 
-      emails = assert_emails 2 do
+      emails = capture_emails do
         TestHelperMailer.test.deliver_now
         TestHelperMailer.test.deliver_now
       end
@@ -375,6 +384,21 @@ class TestHelperMailerTest < ActionMailer::TestCase
     end
   end
 
+  def test_assert_enqueued_email_with_when_queue_name_prefix_is_configured
+    previous_prefix = ActiveJob::Base.queue_name_prefix
+    ActiveJob::Base.queue_name_prefix = "prefix"
+
+    assert_nothing_raised do
+      assert_enqueued_email_with TestHelperMailer, :test do
+        silence_stream($stdout) do
+          TestHelperMailer.test.deliver_later
+        end
+      end
+    end
+  ensure
+    ActiveJob::Base.queue_name_prefix = previous_prefix
+  end
+
   def test_assert_enqueued_email_with_when_mailer_has_custom_deliver_later_queue
     assert_nothing_raised do
       assert_enqueued_email_with CustomQueueMailer, :test do
@@ -396,6 +420,16 @@ class TestHelperMailerTest < ActionMailer::TestCase
       assert_enqueued_email_with CustomDeliveryMailer, :test do
         silence_stream($stdout) do
           CustomDeliveryMailer.test.deliver_later
+        end
+      end
+    end
+  end
+
+  def test_assert_enqueued_email_with_when_delivery_job_defines_its_own_queue
+    assert_nothing_raised do
+      assert_enqueued_email_with CustomQueueDeliveryMailer, :test do
+        silence_stream($stdout) do
+          CustomQueueDeliveryMailer.test.deliver_later
         end
       end
     end
@@ -431,11 +465,9 @@ class TestHelperMailerTest < ActionMailer::TestCase
 
   def test_assert_enqueued_email_with_with_parameterized_args
     assert_nothing_raised do
-      assert_deprecated(ActionMailer.deprecator) do
-        assert_enqueued_email_with TestHelperMailer, :test_parameter_args, args: { all: "good" } do
-          silence_stream($stdout) do
-            TestHelperMailer.with(all: "good").test_parameter_args.deliver_later
-          end
+      assert_enqueued_email_with TestHelperMailer, :test_parameter_args, params: { all: "good" } do
+        silence_stream($stdout) do
+          TestHelperMailer.with(all: "good").test_parameter_args.deliver_later
         end
       end
     end
@@ -486,9 +518,7 @@ class TestHelperMailerTest < ActionMailer::TestCase
       silence_stream($stdout) do
         TestHelperMailer.with(all: "good").test_parameter_args.deliver_later
       end
-      assert_deprecated(ActionMailer.deprecator) do
-        assert_enqueued_email_with TestHelperMailer, :test_parameter_args, args: { all: "good" }
-      end
+      assert_enqueued_email_with TestHelperMailer, :test_parameter_args, params: { all: "good" }
     end
   end
 

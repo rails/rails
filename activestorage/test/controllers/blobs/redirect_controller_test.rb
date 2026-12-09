@@ -19,13 +19,25 @@ class ActiveStorage::Blobs::RedirectControllerTest < ActionDispatch::Integration
     assert_equal "max-age=300, private", response.headers["Cache-Control"]
   end
 
-  test "signed ID within expiration date" do
+  test "signed ID within expiration duration" do
     get rails_storage_redirect_url(@blob, expires_in: 1.minute)
     assert_redirected_to(/racecar\.jpg/)
   end
 
-  test "Expired signed ID" do
+  test "Expired signed ID within expiration duration" do
     url = rails_storage_redirect_url(@blob, expires_in: 1.minute)
+    travel 2.minutes
+    get url
+    assert_response :not_found
+  end
+
+  test "signed ID within expiration time" do
+    get rails_storage_redirect_url(@blob, expires_at: 1.minute.from_now)
+    assert_redirected_to(/racecar\.jpg/)
+  end
+
+  test "Expired signed ID within expiration time" do
+    url = rails_storage_redirect_url(@blob, expires_at: 1.minute.from_now)
     travel 2.minutes
     get url
     assert_response :not_found
@@ -61,17 +73,6 @@ class ActiveStorage::Blobs::RedirectControllerWithOpenRedirectTest < ActionDispa
     test "showing existing blob stored in s3" do
       with_raise_on_open_redirects(:s3) do
         blob = create_file_blob filename: "racecar.jpg", service_name: :s3
-
-        get rails_storage_redirect_url(blob)
-        assert_redirected_to(/racecar\.jpg/)
-      end
-    end
-  end
-
-  if SERVICE_CONFIGURATIONS[:azure]
-    test "showing existing blob stored in azure" do
-      with_raise_on_open_redirects(:azure) do
-        blob = create_file_blob filename: "racecar.jpg", service_name: :azure
 
         get rails_storage_redirect_url(blob)
         assert_redirected_to(/racecar\.jpg/)

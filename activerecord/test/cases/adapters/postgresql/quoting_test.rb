@@ -7,16 +7,16 @@ module ActiveRecord
     class PostgreSQLAdapter
       class QuotingTest < ActiveRecord::PostgreSQLTestCase
         def setup
-          @conn = ActiveRecord::Base.connection
+          @conn = ActiveRecord::Base.lease_connection
           @raise_int_wider_than_64bit = ActiveRecord.raise_int_wider_than_64bit
         end
 
         def test_type_cast_true
-          assert_equal true, @conn.type_cast(true)
+          assert_true @conn.type_cast(true)
         end
 
         def test_type_cast_false
-          assert_equal false, @conn.type_cast(false)
+          assert_false @conn.type_cast(false)
         end
 
         def test_quote_float_nan
@@ -27,6 +27,18 @@ module ActiveRecord
         def test_quote_float_infinity
           infinity = 1.0 / 0
           assert_equal "'Infinity'", @conn.quote(infinity)
+        end
+
+        def test_quote_integer
+          assert_equal "42", @conn.quote(42)
+        end
+
+        def test_quote_big_decimal
+          assert_equal "4.2", @conn.quote(BigDecimal("4.2"))
+        end
+
+        def test_quote_rational
+          assert_equal "3/4", @conn.quote(Rational(3, 4))
         end
 
         def test_quote_range
@@ -44,6 +56,25 @@ module ActiveRecord
         def test_quote_table_name_with_spaces
           value = "user posts"
           assert_equal "\"user posts\"", @conn.quote_table_name(value)
+        end
+
+        def test_quote_string
+          assert_equal "''", @conn.quote_string("'")
+        end
+
+        def test_quote_column_name
+          [@conn, @conn.class].each do |adapter|
+            assert_equal '"foo"', adapter.quote_column_name("foo")
+            assert_equal '"hel""lo"', adapter.quote_column_name(%{hel"lo})
+          end
+        end
+
+        def test_quote_table_name
+          [@conn, @conn.class].each do |adapter|
+            assert_equal '"foo"', adapter.quote_table_name("foo")
+            assert_equal '"foo"."bar"', adapter.quote_table_name("foo.bar")
+            assert_equal '"hel""lo.wol\\d"', adapter.quote_column_name('hel"lo.wol\\d')
+          end
         end
 
         def test_raise_when_int_is_wider_than_64bit
@@ -71,6 +102,14 @@ module ActiveRecord
           value = 9223372036854775807 + 1
           assert_equal "9223372036854775808", @conn.quote(value)
           ActiveRecord.raise_int_wider_than_64bit = @raise_int_wider_than_64bit
+        end
+
+        def test_quoted_table_names_are_not_cached_when_the_name_is_too_large_but_its_quoted_form_is_not
+          name = "\"users\".\"id\".#{"x" * 4_096}"
+
+          assert_no_difference -> { PostgreSQLAdapter::QUOTED_TABLE_NAMES.size } do
+            assert_equal '"users"."id"', PostgreSQLAdapter.quote_table_name(name)
+          end
         end
       end
     end

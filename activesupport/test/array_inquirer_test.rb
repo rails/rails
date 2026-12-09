@@ -15,19 +15,32 @@ class ArrayInquirerTest < ActiveSupport::TestCase
   end
 
   def test_any
-    assert @array_inquirer.any?(:mobile, :desktop)
-    assert @array_inquirer.any?(:watch, :tablet)
-    assert_not @array_inquirer.any?(:desktop, :watch)
+    assert_true @array_inquirer.any?(:mobile, :desktop)
+    assert_true @array_inquirer.any?(:watch, :tablet)
+    assert_false @array_inquirer.any?(:desktop, :watch)
   end
 
   def test_any_string_symbol_mismatch
-    assert @array_inquirer.any?("mobile")
-    assert @array_inquirer.any?(:api)
+    assert_true @array_inquirer.any?("mobile")
+    assert_true @array_inquirer.any?(:api)
+  end
+
+  def test_any_without_candidates
+    assert_true @array_inquirer.any?
+    assert_false ActiveSupport::ArrayInquirer.new([]).any?
+  end
+
+  def test_any_with_string_like_candidates
+    candidate = Struct.new(:to_sym, :to_s)
+
+    assert_true @array_inquirer.any?(candidate.new(:mobile, "mobile"))
+    assert_true @array_inquirer.any?(candidate.new(:api, "api"))
+    assert_false @array_inquirer.any?(candidate.new(:desktop, "desktop"))
   end
 
   def test_any_with_block
-    assert @array_inquirer.any? { |v| v == :mobile }
-    assert_not @array_inquirer.any? { |v| v == :desktop }
+    assert_true @array_inquirer.any? { |v| v == :mobile }
+    assert_false @array_inquirer.any? { |v| v == :desktop }
   end
 
   def test_respond_to
@@ -55,7 +68,7 @@ class ArrayInquirerTest < ActiveSupport::TestCase
   ensure
     Array.class_eval do
       undef_method :respond_to_missing?
-      def respond_to_missing?(name, include_private = false) # rubocop:disable Lint/DuplicateMethods
+      def respond_to_missing?(name, include_private = false)
         super
       end
     end

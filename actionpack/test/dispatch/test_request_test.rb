@@ -51,7 +51,7 @@ class TestRequestTest < ActiveSupport::TestCase
 
   test "does not complain when there is no application config" do
     req = ActionDispatch::TestRequest.create({})
-    assert_equal false, req.env.empty?
+    assert_false req.env.empty?
   end
 
   test "default remote address is 0.0.0.0" do
@@ -84,6 +84,25 @@ class TestRequestTest < ActiveSupport::TestCase
     assert_equal "GoogleBot", req.user_agent
   end
 
+  test "host and port setters take effect after the host was read" do
+    req = ActionDispatch::TestRequest.create
+    assert_equal "test.host", req.host
+
+    req.host = "example.com:8080"
+    assert_equal "example.com", req.host
+    assert_equal 8080, req.port
+    assert_equal "example.com:8080", req.host_with_port
+
+    req.host = "example.com"
+    req.port = 8443
+    assert_equal "example.com", req.host
+    assert_equal 80, req.port
+
+    req.delete_header("HTTP_HOST")
+    req.port = 8443
+    assert_equal 8443, req.port
+  end
+
   test "request_method getter and setter" do
     req = ActionDispatch::TestRequest.create
     req.request_method # to reproduce bug caused by memoization
@@ -91,25 +110,28 @@ class TestRequestTest < ActiveSupport::TestCase
     assert_equal "POST", req.request_method
   end
 
-  test "setter methods" do
+  test "setter methods work and do not change Rack SPEC conformity" do
     req = ActionDispatch::TestRequest.create({})
     get = "GET"
 
     [
-      "request_method=", "host=", "request_uri=", "path=", "if_modified_since=", "if_none_match=",
+      "request_method=", "host=", "request_uri=", "if_modified_since=", "if_none_match=",
       "remote_addr=", "user_agent=", "accept="
     ].each do |method|
       req.send(method, get)
     end
 
-    req.port = 8080
+    req.path = "/get"
+    req.port = "8080"
     req.accept = "hello goodbye"
+
+    Rack::Lint.new(->(_) { [200, {}, []] }).call(req.env)
 
     assert_equal(get, req.get_header("REQUEST_METHOD"))
     assert_equal(get, req.get_header("HTTP_HOST"))
-    assert_equal(8080, req.get_header("SERVER_PORT"))
+    assert_equal("8080", req.get_header("SERVER_PORT"))
     assert_equal(get, req.get_header("REQUEST_URI"))
-    assert_equal(get, req.get_header("PATH_INFO"))
+    assert_equal("/get", req.get_header("PATH_INFO"))
     assert_equal(get, req.get_header("HTTP_IF_MODIFIED_SINCE"))
     assert_equal(get, req.get_header("HTTP_IF_NONE_MATCH"))
     assert_equal(get, req.get_header("REMOTE_ADDR"))

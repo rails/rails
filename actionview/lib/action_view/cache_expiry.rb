@@ -3,23 +3,29 @@
 module ActionView
   module CacheExpiry # :nodoc: all
     class ViewReloader
-      def initialize(watcher:, &block)
+      def self.create(watcher:)
+        reloader = new(watcher: watcher)
+        ActionView::PathRegistry.file_system_resolver_hooks << reloader.hook
+        reloader
+      end
+
+      def initialize(watcher:)
         @mutex = Mutex.new
         @watcher_class = watcher
         @watched_dirs = nil
         @watcher = nil
         @previous_change = false
-
-        rebuild_watcher
-
-        ActionView::PathRegistry.file_system_resolver_hooks << method(:rebuild_watcher)
+        @hook = method(:rebuild_watcher)
       end
 
       def updated?
-        @previous_change || @watcher.updated?
+        build_watcher unless @watcher
+        @previous_change || @watcher&.updated?
       end
 
       def execute
+        return unless @watcher
+
         watcher = nil
         @mutex.synchronize do
           @previous_change = false
@@ -28,17 +34,38 @@ module ActionView
         watcher.execute
       end
 
+      def rebuild_watcher
+        return unless @watcher
+        build_watcher
+      end
+
+      # Remove this reloader's hook from PathRegistry so forked processes that
+      # clear reloaders stop triggering filesystem scans on prepend_view_path.
+      def deactivate
+        ActionView::PathRegistry.file_system_resolver_hooks.delete(@hook)
+        @watcher = nil
+        @watched_dirs = nil
+      end
+
+      # The bound method reference for rebuild_watcher.
+      attr_reader :hook
+
       private
         def reload!
           ActionView::LookupContext::DetailsKey.clear
         end
 
-        def rebuild_watcher
+        def build_watcher
           @mutex.synchronize do
+            new_dirs = dirs_to_watch
+
+            # Skip the build entirely if there are no view paths to watch and we have not built a watcher yet.
+            return if new_dirs.empty? && @watcher.nil?
+
             old_watcher = @watcher
 
-            if @watched_dirs != dirs_to_watch
-              @watched_dirs = dirs_to_watch
+            if @watched_dirs != new_dirs
+              @watched_dirs = new_dirs
               new_watcher = @watcher_class.new([], @watched_dirs) do
                 reload!
               end

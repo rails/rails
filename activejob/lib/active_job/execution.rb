@@ -1,14 +1,14 @@
 # frozen_string_literal: true
 
 require "active_support/rescuable"
-require "active_job/arguments"
 
 module ActiveJob
-  # = Active Job \Execution
+  # Active Job \Execution
+  # =====================
   #
   # Provides methods to execute jobs immediately, and wraps job execution so
   # that exceptions configured with
-  # {rescue_from}[rdoc-ref:ActiveSupport::Rescuable::ClassMethods#rescue_from]
+  # [rescue_from](rdoc-ref:ActiveSupport::Rescuable::ClassMethods#rescue_from)
   # are handled.
   module Execution
     extend ActiveSupport::Concern
@@ -18,7 +18,9 @@ module ActiveJob
     module ClassMethods
       # Performs the job immediately.
       #
-      #   MyJob.perform_now("mike")
+      # ```
+      # MyJob.perform_now("mike")
+      # ```
       #
       def perform_now(...)
         job_or_instantiate(...).perform_now
@@ -34,24 +36,35 @@ module ActiveJob
 
     # Performs the job immediately. The job is not sent to the queuing adapter
     # but directly executed by blocking the execution of others until it's finished.
-    # +perform_now+ returns the value of your job's +perform+ method.
+    # `perform_now` returns the value of your job's `perform` method.
     #
-    #   class MyJob < ActiveJob::Base
-    #     def perform
-    #       "Hello World!"
-    #     end
+    # ```
+    # class MyJob < ActiveJob::Base
+    #   def perform
+    #     "Hello World!"
     #   end
+    # end
     #
-    #   puts MyJob.new(*args).perform_now # => "Hello World!"
+    # puts MyJob.new(*args).perform_now # => "Hello World!"
+    # ```
     def perform_now
-      # Guard against jobs that were persisted before we started counting executions by zeroing out nil counters
-      self.executions = (executions || 0) + 1
+      ActiveSupport::ExecutionContext.set(job: self) do
+        # Guard against jobs that were persisted before we started counting executions by zeroing out nil counters
+        self.executions = (executions || 0) + 1
 
-      deserialize_arguments_if_needed
+        deserialize_arguments_if_needed
 
-      _perform_job
+        _perform_job
+      rescue Exception => exception
+        handled = rescue_with_handler(exception)
+        return handled if handled
+
+        run_after_discard_procs(exception)
+        raise
+      end
     rescue Exception => exception
-      rescue_with_handler(exception) || raise
+      ErrorContext.attach(exception, self)
+      raise
     end
 
     def perform(*)
@@ -60,7 +73,6 @@ module ActiveJob
 
     private
       def _perform_job
-        ActiveSupport::ExecutionContext[:job] = self
         run_callbacks :perform do
           perform(*arguments)
         end

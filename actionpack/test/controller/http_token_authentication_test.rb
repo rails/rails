@@ -7,9 +7,24 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
     before_action :authenticate, only: :index
     before_action :authenticate_with_request, only: :display
     before_action :authenticate_long_credentials, only: :show
+    before_action :authenticate_dpop, only: :dpop
+    before_action :authenticate_bearer_or_dpop, only: :bearer_or_dpop
+    before_action :authenticate_private_token, only: :private_token
 
     def index
       render plain: "Hello Secret"
+    end
+
+    def dpop
+      render plain: "Hello #{@authentication_scheme}"
+    end
+
+    def bearer_or_dpop
+      render plain: "Hello #{@authentication_scheme}"
+    end
+
+    def private_token
+      render plain: "Hello #{@authentication_scheme}"
     end
 
     def display
@@ -31,7 +46,7 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
         if authenticate_with_http_token { |token, options| token == '"quote" pretty' && options[:algorithm] == "test" }
           @logged_in = true
         else
-          request_http_token_authentication("SuperSecret", "Authentication Failed\n")
+          request_http_token_authentication("SuperSecret", "Authentication Failed\n", "application/json")
         end
       end
 
@@ -40,9 +55,30 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
           token == "1234567890123456789012345678901234567890" && options[:algorithm] == "test"
         end
       end
+
+      def authenticate_dpop
+        authenticate_or_request_with_http_token(scheme: "DPoP") do |token, _, scheme|
+          @authentication_scheme = scheme
+          token == "lifo"
+        end
+      end
+
+      def authenticate_bearer_or_dpop
+        authenticate_or_request_with_http_token(scheme: ["Bearer", "DPoP"]) do |token, _, scheme|
+          @authentication_scheme = scheme
+          token == "lifo"
+        end
+      end
+
+      def authenticate_private_token
+        authenticate_or_request_with_http_token(scheme: "PrivateToken") do |token, _, scheme|
+          @authentication_scheme = scheme
+          token == "lifo"
+        end
+      end
   end
 
-  AUTH_HEADERS = ["HTTP_AUTHORIZATION", "X-HTTP_AUTHORIZATION", "X_HTTP_AUTHORIZATION", "REDIRECT_X_HTTP_AUTHORIZATION"]
+  AUTH_HEADERS = ["HTTP_AUTHORIZATION", "X-HTTP_AUTHORIZATION", "X_HTTP_AUTHORIZATION", "REDIRECT_X_HTTP_AUTHORIZATION"].freeze
 
   tests DummyController
 
@@ -105,6 +141,67 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
     assert_response :success
   end
 
+  test "successful authentication request with DPoP" do
+    @request.env["HTTP_AUTHORIZATION"] = "DPoP lifo"
+    get :index
+
+    assert_response :success
+  end
+
+  test "DPoP authentication request without credentials" do
+    get :dpop
+
+    assert_response :unauthorized
+    assert_equal 'DPoP realm="Application"', @response.headers["WWW-Authenticate"]
+  end
+
+  test "authentication can be restricted to DPoP" do
+    @request.env["HTTP_AUTHORIZATION"] = "Bearer lifo"
+    get :dpop
+
+    assert_response :unauthorized
+    assert_equal 'DPoP realm="Application"', @response.headers["WWW-Authenticate"]
+  end
+
+  test "successful authentication when restricted to DPoP" do
+    @request.env["HTTP_AUTHORIZATION"] = "DPoP lifo"
+    get :dpop
+
+    assert_response :success
+    assert_equal "Hello dpop", @response.body
+  end
+
+  test "authentication can be restricted to multiple schemes" do
+    @request.env["HTTP_AUTHORIZATION"] = "Token lifo"
+    get :bearer_or_dpop
+
+    assert_response :unauthorized
+    assert_equal 'Bearer realm="Application", DPoP realm="Application"', @response.headers["WWW-Authenticate"]
+  end
+
+  test "successful authentication with any of multiple schemes" do
+    @request.env["HTTP_AUTHORIZATION"] = "Bearer lifo"
+    get :bearer_or_dpop
+
+    assert_response :success
+    assert_equal "Hello bearer", @response.body
+
+    @request.env["HTTP_AUTHORIZATION"] = "DPoP lifo"
+    get :bearer_or_dpop
+
+    assert_response :success
+    assert_equal "Hello dpop", @response.body
+  end
+
+  test "successful authentication request with case-insensitive scheme" do
+    ["bearer lifo", "BEARER lifo", "token lifo", "TOKEN lifo", "dpop lifo", "DPOP lifo"].each do |header|
+      @request.env["HTTP_AUTHORIZATION"] = header
+      get :index
+
+      assert_response :success, "expected #{header.inspect} to authenticate"
+    end
+  end
+
   test "authentication request with tab in header" do
     @request.env["HTTP_AUTHORIZATION"] = "Token\ttoken=\"lifo\""
     get :index
@@ -118,6 +215,7 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
 
     assert_response :unauthorized
     assert_equal "Authentication Failed\n", @response.body
+    assert_equal "application/json", @response.media_type
     assert_equal 'Token realm="SuperSecret"', @response.headers["WWW-Authenticate"]
   end
 
@@ -127,7 +225,38 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
 
     assert_response :unauthorized
     assert_equal "Authentication Failed\n", @response.body
+    assert_equal "application/json", @response.media_type
     assert_equal 'Token realm="SuperSecret"', @response.headers["WWW-Authenticate"]
+  end
+
+  test "authenticate ignores the scheme argument for two-parameter blocks" do
+    controller = Struct.new(:request).new(sample_request("token"))
+
+    result = ActionController::HttpAuthentication::Token.authenticate(controller) { |token, options| token }
+
+    assert_equal "token", result
+  end
+
+  test "authentication rejects unknown schemes by default" do
+    @request.env["HTTP_AUTHORIZATION"] = "Basic lifo"
+    get :index
+
+    assert_response :unauthorized
+  end
+
+  test "authentication can require a custom scheme" do
+    @request.env["HTTP_AUTHORIZATION"] = "PrivateToken lifo"
+    get :private_token
+
+    assert_response :success
+    assert_equal "Hello privatetoken", @response.body
+  end
+
+  test "custom scheme challenge uses the scheme name verbatim" do
+    get :private_token
+
+    assert_response :unauthorized
+    assert_equal 'PrivateToken realm="Application"', @response.headers["WWW-Authenticate"]
   end
 
   test "token_and_options returns correct token" do
@@ -190,6 +319,43 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
     assert_equal expected_options, actual.last
   end
 
+  test "token_and_options returns the token for Token, Bearer and DPoP" do
+    ["Token abc", "bearer abc", "DPoP abc"].each do |authorization|
+      actual = ActionController::HttpAuthentication::Token.token_and_options(mock_authorization_request(authorization))
+      assert_equal ["abc", {}], actual, authorization
+    end
+  end
+
+  test "token_and_options returns nil for other schemes" do
+    ["Basic YWxpY2U6c2VjcmV0", 'Digest username="alice"', "PrivateToken abc", "abc"].each do |authorization|
+      assert_nil ActionController::HttpAuthentication::Token.token_and_options(mock_authorization_request(authorization)), authorization
+    end
+  end
+
+  test "authenticate calls an overridden token_and_options" do
+    token = Module.new do
+      include ActionController::HttpAuthentication::Token
+      extend self
+
+      def token_and_options(request)
+        ["overridden", {}]
+      end
+    end
+
+    { "Token abc" => :token, "ApiKey abc" => :apikey, nil => nil }.each do |authorization, scheme|
+      controller = Struct.new(:request).new(mock_authorization_request(authorization))
+      assert_equal ["overridden", {}, scheme], token.authenticate(controller) { |*args| args }, authorization.inspect
+    end
+  end
+
+  test "authenticate ignores a header without a scheme" do
+    controller = Struct.new(:request).new(mock_authorization_request("abc"))
+
+    result = ActionController::HttpAuthentication::Token.authenticate(controller, scheme: [nil, "Bearer"]) { flunk }
+
+    assert_nil result
+  end
+
   test "raw_params returns a tuple of two key value pair strings" do
     auth = sample_request("rcHu+HzSFw89Ypyhn/896A=").authorization.to_s
     actual = ActionController::HttpAuthentication::Token.raw_params(auth)
@@ -239,7 +405,7 @@ class HttpTokenAuthenticationTest < ActionController::TestCase
     end
 
     def mock_authorization_request(authorization)
-      OpenStruct.new(authorization: authorization)
+      Struct.new(:authorization).new(authorization)
     end
 
     def encode_credentials(token, options = {})

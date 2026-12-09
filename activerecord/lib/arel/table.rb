@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "active_support/deprecation"
+require "active_record/deprecator"
+
 module Arel # :nodoc: all
   class Table
     include Arel::FactoryMethods
@@ -8,16 +11,24 @@ module Arel # :nodoc: all
     @engine = nil
     class << self; attr_accessor :engine; end
 
-    attr_accessor :name, :table_alias
+    attr_reader :table_alias, :klass
 
-    def initialize(name, as: nil, klass: nil, type_caster: klass&.type_caster)
-      @name =
-        case name
-        when Symbol then name.to_s
-        else
-          name
-        end
+    NOT_GIVEN = Object.new.freeze # :nodoc:
+    private_constant :NOT_GIVEN
 
+    def initialize(positional_name = NOT_GIVEN, name: nil, as: nil, klass: nil, type_caster: klass&.type_caster)
+      unless NOT_GIVEN.equal?(positional_name)
+        ActiveRecord.deprecator.warn(
+          "Passing the table name to Arel::Table.new as a positional argument is deprecated " \
+          "and will be removed in Rails 9.0. Use Arel::Table.new(name: table_name) instead."
+        )
+        name = positional_name
+      end
+
+      raise ArgumentError, "A name or klass is required." unless klass || name
+      name = name.name if name.is_a?(Symbol)
+
+      @name = name
       @klass = klass
       @type_caster = type_caster
 
@@ -28,6 +39,12 @@ module Arel # :nodoc: all
         as = nil
       end
       @table_alias = as
+
+      ActiveSupport::Ractors.make_shareable(self)
+    end
+
+    def name
+      @name || @klass&.table_name
     end
 
     def alias(name = "#{self.name}_2")
@@ -83,7 +100,7 @@ module Arel # :nodoc: all
     end
 
     def [](name, table = self)
-      name = name.to_s if name.is_a?(Symbol)
+      name = name.name if name.is_a?(Symbol)
       name = @klass.attribute_aliases[name] || name if @klass
       Attribute.new(table, name)
     end
@@ -92,7 +109,7 @@ module Arel # :nodoc: all
       # Perf note: aliases and table alias is excluded from the hash
       #  aliases can have a loop back to this table breaking hashes in parent
       #  relations, for the vast majority of cases @name is unique to a query
-      @name.hash
+      name.hash
     end
 
     def eql?(other)
@@ -106,8 +123,8 @@ module Arel # :nodoc: all
       type_caster.type_cast_for_database(attr_name, value)
     end
 
-    def type_for_attribute(name)
-      type_caster.type_for_attribute(name)
+    def type_for_attribute(name, &block)
+      type_caster.type_for_attribute(name, &block)
     end
 
     def able_to_type_cast?

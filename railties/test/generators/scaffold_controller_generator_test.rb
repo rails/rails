@@ -37,25 +37,28 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
       assert_instance_method :create, content do |m|
         assert_match(/@user = User\.new\(user_params\)/, m)
         assert_match(/@user\.save/, m)
+        assert_match(/redirect_to @user/, m)
       end
 
       assert_instance_method :update, content do |m|
         assert_match(/@user\.update\(user_params\)/, m)
+        assert_match(/redirect_to @user/, m)
         assert_match(/status: :see_other/, m)
       end
 
       assert_instance_method :destroy, content do |m|
         assert_match(/@user\.destroy/, m)
         assert_match(/User was successfully destroyed/, m)
+        assert_match(/redirect_to users_path/, m)
         assert_match(/status: :see_other/, m)
       end
 
       assert_instance_method :set_user, content do |m|
-        assert_match(/@user = User\.find\(params\[:id\]\)/, m)
+        assert_match(/@user = User\.find\(params\.expect\(:id\)\)/, m)
       end
 
       assert_match(/def user_params/, content)
-      assert_match(/params\.require\(:user\)\.permit\(:name, :age\)/, content)
+      assert_match(/params\.expect\(user: \[ :name, :age \]\)/, content)
     end
   end
 
@@ -73,7 +76,7 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
 
     assert_file "app/controllers/line_items_controller.rb" do |content|
       assert_match(/def line_item_params/, content)
-      assert_match(/params\.require\(:line_item\)\.permit\(:product_id, :cart_id\)/, content)
+      assert_match(/params\.expect\(line_item: \[ :product_id, :cart_id \]\)/, content)
     end
   end
 
@@ -82,7 +85,7 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
 
     assert_file "app/controllers/line_items_controller.rb" do |content|
       assert_match(/def line_item_params/, content)
-      assert_match(/params\.require\(:line_item\)\.permit\(:product_id, :product_type\)/, content)
+      assert_match(/params\.expect\(line_item: \[ :product_id, :product_type \]\)/, content)
     end
   end
 
@@ -91,7 +94,7 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
 
     assert_file "app/controllers/messages_controller.rb" do |content|
       assert_match(/def message_params/, content)
-      assert_match(/params\.require\(:message\)\.permit\(:video, photos: \[\]\)/, content)
+      assert_match(/params\.expect\(message: \[ :video, photos: \[\] \]\)/, content)
     end
   end
 
@@ -100,7 +103,7 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
 
     assert_file "app/controllers/messages_controller.rb" do |content|
       assert_match(/def message_params/, content)
-      assert_match(/params\.require\(:message\)\.permit\(photos: \[\]\)/, content)
+      assert_match(/params\.expect\(message: \[ photos: \[\] \]\)/, content)
     end
   end
 
@@ -134,6 +137,39 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
     assert_no_file "app/views/layouts/users.html.erb"
   end
 
+  def test_record_partial_for_a_different_model
+    args = ["Admin::Account", "--model-name=Billing::User"]
+    run_generator args
+
+    assert_file "app/views/admin/billing/users/_user.html.erb", /dom_id user/
+    assert_no_file "app/views/admin/accounts/_user.html.erb"
+    assert_file "app/views/admin/accounts/show.html.erb", /render @billing_user/
+
+    run_generator args, behavior: :revoke
+    assert_file "app/views/admin/billing/users/_user.html.erb"
+    assert_no_file "app/views/admin/accounts/show.html.erb"
+  end
+
+  def test_shared_record_partial_survives_generation_and_revocation
+    path = "app/views/users/_user.erb"
+    FileUtils.mkdir_p(File.join(destination_root, "app/views/users"))
+    File.write(File.join(destination_root, path), "existing")
+    args = ["Account", "--model-name=User", "--force"]
+    run_generator args
+    assert_file path, "existing"
+    assert_no_file "app/views/users/_user.html.erb"
+
+    run_generator args, behavior: :revoke
+    assert_file path, "existing"
+  end
+
+  def test_model_partial_without_controller_namespace_prefix
+    ActionView::Base.with(prefix_partial_path_with_controller_namespace: false) do
+      run_generator ["Admin::Account", "--model-name=User"]
+      assert_file "app/views/users/_user.html.erb", /dom_id user/
+    end
+  end
+
   def test_index_page_have_notice
     run_generator
 
@@ -159,8 +195,8 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
     assert_file "test/controllers/users_controller_test.rb" do |content|
       assert_match(/class UsersControllerTest < ActionDispatch::IntegrationTest/, content)
       assert_match(/test "should get index"/, content)
-      assert_match(/post users_url, params: \{ user: \{  \} \}/, content)
-      assert_match(/patch user_url\(@user\), params: \{ user: \{  \} \}/, content)
+      assert_match(/post users_url, params: \{ user: \{\} \}/, content)
+      assert_match(/patch user_url\(@user\), params: \{ user: \{\} \}/, content)
     end
   end
 
@@ -269,7 +305,8 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
       assert_no_match %r/\b(new_|edit_)?users?_(path|url)/, content
     end
 
-    assert_file "test/system/users_test.rb"
+    # System tests should not be generated by default
+    assert_no_file "test/system/users_test.rb"
   end
 
   def test_controller_tests_pass_by_default_inside_mountable_engine
@@ -333,6 +370,62 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
     assert_no_file "app/views/users/_form.html.erb"
   end
 
+  def test_model_name_option_without_namespace
+    run_generator ["Account", "--model-name=User"]
+
+    assert_file "config/routes.rb", /^  resources :accounts, as: :users$/
+    assert_file "app/controllers/accounts_controller.rb" do |content|
+      assert_match "# GET /accounts", content
+      assert_instance_method :create, content do |m|
+        assert_match("redirect_to @user", m)
+      end
+    end
+
+    assert_file "app/views/accounts/index.html.erb" do |content|
+      assert_match %{"Show this user", user}, content
+      assert_match %{"New user", new_user_path}, content
+    end
+
+    assert_file "app/views/accounts/show.html.erb" do |content|
+      assert_match %{"Edit this user", edit_user_path(@user)}, content
+      assert_match %{"Back to users", users_path}, content
+      assert_match %{"Destroy this user", @user}, content
+    end
+
+    assert_file "app/views/accounts/_form.html.erb" do |content|
+      assert_match %{model: user}, content
+    end
+
+    assert_file "test/controllers/accounts_controller_test.rb" do |content|
+      assert_match " users_url", content
+      assert_match " new_user_url", content
+      assert_match " edit_user_url", content
+      assert_match " user_url(@user)", content
+    end
+  end
+
+  def test_namespaced_controller_and_model_route
+    args = ["Admin::Account", "--model-name=Billing::User", "--api"]
+    run_generator args
+
+    assert_file "config/routes.rb", /^  namespace :admin do\n    resources :accounts, as: :billing_users\n  end$/
+    assert_file "app/controllers/admin/accounts_controller.rb", %r{# GET /admin/accounts$}
+    assert_file "test/controllers/admin/accounts_controller_test.rb", /admin_billing_users_url/
+
+    run_generator args, behavior: :revoke
+    assert_file("config/routes.rb") { |routes| assert_no_match(/resources :accounts|namespace :admin/, routes) }
+  end
+
+  def test_api_only_model_name_option
+    run_generator ["Admin::User", "--model-name=User", "--api"]
+
+    assert_file "app/controllers/admin/users_controller.rb" do |content|
+      assert_instance_method :create, content do |m|
+        assert_match("render json: @user, status: :created, location: [:admin, @user]", m)
+      end
+    end
+  end
+
   def test_api_controller_tests
     run_generator ["User", "name:string", "age:integer", "organization:references{polymorphic}", "--api"]
 
@@ -350,7 +443,16 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
 
     assert_file "app/controllers/messages_controller.rb" do |content|
       assert_match(/def message_params/, content)
-      assert_match(/params\.require\(:message\)\.permit\(:video, photos: \[\]\)/, content)
+      assert_match(/params\.expect\(message: \[ :video, photos: \[\] \]\)/, content)
+    end
+  end
+
+  def test_api_only_doesnt_use_require_or_permit_if_there_are_no_attributes
+    run_generator ["User", "--api"]
+
+    assert_file "app/controllers/users_controller.rb" do |content|
+      assert_match(/def user_params/, content)
+      assert_match(/params\.fetch\(:user, \{\}\)/, content)
     end
   end
 

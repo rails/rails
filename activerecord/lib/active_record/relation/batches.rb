@@ -1,11 +1,13 @@
 # frozen_string_literal: true
 
+# :markup: rdoc
+
 require "active_record/relation/batches/batch_enumerator"
 
 module ActiveRecord
   # = Active Record \Batches
   module Batches
-    ORDER_IGNORE_MESSAGE = "Scoped order is ignored, it's forced to be batch order."
+    ORDER_IGNORE_MESSAGE = "Scoped order is ignored, use :cursor with :order to configure custom order."
     DEFAULT_ORDER = :asc
 
     # Looping through a collection of records from the database
@@ -35,11 +37,13 @@ module ActiveRecord
     #
     # ==== Options
     # * <tt>:batch_size</tt> - Specifies the size of the batch. Defaults to 1000.
-    # * <tt>:start</tt> - Specifies the primary key value to start from, inclusive of the value.
-    # * <tt>:finish</tt> - Specifies the primary key value to end at, inclusive of the value.
+    # * <tt>:start</tt> - Specifies the cursor column value to start from, inclusive of the value.
+    # * <tt>:finish</tt> - Specifies the cursor column value to end at, inclusive of the value.
     # * <tt>:error_on_ignore</tt> - Overrides the application config to specify if an error should be raised when
     #   an order is present in the relation.
-    # * <tt>:order</tt> - Specifies the primary key order (can be +:asc+ or +:desc+ or an array consisting
+    # * <tt>:cursor</tt> - Specifies the column to use for batching (can be a column name or an array
+    #   of column names). Defaults to primary key.
+    # * <tt>:order</tt> - Specifies the cursor column order (can be +:asc+ or +:desc+ or an array consisting
     #   of :asc or :desc). Defaults to +:asc+.
     #
     #     class Order < ActiveRecord::Base
@@ -71,20 +75,26 @@ module ActiveRecord
     #
     # NOTE: Order can be ascending (:asc) or descending (:desc). It is automatically set to
     # ascending on the primary key ("id ASC").
-    # This also means that this method only works when the primary key is
+    # This also means that this method only works when the cursor column is
     # orderable (e.g. an integer or string).
+    #
+    # NOTE: When using custom columns for batching, they should include at least one unique column
+    # (e.g. primary key) as a tiebreaker. Also, to reduce the likelihood of race conditions,
+    # all columns should be static (unchangeable after it was set).
     #
     # NOTE: By its nature, batch processing is subject to race conditions if
     # other processes are modifying the database.
-    def find_each(start: nil, finish: nil, batch_size: 1000, error_on_ignore: nil, order: DEFAULT_ORDER, &block)
+    def find_each(start: nil, finish: nil, batch_size: 1000, error_on_ignore: nil, cursor: primary_key, order: DEFAULT_ORDER, &block)
       if block_given?
-        find_in_batches(start: start, finish: finish, batch_size: batch_size, error_on_ignore: error_on_ignore, order: order) do |records|
+        find_in_batches(start: start, finish: finish, batch_size: batch_size, error_on_ignore: error_on_ignore, cursor: cursor, order: order) do |records|
           records.each(&block)
         end
       else
-        enum_for(:find_each, start: start, finish: finish, batch_size: batch_size, error_on_ignore: error_on_ignore, order: order) do
+        enum_for(:find_each, start: start, finish: finish, batch_size: batch_size, error_on_ignore: error_on_ignore, cursor: cursor, order: order) do
           relation = self
-          apply_limits(relation, start, finish, build_batch_orders(order)).size
+          cursor = Array(cursor)
+          batch_directions = build_batch_directions(cursor, order)
+          apply_limits(relation, start, finish, batch_directions, build_batch_predicate(cursor, batch_directions)).size
         end
       end
     end
@@ -109,11 +119,13 @@ module ActiveRecord
     #
     # ==== Options
     # * <tt>:batch_size</tt> - Specifies the size of the batch. Defaults to 1000.
-    # * <tt>:start</tt> - Specifies the primary key value to start from, inclusive of the value.
-    # * <tt>:finish</tt> - Specifies the primary key value to end at, inclusive of the value.
+    # * <tt>:start</tt> - Specifies the cursor column value to start from, inclusive of the value.
+    # * <tt>:finish</tt> - Specifies the cursor column value to end at, inclusive of the value.
     # * <tt>:error_on_ignore</tt> - Overrides the application config to specify if an error should be raised when
     #   an order is present in the relation.
-    # * <tt>:order</tt> - Specifies the primary key order (can be +:asc+ or +:desc+ or an array consisting
+    # * <tt>:cursor</tt> - Specifies the column to use for batching (can be a column name or an array
+    #   of column names). Defaults to primary key.
+    # * <tt>:order</tt> - Specifies the cursor column order (can be +:asc+ or +:desc+ or an array consisting
     #   of :asc or :desc). Defaults to +:asc+.
     #
     #     class Order < ActiveRecord::Base
@@ -140,21 +152,27 @@ module ActiveRecord
     #
     # NOTE: Order can be ascending (:asc) or descending (:desc). It is automatically set to
     # ascending on the primary key ("id ASC").
-    # This also means that this method only works when the primary key is
+    # This also means that this method only works when the cursor column is
     # orderable (e.g. an integer or string).
+    #
+    # NOTE: When using custom columns for batching, they should include at least one unique column
+    # (e.g. primary key) as a tiebreaker. Also, to reduce the likelihood of race conditions,
+    # all columns should be static (unchangeable after it was set).
     #
     # NOTE: By its nature, batch processing is subject to race conditions if
     # other processes are modifying the database.
-    def find_in_batches(start: nil, finish: nil, batch_size: 1000, error_on_ignore: nil, order: DEFAULT_ORDER)
+    def find_in_batches(start: nil, finish: nil, batch_size: 1000, error_on_ignore: nil, cursor: primary_key, order: DEFAULT_ORDER)
       relation = self
       unless block_given?
-        return to_enum(:find_in_batches, start: start, finish: finish, batch_size: batch_size, error_on_ignore: error_on_ignore, order: order) do
-          total = apply_limits(relation, start, finish, build_batch_orders(order)).size
+        return to_enum(:find_in_batches, start: start, finish: finish, batch_size: batch_size, error_on_ignore: error_on_ignore, cursor: cursor, order: order) do
+          cursor = Array(cursor)
+          batch_directions = build_batch_directions(cursor, order)
+          total = apply_limits(relation, start, finish, batch_directions, build_batch_predicate(cursor, batch_directions)).size
           (total - 1).div(batch_size) + 1
         end
       end
 
-      in_batches(of: batch_size, start: start, finish: finish, load: true, error_on_ignore: error_on_ignore, order: order) do |batch|
+      in_batches(of: batch_size, start: start, finish: finish, load: true, error_on_ignore: error_on_ignore, cursor: cursor, order: order) do |batch|
         yield batch.to_a
       end
     end
@@ -183,11 +201,13 @@ module ActiveRecord
     # ==== Options
     # * <tt>:of</tt> - Specifies the size of the batch. Defaults to 1000.
     # * <tt>:load</tt> - Specifies if the relation should be loaded. Defaults to false.
-    # * <tt>:start</tt> - Specifies the primary key value to start from, inclusive of the value.
-    # * <tt>:finish</tt> - Specifies the primary key value to end at, inclusive of the value.
+    # * <tt>:start</tt> - Specifies the cursor column value to start from, inclusive of the value.
+    # * <tt>:finish</tt> - Specifies the cursor column value to end at, inclusive of the value.
     # * <tt>:error_on_ignore</tt> - Overrides the application config to specify if an error should be raised when
     #   an order is present in the relation.
-    # * <tt>:order</tt> - Specifies the primary key order (can be +:asc+ or +:desc+ or an array consisting
+    # * <tt>:cursor</tt> - Specifies the column to use for batching (can be a column name or an array
+    #   of column names). Defaults to primary key.
+    # * <tt>:order</tt> - Specifies the cursor column order (can be +:asc+ or +:desc+ or an array consisting
     #   of :asc or :desc). Defaults to +:asc+.
     #
     #     class Order < ActiveRecord::Base
@@ -231,113 +251,120 @@ module ActiveRecord
     #
     # NOTE: Order can be ascending (:asc) or descending (:desc). It is automatically set to
     # ascending on the primary key ("id ASC").
-    # This also means that this method only works when the primary key is
+    # This also means that this method only works when the cursor column is
     # orderable (e.g. an integer or string).
+    #
+    # NOTE: When using custom columns for batching, they should include at least one unique column
+    # (e.g. primary key) as a tiebreaker. Also, to reduce the likelihood of race conditions,
+    # all columns should be static (unchangeable after it was set).
     #
     # NOTE: By its nature, batch processing is subject to race conditions if
     # other processes are modifying the database.
-    def in_batches(of: 1000, start: nil, finish: nil, load: false, error_on_ignore: nil, order: DEFAULT_ORDER, use_ranges: nil)
-      relation = self
+    def in_batches(of: 1000, start: nil, finish: nil, load: false, error_on_ignore: nil, cursor: primary_key, order: DEFAULT_ORDER, use_ranges: nil, &block)
+      ensure_valid_options_for_batching!(cursor, start, finish, order)
 
-      unless Array(order).all? { |ord| [:asc, :desc].include?(ord) }
-        raise ArgumentError, ":order must be :asc or :desc or an array consisting of :asc or :desc, got #{order.inspect}"
-      end
-
-      unless block_given?
-        return BatchEnumerator.new(of: of, start: start, finish: finish, relation: self, order: order, use_ranges: use_ranges)
-      end
-
-      if arel.orders.present?
+      unless effective_order_values.empty?
         act_on_ignored_order(error_on_ignore)
       end
 
+      unless block
+        return BatchEnumerator.new(of: of, start: start, finish: finish, relation: self, cursor: cursor, order: order, use_ranges: use_ranges)
+      end
+
+      cursor = Array(cursor).map(&:to_s)
       batch_limit = of
+
       if limit_value
         remaining   = limit_value
         batch_limit = remaining if remaining < batch_limit
       end
 
-      batch_orders = build_batch_orders(order)
-      relation = relation.reorder(batch_orders.to_h).limit(batch_limit)
-      relation = apply_limits(relation, start, finish, batch_orders)
-      relation.skip_query_cache! # Retaining the results in the query cache would undermine the point of batching
-      batch_relation = relation
-      empty_scope = to_sql == klass.unscoped.all.to_sql
-
-      loop do
-        if load
-          records = batch_relation.records
-          ids = records.map(&:id)
-          yielded_relation = where(primary_key => ids)
-          yielded_relation.load_records(records)
-        elsif (empty_scope && use_ranges != false) || use_ranges
-          ids = batch_relation.ids
-          finish = ids.last
-          if finish
-            yielded_relation = apply_finish_limit(batch_relation, finish, batch_orders)
-            yielded_relation = yielded_relation.except(:limit, :order)
-            yielded_relation.skip_query_cache!(false)
-          end
-        else
-          ids = batch_relation.ids
-          yielded_relation = where(primary_key => ids)
-        end
-
-        break if ids.empty?
-
-        primary_key_offset = ids.last
-        raise ArgumentError.new("Primary key not included in the custom select clause") unless primary_key_offset
-
-        yield yielded_relation
-
-        break if ids.length < batch_limit
-
-        if limit_value
-          remaining -= ids.length
-
-          if remaining == 0
-            # Saves a useless iteration when the limit is a multiple of the
-            # batch size.
-            break
-          elsif remaining < batch_limit
-            relation = relation.limit(remaining)
-          end
-        end
-
-        batch_orders_copy = batch_orders.dup
-        _last_column, last_order = batch_orders_copy.pop
-        operators = batch_orders_copy.map do |_column, order|
-          order == :desc ? :lteq : :gteq
-        end
-        operators << (last_order == :desc ? :lt : :gt)
-
-        batch_relation = batch_condition(relation, primary_key, primary_key_offset, operators)
+      if self.loaded?
+        batch_on_loaded_relation(
+          relation: self,
+          start: start,
+          finish: finish,
+          cursor: cursor,
+          order: order,
+          batch_limit: batch_limit,
+          &block
+        )
+      else
+        batch_on_unloaded_relation(
+          relation: self,
+          start: start,
+          finish: finish,
+          load: load,
+          cursor: cursor,
+          order: order,
+          use_ranges: use_ranges,
+          remaining: remaining,
+          batch_limit: batch_limit,
+          &block
+        )
       end
     end
 
     private
-      def apply_limits(relation, start, finish, batch_orders)
-        relation = apply_start_limit(relation, start, batch_orders) if start
-        relation = apply_finish_limit(relation, finish, batch_orders) if finish
+      def ensure_valid_options_for_batching!(cursor, start, finish, order)
+        cursor = Array(cursor).map(&:to_s)
+
+        if start && Array(start).size != cursor.size
+          raise ArgumentError, ":start must contain one value per cursor column"
+        end
+
+        if finish && Array(finish).size != cursor.size
+          raise ArgumentError, ":finish must contain one value per cursor column"
+        end
+
+        if (Array(primary_key) - cursor).any?
+          indexes = model.schema_cache.indexes(table_name)
+          unique_index = indexes.find { |index| index.unique && index.where.nil? && (Array(index.columns) - cursor).empty? }
+
+          unless unique_index
+            raise ArgumentError, ":cursor must include a primary key or other unique column(s)"
+          end
+        end
+
+        if (Array(order) - [:asc, :desc]).any?
+          raise ArgumentError, ":order must be :asc or :desc or an array consisting of :asc or :desc, got #{order.inspect}"
+        end
+      end
+
+      def apply_limits(relation, start, finish, batch_directions, batch_predicate)
+        relation = apply_start_limit(relation, start, batch_directions, batch_predicate) if start
+        relation = apply_finish_limit(relation, finish, batch_directions, batch_predicate) if finish
         relation
       end
 
-      def apply_start_limit(relation, start, batch_orders)
-        operators = batch_orders.map do |_column, order|
+      def apply_start_limit(relation, start, batch_directions, batch_predicate)
+        operators = batch_directions.map do |order|
           order == :desc ? :lteq : :gteq
         end
-        batch_condition(relation, primary_key, start, operators)
+        relation.where(batch_predicate.call(start, operators))
       end
 
-      def apply_finish_limit(relation, finish, batch_orders)
-        operators = batch_orders.map do |_column, order|
+      def apply_finish_limit(relation, finish, batch_directions, batch_predicate)
+        operators = batch_directions.map do |order|
           order == :desc ? :gteq : :lteq
         end
-        batch_condition(relation, primary_key, finish, operators)
+        relation.where(batch_predicate.call(finish, operators))
       end
 
-      def batch_condition(relation, columns, values, operators)
-        cursor_positions = Array(columns).zip(Array(values), operators)
+      # Only for speed: (a, b) > (x, y) selects the same rows as a > x OR (a = x AND b > y),
+      # but PostgreSQL and SQLite read an index on (a, b) from (x, y) instead of from its start.
+      def build_batch_predicate(cursor, batch_directions)
+        row_values = cursor.size > 1 && batch_directions.uniq.size == 1 &&
+          model.with_connection(&:supports_row_value_comparison?)
+        return ->(values, operators) { column_batch_condition(cursor, values, operators) } unless row_values
+
+        leading_bound = model.with_connection(&:row_value_comparison_needs_leading_bound?)
+        attributes = cursor.map { |column_name| predicate_builder.predicate_attribute(table[column_name]) }
+        ->(values, operators) { row_value_condition(attributes, values, operators.last, leading_bound) }
+      end
+
+      def column_batch_condition(cursor, values, operators)
+        cursor_positions = cursor.zip(Array(values), operators)
 
         first_clause_column, first_clause_value, operator = cursor_positions.pop
         where_clause = predicate_builder[first_clause_column, first_clause_value, operator]
@@ -348,13 +375,38 @@ module ActiveRecord
           )
         end
 
-        relation.where(where_clause)
+        where_clause
       end
 
-      def build_batch_orders(order)
-        get_the_order_of_primary_key(order).map do |column, ord|
-          [column, ord || DEFAULT_ORDER]
+      def row_value_condition(attributes, values, operator, leading_bound)
+        binds = attributes.zip(Array(values)).map do |attribute, value|
+          predicate_builder.build_bind_attribute(attribute, value)
         end
+        condition = Arel::Nodes::Grouping.new(attributes).public_send(operator, Arel::Nodes::Grouping.new(binds))
+
+        if leading_bound
+          leading_operator = operator.in?([:gt, :gteq]) ? :gteq : :lteq
+          leading_bind = predicate_builder.build_bind_attribute(attributes.first, Array(values).first)
+          condition = attributes.first.public_send(leading_operator, leading_bind).and(condition)
+        end
+
+        condition
+      end
+
+      def build_batch_directions(cursor, order)
+        orders = Array(order)
+        cursor.each_index.map do |index|
+          orders[index] || DEFAULT_ORDER
+        end
+      end
+
+      # Build operators for the next batch: the last column uses a strict
+      # comparison to exclude the current cursor, while earlier columns use
+      # inclusive comparisons so later columns can advance when they are equal.
+      def build_batch_continuation_operators(directions)
+        operators = directions.map { |direction| direction == :desc ? :lteq : :gteq }
+        operators.pop
+        operators << (directions.last == :desc ? :lt : :gt)
       end
 
       def act_on_ignored_order(error_on_ignore)
@@ -362,13 +414,144 @@ module ActiveRecord
 
         if raise_error
           raise ArgumentError.new(ORDER_IGNORE_MESSAGE)
-        elsif logger
-          logger.warn(ORDER_IGNORE_MESSAGE)
+        elsif model.logger
+          message = ORDER_IGNORE_MESSAGE
+          source_location = LogSubscriber.backtrace_cleaner.first_clean_frame
+          message += " (#{source_location})" if source_location
+          model.logger.warn(message)
         end
       end
 
-      def get_the_order_of_primary_key(order)
-        Array(primary_key).zip(Array(order))
+      def batch_on_loaded_relation(relation:, start:, finish:, cursor:, order:, batch_limit:)
+        records = relation.to_a
+        order = build_batch_directions(cursor, order)
+
+        if start || finish
+          records = records.filter do |record|
+            values = record_cursor_values(record, cursor)
+
+            (start.nil? || compare_values_for_order(values, Array(start), order) >= 0) &&
+              (finish.nil? || compare_values_for_order(values, Array(finish), order) <= 0)
+          end
+        end
+
+        records.sort! do |record1, record2|
+          values1 = record_cursor_values(record1, cursor)
+          values2 = record_cursor_values(record2, cursor)
+          compare_values_for_order(values1, values2, order)
+        end
+
+        base_relation = relation.except(:limit, :offset, :order, :fallback_order)
+
+        records.each_slice(batch_limit) do |subrecords|
+          values = subrecords.pluck(*cursor)
+          subrelation = base_relation.rewhere(cursor => values)
+          subrelation.load_records(subrecords)
+
+          yield subrelation
+        end
+
+        nil
+      end
+
+      def record_cursor_values(record, cursor)
+        record.attributes.slice(*cursor).values
+      end
+
+      # This is a custom implementation of `<=>` operator,
+      # which also takes into account how the collection will be ordered.
+      def compare_values_for_order(values1, values2, order)
+        values1.each_with_index do |element1, index|
+          element2 = values2[index]
+          direction = order[index]
+          comparison = element1 <=> element2
+          comparison = -comparison if direction == :desc
+          return comparison if comparison != 0
+        end
+
+        0
+      end
+
+      def build_range_batch_relation(batch_relation, values_last, batch_directions, batch_predicate)
+        yielded_relation = apply_finish_limit(batch_relation, values_last, batch_directions, batch_predicate)
+        yielded_relation = yielded_relation.except(:limit, :order, :fallback_order)
+        yielded_relation.skip_query_cache!(false)
+      end
+
+      def batch_on_unloaded_relation(relation:, start:, finish:, load:, cursor:, order:, use_ranges:, remaining:, batch_limit:)
+        batch_directions = build_batch_directions(cursor, order)
+        batch_predicate = build_batch_predicate(cursor, batch_directions)
+        yielded_scope = relation.except(:limit, :offset)
+        relation = relation.reorder(cursor.zip(batch_directions).to_h).limit(batch_limit)
+        relation = apply_limits(relation, start, finish, batch_directions, batch_predicate)
+
+        if offset_value
+          # The offset applies only once, so turn it into a start cursor and
+          # leave it out of the batch queries.
+          start = relation.pick(*cursor)
+          return if start.nil?
+          relation = apply_start_limit(relation.except(:offset), start, batch_directions, batch_predicate)
+        end
+
+        relation.skip_query_cache! # Retaining the results in the query cache would undermine the point of batching
+        batch_relation = relation
+        empty_scope = to_sql == model.unscoped.all.to_sql
+        operators = build_batch_continuation_operators(batch_directions)
+        use_ranges = !load && ((empty_scope && use_ranges != false) || use_ranges)
+
+        loop do
+          if use_ranges
+            # Efficiently peek at the last value for the next batch using offset and limit.
+            values_size = remaining ? [batch_limit, remaining].min : batch_limit
+            values_last = batch_relation.offset(values_size - 1).pick(*cursor)
+
+            # If the last value is not found using offset, there is at most one more batch of size < batch_limit.
+            # Retry by getting the whole list of remaining values so that we have the exact size and last value.
+            unless values_last
+              values = batch_relation.pluck(*cursor)
+              values_size = values.size
+              values_last = values.last
+            end
+
+            # Finally, build the yielded relation if at least one value found.
+            yielded_relation = build_range_batch_relation(batch_relation, values_last, batch_directions, batch_predicate) if values_last
+          else
+            records = batch_relation.records if load
+            values = load ? records.pluck(*cursor) : batch_relation.pluck(*cursor)
+            values_size = values.size
+            values_last = values.last
+            yielded_relation = yielded_scope.rewhere(cursor => values)
+            yielded_relation.load_records(records) if load
+          end
+
+          break if values_size == 0
+
+          if [values_last].flatten.any?(nil)
+            raise ArgumentError, "Not all of the batch cursor columns were included in the custom select clause "\
+                                  "or some columns contain nil."
+          end
+
+          yield yielded_relation
+
+          break if values_size < batch_limit
+
+          if limit_value
+            remaining -= values_size
+
+            if remaining == 0
+              # Saves a useless iteration when the limit is a multiple of the
+              # batch size.
+              break
+            elsif remaining < batch_limit
+              relation = relation.limit(remaining)
+            end
+          end
+
+          cursor_value = values_last
+          batch_relation = relation.where(batch_predicate.call(cursor_value, operators))
+        end
+
+        nil
       end
   end
 end

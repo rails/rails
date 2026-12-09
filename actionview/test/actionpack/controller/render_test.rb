@@ -40,7 +40,7 @@ class ValidatingPost < Post
 end
 
 class TestController < ActionController::Base
-  protect_from_forgery
+  protect_from_forgery with: :null_session
 
   before_action :set_variable_for_layout
 
@@ -68,10 +68,6 @@ class TestController < ActionController::Base
     render "test/hello_world"
   end
 
-  def render_hello_world_with_last_modified_set
-    response.last_modified = Date.new(2008, 10, 10).to_time
-    render "test/hello_world"
-  end
 
   # :ported: compatibility
   def render_hello_world_with_forward_slash
@@ -124,6 +120,10 @@ class TestController < ActionController::Base
 
   def hello_world_with_layout_false
     render layout: false
+  end
+
+  def render_instance_variables
+    render inline: "<%= instance_variables.sort %>"
   end
 
   # :ported:
@@ -224,10 +224,6 @@ class TestController < ActionController::Base
     # let's just rely on the template
   end
 
-  # :ported:
-  def blank_response
-    render plain: " "
-  end
 
   # :ported:
   def layout_test
@@ -296,9 +292,6 @@ class TestController < ActionController::Base
     end
   end
 
-  def render_action_hello_world_as_symbol
-    render action: :hello_world
-  end
 
   def layout_test_with_different_layout
     render action: "hello_world", layout: "standard"
@@ -560,9 +553,6 @@ class TestController < ActionController::Base
     render partial: "customer", collection: []
   end
 
-  def partial_collection_shorthand_with_different_types_of_records_with_counter
-    partial_collection_shorthand_with_different_types_of_records
-  end
 
   def missing_partial
     render partial: "thisFileIsntHere"
@@ -588,10 +578,6 @@ class TestController < ActionController::Base
     render partial: "hash_greeting", collection: [ { first_name: "Pratik" }, { first_name: "Amy" } ], locals: { greeting: "Hola" }
   end
 
-  def partial_with_implicit_local_assignment
-    @customer = Customer.new("Marcel")
-    render partial: "customer"
-  end
 
   def render_call_to_partial_with_layout
     render action: "calling_partial_with_layout"
@@ -599,6 +585,41 @@ class TestController < ActionController::Base
 
   def render_call_to_partial_with_layout_in_main_layout_and_within_content_for_layout
     render action: "calling_partial_with_layout", layout: "layouts/partial_with_layout"
+  end
+
+  def render_renderable
+    locals = params[:locals]
+    format = params[:format]
+
+    renderable = Object.new
+    renderable.singleton_class.define_method :render_in do |view_context, **, &block|
+      view_context.render inline: block&.call || <<~ERB.strip, locals: locals
+        Hello, <%= name %>
+      ERB
+    end
+    if format.present?
+      renderable.singleton_class.define_method :format do
+        format.to_sym
+      end
+    end
+
+    if block_given?
+      yield(renderable, locals, format)
+    else
+      render(renderable: renderable)
+    end
+  end
+
+  def render_renderable_with_option_and_block
+    render_renderable do |renderable, locals|
+      render(renderable: renderable) { locals[:name] }
+    end
+  end
+
+  def render_renderable_with_object_and_block
+    render_renderable do |renderable, locals|
+      render(renderable) { locals[:name] }
+    end
   end
 
   before_action only: :render_with_filters do
@@ -709,6 +730,9 @@ class RenderTest < ActionController::TestCase
     get :render_and_redirect, to: "test#render_and_redirect"
     get :render_call_to_partial_with_layout, to: "test#render_call_to_partial_with_layout"
     get :render_call_to_partial_with_layout_in_main_layout_and_within_content_for_layout, to: "test#render_call_to_partial_with_layout_in_main_layout_and_within_content_for_layout"
+    get :render_renderable, to: "test#render_renderable"
+    get :render_renderable_with_object_and_block, to: "test#render_renderable_with_object_and_block"
+    get :render_renderable_with_option_and_block, to: "test#render_renderable_with_option_and_block"
     get :render_custom_code, to: "test#render_custom_code"
     get :render_file_from_template, to: "test#render_file_from_template"
     get :render_file_not_using_full_path, to: "test#render_file_not_using_full_path"
@@ -721,6 +745,7 @@ class RenderTest < ActionController::TestCase
     get :render_hello_world_with_forward_slash, to: "test#render_hello_world_with_forward_slash"
     get :render_implicit_html_template_from_xhr_request, to: "test#render_implicit_html_template_from_xhr_request"
     get :render_implicit_js_template_without_layout, to: "test#render_implicit_js_template_without_layout"
+    get :render_instance_variables, to: "test#render_instance_variables"
     get :render_line_offset, to: "test#render_line_offset"
     get :render_nothing_with_appendix, to: "test#render_nothing_with_appendix"
     get :render_template_in_top_directory, to: "test#render_template_in_top_directory"
@@ -783,6 +808,29 @@ class RenderTest < ActionController::TestCase
     assert_response 200
     assert_response :success
     assert_equal "<html>Hello world!</html>", @response.body
+  end
+
+  def test_controller_does_not_leak_instance_variables
+    expected = [
+      :@_assigns, # attr_internal on ActionView::Base
+      :@_config, # attr_internal on ActionView::Base
+      :@_controller, # attr_internal on ActionView::Helpers::ControllerHelper
+      :@_default_form_builder, # attr_internal on ActionView::Helpers::FormHelper
+      :@_ivars, # ActionController::Testing::Functional (only appears inside an ActionController::TestCase)
+      :@_request, # attr_internal on ActionView::Helpers::ControllerHelper
+      :@current_template, # instance variable on ActionView::Base
+      :@lookup_context, # attr_reader on ActionView::Base
+      :@output_buffer, # attr_accessor on ActionView::Base::Context
+      :@variable_for_layout, # part of this test class
+      :@view_flow, # attr_accessor on ActionView::Base::Context
+      :@view_renderer, # attr_reader on ActionView::Base
+      :@virtual_path, # instance variable on ActionView::Base
+    ].inspect
+
+    get :render_instance_variables
+
+    assert_response 200
+    assert_equal expected, @response.body
   end
 
   # :ported:
@@ -1347,7 +1395,7 @@ class RenderTest < ActionController::TestCase
     get :partial_with_form_builder_and_invalid_model
 
     assert_equal <<~HTML.strip, @response.body.strip
-      <div class="field_with_errors"><label for="post_title">Title</label> <span class="error">can’t be blank</span></div>
+      <div class="field_with_errors"><label for="post_title">Title</label> <span class="error">can&#39;t be blank</span></div>
     HTML
   ensure
     ActionView::Base.field_error_proc = old_proc if old_proc
@@ -1471,6 +1519,27 @@ class RenderTest < ActionController::TestCase
     assert_equal "Before (Anthony)\nInside from partial (Anthony)\nAfter\nBefore (David)\nInside from partial (David)\nAfter\nBefore (Ramm)\nInside from partial (Ramm)\nAfter", @response.body
   end
 
+  def test_render_renderable
+    get :render_renderable, params: { format: :html, locals: { name: "Local" } }
+
+    assert_equal "Hello, Local", @response.body
+    assert_equal "text/html", @response.media_type
+  end
+
+  def test_render_renderable_with_object_and_block
+    get :render_renderable_with_object_and_block, params: { format: :html, locals: { name: "Hello, Local" } }
+
+    assert_equal "Hello, Local", @response.body
+    assert_equal "text/html", @response.media_type
+  end
+
+  def test_render_renderable_with_option_and_block
+    get :render_renderable_with_option_and_block, params: { format: :html, locals: { name: "Hello, Local" } }
+
+    assert_equal "Hello, Local", @response.body
+    assert_equal "text/html", @response.media_type
+  end
+
   def with_annotations_enabled
     ActionView::Base.annotate_rendered_view_with_filenames = true
     ActionView::LookupContext::DetailsKey.clear
@@ -1485,6 +1554,8 @@ class RenderTest < ActionController::TestCase
       get :greeting
     end
 
+    assert_match(/<!-- BEGIN [^\n]*(?:\n-->| -->)/, @response.body)
+
     assert_includes @response.body, "<!-- BEGIN"
     assert_includes @response.body, "<!-- END"
     assert_includes @response.body, "test/fixtures/actionpack/test/greeting.html.erb"
@@ -1497,7 +1568,7 @@ class RenderTest < ActionController::TestCase
     end
 
     assert_not_includes @response.body, "BEGIN"
-    assert_equal @response.body.split("\n").length, 1
+    assert_equal 1, @response.body.split("\n").length
   end
 
   def test_line_offset_with_annotations_enabled
@@ -1508,7 +1579,7 @@ class RenderTest < ActionController::TestCase
     end
     line = exc.backtrace.first
     assert(line =~ %r{:(\d+):})
-    assert_equal "1", $1,
+    assert_equal "2", $1,
       "The line offset is wrong, perhaps the wrong exception has been raised, exception was: #{exc.inspect}"
   ensure
     ActionView::Base.annotate_rendered_view_with_filenames = false

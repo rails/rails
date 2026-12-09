@@ -7,16 +7,15 @@ module ActiveRecord
     class HashMerger # :nodoc:
       attr_reader :relation, :hash
 
-      def initialize(relation, hash, rewhere = nil)
+      def initialize(relation, hash)
         hash.assert_valid_keys(*Relation::VALUE_METHODS)
 
         @relation = relation
         @hash     = hash
-        @rewhere  = rewhere
       end
 
       def merge
-        Merger.new(relation, other, @rewhere).merge
+        Merger.new(relation, other).merge
       end
 
       # Applying values to a relation has some side effects. E.g.
@@ -25,7 +24,7 @@ module ActiveRecord
       # the values.
       def other
         other = Relation.create(
-          relation.klass,
+          relation.model,
           table: relation.table,
           predicate_builder: relation.predicate_builder
         )
@@ -44,28 +43,38 @@ module ActiveRecord
     class Merger # :nodoc:
       attr_reader :relation, :values, :other
 
-      def initialize(relation, other, rewhere = nil)
+      def initialize(relation, other)
         @relation = relation
-        @values   = other.values
+        @values   = other.values_for_merge
         @other    = other
-        @rewhere  = rewhere
       end
 
-      NORMAL_VALUES = Relation::VALUE_METHODS - Relation::CLAUSE_METHODS -
+      NORMAL_VALUES = (Relation::VALUE_METHODS - Relation::CLAUSE_METHODS -
                       [
                         :select, :includes, :preload, :joins, :left_outer_joins,
-                        :order, :reverse_order, :lock, :create_with, :reordering
-                      ]
+                        :order, :fallback_order, :reverse_order, :lock, :create_with, :reordering, :with, :with_recursive
+                      ]).freeze
+      NORMAL_VALUE_BANG_METHODS = NORMAL_VALUES.index_with { |name| :"#{name}!" }.freeze
 
       def merge
-        NORMAL_VALUES.each do |name|
-          value = values[name]
+        return relation if other_contributes_nothing? && where_and_having_clauses_empty?
+
+        # Merging a relation's values into themselves is a no-op, and `unscope!`
+        # would delete them while they are read.
+        return relation if values.equal?(relation.values_for_merge)
+
+        NORMAL_VALUE_BANG_METHODS.each do |name, bang_method|
+          value = if name == :unscope
+            other.table_name_qualified_unscope_values
+          else
+            values[name]
+          end
           # The unless clause is here mostly for performance reasons (since the `send` call might be moderately
           # expensive), most of the time the value is going to be `nil` or `.blank?`, the only catch is that
           # `false.blank?` returns `true`, so there needs to be an extra check so that explicit `false` values
           # don't fall through the cracks.
           unless value.nil? || (value.blank? && false != value)
-            relation.public_send(:"#{name}!", *value)
+            relation.public_send(bang_method, *value)
           end
         end
 
@@ -83,10 +92,22 @@ module ActiveRecord
       end
 
       private
+        # `Post.none.only(:order)` removes the WHERE clause from `Post.none`,
+        # but the merge must still make the receiver return no records.
+        def other_contributes_nothing?
+          values.empty? && !other.null_relation?
+        end
+
+        # Merging an empty WHERE or HAVING clause into a nonempty one can
+        # remove duplicate predicates from the receiver.
+        def where_and_having_clauses_empty?
+          relation.where_clause.empty? && relation.having_clause.empty?
+        end
+
         def merge_select_values
           return if other.select_values.empty?
 
-          if other.klass == relation.klass
+          if other.model == relation.model
             relation.select_values |= other.select_values
           else
             relation.select_values |= other.instance_eval do
@@ -98,12 +119,12 @@ module ActiveRecord
         def merge_preloads
           return if other.preload_values.empty? && other.includes_values.empty?
 
-          if other.klass == relation.klass
+          if other.model == relation.model
             relation.preload_values |= other.preload_values unless other.preload_values.empty?
             relation.includes_values |= other.includes_values unless other.includes_values.empty?
           else
-            reflection = relation.klass.reflect_on_all_associations.find do |r|
-              r.class_name == other.klass.name
+            reflection = relation.model.reflect_on_all_associations.find do |r|
+              r.class_name == other.model.name
             end || return
 
             unless other.preload_values.empty?
@@ -119,56 +140,59 @@ module ActiveRecord
         def merge_joins
           return if other.joins_values.empty?
 
-          if other.klass == relation.klass
+          if other.model == relation.model
             relation.joins_values |= other.joins_values
           else
-            associations, others = other.joins_values.partition do |join|
-              case join
-              when Hash, Symbol, Array; true
-              end
-            end
-
-            join_dependency = other.construct_join_dependency(
-              associations, Arel::Nodes::InnerJoin
-            )
-            relation.joins!(join_dependency, *others)
+            join_values, cte_join_nodes = foreign_join_values(other.joins_values, Arel::Nodes::InnerJoin)
+            relation._joins!(join_values.concat(cte_join_nodes))
           end
         end
 
         def merge_outer_joins
           return if other.left_outer_joins_values.empty?
 
-          if other.klass == relation.klass
+          if other.model == relation.model
             relation.left_outer_joins_values |= other.left_outer_joins_values
           else
-            associations, others = other.left_outer_joins_values.partition do |join|
-              case join
-              when Hash, Symbol, Array; true
-              end
-            end
-
-            join_dependency = other.construct_join_dependency(
-              associations, Arel::Nodes::OuterJoin
-            )
-            relation.left_outer_joins!(join_dependency, *others)
+            join_values, cte_join_nodes = foreign_join_values(other.left_outer_joins_values, Arel::Nodes::OuterJoin)
+            relation._left_outer_joins!(join_values)
+            # `left_outer_joins_values` only accept association joins, so the
+            # joins to CTEs go along with the inner joins, which come after the
+            # joins to the tables they refer to.
+            relation._joins!(cte_join_nodes) unless cte_join_nodes.empty?
           end
+        end
+
+        # The association names and CTE names in the join values of a relation
+        # of another model are relative to that model, so they are resolved by
+        # that relation: the association names into a join dependency rooted at
+        # that model, and the CTE names into join nodes to its table.
+        def foreign_join_values(join_values, join_type)
+          values = other.send(:classify_join_values, join_values)
+          join_dependency = other.construct_join_dependency(values.association_names, join_type)
+          cte_join_nodes = values.cte_names.map do |cte_name|
+            other.send(:build_with_join_node, cte_name, join_type)
+          end
+
+          [[join_dependency, *values.join_dependencies, *values.nodes], cte_join_nodes]
         end
 
         def merge_multi_values
           if other.reordering_value
             # override any order specified in the original relation
-            relation.reorder!(*other.order_values)
+            relation._reorder!(other.order_values.dup)
           elsif other.order_values.any?
-            # merge in order_values from relation
-            relation.order!(*other.order_values)
+            relation._order!(other.order_values)
           end
+          relation._fallback_order!(other.fallback_order_values.dup) if other.fallback_order_values.any?
 
-          extensions = other.extensions - relation.extensions
-          relation.extending!(*extensions) if extensions.any?
+          relation.with_values |= other.with_values unless other.with_values.empty?
+          relation.extending!(*other.extensions) unless other.extensions.empty?
         end
 
         def merge_single_values
           relation.lock_value ||= other.lock_value if other.lock_value
+          relation.with_recursive_value = true if other.with_recursive_value
 
           unless other.create_with_value.blank?
             relation.create_with_value = (relation.create_with_value || {}).merge(other.create_with_value)
@@ -178,7 +202,7 @@ module ActiveRecord
         def merge_clauses
           relation.from_clause = other.from_clause if replace_from_clause?
 
-          where_clause = relation.where_clause.merge(other.where_clause, @rewhere)
+          where_clause = relation.where_clause.merge(other.where_clause)
           relation.where_clause = where_clause unless where_clause.empty?
 
           having_clause = relation.having_clause.merge(other.having_clause)
@@ -187,7 +211,7 @@ module ActiveRecord
 
         def replace_from_clause?
           relation.from_clause.empty? && !other.from_clause.empty? &&
-            relation.klass.base_class == other.klass.base_class
+            relation.model.base_class == other.model.base_class
         end
     end
   end

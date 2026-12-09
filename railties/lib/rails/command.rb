@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 require "active_support"
+require "active_support/rails"
 require "active_support/core_ext/enumerable"
-require "active_support/core_ext/object/blank"
 require "rails/deprecator"
 
 require "thor"
@@ -21,12 +21,6 @@ module Rails
         @name = name
         @alternatives = alternatives
         super(message)
-      end
-
-      if !Exception.method_defined?(:detailed_message)
-        def detailed_message(...)
-          message
-        end
       end
 
       if defined?(DidYouMean::Correctable) && defined?(DidYouMean::SpellChecker)
@@ -84,14 +78,18 @@ module Rails
 
       # Rails finds namespaces similar to Thor, it only adds one rule:
       #
-      # Command names must end with "_command.rb". This is required because Rails
+      # Command names must end with "\_command.rb". This is required because Rails
       # looks in load paths and loads the command just before it's going to be used.
       #
-      #   find_by_namespace :webrat, :integration
+      # ```
+      # find_by_namespace :webrat, :integration
+      # ```
       #
       # Will search for the following commands:
       #
-      #   "webrat", "webrat:integration", "rails:webrat", "rails:webrat:integration"
+      # ```
+      # "webrat", "webrat:integration", "rails:webrat", "rails:webrat:integration"
+      # ```
       #
       def find_by_namespace(namespace, command_name = nil) # :nodoc:
         lookups = [ namespace ]

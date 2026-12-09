@@ -1,184 +1,302 @@
-*   Add a load hook for `ActiveModel::Model` (named `active_model`) to match the load hook for `ActiveRecord::Base` and
-    allow for overriding aspects of the `ActiveModel::Model` class.
+*   Combine `except_on` given at both the `validates` level and inside a specific
+    validator, like `on` already does.
 
-    *Lewis Buckley*
+    The inner option replaced the outer one, so `validates :password,
+    presence: { except_on: :create }, except_on: :update` still validated in the
+    `:update` context.
 
-*   Improve password length validation in ActiveModel::SecurePassword to consider byte size for BCrypt compatibility.
+    *Carlos Daniel Pohlod*
 
-    The previous password length validation only considered the character count, which may not
-    accurately reflect the 72-byte size limit imposed by BCrypt. This change updates the validation
-    to consider both character count and byte size while keeping the character length validation in place.
+*   Fix numericality `:odd` and `:even` options raising for non-finite values.
+
+    Infinity, NaN, and numeric strings that overflow to infinity, such as
+    `"1e400"`, now add the `:odd` or `:even` error instead of raising
+    `FloatDomainError`.
+
+    Fixes #59852.
+
+    *Andy Wang*
+
+*   Fix `:integer` attributes silently truncating 64-bit integer strings.
+
+    Strings cast by `ActiveModel::Type::Integer` are cut to `limit * 4` bytes.
+    Types without a limit, such as Active Model attributes, used the default
+    limit of 4, so a 19-digit value like `"9223372036854775807"` was silently
+    truncated to 16 digits. Types without a limit now use a 32-byte window,
+    which fits any 64-bit value. Types with an explicit limit are unchanged.
+
+    Fixes #59636.
+
+    *Talaat Magdy*
+
+*   Fix subclasses missing `alias_attribute` aliases added to their parent class later.
+
+    A subclass that held its own copy of the aliases, because it had defined
+    an alias of its own or, in Active Record, because its attribute methods
+    were generated under an abstract class, did not see aliases added to its
+    parent afterwards. `attribute_alias?` returned `false`, and Active Record
+    queries such as `where` used the alias as a column name.
+
+    *Kengo Johira*
+
+*   Fix numericality validator on a decimal attribute with implicit scale.
+
+    A value is now validated as it is actually held by the attribute.
+    Previously a database-backed `decimal` column without an explicit scale
+    (which stores integers) was validated as if no rounding happened:
 
     ```ruby
-      user = User.new(password: "a" * 73)  # 73 characters
-      user.valid? # => false
-      user.errors[:password] # => ["is too long"]
+    # t.decimal :unscaled_bank_balance, precision: 10
 
+    class NumericData < ActiveRecord::Base
+      validates_numericality_of :unscaled_bank_balance, equal_to: 10_000_000.0
+    end
 
-      user = User.new(password: "あ" * 25)  # 25 characters, 75 bytes
-      user.valid? # => false
-      user.errors[:password] # => ["is too long"]
+    subject = NumericData.new(unscaled_bank_balance: 10_000_000.121)
+    subject.unscaled_bank_balance # => 10000000
+    subject.valid?                # => false (now true)
     ```
 
-    *ChatGPT*, *Guillermo Iguaran*
+    *Ryuta Kamizono*
 
-*   `has_secure_password` now generates an `#{attribute}_salt` method that returns the salt
-    used to compute the password digest. The salt will change whenever the password is changed,
-    so it can be used to create single-use password reset tokens with `generates_token_for`:
+*   Check `ActiveModel::Attributes` attribute methods without building the
+    attributes hash.
+
+    `respond_to?` for a method that is not defined no longer calls `attributes`.
+    A key that an `attributes` override adds, without an attribute or a method,
+    no longer makes the model respond to it. Active Record already works this way.
+
+    *Bruno Costanzo*
+
+*   Treat `:except_on` as a callback option in `ActiveModel::Error`.
+
+    Errors from validations using `:except_on` now match `errors.added?` queries
+    without that option, and no longer include it in `errors.details`.
+
+    *Andrii Furmanets*
+
+*   Implement `ActiveModel::Type::Binary::Data#as_json`
+
+    Delegates JSON conversion to the underlying binary data value (instead of
+    falling back to `Object#as_json` and exposing ivar name).
+
+    *Tiago Cardoso*
+
+*   Fix `normalizes` to run before the underlying type validates an assigned
+    value.
+
+    When `normalizes` was combined with another type that rejects invalid
+    input (such as an Active Record `enum`), the underlying type's
+    `assert_valid_value` ran against the raw, un-normalized value and raised
+    before normalization had a chance to run. The normalization is now applied
+    first, so a value like `"  Pending  "` is normalized to `"pending"` and
+    accepted by the enum.
+
+    *Gabriel Quaresma*
+
+*   Fix `LengthValidator` raising `NoMethodError` when a `:minimum` (or `:is`)
+    constraint is given as a proc and the validated value is `nil`.
+
+    The proc was resolved only when the value was present, so for a `nil` value
+    it leaked unresolved into the error message and was invoked with the message
+    options hash instead of the record. It is now resolved before the error is
+    built, producing the expected `"is too short"` message.
+
+    ```ruby
+    validates_length_of :title, minimum: ->(record) { record.min_length }
+    # title = nil now yields "is too short (minimum is N characters)"
+    # instead of raising NoMethodError
+    ```
+
+    *Ben Younes*
+
+*   Fix `normalizes` re-applying normalizations on every validation of an
+    unpersisted record, and speed up validation of normalized attributes.
+
+    The in-place mutation check re-ran the normalizer on every `valid?` of an
+    unpersisted record: wasteful for idempotent normalizers and compounded the
+    result for non-idempotent ones. Normalizations are now re-applied only on a
+    genuine in-place mutation.
+
+    *Yaroslav Markin*
+
+*   Limit the size of strings `ActiveModel::Type::Integer` will coerce with `to_i`.
+
+    Calling `to_i` on very long strings can take a long time and could be used as
+    a DoS vector. Integer casting now only considers the first `_limit * 4` bytes
+    of a string (16 bytes for a default 4-byte integer, 32 bytes for an 8-byte
+    bigint), which is enough to hold the maximum representable value plus a sign
+    or a short slug suffix.
+
+    *Aaron Patterson*, *Jean Boussier*
+
+*   Support proc and symbol for `NumericalityValidator`s `:in` option
+
+    ```ruby
+    validates_numericality_of :price, in: ->(o) { 0..o.max_price }
+    ```
+
+    or
+
+    ```ruby
+    validates_numericality_of :price, in: :price_range
+
+    def price_range
+      0..max_price
+    end
+    ```
+
+    *Thomas Sevestre*
+
+*   Combine `:if`, `:unless`, and `:on` options when specified at both the
+    `validates` level and the per-validator level, instead of the per-validator
+    options silently replacing the top-level ones.
+
+    Before, `validates :title, presence: { if: :local? }, if: :global?` would
+    only check `local?`, ignoring `global?` entirely. Now both conditions must
+    pass for the validation to run.
+
+    Fixes #55761.
+
+    *Denis Savchuk*
+
+*   Add `has_json` and `has_delegated_json` to provide schema-enforced access to JSON attributes.
+
+    ```ruby
+    class Account < ApplicationRecord
+      has_json :settings, restrict_creation_to_admins: true, max_invites: 10, greeting: "Hello!"
+      has_delegated_json :flags, beta: false, staff: :boolean
+    end
+
+    a = Account.new
+    a.settings.restrict_creation_to_admins? # => true
+    a.settings.max_invites = "100" # => Set to integer 100
+    a.settings = { "restrict_creation_to_admins" => "false", "max_invites" => "500", "greeting" => "goodbye" }
+    a.settings.greeting # => "goodbye"
+    a.staff # => nil
+    a.staff = true
+    a.staff? # => true
+    ```
+
+    *DHH*
+
+*   Changes `ActiveModel::Validations#read_attribute_for_validation` to return `nil` if the record doesn't
+    respond to the attribute instead of raising an error.
+
+    This change allows adding errors to custom attributes with symbol messages.
+
+    ```ruby
+    user = User.new # User model has no `address` attribute
+
+    user.errors.add(:address, :invalid)
+
+    user.errors.messages
+    ```
+
+    Previously, calling `messages` would raise an error because `address` attribute can't be read.
+    Now it returns the localized error message.
+
+    *Lovro Bikić*
+
+*   Add built-in Argon2 support for `has_secure_password`.
+
+    `has_secure_password` now supports Argon2 as a built-in algorithm:
 
     ```ruby
     class User < ActiveRecord::Base
-      has_secure_password
+      has_secure_password algorithm: :argon2
+    end
+    ```
 
-      generates_token_for :password_reset, expires_in: 15.minutes do
-        password_salt&.last(10)
+    To use Argon2, add `gem "argon2", "~> 2.3"` to your Gemfile.
+
+    Argon2 has no password length limit, unlike BCrypt's 72-byte restriction.
+
+    *Justin Bull*, *Guillermo Iguaran*
+
+*   Add ActiveModel::SecurePassword.register_algorithm to register new algorithms for `has_secure_password` by symbol:
+
+    `ActiveModel::SecurePassword.register_algorithm` can be used to register new algorithms:
+
+    ```ruby
+    ActiveModel::SecurePassword.register_algorithm :custom_password, CustomPassword
+    ```
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_secure_password algorithm: :custom_password
+    end
+    ```
+
+    BCrypt is pre-registered as `:bcrypt` in the algorithms registry.
+
+    *Justin Bull*, *Guillermo Iguaran*
+
+*   `has_secure_password` can support different password hashing algorithms (if defined) using the `:algorithm` option:
+
+    ```ruby
+    class CustomPassword
+      def hash_password(unencrypted_password)
+        CustomHashingLibrary.create(unencrypted_password)
+      end
+
+      def verify_password(password, digest)
+        CustomHashingLibrary.verify(password, digest)
+      end
+
+      def password_salt(digest)
+        CustomHashingLibrary.salt(digest)
+      end
+
+      def validate(record, attribute)
+        # ...
+      end
+
+      def algorithm_name
+        :custom
       end
     end
     ```
 
-    *Lázaro Nixon*
-
-*   Improve typography of user facing error messages. In English contractions,
-    the Unicode APOSTROPHE (`U+0027`) is now RIGHT SINGLE QUOTATION MARK
-    (`U+2019`). For example, "can't be blank" is now "can’t be blank".
-
-    *Jon Dufresne*
-
-*   Add class to `ActiveModel::MissingAttributeError` error message.
-
-    Show which class is missing the attribute in the error message:
-
     ```ruby
-    user = User.first
-    user.pets.select(:id).first.user_id
-    # => ActiveModel::MissingAttributeError: missing attribute 'user_id' for Pet
-    ```
-
-    *Petrik de Heus*
-
-*   Raise `NoMethodError` in `ActiveModel::Type::Value#as_json` to avoid unpredictable
-    results.
-
-    *Vasiliy Ermolovich*
-
-*   Custom attribute types that inherit from Active Model built-in types and do
-    not override the `serialize` method will now benefit from an optimization
-    when serializing attribute values for the database.
-
-    For example, with a custom type like the following:
-
-    ```ruby
-    class DowncasedString < ActiveModel::Type::String
-      def cast(value)
-        super&.downcase
-      end
-    end
-
-    ActiveRecord::Type.register(:downcased_string, DowncasedString)
-
     class User < ActiveRecord::Base
-      attribute :email, :downcased_string
-    end
-
-    user = User.new(email: "FooBar@example.com")
-    ```
-
-    Serializing the `email` attribute for the database will be roughly twice as
-    fast.  More expensive `cast` operations will likely see greater improvements.
-
-    *Jonathan Hefner*
-
-*   `has_secure_password` now supports password challenges via a
-    `password_challenge` accessor and validation.
-
-    A password challenge is a safeguard to verify that the current user is
-    actually the password owner.  It can be used when changing sensitive model
-    fields, such as the password itself.  It is different than a password
-    confirmation, which is used to prevent password typos.
-
-    When `password_challenge` is set, the validation checks that the value's
-    digest matches the *currently persisted* `password_digest` (i.e.
-    `password_digest_was`).
-
-    This allows a password challenge to be done as part of a typical `update`
-    call, just like a password confirmation.  It also allows a password
-    challenge error to be handled in the same way as other validation errors.
-
-    For example, in the controller, instead of:
-
-    ```ruby
-    password_params = params.require(:password).permit(
-      :password_challenge,
-      :password,
-      :password_confirmation,
-    )
-
-    password_challenge = password_params.delete(:password_challenge)
-    @password_challenge_failed = !current_user.authenticate(password_challenge)
-
-    if !@password_challenge_failed && current_user.update(password_params)
-      # ...
+      has_secure_password algorithm: CustomPassword.new
     end
     ```
 
-    You can now write:
+    *Justin Bull*, *Lucas Mazza*
+
+*   Allow passing method name or proc to `allow_nil` and `allow_blank`
 
     ```ruby
-    password_params = params.require(:password).permit(
-      :password_challenge,
-      :password,
-      :password_confirmation,
-    ).with_defaults(password_challenge: "")
+    class EnrollmentForm
+      include ActiveModel::Validations
 
-    if current_user.update(password_params)
-      # ...
+      attr_accessor :course
+
+      validates :course,
+                inclusion: { in: :open_courses },
+                allow_nil: :saving_progress?
     end
     ```
 
-    And, in the view, instead of checking `@password_challenge_failed`, you can
-    render an error for the `password_challenge` field just as you would for
-    other form fields, including utilizing `config.action_view.field_error_proc`.
+    *Richard Lynch*
 
-    *Jonathan Hefner*
-
-*   Support infinite ranges for `LengthValidator`s `:in`/`:within` options
+*   Add error type support arguments to `ActiveModel::Errors#messages_for` and `ActiveModel::Errors#full_messages_for`
 
     ```ruby
-    validates_length_of :first_name, in: ..30
+    person = Person.create()
+    person.errors.full_messages_for(:name, :invalid)
+    # => ["Name is invalid"]
+
+    person.errors.messages_for(:name, :invalid)
+    # => ["is invalid"]
     ```
 
-    *fatkodima*
+    *Eugene Bezludny*
 
-*   Add support for beginless ranges to inclusivity/exclusivity validators:
+*   Make `ActiveModel::Serializers::JSON#from_json` compatible with `#assign_attributes`
 
-    ```ruby
-    validates_inclusion_of :birth_date, in: -> { (..Date.today) }
-    ```
+    *Sean Doyle*
 
-    *Bo Jeanes*
-
-*   Make validators accept lambdas without record argument
-
-    ```ruby
-    # Before
-    validates_comparison_of :birth_date, less_than_or_equal_to: ->(_record) { Date.today }
-
-    # After
-    validates_comparison_of :birth_date, less_than_or_equal_to: -> { Date.today }
-    ```
-
-    *fatkodima*
-
-*   Fix casting long strings to `Date`, `Time` or `DateTime`
-
-    *fatkodima*
-
-*   Use different cache namespace for proxy calls
-
-    Models can currently have different attribute bodies for the same method
-    names, leading to conflicts. Adding a new namespace `:active_model_proxy`
-    fixes the issue.
-
-    *Chris Salzberg*
-
-Please check [7-0-stable](https://github.com/rails/rails/blob/7-0-stable/activemodel/CHANGELOG.md) for previous changes.
+Please check [8-1-stable](https://github.com/rails/rails/blob/8-1-stable/activemodel/CHANGELOG.md) for previous changes.

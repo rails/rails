@@ -10,6 +10,7 @@ class HttpBasicAuthenticationTest < ActionController::TestCase
     before_action :auth_with_special_chars, only: :special_creds
 
     http_basic_authenticate_with name: "David", password: "Goliath", only: :search
+    http_basic_authenticate_with name: "David", password: "Goliath", content_type: "application/json", only: :search_with_content_type
 
     def index
       render plain: "Hello Secret"
@@ -28,6 +29,10 @@ class HttpBasicAuthenticationTest < ActionController::TestCase
     end
 
     def search
+      render plain: "All inline"
+    end
+
+    def search_with_content_type
       render plain: "All inline"
     end
 
@@ -66,7 +71,7 @@ class HttpBasicAuthenticationTest < ActionController::TestCase
       end
   end
 
-  AUTH_HEADERS = ["HTTP_AUTHORIZATION", "X-HTTP_AUTHORIZATION", "X_HTTP_AUTHORIZATION", "REDIRECT_X_HTTP_AUTHORIZATION"]
+  AUTH_HEADERS = ["HTTP_AUTHORIZATION", "X-HTTP_AUTHORIZATION", "X_HTTP_AUTHORIZATION", "REDIRECT_X_HTTP_AUTHORIZATION"].freeze
 
   tests DummyController
 
@@ -185,11 +190,69 @@ class HttpBasicAuthenticationTest < ActionController::TestCase
     assert_response :unauthorized
   end
 
+  test "class method raises when the password is not a String" do
+    error = assert_raises(ArgumentError) do
+      Class.new(ActionController::Base) do
+        http_basic_authenticate_with name: "David", password: nil
+      end
+    end
+    assert_equal "Expected password: to be a String, got NilClass", error.message
+  end
+
+  test "class method deprecates a blank password" do
+    ["", " "].each do |password|
+      controller = assert_deprecated("Passing a blank `password:` to `http_basic_authenticate_with` is deprecated", ActionController.deprecator) do
+        Class.new(DummyController) do
+          http_basic_authenticate_with name: "David", password: password, only: :no_password
+        end
+      end
+
+      @controller = controller.new
+      assert_not_deprecated(ActionController.deprecator) { get :no_password }
+      assert_response :unauthorized
+    end
+  end
+
+  test "class method does not deprecate a present password" do
+    assert_not_deprecated(ActionController.deprecator) do
+      Class.new(ActionController::Base) do
+        http_basic_authenticate_with name: "David", password: "Goliath"
+      end
+    end
+  end
+
+  test "instance method deprecates a blank password" do
+    @controller.set_response!(@response)
+
+    ["", " "].each do |password|
+      assert_deprecated("Passing a blank `password:` to `http_basic_authenticate_or_request_with` is deprecated", ActionController.deprecator) do
+        @controller.http_basic_authenticate_or_request_with(name: "David", password: password)
+      end
+      assert_response :unauthorized
+    end
+  end
+
+  test "instance method does not deprecate a present password" do
+    @request.env["HTTP_AUTHORIZATION"] = encode_credentials("David", "Goliath")
+
+    assert_not_deprecated(ActionController.deprecator) do
+      assert @controller.http_basic_authenticate_or_request_with(name: "David", password: "Goliath")
+    end
+  end
+
   test "authentication request with wrong scheme" do
     header = "Bearer " + encode_credentials("David", "Goliath").split(" ", 2)[1]
     @request.env["HTTP_AUTHORIZATION"] = header
     get :search
     assert_response :unauthorized
+  end
+
+  test "authentication request with content_type" do
+    @request.env["HTTP_AUTHORIZATION"] = encode_credentials("pretty", "please")
+    get :search_with_content_type
+
+    assert_response :unauthorized
+    assert_equal "application/json", @response.media_type
   end
 
   private

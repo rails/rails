@@ -13,7 +13,7 @@ class PostgresqlHstoreTest < ActiveRecord::PostgreSQLTestCase
   end
 
   def setup
-    @connection = ActiveRecord::Base.connection
+    @connection = ActiveRecord::Base.lease_connection
 
     enable_extension!("hstore", @connection)
 
@@ -45,9 +45,6 @@ class PostgresqlHstoreTest < ActiveRecord::PostgreSQLTestCase
     assert_not @connection.extension_enabled?("hstore")
     @connection.enable_extension "hstore"
     assert @connection.extension_enabled?("hstore")
-  ensure
-    # Restore column(s) dropped by `drop extension hstore cascade;`
-    load_schema
   end
 
   def test_column
@@ -149,14 +146,14 @@ class PostgresqlHstoreTest < ActiveRecord::PostgreSQLTestCase
     assert_equal "GMT", x.timezone
 
     payload = YAML.dump(x)
-    y = YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(payload) : YAML.load(payload)
+    y = YAML.unsafe_load(payload)
     assert_equal "fr", y.language
     assert_equal "GMT", y.timezone
   end
 
   def test_changes_with_store_accessors
     x = Hstore.new(language: "de")
-    assert x.language_changed?
+    assert_predicate x, :language_changed?
     assert_nil x.language_was
     assert_equal [nil, "de"], x.language_change
     x.save!
@@ -165,7 +162,7 @@ class PostgresqlHstoreTest < ActiveRecord::PostgreSQLTestCase
     x.reload
 
     x.settings = nil
-    assert x.language_changed?
+    assert_predicate x, :language_changed?
     assert_equal "de", x.language_was
     assert_equal ["de", nil], x.language_change
   end
