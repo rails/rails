@@ -294,6 +294,31 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
     end
   end
 
+  def test_remove_reference_with_algorithm_and_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) do |t|
+        t.references :user
+      end
+
+      expected = "ALTER TABLE `delete_me` DROP COLUMN `user_id`, ALGORITHM = INPLACE, LOCK = NONE"
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :user, algorithm: :inplace, lock: :none)
+      end
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :user_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_references_with_algorithm_and_lock_in_bulk_change
+    expected = "ALTER TABLE `people` DROP COLUMN `best_friend_id`, ALGORITHM = INPLACE, LOCK = NONE"
+    assert_queries_match(expected) do
+      ActiveRecord::Base.lease_connection.change_table(:people, bulk: true) do |t|
+        t.remove_references :best_friend, algorithm: :inplace, lock: :none
+      end
+    end
+  end
+
   def test_index_in_bulk_change
     %w(SPATIAL FULLTEXT UNIQUE).each do |type|
       expected = "ALTER TABLE `people` ADD #{type} INDEX `index_people_on_last_name` (`last_name`)"

@@ -1,3 +1,11 @@
+*   Honor MySQL `algorithm:` and `lock:` options in `remove_reference`.
+
+    `remove_reference(:posts, :user, algorithm: :inplace, lock: :none)` and
+    `t.remove_references` in `change_table` silently dropped the options and
+    ran a plain `ALTER TABLE`, even for an invalid algorithm.
+
+    *Bastin*
+
 *   Restore a savepoint when `reconnect!` loses the connection while sending its `SAVEPOINT`.
 
     The `SAVEPOINT` marked its own transaction as dirty, so the retry of

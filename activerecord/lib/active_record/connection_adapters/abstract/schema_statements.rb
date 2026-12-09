@@ -1200,8 +1200,14 @@ module ActiveRecord
       #
       #   remove_reference(:products, :user, foreign_key: true)
       #
+      # ====== Remove the reference with a specific algorithm and lock mode
+      #
+      #   remove_reference(:products, :user, algorithm: :inplace, lock: :none)
+      #
+      # Note: only supported by MySQL.
       def remove_reference(table_name, ref_name, foreign_key: false, polymorphic: false, **options)
         conditional_options = options.slice(:if_exists, :if_not_exists)
+        column_options = options.slice(:if_exists, :if_not_exists, :algorithm, :lock)
 
         if foreign_key
           reference_name = Base.pluralize_table_names ? ref_name.to_s.pluralize : ref_name
@@ -1214,8 +1220,8 @@ module ActiveRecord
           remove_foreign_key(table_name, **foreign_key_options)
         end
 
-        remove_column(table_name, "#{ref_name}_id", **conditional_options)
-        remove_column(table_name, "#{ref_name}_type", **conditional_options) if polymorphic
+        remove_column(table_name, "#{ref_name}_id", **column_options)
+        remove_column(table_name, "#{ref_name}_type", **column_options) if polymorphic
       end
       alias :remove_belongs_to :remove_reference
 
