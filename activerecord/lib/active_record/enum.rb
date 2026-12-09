@@ -171,6 +171,9 @@ module ActiveRecord
     class EnumType < Type::Value # :nodoc:
       delegate :type, to: :subtype
 
+      # For an attribute declared with +encrypts+ before +enum+.
+      delegate :encrypted?, :deterministic?, :previous_types, to: :subtype
+
       def initialize(name, mapping, subtype, raise_on_invalid_values: true)
         @name = name
         @mapping = mapping
