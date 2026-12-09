@@ -1,3 +1,16 @@
+*   Add `ActiveRecord::Relation#distinct_on` to keep the first record of each set
+    of records with the same values in the given columns.
+
+    ```ruby
+    Message.order(:user_id, created_at: :desc).distinct_on(:user_id)
+    # => the latest message of each user
+    ```
+
+    PostgreSQL uses `DISTINCT ON`. Other databases use the `ROW_NUMBER()` window
+    function, which needs MySQL 8.0 or MariaDB 10.2.
+
+    *Ali Ismayilov*
+
 *   Prevent deadlocks between transactions that touch the same records through `touch: true` associations.
 
     Records are now sorted before their `before_commit` callbacks run: deepest

@@ -57,7 +57,7 @@ module ActiveRecord
                             :order, :fallback_order, :joins, :left_outer_joins,
                             :references, :extending, :unscope, :optimizer_hints,
                             :annotate,
-                            :with].freeze
+                            :with, :distinct_on].freeze
 
     SINGLE_VALUE_METHODS = [:limit, :offset, :lock, :readonly, :reordering, :strict_loading,
                             :reverse_order, :distinct, :create_with, :skip_query_cache,

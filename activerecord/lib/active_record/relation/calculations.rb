@@ -233,7 +233,11 @@ module ActiveRecord
         end
       end
 
-      if has_include?(column_name)
+      if distinct_on_values.any?
+        relation = model.unscoped.from(self, model.table_name)
+        relation.async! if @async
+        relation.calculate(operation, column_name)
+      elsif has_include?(column_name)
         relation = apply_join_dependency
 
         if operation == "count"

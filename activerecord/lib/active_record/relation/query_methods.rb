@@ -973,7 +973,7 @@ module ActiveRecord
     VALID_UNSCOPING_VALUES = Set.new([:where, :select, :group, :order, :fallback_order, :lock,
                                      :limit, :offset, :joins, :left_outer_joins, :annotate,
                                      :includes, :eager_load, :preload, :from, :readonly,
-                                     :having, :optimizer_hints, :with]).freeze
+                                     :having, :optimizer_hints, :with, :distinct_on]).freeze
 
     # Removes an unwanted relation that is already defined on a chain of relations.
     # This is useful when passing around chains of relations and would like to
@@ -1786,6 +1786,25 @@ module ActiveRecord
       self
     end
 
+    # Keeps only the first record of each set of records with the same values
+    # in the given columns, in the order of the relation.
+    #
+    #   Message.order(:user_id, created_at: :desc).distinct_on(:user_id)
+    #   # Returns the latest message of each user
+    #
+    # PostgreSQL uses `DISTINCT ON`, so the order must start with the same columns.
+    # Other databases use the `ROW_NUMBER()` window function instead.
+    def distinct_on(*args)
+      check_if_method_has_arguments!(:distinct_on, args)
+      spawn.distinct_on!(*args)
+    end
+
+    # Like #distinct_on, but modifies relation in place.
+    def distinct_on!(*args) # :nodoc:
+      self.distinct_on_values |= args
+      self
+    end
+
     # Used to extend a scope with additional methods, either through
     # a module or through a block provided.
     #
@@ -2134,7 +2153,13 @@ module ActiveRecord
 
         arel.optimizer_hints(*optimizer_hints_values) unless optimizer_hints_values.empty?
         arel.comment(*annotate_values) unless annotate_values.empty?
-        arel.distinct(distinct_value)
+        if distinct_on_values.empty?
+          arel.distinct(distinct_value)
+        elsif distinct_value
+          raise ArgumentError, "Cannot combine distinct with distinct_on"
+        else
+          arel.distinct_on(*arel_columns(distinct_on_values))
+        end
         arel.from(build_from) unless from_clause.empty?
         arel.lock(lock_value) if lock_value
 

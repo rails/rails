@@ -194,6 +194,14 @@ module ActiveRecord
         !mariadb?
       end
 
+      def supports_window_functions? # :nodoc:
+        if mariadb?
+          database_version >= "10.2.0"
+        else
+          database_version >= "8.0.0"
+        end
+      end
+
       def supports_common_table_expressions?
         if mariadb?
           database_version >= "10.2.1"

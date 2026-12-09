@@ -37,6 +37,13 @@ module Arel # :nodoc: all
           super
         end
 
+        def emulate_distinct_on(o)
+          unless @connection.supports_window_functions?
+            raise NotImplementedError, "DISTINCT ON requires window functions, which this version of MySQL does not support"
+          end
+          super
+        end
+
         def visit_Arel_Nodes_SelectCore(o, collector)
           o.froms ||= DUAL
           super
