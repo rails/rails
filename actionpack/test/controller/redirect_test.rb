@@ -73,6 +73,10 @@ class RedirectController < ActionController::Base
     redirect_back_or_to "http://www.rubyonrails.org/", status: 307
   end
 
+  def redirect_back_allowing_other_host
+    redirect_back_or_to "/things/stuff", status: 307, allow_other_host: true
+  end
+
   def safe_redirect_back_with_status
     redirect_back_or_to "/things/stuff", status: 307, allow_other_host: false
   end
@@ -384,6 +388,15 @@ class RedirectTest < ActionController::TestCase
 
   def test_redirect_back_with_no_referer
     get :redirect_back_with_status
+
+    assert_response 307
+    assert_equal "http://test.host/things/stuff", redirect_to_url
+  end
+
+  def test_redirect_back_with_blank_referer
+    @request.env["HTTP_REFERER"] = ""
+
+    get :redirect_back_allowing_other_host
 
     assert_response 307
     assert_equal "http://test.host/things/stuff", redirect_to_url
