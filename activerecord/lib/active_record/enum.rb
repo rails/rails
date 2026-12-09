@@ -202,9 +202,8 @@ module ActiveRecord
 
       delegate :type, to: :subtype
 
-      # Respond to the methods of the decorated type, e.g. `encrypted?` when the
-      # attribute is also declared with `encrypts`.
-      delegate_missing_to :subtype
+      # For an attribute declared with +encrypts+ before +enum+.
+      delegate :encrypted?, :deterministic?, :previous_types, to: :subtype
 
       def initialize(name, mapping, subtype, raise_on_invalid_values: true)
         @name = name
