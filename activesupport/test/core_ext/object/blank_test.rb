@@ -50,6 +50,24 @@ class BlankTest < ActiveSupport::TestCase
     NOT.each   { |v| assert_true v.present?,  "#{v.inspect} should be present" }
   end
 
+  def test_present_is_the_negation_of_blank_for_strings
+    strings = [ "", " ", "a", " a", "a ", "\t\n\r\f\v", " \0", "\x1f", "!", "\u00a0", "\u3000a", "日本語", " 日本語 " ]
+    encoded = Encoding.list.reject(&:dummy?).flat_map do |encoding|
+      [ " ", " \t\n", "a", " a" ].map { |string| string.encode(encoding) }
+    end
+    encoded << "\x9a".b.force_encoding("KOI8-R") << "\x9a".b.force_encoding("ISO-8859-1")
+
+    (strings + encoded).each do |string|
+      assert_equal !string.blank?, string.present?, "#{string.inspect} (#{string.encoding})"
+    end
+  end
+
+  def test_present_with_invalid_byte_sequence
+    assert_raises(ArgumentError) { "\xff".present? }
+    assert_raises(ArgumentError) { "a\xff".present? }
+    assert_raises(ArgumentError) { " \xff".present? }
+  end
+
   def test_presence
     BLANK.each { |v| assert_nil v.presence, "#{v.inspect}.presence should return nil" }
     NOT.each   { |v| assert_equal v,   v.presence, "#{v.inspect}.presence should return self" }

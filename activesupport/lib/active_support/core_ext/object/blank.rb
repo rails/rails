@@ -209,8 +209,29 @@ class String
     end
   end
 
+  # The negation of #blank?, spelled out to save a method call. Keep the two in
+  # sync: test_present_is_the_negation_of_blank_for_strings checks they agree.
   def present? # :nodoc:
-    !blank?
+    return false if empty?
+
+    if ascii_only?
+      return true if getbyte(0) > 32
+
+      i = 0
+      len = bytesize
+      while i < len
+        byte = getbyte(i)
+        return true unless byte == 32 || (byte >= 9 && byte <= 13)
+        i += 1
+      end
+      false
+    else
+      begin
+        !BLANK_RE.match?(self)
+      rescue Encoding::CompatibilityError
+        !ENCODED_BLANKS[encoding].match?(self)
+      end
+    end
   end
 end
 
