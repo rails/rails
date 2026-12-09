@@ -1,27 +1,27 @@
 # frozen_string_literal: true
 
 module ActionController
-  # = Action Controller \UrlFor
+  # # Action Controller UrlFor
   #
-  # Includes +url_for+ into the host class. The class has to provide a +RouteSet+ by implementing
-  # the <tt>_routes</tt> method. Otherwise, an exception will be raised.
+  # Includes `url_for` into the host class. The class has to provide a `RouteSet`
+  # by implementing the `_routes` method. Otherwise, an exception will be raised.
   #
-  # In addition to AbstractController::UrlFor, this module accesses the HTTP layer to define
-  # URL options like the +host+. In order to do so, this module requires the host class
-  # to implement +env+ which needs to be Rack-compatible, and +request+ which
-  # returns an ActionDispatch::Request instance.
+  # In addition to AbstractController::UrlFor, this module accesses the HTTP layer
+  # to define URL options like the `host`. In order to do so, this module requires
+  # the host class to implement `env` which needs to be Rack-compatible, and
+  # `request` which returns an ActionDispatch::Request instance.
   #
-  #   class RootUrl
-  #     include ActionController::UrlFor
-  #     include Rails.application.routes.url_helpers
+  #     class RootUrl
+  #       include ActionController::UrlFor
+  #       include Rails.application.routes.url_helpers
   #
-  #     delegate :env, :request, to: :controller
+  #       delegate :env, :request, to: :controller
   #
-  #     def initialize(controller)
-  #       @controller = controller
-  #       @url        = root_path # named route from the application.
+  #       def initialize(controller)
+  #         @controller = controller
+  #         @url        = root_path # named route from the application.
+  #       end
   #     end
-  #   end
   module UrlFor
     extend ActiveSupport::Concern
 
@@ -30,6 +30,7 @@ module ActionController
     def initialize(...)
       super
       @_url_options = nil
+      @_url_options_with_script_name = nil
     end
 
     def url_options
@@ -37,24 +38,30 @@ module ActionController
         host: request.host,
         port: request.optional_port,
         protocol: request.protocol,
-        _recall: request.path_parameters
-      }.merge!(super).freeze
+        _recall: request.path_parameters,
+        **super,
+      }.freeze
 
       if (same_origin = _routes.equal?(request.routes)) ||
          (script_name = request.engine_script_name(_routes)) ||
          (original_script_name = request.original_script_name)
 
-        options = @_url_options.dup
         if original_script_name
-          options[:original_script_name] = original_script_name
+          { **@_url_options, original_script_name: original_script_name }.freeze
         else
-          if same_origin
-            options[:script_name] = request.script_name.empty? ? "" : request.script_name.dup
+          effective_script_name = same_origin ? request.script_name : script_name
+
+          # Memoized per script_name value, compared on every call: the
+          # script name only changes around engine dispatch, but a stale
+          # hash must never be served if it does.
+          cached = @_url_options_with_script_name
+          if cached && cached[:script_name] == effective_script_name
+            cached
           else
-            options[:script_name] = script_name
+            script_name = effective_script_name.empty? ? "" : effective_script_name.dup
+            @_url_options_with_script_name = { **@_url_options, script_name: script_name }.freeze
           end
         end
-        options.freeze
       else
         @_url_options
       end

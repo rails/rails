@@ -4,18 +4,20 @@ require "base64"
 
 module ActiveRecord
   module Encryption
-    # A message serializer that serializes +Messages+ with JSON.
+    # A message serializer that serializes `Messages` with JSON.
     #
     # The generated structure is pretty simple:
     #
-    #   {
-    #     p: <payload>,
-    #     h: {
-    #       header1: value1,
-    #       header2: value2,
-    #       ...
-    #     }
+    # ```
+    # {
+    #   p: <payload>,
+    #   h: {
+    #     header1: value1,
+    #     header2: value2,
+    #     ...
     #   }
+    # }
+    # ```
     #
     # Both the payload and the header values are encoded with Base64
     # to prevent JSON parsing errors and encoding issues when
@@ -31,6 +33,10 @@ module ActiveRecord
       def dump(message)
         raise ActiveRecord::Encryption::Errors::ForbiddenClass unless message.is_a?(ActiveRecord::Encryption::Message)
         JSON.dump message_to_json(message)
+      end
+
+      def binary?
+        false
       end
 
       private

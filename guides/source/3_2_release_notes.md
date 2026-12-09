@@ -1,4 +1,4 @@
-**DO NOT READ THIS FILE ON GITHUB, GUIDES ARE PUBLISHED ON https://guides.rubyonrails.org.**
+**DO NOT READ THIS FILE ON GITHUB, GUIDES ARE PUBLISHED ON <https://guides.rubyonrails.org>.**
 
 Ruby on Rails 3.2 Release Notes
 ===============================
@@ -151,7 +151,7 @@ Railties
 * Allow scaffold/model/migration generators to accept "index" and "uniq" modifiers. For example,
 
     ```bash
-    bin/rails g scaffold Post title:string:index author:uniq price:decimal{7,2}
+    $ bin/rails g scaffold Post title:string:index author:uniq price:decimal{7,2}
     ```
 
     will create indexes for `title` and `author` with the latter being a unique index. Some types such as decimal accept custom options. In the example, `price` will be a decimal column with precision and scale set to 7 and 2 respectively.
@@ -516,7 +516,7 @@ Active Support
 
 * Added `Array#prepend` as an alias for `Array#unshift` and `Array#append` as an alias for `Array#<<`.
 
-* The definition of a blank string for Ruby 1.9 has been extended to Unicode whitespace. Also, in Ruby 1.8 the ideographic space U`3000 is considered to be whitespace.
+* The definition of a blank string for Ruby 1.9 has been extended to Unicode whitespace. Also, in Ruby 1.8 the ideographic space U+3000 is considered to be whitespace.
 
 * The inflector understands acronyms.
 

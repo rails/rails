@@ -1,4 +1,4 @@
-**DO NOT READ THIS FILE ON GITHUB, GUIDES ARE PUBLISHED ON https://guides.rubyonrails.org.**
+**DO NOT READ THIS FILE ON GITHUB, GUIDES ARE PUBLISHED ON <https://guides.rubyonrails.org>.**
 
 Ruby on Rails 5.2 Release Notes
 ===============================
@@ -76,7 +76,7 @@ Furthermore, Rails 5.2
 [opens API underlying Credentials](https://github.com/rails/rails/pull/30940),
 so you can easily deal with other encrypted configurations, keys, and files.
 You can read more about this in the
-[Securing Rails Applications](security.html#custom-credentials)
+[Securing Rails Applications](security.html#encrypted-credentials-file)
 guide.
 
 ### Content Security Policy
@@ -89,7 +89,7 @@ for your application. You can configure a global default policy and then
 override it on a per-resource basis and even use lambdas to inject per-request
 values into the header such as account subdomains in a multi-tenant application.
 You can read more about this in the
-[Securing Rails Applications](security.html#content-security-policy)
+[Securing Rails Applications](https://guides.rubyonrails.org/v5.2/security.html#content-security-policy)
 guide.
 
 Railties

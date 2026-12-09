@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
+# :markup: rdoc
+
 require "active_support/concern"
 require "active_support/descendants_tracker"
 require "active_support/core_ext/array/extract_options"
 require "active_support/core_ext/class/attribute"
+require "active_support/core_ext/module/redefine_method"
 require "active_support/core_ext/string/filters"
 require "active_support/core_ext/object/blank"
-require "thread"
 
 module ActiveSupport
   # = Active Support \Callbacks
@@ -67,7 +69,7 @@ module ActiveSupport
 
     included do
       extend ActiveSupport::DescendantsTracker
-      class_attribute :__callbacks, instance_writer: false, default: {}
+      class_attribute :__callbacks, instance_writer: false, instance_predicate: false, default: {}.freeze
     end
 
     CALLBACK_FILTER_TYPES = [:before, :after, :around].freeze
@@ -150,140 +152,98 @@ module ActiveSupport
       def halted_callback_hook(filter, name)
       end
 
-      module Conditionals # :nodoc:
+      module Conditionals # :nodoc: all
         class Value
           def initialize(&block)
-            @block = block
+            @block = Ractors.shareable_proc(&block)
+            freeze
           end
           def call(target, value); @block.call(value); end
         end
       end
 
-      module Filters
+      module Filters # :nodoc: all
         Environment = Struct.new(:target, :halted, :value)
 
         class Before
-          def self.build(callback_sequence, user_callback, user_conditions, chain_config, filter, name)
+          def initialize(user_callback, user_conditions, chain_config, filter, name)
             halted_lambda = chain_config[:terminator]
-
-            if user_conditions.any?
-              halting_and_conditional(callback_sequence, user_callback, user_conditions, halted_lambda, filter, name)
-            else
-              halting(callback_sequence, user_callback, halted_lambda, filter, name)
-            end
+            @direct_terminator = halted_lambda.respond_to?(:call_direct)
+            @user_callback, @user_conditions, @halted_lambda, @filter, @name = user_callback, user_conditions, halted_lambda, filter, name
+            freeze
           end
+          attr_reader :user_callback, :user_conditions, :halted_lambda, :filter, :name
 
-          def self.halting_and_conditional(callback_sequence, user_callback, user_conditions, halted_lambda, filter, name)
-            callback_sequence.before do |env|
-              target = env.target
-              value  = env.value
-              halted = env.halted
+          def call(env)
+            target = env.target
+            value  = env.value
+            halted = env.halted
 
-              if !halted && user_conditions.all? { |c| c.call(target, value) }
+            if !halted && user_conditions.all? { |c| c.call(target, value) }
+              # Terminators that implement call_direct receive the callback
+              # and its arguments as-is, sparing the thunk that the classic
+              # two-argument terminator interface requires allocating on
+              # every callback invocation.
+              env.halted = if @direct_terminator
+                halted_lambda.call_direct(target, user_callback, value)
+              else
                 result_lambda = -> { user_callback.call target, value }
-                env.halted = halted_lambda.call(target, result_lambda)
-                if env.halted
-                  target.send :halted_callback_hook, filter, name
-                end
+                halted_lambda.call(target, result_lambda)
               end
-
-              env
-            end
-          end
-          private_class_method :halting_and_conditional
-
-          def self.halting(callback_sequence, user_callback, halted_lambda, filter, name)
-            callback_sequence.before do |env|
-              target = env.target
-              value  = env.value
-              halted = env.halted
-
-              unless halted
-                result_lambda = -> { user_callback.call target, value }
-                env.halted = halted_lambda.call(target, result_lambda)
-                if env.halted
-                  target.send :halted_callback_hook, filter, name
-                end
+              if env.halted
+                target.send :halted_callback_hook, filter, name
               end
-
-              env
             end
+
+            env
           end
-          private_class_method :halting
+
+          def apply(callback_sequence)
+            callback_sequence.before(self)
+          end
         end
 
         class After
-          def self.build(callback_sequence, user_callback, user_conditions, chain_config)
-            if chain_config[:skip_after_callbacks_if_terminated]
-              if user_conditions.any?
-                halting_and_conditional(callback_sequence, user_callback, user_conditions)
-              else
-                halting(callback_sequence, user_callback)
-              end
-            else
-              if user_conditions.any?
-                conditional callback_sequence, user_callback, user_conditions
-              else
-                simple callback_sequence, user_callback
-              end
-            end
+          attr_reader :user_callback, :user_conditions, :halting
+          def initialize(user_callback, user_conditions, chain_config)
+            halting = chain_config[:skip_after_callbacks_if_terminated]
+            @user_callback, @user_conditions, @halting = user_callback, user_conditions, halting
+            freeze
           end
 
-          def self.halting_and_conditional(callback_sequence, user_callback, user_conditions)
-            callback_sequence.after do |env|
-              target = env.target
-              value  = env.value
-              halted = env.halted
+          def call(env)
+            target = env.target
+            value  = env.value
+            halted = env.halted
 
-              if !halted && user_conditions.all? { |c| c.call(target, value) }
-                user_callback.call target, value
-              end
-
-              env
+            if (!halted || !@halting) && user_conditions.all? { |c| c.call(target, value) }
+              user_callback.call target, value
             end
+
+            env
           end
-          private_class_method :halting_and_conditional
 
-          def self.halting(callback_sequence, user_callback)
-            callback_sequence.after do |env|
-              unless env.halted
-                user_callback.call env.target, env.value
-              end
-
-              env
-            end
+          def apply(callback_sequence)
+            callback_sequence.after(self)
           end
-          private_class_method :halting
+        end
 
-          def self.conditional(callback_sequence, user_callback, user_conditions)
-            callback_sequence.after do |env|
-              target = env.target
-              value  = env.value
-
-              if user_conditions.all? { |c| c.call(target, value) }
-                user_callback.call target, value
-              end
-
-              env
-            end
+        class Around
+          def initialize(user_callback, user_conditions)
+            @user_callback, @user_conditions = user_callback, user_conditions
+            freeze
           end
-          private_class_method :conditional
 
-          def self.simple(callback_sequence, user_callback)
-            callback_sequence.after do |env|
-              user_callback.call env.target, env.value
-
-              env
-            end
+          def apply(callback_sequence)
+            callback_sequence.around(@user_callback, @user_conditions)
           end
-          private_class_method :simple
         end
       end
 
-      class Callback # :nodoc:#
+      class Callback # :nodoc:
         def self.build(chain, filter, kind, options)
           if filter.is_a?(String)
-            raise ArgumentError, <<-MSG.squish
+            raise ArgumentError, <<~MSG.squish
               Passing string to define a callback is not supported. See the `.set_callback`
               documentation to see supported values.
             MSG
@@ -292,16 +252,19 @@ module ActiveSupport
           new chain.name, filter, kind, options, chain.config
         end
 
-        attr_accessor :kind, :name
+        attr_reader :kind, :name
         attr_reader :chain_config, :filter
 
         def initialize(name, filter, kind, options, chain_config)
           @chain_config = chain_config
-          @name    = name
-          @kind    = kind
-          @filter  = filter
-          @if      = check_conditionals(options[:if])
-          @unless  = check_conditionals(options[:unless])
+          @name            = name
+          @kind            = kind
+          @original_filter = filter.object_id
+          @filter          = try_shareable_proc(filter)
+          @if              = check_conditionals(options[:if])
+          @unless          = check_conditionals(options[:unless])
+
+          compiled
         end
 
         def merge_conditional_options(chain, if_option:, unless_option:)
@@ -317,7 +280,7 @@ module ActiveSupport
         end
 
         def matches?(_kind, _filter)
-          @kind == _kind && filter == _filter
+          @kind == _kind && (filter == _filter || (@original_filter == _filter.object_id))
         end
 
         def duplicates?(other)
@@ -329,19 +292,40 @@ module ActiveSupport
           end
         end
 
+        def compiled
+          @compiled ||=
+            begin
+              user_conditions = conditions_lambdas
+              user_callback = CallTemplate.build(@filter, self)
+              lambda = Ractors.try_shareable_lambda(user_callback, &user_callback.make_lambda)
+
+              case kind
+              when :before
+                Filters::Before.new(lambda, user_conditions, chain_config, @filter, name)
+              when :after
+                Filters::After.new(lambda, user_conditions, chain_config)
+              when :around
+                Filters::Around.new(user_callback, user_conditions)
+              end
+            end
+        end
+
+        def freeze # :nodoc:
+          return self if frozen?
+
+          @filter = Ractors.make_shareable(@filter)
+          @if = make_conditionals_ractor_shareable(@if)
+          @unless = make_conditionals_ractor_shareable(@unless)
+          @compiled = nil
+
+          compiled
+          super
+          self
+        end
+
         # Wraps code with filter
         def apply(callback_sequence)
-          user_conditions = conditions_lambdas
-          user_callback = CallTemplate.build(@filter, self)
-
-          case kind
-          when :before
-            Filters::Before.build(callback_sequence, user_callback.make_lambda, user_conditions, chain_config, @filter, name)
-          when :after
-            Filters::After.build(callback_sequence, user_callback.make_lambda, user_conditions, chain_config)
-          when :around
-            callback_sequence.around(user_callback, user_conditions)
-          end
+          compiled.apply(callback_sequence)
         end
 
         def current_scopes
@@ -357,25 +341,37 @@ module ActiveSupport
 
             conditionals = Array(conditionals)
             if conditionals.any?(String)
-              raise ArgumentError, <<-MSG.squish
+              raise ArgumentError, <<~MSG.squish
                 Passing string to be evaluated in :if and :unless conditional
                 options is not supported. Pass a symbol for an instance method,
                 or a lambda, proc or block, instead.
               MSG
             end
 
-            conditionals.freeze
+            conditionals.map { |conditional| try_shareable_proc(conditional) }
           end
 
           def conditions_lambdas
-            @if.map { |c| CallTemplate.build(c, self).make_lambda } +
+            conditions =
+              @if.map { |c| CallTemplate.build(c, self).make_lambda } +
               @unless.map { |c| CallTemplate.build(c, self).inverted_lambda }
+            conditions.empty? ? EMPTY_ARRAY : conditions.freeze
+          end
+
+          def try_shareable_proc(object)
+            object.is_a?(Proc) ? Ractors.try_shareable_proc(object) : object
+          end
+
+          def make_conditionals_ractor_shareable(conditionals)
+            return conditionals if conditionals.empty?
+
+            Ractors.make_shareable(conditionals)
           end
       end
 
       # A future invocation of user-supplied code (either as a callback,
       # or a condition filter).
-      module CallTemplate # :nodoc:
+      module CallTemplate # :nodoc: all
         class MethodCall
           def initialize(method)
             @method_name = method
@@ -534,15 +530,16 @@ module ActiveSupport
         # All of these objects are converted into a CallTemplate and handled
         # the same after this point.
         def self.build(filter, callback)
-          case filter
+          type = case filter
           when Symbol
             MethodCall.new(filter)
           when Conditionals::Value
             ProcCall.new(filter)
           when ::Proc
-            if filter.arity > 1
+            case filter.arity
+            when 2
               InstanceExec2.new(filter)
-            elsif filter.arity > 0
+            when 1, -2
               InstanceExec1.new(filter)
             else
               InstanceExec0.new(filter)
@@ -550,6 +547,8 @@ module ActiveSupport
           else
             ObjectCall.new(filter, callback.current_scopes.join("_").to_sym)
           end
+
+          Ractors.try_make_shareable(type)
         end
       end
 
@@ -562,16 +561,18 @@ module ActiveSupport
           @call_template = call_template
           @user_conditions = user_conditions
 
-          @before = []
-          @after = []
+          @before = nil
+          @after = nil
         end
 
-        def before(&before)
+        def before(before)
+          @before ||= []
           @before.unshift(before)
           self
         end
 
-        def after(&after)
+        def after(after)
+          @after ||= []
           @after.push(after)
           self
         end
@@ -595,11 +596,17 @@ module ActiveSupport
         end
 
         def invoke_before(arg)
-          @before.each { |b| b.call(arg) }
+          @before&.each { |b| b.call(arg) }
         end
 
         def invoke_after(arg)
-          @after.each { |a| a.call(arg) }
+          @after&.each { |a| a.call(arg) }
+        end
+
+        def freeze
+          @before&.freeze
+          @after&.freeze
+          super
         end
       end
 
@@ -612,8 +619,9 @@ module ActiveSupport
           @name = name
           @config = {
             scope: [:kind],
-            terminator: default_terminator
+            terminator: DEFAULT_TERMINATOR
           }.merge!(config)
+          @config[:terminator] = Ractors.try_shareable_proc(@config[:terminator]) if @config[:terminator].is_a?(Proc)
           @chain = []
           @all_callbacks = nil
           @single_callbacks = {}
@@ -651,19 +659,15 @@ module ActiveSupport
         end
 
         def compile(type)
-          if type.nil?
+          if frozen?
+            type.nil? ? (@all_callbacks || compile_sequence(nil)) : (@single_callbacks[type] || compile_sequence(type))
+          elsif type.nil?
             @all_callbacks || @mutex.synchronize do
-              final_sequence = CallbackSequence.new
-              @all_callbacks ||= @chain.reverse.inject(final_sequence) do |callback_sequence, callback|
-                callback.apply(callback_sequence)
-              end
+              @all_callbacks ||= compile_sequence(nil)
             end
           else
             @single_callbacks[type] || @mutex.synchronize do
-              final_sequence = CallbackSequence.new
-              @single_callbacks[type] ||= @chain.reverse.inject(final_sequence) do |callback_sequence, callback|
-                type == callback.kind ? callback.apply(callback_sequence) : callback_sequence
-              end
+              @single_callbacks[type] ||= compile_sequence(type)
             end
           end
         end
@@ -676,10 +680,30 @@ module ActiveSupport
           callbacks.each { |c| prepend_one(c) }
         end
 
+        def freeze
+          return self if frozen?
+
+          @chain.each(&:freeze)
+          compile(nil)
+          CALLBACK_FILTER_TYPES.each { |type| compile(type) }
+          @chain.freeze
+          @config.freeze
+          @single_callbacks.freeze
+          @mutex = nil
+          super
+        end
+
         protected
           attr_reader :chain
 
         private
+          def compile_sequence(type)
+            final_sequence = CallbackSequence.new
+            @chain.reverse.inject(final_sequence) do |callback_sequence, callback|
+              type.nil? || type == callback.kind ? callback.apply(callback_sequence) : callback_sequence
+            end
+          end
+
           def append_one(callback)
             @all_callbacks = nil
             @single_callbacks.clear
@@ -700,8 +724,8 @@ module ActiveSupport
             @chain.delete_if { |c| callback.duplicates?(c) }
           end
 
-          def default_terminator
-            Proc.new do |target, result_lambda|
+          class DefaultTerminator # :nodoc:
+            def call(target, result_lambda)
               terminate = true
               catch(:abort) do
                 result_lambda.call
@@ -709,7 +733,17 @@ module ActiveSupport
               end
               terminate
             end
+
+            def call_direct(target, user_callback, value)
+              terminate = true
+              catch(:abort) do
+                user_callback.call(target, value)
+                terminate = false
+              end
+              terminate
+            end
           end
+          DEFAULT_TERMINATOR = DefaultTerminator.new.freeze
       end
 
       module ClassMethods
@@ -743,7 +777,7 @@ module ActiveSupport
         #
         # The callback can be specified as a symbol naming an instance method; as a
         # proc, lambda, or block; or as an object that responds to a certain method
-        # determined by the <tt>:scope</tt> argument to +define_callbacks+.
+        # determined by the <tt>:scope</tt> argument to #define_callbacks.
         #
         # If a proc, lambda, or block is given, its body is evaluated in the context
         # of the current object. It can also optionally accept the current object as
@@ -787,9 +821,12 @@ module ActiveSupport
           end
         end
 
-        # Skip a previously set callback. Like +set_callback+, <tt>:if</tt> or
+        # Skip a previously set callback. Like #set_callback, <tt>:if</tt> or
         # <tt>:unless</tt> options may be passed in order to control when the
         # callback is skipped.
+        #
+        # Note: this example uses +PersonRecord+ and +#saving_message+, which you
+        # can see defined here[rdoc-ref:ActiveSupport::Callbacks]
         #
         #   class Writer < PersonRecord
         #     attr_accessor :age
@@ -933,19 +970,20 @@ module ActiveSupport
         # <tt>!</tt>, <tt>?</tt> or <tt>=</tt>.
         #
         # Calling +define_callbacks+ multiple times with the same +names+ will
-        # overwrite previous callbacks registered with +set_callback+.
+        # overwrite previous callbacks registered with #set_callback.
         def define_callbacks(*names)
           options = names.extract_options!
 
           names.each do |name|
             name = name.to_sym
 
-            ([self] + self.descendants).each do |target|
-              target.set_callbacks name, CallbackChain.new(name, options)
-            end
+            module_eval <<~RUBY, __FILE__, __LINE__ + 1
+              def _run_#{name}_callbacks
+                yield if block_given?
+              end
+              silence_redefinition_of_method(:_run_#{name}_callbacks)
 
-            module_eval <<-RUBY, __FILE__, __LINE__ + 1
-              def _run_#{name}_callbacks(&block)
+              def _run_#{name}_callbacks!(&block)
                 run_callbacks #{name.inspect}, &block
               end
 
@@ -961,6 +999,17 @@ module ActiveSupport
                 __callbacks[#{name.inspect}]
               end
             RUBY
+
+            ([self] + self.descendants).each do |target|
+              target.set_callbacks name, CallbackChain.new(name, options)
+            end
+          end
+        end
+
+        def freeze # :nodoc:
+          descendants.prepend(self).each do |target|
+            target.__callbacks =
+              Ractors.make_shareable(target.__callbacks)
           end
         end
 
@@ -970,11 +1019,15 @@ module ActiveSupport
           end
 
           def set_callbacks(name, callbacks) # :nodoc:
-            unless singleton_class.method_defined?(:__callbacks, false)
-              self.__callbacks = __callbacks.dup
+            name = name.to_sym
+            callback_sets = __callbacks.dup
+            callbacks_was = callback_sets[name]
+            if (callbacks_was.nil? || callbacks_was.empty?) && !callbacks.empty?
+              alias_method("_run_#{name}_callbacks", "_run_#{name}_callbacks!")
             end
-            self.__callbacks[name.to_sym] = callbacks
-            self.__callbacks
+            callback_sets[name] = callbacks
+
+            self.__callbacks = Ractors.try_make_shareable(callback_sets)
           end
       end
   end

@@ -1,104 +1,71 @@
-*   Add a `@server` instance variable referencing the `ActionCable.server`
-    singleton to `ActionCable::Channel::ConnectionStub`
+*   Filter parameters from the message logged when a command can't be handled.
 
-    This lets us delegate the `pubsub` and `config` method calls
-    to the server. This fixes `NoMethodError` errors when testing
-    channel logic that call `pubsub` (e.g. `stop_stream_for`).
+    When a channel action raised, the error log included the raw WebSocket message,
+    so values hidden by `filter_parameters` in the action's debug log were written
+    in clear at the error level. The message, its identifier and its data are now
+    filtered, and a message that can't be decoded or filtered is replaced by
+    `[FILTERED]` and its size. The identifier and command quoted by subscription
+    errors, and the identifier in the "Unsubscribing from channel" log, are
+    filtered too.
 
-    *Julian Foo*
+    *Clément Joubert*
 
-*   Added `health_check_path` and `health_check_application` config to
-    mount a given health check rack app on a given path.
-    Useful when mounting Action Cable standalone.
+*   Close the connection when the event loop can't attach its socket.
 
-    *Joé Dupuis*
+    If `NIO::Selector#register` raised, as it does on JRuby for UNIX sockets,
+    the stream was never closed and the client hung. The socket is now closed
+    and the connection torn down. The socket is also closed when it can't be
+    removed from the event loop.
 
-*   `assert_broadcasts` now returns the messages that were broadcast.
+    *Sampo Kuokkanen*
 
-    This makes it easier to do further analysis on those messages:
+*   Process each connection's commands in the order the client sent them.
 
-    ```ruby
-    message = assert_broadcasts("test", 1) do
-      ActionCable.server.broadcast "test", "message"
-    end
-    assert_equal "message", message
+    Commands were handed to the worker pool independently, so two commands from
+    one connection could run at the same time or out of order. When a client
+    unsubscribed from a channel and subscribed to it again, as page navigations
+    do, the subscribe could run first and be rejected as a duplicate, leaving the
+    client without a subscription until it re-sent the command. A connection's
+    work (opening, commands, stream callbacks, periodic timers and closing) now
+    runs one at a time, in order, still on the worker pool's threads.
 
-    messages = assert_broadcasts("test", 2) do
-      ActionCable.server.broadcast "test", { message: "one" }
-      ActionCable.server.broadcast "test", { message: "two" }
-    end
-    assert_equal 2, messages.length
-    assert_equal({ "message" => "one" }, messages.first)
-    assert_equal({ "message" => "two" }, messages.last)
-    ```
+    *Sam Ruby*
 
-    *Alex Ghiculescu*
+*   Move `ActionCable::Server::Configuration` to `ActionCable::Configuration`.
 
-*   Display broadcasted messages on error message when using `assert_broadcast_on`
+    The old constant remains available as an alias.
 
-    *Stéphane Robino*
+    *Samuel Williams*
 
-*   The Action Cable client now supports subprotocols to allow passing arbitrary data
-    to the server.
+*   Respect calls to `#reject` in `before_subscribe` callbacks.
 
-    ```js
-    const consumer = ActionCable.createConsumer()
+    It doesn't call `#subscribed` if a `before_subscribe` callback calls `#reject`.
 
-    consumer.addSubProtocol('custom-protocol')
+    *Joshua Young*
 
-    consumer.connect()
-    ```
+*   Extract low-level Action Cable server responsibilities into `ActionCable::Server`
+    abstractions.
 
-    See also:
-
-    * https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API/Writing_WebSocket_servers#subprotocols
-
-    *Guillaume Hain*
-
-*   Redis pub/sub adapter now automatically reconnects when Redis connection is lost.
+    This refactoring separates socket handling, concurrency primitives, and
+    other transport-specific behavior from application-level connections and
+    channels. It makes Action Cable more flexible as a framework and opens the
+    door to alternative server implementations without changing user-facing
+    channel and connection code.
 
     *Vladimir Dementyev*
 
-*   The `connected()` callback can now take a `{reconnected}` parameter to differentiate
-    connections from reconnections.
+*   Fix Action Cable origin check to respect `X-Forwarded-Host` behind reverse proxies.
 
-    ```js
-    import consumer from "./consumer"
+    The `allow_same_origin_as_host` check previously compared against the raw
+    `HTTP_HOST` header, which fails when a proxy forwards requests with a
+    different internal host. It now uses `request.host_with_port`, consistent
+    with the rest of Rails.
 
-    consumer.subscriptions.create("ExampleChannel", {
-      connected({reconnected}) {
-        if (reconnected) {
-          ...
-        } else {
-          ...
-        }
-      }
-    })
-    ```
+    *Jordan Brough*
 
-    *Mansa Keïta*
+*   Channel generator now detects which JS package manager to use when
+    installing javascript dependencies.
 
-*   The Redis adapter is now compatible with redis-rb 5.0
+    *David Lowenfels*
 
-    Compatibility with redis-rb 3.x was dropped.
-
-    *Jean Boussier*
-
-*   The Action Cable server is now mounted with `anchor: true`.
-
-    This means that routes that also start with `/cable` will no longer clash with Action Cable.
-
-    *Alex Ghiculescu*
-
-*   `ActionCable.server.remote_connections.where(...).disconnect` now sends `disconnect` message
-    before closing the connection with the reconnection strategy specified (defaults to `true`).
-
-    *Vladimir Dementyev*
-
-*   Added command callbacks to `ActionCable::Connection::Base`.
-
-    Now you can define `before_command`, `after_command`, and `around_command` to be invoked before, after or around any command received by a client respectively.
-
-    *Vladimir Dementyev*
-
-Please check [7-0-stable](https://github.com/rails/rails/blob/7-0-stable/actioncable/CHANGELOG.md) for previous changes.
+Please check [8-1-stable](https://github.com/rails/rails/blob/8-1-stable/actioncable/CHANGELOG.md) for previous changes.

@@ -2,22 +2,10 @@
 
 require "abstract_unit"
 require "stringio"
-require "active_support/key_generator"
-require "active_support/messages/rotation_configuration"
+require_relative "store_shared_tests"
 
 class CookieStoreTest < ActionDispatch::IntegrationTest
-  SessionKey = "_myapp_session"
-  SessionSecret = "b3c631c314c0bbca50c1b2843150fe33"
-  SessionSalt   = "authenticated encrypted cookie"
-
-  Generator = ActiveSupport::KeyGenerator.new(SessionSecret, iterations: 1000)
-  Rotations = ActiveSupport::Messages::RotationConfiguration.new
-
-  SameSite = proc { :lax }
-
-  Encryptor = ActiveSupport::MessageEncryptor.new(
-    Generator.generate_key(SessionSalt, 32), cipher: "aes-256-gcm", serializer: Marshal
-  )
+  include StoreSharedTests
 
   class TestController < ActionController::Base
     def no_session_access
@@ -71,8 +59,6 @@ class CookieStoreTest < ActionDispatch::IntegrationTest
       head :ok
     end
   end
-
-  include CookieAssertions
 
   def assert_session_cookie(attributes_string, contents)
     cookies = parse_set_cookies_headers(headers["Set-Cookie"])
@@ -142,7 +128,9 @@ class CookieStoreTest < ActionDispatch::IntegrationTest
   end
 
   def test_does_not_set_secure_cookies_over_http
-    with_test_route_set(secure: true) do
+    cookie_options(secure: true)
+
+    with_test_route_set do
       get "/set_session_value"
       assert_response :success
       assert_nil headers["Set-Cookie"]
@@ -161,7 +149,9 @@ class CookieStoreTest < ActionDispatch::IntegrationTest
   end
 
   def test_does_set_secure_cookies_over_https
-    with_test_route_set(secure: true) do
+    cookie_options(secure: true)
+
+    with_test_route_set do
       get "/set_session_value", headers: { "HTTPS" => "on" }
 
       assert_response :success
@@ -199,7 +189,7 @@ class CookieStoreTest < ActionDispatch::IntegrationTest
       error = assert_raise(ActionDispatch::Cookies::CookieOverflow) {
         get "/raise_data_overflow"
       }
-      assert_equal "_myapp_session cookie overflowed with size 5612 bytes", error.message
+      assert_equal "_myapp_session cookie overflowed with size 5626 bytes", error.message
     end
   end
 
@@ -250,7 +240,7 @@ class CookieStoreTest < ActionDispatch::IntegrationTest
       get "/get_class_after_reset_session"
       assert_response :success
       assert_not_equal [], headers["Set-Cookie"]
-      assert_equal "class: ActionDispatch::Request::Session", response.body
+      assert_equal "class: ActionDispatch::Http::Session", response.body
     end
   end
 
@@ -306,7 +296,9 @@ class CookieStoreTest < ActionDispatch::IntegrationTest
   end
 
   def test_session_store_with_expire_after
-    with_test_route_set(expire_after: 5.hours) do
+    cookie_options(expire_after: 5.hours)
+
+    with_test_route_set do
       # First request accesses the session
       time = Time.local(2008, 4, 24)
 
@@ -333,7 +325,9 @@ class CookieStoreTest < ActionDispatch::IntegrationTest
   end
 
   def test_session_store_with_expire_after_does_not_accept_expired_session
-    with_test_route_set(expire_after: 5.hours) do
+    cookie_options(expire_after: 5.hours)
+
+    with_test_route_set do
       # First request accesses the session
       time = Time.local(2017, 11, 12)
 
@@ -361,7 +355,9 @@ class CookieStoreTest < ActionDispatch::IntegrationTest
   end
 
   def test_session_store_with_explicit_domain
-    with_test_route_set(domain: "example.es") do
+    cookie_options(domain: "example.es")
+
+    with_test_route_set do
       get "/set_session_value"
       assert_match(/domain=example\.es/, headers["Set-Cookie"])
       headers["Set-Cookie"]
@@ -376,37 +372,20 @@ class CookieStoreTest < ActionDispatch::IntegrationTest
   end
 
   def test_session_store_with_nil_domain
-    with_test_route_set(domain: nil) do
+    cookie_options(domain: nil)
+
+    with_test_route_set do
       get "/set_session_value"
       assert_no_match(/domain=/, headers["Set-Cookie"])
     end
   end
 
   def test_session_store_with_all_domains
-    with_test_route_set(domain: :all) do
-      get "/set_session_value"
-      assert_match(/domain=example\.com/, headers["Set-Cookie"])
-    end
-  end
+    cookie_options(domain: :all)
 
-  test "default same_site derives SameSite from env" do
     with_test_route_set do
       get "/set_session_value"
-      assert_set_cookie_attributes("_myapp_session", "SameSite=Lax")
-    end
-  end
-
-  test "explicit same_site sets SameSite" do
-    with_test_route_set(same_site: :strict) do
-      get "/set_session_value"
-      assert_set_cookie_attributes("_myapp_session", "SameSite=Strict")
-    end
-  end
-
-  test "explicit nil same_site omits SameSite" do
-    with_test_route_set(same_site: nil) do
-      get "/set_session_value"
-      assert_not_set_cookie_attributes("_myapp_session", "SameSite")
+      assert_match(/domain=example\.com/, headers["Set-Cookie"])
     end
   end
 
@@ -428,20 +407,20 @@ class CookieStoreTest < ActionDispatch::IntegrationTest
       super
     end
 
-    def with_test_route_set(options = {})
+    def cookie_options(options = {})
+      @cookie_options ||= options
+    end
+
+    def app
+      @app ||= self.class.build_app do |middleware|
+        middleware.use ActionDispatch::Session::CookieStore, cookie_options.reverse_merge({ key: SessionKey })
+        middleware.delete ActionDispatch::ShowExceptions
+      end
+    end
+
+    def with_test_route_set
       with_routing do |set|
-        set.draw do
-          ActionDispatch.deprecator.silence do
-            get ":action", to: ::CookieStoreTest::TestController
-          end
-        end
-
-        options = { key: SessionKey }.merge!(options)
-
-        @app = self.class.build_app(set) do |middleware|
-          middleware.use ActionDispatch::Session::CookieStore, options
-          middleware.delete ActionDispatch::ShowExceptions
-        end
+        draw_root_action_routes(set, ::CookieStoreTest::TestController)
 
         yield
       end

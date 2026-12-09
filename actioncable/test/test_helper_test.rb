@@ -14,13 +14,13 @@ class TransmissionsTest < ActionCable::TestCase
     end
   end
 
-  def test_assert_broadcasts_returns_broadcast_messages_if_block_given
-    message = assert_broadcasts("test", 1) do
+  def test_capture_broadcasts
+    messages = capture_broadcasts("test") do
       ActionCable.server.broadcast "test", "message"
     end
-    assert_equal "message", message
+    assert_equal "message", messages.first
 
-    messages = assert_broadcasts("test", 2) do
+    messages = capture_broadcasts("test") do
       ActionCable.server.broadcast "test", { message: "one" }
       ActionCable.server.broadcast "test", { message: "two" }
     end
@@ -52,6 +52,14 @@ class TransmissionsTest < ActionCable::TestCase
     assert_nothing_raised do
       assert_no_broadcasts("test") do
         ActionCable.server.broadcast "test2", "message"
+      end
+    end
+  end
+
+  def test_assert_broadcasts_with_symbol_stream
+    assert_nothing_raised do
+      assert_broadcasts(:test, 1) do
+        ActionCable.server.broadcast :test, "message"
       end
     end
   end

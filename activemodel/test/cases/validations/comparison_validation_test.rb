@@ -291,7 +291,7 @@ class ComparisonValidationTest < ActiveModel::TestCase
   def test_validates_comparison_of_incomparables
     Topic.validates_comparison_of :approved, less_than: "cat"
 
-    assert_invalid_values([12], "comparison of Integer with String failed")
+    assert_invalid_values([12], /\Acomparison of Integer with String failed/)
     assert_invalid_values([nil])
     assert_valid_values([])
   end
@@ -305,8 +305,8 @@ class ComparisonValidationTest < ActiveModel::TestCase
 
   def test_validates_comparison_of_no_options
     error = assert_raises(ArgumentError) do
-        Topic.validates_comparison_of(:approved)
-      end
+      Topic.validates_comparison_of(:approved)
+    end
     assert_equal "Expected one of :greater_than, :greater_than_or_equal_to, :equal_to," \
                  " :less_than, :less_than_or_equal_to, or :other_than option to be supplied.", error.message
   end
@@ -314,15 +314,15 @@ class ComparisonValidationTest < ActiveModel::TestCase
   private
     def assert_invalid_values(values, error = nil)
       with_each_topic_approved_value(values) do |topic, value|
-        assert topic.invalid?, "#{value.inspect} failed comparison"
-        assert topic.errors[:approved].any?, "FAILED for #{value.inspect}"
-        assert_equal error, topic.errors[:approved].first if error
+        assert_predicate topic, :invalid?, "#{value.inspect} failed comparison"
+        assert_predicate topic.errors[:approved], :any?, "FAILED for #{value.inspect}"
+        assert_match error, topic.errors[:approved].first if error
       end
     end
 
     def assert_valid_values(values)
       with_each_topic_approved_value(values) do |topic, value|
-        assert topic.valid?, "#{value.inspect} failed comparison with validation error: #{topic.errors[:approved].first}"
+        assert_predicate topic, :valid?, "#{value.inspect} failed comparison with validation error: #{topic.errors[:approved].first}"
       end
     end
 

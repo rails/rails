@@ -12,10 +12,14 @@ require "models/tagging"
 require "models/tag"
 require "models/sharded/blog_post"
 require "models/sharded/comment"
+require "models/friendship"
+require "models/reference"
+require "models/job"
+require "models/item"
 
 class InnerJoinAssociationTest < ActiveRecord::TestCase
   fixtures :authors, :author_addresses, :essays, :posts, :comments, :categories, :categories_posts, :categorizations,
-           :taggings, :tags, :people, :sharded_comments, :sharded_blog_posts
+           :taggings, :tags, :people, :sharded_comments, :sharded_blog_posts, :items
 
   def test_construct_finder_sql_applies_aliases_tables_on_association_conditions
     result = Author.joins(:thinking_posts, :welcome_posts).first
@@ -43,7 +47,7 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     SQL
 
     expected = people(:susan)
-    assert_sql(/agents_people_2/i) do
+    assert_queries_match(/agents_people_2/i) do
       assert_equal [expected], Person.joins(:agents).joins(string_join)
     end
   end
@@ -54,9 +58,20 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     constraint = agents[:primary_contact_id].eq(agents_2[:id]).and(agents[:id].gt(agents_2[:id]))
 
     expected = people(:susan)
-    assert_sql(/agents_people_2/i) do
+    assert_queries_match(/agents_people_2/i) do
       assert_equal [expected], Person.joins(:agents).joins(agents.create_join(agents, agents.create_on(constraint)))
     end
+  end
+
+  def test_construct_finder_sql_does_not_alias_tables_included_by_the_association_scope
+    authors = Author.joins(posts_with_comments_and_categories: :comments).merge(Comment.where(body: "Thank you for the welcome"))
+    assert_equal [authors(:david)], authors
+
+    authors = Author.eager_load(posts_with_comments_and_categories: :comments).where(comments: { body: "Thank you for the welcome" })
+    assert_equal [authors(:david)], authors
+
+    authors = Author.left_joins(posts_with_comments_and_categories: :comments).where(comments: { body: "Thank you for the welcome" })
+    assert_equal [authors(:david)], authors
   end
 
   def test_user_supplied_joins_order_should_be_preserved
@@ -178,9 +193,24 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     assert_not_empty scope.where("comments.type" => "SubSpecialComment")
   end
 
+  def test_find_with_sti_join_keeps_type_condition_when_association_scope_has_a_type_condition
+    post = posts(:sti_comments)
+    expected = post.special_comments_except_sub.map(&:id).sort
+
+    assert_equal expected, Post.joins(:special_comments_except_sub).where(id: post.id).pluck("comments.id").sort
+    assert_equal expected, Post.eager_load(:special_comments_except_sub).find(post.id).special_comments_except_sub.map(&:id).sort
+  end
+
+  def test_join_polymorphic_has_one_declared_on_an_abstract_class
+    item = items(:dvd)
+    tagging = taggings(:godfather)
+
+    assert Item.joins(:tagging).where(items: { id: item.id }, taggings: { id: tagging.id }).exists?
+  end
+
   def test_find_with_conditions_on_reflection
     assert_not_empty posts(:welcome).comments
-    assert Post.joins(:nonexistent_comments).where(id: posts(:welcome).id).empty? # [sic!]
+    assert_predicate Post.joins(:nonexistent_comments).where(id: posts(:welcome).id), :empty? # [sic!]
   end
 
   def test_find_with_conditions_on_through_reflection
@@ -230,5 +260,12 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
 
     assert_not_empty blog_posts
     assert_equal(expected_comment.blog_post, blog_posts.first)
+  end
+
+  def test_inner_joins_includes_all_nested_associations
+    sql, = capture_sql { Friendship.joins(:friend_favorite_reference_job, :follower_favorite_reference_job).to_a }
+
+    assert_match %r(#{Regexp.escape(quote_table_name("friendships.friend_id"))}), sql
+    assert_match %r(#{Regexp.escape(quote_table_name("friendships.follower_id"))}), sql
   end
 end

@@ -50,6 +50,47 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     assert_equal(myobj, topic.content)
   end
 
+  def test_in_place_changes_to_an_assigned_value_before_it_is_read_are_saved
+    Topic.serialize(:content, coder: JSON)
+    topic = Topic.find(Topic.create!(content: nil).id)
+
+    content = (topic.content = {})
+    content["some"] = "action"
+    topic.save!
+
+    assert_equal({ "some" => "action" }, Topic.find(topic.id).content)
+  end
+
+  class HashOnlyCoder
+    def self.load(value) = value && JSON.parse(value)
+
+    def self.dump(value)
+      raise ArgumentError, "not a Hash" unless value.nil? || value.is_a?(Hash)
+      JSON.dump(value)
+    end
+  end
+
+  def test_a_value_the_coder_rejects_raises_when_it_is_read_not_when_it_is_assigned
+    Topic.serialize(:content, coder: HashOnlyCoder)
+    topic = Topic.find(Topic.create!(content: nil).id)
+
+    assert_nothing_raised { topic.content = "not a hash" }
+    assert_raise(ArgumentError) { topic.content }
+  end
+
+  def test_reading_an_assigned_value_caches_its_cast_value
+    Topic.serialize(:content, coder: JSON)
+    topic = Topic.find(Topic.create!(content: nil).id)
+
+    topic.content = { "a" => 1 }
+    assert_same topic.content, topic.content
+    topic.content["b"] = 2
+    assert_predicate topic, :content_changed?
+    topic.save!
+
+    assert_equal({ "a" => 1, "b" => 2 }, Topic.find(topic.id).content)
+  end
+
   def test_serialized_attribute_on_alias_attribute
     klass = Class.new(ActiveRecord::Base) do
       self.table_name = Topic.table_name
@@ -73,6 +114,43 @@ class SerializedAttributeTest < ActiveRecord::TestCase
 
     t = klass.new
     assert_equal({ key: "value" }, t.content)
+  end
+
+  def test_serialized_column_default_is_unchanged_on_a_new_record_until_read
+    coder = Class.new do
+      def self.load(value) = value.blank? ? [] : JSON.parse(value)
+      def self.dump(value) = JSON.dump(value)
+    end
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "admin_users"
+      serialize :preferences, coder: coder
+    end
+
+    user = klass.new
+    assert_not_predicate user, :changed?
+    user.save!
+    assert_equal "", user.reload.preferences_before_type_cast
+
+    user = klass.new
+    assert_equal [], user.preferences
+    assert_predicate user, :changed?
+  end
+
+  def test_serialized_null_default_is_not_shared_or_changed_on_new_records
+    coder = Class.new do
+      def self.load(value) = value.nil? ? { "theme" => { "mode" => "light" } } : JSON.parse(value)
+      def self.dump(value) = JSON.dump(value)
+    end
+    model = Class.new(ActiveRecord::Base) { self.table_name = "admin_users" }
+
+    [
+      Class.new(model) { serialize :configs, coder: coder },
+      Class.new(model) { serialize :configs, coder: coder; encrypts :configs },
+    ].each do |klass|
+      klass.new.configs["theme"]["mode"] = "dark"
+      assert_equal "light", klass.new.configs["theme"]["mode"]
+      assert_not_predicate klass.new, :changed?
+    end
   end
 
   def test_serialized_attribute_on_custom_attribute_with_default
@@ -133,7 +211,7 @@ class SerializedAttributeTest < ActiveRecord::TestCase
 
     # Force a row to have a JSON "null" instead of a database NULL (this is how
     # null values are saved on 4.1 and before)
-    id = Topic.connection.insert "INSERT INTO topics (content) VALUES('null')"
+    id = Topic.lease_connection.insert "INSERT INTO topics (content) VALUES('null')"
     t = Topic.find(id)
 
     assert_nil t.content
@@ -143,10 +221,27 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     Topic.serialize :content, coder: JSON
 
     # Force a row to have a database NULL instead of a JSON "null"
-    id = Topic.connection.insert "INSERT INTO topics (content) VALUES(NULL)"
+    id = Topic.lease_connection.insert "INSERT INTO topics (content) VALUES(NULL)"
     t = Topic.find(id)
 
     assert_nil t.content
+  end
+
+  def test_json_type_hash_default_value
+    Topic.serialize :content, coder: JSON, type: Hash
+    t = Topic.new
+    assert_equal({}, t.content)
+  end
+
+  def test_json_symbolize_names_returns_symbolized_names
+    Topic.serialize :content, coder: ActiveRecord::Coders::JSON.new(decode_options: { symbolize_names: true })
+    my_post = posts(:welcome)
+
+    t = Topic.new(content: my_post)
+    t.save!
+    t.reload
+
+    assert_equal(t.content.deep_symbolize_keys, t.content)
   end
 
   def test_serialized_attribute_declared_in_subclass
@@ -163,6 +258,25 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     myobj = Time.local(2008, 1, 1, 1, 0)
     topic = Topic.create("content" => myobj).reload
     assert_equal(myobj, topic.content)
+  end
+
+  def test_serialized_json_column_direct_attribute_assignment
+    Topic.serialize :content, coder: JSON, type: Hash
+
+    topic = Topic.new(content: { foo: "bar" })
+    topic.save!
+    topic.reload
+
+    assert_equal({ "foo" => "bar" }, topic.content)
+
+    topic.content = { baz: "qux" }
+
+    assert_equal({ "baz" => "qux" }, topic.content)
+
+    topic.save
+    topic.reload
+
+    assert_equal({ "baz" => "qux" }, topic.content)
   end
 
   def test_serialized_string_attribute
@@ -245,7 +359,7 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     settings = { "color" => "green" }
     Topic.serialize(:content, type: Hash)
     topic = Topic.create!(content: settings)
-    assert_equal topic, Topic.where(content: [settings]).take
+    assert_equal topic, Topic.where(content: [settings, { "herring" => "red" }]).take
   end
 
   def test_serialized_default_class
@@ -269,14 +383,14 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     topic = Topic.new(content: true)
     assert topic.save
     topic = topic.reload
-    assert_equal true, topic.content
+    assert_true topic.content
   end
 
   def test_serialized_boolean_value_false
     topic = Topic.new(content: false)
     assert topic.save
     topic = topic.reload
-    assert_equal false, topic.content
+    assert_false topic.content
   end
 
   def test_serialize_with_coder
@@ -334,7 +448,7 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     error = assert_raise(ActiveRecord::SerializationTypeMismatch) do
       topic.content
     end
-    expected = "can't load `content`: was supposed to be a Array, but was a Hash. -- {:zomg=>true}"
+    expected = "can't load `content`: was supposed to be a Array, but was a Hash. -- #{{ zomg: true }}"
     assert_equal expected, error.to_s
   end
 
@@ -434,10 +548,13 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     end
 
     subclass = Class.new(klass) do
-      self.table_name = "posts"
+      self.table_name = "topics"
     end
 
     subclass.define_attribute_methods
+
+    topic = subclass.create!(content: { foo: 1 })
+    assert_equal [topic], subclass.where(content: { foo: 1 }).to_a
   end
 
   def test_nil_is_always_persisted_as_null
@@ -502,11 +619,12 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     klass = Class.new(ActiveRecord::Base) do
       self.table_name = Topic.table_name
       store :content, coder: ActiveRecord::Coders::JSON
-      attribute(:content) { |subtype| EncryptedType.new(subtype: subtype) }
+      decorate_attributes([:content]) do |name, type|
+        EncryptedType.new(subtype: type)
+      end
     end
 
     topic = klass.create!(content: { trial: true })
-
     assert_equal({ "trial" => true }, topic.content)
   end
 
@@ -541,6 +659,42 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     topic = model.create!(foo: "bar")
     topic.foo
     assert_not_predicate topic, :changed?
+  end
+
+  def test_mutation_detection_with_immutable_string
+    model = Class.new(Topic) do
+      attribute :content, ActiveModel::Type::ImmutableString.new
+      serialize :content, coder: JSON
+    end
+    topic = model.create!(content: { "foo" => "bar" })
+    assert_not_predicate topic, :changed?
+
+    topic.content["foo"] = "plop"
+    assert_predicate topic, :changed?
+  end
+
+  def test_mutation_detection_with_immutable_strings_by_default
+    model = Class.new(Topic) do
+      self.immutable_strings_by_default = true
+      serialize :content, coder: JSON
+    end
+    topic = model.create!(content: { "foo" => "bar" })
+    assert_not_predicate topic, :changed?
+
+    topic.content["foo"] = "plop"
+    assert_predicate topic, :changed?
+  end
+
+  def test_mutation_detection_with_immutable_string_on_array
+    model = Class.new(Topic) do
+      attribute :content, ActiveModel::Type::ImmutableString.new
+      serialize :content, type: Array, coder: YAML
+    end
+    topic = model.create!(content: ["first"])
+    assert_not_predicate topic, :changed?
+
+    topic.content << "second"
+    assert_predicate topic, :changed?
   end
 
   def test_serialized_attribute_works_under_concurrent_initial_access
@@ -660,7 +814,7 @@ class SerializedAttributeTestWithYamlSafeLoad < SerializedAttributeTest
     error = assert_raise(ActiveRecord::SerializationTypeMismatch) do
       topic.content
     end
-    expected = "can't load `content`: was supposed to be a Array, but was a Hash. -- {\"zomg\"=>true}"
+    expected = "can't load `content`: was supposed to be a Array, but was a Hash. -- #{{ "zomg" => true }}"
     assert_equal expected, error.to_s
   end
 
@@ -694,25 +848,28 @@ class SerializedAttributeTestWithYamlSafeLoad < SerializedAttributeTest
     assert topic.save
   end
 
-  def test_recognizes_coder_as_deprecated_positional_argument
-    some_coder = Struct.new(:foo) do
-      def self.dump(value)
-        value.foo
-      end
+  def test_changed_in_place_compare_serialized_representation
+    Topic.serialize :content, type: Hash
+    topic = Topic.create!(content: { "a" => 1, "b" => 2 })
 
-      def self.load(value)
-        new(value)
-      end
-    end
+    topic.content = { "a" => 1, "b" => 2 }
+    assert_not_predicate topic, :content_changed?
 
-    assert_deprecated(/Please pass the coder as a keyword argument/, ActiveRecord.deprecator) do
-      Topic.serialize(:content, some_coder)
-    end
+    topic.content = { "b" => 2, "a" => 1 }
+    assert_predicate topic, :content_changed?
   end
 
-  def test_recognizes_type_as_deprecated_positional_argument
-    assert_deprecated(/Please pass the class as a keyword argument/, ActiveRecord.deprecator) do
-      Topic.serialize(:content, Hash)
-    end
+  def test_changed_in_place_compare_deserialized_representation_when_comparable_is_set
+    Topic.serialize :content, type: Hash, comparable: true
+    topic = Topic.create!(content: { "a" => 1, "b" => 2 })
+
+    topic.content = { "a" => 1, "b" => 2 }
+    assert_not_predicate topic, :content_changed?
+
+    topic.content = { "b" => 2, "a" => 1 }
+    assert_not_predicate topic, :content_changed?
+
+    topic.content = {}
+    assert_predicate topic, :content_changed?
   end
 end

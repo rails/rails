@@ -18,7 +18,7 @@ class SerializationTest < ActiveModel::TestCase
       instance_values.except("address", "friends")
     end
 
-    def method_missing(method_name, *args)
+    def method_missing(method_name, ...)
       if method_name == :bar
         "i_am_bar"
       else
@@ -62,6 +62,11 @@ class SerializationTest < ActiveModel::TestCase
     assert_equal expected, @user.serializable_hash(only: [:name])
   end
 
+  def test_method_serializable_hash_should_work_with_only_option_with_order_of_given_keys
+    expected = { "name" => "David", "email" => "david@example.com" }
+    assert_equal expected.keys, @user.serializable_hash(only: [:name, :email]).keys
+  end
+
   def test_method_serializable_hash_should_work_with_except_option
     expected = { "gender" => "male", "email" => "david@example.com" }
     assert_equal expected, @user.serializable_hash(except: [:name])
@@ -80,6 +85,15 @@ class SerializationTest < ActiveModel::TestCase
   def test_method_serializable_hash_should_work_with_except_and_methods
     expected = { "gender" => "male", "foo" => "i_am_foo", "bar" => "i_am_bar" }
     assert_equal expected, @user.serializable_hash(except: [:name, :email], methods: [:foo, :bar])
+  end
+
+  def test_method_serializable_hash_should_give_the_same_keys_for_symbol_and_string_options
+    symbols = @user.serializable_hash(only: [:email, :name], methods: [:foo])
+    strings = @user.serializable_hash(only: ["email", "name"], methods: ["foo"])
+
+    assert_equal ["email", "name", "foo"], symbols.keys
+    assert_equal strings, symbols
+    assert_equal @user.serializable_hash(except: ["name"]), @user.serializable_hash(except: [:name])
   end
 
   def test_should_raise_NoMethodError_for_non_existing_method

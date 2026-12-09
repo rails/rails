@@ -7,6 +7,7 @@ require "models/parrot"
 require "models/person"   # For optimistic locking
 require "models/aircraft"
 require "models/numeric_data"
+require "models/default"
 
 class DirtyTest < ActiveRecord::TestCase
   include InTimeZone
@@ -23,8 +24,8 @@ class DirtyTest < ActiveRecord::TestCase
   def test_attribute_changes
     # New record - no changes.
     pirate = Pirate.new
-    assert_equal false, pirate.catchphrase_changed?
-    assert_equal false, pirate.non_validated_parrot_id_changed?
+    assert_false pirate.catchphrase_changed?
+    assert_false pirate.non_validated_parrot_id_changed?
 
     # Change catchphrase.
     pirate.catchphrase = "arrr"
@@ -362,7 +363,7 @@ class DirtyTest < ActiveRecord::TestCase
     old_updated_on = 1.hour.ago.beginning_of_day
 
     with_partial_writes Pirate, false do
-      assert_queries(2) { 2.times { pirate.save! } }
+      assert_queries_count(6) { 2.times { pirate.save! } }
       Pirate.where(id: pirate.id).update_all(updated_on: old_updated_on)
     end
 
@@ -370,7 +371,7 @@ class DirtyTest < ActiveRecord::TestCase
       assert_no_queries { 2.times { pirate.save! } }
       assert_equal old_updated_on, pirate.reload.updated_on
 
-      assert_queries(1) { pirate.catchphrase = "bar"; pirate.save! }
+      assert_queries_count(3) { pirate.catchphrase = "bar"; pirate.save! }
       assert_not_equal old_updated_on, pirate.reload.updated_on
     end
   end
@@ -379,7 +380,7 @@ class DirtyTest < ActiveRecord::TestCase
     person = Person.new(first_name: "foo")
 
     with_partial_writes Person, false do
-      assert_queries(2) { 2.times { person.save! } }
+      assert_queries_count(6) { 2.times { person.save! } }
       Person.where(id: person.id).update_all(first_name: "baz")
     end
 
@@ -389,7 +390,7 @@ class DirtyTest < ActiveRecord::TestCase
       assert_no_queries { 2.times { person.save! } }
       assert_equal old_lock_version, person.reload.lock_version
 
-      assert_queries(1) { person.first_name = "bar"; person.save! }
+      assert_queries_count(3) { person.first_name = "bar"; person.save! }
       assert_not_equal old_lock_version, person.reload.lock_version
     end
   end
@@ -606,21 +607,18 @@ class DirtyTest < ActiveRecord::TestCase
     assert_not pirate.previous_changes.key?("created_on")
   end
 
-  class Testings < ActiveRecord::Base; end
   def test_field_named_field
-    ActiveRecord::Base.connection.create_table :testings do |t|
-      t.string :field
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      attribute :field, :string
     end
+
     assert_nothing_raised do
-      Testings.new.attributes
+      klass.new.attributes
     end
-  ensure
-    ActiveRecord::Base.connection.drop_table :testings rescue nil
-    ActiveRecord::Base.clear_cache!
   end
 
   def test_datetime_attribute_can_be_updated_with_fractional_seconds
-    skip "Fractional seconds are not supported" unless supports_datetime_with_precision?
     in_time_zone "Paris" do
       target = Class.new(ActiveRecord::Base)
       target.table_name = "topics"
@@ -630,7 +628,7 @@ class DirtyTest < ActiveRecord::TestCase
       topic = target.create(written_on: written_on)
       topic.written_on += 0.3
 
-      assert topic.written_on_changed?, "Fractional second update not detected"
+      assert_predicate topic, :written_on_changed?, "Fractional second update not detected"
     end
   end
 
@@ -645,11 +643,11 @@ class DirtyTest < ActiveRecord::TestCase
   test "partial insert" do
     with_partial_writes Person do
       jon = nil
-      assert_sql(/first_name/i) do
-        jon = Person.create! first_name: "Jon"
+      assert_no_queries_match(/followers_count/) do
+        assert_queries_match(/first_name/) do
+          jon = Person.create! first_name: "Jon"
+        end
       end
-
-      assert ActiveRecord::SQLCounter.log_all.none? { |sql| sql.include?("followers_count") }
 
       jon.reload
       assert_equal "Jon", jon.first_name
@@ -946,13 +944,11 @@ class DirtyTest < ActiveRecord::TestCase
       aircraft = Aircraft.new(name: "Boeing")
       assert_equal "Boeing", aircraft.name
 
-      time_before_saving = Time.now
       aircraft.save!
-      time_after_saving = Time.now
       aircraft.reload
 
       assert_equal "Boeing", aircraft.name
-      assert_includes time_before_saving - 1..time_after_saving + 1, aircraft.manufactured_at
+      assert_in_delta Time.now, aircraft.manufactured_at, 1.1
     end
   end
 
@@ -972,6 +968,44 @@ class DirtyTest < ActiveRecord::TestCase
     end
   end
 
+  test "partial insert off with explicit nil for nullable default function attribute" do
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.database_version < "8.0"
+      skip "MySQL < 8.0 does not preserve explicit NULL for timestamp defaults"
+    end
+
+    with_partial_writes Aircraft, false do
+      aircraft = Aircraft.create!(name: "Boeing7", manufactured_at: nil)
+      aircraft.reload
+
+      assert_equal "Boeing7", aircraft.name
+      assert_nil aircraft.manufactured_at, "Explicitly set nil should be preserved in database"
+    end
+  end
+
+  test "partial insert off with unset nullable default function attribute" do
+    with_partial_writes Aircraft, false do
+      aircraft = Aircraft.create!(name: "Boeing9")
+      aircraft.reload
+
+      assert_equal "Boeing9", aircraft.name
+      assert_not_nil aircraft.manufactured_at, "Unset attribute should use database default"
+    end
+  end
+
+  if current_adapter?(:PostgreSQLAdapter)
+    test "partial insert off with changed composite identity primary key attribute" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "cpk_postgresql_identity_table"
+      end
+
+      with_partial_writes(klass, false) do
+        record = klass.create!(another_id: 10)
+        assert_equal 10, record.another_id
+        assert_not_nil record.id
+      end
+    end
+  end
+
   test "attribute_changed? properly type casts enum values" do
     parrot = LiveParrot.create!(name: "Scipio", breed: :african)
 
@@ -981,6 +1015,13 @@ class DirtyTest < ActiveRecord::TestCase
     assert parrot.breed_changed?(from: :african, to: :australian)
     assert parrot.breed_changed?(from: 0, to: 1)
   end
+
+  def test_virtual_column_loaded_change_on_update
+    record_with_defaults = Default.create(random_number: 105)
+    record_with_defaults.update!(random_number: 140)
+
+    assert_equal [1050, 1400], record_with_defaults.previous_changes[:virtual_stored_number]
+  end if current_adapter?(:PostgreSQLAdapter) && supports_virtual_columns?
 
   private
     def with_partial_writes(klass, on = true)

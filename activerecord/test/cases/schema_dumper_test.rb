@@ -7,32 +7,40 @@ class SchemaDumperTest < ActiveRecord::TestCase
   include SchemaDumpingHelper
   self.use_transactional_tests = false
 
-  setup do
-    @schema_migration = ActiveRecord::Base.connection.schema_migration
-    @schema_migration.create_table
+  skip_under_ractor_proxy :test_schema_dump_with_table_name_prefix_and_suffix,
+    :test_schema_dump_with_table_name_prefix_and_suffix_regexp_escape,
+    :test_schema_dump_with_table_name_prefix_and_schema_ignored_tables,
+    :test_schema_dump_with_a_single_regexp_in_schema_ignored_tables,
+    :test_schema_dump_with_table_name_prefix_and_ignoring_tables
 
-    ARUnit2Model.connection.schema_migration.create_table
+  setup do
+    @schema_migration = ActiveRecord::Base.connection_pool.schema_migration
+
+    without_ractor_proxy do
+      ActiveRecord::Base.connection_pool.schema_migration.create_table
+      ARUnit2Model.connection_pool.schema_migration.create_table
+    end
   end
 
   def standard_dump
     @@standard_dump ||= dump_all_table_schema
   end
 
-  def test_dump_schema_information_with_empty_versions
+  def test_dump_schema_versions_with_empty_versions
     @schema_migration.delete_all_versions
-    schema_info = ActiveRecord::Base.connection.dump_schema_information
+    schema_info = ActiveRecord::Base.lease_connection.dump_schema_versions
     assert_no_match(/INSERT INTO/, schema_info)
   end
 
-  def test_dump_schema_information_outputs_lexically_reverse_ordered_versions_regardless_of_database_order
+  def test_dump_schema_versions_outputs_lexically_reverse_ordered_versions_regardless_of_database_order
     versions = %w{ 20100101010101 20100201010101 20100301010101 }
     versions.shuffle.each do |v|
       @schema_migration.create_version(v)
     end
 
-    schema_info = ActiveRecord::Base.connection.dump_schema_information
+    schema_info = ActiveRecord::Base.lease_connection.dump_schema_versions
     expected = <<~STR
-    INSERT INTO #{ActiveRecord::Base.connection.quote_table_name("schema_migrations")} (version) VALUES
+    INSERT INTO #{quote_table_name("schema_migrations")} (version) VALUES
     ('20100301010101'),
     ('20100201010101'),
     ('20100101010101');
@@ -45,6 +53,71 @@ class SchemaDumperTest < ActiveRecord::TestCase
   def test_schema_dump_include_migration_version
     output = standard_dump
     assert_match %r{ActiveRecord::Schema\[#{ActiveRecord::Migration.current_version}\]\.define}, output
+  end
+
+  def test_schema_dump_includes_applied_migrations_when_configured
+    original_migrations_paths = ActiveRecord::Migrator.migrations_paths
+    ActiveRecord::Migrator.migrations_paths = File.expand_path("../migrations/valid", __dir__)
+
+    versions = ActiveRecord::Base.connection_pool.migration_context.migrations.first(2).map(&:version)
+    version_without_file = 4
+
+    @schema_migration.delete_all_versions
+    @schema_migration.create_versions((versions + [version_without_file]).map(&:to_s))
+
+    output = ActiveRecord.stub(:dump_schema_migrations, true) do
+      dump_all_table_schema
+    end
+
+    expected_versions = versions.map(&:to_s).sort_by(&:reverse)
+    expected = [
+      "ActiveRecord::Schema.load_schema_migrations(__FILE__)",
+      "__END__",
+      *expected_versions
+    ].join("\n")
+
+    assert_match %r{ActiveRecord::Schema\[.+\]\.define do}, output
+    assert_includes output, expected
+    assert_no_match(/^#{version_without_file}$/, output)
+  ensure
+    @schema_migration.delete_all_versions
+    ActiveRecord::Migrator.migrations_paths = original_migrations_paths
+  end
+
+  def test_schema_dump_sorts_applied_migrations_with_configured_procs
+    original_migrations_paths = ActiveRecord::Migrator.migrations_paths
+    original_dump_schema_migrations = ActiveRecord.dump_schema_migrations
+    original_dump_schema_migrations_sort_by = ActiveRecord.dump_schema_migrations_sort_by
+    ActiveRecord::Migrator.migrations_paths = File.expand_path("../migrations/valid", __dir__)
+
+    versions = ActiveRecord::Base.connection_pool.migration_context.migrations.map(&:version)
+    versions_seen_by_sorter = []
+    sort_by_version = ->(version) {
+      versions_seen_by_sorter << version
+      version
+    }
+
+    @schema_migration.delete_all_versions
+    @schema_migration.create_versions(versions.map(&:to_s))
+
+    ActiveRecord.dump_schema_migrations = true
+    ActiveRecord.dump_schema_migrations_sort_by = sort_by_version
+    output = dump_all_table_schema
+
+    expected_versions = versions.map(&:to_s).sort
+    expected = [
+      "ActiveRecord::Schema.load_schema_migrations(__FILE__)",
+      "__END__",
+      *expected_versions
+    ].join("\n")
+
+    assert_equal versions.map(&:to_s), versions_seen_by_sorter
+    assert_includes output, expected
+  ensure
+    @schema_migration.delete_all_versions
+    ActiveRecord::Migrator.migrations_paths = original_migrations_paths
+    ActiveRecord.dump_schema_migrations = original_dump_schema_migrations
+    ActiveRecord.dump_schema_migrations_sort_by = original_dump_schema_migrations_sort_by
   end
 
   def test_schema_dump
@@ -122,7 +195,7 @@ class SchemaDumperTest < ActiveRecord::TestCase
       assert_match %r{c_int_1.*limit: 2}, output
       assert_match %r{c_int_2.*limit: 2}, output
 
-      # int 3 is 4 bytes in postgresql
+      # int 3 is 4 bytes in PostgreSQL
       assert_match %r{"c_int_3"(?!.*limit)}, output
       assert_match %r{"c_int_4"(?!.*limit)}, output
     elsif current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
@@ -138,7 +211,7 @@ class SchemaDumperTest < ActiveRecord::TestCase
       assert_match %r{c_int_4.*limit: 4}, output
     end
 
-    if current_adapter?(:SQLite3Adapter, :OracleAdapter)
+    if current_adapter?(:SQLite3Adapter)
       assert_match %r{c_int_5.*limit: 5}, output
       assert_match %r{c_int_6.*limit: 6}, output
       assert_match %r{c_int_7.*limit: 7}, output
@@ -160,7 +233,7 @@ class SchemaDumperTest < ActiveRecord::TestCase
   end
 
   def test_schema_dump_with_regexp_ignored_table
-    output = dump_all_table_schema([/^courses/], connection: ARUnit2Model.connection)
+    output = dump_all_table_schema([/^courses/], pool: ARUnit2Model.connection_pool)
     assert_no_match %r{create_table "courses"}, output
     assert_match %r{create_table "colleges"}, output
     assert_no_match %r{create_table "schema_migrations"}, output
@@ -170,12 +243,12 @@ class SchemaDumperTest < ActiveRecord::TestCase
   def test_schema_dumps_index_columns_in_right_order
     index_definition = dump_table_schema("companies").split(/\n/).grep(/t\.index.*company_index/).first.strip
     if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
-      if ActiveRecord::Base.connection.supports_index_sort_order?
+      if ActiveRecord::Base.lease_connection.supports_index_sort_order?
         assert_equal 't.index ["firm_id", "type", "rating"], name: "company_index", length: { type: 10 }, order: { rating: :desc }', index_definition
       else
         assert_equal 't.index ["firm_id", "type", "rating"], name: "company_index", length: { type: 10 }', index_definition
       end
-    elsif ActiveRecord::Base.connection.supports_index_sort_order?
+    elsif ActiveRecord::Base.lease_connection.supports_index_sort_order?
       assert_equal 't.index ["firm_id", "type", "rating"], name: "company_index", order: { rating: :desc }', index_definition
     else
       assert_equal 't.index ["firm_id", "type", "rating"], name: "company_index"', index_definition
@@ -184,16 +257,25 @@ class SchemaDumperTest < ActiveRecord::TestCase
 
   def test_schema_dumps_partial_indices
     index_definition = dump_table_schema("companies").split(/\n/).grep(/t\.index.*company_partial_index/).first.strip
-    if ActiveRecord::Base.connection.supports_partial_index?
+    if ActiveRecord::Base.lease_connection.supports_partial_index?
       assert_equal 't.index ["firm_id", "type"], name: "company_partial_index", where: "(rating > 10)"', index_definition
     else
       assert_equal 't.index ["firm_id", "type"], name: "company_partial_index"', index_definition
     end
   end
 
+  def test_schema_dumps_nulls_not_distinct
+    index_definition = dump_table_schema("companies").split(/\n/).grep(/t\.index.*company_nulls_not_distinct/).first.strip
+    if supports_nulls_not_distinct?
+      assert_equal 't.index ["firm_id"], name: "company_nulls_not_distinct", nulls_not_distinct: true', index_definition
+    else
+      assert_equal 't.index ["firm_id"], name: "company_nulls_not_distinct"', index_definition
+    end
+  end
+
   def test_schema_dumps_index_sort_order
     index_definition = dump_table_schema("companies").split(/\n/).grep(/t\.index.*_name_and_rating/).first.strip
-    if ActiveRecord::Base.connection.supports_index_sort_order?
+    if ActiveRecord::Base.lease_connection.supports_index_sort_order?
       assert_equal 't.index ["name", "rating"], name: "index_companies_on_name_and_rating", order: :desc', index_definition
     else
       assert_equal 't.index ["name", "rating"], name: "index_companies_on_name_and_rating"', index_definition
@@ -209,7 +291,14 @@ class SchemaDumperTest < ActiveRecord::TestCase
     end
   end
 
-  if ActiveRecord::Base.connection.supports_check_constraints?
+  if ActiveRecord::Base.lease_connection.supports_disabling_indexes?
+    def test_schema_dumps_index_visibility
+      index_definition = dump_table_schema("companies").split(/\n/).grep(/t\.index.*company_disabled_index/).first.strip
+      assert_equal 't.index ["firm_id", "client_of"], name: "company_disabled_index", enabled: false', index_definition
+    end
+  end
+
+  if ActiveRecord::Base.lease_connection.supports_check_constraints?
     def test_schema_dumps_check_constraints
       constraint_definition = dump_table_schema("products").split(/\n/).grep(/t.check_constraint.*products_price_check/).first.strip
       if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
@@ -220,7 +309,7 @@ class SchemaDumperTest < ActiveRecord::TestCase
     end
   end
 
-  if ActiveRecord::Base.connection.supports_exclusion_constraints?
+  if ActiveRecord::Base.lease_connection.supports_exclusion_constraints?
     def test_schema_dumps_exclusion_constraints
       output = dump_table_schema("test_exclusion_constraints")
       constraint_definitions = output.split(/\n/).grep(/test_exclusion_constraints_.*_overlap/)
@@ -232,19 +321,24 @@ class SchemaDumperTest < ActiveRecord::TestCase
     end
   end
 
-  if ActiveRecord::Base.connection.supports_unique_keys?
-    def test_schema_dumps_unique_keys
-      output = dump_table_schema("test_unique_keys")
-      constraint_definitions = output.split(/\n/).grep(/t\.unique_key/)
+  if ActiveRecord::Base.lease_connection.supports_unique_constraints?
+    def test_schema_dumps_unique_constraints
+      output = dump_table_schema("test_unique_constraints")
+      constraint_definitions = output.split(/\n/).grep(/t\.unique_constraint/)
 
-      assert_equal 3, constraint_definitions.size
-      assert_match 't.unique_key ["position_1"], name: "test_unique_keys_position_deferrable_false"', output
-      assert_match 't.unique_key ["position_2"], deferrable: :immediate, name: "test_unique_keys_position_deferrable_immediate"', output
-      assert_match 't.unique_key ["position_3"], deferrable: :deferred, name: "test_unique_keys_position_deferrable_deferred"', output
+      assert_equal 4, constraint_definitions.size
+      assert_match 't.unique_constraint ["position_1"], name: "test_unique_constraints_position_deferrable_false"', output
+      assert_match 't.unique_constraint ["position_2"], deferrable: :immediate, name: "test_unique_constraints_position_deferrable_immediate"', output
+      assert_match 't.unique_constraint ["position_3"], deferrable: :deferred, name: "test_unique_constraints_position_deferrable_deferred"', output
+      if supports_nulls_not_distinct?
+        assert_match 't.unique_constraint ["position_4"], nulls_not_distinct: true, name: "test_unique_constraints_position_nulls_not_distinct"', output
+      else
+        assert_match 't.unique_constraint ["position_4"], name: "test_unique_constraints_position_nulls_not_distinct"', output
+      end
     end
 
-    def test_schema_does_not_dumps_unique_key_indexes
-      output = dump_table_schema("test_unique_keys")
+    def test_schema_does_not_dump_unique_constraints_as_indexes
+      output = dump_table_schema("test_unique_constraints")
       unique_index_definitions = output.split(/\n/).grep(/t\.index.*unique: true/)
 
       assert_equal 0, unique_index_definitions.size
@@ -284,7 +378,7 @@ class SchemaDumperTest < ActiveRecord::TestCase
     assert_match %r{t\.decimal\s+"numeric_number"}, output
   end
 
-  if ActiveRecord::Base.connection.supports_expression_index?
+  if ActiveRecord::Base.lease_connection.supports_expression_index?
     def test_schema_dump_expression_indices
       index_definition = dump_table_schema("companies").split(/\n/).grep(/t\.index.*company_expression_index/).first.strip
       index_definition.sub!(/, name: "company_expression_index"\z/, "")
@@ -297,6 +391,15 @@ class SchemaDumperTest < ActiveRecord::TestCase
         assert_match %r{CASE.+lower\(name\).+END\) DESC"\z}i, index_definition
       else
         assert false
+      end
+    end
+
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+      def test_schema_dump_expression_indices_escaping
+        index_definition = dump_table_schema("companies").split(/\n/).grep(/t\.index.*full_name_index/).first.strip
+        index_definition.sub!(/, name: "full_name_index"\z/, "")
+
+        assert_match %r{concat_ws\(`firm_name`,`name`,_utf8mb4' '\)\)"\z}i, index_definition
       end
     end
   end
@@ -371,46 +474,79 @@ class SchemaDumperTest < ActiveRecord::TestCase
     end
 
     def test_schema_dump_includes_extensions
-      connection = ActiveRecord::Base.connection
+      connection = ActiveRecord::Base.lease_connection
 
-      connection.stub(:extensions, ["hstore"]) do
+      connection.stub(:extensions_with_schemas, [["hstore", nil]]) do
         output = dump_all_table_schema(/./)
         assert_match "# These are extensions that must be enabled", output
         assert_match %r{enable_extension "hstore"}, output
       end
 
-      connection.stub(:extensions, []) do
+      connection.stub(:extensions_with_schemas, []) do
         output = dump_all_table_schema(/./)
         assert_no_match "# These are extensions that must be enabled", output
         assert_no_match %r{enable_extension}, output
       end
     end
 
+    def test_schema_dump_includes_extension_schema
+      connection = ActiveRecord::Base.lease_connection
+
+      connection.stub(:extensions_with_schemas, [["hstore", "custom_schema"], ["pgcrypto", nil]]) do
+        output = dump_all_table_schema(/./)
+        assert_match %r{^  enable_extension "hstore", schema: "custom_schema"$}, output
+        assert_match %r{^  enable_extension "pgcrypto"$}, output
+      end
+    end
+
     def test_schema_dump_includes_extensions_in_alphabetic_order
-      connection = ActiveRecord::Base.connection
+      connection = ActiveRecord::Base.lease_connection
 
-      connection.stub(:extensions, ["hstore", "uuid-ossp", "xml2"]) do
+      connection.stub(:extensions_with_schemas, [["hstore", nil], ["uuid-ossp", nil], ["xml2", nil]]) do
         output = dump_all_table_schema(/./)
-        enabled_extensions = output.scan(%r{enable_extension "(.+)"}).flatten
+        enabled_extensions = output.scan(%r{enable_extension "([^"]+)"}).flatten
         assert_equal ["hstore", "uuid-ossp", "xml2"], enabled_extensions
       end
 
-      connection.stub(:extensions, ["uuid-ossp", "xml2", "hstore"]) do
+      connection.stub(:extensions_with_schemas, [["uuid-ossp", nil], ["xml2", "custom_schema"], ["hstore", nil]]) do
         output = dump_all_table_schema(/./)
-        enabled_extensions = output.scan(%r{enable_extension "(.+)"}).flatten
+        enabled_extensions = output.scan(%r{enable_extension "([^"]+)"}).flatten
         assert_equal ["hstore", "uuid-ossp", "xml2"], enabled_extensions
       end
+    end
+
+    def test_schema_dump_include_limit_for_float4_field
+      output = dump_table_schema "numeric_data"
+      assert_match %r{t\.float\s+"temperature_with_limit",\s+limit: 24$}, output
+    end
+
+    def test_schema_dump_keeps_enum_intact_if_it_contains_comma
+      original, $stdout = $stdout, StringIO.new
+
+      migration = Class.new(ActiveRecord::Migration::Current) do
+        def up
+          create_enum "enum_with_comma", ["value1", "value,2", "value3"]
+        end
+
+        def down
+          drop_enum "enum_with_comma"
+        end
+      end
+
+      migration.migrate(:up)
+      output = dump_all_table_schema
+
+      assert_includes output, 'create_enum "enum_with_comma", ["value1", "value,2", "value3"]', output
+    ensure
+      migration.migrate(:down)
+      $stdout = original
     end
   end
 
   def test_schema_dump_keeps_large_precision_integer_columns_as_decimal
     output = standard_dump
-    # Oracle supports precision up to 38 and it identifies decimals with scale 0 as integers
-    if current_adapter?(:OracleAdapter)
-      assert_match %r{t\.integer\s+"atoms_in_universe",\s+precision: 38}, output
-    else
-      assert_match %r{t\.decimal\s+"atoms_in_universe",\s+precision: 55}, output
-    end
+
+    assert_match %r{t\.decimal\s+"atoms_in_universe",\s+precision: 55}, output
   end
 
   def test_schema_dump_keeps_id_column_when_id_is_false_and_id_column_added
@@ -426,7 +562,7 @@ class SchemaDumperTest < ActiveRecord::TestCase
     assert_match %r{create_table "string_key_objects", id: false}, output
   end
 
-  if ActiveRecord::Base.connection.supports_foreign_keys?
+  if ActiveRecord::Base.lease_connection.supports_foreign_keys?
     def test_foreign_keys_are_dumped_at_the_bottom_to_circumvent_dependency_issues
       output = standard_dump
       assert_match(/^\s+add_foreign_key "fk_test_has_fk"[^\n]+\n\s+add_foreign_key "lessons_students"/, output)
@@ -455,21 +591,21 @@ class SchemaDumperTest < ActiveRecord::TestCase
     end
   end
 
-  class CreateDogMigration < ActiveRecord::Migration::Current
+  class CreateCatMigration < ActiveRecord::Migration::Current
     def up
-      create_table("dog_owners") do |t|
+      create_table("cat_owners") do |t|
       end
 
-      create_table("dogs") do |t|
+      create_table("cats") do |t|
         t.column :name, :string
         t.references :owner
         t.index [:name]
-        t.foreign_key :dog_owners, column: "owner_id"
+        t.foreign_key :cat_owners, column: "owner_id"
       end
     end
     def down
-      drop_table("dogs")
-      drop_table("dog_owners")
+      drop_table("cats")
+      drop_table("cat_owners")
     end
   end
 
@@ -479,16 +615,21 @@ class SchemaDumperTest < ActiveRecord::TestCase
     ActiveRecord::Base.table_name_prefix = "foo_"
     ActiveRecord::Base.table_name_suffix = "_bar"
 
-    migration = CreateDogMigration.new
+    migration = CreateCatMigration.new
     migration.migrate(:up)
 
-    output = dump_table_schema("dog_owners", "dogs")
+    output = dump_table_schema("foo_cat_owners_bar", "foo_cats_bar")
+
+    assert_match %r{create_table "cat_owners"}, output
+    assert_match %r{create_table "cats"}, output
+    assert_match %r{t\.index \["name"\], name: "index_foo_cats_bar_on_name"}, output
     assert_no_match %r{create_table "foo_.+_bar"}, output
     assert_no_match %r{add_index "foo_.+_bar"}, output
     assert_no_match %r{create_table "schema_migrations"}, output
     assert_no_match %r{create_table "ar_internal_metadata"}, output
 
-    if ActiveRecord::Base.connection.supports_foreign_keys?
+    if ActiveRecord::Base.lease_connection.supports_foreign_keys?
+      assert_match %r{add_foreign_key "cats", "cat_owners", column: "owner_id"}, output
       assert_no_match %r{add_foreign_key "foo_.+_bar"}, output
       assert_no_match %r{add_foreign_key "[^"]+", "foo_.+_bar"}, output
     end
@@ -506,16 +647,21 @@ class SchemaDumperTest < ActiveRecord::TestCase
     ActiveRecord::Base.table_name_prefix = "foo$"
     ActiveRecord::Base.table_name_suffix = "$bar"
 
-    migration = CreateDogMigration.new
+    migration = CreateCatMigration.new
     migration.migrate(:up)
 
-    output = dump_table_schema("dog_owners", "dog")
+    output = dump_table_schema("foo$cat_owners$bar", "foo$cats$bar")
+
+    assert_match %r{create_table "cat_owners"}, output
+    assert_match %r{create_table "cats"}, output
+    assert_match %r{t\.index \["name"\], name: "index_foo\$cats\$bar_on_name"}, output
     assert_no_match %r{create_table "foo\$.+\$bar"}, output
     assert_no_match %r{add_index "foo\$.+\$bar"}, output
     assert_no_match %r{create_table "schema_migrations"}, output
     assert_no_match %r{create_table "ar_internal_metadata"}, output
 
-    if ActiveRecord::Base.connection.supports_foreign_keys?
+    if ActiveRecord::Base.lease_connection.supports_foreign_keys?
+      assert_match %r{add_foreign_key "cats", "cat_owners", column: "owner_id"}, output
       assert_no_match %r{add_foreign_key "foo\$.+\$bar"}, output
       assert_no_match %r{add_foreign_key "[^"]+", "foo\$.+\$bar"}, output
     end
@@ -527,38 +673,49 @@ class SchemaDumperTest < ActiveRecord::TestCase
     ActiveRecord::Base.establish_connection(:arunit)
   end
 
-  def test_schema_dump_with_table_name_prefix_and_ignoring_tables
-    original, $stdout = $stdout, StringIO.new
-    ActiveRecord::Base.establish_connection(:arunit2) unless in_memory_db?
+  def test_schema_dumper_ignore_tables_delegates_to_schema_ignored_tables
+    original = ActiveRecord.schema_ignored_tables
 
-    create_cat_migration = Class.new(ActiveRecord::Migration::Current) do
-      def change
-        create_table("cats") do |t|
-        end
-        create_table("omg_cats") do |t|
-        end
-      end
+    assert_deprecated(/ignore_tables/, ActiveRecord.deprecator) do
+      ActiveRecord::SchemaDumper.ignore_tables = ["accounts"]
     end
 
-    original_table_name_prefix = ActiveRecord::Base.table_name_prefix
-    original_schema_dumper_ignore_tables = ActiveRecord::SchemaDumper.ignore_tables
-    ActiveRecord::Base.table_name_prefix = "omg_"
-    ActiveRecord::SchemaDumper.ignore_tables = ["cats"]
-    migration = create_cat_migration.new
-    migration.migrate(:up)
+    assert_equal ["accounts"], ActiveRecord.schema_ignored_tables
 
-    stream = StringIO.new
-    output = ActiveRecord::SchemaDumper.dump(ActiveRecord::Base.connection, stream).string
-
-    assert_match %r{create_table "omg_cats"}, output
-    assert_no_match %r{create_table "cats"}, output
+    assert_deprecated(/ignore_tables/, ActiveRecord.deprecator) do
+      assert_equal ["accounts"], ActiveRecord::SchemaDumper.ignore_tables
+    end
   ensure
-    migration.migrate(:down)
-    ActiveRecord::Base.table_name_prefix = original_table_name_prefix
-    ActiveRecord::SchemaDumper.ignore_tables = original_schema_dumper_ignore_tables
+    ActiveRecord.schema_ignored_tables = original
+  end
 
-    $stdout = original
-    ActiveRecord::Base.establish_connection(:arunit)
+  def test_schema_dump_with_table_name_prefix_and_schema_ignored_tables
+    original_schema_ignored_tables = ActiveRecord.schema_ignored_tables
+    ActiveRecord.schema_ignored_tables = ["omg_cats"]
+
+    assert_cats_table_ignored_when_dumping
+  ensure
+    ActiveRecord.schema_ignored_tables = original_schema_ignored_tables
+  end
+
+  def test_schema_dump_with_a_single_regexp_in_schema_ignored_tables
+    original_schema_ignored_tables = ActiveRecord.schema_ignored_tables
+    ActiveRecord.schema_ignored_tables = /\Aomg_cats\z/
+
+    assert_cats_table_ignored_when_dumping
+  ensure
+    ActiveRecord.schema_ignored_tables = original_schema_ignored_tables
+  end
+
+  def test_schema_dump_with_table_name_prefix_and_ignoring_tables
+    original = ActiveRecord.schema_ignored_tables
+    assert_deprecated(ActiveRecord.deprecator) do
+      ActiveRecord::SchemaDumper.ignore_tables = ["omg_cats"]
+    end
+
+    assert_cats_table_ignored_when_dumping
+  ensure
+    ActiveRecord.schema_ignored_tables = original
   end
 
   if current_adapter?(:PostgreSQLAdapter)
@@ -864,14 +1021,48 @@ class SchemaDumperTest < ActiveRecord::TestCase
       $stdout = original
     end
   end
+
+  private
+    def assert_cats_table_ignored_when_dumping
+      original, $stdout = $stdout, StringIO.new
+      ActiveRecord::Base.establish_connection(:arunit2) unless in_memory_db?
+
+      create_cat_migration = Class.new(ActiveRecord::Migration::Current) do
+        def change
+          create_table("cats") do |t|
+          end
+          create_table("omg_cats") do |t|
+          end
+        end
+      end
+
+      original_table_name_prefix = ActiveRecord::Base.table_name_prefix
+      ActiveRecord::Base.table_name_prefix = "omg_"
+      migration = create_cat_migration.new
+      migration.migrate(:up)
+
+      stream = StringIO.new
+      output = ActiveRecord::SchemaDumper.dump(ActiveRecord::Base.connection_pool, stream).string
+
+      assert_match %r{create_table "omg_cats"}, output
+      assert_no_match %r{create_table "cats"}, output
+    ensure
+      migration&.migrate(:down)
+      ActiveRecord::Base.table_name_prefix = original_table_name_prefix
+
+      $stdout = original
+      ActiveRecord::Base.establish_connection(:arunit)
+    end
 end
 
 class SchemaDumperDefaultsTest < ActiveRecord::TestCase
   include SchemaDumpingHelper
 
   setup do
-    @connection = ActiveRecord::Base.connection
-    @connection.create_table :dump_defaults, force: true do |t|
+    @connection = ActiveRecord::Base.lease_connection
+    # Schema statements never run through a Ractor proxy.
+    ddl_connection = main_ractor_connection(@connection)
+    ddl_connection.create_table :dump_defaults, force: true do |t|
       t.string   :string_with_default,   default: "Hello!"
       t.date     :date_with_default,     default: "2014-06-05"
       t.datetime :datetime_with_default, default: "2014-06-05 07:17:04"
@@ -890,7 +1081,7 @@ class SchemaDumperDefaultsTest < ActiveRecord::TestCase
     end
 
     if current_adapter?(:PostgreSQLAdapter)
-      @connection.create_table :infinity_defaults, force: true do |t|
+      ddl_connection.create_table :infinity_defaults, force: true do |t|
         t.float    :float_with_inf_default,    default: Float::INFINITY
         t.float    :float_with_nan_default,    default: Float::NAN
         t.datetime :beginning_of_time,         default: "-infinity"
@@ -910,14 +1101,12 @@ class SchemaDumperDefaultsTest < ActiveRecord::TestCase
 
     assert_match %r{t\.string\s+"string_with_default",.*?default: "Hello!"}, output
     assert_match %r{t\.date\s+"date_with_default",\s+default: "2014-06-05"}, output
-
-    if supports_datetime_with_precision?
-      assert_match %r{t\.datetime\s+"datetime_with_default",\s+default: "2014-06-05 07:17:04"}, output
+    assert_match %r{t\.datetime\s+"datetime_with_default",\s+default: "2014-06-05 07:17:04"}, output
+    if current_adapter?(:PostgreSQLAdapter)
+      assert_match %r{t\.time\s+"time_with_default",\s+precision: 6,\s+default: "2000-01-01 07:17:04"}, output
     else
-      assert_match %r{t\.datetime\s+"datetime_with_default",\s+precision: nil,\s+default: "2014-06-05 07:17:04"}, output
+      assert_match %r{t\.time\s+"time_with_default",\s+default: "2000-01-01 07:17:04"}, output
     end
-
-    assert_match %r{t\.time\s+"time_with_default",\s+default: "2000-01-01 07:17:04"}, output
     assert_match %r{t\.decimal\s+"decimal_with_default",\s+precision: 20,\s+scale: 10,\s+default: "1234567890.0123456789"}, output
   end
 

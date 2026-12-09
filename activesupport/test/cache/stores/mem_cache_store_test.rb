@@ -19,7 +19,15 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     end
   end
 
-  class UnavailableDalliServer < Dalli::Protocol::Binary
+  if Dalli::VERSION >= "5."
+    DALLI_PROTOCOL = Dalli::Protocol::Meta
+    DALLI_PROTOCOL_NAME = :Meta
+  else
+    DALLI_PROTOCOL = Dalli::Protocol::Binary
+    DALLI_PROTOCOL_NAME = :Binary
+  end
+
+  class UnavailableDalliServer < DALLI_PROTOCOL
     def alive? # before https://github.com/petergoldstein/dalli/pull/863
       false
     end
@@ -29,12 +37,12 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     end
   end
 
-  if ENV["CI"]
+  if ENV["BUILDKITE"]
     MEMCACHE_UP = true
   else
     begin
       servers = ENV["MEMCACHE_SERVERS"] || "localhost:11211"
-      ss = Dalli::Client.new(servers).stats
+      ss = Dalli::Client.new(servers, serializer: Marshal).stats
       raise Dalli::DalliError unless ss[servers] || ss[servers + ":11211"]
 
       MEMCACHE_UP = true
@@ -49,6 +57,8 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     (@_stores ||= []) << cache
     cache
   end
+
+  parallelize(workers: 1)
 
   def setup
     skip "memcache server is not up" unless MEMCACHE_UP
@@ -70,7 +80,12 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     stores.each do |store|
       # Eagerly closing Dalli connection avoid file descriptor exhaustion.
       # Otherwise the test suite is flaky when ran repeatedly
-      store.instance_variable_get(:@data).close
+      data = store.instance_variable_get(:@data)
+      if data.is_a?(ActiveSupport::ConnectionPool)
+        data.shutdown(&:close)
+      else
+        data.close
+      end
     end
   end
 
@@ -78,6 +93,7 @@ class MemCacheStoreTest < ActiveSupport::TestCase
   include CacheStoreVersionBehavior
   include CacheStoreCoderBehavior
   include CacheStoreCompressionBehavior
+  include CacheStoreSerializerBehavior
   include CacheStoreFormatVersionBehavior
   include LocalCacheBehavior
   include CacheIncrementDecrementBehavior
@@ -204,6 +220,11 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     end
   end
 
+  def test_write_with_unless_exist
+    assert_true @cache.write("foo", 1)
+    assert_false @cache.write("foo", 1, unless_exist: true)
+  end
+
   def test_increment_expires_in
     cache = lookup_store(raw: true, namespace: nil)
     assert_called_with client(cache), :incr, [ "foo", 1, 60, 1 ] do
@@ -271,7 +292,7 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     compressed = Zlib::Deflate.deflate(val)
 
     assert_called(
-      Zlib::Deflate,
+      Zlib,
       :deflate,
       "Memcached writes should not perform duplicate compression.",
       times: 1,
@@ -281,19 +302,36 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     end
   end
 
+  def test_no_multiple_compress_on_write_multi
+    cache = lookup_store(compress: true)
+    val = random_string(100.kilobytes)
+    compressed = Zlib::Deflate.deflate(val)
+
+    assert_called(
+      Zlib,
+      :deflate,
+      "Memcached writes should not perform duplicate compression.",
+      times: 1,
+      returns: compressed
+    ) do
+      cache.write_multi("foo" => val)
+    end
+  end
+
+  def test_write_multi_extends_expiry_for_race_condition_ttl
+    skip "Dalli's set_multi is not available" unless Dalli::Client.method_defined?(:set_multi)
+    cache = lookup_store(namespace: nil)
+
+    assert_called_with client(cache), :set_multi, [Hash, 1 + 5.minutes, Hash] do
+      cache.write_multi({ "foo" => "bar" }, expires_in: 1, race_condition_ttl: 1)
+    end
+  end
+
   def test_unless_exist_expires_when_configured
     cache = lookup_store(namespace: nil)
 
     assert_called_with client(cache), :add, ["foo", Object, 1], namespace: nil, pool: false, compress_threshold: 1024, expires_in: 1, socket_timeout: 60, unless_exist: true do
       cache.write("foo", "bar", expires_in: 1, unless_exist: true)
-    end
-  end
-
-  def test_uses_provided_dalli_client_if_present
-    assert_deprecated(ActiveSupport.deprecator) do
-      host = "custom_host"
-      cache = lookup_store(Dalli::Client.new(host))
-      assert_equal [host], servers(cache)
     end
   end
 
@@ -341,7 +379,7 @@ class MemCacheStoreTest < ActiveSupport::TestCase
 
     @cache.instance_variable_get(:@data).with { |c| c.set(@cache.send(:normalize_key, key, nil), false, 0, compress: false) }
     assert_nil @cache.read(key)
-    assert_equal false, @cache.fetch(key) { false }
+    assert_false @cache.fetch(key) { false }
   end
 
   def test_can_load_raw_values_from_dalli_store_with_local_cache
@@ -360,7 +398,7 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     @cache.instance_variable_get(:@data).with { |c| c.set(@cache.send(:normalize_key, key, nil), false, 0, compress: false) }
     @cache.with_local_cache do
       assert_nil @cache.read(key)
-      assert_equal false, @cache.fetch(key) { false }
+      assert_false @cache.fetch(key) { false }
     end
   end
 
@@ -371,22 +409,52 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     assert_equal({}, @cache.send(:read_multi_entries, [key]))
   end
 
-  def test_deprecated_connection_pool_works
-    assert_deprecated(ActiveSupport.deprecator) do
-      cache = ActiveSupport::Cache.lookup_store(:mem_cache_store, pool_size: 2, pool_timeout: 1)
-      pool = cache.instance_variable_get(:@data) # loads 'connection_pool' gem
-      assert_kind_of ::ConnectionPool, pool
-      assert_equal 2, pool.size
-      assert_equal 1, pool.instance_variable_get(:@timeout)
+  def test_falls_back_to_default_value_when_client_raises_dalli_error
+    cache = lookup_store
+    client = cache.instance_variable_get(:@data)
+    client.stub(:get_multi, lambda { |*_args| raise Dalli::DalliError.new("test error") }) do
+      assert_equal({}, cache.read_multi("key1", "key2"))
     end
   end
 
-  def test_connection_pooling_by_default
-    cache = ActiveSupport::Cache.lookup_store(:mem_cache_store)
+  def test_falls_back_to_default_value_when_client_raises_connection_pool_timeout_error
+    cache = lookup_store
+    client = cache.instance_variable_get(:@data)
+    client.stub(:get_multi, lambda { |*_args| raise ActiveSupport::ConnectionPool::TimeoutError.new("test error") }) do
+      assert_equal({}, cache.read_multi("key1", "key2"))
+    end
+  end
+
+  def test_falls_back_to_default_value_when_client_raises_connection_pool_error
+    cache = lookup_store
+    client = cache.instance_variable_get(:@data)
+    client.stub(:get_multi, lambda { |*_args| raise ActiveSupport::ConnectionPool::Error.new("test error") }) do
+      assert_equal({}, cache.read_multi("key1", "key2"))
+    end
+  end
+
+  def test_pool_exhaustion_returns_a_miss_and_recovers
+    cache = lookup_store(pool: { size: 1, timeout: 0 })
+    cache.write("pool-key", "pool-value")
     pool = cache.instance_variable_get(:@data)
-    assert_kind_of ::ConnectionPool, pool
-    assert_equal 5, pool.size
-    assert_equal 5, pool.instance_variable_get(:@timeout)
+    ready = Queue.new
+    release = Queue.new
+
+    holder = Thread.new do
+      pool.with do
+        ready << true
+        release.pop
+      end
+    end
+
+    ready.pop
+    assert_nil cache.read("pool-key")
+    release << true
+    holder.join
+    assert_equal "pool-value", cache.read("pool-key")
+  ensure
+    release << true if release && holder&.alive?
+    holder&.join
   end
 
   private
@@ -398,24 +466,14 @@ class MemCacheStoreTest < ActiveSupport::TestCase
       [:mem_cache_store]
     end
 
-    def emulating_latency
-      old_client = Dalli.send(:remove_const, :Client)
-      Dalli.const_set(:Client, SlowDalliClient)
-
-      yield
-    ensure
-      Dalli.send(:remove_const, :Client)
-      Dalli.const_set(:Client, old_client)
+    def emulating_latency(&block)
+      stub_const(Dalli, :Client, SlowDalliClient, &block)
     end
 
     def emulating_unavailability
-      old_server = Dalli::Protocol.send(:remove_const, :Binary)
-      Dalli::Protocol.const_set(:Binary, UnavailableDalliServer)
-
-      yield ActiveSupport::Cache::MemCacheStore.new
-    ensure
-      Dalli::Protocol.send(:remove_const, :Binary)
-      Dalli::Protocol.const_set(:Binary, old_server)
+      stub_const(Dalli::Protocol, DALLI_PROTOCOL_NAME, UnavailableDalliServer) do
+        yield ActiveSupport::Cache::MemCacheStore.new
+      end
     end
 
     def servers(cache = @cache)

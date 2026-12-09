@@ -34,7 +34,15 @@ module ActiveModel
       def test_hash_with_wrong_keys
         type = Type::DateTime.new
         error = assert_raises(ArgumentError) { type.cast(a: 1) }
-        assert_equal "Provided hash {:a=>1} doesn't contain necessary keys: [1, 2, 3]", error.message
+        assert_equal "Provided hash #{{ a: 1 }} doesn't contain necessary keys: [1, 2, 3]", error.message
+      end
+
+      test "casting with precision keeps the offset of a time with a zone object in a repeated hour" do
+        type = Type::DateTime.new(precision: 3)
+        zone = TZInfo::Timezone.get("Europe/Berlin")
+        time = ::Time.utc(2026, 10, 25, 1, 30, 0, 123456.789r).getlocal(zone) # 2026-10-25 02:30:00.123456789 +0100
+
+        assert_equal ::Time.utc(2026, 10, 25, 1, 30, 0, 123000), type.cast(time)
       end
 
       test "serialize_cast_value is equivalent to serialize after cast" do

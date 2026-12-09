@@ -18,7 +18,8 @@ class Person < ActiveRecord::Base
   has_many :references
   has_many :bad_references
   has_many :fixed_bad_references, -> { where favorite: true }, class_name: "BadReference"
-  has_one  :favorite_reference, -> { where "favorite=?", true }, class_name: "Reference"
+  has_one  :favorite_reference, -> { where favorite: true }, class_name: "Reference"
+  has_one  :favorite_reference_job, through: :favorite_reference, source: :job
   has_many :posts_with_comments_sorted_by_comment_id, -> { includes(:comments).order("comments.id") }, through: :readers, source: :post
   has_many :first_posts, -> { where(id: [1, 2]) }, through: :readers
 
@@ -37,6 +38,8 @@ class Person < ActiveRecord::Base
   has_many :agents_posts,         through: :agents,       source: :posts
   has_many :agents_posts_authors, through: :agents_posts, source: :author
   has_many :essays, primary_key: "first_name", foreign_key: "writer_id"
+
+  has_many :polymorphic_comments, as: :person, primary_key: :external_id
 
   scope :males,   -> { where(gender: "M") }
 
@@ -128,7 +131,7 @@ class NestedPerson < ActiveRecord::Base
 end
 
 module Insure
-  INSURES = %W{life annuality}
+  INSURES = %W{life annuality}.freeze
 
   def self.load(mask)
     INSURES.select do |insure|
@@ -146,4 +149,9 @@ class SerializedPerson < ActiveRecord::Base
   self.table_name = "people"
 
   serialize :insures, coder: Insure
+end
+
+class LockVersionValidatedPerson < ActiveRecord::Base
+  self.table_name = "people"
+  validates :lock_version, numericality: { only_integer: true }, allow_nil: false
 end

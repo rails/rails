@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "abstract_unit"
+require "active_support/testing/ractors_assertions"
 
 ActionController::Base.helpers_path = File.expand_path("../fixtures/helpers", __dir__)
 
@@ -37,7 +38,7 @@ class JustMeController < ActionController::Base
   clear_helpers
 
   def flash
-    render inline: "<h1><%= notice %></h1>"
+    render inline: "<h1><%= request.flash[:notice] %></h1>"
   end
 
   def lib
@@ -88,15 +89,13 @@ class HelpersTypoControllerTest < ActiveSupport::TestCase
   def test_helper_typo_error_message
     e = assert_raise(NameError) { HelpersTypoController.helper "admin/users" }
     assert_includes e.message, "uninitialized constant Admin::UsersHelper"
-    if e.respond_to?(:detailed_message)
-      assert_includes e.detailed_message, "Did you mean?  Admin::UsersHelpeR"
-    else
-      assert_includes e.message, "Did you mean?  Admin::UsersHelpeR"
-    end
+    assert_includes e.detailed_message, "Did you mean?  Admin::UsersHelpeR"
   end
 end
 
 class HelperTest < ActiveSupport::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
   class TestController < ActionController::Base
     attr_accessor :delegate_attr
     def delegate_method() end
@@ -264,10 +263,12 @@ class HelperTest < ActiveSupport::TestCase
     assert_equal "smth", AllHelpersController.helpers.config.my_var
   end
 
-  def test_missing_helper_error_is_deprecated
-    assert_deprecated(AbstractController.deprecator) do
-      AbstractController::Helpers::MissingHelperError
+  def test_helper_methods_are_ractor_safe
+    controller = Class.new(ActionController::Base) do
+      helper_method :foo
     end
+
+    assert_ractor_shareable controller._helper_methods
   end
 
   private

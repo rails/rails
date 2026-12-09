@@ -13,9 +13,27 @@ require "models/strict_zine"
 require "models/interest"
 require "models/treasure"
 require "models/pirate"
+require "models/author"
+require "models/post"
+require "models/comment"
+require "models/rating"
 
 class StrictLoadingTest < ActiveRecord::TestCase
-  fixtures :developers, :developers_projects, :projects, :ships
+  fixtures :developers, :developers_projects, :projects, :ships, :authors, :author_addresses
+
+  def run(*)
+    with_debug_event_reporting do
+      super
+    end
+  end
+
+  setup do
+    ActiveSupport.colorize_logging = false
+  end
+
+  teardown do
+    ActiveSupport.colorize_logging = true
+  end
 
   def test_strict_loading!
     developer = Developer.first
@@ -36,18 +54,15 @@ class StrictLoadingTest < ActiveRecord::TestCase
     end
 
     assert developer.strict_loading!(mode: :n_plus_one_only)
-    assert developer.strict_loading_n_plus_one_only?
+    assert_predicate developer, :strict_loading_n_plus_one_only?
   end
 
-  def test_strict_loading_n_plus_one_only_mode
+  def test_strict_loading_n_plus_one_only_mode_with_has_many
     developer = Developer.first
-    ship = Ship.first
-    ShipPart.create!(name: "Stern", ship: ship)
     firm = Firm.create!(name: "NASA")
     project = Project.create!(name: "Apollo", firm: firm)
-
-    ship.update_column(:developer_id, developer.id)
     developer.projects << project
+
     developer.reload
 
     developer.strict_loading!(mode: :n_plus_one_only)
@@ -61,8 +76,29 @@ class StrictLoadingTest < ActiveRecord::TestCase
     # strict_loading is enabled for has_many associations
     assert developer.projects.all?(&:strict_loading?)
     assert_raises ActiveRecord::StrictLoadingViolationError do
-      developer.projects.last.firm
+      developer.projects.detect { |record| record.id == project.id }.firm
     end
+
+    assert_nothing_raised do
+      developer.projects_extended_by_name.to_a
+    end
+
+    assert developer.projects_extended_by_name.all?(&:strict_loading?)
+    assert_raises ActiveRecord::StrictLoadingViolationError do
+      developer.projects_extended_by_name.detect { |record| record.id == project.id }.firm
+    end
+  end
+
+  def test_strict_loading_n_plus_one_only_mode_with_belongs_to
+    developer = Developer.first
+    ship = Ship.first
+    ShipPart.create!(name: "Stern", ship: ship)
+
+    ship.update_column(:developer_id, developer.id)
+    developer.reload
+
+    developer.strict_loading!(mode: :n_plus_one_only)
+    assert_predicate developer, :strict_loading?
 
     # Does not raise when a belongs_to association (:ship) loads its
     # has_many association (:parts)
@@ -78,14 +114,40 @@ class StrictLoadingTest < ActiveRecord::TestCase
     end
   end
 
+  def test_strict_loading_n_plus_one_only_mode_does_not_eager_load_child_associations
+    developer = Developer.first
+    developer.strict_loading!(mode: :n_plus_one_only)
+    developer.projects.first
+
+    assert_not_predicate developer.projects, :loaded?
+
+    assert_nothing_raised do
+      developer.projects.first.firm
+    end
+  end
+
+  def test_default_mode_is_all
+    developer = Developer.first
+    assert_predicate developer, :strict_loading_all?
+  end
+
+  def test_default_mode_can_be_changed_globally
+    developer = Class.new(ActiveRecord::Base) do
+      self.strict_loading_mode = :n_plus_one_only
+      self.table_name = "developers"
+    end.new
+
+    assert_predicate developer, :strict_loading_n_plus_one_only?
+  end
+
   def test_strict_loading
     Developer.all.each { |d| assert_not d.strict_loading? }
-    Developer.strict_loading.each { |d| assert d.strict_loading? }
+    Developer.strict_loading.each { |d| assert_predicate d, :strict_loading? }
   end
 
   def test_strict_loading_by_default
     with_strict_loading_by_default(Developer) do
-      Developer.all.each { |d| assert d.strict_loading? }
+      Developer.all.each { |d| assert_predicate d, :strict_loading? }
       Developer.strict_loading(false).each { |d| assert_not d.strict_loading? }
     end
   end
@@ -175,8 +237,9 @@ class StrictLoadingTest < ActiveRecord::TestCase
     developer = Developer.first
     developer.strict_loading!
 
+
     assert_nothing_raised do
-      developer.audit_logs.build(message: message)
+      developer.audit_logs.build(message: "message")
     end
   end
 
@@ -280,6 +343,49 @@ class StrictLoadingTest < ActiveRecord::TestCase
     ].each do |block|
       assert_raises ActiveRecord::StrictLoadingViolationError do
         block.call
+      end
+    end
+  end
+
+  def test_strict_loading_with_has_many_through_preloaded_alone_and_with_nested_association
+    author = Author.create!(name: "alice")
+    comment = author.posts.create!(title: "Hello", body: "World").comments.create!(body: "Nice")
+    rating = comment.ratings.create!(value: 5)
+
+    author = Author.strict_loading.preload(:comments, comments: :ratings).find(author.id)
+
+    assert_equal [rating], author.comments.first.ratings
+  end
+
+  def test_strict_loading_with_has_one_through_does_not_prevent_creation_of_association
+    firm = Firm.new(name: "SuperFirm").tap(&:strict_loading!)
+    computer = Computer.new(extendedWarranty: 1).tap(&:strict_loading!)
+
+    computer.firm = firm
+    computer.developer.name = "Joe"
+    firm.lead_developer = computer.developer
+
+    assert_nothing_raised do
+      computer.save!
+    end
+  end
+
+  def test_on_lazy_loading_and_strict_loading_with_pluck
+    with_strict_loading_by_default(Developer) do
+      dev = Developer.first
+
+      assert_raises ActiveRecord::StrictLoadingViolationError do
+        dev.audit_logs.pluck(:id)
+      end
+    end
+  end
+
+  def test_preload_audit_logs_are_strict_loading_with_pluck
+    with_strict_loading_by_default(Developer) do
+      dev = Developer.preload(:audit_logs).first
+
+      assert_nothing_raised do
+        dev.audit_logs.pluck(:id)
       end
     end
   end
@@ -579,6 +685,14 @@ class StrictLoadingTest < ActiveRecord::TestCase
     end
   end
 
+  def test_does_not_raise_when_checking_if_new_record_included_in_eager_loaded_habtm_relation
+    Developer.first.projects << Project.first
+
+    developer = Developer.includes(:projects).strict_loading.first
+
+    assert_nothing_raised { developer.projects.include?(Project.new) }
+  end
+
   def test_strict_loading_violation_raises_by_default
     assert_equal :raise, ActiveRecord.action_on_strict_loading_violation
 
@@ -670,9 +784,9 @@ class StrictLoadingTest < ActiveRecord::TestCase
     end
 
     def assert_logged(message)
-      old_logger = ActiveRecord::Base.logger
+      old_logger = ActiveRecord::LogSubscriber.logger
       log = StringIO.new
-      ActiveRecord::Base.logger = Logger.new(log)
+      ActiveRecord::LogSubscriber.logger = Logger.new(log)
 
       begin
         yield
@@ -680,7 +794,7 @@ class StrictLoadingTest < ActiveRecord::TestCase
         log.rewind
         assert_match message, log.read
       ensure
-        ActiveRecord::Base.logger = old_logger
+        ActiveRecord::LogSubscriber.logger = old_logger
       end
     end
 end

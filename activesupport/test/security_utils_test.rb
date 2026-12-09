@@ -19,7 +19,7 @@ class SecurityUtilsTest < ActiveSupport::TestCase
   end
 
   def test_fixed_length_secure_compare_raise_on_length_mismatch
-    assert_raises(ArgumentError, "string length mismatch.") do
+    assert_raises(ArgumentError) do
       ActiveSupport::SecurityUtils.fixed_length_secure_compare("a", "ab")
     end
   end

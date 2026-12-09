@@ -22,11 +22,16 @@ module Rails
           end
 
           if config.force_ssl
-            middleware.use ::ActionDispatch::SSL, **config.ssl_options,
-              ssl_default_redirect_status: config.action_dispatch.ssl_default_redirect_status
+            ssl_options = config.ssl_options
+            unless config.action_dispatch.ssl_default_redirect_status == 308
+              ssl_options = ssl_options.merge(ssl_default_redirect_status: config.action_dispatch.ssl_default_redirect_status)
+            end
+            middleware.use ::ActionDispatch::SSL, **ssl_options
           end
 
-          middleware.use ::Rack::Sendfile, config.action_dispatch.x_sendfile_header
+          if config.action_dispatch.x_sendfile_header
+            middleware.use ::Rack::Sendfile, config.action_dispatch.x_sendfile_header
+          end
 
           if config.public_file_server.enabled
             headers = config.public_file_server.headers || {}
@@ -54,6 +59,10 @@ module Rails
           middleware.use ::ActionDispatch::RequestId, header: config.action_dispatch.request_id_header
           middleware.use ::ActionDispatch::RemoteIp, config.action_dispatch.ip_spoofing_check, config.action_dispatch.trusted_proxies
 
+          if path = config.silence_healthcheck_path
+            middleware.use ::Rails::Rack::SilenceRequest, path: path
+          end
+
           middleware.use ::Rails::Rack::Logger, config.log_tags
           middleware.use ::ActionDispatch::ShowExceptions, show_exceptions_app
           middleware.use ::ActionDispatch::DebugExceptions, app, config.debug_exception_response_format
@@ -79,7 +88,7 @@ module Rails
           unless config.api_only
             middleware.use ::ActionDispatch::Flash
             middleware.use ::ActionDispatch::ContentSecurityPolicy::Middleware
-            middleware.use ::ActionDispatch::PermissionsPolicy::Middleware
+            middleware.use ::ActionDispatch::PermissionsPolicy::Middleware if config.permissions_policy
           end
 
           middleware.use ::Rack::Head

@@ -5,12 +5,20 @@ require "pathname"
 class Pathname
   # An Pathname is blank if it's empty:
   #
-  #   Pathname.new("").blank?      # => true
-  #   Pathname.new(" ").blank?     # => false
-  #   Pathname.new("test").blank?  # => false
+  # ```ruby
+  # Pathname.new("").blank?      # => true
+  # Pathname.new(" ").blank?     # => false
+  # Pathname.new("test").blank?  # => false
+  # ```
   #
   # @return [true, false]
+  #
+  #: () -> bool
   def blank?
     to_s.empty?
+  end
+
+  def present? # :nodoc:
+    !to_s.empty?
   end
 end

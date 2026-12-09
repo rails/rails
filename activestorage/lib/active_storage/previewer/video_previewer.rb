@@ -10,7 +10,7 @@ module ActiveStorage
       end
 
       def ffmpeg_exists?
-        return @ffmpeg_exists if defined?(@ffmpeg_exists)
+        return @ffmpeg_exists unless @ffmpeg_exists.nil?
 
         @ffmpeg_exists = system(ffmpeg_path, "-version", out: File::NULL, err: File::NULL)
       end
@@ -30,7 +30,12 @@ module ActiveStorage
 
     private
       def draw_relevant_frame_from(file, &block)
-        draw self.class.ffmpeg_path, "-i", file.path, *Shellwords.split(ActiveStorage.video_preview_arguments), "-", &block
+        draw self.class.ffmpeg_path,
+          *Shellwords.split(ActiveStorage.video_preview_input_arguments),
+          *ActiveStorage.ffmpeg_format_whitelist_arguments,
+          "-i", file.path,
+          *Shellwords.split(ActiveStorage.video_preview_arguments),
+          "-", &block
       end
   end
 end

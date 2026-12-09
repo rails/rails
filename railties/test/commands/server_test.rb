@@ -50,16 +50,28 @@ class Rails::Command::ServerTest < ActiveSupport::TestCase
     assert_match(/Could not load server "unicorn". Maybe you need to the add it to the Gemfile/, run_command("-u", "unicorn"))
   end
 
+  def test_gem_not_suggested_when_name_not_same_as_handler
+    build_app
+
+    ["fastcgi", "lsws"].each do |server|
+      output = rails "server", "-u", server
+      assert_match(/Could not find server '#{server}'./, output)
+      assert_no_match("Gemfile", output)
+    end
+  ensure
+    teardown_app
+  end
+
   def test_daemon_with_option
     args = ["-d"]
     options = parse_arguments(args)
-    assert_equal true, options[:daemonize]
+    assert_true options[:daemonize]
   end
 
   def test_daemon_without_option
     args = []
     options = parse_arguments(args)
-    assert_equal false, options[:daemonize]
+    assert_false options[:daemonize]
   end
 
   def test_server_option_without_environment
@@ -121,17 +133,17 @@ class Rails::Command::ServerTest < ActiveSupport::TestCase
   def test_caching_with_option
     args = ["--dev-caching"]
     options = parse_arguments(args)
-    assert_equal true, options[:caching]
+    assert_true options[:caching]
 
     args = ["--no-dev-caching"]
     options = parse_arguments(args)
-    assert_equal false, options[:caching]
+    assert_false options[:caching]
   end
 
   def test_early_hints_with_option
     args = ["--early-hints"]
     options = parse_arguments(args)
-    assert_equal true, options[:early_hints]
+    assert_true options[:early_hints]
   end
 
   def test_early_hints_is_nil_by_default
@@ -145,50 +157,50 @@ class Rails::Command::ServerTest < ActiveSupport::TestCase
       with_rails_env nil do
         args    = []
         options = parse_arguments(args)
-        assert_equal true, options[:log_stdout]
+        assert_true options[:log_stdout]
 
         args    = ["-e", "development"]
         options = parse_arguments(args)
-        assert_equal true, options[:log_stdout]
+        assert_true options[:log_stdout]
 
         args    = ["-e", "development", "-d"]
         options = parse_arguments(args)
-        assert_equal false, options[:log_stdout]
+        assert_false options[:log_stdout]
 
         args    = ["-e", "production"]
         options = parse_arguments(args)
-        assert_equal false, options[:log_stdout]
+        assert_false options[:log_stdout]
 
         args    = ["-e", "development", "--no-log-to-stdout"]
         options = parse_arguments(args)
-        assert_equal false, options[:log_stdout]
+        assert_false options[:log_stdout]
 
         args    = ["-e", "production", "--log-to-stdout"]
         options = parse_arguments(args)
-        assert_equal true, options[:log_stdout]
+        assert_true options[:log_stdout]
 
         with_rack_env "development" do
           args    = []
           options = parse_arguments(args)
-          assert_equal true, options[:log_stdout]
+          assert_true options[:log_stdout]
         end
 
         with_rack_env "production" do
           args    = []
           options = parse_arguments(args)
-          assert_equal false, options[:log_stdout]
+          assert_false options[:log_stdout]
         end
 
         with_rails_env "development" do
           args    = []
           options = parse_arguments(args)
-          assert_equal true, options[:log_stdout]
+          assert_true options[:log_stdout]
         end
 
         with_rails_env "production" do
           args    = []
           options = parse_arguments(args)
-          assert_equal false, options[:log_stdout]
+          assert_false options[:log_stdout]
         end
       end
     end
@@ -289,9 +301,19 @@ class Rails::Command::ServerTest < ActiveSupport::TestCase
   end
 
   def test_served_url
-    args = %w(-u webrick -b 127.0.0.1 -p 4567)
-    server = Rails::Server.new(parse_arguments(args))
-    assert_equal "http://127.0.0.1:4567", server.served_url
+    with_rails_env "development" do
+      args = %w(-u webrick -b 127.0.0.1 -p 4567)
+      server = Rails::Server.new(parse_arguments(args))
+      assert_equal "http://127.0.0.1:4567", server.served_url
+    end
+  end
+
+  def test_served_url_when_server_prints_it
+    with_rails_env "development" do
+      args = %w(-u puma -b 127.0.0.1 -p 4567)
+      server = Rails::Server.new(parse_arguments(args))
+      assert_nil server.served_url
+    end
   end
 
   private

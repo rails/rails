@@ -48,15 +48,11 @@ module Arel # :nodoc: all
       end
 
       def proc_for_binds
-        -> value { ActiveModel::Attribute.with_cast_value(attribute.name, value, attribute.type_caster) }
+        -> value { ActiveModel::Attribute.with_cast_value(attribute.name, value, ActiveModel::Type.default_value) }
       end
 
       def fetch_attribute(&block)
-        if attribute
-          yield attribute
-        else
-          expr.fetch_attribute(&block)
-        end
+        attribute.fetch_attribute(&block)
       end
 
       protected

@@ -11,7 +11,18 @@ require "models/project"
 require "models/rating"
 
 class RelationMergingTest < ActiveRecord::TestCase
-  fixtures :developers, :comments, :authors, :author_addresses, :posts
+  fixtures :developers, :comments, :authors, :author_addresses, :posts, :ratings
+
+  def test_merge_relation_without_values
+    relation = Post.where(id: 1).where(id: 1)
+    assert_equal Post.where(id: 1).to_sql, relation.merge(Post.all).to_sql
+
+    relation = Post.group(:id).having("id > 0")
+    assert_equal relation.to_sql, relation.having("id > 0").merge(Post.all).to_sql
+
+    assert_predicate Post.all.merge(Post.none.only(:order)), :null_relation?
+    assert_empty Post.all.merge(Post.none.except(:where))
+  end
 
   def test_merge_in_clause
     david, mary, bob = authors = authors(:david, :mary, :bob)
@@ -24,29 +35,23 @@ class RelationMergingTest < ActiveRecord::TestCase
 
     assert_equal [mary], david_and_mary.merge(Author.where(id: mary))
     assert_equal [mary], david_and_mary.merge(Author.rewhere(id: mary))
-    assert_equal [mary], david_and_mary.merge(Author.where(id: mary), rewhere: true)
 
     assert_equal [bob],  david_and_mary.merge(Author.where(id: bob))
     assert_equal [bob],  david_and_mary.merge(Author.rewhere(id: bob))
-    assert_equal [bob],  david_and_mary.merge(Author.where(id: bob), rewhere: true)
 
     assert_equal [david, bob], mary_and_bob.merge(Author.where(id: [david, bob]))
-    assert_equal [david, bob], mary_and_bob.merge(Author.where(id: [david, bob]), rewhere: true)
 
     assert_equal [mary, bob], david_and_mary.merge(mary_and_bob)
-    assert_equal [mary, bob], david_and_mary.merge(mary_and_bob, rewhere: true)
     assert_equal [mary], david_and_mary.and(mary_and_bob)
     assert_equal authors, david_and_mary.or(mary_and_bob)
 
     assert_equal [david, mary], mary_and_bob.merge(david_and_mary)
-    assert_equal [david, mary], mary_and_bob.merge(david_and_mary, rewhere: true)
     assert_equal [mary], david_and_mary.and(mary_and_bob)
     assert_equal authors, david_and_mary.or(mary_and_bob)
 
     david_and_bob = Author.where(id: david).or(Author.where(name: "Bob"))
 
     assert_equal [david], david_and_mary.merge(david_and_bob)
-    assert_equal [david], david_and_mary.merge(david_and_bob, rewhere: true)
     assert_equal [david], david_and_mary.and(david_and_bob)
     assert_equal authors, david_and_mary.or(david_and_bob)
   end
@@ -62,29 +67,23 @@ class RelationMergingTest < ActiveRecord::TestCase
 
     assert_equal [mary], david_and_mary.merge(Author.where(id: mary))
     assert_equal [mary], david_and_mary.merge(Author.rewhere(id: mary))
-    assert_equal [mary], david_and_mary.merge(Author.where(id: mary), rewhere: true)
 
     assert_equal [bob], david_and_mary.merge(Author.where(id: bob))
     assert_equal [bob],  david_and_mary.merge(Author.rewhere(id: bob))
-    assert_equal [bob],  david_and_mary.merge(Author.where(id: bob), rewhere: true)
 
     assert_equal [david, bob], mary_and_bob.merge(Author.where(id: [david, bob]))
-    assert_equal [david, bob], mary_and_bob.merge(Author.where(id: [david, bob]), rewhere: true)
 
     assert_equal [mary, bob], david_and_mary.merge(mary_and_bob)
-    assert_equal [mary, bob], david_and_mary.merge(mary_and_bob, rewhere: true)
     assert_equal [mary], david_and_mary.and(mary_and_bob)
     assert_equal authors, david_and_mary.or(mary_and_bob)
 
     assert_equal [david, mary], mary_and_bob.merge(david_and_mary)
-    assert_equal [david, mary], mary_and_bob.merge(david_and_mary, rewhere: true)
     assert_equal [mary], david_and_mary.and(mary_and_bob)
     assert_equal authors, david_and_mary.or(mary_and_bob)
 
     david_and_bob = Author.where(id: david).or(Author.where(name: "Bob"))
 
     assert_equal [david], david_and_mary.merge(david_and_bob)
-    assert_equal [david], david_and_mary.merge(david_and_bob, rewhere: true)
     assert_equal [david], david_and_mary.and(david_and_bob)
     assert_equal authors, david_and_mary.or(david_and_bob)
   end
@@ -100,30 +99,23 @@ class RelationMergingTest < ActiveRecord::TestCase
 
     assert_equal [mary], david_and_mary.merge(Author.where(id: mary))
     assert_equal [mary], david_and_mary.merge(Author.rewhere(id: mary))
-    assert_equal [mary], david_and_mary.merge(Author.where(id: mary), rewhere: true)
 
     assert_equal [bob], david_and_mary.merge(Author.where(id: bob))
     assert_equal [bob],  david_and_mary.merge(Author.rewhere(id: bob))
-    assert_equal [bob],  david_and_mary.merge(Author.where(id: bob), rewhere: true)
 
     assert_equal [david, bob], mary_and_bob.merge(Author.where(id: [david, bob]))
-    assert_equal [david, bob], mary_and_bob.merge(Author.where(id: [david, bob]), rewhere: true)
-
 
     assert_equal [mary, bob], david_and_mary.merge(mary_and_bob)
-    assert_equal [mary, bob], david_and_mary.merge(mary_and_bob, rewhere: true)
     assert_equal [mary], david_and_mary.and(mary_and_bob)
     assert_equal authors, david_and_mary.or(mary_and_bob)
 
     assert_equal [david, mary], mary_and_bob.merge(david_and_mary)
-    assert_equal [david, mary], mary_and_bob.merge(david_and_mary, rewhere: true)
     assert_equal [mary], david_and_mary.and(mary_and_bob)
     assert_equal authors, david_and_mary.or(mary_and_bob)
 
     david_and_bob = Author.where(id: david).or(Author.where(name: "Bob"))
 
     assert_equal [david], david_and_mary.merge(david_and_bob)
-    assert_equal [david], david_and_mary.merge(david_and_bob, rewhere: true)
     assert_equal [david], david_and_mary.and(david_and_bob)
     assert_equal authors, david_and_mary.or(david_and_bob)
   end
@@ -136,10 +128,8 @@ class RelationMergingTest < ActiveRecord::TestCase
     assert_equal [david], non_mary_and_bob
 
     assert_equal [david], Author.where(id: david).merge(non_mary_and_bob)
-    assert_equal [david], Author.where(id: david).merge(non_mary_and_bob, rewhere: true)
 
     assert_equal [david], Author.where(id: mary).merge(non_mary_and_bob)
-    assert_equal [david], Author.where(id: mary).merge(non_mary_and_bob, rewhere: true)
   end
 
   def test_merge_not_range_clause
@@ -150,10 +140,8 @@ class RelationMergingTest < ActiveRecord::TestCase
     assert_equal [david, mary], less_than_bob
 
     assert_equal [david, mary], Author.where(id: david).merge(less_than_bob)
-    assert_equal [david, mary], Author.where(id: david).merge(less_than_bob, rewhere: true)
 
     assert_equal [david, mary], Author.where(id: mary).merge(less_than_bob)
-    assert_equal [david, mary], Author.where(id: mary).merge(less_than_bob, rewhere: true)
   end
 
   def test_merge_doesnt_duplicate_same_clauses
@@ -161,29 +149,27 @@ class RelationMergingTest < ActiveRecord::TestCase
 
     non_mary_and_bob = Author.where.not(id: [mary, bob])
 
-    author_id = Author.connection.quote_table_name("authors.id")
-    assert_sql(/WHERE #{Regexp.escape(author_id)} NOT IN \((\?|\W?\w?\d), \g<1>\)\z/) do
+    author_id = quote_table_name("authors.id")
+    assert_queries_match(/WHERE #{Regexp.escape(author_id)} NOT IN \((\?|\W?\w?\d), \g<1>\)\z/) do
       assert_equal [david], non_mary_and_bob.merge(non_mary_and_bob)
     end
 
     only_david = Author.where("#{author_id} IN (?)", david)
 
-    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
-      assert_sql(/WHERE \(#{Regexp.escape(author_id)} IN \('1'\)\)\z/) do
-        assert_equal [david], only_david.merge(only_david)
+    matcher = if Author.lease_connection.prepared_statements
+      if current_adapter?(:PostgreSQLAdapter)
+        /WHERE \(#{Regexp.escape(author_id)} IN \(\$1\)\)\z/
+      else
+        /WHERE \(#{Regexp.escape(author_id)} IN \(\?\)\)\z/
       end
-
-      assert_sql(/WHERE \(#{Regexp.escape(author_id)} IN \('1'\)\)\z/) do
-        assert_equal [david], only_david.merge(only_david, rewhere: true)
-      end
+    elsif current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+      /WHERE \(#{Regexp.escape(author_id)} IN \('1'\)\)\z/
     else
-      assert_sql(/WHERE \(#{Regexp.escape(author_id)} IN \(1\)\)\z/) do
-        assert_equal [david], only_david.merge(only_david)
-      end
+      /WHERE \(#{Regexp.escape(author_id)} IN \(1\)\)\z/
+    end
 
-      assert_sql(/WHERE \(#{Regexp.escape(author_id)} IN \(1\)\)\z/) do
-        assert_equal [david], only_david.merge(only_david, rewhere: true)
-      end
+    assert_queries_match(matcher) do
+      assert_equal [david], only_david.merge(only_david)
     end
   end
 
@@ -207,9 +193,6 @@ class RelationMergingTest < ActiveRecord::TestCase
     devs = Developer.where(salary_attr.eq(80000)).merge(Developer.where(salary_attr.eq(9000)))
     assert_equal [developers(:poor_jamis)], devs.to_a
 
-    devs = Developer.where(salary_attr.eq(80000)).merge(Developer.where(salary_attr.eq(9000)), rewhere: true)
-    assert_equal [developers(:poor_jamis)], devs.to_a
-
     devs = Developer.where(salary_attr.eq(80000)).rewhere(salary_attr.eq(9000))
     assert_equal [developers(:poor_jamis)], devs.to_a
   end
@@ -219,9 +202,6 @@ class RelationMergingTest < ActiveRecord::TestCase
     abs_salary = Arel::Nodes::NamedFunction.new("abs", [salary_attr])
 
     devs = Developer.where(abs_salary.eq(80000)).merge(Developer.where(abs_salary.eq(9000)))
-    assert_equal [developers(:poor_jamis)], devs.to_a
-
-    devs = Developer.where(abs_salary.eq(80000)).merge(Developer.where(abs_salary.eq(9000)), rewhere: true)
     assert_equal [developers(:poor_jamis)], devs.to_a
 
     devs = Developer.where(abs_salary.eq(80000)).rewhere(abs_salary.eq(9000))
@@ -239,6 +219,37 @@ class RelationMergingTest < ActiveRecord::TestCase
     end
   end
 
+  def test_relation_merging_with_eager_load_and_merged_left_joins
+    no_extra_address = Author.left_joins(:author_address_extra).where(author_address_extra: { id: nil })
+
+    expected = Post.left_joins(:author).merge(no_extra_address).order(:id).to_a
+    posts = Post.eager_load(:author).merge(no_extra_address).order(:id)
+
+    assert_not_empty expected
+    assert_equal expected, posts.to_a
+    assert_predicate posts.first.association(:author), :loaded?
+  end
+
+  def test_relation_merging_with_eager_load_and_merged_joins
+    rated = Comment.joins(:ratings)
+
+    expected = Post.joins(:comments).merge(rated).distinct.order(:id).to_a
+    posts = Post.eager_load(:comments).merge(rated).distinct.order(:id)
+
+    assert_not_empty expected
+    assert_equal expected, posts.to_a
+  end
+
+  def test_relation_merging_with_joins_and_eager_load_and_merged_left_joins
+    no_extra_address = Author.left_joins(:author_address_extra).where(author_address_extra: { id: nil })
+
+    expected = Post.joins(:comments).left_joins(:author).merge(no_extra_address).distinct.order(:id).to_a
+    posts = Post.joins(:comments).eager_load(:author).merge(no_extra_address).distinct.order(:id)
+
+    assert_not_empty expected
+    assert_equal expected, posts.to_a
+  end
+
   def test_relation_merging_with_locks
     devs = Developer.lock.where("salary >= 80000").order("id DESC").merge(Developer.limit(2))
     assert_predicate devs, :locked?
@@ -246,7 +257,7 @@ class RelationMergingTest < ActiveRecord::TestCase
 
   def test_relation_merging_with_preload
     [Post.all.merge(Post.preload(:author)), Post.preload(:author).merge(Post.all)].each do |posts|
-      assert_queries(2) { assert posts.first.author }
+      assert_queries_count(2) { assert posts.first.author }
     end
   end
 
@@ -262,11 +273,55 @@ class RelationMergingTest < ActiveRecord::TestCase
   end
 
   def test_relation_merging_with_skip_query_cache
-    assert_equal Post.all.merge(Post.all.skip_query_cache!).skip_query_cache_value, true
+    assert_true Post.all.merge(Post.all.skip_query_cache!).skip_query_cache_value
+  end
+
+  def test_relation_merging_with_association_scope_values
+    relation = Post.all.merge(authors(:david).posts_sorted_by_id_limited)
+    assert_equal 1, relation.limit_value
+    assert_equal 1, relation.to_a.size
+  end
+
+  def test_relation_merging_into_itself_keeps_values_set_after_unscope
+    relation = Post.unscope(:limit).limit(1)
+    relation.merge!(relation)
+    assert_equal 1, relation.limit_value
+  end
+
+  def test_relation_merging_into_itself_keeps_order_select_and_where_set_after_unscope
+    relation = Post.unscope(:order, :select, :where).order(:id).select(:id).where(title: "Welcome to the weblog")
+    order_values = relation.order_values
+    relation.merge!(relation)
+    assert_equal order_values, relation.order_values
+    assert_equal [:id], relation.select_values
+    assert_equal [posts(:welcome).id], relation.map(&:id)
+  end
+
+  def test_relation_merging_itself_returns_a_new_relation
+    relation = Post.unscope(:limit).limit(1)
+    merged = relation.merge(relation)
+    assert_not_same relation, merged
+    assert_equal 1, merged.limit_value
+    assert_equal relation.to_sql, merged.to_sql
+  end
+
+  def test_relation_merging_its_own_collection_proxy_keeps_values_set_after_unscope
+    proxy = authors(:david).posts
+    relation = proxy.scope
+    relation.unscope!(:limit).limit!(1)
+    relation.merge!(proxy)
+    assert_equal 1, relation.limit_value
+  end
+
+  def test_collection_proxy_merging_into_itself_keeps_values_set_after_unscope
+    proxy = authors(:david).posts
+    proxy.unscope!(:limit).limit!(1)
+    proxy.merge!(proxy)
+    assert_equal 1, proxy.limit_value
   end
 
   def test_relation_merging_with_association
-    assert_queries(2) do  # one for loading post, and another one merged query
+    assert_queries_count(2) do  # one for loading post, and another one merged query
       post = Post.where(body: "Such a lovely day").first
       comments = Comment.where(body: "Thank you for the welcome").merge(post.comments)
       assert_equal 1, comments.count
@@ -320,30 +375,32 @@ class RelationMergingTest < ActiveRecord::TestCase
   end
 
   def test_merging_annotations_respects_merge_order
-    assert_sql(%r{/\* foo \*/ /\* bar \*/}) do
+    assert_queries_match(%r{/\* foo \*/ /\* bar \*/}) do
       Post.annotate("foo").merge(Post.annotate("bar")).first
     end
-    assert_sql(%r{/\* bar \*/ /\* foo \*/}) do
+    assert_queries_match(%r{/\* bar \*/ /\* foo \*/}) do
       Post.annotate("bar").merge(Post.annotate("foo")).first
     end
-    assert_sql(%r{/\* foo \*/ /\* bar \*/ /\* baz \*/ /\* qux \*/}) do
+    assert_queries_match(%r{/\* foo \*/ /\* bar \*/ /\* baz \*/ /\* qux \*/}) do
       Post.annotate("foo").annotate("bar").merge(Post.annotate("baz").annotate("qux")).first
     end
   end
 
   def test_merging_duplicated_annotations
     posts = Post.annotate("foo")
-    assert_sql(%r{FROM #{Regexp.escape(Post.quoted_table_name)} /\* foo \*/\z}) do
-      posts.merge(posts).uniq!(:annotate).to_a
+    assert_queries_match(%r{FROM #{Regexp.escape(Post.quoted_table_name)} /\* foo \*/\z}) do
+      assert_deprecated(/`ActiveRecord::Relation#uniq!` is deprecated/, ActiveRecord.deprecator) do
+        posts.merge(posts).uniq!(:annotate).to_a
+      end
     end
 
-    assert_sql(%r{FROM #{Regexp.escape(Post.quoted_table_name)} /\* foo \*/\z}) do
+    assert_queries_match(%r{FROM #{Regexp.escape(Post.quoted_table_name)} /\* foo \*/\z}) do
       posts.merge(posts).to_a
     end
-    assert_sql(%r{FROM #{Regexp.escape(Post.quoted_table_name)} /\* foo \*/ /\* bar \*/\z}) do
+    assert_queries_match(%r{FROM #{Regexp.escape(Post.quoted_table_name)} /\* foo \*/ /\* bar \*/\z}) do
       Post.annotate("foo").merge(Post.annotate("bar")).merge(posts).to_a
     end
-    assert_sql(%r{FROM #{Regexp.escape(Post.quoted_table_name)} /\* bar \*/ /\* foo \*/\z}) do
+    assert_queries_match(%r{FROM #{Regexp.escape(Post.quoted_table_name)} /\* bar \*/ /\* foo \*/\z}) do
       Post.annotate("bar").merge(Post.annotate("foo")).merge(posts).to_a
     end
   end
@@ -382,6 +439,25 @@ class MergingDifferentRelationsTest < ActiveRecord::TestCase
     assert_equal ["Mary", "Mary", "Mary", "Bob"], posts_by_author_name
   end
 
+  test "merging order relations into includes references the merged table" do
+    expected = Post.left_joins(:author).order("authors.name", "posts.id").map(&:id)
+
+    assert_equal expected, Post.includes(:author).merge(Author.order(:name)).order(:id).map(&:id)
+    assert_equal expected, Post.includes(:author).order(:title).merge(Author.reorder(:name)).order(:id).map(&:id)
+    assert_equal expected, Post.includes(:author).merge(Author.order(Author.arel_table[:name])).order(:id).map(&:id)
+    aliased = ActiveRecord::Relation.create(Author, table: Author.arel_table.alias("author")).order(:name)
+    assert_equal expected, Post.includes(:author).merge(aliased).order(:id).map(&:id)
+
+    assert_empty Post.all.merge(Post.order(:title)).references_values
+  end
+
+  test "merging reorder with a fallback order into includes references the merged table" do
+    expected = Post.left_joins(:author).order("authors.name", "posts.id").map(&:id)
+    scope = Author.reorder(nil).fallback_order(:name, Post.arel_table[:id])
+
+    assert_equal expected, Post.includes(:author).order(:title).merge(scope).map(&:id)
+  end
+
   test "relation merging (using a proc argument)" do
     dev = Developer.where(name: "Jamis").first
 
@@ -394,7 +470,15 @@ class MergingDifferentRelationsTest < ActiveRecord::TestCase
     assert_equal dev.ratings, [rating_1]
   end
 
-  if ActiveRecord::Base.connection.supports_common_table_expressions?
+  test "merging where relation having arel equality with null relation" do
+    arel_predicate = Arel::Nodes::NamedFunction.new("ABS", [Post.arel_table[:tags_count]]).eq(0)
+    arel_relation = Post.where(arel_predicate)
+    relation = arel_relation.merge(arel_relation.none)
+    sql = relation.to_sql
+    assert_match("AND", sql)
+  end
+
+  if ActiveRecord::Base.lease_connection.supports_common_table_expressions?
     test "merging relation with common table expression" do
       posts_with_tags = Post.with(posts_with_tags: Post.where("tags_count > 0")).from("posts_with_tags AS posts")
       posts_with_comments = Post.where("legacy_comments_count > 0")

@@ -9,7 +9,7 @@ module Rails
       RDOC_FILES = {
         "activesupport" => {
           include: %w(
-            README.rdoc
+            README.md
             lib/active_support.rb
             lib/active_support/**/*.rb
           )
@@ -34,7 +34,7 @@ module Rails
 
         "actionpack" => {
           include: %w(
-            README.rdoc
+            README.md
             lib/abstract_controller/**/*.rb
             lib/action_controller.rb
             lib/action_controller/**/*.rb
@@ -45,7 +45,7 @@ module Rails
 
         "actionview" => {
           include: %w(
-            README.rdoc
+            README.md
             lib/action_view.rb
             lib/action_view/**/*.rb
           ),
@@ -54,7 +54,7 @@ module Rails
 
         "actionmailer" => {
           include: %w(
-            README.rdoc
+            README.md
             lib/action_mailer.rb
             lib/action_mailer/**/*.rb
           )
@@ -105,7 +105,7 @@ module Rails
 
         "railties" => {
           include: %w(
-            README.rdoc
+            README.md
             lib/**/*.rb
           ),
           exclude: %w(
@@ -114,7 +114,7 @@ module Rails
             lib/rails/api/generator.rb
           )
         }
-      }
+      }.freeze
 
       def initialize(name)
         super
@@ -140,14 +140,13 @@ module Rails
 
         options << "-m"  << api_main
         options << "-e"  << "UTF-8"
+        options << "--markup=markdown"
 
         options << "-f"  << "api"
         options << "-T"  << "rails"
       end
 
       def configure_rdoc_files
-        rdoc_files.include(api_main)
-
         RDOC_FILES.each do |component, cfg|
           cdr = component_root_dir(component)
 
@@ -162,8 +161,9 @@ module Rails
 
         # Only generate documentation for files that have been
         # changed since the API was generated.
-        if Dir.exist?(api_dir) && !ENV["ALL"]
-          last_generation = DateTime.rfc2822(File.open("#{api_dir}/created.rid", &:readline))
+        timestamp_path = "#{api_dir}/created.rid"
+        if File.exist?(timestamp_path) && !File.zero?(timestamp_path) && !ENV["ALL"]
+          last_generation = DateTime.rfc2822(File.open(timestamp_path, &:readline))
 
           rdoc_files.keep_if do |file|
             File.mtime(file).to_datetime > last_generation
@@ -172,6 +172,9 @@ module Rails
           # Nothing to do
           exit(0) if rdoc_files.empty?
         end
+
+        # This must come after the mtime comparison to ensure the main page is not excluded.
+        rdoc_files.include(api_main)
       end
 
       # These variables are used by the sdoc template

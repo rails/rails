@@ -3,6 +3,7 @@
 require "abstract_unit"
 require "controller/fake_controllers"
 require "rails/engine"
+require "launchy"
 
 class SessionTest < ActiveSupport::TestCase
   StubApp = lambda { |env|
@@ -83,6 +84,13 @@ class SessionTest < ActiveSupport::TestCase
     end
   end
 
+  def test_query
+    path = "/index"; params = "blah"; headers = { location: "blah" }
+    assert_called_with @session, :process, [:query, path], params: params, headers: headers do
+      @session.query(path, params: params, headers: headers)
+    end
+  end
+
   def test_xml_http_request_get
     path = "/index"; params = "blah"; headers = { location: "blah" }
     assert_called_with @session, :process, [:get, path], params: params, headers: headers, xhr: true do
@@ -115,6 +123,13 @@ class SessionTest < ActiveSupport::TestCase
     path = "/index"; params = "blah"; headers = { location: "blah" }
     assert_called_with @session, :process, [:delete, path], params: params, headers: headers, xhr: true do
       @session.delete(path, params: params, headers: headers, xhr: true)
+    end
+  end
+
+  def test_xml_http_request_query
+    path = "/index"; params = "blah"; headers = { location: "blah" }
+    assert_called_with @session, :process, [:query, path], params: params, headers: headers, xhr: true do
+      @session.query(path, params: params, headers: headers, xhr: true)
     end
   end
 
@@ -151,8 +166,8 @@ class IntegrationTestTest < ActiveSupport::TestCase
   # try to delegate these methods to the session object.
   def test_does_not_prevent_method_missing_passing_up_to_ancestors
     mixin = Module.new do
-      def method_missing(name, *args)
-        name.to_s == "foo" ? "pass" : super
+      def method_missing(name, ...)
+        name == :foo ? "pass" : super
       end
     end
     @test.class.superclass.include(mixin)
@@ -172,13 +187,15 @@ class RackLintIntegrationTest < ActionDispatch::IntegrationTest
         get "/", to: ->(_) { [200, {}, [""]] }
       end
 
-      @app = self.class.build_app(set) do |middleware|
-        middleware.unshift Rack::Lint
-      end
-
       get "/"
 
       assert_equal 200, status
+    end
+  end
+
+  def app
+    @app ||= self.class.build_app do |middleware|
+      middleware.unshift Rack::Lint
     end
   end
 end
@@ -190,8 +207,18 @@ class IntegrationTestUsesCorrectClass < ActionDispatch::IntegrationTest
     reset!
     headers = { "Origin" => "*" }
 
-    %w( get post head patch put delete options ).each do |verb|
+    %w( get post head patch put delete options query ).each do |verb|
       assert_nothing_raised { __send__(verb, "/", headers: headers) }
+    end
+  end
+end
+
+class IntegrationRunnerTest < ActiveSupport::TestCase
+  def test_runner_defines_every_request_helper
+    runner_methods = ActionDispatch::Integration::Runner.public_instance_methods(false)
+
+    ActionDispatch::Integration::RequestHelpers.public_instance_methods(false).each do |method|
+      assert_includes runner_methods, method
     end
   end
 end
@@ -209,13 +236,9 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
       end
     end
 
-    def get_with_vary_set_x_requested_with
-      respond_to do |format|
-        format.json do
-          response.headers["Vary"] = "X-Requested-With"
-          render json: "JSON OK", status: 200
-        end
-      end
+    def get_with_vary
+      response.headers["Vary"] = params[:vary]
+      get
     end
 
     def get_with_params
@@ -246,15 +269,23 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
     end
 
     def redirect
-      redirect_to action_url("get")
+      redirect_to get_action_url
     end
 
     def redirect_307
-      redirect_to action_url("post"), status: 307
+      redirect_to post_action_url, status: 307
     end
 
     def redirect_308
-      redirect_to action_url("post"), status: 308
+      redirect_to post_action_url, status: 308
+    end
+
+    def redirect_303
+      redirect_to get_action_url, status: 303
+    end
+
+    def query_params
+      render plain: "#{request.media_type}|#{request.request_parameters["foo"]}|#{request.query_parameters["foo"].inspect}"
     end
 
     def remove_header
@@ -384,6 +415,19 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
     end
   end
 
+  def test_follow_redirect_does_not_modify_the_given_headers
+    with_test_route_set do
+      headers = { "X-Test-Header" => "value" }.freeze
+
+      get "/redirect"
+      follow_redirect!(headers: headers)
+
+      assert_equal "http://www.example.com/redirect", request.referer
+      assert_equal "value", request.headers["X-Test-Header"]
+      assert_equal({ "X-Test-Header" => "value" }, headers)
+    end
+  end
+
   def test_307_redirect_uses_the_same_http_verb
     with_test_route_set do
       post "/redirect_307"
@@ -410,6 +454,17 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
       follow_redirect!
 
       assert_response :ok
+      assert_not_same previous_html_document, html_document
+    end
+  end
+
+  def test_options_resets_html_document
+    with_test_route_set do
+      get "/get"
+      previous_html_document = html_document
+
+      options "/get"
+
       assert_not_same previous_html_document, html_document
     end
   end
@@ -492,7 +547,7 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
       assert_equal "foo=bar", request.env["QUERY_STRING"]
       assert_equal "foo=bar", request.query_string
       assert_equal "bar", request.parameters["foo"]
-      assert_predicate request.parameters["leaks"], :nil?
+      assert_nil request.parameters["leaks"]
     end
   end
 
@@ -516,8 +571,53 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
     end
   end
 
+  def test_query
+    with_test_route_set do
+      query "/method"
+      assert_equal 200, status
+      assert_equal "method: query", body
+    end
+  end
+
+  def test_query_sends_params_as_request_body
+    with_test_route_set do
+      query "/query_params", params: { foo: "bar" }
+      assert_response :success
+      assert_equal "application/x-www-form-urlencoded|bar|nil", response.body
+    end
+  end
+
+  def test_query_as_json
+    with_test_route_set do
+      query "/query_params", params: { foo: "bar" }, as: :json
+      assert_response :success
+      assert_equal "application/json|bar|nil", response.body
+    end
+  end
+
+  def test_307_redirect_preserves_query_verb
+    with_test_route_set do
+      query "/redirect_307"
+      assert_equal 307, status
+      follow_redirect!
+      assert_equal "QUERY", request.method
+    end
+  end
+
+  def test_303_redirect_switches_query_to_get
+    with_test_route_set do
+      query "/redirect_303"
+      assert_equal 303, status
+      follow_redirect!
+      assert_equal "GET", request.method
+    end
+  end
+
   def test_generate_url_with_controller
-    assert_equal "http://www.example.com/foo", url_for(controller: "foo")
+    with_routing do |set|
+      set.draw { get "/foo", to: "foo#index" }
+      assert_equal "http://www.example.com/foo", url_for(controller: "foo")
+    end
   end
 
   def test_port_via_host!
@@ -542,21 +642,21 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
 
       get "/get"
       assert_equal 443, request.port
-      assert_equal true, request.ssl?
+      assert_true request.ssl?
 
       host! "www.example.com:443"
       https! true
 
       get "/get"
       assert_equal 443, request.port
-      assert_equal true, request.ssl?
+      assert_true request.ssl?
 
       host! "www.example.com:8443"
       https! true
 
       get "/get"
       assert_equal 8443, request.port
-      assert_equal true, request.ssl?
+      assert_true request.ssl?
     end
   end
 
@@ -564,11 +664,11 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
     with_test_route_set do
       get "https://www.example.com/get"
       assert_equal 443, request.port
-      assert_equal true, request.ssl?
+      assert_true request.ssl?
 
       get "https://www.example.com:8443/get"
       assert_equal 8443, request.port
-      assert_equal true, request.ssl?
+      assert_true request.ssl?
     end
   end
 
@@ -582,6 +682,18 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
     assert_not_includes @response.headers, "a", "Response should not include default header removed by the controller action"
     assert_includes @response.headers, "b"
     assert_includes @response.headers, "c"
+  end
+
+  def test_default_headers_for_live_request
+    with_test_route_set do |controller|
+      with_live_controller(controller) do
+        with_default_headers "a" => "1", "b" => "2" do
+          get "/get", env: { "SERVER_PROTOCOL" => "HTTP/1.1" }
+        end
+      end
+    end
+
+    assert_includes @response.headers, "a"
   end
 
   def test_accept_not_overridden_when_xhr_true
@@ -599,7 +711,37 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
   def test_setting_vary_header_when_request_is_xhr_with_accept_header
     with_test_route_set do
       get "/get", headers: { "Accept" => "application/json" }, xhr: true
-      assert_equal "Accept", response.headers["Vary"]
+      assert_equal "Accept, X-Requested-With", response.headers["Vary"]
+    end
+  end
+
+  def test_setting_vary_header_when_request_has_no_accept_header
+    with_test_route_set do
+      get "/get", headers: { "Accept" => nil }
+      assert_equal "text/html", response.media_type
+      assert_equal "Accept, X-Requested-With", response.headers["Vary"]
+
+      get "/get", headers: { "Accept" => nil, "X-Requested-With" => "XMLHttpRequest" }
+      assert_equal "text/javascript", response.media_type
+      assert_equal "Accept, Content-Type, X-Requested-With", response.headers["Vary"]
+    end
+  end
+
+  def test_setting_vary_header_when_xhr_format_depends_on_content_type
+    with_test_route_set do
+      get "/get", headers: { "Accept" => nil, "Content-Type" => "application/xml", "X-Requested-With" => "XMLHttpRequest" }
+      assert_equal "application/xml", response.media_type
+      assert_equal "Accept, Content-Type, X-Requested-With", response.headers["Vary"]
+    end
+  end
+
+  def test_setting_vary_header_when_request_has_a_browser_like_accept_header
+    ActionDispatch::Request.with(strict_accept_header: false) do
+      with_test_route_set do
+        get "/get", headers: { "Accept" => "application/json, */*" }
+        assert_equal "text/html", response.media_type
+        assert_equal "Accept, X-Requested-With", response.headers["Vary"]
+      end
     end
   end
 
@@ -610,23 +752,42 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
     end
   end
 
-  def test_not_setting_vary_header_when_it_has_already_been_set
+  def test_appending_to_vary_header_when_it_has_already_been_set
     with_test_route_set do
-      get "/get_with_vary_set_x_requested_with", headers: { "Accept" => "application/json" }, xhr: true
-      assert_equal "X-Requested-With", response.headers["Vary"]
+      get "/get_with_vary", params: { vary: "Accept-Language" }, headers: { "Accept" => "application/json" }
+      assert_equal "Accept-Language, Accept, X-Requested-With", response.headers["Vary"]
     end
   end
 
-  def test_not_setting_vary_header_when_ignore_accept_header_is_set
-    original_ignore_accept_header = ActionDispatch::Request.ignore_accept_header
-    ActionDispatch::Request.ignore_accept_header = true
-
+  def test_not_appending_fields_already_in_vary_header_case_insensitively
     with_test_route_set do
-      get "/get", headers: { "Accept" => "application/json" }, xhr: true
-      assert_nil response.headers["Vary"]
+      existing = "accept, CONTENT-type, x-requested-with"
+      get "/get_with_vary", params: { vary: existing }, headers: { "Accept" => nil, "Content-Type" => "application/xml", "X-Requested-With" => "XMLHttpRequest" }
+      assert_equal "application/xml", response.media_type
+      assert_equal existing, response.headers["Vary"]
     end
-  ensure
-    ActionDispatch::Request.ignore_accept_header = original_ignore_accept_header
+  end
+
+  def test_not_appending_to_wildcard_vary_header
+    with_test_route_set do
+      get "/get_with_vary", params: { vary: "*" }, headers: { "Accept" => nil, "Content-Type" => "application/xml", "X-Requested-With" => "XMLHttpRequest" }
+      assert_equal "application/xml", response.media_type
+      assert_equal "*", response.headers["Vary"]
+    end
+  end
+
+  def test_not_setting_accept_in_vary_header_when_ignore_accept_header_is_set
+    ActionDispatch::Request.with(ignore_accept_header: true) do
+      with_test_route_set do
+        get "/get", headers: { "Accept" => "application/json" }
+        assert_equal "text/html", response.media_type
+        assert_equal "X-Requested-With", response.headers["Vary"]
+
+        get "/get", headers: { "Accept" => "application/json" }, xhr: true
+        assert_equal "text/javascript", response.media_type
+        assert_equal "X-Requested-With", response.headers["Vary"]
+      end
+    end
   end
 
   private
@@ -640,6 +801,10 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
 
     def with_test_route_set
       with_routing do |set|
+        # Read the actions off the original controller: the clone gets the url
+        # helpers mixed into it, and those are public instance methods too.
+        actions = ::IntegrationProcessTest::IntegrationController.action_methods.to_a
+
         controller = ::IntegrationProcessTest::IntegrationController.clone
         controller.class_eval do
           include set.url_helpers
@@ -648,17 +813,32 @@ class IntegrationProcessTest < ActionDispatch::IntegrationTest
         set.draw do
           get "moved" => redirect("/method")
 
-          ActionDispatch.deprecator.silence do
-            match ":action", to: controller, via: [:get, :post], as: :action
-            get "get/:action", to: controller, as: :get_action
+          actions.each do |action|
+            match "/#{action}", to: controller, action: action,
+              via: [:get, :post, :query], as: "#{action}_action"
+            get "get/#{action}", to: controller, action: action, as: "get_#{action}_action"
           end
         end
 
         singleton_class.include(set.url_helpers)
 
-        yield
+        yield controller
       end
     end
+
+    def with_live_controller(controller)
+      controller.class_eval do
+        include ActionController::Live
+      end
+
+      yield
+    end
+end
+
+# `url_for(controller: "foo")` in MetalIntegrationTest generates through the
+# shared route set.
+append_routes(SharedTestRoutes) do
+  get "/foo", to: "foo#index"
 end
 
 class MetalIntegrationTest < ActionDispatch::IntegrationTest
@@ -782,7 +962,8 @@ class ApplicationIntegrationTest < ActionDispatch::IntegrationTest
     get "bar", to: "application_integration_test/test#index", as: :bar
 
     mount MountedApp => "/mounted", :as => "mounted"
-    get "fooz" => proc { |env| [ 200, { "X-Cascade" => "pass" }, [ "omg" ] ] }, :anchor => false
+    get "fooz" => proc { |env| [ 200, { ActionDispatch::Constants::X_CASCADE => "pass" }, [ "omg" ] ] },
+      :anchor => false
     get "fooz", to: "application_integration_test/test#index"
   end
 
@@ -963,7 +1144,7 @@ class UrlOptionsIntegrationTest < ActionDispatch::IntegrationTest
   def test_can_override_default_url_options
     original_host = default_url_options.dup
 
-    default_url_options[:host] = "foobar.com"
+    self.default_url_options = { host: "foobar.com" }
     assert_equal "http://foobar.com/foo", foos_url
 
     get "/bar"
@@ -1062,9 +1243,7 @@ class IntegrationRequestsWithoutSetup < ActionDispatch::IntegrationTest
   def test_request
     with_routing do |routes|
       routes.draw do
-        ActionDispatch.deprecator.silence do
-          get ":action" => FooController
-        end
+        get "/ok", to: FooController, action: "ok"
       end
 
       get "/ok"
@@ -1094,6 +1273,12 @@ class IntegrationRequestEncodersTest < ActionDispatch::IntegrationTest
       render plain: "ok"
     end
 
+    def foos_html
+      render inline: <<~ERB
+        <code><%= params.permit(:foo) %></code>
+      ERB
+    end
+
     def foos_json
       render json: params.permit(:foo)
     end
@@ -1107,11 +1292,13 @@ class IntegrationRequestEncodersTest < ActionDispatch::IntegrationTest
     end
   end
 
+  FOO_ACTIONS = FooController.action_methods.to_a
+
   def test_standard_json_encoding_works
     with_routing do |routes|
       routes.draw do
-        ActionDispatch.deprecator.silence do
-          post ":action" => FooController
+        FOO_ACTIONS.each do |action|
+          post "/#{action}", to: FooController, action: action
         end
       end
 
@@ -1120,6 +1307,17 @@ class IntegrationRequestEncodersTest < ActionDispatch::IntegrationTest
 
       assert_response :success
       assert_equal({ "foo" => "fighters" }, response.parsed_body)
+    end
+  end
+
+  def test_encoding_as_html
+    post_to_foos as: :html do
+      assert_response :success
+      assert_equal "application/x-www-form-urlencoded", request.media_type
+      assert_equal "text/html", request.accepts.first.to_s
+      assert_equal :html, request.format.ref
+      assert_equal({ "foo" => "fighters" }, request.request_parameters)
+      assert_equal({ "foo" => "fighters" }.to_s, response.parsed_body.at("code").text)
     end
   end
 
@@ -1137,8 +1335,8 @@ class IntegrationRequestEncodersTest < ActionDispatch::IntegrationTest
   def test_doesnt_mangle_request_path
     with_routing do |routes|
       routes.draw do
-        ActionDispatch.deprecator.silence do
-          post ":action" => FooController
+        FOO_ACTIONS.each do |action|
+          post "/#{action}", to: FooController, action: action
         end
       end
 
@@ -1198,8 +1396,8 @@ class IntegrationRequestEncodersTest < ActionDispatch::IntegrationTest
   def test_parsed_body_without_as_option
     with_routing do |routes|
       routes.draw do
-        ActionDispatch.deprecator.silence do
-          get ":action" => FooController
+        FOO_ACTIONS.each do |action|
+          get "/#{action}", to: FooController, action: action
         end
       end
 
@@ -1212,8 +1410,8 @@ class IntegrationRequestEncodersTest < ActionDispatch::IntegrationTest
   def test_get_parameters_with_as_option
     with_routing do |routes|
       routes.draw do
-        ActionDispatch.deprecator.silence do
-          get ":action" => FooController
+        FOO_ACTIONS.each do |action|
+          get "/#{action}", to: FooController, action: action
         end
       end
 
@@ -1223,18 +1421,18 @@ class IntegrationRequestEncodersTest < ActionDispatch::IntegrationTest
     end
   end
 
-  def test_get_request_with_json_uses_method_override_and_sends_a_post_request
+  def test_get_with_json_and_params_sends_as_query_string
     with_routing do |routes|
       routes.draw do
-        ActionDispatch.deprecator.silence do
-          get ":action" => FooController
+        FOO_ACTIONS.each do |action|
+          get "/#{action}", to: FooController, action: action
         end
       end
 
       get "/foos_json", params: { foo: "heyo" }, as: :json
 
-      assert_equal "POST", request.method
-      assert_equal "GET", request.headers["X-Http-Method-Override"]
+      assert_equal "GET", request.method
+      assert_nil request.headers["X-Http-Method-Override"]
       assert_equal({ "foo" => "heyo" }, response.parsed_body)
     end
   end
@@ -1242,8 +1440,8 @@ class IntegrationRequestEncodersTest < ActionDispatch::IntegrationTest
   def test_get_request_with_json_excludes_null_query_string
     with_routing do |routes|
       routes.draw do
-        ActionDispatch.deprecator.silence do
-          get ":action" => FooController
+        FOO_ACTIONS.each do |action|
+          get "/#{action}", to: FooController, action: action
         end
       end
 
@@ -1253,12 +1451,73 @@ class IntegrationRequestEncodersTest < ActionDispatch::IntegrationTest
     end
   end
 
+  def test_get_with_explicit_query_kwarg
+    with_routing do |routes|
+      routes.draw do
+        FOO_ACTIONS.each do |action|
+          get "/#{action}", to: FooController, action: action
+        end
+      end
+
+      get "/foos_json", query: { foo: "heyo" }, as: :json
+
+      assert_equal "GET", request.method
+      assert_includes request.url, "foo=heyo"
+      assert_equal({ "foo" => "heyo" }, response.parsed_body)
+    end
+  end
+
+  def test_post_with_explicit_query_kwarg_appends_to_url
+    with_routing do |routes|
+      routes.draw do
+        FOO_ACTIONS.each do |action|
+          post "/#{action}", to: FooController, action: action
+        end
+      end
+
+      post "/foos_json", query: { foo: "heyo" }, as: :json
+
+      assert_includes request.url, "foo=heyo"
+      assert_equal({ "foo" => "heyo" }, response.parsed_body)
+    end
+  end
+
+  def test_post_with_explicit_body_kwarg
+    with_routing do |routes|
+      routes.draw do
+        FOO_ACTIONS.each do |action|
+          post "/#{action}", to: FooController, action: action
+        end
+      end
+
+      post "/foos_json", body: { foo: "fighters" }, as: :json
+
+      assert_equal "application/json", request.media_type
+      assert_equal({ "foo" => "fighters" }, response.parsed_body)
+    end
+  end
+
+  def test_post_with_query_and_body_kwargs
+    with_routing do |routes|
+      routes.draw do
+        FOO_ACTIONS.each do |action|
+          post "/#{action}", to: FooController, action: action
+        end
+      end
+
+      post "/foos_json", query: { foo: "heyo" }, body: { foo: "fighters" }, as: :json
+
+      assert_includes request.url, "foo=heyo"
+      assert_equal "application/json", request.media_type
+    end
+  end
+
   private
     def post_to_foos(as:)
       with_routing do |routes|
         routes.draw do
-          ActionDispatch.deprecator.silence do
-            post ":action" => FooController
+          FOO_ACTIONS.each do |action|
+            post "/#{action}", to: FooController, action: action
           end
         end
 
@@ -1304,3 +1563,92 @@ class IntegrationFileUploadTest < ActionDispatch::IntegrationTest
     assert_equal "45142", @response.body
   end
 end
+
+# rubocop:disable Lint/Debugger
+class PageDumpIntegrationTest < ActionDispatch::IntegrationTest
+  class FooController < ActionController::Base
+    def index
+      render plain: "Hello world"
+    end
+
+    def redirect
+      redirect_to action: :index
+    end
+  end
+
+  def with_root(&block)
+    Rails.stub(:root, Pathname.getwd.join("test"), &block)
+  end
+
+  def setup
+    with_root do
+      remove_dumps
+    end
+  end
+
+  def teardown
+    with_root do
+      remove_dumps
+    end
+  end
+
+  def self.routes
+    @routes ||= ActionDispatch::Routing::RouteSet.new
+  end
+
+  def self.call(env)
+    routes.call(env)
+  end
+
+  def app
+    self.class
+  end
+
+  def dump_path
+    Pathname.new(Dir["#{Rails.root}/tmp/html_dump/#{method_name}*"].sole)
+  end
+
+  def remove_dumps
+    Dir["#{Rails.root}/tmp/html_dump/#{method_name}*"].each(&File.method(:delete))
+  end
+
+  routes.draw do
+    get "/" => "page_dump_integration_test/foo#index"
+    get "/redirect" => "page_dump_integration_test/foo#redirect"
+  end
+
+  # +redirect+ computes its target through the controller's own route set.
+  draw_controller_routes(SharedTestRoutes, FooController)
+
+  test "save_and_open_page saves a copy of the page and call to Launchy" do
+    launchy_called = false
+    get "/"
+    with_root do
+      Launchy.stub(:open, ->(path) { launchy_called = (path == dump_path) }) do
+        save_and_open_page
+      end
+      assert launchy_called
+      assert_equal File.read(dump_path), response.body
+    end
+  end
+
+  test "prints a warning to install launchy if it can't be loaded" do
+    get "/"
+    with_root do
+      Launchy.stub(:open, ->(path) { raise LoadError.new }) do
+        self.stub(:warn, ->(warning) { warning.include?("Please install the launchy gem to open the file automatically.") }) do
+          save_and_open_page
+        end
+      end
+      assert_equal File.read(dump_path), response.body
+    end
+  end
+
+  test "raises when called after a redirect" do
+    with_root do
+      get "/redirect"
+      assert_raise(InvalidResponse) { save_and_open_page }
+    end
+  end
+end
+# rubocop:enable Lint/Debugger

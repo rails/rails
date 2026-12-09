@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
-require "active_support/testing/strict_warnings"
+require_relative "../../tools/strict_warnings"
 require "active_job"
 require "support/job_buffer"
+require "active_support/core_ext/object/with"
 
 GlobalID.app = "aj"
 
@@ -18,8 +19,11 @@ end
 
 require "active_support/testing/autorun"
 
-require_relative "../../tools/test_common"
-
 def adapter_is?(*adapter_class_symbols)
   adapter_class_symbols.map(&:to_s).include? ActiveJob::Base.queue_adapter_name
 end
+
+require_relative "../../tools/test_common"
+
+ActiveJob::Base.include(ActiveJob::EnqueueAfterTransactionCommit)
+ActiveSupport.error_reporter.add_middleware(ActiveJob::ErrorContext)

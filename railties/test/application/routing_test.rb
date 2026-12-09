@@ -22,6 +22,17 @@ module ApplicationTests
       assert_equal 200, last_response.status
     end
 
+    test "rails/welcome is not duplicated when routes reload in development" do
+      app("development")
+
+      3.times { Rails.application.reload_routes! }
+
+      welcome_routes = Rails.application.routes.routes.select do |route|
+        route.defaults[:controller] == "rails/welcome" && route.defaults[:action] == "index"
+      end
+      assert_equal 1, welcome_routes.size
+    end
+
     test "rails/info in development" do
       app("development")
       get "/rails/info"
@@ -30,14 +41,18 @@ module ApplicationTests
 
     test "rails/info/routes in development" do
       app("development")
-      get "/rails/info/routes"
-      assert_equal 200, last_response.status
+      quietly do
+        get "/rails/info/routes"
+        assert_equal 200, last_response.status
+      end
     end
 
     test "rails/info/properties in development" do
       app("development")
-      get "/rails/info/properties"
-      assert_equal 200, last_response.status
+      quietly do
+        get "/rails/info/properties"
+        assert_equal 200, last_response.status
+      end
     end
 
     test "/rails/info routes are accessible with globbing route present" do
@@ -108,26 +123,48 @@ module ApplicationTests
 
     test "rails/welcome in production" do
       app("production")
-      get("/", {}, "HTTPS" => "on")
-      assert_equal 404, last_response.status
+      quietly do
+        get("/", {}, "HTTPS" => "on")
+        assert_equal 404, last_response.status
+      end
     end
 
     test "rails/info in production" do
       app("production")
-      get("/rails/info", {}, "HTTPS" => "on")
-      assert_equal 404, last_response.status
+      quietly do
+        get("/rails/info", {}, "HTTPS" => "on")
+        assert_equal 404, last_response.status
+      end
     end
 
     test "rails/info/routes in production" do
       app("production")
-      get("/rails/info/routes", {}, "HTTPS" => "on")
-      assert_equal 404, last_response.status
+      quietly do
+        get("/rails/info/routes", {}, "HTTPS" => "on")
+        assert_equal 404, last_response.status
+      end
     end
 
     test "rails/info/properties in production" do
       app("production")
-      get("/rails/info/properties", {}, "HTTPS" => "on")
-      assert_equal 404, last_response.status
+      quietly do
+        get("/rails/info/properties", {}, "HTTPS" => "on")
+        assert_equal 404, last_response.status
+      end
+    end
+
+    test "/rails/conductor/action_mailbox is accessible in development" do
+      app("development")
+      get "/rails/conductor/action_mailbox/inbound_emails/new"
+      assert_equal 200, last_response.status
+    end
+
+    test "/rails/conductor/action_mailbox is not accessible in production" do
+      app("production")
+      quietly do
+        get("/rails/conductor/action_mailbox/inbound_emails/new", {}, { "HTTPS" => "on" })
+        assert_equal 404, last_response.status
+      end
     end
 
     test "rails/health in production" do
@@ -171,7 +208,7 @@ module ApplicationTests
 
       app_file "config/routes.rb", <<-RUBY
         Rails.application.routes.draw do
-          get ':controller(/:action)'
+          get 'foo', to: 'foo#index'
         end
       RUBY
 
@@ -238,7 +275,8 @@ module ApplicationTests
 
       app_file "config/routes.rb", <<-RUBY
         Rails.application.routes.draw do
-          get ':controller(/:action)'
+          get 'foo', to: 'foo#index'
+          get 'bar', to: 'bar#index'
         end
       RUBY
 
@@ -289,7 +327,7 @@ module ApplicationTests
     test "routes appending blocks" do
       app_file "config/routes.rb", <<-RUBY
         Rails.application.routes.draw do
-          get ':controller/:action'
+          get 'lose' => lambda { |e| [200, {'Content-Type'=>'text/plain'}, ['LOSE']] }
         end
       RUBY
 
@@ -314,6 +352,31 @@ module ApplicationTests
       assert_equal "WIN", last_response.body
     end
 
+    test "routes appending blocks after reload" do
+      app_file "config/routes.rb", <<-RUBY
+        Rails.application.routes.draw do
+          get 'lose' => lambda { |e| [200, {'Content-Type'=>'text/plain'}, ['LOSE']] }
+        end
+      RUBY
+
+      add_to_config <<-R
+        config.before_eager_load do |app|
+          app.reload_routes!
+        end
+
+        config.after_initialize do |app|
+          app.routes.append do
+            get '/win' => lambda { |e| [200, {'Content-Type'=>'text/plain'}, ['WIN']] }
+          end
+        end
+      R
+
+      app "production"
+
+      get "/win"
+      assert_equal "WIN", last_response.body
+    end
+
     test "routes drawing from config/routes" do
       app_file "config/routes.rb", <<-RUBY
         AppTemplate::Application.routes.draw do
@@ -322,7 +385,7 @@ module ApplicationTests
       RUBY
 
       app_file "config/routes/external.rb", <<-RUBY
-        get ':controller/:action'
+        get 'success/index', to: 'success#index'
       RUBY
 
       controller :success, <<-RUBY
@@ -789,6 +852,75 @@ module ApplicationTests
 
       get "/"
       assert_equal 200, last_response.status
+    end
+
+    test "routes reloader uses configured file_watcher" do
+      add_to_config <<-RUBY
+        config.file_watcher = ActiveSupport::EventedFileUpdateChecker
+      RUBY
+
+      app "development"
+
+      assert_instance_of ActiveSupport::EventedFileUpdateChecker, Rails.application.routes_reloader.send(:updater)
+    end
+
+    test "a route to a missing controller logs a warning on boot when eager loading" do
+      app_file "config/environments/development.rb", <<-RUBY
+        Rails.application.configure { config.eager_load = true }
+      RUBY
+
+      app_file "config/routes.rb", <<-RUBY
+        Rails.application.routes.draw do
+          get "/photos", to: "photos#index"
+        end
+      RUBY
+
+      assert_nothing_raised { app("development") }
+
+      log = File.read("#{app_path}/log/development.log")
+      assert_match %r{GET /photos\(\.:format\) references a missing controller: .*PhotosController}, log
+    end
+
+    test "a route to a missing controller is not reported on boot when not eager loading" do
+      app_file "config/environments/development.rb", <<-RUBY
+        Rails.application.configure { config.eager_load = false }
+      RUBY
+
+      app_file "config/routes.rb", <<-RUBY
+        Rails.application.routes.draw do
+          get "/photos", to: "photos#index"
+        end
+      RUBY
+
+      app("development")
+
+      log_path = "#{app_path}/log/development.log"
+      assert_no_match(/references a missing controller/, File.exist?(log_path) ? File.read(log_path) : "")
+    end
+
+    test "routes to existing controllers boot when eager loading" do
+      app_file "config/environments/development.rb", <<-RUBY
+        Rails.application.configure { config.eager_load = true }
+      RUBY
+
+      app_file "app/controllers/photos_controller.rb", <<-RUBY
+        class PhotosController < ActionController::Base
+          def index
+            render plain: "photos"
+          end
+        end
+      RUBY
+
+      app_file "config/routes.rb", <<-RUBY
+        Rails.application.routes.draw do
+          get "/photos", to: "photos#index"
+        end
+      RUBY
+
+      app("development")
+
+      get "/photos"
+      assert_equal "photos", last_response.body
     end
   end
 end

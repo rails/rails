@@ -6,6 +6,7 @@ require "models/admin"
 require "models/admin/account"
 require "models/admin/randomly_named_c1"
 require "models/admin/user"
+require "models/aircraft"
 require "models/author"
 require "models/binary"
 require "models/book"
@@ -34,6 +35,7 @@ require "models/task"
 require "models/topic"
 require "models/traffic_light"
 require "models/treasure"
+require "models/tree"
 require "models/cpk"
 
 class FixturesTest < ActiveRecord::TestCase
@@ -43,11 +45,11 @@ class FixturesTest < ActiveRecord::TestCase
   self.use_transactional_tests = false
 
   # other_topics fixture should not be included here
-  fixtures :topics, :developers, :accounts, :tasks, :categories, :funny_jokes, :binaries, :traffic_lights
+  fixtures :topics, :developers, :accounts, :tasks, :categories, :funny_jokes, :binaries, :traffic_lights, :trees
 
   FIXTURES = %w( accounts binaries companies customers
                  developers developers_projects entrants
-                 movies projects subscribers topics tasks )
+                 movies projects subscribers topics tasks ).freeze
   MATCH_ATTRIBUTE_NAME = /[a-zA-Z][-\w]*/
 
   def setup
@@ -100,9 +102,9 @@ class FixturesTest < ActiveRecord::TestCase
       create_fixtures("bulbs", "movies", "computers")
 
       expected_sql = <<~EOS.chop
-        INSERT INTO #{ActiveRecord::Base.connection.quote_table_name("bulbs")} .*
-        INSERT INTO #{ActiveRecord::Base.connection.quote_table_name("movies")} .*
-        INSERT INTO #{ActiveRecord::Base.connection.quote_table_name("computers")} .*
+        INSERT INTO #{quote_table_name("bulbs")} .*
+        INSERT INTO #{quote_table_name("movies")} .*
+        INSERT INTO #{quote_table_name("computers")} .*
       EOS
       assert_equal 1, subscriber.events.size
       assert_match(/#{expected_sql}/, subscriber.events.first)
@@ -111,9 +113,7 @@ class FixturesTest < ActiveRecord::TestCase
     end
 
     def test_bulk_insert_with_a_multi_statement_query_raises_an_exception_when_any_insert_fails
-      require "models/aircraft"
-
-      assert_equal false, Aircraft.columns_hash["wheels_count"].null
+      assert_false Aircraft.columns_hash["wheels_count"].null
       fixtures = {
         "aircraft" => [
           { "name" => "working_aircrafts", "wheels_count" => 2 },
@@ -123,7 +123,7 @@ class FixturesTest < ActiveRecord::TestCase
 
       assert_no_difference "Aircraft.count" do
         assert_raises(ActiveRecord::NotNullViolation) do
-          ActiveRecord::Base.connection.insert_fixtures_set(fixtures)
+          ActiveRecord::Base.lease_connection.insert_fixtures_set(fixtures)
         end
       end
     end
@@ -137,7 +137,7 @@ class FixturesTest < ActiveRecord::TestCase
 
       assert_difference "TrafficLight.count" do
         ActiveRecord::Base.transaction do
-          conn = ActiveRecord::Base.connection
+          conn = ActiveRecord::Base.lease_connection
           assert_equal 1, conn.open_transactions
           conn.insert_fixtures_set(fixtures)
           assert_equal 1, conn.open_transactions
@@ -148,9 +148,9 @@ class FixturesTest < ActiveRecord::TestCase
 
   if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
     def test_bulk_insert_with_multi_statements_enabled
-      orig_connection_class = ActiveRecord::Base.connection.class
+      adapter_name = ActiveRecord::Base.lease_connection.adapter_name
       run_without_connection do |orig_connection|
-        case orig_connection_class::ADAPTER_NAME
+        case adapter_name
         when "Trilogy"
           ActiveRecord::Base.establish_connection(
             orig_connection.merge(multi_statement: true)
@@ -168,9 +168,9 @@ class FixturesTest < ActiveRecord::TestCase
         }
 
         assert_nothing_raised do
-          conn = ActiveRecord::Base.connection
+          conn = ActiveRecord::Base.lease_connection
           conn.execute("SELECT 1; SELECT 2;")
-          case orig_connection_class::ADAPTER_NAME
+          case adapter_name
           when "Trilogy"
             conn.raw_connection.next_result while conn.raw_connection.more_results_exist?
           else
@@ -180,7 +180,7 @@ class FixturesTest < ActiveRecord::TestCase
 
         assert_difference "TrafficLight.count" do
           ActiveRecord::Base.transaction do
-            conn = ActiveRecord::Base.connection
+            conn = ActiveRecord::Base.lease_connection
             assert_equal 1, conn.open_transactions
             conn.insert_fixtures_set(fixtures)
             assert_equal 1, conn.open_transactions
@@ -188,9 +188,9 @@ class FixturesTest < ActiveRecord::TestCase
         end
 
         assert_nothing_raised do
-          conn = ActiveRecord::Base.connection
+          conn = ActiveRecord::Base.lease_connection
           conn.execute("SELECT 1; SELECT 2;")
-          case orig_connection_class::ADAPTER_NAME
+          case adapter_name
           when "Trilogy"
             conn.raw_connection.next_result while conn.raw_connection.more_results_exist?
           else
@@ -201,9 +201,9 @@ class FixturesTest < ActiveRecord::TestCase
     end
 
     def test_bulk_insert_with_multi_statements_disabled
-      orig_connection_class = ActiveRecord::Base.connection.class
+      adapter_name = ActiveRecord::Base.lease_connection.adapter_name
       run_without_connection do |orig_connection|
-        case orig_connection_class::ADAPTER_NAME
+        case adapter_name
         when "Trilogy"
           ActiveRecord::Base.establish_connection(
             orig_connection.merge(multi_statement: false)
@@ -221,9 +221,9 @@ class FixturesTest < ActiveRecord::TestCase
         }
 
         assert_raises(ActiveRecord::StatementInvalid) do
-          conn = ActiveRecord::Base.connection
+          conn = ActiveRecord::Base.lease_connection
           conn.execute("SELECT 1; SELECT 2;")
-          case orig_connection_class::ADAPTER_NAME
+          case adapter_name
           when "Trilogy"
             conn.raw_connection.next_result while conn.raw_connection.more_results_exist?
           else
@@ -232,14 +232,14 @@ class FixturesTest < ActiveRecord::TestCase
         end
 
         assert_difference "TrafficLight.count" do
-          conn = ActiveRecord::Base.connection
+          conn = ActiveRecord::Base.lease_connection
           conn.insert_fixtures_set(fixtures)
         end
 
         assert_raises(ActiveRecord::StatementInvalid) do
-          conn = ActiveRecord::Base.connection
+          conn = ActiveRecord::Base.lease_connection
           conn.execute("SELECT 1; SELECT 2;")
-          case orig_connection_class::ADAPTER_NAME
+          case adapter_name
           when "Trilogy"
             conn.raw_connection.next_result while conn.raw_connection.more_results_exist?
           else
@@ -250,7 +250,7 @@ class FixturesTest < ActiveRecord::TestCase
     end
 
     def test_insert_fixtures_set_raises_an_error_when_max_allowed_packet_is_smaller_than_fixtures_set_size
-      conn = ActiveRecord::Base.connection
+      conn = ActiveRecord::Base.lease_connection
       mysql_margin = 2
       packet_size = 1024
       bytes_needed_to_have_a_1024_bytes_fixture = 906
@@ -267,7 +267,7 @@ class FixturesTest < ActiveRecord::TestCase
     end
 
     def test_insert_fixture_set_when_max_allowed_packet_is_bigger_than_fixtures_set_size
-      conn = ActiveRecord::Base.connection
+      conn = ActiveRecord::Base.lease_connection
       packet_size = 1024
       fixtures = {
         "traffic_lights" => [
@@ -285,7 +285,7 @@ class FixturesTest < ActiveRecord::TestCase
     def test_insert_fixtures_set_split_the_total_sql_into_two_chunks_smaller_than_max_allowed_packet
       subscriber = InsertQuerySubscriber.new
       subscription = ActiveSupport::Notifications.subscribe("sql.active_record", subscriber)
-      conn = ActiveRecord::Base.connection
+      conn = ActiveRecord::Base.lease_connection
       packet_size = 1024
       fixtures = {
         "traffic_lights" => [
@@ -305,12 +305,13 @@ class FixturesTest < ActiveRecord::TestCase
       end
     ensure
       ActiveSupport::Notifications.unsubscribe(subscription)
+      Comment.delete_all
     end
 
     def test_insert_fixtures_set_concat_total_sql_into_a_single_packet_smaller_than_max_allowed_packet
       subscriber = InsertQuerySubscriber.new
       subscription = ActiveSupport::Notifications.subscribe("sql.active_record", subscriber)
-      conn = ActiveRecord::Base.connection
+      conn = ActiveRecord::Base.lease_connection
       packet_size = 1024
       fixtures = {
         "traffic_lights" => [
@@ -329,6 +330,7 @@ class FixturesTest < ActiveRecord::TestCase
       assert_equal 1, subscriber.events.size
     ensure
       ActiveSupport::Notifications.unsubscribe(subscription)
+      Comment.delete_all
     end
   end
 
@@ -337,7 +339,7 @@ class FixturesTest < ActiveRecord::TestCase
       { "name" => "first", "wheels_count" => 2 },
       { "name" => "second", "wheels_count" => 3 }
     ]
-    conn = ActiveRecord::Base.connection
+    conn = ActiveRecord::Base.lease_connection
     assert_nothing_raised do
       conn.insert_fixtures_set({ "aircraft" => fixtures }, ["aircraft"])
     end
@@ -374,7 +376,7 @@ class FixturesTest < ActiveRecord::TestCase
   end
 
   def test_create_symbol_fixtures
-    fixtures = ActiveRecord::FixtureSet.create_fixtures(FIXTURES_ROOT, :collections, collections: Course) { Course.connection }
+    fixtures = ActiveRecord::FixtureSet.create_fixtures(FIXTURES_ROOT, :collections, collections: Course)
 
     assert Course.find_by_name("Collection"), "course is not in the database"
     assert fixtures.detect { |f| f.name == "collections" }, "no fixtures named 'collections' in #{fixtures.map(&:name).inspect}"
@@ -406,10 +408,10 @@ class FixturesTest < ActiveRecord::TestCase
 
   def test_inserts
     create_fixtures("topics")
-    first_row = ActiveRecord::Base.connection.select_one("SELECT * FROM topics WHERE author_name = 'David'")
+    first_row = ActiveRecord::Base.lease_connection.select_one("SELECT * FROM topics WHERE author_name = 'David'")
     assert_equal("The First Topic", first_row["title"])
 
-    second_row = ActiveRecord::Base.connection.select_one("SELECT * FROM topics WHERE author_name = 'Mary'")
+    second_row = ActiveRecord::Base.lease_connection.select_one("SELECT * FROM topics WHERE author_name = 'Mary'")
     assert_nil(second_row["author_email_address"])
   end
 
@@ -417,7 +419,8 @@ class FixturesTest < ActiveRecord::TestCase
     # Reset cache to make finds on the new table work
     ActiveRecord::FixtureSet.reset_cache
 
-    ActiveRecord::Base.connection.create_table :prefix_other_topics_suffix do |t|
+    # Schema statements never run through a Ractor proxy.
+    main_ractor_connection(ActiveRecord::Base.lease_connection).create_table :prefix_other_topics_suffix do |t|
       t.column :title, :string
       t.column :author_name, :string
       t.column :author_email_address, :string
@@ -451,11 +454,11 @@ class FixturesTest < ActiveRecord::TestCase
     # class-level configuration helper.
     assert_not_nil topics, "Fixture data inserted, but fixture objects not returned from create"
 
-    first_row = ActiveRecord::Base.connection.select_one("SELECT * FROM prefix_other_topics_suffix WHERE author_name = 'David'")
+    first_row = ActiveRecord::Base.lease_connection.select_one("SELECT * FROM prefix_other_topics_suffix WHERE author_name = 'David'")
     assert_not_nil first_row, "The prefix_other_topics_suffix table appears to be empty despite create_fixtures: the row with author_name = 'David' was not found"
     assert_equal("The First Topic", first_row["title"])
 
-    second_row = ActiveRecord::Base.connection.select_one("SELECT * FROM prefix_other_topics_suffix WHERE author_name = 'Mary'")
+    second_row = ActiveRecord::Base.lease_connection.select_one("SELECT * FROM prefix_other_topics_suffix WHERE author_name = 'Mary'")
     assert_nil(second_row["author_email_address"])
 
     assert_equal :prefix_other_topics_suffix, topics.table_name.to_sym
@@ -468,13 +471,27 @@ class FixturesTest < ActiveRecord::TestCase
     ActiveRecord::Base.table_name_prefix = old_prefix
     ActiveRecord::Base.table_name_suffix = old_suffix
 
-    ActiveRecord::Base.connection.drop_table :prefix_other_topics_suffix rescue nil
+    ActiveRecord::Base.lease_connection.drop_table :prefix_other_topics_suffix rescue nil
   end
 
   def test_insert_with_datetime
     create_fixtures("tasks")
     first = Task.find(1)
     assert first
+  end
+
+  def test_insert_with_default_function
+    create_fixtures("aircrafts")
+
+    aircraft = Aircraft.find_by(name: "boeing-with-no-manufactured-at")
+    assert_in_delta Time.now, aircraft.manufactured_at, 1.1
+  end
+
+  def test_insert_with_default_value
+    create_fixtures("aircrafts")
+
+    aircraft = Aircraft.find_by(name: "boeing-with-no-wheels")
+    assert_equal 0, aircraft.wheels_count
   end
 
   def test_logger_level_invariant
@@ -491,6 +508,23 @@ class FixturesTest < ActiveRecord::TestCase
   def test_instantiation
     topics = create_fixtures("topics").first
     assert_kind_of Topic, topics["first"].find
+  end
+
+  def test_fixture_find_uses_only_all_query_default_scopes
+    topic_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.inheritance_column = :_type_disabled
+
+      default_scope -> { where(approved: true) }
+      default_scope -> { where(id: 1) }, all_queries: true
+    end
+
+    ActiveRecord::FixtureSet.reset_cache
+    topics = ActiveRecord::FixtureSet.create_fixtures(fixture_paths, "topics", "topics" => topic_class).first
+
+    assert_kind_of topic_class, topics["first"].find
+  ensure
+    ActiveRecord::FixtureSet.reset_cache
   end
 
   def test_complete_instantiation
@@ -550,6 +584,8 @@ class FixturesTest < ActiveRecord::TestCase
 
   def test_yaml_file_with_symbol_columns
     ActiveRecord::FixtureSet.create_fixtures(FIXTURES_ROOT + "/naked/yml", "trees")
+    root = Tree.find(1)
+    assert root
   end
 
   def test_omap_fixtures
@@ -564,12 +600,12 @@ class FixturesTest < ActiveRecord::TestCase
   end
 
   def test_yml_file_in_subdirectory
-    assert_equal(categories(:sub_special_1).name, "A special category in a subdir file")
+    assert_equal("A special category in a subdir file", categories(:sub_special_1).name)
     assert_equal(categories(:sub_special_1).class, SpecialCategory)
   end
 
   def test_subsubdir_file_with_arbitrary_name
-    assert_equal(categories(:sub_special_3).name, "A special category in an arbitrarily named subsubdir file")
+    assert_equal("A special category in an arbitrarily named subsubdir file", categories(:sub_special_3).name)
     assert_equal(categories(:sub_special_3).class, SpecialCategory)
   end
 
@@ -589,7 +625,9 @@ class FixturesTest < ActiveRecord::TestCase
     db_url_tmp = ENV["DATABASE_URL"]
     ENV["DATABASE_URL"] = "sqlite3::memory:"
     ActiveRecord::Base.stub(:configurations, {}) do
-      test_case = Class.new(ActiveRecord::TestCase) do
+      test_case = Class.new(ActiveSupport::TestCase) do
+        include ActiveRecord::TestFixtures
+        self.fixture_paths = [File.expand_path("../../fixtures", __FILE__)]
         fixtures :accounts
 
         def test_fixtures
@@ -599,10 +637,37 @@ class FixturesTest < ActiveRecord::TestCase
 
       result = test_case.new(:test_fixtures).run
 
-      assert result.passed?, "Expected #{result.name} to pass:\n#{result}"
+      assert_predicate result, :passed?, "Expected #{result.name} to pass:\n#{result}"
     end
   ensure
     ENV["DATABASE_URL"] = db_url_tmp
+  end
+
+  def test_fixture_method_and_private_alias
+    assert_equal "The First Topic", topics(:first).title
+    assert_equal "The First Topic", fixture(:topics, :first).title
+    assert_equal "The First Topic", active_record_fixture(:topics, :first).title
+  end
+
+  def test_fixture_method_does_not_clash_with_a_test_case_method
+    test_case = Class.new(ActiveSupport::TestCase) do
+      include ActiveRecord::TestFixtures
+      self.fixture_paths = [File.expand_path("../../fixtures", __FILE__)]
+      fixtures :accounts
+
+      def test_fixtures
+        assert accounts(:signals37)
+      end
+
+      private
+        def fixture
+          Account.new
+        end
+    end
+
+    result = test_case.new(:test_fixtures).run
+
+    assert_predicate result, :passed?, "Expected #{result.name} to pass:\n#{result}"
   end
 end
 
@@ -663,7 +728,7 @@ class HasManyThroughFixture < ActiveRecord::TestCase
   end
 end
 
-if Account.connection.respond_to?(:reset_pk_sequence!)
+if Account.lease_connection.respond_to?(:reset_pk_sequence!)
   class FixturesResetPkSequenceTest < ActiveRecord::TestCase
     fixtures :accounts
     fixtures :companies
@@ -678,7 +743,7 @@ if Account.connection.respond_to?(:reset_pk_sequence!)
       @instances.each do |instance|
         model = instance.class
         model.delete_all
-        model.connection.reset_pk_sequence!(model.table_name, model.primary_key, model.sequence_name)
+        model.lease_connection.reset_pk_sequence!(model.table_name, model.primary_key, model.sequence_name)
 
         instance.save!
         assert_equal 1, instance.id, "Sequence reset for #{model.table_name} failed."
@@ -689,7 +754,7 @@ if Account.connection.respond_to?(:reset_pk_sequence!)
       @instances.each do |instance|
         model = instance.class
         model.delete_all
-        model.connection.reset_pk_sequence!(model.table_name)
+        model.lease_connection.reset_pk_sequence!(model.table_name)
 
         instance.save!
         assert_equal 1, instance.id, "Sequence reset for #{model.table_name} failed."
@@ -727,8 +792,8 @@ class FixturesWithoutInstantiationTest < ActiveRecord::TestCase
   end
 
   def test_visibility_of_accessor_method
-    assert_equal false, respond_to?(:topics, false), "should be private method"
-    assert_equal true, respond_to?(:topics, true), "confirm to respond surely"
+    assert_false respond_to?(:topics, false), "should be private method"
+    assert_true respond_to?(:topics, true), "confirm to respond surely"
   end
 
   def test_accessor_methods
@@ -783,7 +848,7 @@ class MultipleFixturesTest < ActiveRecord::TestCase
   fixtures :developers, :accounts
 
   def test_fixture_table_names
-    assert_equal %w(topics developers accounts), fixture_table_names
+    assert_equal %w(accounts developers topics), fixture_table_names
   end
 end
 
@@ -795,6 +860,7 @@ class SetupTest < ActiveRecord::TestCase
   end
 
   def test_nothing
+    pass
   end
 end
 
@@ -815,7 +881,7 @@ class OverlappingFixturesTest < ActiveRecord::TestCase
   fixtures :developers, :accounts
 
   def test_fixture_table_names
-    assert_equal %w(topics developers accounts), fixture_table_names
+    assert_equal %w(accounts developers topics), fixture_table_names
   end
 end
 
@@ -852,7 +918,8 @@ class FixturesWithForeignKeyViolationsTest < ActiveRecord::TestCase
     # delete the irrelevant records here (this test is transactional so it's fine).
     Parrot.all.each(&:destroy)
 
-    @path = "/fk_pointing_to_non_existent_object.yml"
+    @fixtures_dir = Dir.mktmpdir
+    @path = File.join(@fixtures_dir, "fk_pointing_to_non_existent_object.yml")
   end
 
   def test_raises_fk_violations
@@ -860,24 +927,29 @@ class FixturesWithForeignKeyViolationsTest < ActiveRecord::TestCase
     first:
       fk_object_to_point_to: one
     FIXTURE
-    File.write(FIXTURES_ROOT + @path, fk_pointing_to_non_existent_object)
+    File.write(@path, fk_pointing_to_non_existent_object)
 
-    with_verify_foreign_keys_for_fixtures do
-      if current_adapter?(:SQLite3Adapter, :PostgreSQLAdapter)
-        error = assert_raise RuntimeError do
-          ActiveRecord::FixtureSet.create_fixtures(FIXTURES_ROOT, ["fk_pointing_to_non_existent_object"])
-        end
-        assert_includes error.message, "Foreign key violations found in your fixture data. Ensure you aren't referring to labels that don't exist on associations."
-        assert_includes error.message, "fk_pointing_to_non_existent_objects"
-      else
-        assert_nothing_raised do
-          ActiveRecord::FixtureSet.create_fixtures(FIXTURES_ROOT, ["fk_pointing_to_non_existent_object"])
+    ActiveRecord::FixtureSet.without_parsing_cache do
+      with_verify_foreign_keys_for_fixtures do
+        if current_adapter?(:PostgreSQLAdapter) && ActiveRecord::Base.lease_connection.supports_enforced_foreign_keys?
+          assert_raise ActiveRecord::InvalidForeignKey do
+            ActiveRecord::FixtureSet.create_fixtures(@fixtures_dir, ["fk_pointing_to_non_existent_object"])
+          end
+        elsif current_adapter?(:SQLite3Adapter, :PostgreSQLAdapter)
+          error = assert_raise RuntimeError do
+            ActiveRecord::FixtureSet.create_fixtures(@fixtures_dir, ["fk_pointing_to_non_existent_object"])
+          end
+          assert_includes error.message, "Foreign key violations found in your fixture data. Ensure you aren't referring to labels that don't exist on associations."
+          assert_includes error.message, "fk_pointing_to_non_existent_objects"
+        else
+          assert_nothing_raised do
+            ActiveRecord::FixtureSet.create_fixtures(@fixtures_dir, ["fk_pointing_to_non_existent_object"])
+          end
         end
       end
     end
-
   ensure
-    File.delete(FIXTURES_ROOT + @path)
+    FileUtils.rm_rf(@fixtures_dir)
     ActiveRecord::FixtureSet.reset_cache
   end
 
@@ -886,16 +958,16 @@ class FixturesWithForeignKeyViolationsTest < ActiveRecord::TestCase
     first:
       fk_object_to_point_to_id: 1
     FIXTURE
-    File.write(FIXTURES_ROOT + @path, fk_pointing_to_valid_object)
+    File.write(@path, fk_pointing_to_valid_object)
 
     with_verify_foreign_keys_for_fixtures do
       assert_nothing_raised do
-        ActiveRecord::FixtureSet.create_fixtures(FIXTURES_ROOT, ["fk_pointing_to_non_existent_object"])
+        ActiveRecord::FixtureSet.create_fixtures(@fixtures_dir, ["fk_pointing_to_non_existent_object"])
       end
     end
 
   ensure
-    File.delete(FIXTURES_ROOT + @path)
+    FileUtils.rm_rf(@fixtures_dir)
     ActiveRecord::FixtureSet.reset_cache
   end
 
@@ -1043,19 +1115,34 @@ class TransactionalFixturesOnConnectionNotification < ActiveRecord::TestCase
   def test_transaction_created_on_connection_notification
     connection = Class.new do
       attr_accessor :pool
+      attr_accessor :begin_transaction_called
 
-      def transaction_open?; end
-      def begin_transaction(*args); end
+      def transaction_open?; true; end
+      def begin_transaction(*args); @begin_transaction_called = true; end
       def rollback_transaction(*args); end
+      def connect!; end
     end.new
 
-    connection.pool = Class.new do
-      def lock_thread=(lock_thread); end
-    end.new
+    pool = connection.pool = Class.new do
+      attr_accessor :db_config
 
-    assert_called_with(connection, :begin_transaction, [], joinable: false, _lazy: false) do
-      fire_connection_notification(connection)
+      def initialize(connection); @connection = connection; end
+      def lease_connection; @connection; end
+      def release_connection; end
+      def pin_connection!(_); end
+      def unpin_connection!; end
+    end.new(connection)
+
+    connection.pool.db_config = Class.new do
+      attr_accessor :name
+      def initialize(name); @name = name; end
+    end.new("database_name")
+
+    assert_called_with(pool, :pin_connection!, [true]) do
+      fire_connection_notification(connection.pool)
     end
+
+    assert(connection.begin_transaction_called, "Expected <mock connection>#begin_transaction to be called but was not")
   end
 
   def test_notification_established_transactions_are_rolled_back
@@ -1068,13 +1155,26 @@ class TransactionalFixturesOnConnectionNotification < ActiveRecord::TestCase
       def rollback_transaction(*args)
         @rollback_transaction_called = true
       end
+      def lock_thread=(lock_thread); end
+      def connect!; end
     end.new
 
     connection.pool = Class.new do
-      def lock_thread=(lock_thread); end
-    end.new
+      attr_accessor :db_config
 
-    fire_connection_notification(connection)
+      def initialize(connection); @connection = connection; end
+      def lease_connection; @connection; end
+      def release_connection; end
+      def pin_connection!(_); end
+      def unpin_connection!; end
+    end.new(connection)
+
+    connection.pool.db_config = Class.new do
+      attr_accessor :name
+      def initialize(name); @name = name; end
+    end.new("database_name")
+
+    fire_connection_notification(connection.pool)
     teardown_fixtures
 
     assert(connection.rollback_transaction_called, "Expected <mock connection>#rollback_transaction to be called but was not")
@@ -1084,23 +1184,35 @@ class TransactionalFixturesOnConnectionNotification < ActiveRecord::TestCase
     connection = Class.new do
       attr_accessor :pool
 
-      def transaction_open?; end
+      def transaction_open?; true; end
       def begin_transaction(*args); end
       def rollback_transaction(*args); end
+      def connect!; end
     end.new
 
     connection.pool = Class.new do
-      def lock_thread=(lock_thread); end
-    end.new
+      attr_accessor :db_config
 
-    assert_called_with(connection, :begin_transaction, [], joinable: false, _lazy: false) do
-      fire_connection_notification(connection, shard: :shard_two)
+      def initialize(connection); @connection = connection; end
+      def lease_connection; @connection; end
+      def release_connection; end
+      def pin_connection!(_); end
+      def unpin_connection!; end
+    end.new(connection)
+
+    connection.pool.db_config = Class.new do
+      attr_accessor :name
+      def initialize(name); @name = name; end
+    end.new("database_name")
+
+    assert_called_with(connection.pool, :pin_connection!, [true]) do
+      fire_connection_notification(connection.pool, shard: :shard_two)
     end
   end
 
   private
-    def fire_connection_notification(connection, shard: ActiveRecord::Base.default_shard)
-      assert_called_with(ActiveRecord::Base.connection_handler, :retrieve_connection, ["book"], returns: connection, shard: shard) do
+    def fire_connection_notification(pool, shard: ActiveRecord::Base.default_shard)
+      assert_called_with(ActiveRecord::Base.connection_handler, :retrieve_connection_pool, ["book"], returns: pool, shard: shard) do
         message_bus = ActiveSupport::Notifications.instrumenter
         payload = {
           connection_name: "book",
@@ -1149,7 +1261,7 @@ end
 
 class FixturesBrokenRollbackTest < ActiveRecord::TestCase
   def blank_setup
-    @fixture_connections = [ActiveRecord::Base.connection]
+    @fixture_connection_pools = [ActiveRecord::Base.connection_pool]
   end
   alias_method :ar_setup_fixtures, :setup_fixtures
   alias_method :setup_fixtures, :blank_setup
@@ -1160,12 +1272,14 @@ class FixturesBrokenRollbackTest < ActiveRecord::TestCase
   alias_method :teardown_fixtures, :blank_teardown
   alias_method :teardown, :blank_teardown
 
+  fixtures rand.to_s # bypass fixtures cache
+
   def test_no_rollback_in_teardown_unless_transaction_active
-    assert_equal 0, ActiveRecord::Base.connection.open_transactions
+    assert_equal 0, ActiveRecord::Base.lease_connection.open_transactions
     assert_raise(RuntimeError) { ar_setup_fixtures }
-    assert_equal 0, ActiveRecord::Base.connection.open_transactions
+    assert_equal 0, ActiveRecord::Base.lease_connection.open_transactions
     assert_nothing_raised { ar_teardown_fixtures }
-    assert_equal 0, ActiveRecord::Base.connection.open_transactions
+    assert_equal 0, ActiveRecord::Base.lease_connection.open_transactions
   end
 
   private
@@ -1224,8 +1338,8 @@ class FasterFixturesTest < ActiveRecord::TestCase
   end
 
   def test_cache
-    assert ActiveRecord::FixtureSet.fixture_is_cached?(ActiveRecord::Base.connection, "categories")
-    assert ActiveRecord::FixtureSet.fixture_is_cached?(ActiveRecord::Base.connection, "authors")
+    assert ActiveRecord::FixtureSet.fixture_is_cached?(ActiveRecord::Base.connection_pool, "categories")
+    assert ActiveRecord::FixtureSet.fixture_is_cached?(ActiveRecord::Base.connection_pool, "authors")
 
     assert_no_queries do
       create_fixtures("categories")
@@ -1233,7 +1347,7 @@ class FasterFixturesTest < ActiveRecord::TestCase
     end
 
     load_extra_fixture("posts")
-    assert ActiveRecord::FixtureSet.fixture_is_cached?(ActiveRecord::Base.connection, "posts")
+    assert ActiveRecord::FixtureSet.fixture_is_cached?(ActiveRecord::Base.connection_pool, "posts")
     self.class.setup_fixture_accessors :posts
     assert_equal "Welcome to the weblog", posts(:welcome).title
   end
@@ -1268,7 +1382,7 @@ class FoxyFixturesTest < ActiveRecord::TestCase
     assert_equal "b4b10018-ad47-595d-b42f-d8bdaa6d01bf", ActiveRecord::FixtureSet.identify(:sonny, :uuid)
   end
 
-  TIMESTAMP_COLUMNS = %w(created_at created_on updated_at updated_on)
+  TIMESTAMP_COLUMNS = %w(created_at created_on updated_at updated_on).freeze
 
   def test_populates_timestamp_columns
     TIMESTAMP_COLUMNS.each do |property|
@@ -1300,8 +1414,8 @@ class FoxyFixturesTest < ActiveRecord::TestCase
   end
 
   def test_preserves_existing_fixture_data
-    assert_equal(2.weeks.ago.to_date, pirates(:redbeard).created_on.to_date)
-    assert_equal(2.weeks.ago.to_date, pirates(:redbeard).updated_on.to_date)
+    assert_equal(Date.new(2004, 1, 1), pirates(:redbeard).created_on.to_date)
+    assert_equal(Date.new(2004, 1, 1), pirates(:redbeard).updated_on.to_date)
   end
 
   def test_generates_unique_ids
@@ -1375,6 +1489,10 @@ class FoxyFixturesTest < ActiveRecord::TestCase
     assert_equal("X marks the spot!", pirates(:mark).catchphrase)
   end
 
+  def test_label_interpolation_inserts_the_label_verbatim
+    assert_equal("back\\&ref", parrots("back\\&ref").name)
+  end
+
   def test_supports_label_interpolation_for_integer_label
     assert_equal("#1 pirate!", pirates(1).catchphrase)
   end
@@ -1385,9 +1503,11 @@ class FoxyFixturesTest < ActiveRecord::TestCase
   end
 
   def test_only_generates_a_pk_if_necessary
-    m = Matey.first
-    m.pirate = pirates(:blackbeard)
-    m.target = pirates(:redbeard)
+    assert_nothing_raised do
+      m = Matey.take
+      m.pirate = pirates(:blackbeard)
+      m.target = pirates(:redbeard)
+    end
   end
 
   def test_supports_sti
@@ -1620,15 +1740,15 @@ class MultipleFixtureConnectionsTest < ActiveRecord::TestCase
 
     def test_writing_and_reading_connections_are_the_same
       handler = ActiveRecord::Base.connection_handler
-      rw_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :writing).connection
-      ro_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :reading).connection
+      rw_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :writing).lease_connection
+      ro_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :reading).lease_connection
 
       assert_equal rw_conn, ro_conn
 
       teardown_shared_connection_pool
 
-      rw_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :writing).connection
-      ro_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :reading).connection
+      rw_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :writing).lease_connection
+      ro_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :reading).lease_connection
 
       assert_not_equal rw_conn, ro_conn
     end
@@ -1640,15 +1760,15 @@ class MultipleFixtureConnectionsTest < ActiveRecord::TestCase
       }
 
       handler = ActiveRecord::Base.connection_handler
-      rw_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :writing, shard: :two).connection
-      ro_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :reading, shard: :two).connection
+      rw_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :writing, shard: :two).lease_connection
+      ro_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :reading, shard: :two).lease_connection
 
       assert_equal rw_conn, ro_conn
 
       teardown_shared_connection_pool
 
-      rw_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :writing, shard: :two).connection
-      ro_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :reading, shard: :two).connection
+      rw_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :writing, shard: :two).lease_connection
+      ro_conn = handler.retrieve_connection_pool("ActiveRecord::Base", role: :reading, shard: :two).lease_connection
 
       assert_not_equal rw_conn, ro_conn
     end
@@ -1661,7 +1781,7 @@ class MultipleFixtureConnectionsTest < ActiveRecord::TestCase
 
       setup_shared_connection_pool
 
-      assert_raises(ActiveRecord::ConnectionNotEstablished) do
+      assert_raises(ActiveRecord::ConnectionNotDefined) do
         ActiveRecord::Base.connected_to(role: :reading, shard: :two) do
           ActiveRecord::Base.retrieve_connection
         end
@@ -1672,7 +1792,7 @@ class MultipleFixtureConnectionsTest < ActiveRecord::TestCase
       clean_up_connection_handler
       teardown_shared_connection_pool
 
-      assert_raises(ActiveRecord::ConnectionNotEstablished) do
+      assert_raises(ActiveRecord::ConnectionNotDefined) do
         ActiveRecord::Base.connected_to(role: :reading) do
           ActiveRecord::Base.retrieve_connection
         end
@@ -1685,7 +1805,7 @@ class MultipleFixtureConnectionsTest < ActiveRecord::TestCase
       end
 
       def default_config
-        { "adapter" => "sqlite3", "database" => "test/fixtures/fixture_database.sqlite3" }
+        { "adapter" => "sqlite3", "database" => ARTest.test_configuration_hashes["arunit"]["database"] }
       end
 
       def readonly_config
@@ -1694,7 +1814,15 @@ class MultipleFixtureConnectionsTest < ActiveRecord::TestCase
   end
 
   class CompositePkFixturesTest < ActiveRecord::TestCase
-    fixtures :cpk_orders, :cpk_books, :cpk_authors, :cpk_reviews, :cpk_order_agreements
+    fixtures :cpk_orders, :cpk_books, :cpk_posts, :cpk_tags, :cpk_authors, :cpk_reviews, :cpk_order_agreements
+
+    def test_supports_inline_habtm
+      assert_includes cpk_posts(:welcome).tags, cpk_tags(:cpk_tag_ruby_on_rails)
+      assert_includes cpk_posts(:welcome).tags, cpk_tags(:cpk_tag_digital_product)
+      assert_not_includes cpk_posts(:welcome).tags, cpk_tags(:cpk_tag_loyal_customer)
+
+      assert_equal [cpk_tags(:cpk_tag_digital_product)], cpk_posts(:thinking).tags
+    end
 
     def test_generates_composite_primary_key_for_partially_filled_fixtures
       alice = cpk_authors(:cpk_great_author)
@@ -1780,6 +1908,45 @@ class MultipleFixtureConnectionsTest < ActiveRecord::TestCase
       assert_equal id, id_hash_two.values.first
       assert_equal id, id_hash_three.values.first
       assert_equal id_hash_two.values, id_hash_three.values.slice(0, 2)
+    end
+  end
+end
+
+class FixturesWithVirtualCompositePrimaryKeyTest < ActiveRecord::TestCase
+  if supports_virtual_columns_in_primary_key?
+    self.use_transactional_tests = false
+
+    class LineItem < ActiveRecord::Base
+      self.table_name = "virtual_key_line_items"
+    end
+
+    def setup
+      @connection = ActiveRecord::Base.lease_connection
+      @connection.create_table :virtual_key_line_items, primary_key: [:order_id, :sku_key], force: true do |t|
+        t.bigint :order_id, null: false
+        t.string :sku, null: false
+        t.virtual :sku_key, type: :string, as: "LOWER(sku)", stored: true
+      end
+
+      @fixtures_dir = Dir.mktmpdir
+      File.write(File.join(@fixtures_dir, "virtual_key_line_items.yml"), <<~FIXTURE)
+        widget:
+          order_id: 1
+          sku: ABC-1
+      FIXTURE
+    end
+
+    def teardown
+      FileUtils.rm_rf(@fixtures_dir)
+      ActiveRecord::FixtureSet.reset_cache
+      @connection.drop_table :virtual_key_line_items, if_exists: true
+      LineItem.reset_column_information
+    end
+
+    def test_does_not_generate_virtual_primary_key_columns
+      ActiveRecord::FixtureSet.create_fixtures(@fixtures_dir, "virtual_key_line_items", "virtual_key_line_items" => LineItem)
+
+      assert_equal [1, "abc-1"], LineItem.sole.id
     end
   end
 end

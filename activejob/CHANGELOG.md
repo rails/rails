@@ -1,170 +1,196 @@
-*   `perform_enqueued_jobs` is now compatible with all Active Job adapters
+*   Locate an Array of records passed to a job with one query per model.
 
-    This means that methods that depend on it, like Action Mailer's `assert_emails`,
-    will work correctly even if the test adapter is not used.
+    `MyJob.perform_later(users)` used to run one query per record when the
+    job was performed. If a record appears more than once in the Array, each
+    position now gets the same instance.
 
-    *Alex Ghiculescu*
+    *Bruno Costanzo*
 
-*   Allow queue adapters to provide a custom name by implementing `queue_adapter_name`
+*   Remove the job from the execution context after `perform_now`.
 
-    *Sander Verdonschot*
+    *Azmi Muwahid*
 
-*   Log background job enqueue callers
+*   Fix `ActiveJob::Core#serialize` converting the given `scheduled_at` to UTC in place.
 
-    Add `verbose_enqueue_logs` configuration option to display the caller
-    of background job enqueue in the log to help with debugging.
+    `MyJob.set(wait_until: time).perform_later` used `Time#utc`, which changes
+    the receiver. The caller's `time` was converted to UTC after enqueue.
 
-    Example log line:
+    *Bruno Costanzo*
 
-    ```
-    Enqueued AvatarThumbnailsJob (Job ID: ab528951-41fb-4c48-9129-3171791c27d6) to Sidekiq(default) with arguments: 1092412064
-    ↳ app/models/user.rb:421:in `generate_avatar_thumbnails'
-    ```
-
-    Enabled in development only for new and upgraded applications. Not recommended for use
-    in the production environment since it relies on Ruby's `Kernel#caller` which is fairly slow.
-
-    *fatkodima*
-
-*   Set `provider_job_id` for Backburner jobs
-
-    *Cameron Matheson*
-
-*   Add `perform_all_later` to enqueue multiple jobs at once
-
-    This adds the ability to bulk enqueue jobs, without running callbacks, by
-    passing multiple jobs or an array of jobs. For example:
+*   Don't modify the job data a job was deserialized from when it's retried.
 
     ```ruby
-    ActiveJob.perform_all_later(MyJob.new("hello", 42), MyJob.new("world", 0))
-
-    user_jobs = User.pluck(:id).map { |id| UserJob.new(user_id: id) }
-    ActiveJob.perform_all_later(user_jobs)
+    job_data = RemoteServiceJob.new.serialize # retry_on Net::OpenTimeout
+    ActiveJob::Base.execute(job_data)         # fails with Net::OpenTimeout, is retried
+    job_data["exception_executions"]          # => {"[Net::OpenTimeout]" => 1}, now {}
     ```
 
-    This can greatly reduce the number of round-trips to the queue datastore.
-    For queue adapters that do not implement the new `enqueue_all` method, we
-    fall back to enqueuing jobs individually. The Sidekiq adapter implements
-    `enqueue_all` with `push_bulk`.
+    Retries no longer mutate `exception_executions` on the job returned by
+    `perform_later`, or on the job data in `performed_jobs`.
 
-    This method does not use the existing `enqueue.active_job` event, but adds a
-    new event `enqueue_all.active_job`.
+    *Yaroslav Markin*
 
-    *Sander Verdonschot*
+*   Fix continuation step cursors losing their type when a job is interrupted
+    and resumed.
 
-*   Don't double log the `job` when using `ActiveRecord::QueryLog`
+    Cursors are now serialized like job arguments, so a resumed step sees the
+    same object it set before the interruption — for example a `Date`, `Time`,
+    or an Active Record object — instead of a raw JSON string.
 
-    Previously if you set `config.active_record.query_log_tags` to an array that included
-    `:job`, the job name would get logged twice. This bug has been fixed.
+    *Kenta Ishizaki*
 
-    *Alex Ghiculescu*
+*   Add `ActiveJob::DeserializationError::RecordNotFound`, raised when argument
+    deserialization fails because a referenced record could not be found, and not
+    for any other reason.
 
-*   Add support for Sidekiq's transaction-aware client
+    Its parent class, `ActiveJob::DeserializationError` is raised when any error
+    happens during argument deserialization, including transient database errors,
+    and discarding a job based only on this exception might lead to losing
+    relevant, perfectly fine jobs.
 
-    *Jonathan del Strother*
-
-*   Remove QueAdapter from Active Job.
-
-    After maintaining Active Job QueAdapter by Rails and Que side
-    to support Ruby 3 keyword arguments and options provided as top level keywords,
-    it is quite difficult to maintain it this way.
-
-    Active Job Que adapter can be included in the future version of que gem itself.
-
-    *Yasuo Honda*
-
-*   Fix BigDecimal (de)serialization for adapters using JSON.
-
-    Previously, BigDecimal was listed as not needing a serializer.  However,
-    when used with an adapter storing the job arguments as JSON, it would get
-    serialized as a simple String, resulting in deserialization also producing
-    a String (instead of a BigDecimal).
-
-    By using a serializer, we ensure the round trip is safe.
-
-    To ensure applications using BigDecimal job arguments are not subject to
-    race conditions during deployment (where a replica running a version of
-    Rails without BigDecimalSerializer fails to deserialize an argument
-    serialized with it), `ActiveJob.use_big_decimal_serializer` is disabled by
-    default, and can be set to true in a following deployment..
-
-    *Sam Bostock*
-
-*   Preserve full-precision `enqueued_at` timestamps for serialized jobs,
-    allowing more accurate reporting of how long a job spent waiting in the
-    queue before it was performed.
-
-    Retains IS08601 format compatibility.
-
-    *Jeremy Daer*
-
-*   Add `--parent` option to job generator to specify parent class of job.
-
-    Example:
-
-    `bin/rails g job process_payment --parent=payment_job` generates:
+    Instead, `ActiveJob::DeserializationError::RecordNotFound` is raised only when
+    a record referenced by the arguments through a Global ID no longer exists, so
+    jobs can discard on missing records specifically:
 
     ```ruby
-    class ProcessPaymentJob < PaymentJob
-      # ...
+    discard_on ActiveJob::DeserializationError::RecordNotFound
+    ```
+
+    Existing handlers for the parent class continue to work as before.
+
+    Note that a record that is missing when arguments are deserialized is no
+    longer reported as `ActiveRecord::RecordNotFound`, so jobs that relied on
+    `discard_on ActiveRecord::RecordNotFound` to discard it should discard
+    `ActiveJob::DeserializationError::RecordNotFound` instead. `ActiveRecord::RecordNotFound`
+    still applies to records that go missing while the job runs.
+
+    *Rosa Gutiérrez*
+
+*   Allow `retry_on` to accept a Float for `:wait`.
+
+    Similar to `ActiveJob.set(wait: 1.5)`, allow a Float to be passed.
+    Also, passing an unsupported `:wait` type will now raise when loading the
+    job class.
+
+    *Kenta Ishizaki, Petrik de Heus*
+
+*   Allow queue adapters to inspect a job when deciding whether to interrupt at
+    a checkpoint, and to optionally return a specific interruption reason.
+
+    Queue adapters that implement `stopping?` must accept the job as an
+    optional positional argument, i.e. `def stopping?(job = nil)`, in order to
+    work with this version and older versions of Rails. A `true` return value
+    will use 'stopping' as the interruption reason, any other truthy value will
+    be used as-is.
+
+    *Bart de Water*
+
+*   Add `ActiveJob::Attributes` for declaring typed attributes that persist across
+    job serialization and deserialization. It is included by `ActiveJob::Continuable`
+    but can also be used standalone.
+
+    It uses the Active Model Attributes API to define typed, defaulted
+    attributes on jobs. Attribute values are automatically included in the
+    serialized job data and restored on deserialization, eliminating the need
+    to manually override `serialize` and `deserialize`.
+
+    This is especially useful with `ActiveJob::Continuable`, where a job may be
+    interrupted and resumed and attributes are preserved across resumptions.
+
+    ```ruby
+    class SubmitEnrollmentJob < ApplicationJob
+      include ActiveJob::Continuable
+
+      attribute :payment_token, :string
+      attribute :billing_profile_id, :integer
+
+      def perform(enrollment)
+        step(:tokenize_payment_instrument) do
+          self.payment_token = PaymentGateway.tokenize(enrollment.user.payment_instrument)
+        end
+
+        step(:create_billing_profile) do
+          self.billing_profile_id = BillingProfileApi.create(customer_id: enrollment.user_id)
+        end
+
+        step(:submit_enrollment) do
+          submission_id = EnrollmentApi.submit(enrollment, billing_profile_id)
+          enrollment.update!(status: 'processing', submission_id: submission_id)
+        end
+      end
     end
     ```
 
-    *Gannon McGibbon*
+    *Bart de Water*
 
-*   Add more detailed description to job generator.
+*   Deprecate built-in `queue_classic` Active Job adapter.
 
-    *Gannon McGibbon*
+    *Harun Sabljaković, Wojciech Wnętrzak*
 
-*   `perform.active_job` notification payloads now include `:db_runtime`, which
-    is the total time (in ms) taken by database queries while performing a job.
-    This value can be used to better understand how a job's time is spent.
+*   Allow `retry_on` `wait` procs to accept the error as a second argument.
 
-    *Jonathan Hefner*
-
-*   Update `ActiveJob::QueueAdapters::QueAdapter` to remove deprecation warning.
-
-    Remove a deprecation warning introduced in que 1.2 to prepare for changes in
-    que 2.0 necessary for Ruby 3 compatibility.
-
-    *Damir Zekic* and *Adis Hasovic*
-
-*   Add missing `bigdecimal` require in `ActiveJob::Arguments`
-
-    Could cause `uninitialized constant ActiveJob::Arguments::BigDecimal (NameError)`
-    when loading Active Job in isolation.
-
-    *Jean Boussier*
-
-*   Allow testing `discard_on/retry_on ActiveJob::DeserializationError`
-
-    Previously in `perform_enqueued_jobs`, `deserialize_arguments_if_needed`
-    was called before calling `perform_now`. When a record no longer exists
-    and is serialized using GlobalID this led to raising
-    an `ActiveJob::DeserializationError` before reaching `perform_now` call.
-    This behavior makes difficult testing the job `discard_on/retry_on` logic.
-
-    Now `deserialize_arguments_if_needed` call is postponed to when `perform_now`
-    is called.
-
-    Example:
+    Procs with arity 1 continue to receive only the execution count.
 
     ```ruby
-    class UpdateUserJob < ActiveJob::Base
-      discard_on ActiveJob::DeserializationError
+    class RemoteServiceJob < ActiveJob::Base
+      retry_on CustomError, wait: ->(executions, error) { error.retry_after || executions * 2 }
 
-      def perform(user)
+      def perform
         # ...
       end
     end
-
-    # In the test
-    User.destroy_all
-    assert_nothing_raised do
-      perform_enqueued_jobs only: UpdateUserJob
-    end
     ```
 
-    *Jacopo Beschi*
+    *JP Camara*
 
-Please check [7-0-stable](https://github.com/rails/rails/blob/7-0-stable/activejob/CHANGELOG.md) for previous changes.
+*   Deprecate built-in `resque` adapter.
+
+    If you're using this adapter, upgrade to `resque` 3.0 or later to use the `resque` gem's adapter.
+
+    *zzak, Wojciech Wnętrzak*
+
+*   Remove deprecated `sidekiq` Active Job adapter.
+
+    The adapter is available in the `sidekiq` gem.
+
+    *Wojciech Wnętrzak*
+
+*   Deprecate built-in `delayed_job` adapter.
+
+    If you're using this adapter, upgrade to `delayed_job` 4.2.0 or later to use the `delayed_job` gem's adapter.
+
+    *Dino Maric, David Genord II, Wojciech Wnętrzak*
+
+*   Deprecate built-in `backburner` adapter.
+
+    *Dino Maric, Nathan Esquenazi, Earlopain*
+
+*   Jobs are now enqueued after transaction commit.
+
+    This fixes that jobs would surprisingly run against uncommitted and
+    rolled-back records.
+
+    New Rails 8.2 apps (and apps upgrading to `config.load_defaults "8.2"`)
+    have `config.active_job.enqueue_after_transaction_commit = true` by default.
+    Uncomment the setting in `config/initializers/new_framework_defaults_8_2.rb`
+    to opt in.
+
+    *mugitti9*
+
+*   Un-deprecate the global `config.active_job.enqueue_after_transaction_commit`
+    toggle for app-wide overrides. It was deprecated in Rails 8.0 (when the
+    symbol values were removed) and made non-functional in 8.1. It now works
+    as a boolean config again.
+
+    *Jeremy Daer*
+
+*   Deprecate built-in `sneakers` adapter.
+
+    *Dino Maric*
+
+*   Fix using custom serializers with `ActiveJob::Arguments.serialize` when
+    `ActiveJob::Base` hasn't been loaded.
+
+    *Hartley McGuire*
+
+Please check [8-1-stable](https://github.com/rails/rails/blob/8-1-stable/activejob/CHANGELOG.md) for previous changes.

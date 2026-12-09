@@ -25,8 +25,8 @@ class CacheStoreNamespaceTest < ActiveSupport::TestCase
     cache.write("foo", "bar")
     cache.write("fu", "baz")
     cache.delete_matched(/^fo/)
-    assert_not cache.exist?("foo")
-    assert cache.exist?("fu")
+    assert_false cache.exist?("foo")
+    assert_true cache.exist?("fu")
   end
 
   def test_delete_matched_key
@@ -34,7 +34,7 @@ class CacheStoreNamespaceTest < ActiveSupport::TestCase
     cache.write("foo", "bar")
     cache.write("fu", "baz")
     cache.delete_matched(/OO/i)
-    assert_not cache.exist?("foo")
-    assert cache.exist?("fu")
+    assert_false cache.exist?("foo")
+    assert_true cache.exist?("fu")
   end
 end

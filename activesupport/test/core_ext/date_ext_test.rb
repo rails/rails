@@ -21,13 +21,6 @@ class DateExtCalculationsTest < ActiveSupport::TestCase
     assert_equal Date.new(1582, 10, 15), Date.new(1582, 10, 4).tomorrow
   end
 
-  def test_to_default_s
-    date = Date.new(2005, 2, 21)
-    assert_deprecated(ActiveSupport.deprecator) do
-      assert_equal "2005-02-21", date.to_default_s
-    end
-  end
-
   def test_to_fs
     date = Date.new(2005, 2, 21)
     assert_equal "21 Feb",              date.to_fs(:short)
@@ -36,7 +29,9 @@ class DateExtCalculationsTest < ActiveSupport::TestCase
     assert_equal "2005-02-21",          date.to_fs(:db)
     assert_equal "2005-02-21",          date.to_fs(:inspect)
     assert_equal "21 Feb 2005",         date.to_fs(:rfc822)
+    assert_equal "21 Feb 2005",         date.to_fs(:rfc2822)
     assert_equal "2005-02-21",          date.to_fs(:iso8601)
+    assert_equal date.to_s,             date.to_fs(:doesnt_exist)
     assert_equal "21 Feb",              date.to_formatted_s(:short)
   end
 
@@ -49,6 +44,51 @@ class DateExtCalculationsTest < ActiveSupport::TestCase
     assert_equal "2005-02-01",          date.to_fs(:inspect)
     assert_equal "01 Feb 2005",         date.to_fs(:rfc822)
     assert_equal "2005-02-01",          date.to_fs(:iso8601)
+  end
+
+  def test_date_formats_can_be_extended
+    ActiveSupport::DateFormats.stub(:lookup, ->(format) { { custom_date_format: "%B %Y" }[format] }) do
+      assert_equal "February 2005", Date.new(2005, 2, 21).to_fs(:custom_date_format)
+    end
+  end
+
+  def test_register_overrides_builtin_format
+    ActiveSupport::DateFormats.register(:short, "%Y")
+    assert_equal "2005", Date.new(2005, 2, 21).to_fs(:short)
+  ensure
+    ActiveSupport::DateFormats.register(:short, "%d %b")
+  end
+
+  def test_deprecated_date_formats_override_builtin_format
+    date = Date.new(2024, 3, 5)
+    assert_equal "05 Mar", date.to_fs(:short)
+
+    assert_deprecated(ActiveSupport.deprecator) do
+      Date::DATE_FORMATS[:short] = "%-d %b"
+    end
+    assert_equal "5 Mar", date.to_fs(:short)
+  ensure
+    ActiveSupport::DateFormats::DEPRECATED_LIST[:short] = "%d %b"
+  end
+
+  def test_register_replaces_a_deprecated_builtin_override
+    assert_deprecated(ActiveSupport.deprecator) do
+      Date::DATE_FORMATS[:short] = "%-d %b"
+    end
+    ActiveSupport::DateFormats.register(:short, "%Y")
+    assert_equal "2024", Date.new(2024, 3, 5).to_fs(:short)
+  ensure
+    ActiveSupport::DateFormats::DEPRECATED_LIST[:short] = "%d %b"
+    ActiveSupport::DateFormats.register(:short, "%d %b")
+  end
+
+  def test_deprecated_to_fs_custom_date_format
+    assert_deprecated(ActiveSupport.deprecator) do
+      Date::DATE_FORMATS[:custom] = "%B %Y"
+    end
+    assert_equal "February 2005", Date.new(2005, 2, 21).to_fs(:custom)
+  ensure
+    ActiveSupport::DateFormats::DEPRECATED_LIST.delete(:custom)
   end
 
   def test_readable_inspect
@@ -338,17 +378,17 @@ class DateExtCalculationsTest < ActiveSupport::TestCase
 
   def test_past
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal true, Date.new(1999, 12, 31).past?
-      assert_equal false, Date.new(2000, 1, 1).past?
-      assert_equal false, Date.new(2000, 1, 2).past?
+      assert_true Date.new(1999, 12, 31).past?
+      assert_false Date.new(2000, 1, 1).past?
+      assert_false Date.new(2000, 1, 2).past?
     end
   end
 
   def test_future
     Date.stub(:current, Date.new(2000, 1, 1)) do
-      assert_equal false, Date.new(1999, 12, 31).future?
-      assert_equal false, Date.new(2000, 1, 1).future?
-      assert_equal true, Date.new(2000, 1, 2).future?
+      assert_false Date.new(1999, 12, 31).future?
+      assert_false Date.new(2000, 1, 1).future?
+      assert_true Date.new(2000, 1, 2).future?
     end
   end
 
@@ -378,7 +418,7 @@ end
 
 class DateExtBehaviorTest < ActiveSupport::TestCase
   def test_date_acts_like_date
-    assert_predicate Date.new, :acts_like_date?
+    assert_true Date.new.acts_like_date?
   end
 
   def test_blank?

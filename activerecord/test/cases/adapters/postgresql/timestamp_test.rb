@@ -10,7 +10,7 @@ class PostgresqlTimestampTest < ActiveRecord::PostgreSQLTestCase
   self.use_transactional_tests = false
 
   setup do
-    @connection = ActiveRecord::Base.connection
+    @connection = ActiveRecord::Base.lease_connection
     @connection.execute("INSERT INTO postgresql_timestamp_with_zones (id, time) VALUES (1, '2010-01-01 10:00:00-1')")
   end
 
@@ -51,7 +51,7 @@ class PostgresqlTimestampWithAwareTypesTest < ActiveRecord::PostgreSQLTestCase
   self.use_transactional_tests = false
 
   setup do
-    @connection = ActiveRecord::Base.connection
+    @connection = ActiveRecord::Base.lease_connection
     @connection.execute("INSERT INTO postgresql_timestamp_with_zones (id, time) VALUES (1, '2010-01-01 10:00:00-1')")
   end
 
@@ -79,7 +79,7 @@ class PostgresqlTimestampWithTimeZoneTest < ActiveRecord::PostgreSQLTestCase
 
   setup do
     with_postgresql_datetime_type(:timestamptz) do
-      @connection = ActiveRecord::Base.connection
+      @connection = ActiveRecord::Base.lease_connection
       @connection.execute("INSERT INTO postgresql_timestamp_with_zones (id, time) VALUES (1, '2010-01-01 10:00:00-1')")
     end
   end
@@ -128,11 +128,11 @@ class PostgresqlTimestampFixtureTest < ActiveRecord::PostgreSQLTestCase
 
   def test_load_infinity_and_beyond
     d = Developer.find_by_sql("select 'infinity'::timestamp as legacy_updated_at")
-    assert d.first.updated_at.infinite?, "timestamp should be infinite"
+    assert_predicate d.first.updated_at, :infinite?, "timestamp should be infinite"
 
     d = Developer.find_by_sql("select '-infinity'::timestamp as legacy_updated_at")
     time = d.first.updated_at
-    assert time.infinite?, "timestamp should be infinite"
+    assert_predicate time, :infinite?, "timestamp should be infinite"
     assert_operator time, :<, 0
   end
 
@@ -165,6 +165,7 @@ end
 
 class PostgresqlTimestampMigrationTest < ActiveRecord::PostgreSQLTestCase
   class PostgresqlTimestampWithZone < ActiveRecord::Base; end
+  class PostgresqlTimestampPrecision < ActiveRecord::Base; end
 
   def test_adds_column_as_timestamp
     original, $stdout = $stdout, StringIO.new
@@ -172,7 +173,7 @@ class PostgresqlTimestampMigrationTest < ActiveRecord::PostgreSQLTestCase
     ActiveRecord::Migration.new.add_column :postgresql_timestamp_with_zones, :times, :datetime
 
     assert_equal({ "data_type" => "timestamp without time zone" },
-                 PostgresqlTimestampWithZone.connection.execute("select data_type from information_schema.columns where column_name = 'times'").to_a.first)
+                 PostgresqlTimestampWithZone.lease_connection.execute("select data_type from information_schema.columns where column_name = 'times'").to_a.first)
   ensure
     $stdout = original
   end
@@ -184,7 +185,7 @@ class PostgresqlTimestampMigrationTest < ActiveRecord::PostgreSQLTestCase
       ActiveRecord::Migration.new.add_column :postgresql_timestamp_with_zones, :times, :datetime
 
       assert_equal({ "data_type" => "timestamp with time zone" },
-                   PostgresqlTimestampWithZone.connection.execute("select data_type from information_schema.columns where column_name = 'times'").to_a.first)
+                   PostgresqlTimestampWithZone.lease_connection.execute("select data_type from information_schema.columns where column_name = 'times'").to_a.first)
     end
   ensure
     $stdout = original
@@ -193,17 +194,78 @@ class PostgresqlTimestampMigrationTest < ActiveRecord::PostgreSQLTestCase
   def test_adds_column_as_custom_type
     original, $stdout = $stdout, StringIO.new
 
-    PostgresqlTimestampWithZone.connection.execute("CREATE TYPE custom_time_format AS ENUM ('past', 'present', 'future');")
+    PostgresqlTimestampWithZone.lease_connection.execute("CREATE TYPE custom_time_format AS ENUM ('past', 'present', 'future');")
 
     ActiveRecord::ConnectionAdapters::PostgreSQLAdapter::NATIVE_DATABASE_TYPES[:datetimes_as_enum] = { name: "custom_time_format" }
     with_postgresql_datetime_type(:datetimes_as_enum) do
       ActiveRecord::Migration.new.add_column :postgresql_timestamp_with_zones, :times, :datetime, precision: nil
 
       assert_equal({ "data_type" => "USER-DEFINED", "udt_name" => "custom_time_format" },
-                   PostgresqlTimestampWithZone.connection.execute("select data_type, udt_name from information_schema.columns where column_name = 'times'").to_a.first)
+                   PostgresqlTimestampWithZone.lease_connection.execute("select data_type, udt_name from information_schema.columns where column_name = 'times'").to_a.first)
     end
   ensure
     ActiveRecord::ConnectionAdapters::PostgreSQLAdapter::NATIVE_DATABASE_TYPES.delete(:datetimes_as_enum)
     $stdout = original
   end
+
+  def test_timestamp_precision_metadata_uses_postgresql_default_for_bare_timestamp_types
+    with_timestamp_precision_table do
+      columns = columns_hash(PostgresqlTimestampPrecision)
+
+      assert_equal 6, columns["bare_timestamp"].precision
+      assert_equal 6, columns["bare_timestamptz"].precision
+      assert_equal 6, columns["explicit_timestamp_6"].precision
+      assert_equal 0, columns["explicit_timestamp_0"].precision
+      assert_equal 3, columns["explicit_timestamp_3"].precision
+    end
+  end
+
+  def test_time_precision_metadata_uses_postgresql_default_for_bare_time_types
+    with_timestamp_precision_table do
+      columns = columns_hash(PostgresqlTimestampPrecision)
+
+      assert_equal 6, columns["bare_time"].precision
+      assert_equal 6, columns["bare_timetz"].precision
+      assert_equal 0, columns["explicit_time_0"].precision
+      assert_equal 3, columns["explicit_timetz_3"].precision
+    end
+  end
+
+  def test_bare_timestamp_type_casting_uses_postgresql_default_precision
+    with_timestamp_precision_table do
+      time = ::Time.now.change(nsec: 123456789)
+      record = PostgresqlTimestampPrecision.new(bare_timestamp: time, bare_timestamptz: time)
+
+      assert_equal 123456000, record.bare_timestamp.nsec
+      assert_equal 123456000, record.bare_timestamptz.nsec
+    end
+  end
+
+  private
+    def with_timestamp_precision_table
+      connection = PostgresqlTimestampPrecision.lease_connection
+      connection.drop_table :postgresql_timestamp_precisions, if_exists: true
+      connection.execute(<<~SQL)
+        CREATE TABLE postgresql_timestamp_precisions (
+          bare_timestamp timestamp without time zone,
+          bare_timestamptz timestamp with time zone,
+          explicit_timestamp_6 timestamp(6) without time zone,
+          explicit_timestamp_0 timestamp(0) without time zone,
+          explicit_timestamp_3 timestamp(3) without time zone,
+          bare_time time without time zone,
+          bare_timetz time with time zone,
+          explicit_time_0 time(0) without time zone,
+          explicit_timetz_3 time(3) with time zone
+        )
+      SQL
+      PostgresqlTimestampPrecision.reset_column_information
+      yield
+    ensure
+      PostgresqlTimestampPrecision.reset_column_information
+      connection&.drop_table :postgresql_timestamp_precisions, if_exists: true
+    end
+
+    def columns_hash(model)
+      model.columns.index_by(&:name)
+    end
 end

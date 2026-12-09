@@ -3,13 +3,13 @@
 module LocalCacheBehavior
   def test_instrumentation_with_local_cache
     key = SecureRandom.uuid
-    events = with_instrumentation "write" do
+    events = capture_notifications("cache_write.active_support") do
       @cache.write(key, SecureRandom.uuid)
     end
     assert_equal @cache.class.name, events[0].payload[:store]
 
     @cache.with_local_cache do
-      events = with_instrumentation "read" do
+      events = capture_notifications("cache_read.active_support") do
         @cache.read(key)
         @cache.read(key)
       end
@@ -55,7 +55,8 @@ module LocalCacheBehavior
     begin
       @cache.cleanup
     rescue NotImplementedError
-      skip
+      pass
+      return # Not implementing cleanup is valid
     end
 
     key = SecureRandom.uuid
@@ -66,7 +67,7 @@ module LocalCacheBehavior
       @cache.write(key, value)
       assert_equal value, @cache.read(key)
 
-      @cache.send(:bypass_local_cache) { @cache.write(key, other_value) }
+      @cache.send(:use_temporary_local_cache, nil) { @cache.write(key, other_value) }
       assert_equal value, @cache.read(key)
 
       @cache.cleanup
@@ -81,6 +82,25 @@ module LocalCacheBehavior
       @cache.write(key, value)
       @peek.delete(key)
       assert_equal value, @cache.read(key)
+    end
+  end
+
+  def test_local_cache_of_write_multi
+    key = SecureRandom.uuid
+    value = SecureRandom.alphanumeric
+    @cache.with_local_cache do
+      @cache.write(key, SecureRandom.alphanumeric)
+      @cache.write_multi(key => value)
+      assert_equal value, @cache.read(key)
+    end
+  end
+
+  def test_local_cache_of_delete_multi
+    key = SecureRandom.uuid
+    @cache.with_local_cache do
+      @cache.write(key, SecureRandom.alphanumeric)
+      @cache.delete_multi([key])
+      assert_nil @cache.read(key)
     end
   end
 
@@ -109,7 +129,7 @@ module LocalCacheBehavior
     value = SecureRandom.alphanumeric
     @cache.with_local_cache do
       assert_nil @cache.read(key)
-      @cache.send(:bypass_local_cache) { @cache.write(key, value) }
+      @cache.send(:use_temporary_local_cache, nil) { @cache.write(key, value) }
       assert_nil @cache.read(key)
     end
   end
@@ -120,6 +140,17 @@ module LocalCacheBehavior
     @cache.with_local_cache do
       @cache.send(:local_cache).write_entry(key, value)
       assert_equal value, @cache.send(:local_cache).fetch_entry(key)
+    end
+  end
+
+  def test_local_cache_fetch_on_miss
+    key = SecureRandom.uuid
+    @cache.with_local_cache do
+      assert_false @cache.exist?(key)
+      value = @cache.fetch(key) { "fetch-yielded" }
+      assert_equal "fetch-yielded", value
+
+      assert_equal "fetch-yielded", @peek.read(key)
     end
   end
 
@@ -157,7 +188,7 @@ module LocalCacheBehavior
     begin
       @cache.delete_matched("*")
     rescue NotImplementedError
-      skip
+      return # Not implementing delete_matched is valid
     end
 
     prefix = SecureRandom.alphanumeric
@@ -170,8 +201,8 @@ module LocalCacheBehavior
       @cache.write(other_key, SecureRandom.alphanumeric)
       @cache.write(third_key, value)
       @cache.delete_matched("#{prefix}*")
-      assert_not @cache.exist?(key)
-      assert_not @cache.exist?(other_key)
+      assert_false @cache.exist?(key)
+      assert_false @cache.exist?(other_key)
       assert_equal value, @cache.read(third_key)
     end
   end
@@ -181,7 +212,7 @@ module LocalCacheBehavior
     @cache.with_local_cache do
       @cache.write(key, SecureRandom.alphanumeric)
       @peek.delete(key)
-      assert @cache.exist?(key)
+      assert_true @cache.exist?(key)
     end
   end
 
@@ -190,10 +221,25 @@ module LocalCacheBehavior
     @cache.with_local_cache do
       @cache.write(key, 1, raw: true)
       @peek.write(key, 2, raw: true)
+
       @cache.increment(key)
 
       expected = @peek.read(key, raw: true)
       assert_equal 3, Integer(expected)
+      assert_equal expected, @cache.read(key, raw: true)
+    end
+  end
+
+  def test_local_cache_of_increment_miss
+    key = SecureRandom.uuid
+    @cache.with_local_cache do
+      @cache.write(key, 5, raw: true)
+      @peek.delete(key)
+
+      @cache.increment(key)
+
+      expected = @peek.read(key, raw: true)
+      assert_equal 1, Integer(expected)
       assert_equal expected, @cache.read(key, raw: true)
     end
   end
@@ -205,21 +251,99 @@ module LocalCacheBehavior
       @peek.write(key, 3, raw: true)
 
       @cache.decrement(key)
+
       expected = @peek.read(key, raw: true)
       assert_equal 2, Integer(expected)
       assert_equal expected, @cache.read(key, raw: true)
     end
   end
 
-  def test_local_cache_of_fetch_multi
+  def test_local_cache_of_decrement_miss
     key = SecureRandom.uuid
-    other_key = SecureRandom.uuid
     @cache.with_local_cache do
-      @cache.fetch_multi(key, other_key) { |_key| true }
+      @cache.write(key, 5, raw: true)
       @peek.delete(key)
-      @peek.delete(other_key)
-      assert_equal true, @cache.read(key)
-      assert_equal true, @cache.read(other_key)
+
+      @cache.decrement(key)
+
+      expected = @peek.read(key, raw: true)
+      unless expected == "0" # Memcached doesn't go negative
+        assert_equal(-1, Integer(expected))
+      end
+      assert_equal expected, @cache.read(key, raw: true)
+    end
+  end
+
+  def test_local_cache_of_fetch_multi
+    existing_key = SecureRandom.uuid
+    known_missing_key = SecureRandom.uuid
+    unknown_key = SecureRandom.uuid
+
+    @cache.with_local_cache do
+      @cache.fetch(existing_key) { "exist" }
+      assert_false @cache.exist?("known-missing")
+
+      results = @cache.fetch_multi(known_missing_key, existing_key, unknown_key) { "fetch-yielded" }
+      expected = {
+        known_missing_key => "fetch-yielded",
+        existing_key => "exist",
+        unknown_key => "fetch-yielded",
+      }
+      assert_equal(expected, results)
+
+      results = @peek.read_multi(known_missing_key, existing_key, unknown_key)
+      assert_equal expected, results
+    end
+  end
+
+  def test_local_cache_of_fetch_multi_with_forced_cache_miss
+    cached_key = SecureRandom.uuid
+    other_key = SecureRandom.uuid
+
+    @cache.with_local_cache do
+      @cache.write(cached_key, "cached")
+
+      results = @cache.fetch_multi(cached_key, other_key, force: true) { "forced" }
+      expected = { cached_key => "forced", other_key => "forced" }
+      assert_equal expected, results
+
+      assert_equal expected, @cache.read_multi(cached_key, other_key)
+      assert_equal expected, @peek.read_multi(cached_key, other_key)
+    end
+  end
+
+  def test_local_cache_of_fetch_multi_preserves_order
+    first_key = SecureRandom.uuid
+    cached_key = SecureRandom.uuid
+    last_key = SecureRandom.uuid
+
+    @cache.with_local_cache do
+      # Seed the local cache so that only the middle key is a local hit.
+      @cache.increment(cached_key)
+
+      results = @cache.fetch_multi(first_key, cached_key, last_key) { |key| "yielded-#{key}" }
+
+      assert_equal [first_key, cached_key, last_key], results.keys
+      assert_not_equal "yielded-#{cached_key}", results[cached_key]
+    end
+  end
+
+  def test_local_cache_of_read_multi_preserves_order
+    first_key = SecureRandom.uuid
+    cached_key = SecureRandom.uuid
+    last_key = SecureRandom.uuid
+
+    @peek.write(first_key, "1", raw: true)
+    @peek.write(last_key, "3", raw: true)
+
+    @cache.with_local_cache do
+      # Seed the local cache so that only the middle key is a local hit.
+      @cache.write(cached_key, "2", raw: true)
+
+      results = @cache.read_multi(first_key, cached_key, last_key, raw: true)
+
+      assert_equal [first_key, cached_key, last_key], results.keys
+      assert_equal ["1", "2", "3"], results.values
     end
   end
 
@@ -230,12 +354,53 @@ module LocalCacheBehavior
     other_value = SecureRandom.alphanumeric
     @cache.with_local_cache do
       @cache.write(key, value, raw: true)
-      @cache.write(other_key, other_value, raw: true)
+      @peek.write(other_key, other_value, raw: true)
       values = @cache.read_multi(key, other_key, raw: true)
       assert_equal value, @cache.read(key, raw: true)
       assert_equal other_value, @cache.read(other_key, raw: true)
       assert_equal value, values[key]
       assert_equal other_value, values[other_key]
+    end
+  end
+
+  def test_local_cache_of_read_multi_with_expiry
+    key = SecureRandom.uuid
+    value = SecureRandom.alphanumeric
+    @cache.with_local_cache do
+      time = Time.now
+      @cache.write(key, value, expires_in: 60)
+      assert_equal value, @cache.read_multi(key)[key]
+      Time.stub(:now, time + 61) do
+        assert_nil @cache.read_multi(key)[key]
+      end
+    end
+  end
+
+  def test_local_cache_of_read_multi_with_versions
+    model = Struct.new(:to_param, :cache_version)
+
+    @cache.with_local_cache do
+      thing = model.new(1, 1)
+      key = ["foo", thing]
+
+      @cache.write(key, "contents")
+
+      assert_equal "contents", @cache.read(key)
+      assert_equal "contents", @cache.read_multi(key)[key]
+
+      thing.cache_version = "002"
+      assert_nil @cache.read(key)
+      assert_nil @cache.read_multi(key)[key]
+    end
+  end
+
+  def test_local_cache_of_read_multi_prioritizes_local_entries
+    key = "key#{rand}"
+    @cache.with_local_cache do
+      @cache.write(key, "foo")
+      @cache.send(:use_temporary_local_cache, nil) { @cache.write(key, "bar") }
+
+      assert_equal({ key => "foo" }, @cache.read_multi(key))
     end
   end
 
@@ -294,7 +459,7 @@ module LocalCacheBehavior
     key = SecureRandom.uuid
     @cache.with_local_cache do
       assert @cache.write(key, false)
-      assert_equal false, @cache.read(key)
+      assert_false @cache.read(key)
     end
   end
 
@@ -302,7 +467,7 @@ module LocalCacheBehavior
     keys = Array.new(5) { SecureRandom.uuid }
     values = keys.index_with(true)
     @cache.with_local_cache do
-      assert @cache.write_multi(values)
+      @cache.write_multi(values)
       assert_equal values, @cache.read_multi(*keys)
     end
   end

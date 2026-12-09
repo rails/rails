@@ -2,7 +2,6 @@
 # frozen_string_literal: true
 
 require "abstract_unit"
-require "logger"
 
 class TestERBTemplate < ActiveSupport::TestCase
   ERBHandler = ActionView::Template::Handlers::ERB.new
@@ -59,11 +58,23 @@ class TestERBTemplate < ActiveSupport::TestCase
 
   def new_template(body = "<%= hello %>", details = {})
     details = { format: :html, locals: [] }.merge details
-    ActionView::Template.new(body.dup, "hello template", details.delete(:handler) || ERBHandler, **{ virtual_path: "hello" }.merge!(details))
+    ActionView::Template.new(body.dup, "hello template", details.delete(:handler) || ERBHandler, virtual_path: "hello", **details)
   end
 
-  def render(locals = {})
-    @template.render(@context, locals)
+  def render(implicit_locals: [], **locals)
+    @template.render(@context, locals, implicit_locals: implicit_locals)
+  end
+
+  def spot_highlight(compiled, highlight, first_column: nil, **options)
+    # rindex by default since our tests usually put the highlight last
+    first_column ||= compiled.byterindex(highlight) || 999
+    last_column = first_column + highlight.bytesize
+    spot = {
+      first_column:, last_column:, snippet: compiled,
+      first_lineno: 1, last_lineno: 1, script_lines: compiled.lines,
+    }
+    spot.merge!(options)
+    spot
   end
 
   def setup
@@ -71,9 +82,49 @@ class TestERBTemplate < ActiveSupport::TestCase
     super
   end
 
+  def test_render_instruments_render_template_when_subscribed
+    @template = new_template
+    events = []
+    callback = ->(name, _start, _finish, _id, payload) { events << [name, payload] }
+
+    ActiveSupport::Notifications.subscribed(callback, "!render_template.action_view") do
+      assert_equal "Hello", render
+    end
+
+    assert_equal [["!render_template.action_view", { virtual_path: "hello", identifier: "hello template" }]], events
+  end
+
   def test_basic_template
     @template = new_template
     assert_equal "Hello", render
+  end
+
+  def test_method_name_predicate_matches_every_method_name
+    identifiers = ["hello template", "/app/views/Foo-Bar/\u00FCber.html.erb", "virtual/template", "1/2.erb"]
+    identifiers << (1..).lazy.map { |i| "template #{i}" }.find { |identifier| identifier.hash.negative? }
+
+    identifiers.each do |identifier|
+      method_name = ActionView::Template.new("", identifier, ERBHandler, format: :html, locals: []).method_name
+      assert ActionView::Template.method_name?(method_name), "expected #{method_name.inspect} to be a template method name"
+    end
+  end
+
+  def test_method_name_predicate_does_not_match_other_methods
+    ["_run_process_action_callbacks", "__send__", "_render_template", "render", "", nil].each do |name|
+      assert_not ActionView::Template.method_name?(name), "expected #{name.inspect} not to be a template method name"
+    end
+  end
+
+  def test_render_with_a_different_compiled_method_container_raises
+    @template = new_template
+    assert_equal "Hello", render
+
+    other_context = Context.with_empty_template_cache.empty
+    error = assert_raises(ActionView::Template::Error) do
+      @template.render(other_context, {})
+    end
+    assert_kind_of ArgumentError, error.cause
+    assert_match "compiled to render with", error.message
   end
 
   def test_basic_template_does_html_escape
@@ -121,6 +172,14 @@ class TestERBTemplate < ActiveSupport::TestCase
     assert_equal "hellopartialhello", render
   end
 
+  def test_rendering_non_string
+    my_object = Object.new
+    eval_handler = ->(_template, source) { source }
+    @template = ActionView::Template.new("my_object", "__id__", eval_handler, virtual_path: "hello", locals: [:my_object])
+    result = render(my_object: my_object)
+    assert_same my_object, result
+  end
+
   def test_resulting_string_is_utf8
     @template = new_template
     assert_equal Encoding::UTF_8, render.encoding
@@ -155,7 +214,7 @@ class TestERBTemplate < ActiveSupport::TestCase
       render(foo: "bar")
     end
 
-    assert_match(/no locals accepted/, error.message)
+    assert_match(/no locals accepted for hello template/, error.message)
   end
 
   def test_locals_can_not_be_specified_with_positional_arguments
@@ -172,6 +231,25 @@ class TestERBTemplate < ActiveSupport::TestCase
     assert_equal "bar", render(foo: "bar")
   end
 
+  def test_locals_can_be_specified_with_keyword_and_splat_arguments
+    @template = new_template("<%# locals: (id:, **attributes) -%>\n<%= tag.hr(id: id, **attributes) %>")
+    assert_equal '<hr id="1" class="h-1">', render(id: 1, class: "h-1")
+  end
+
+  def test_locals_cannot_be_specified_with_positional_arguments
+    @template = new_template("<%# locals: (argument = 'content') -%>\n<%= argument %>")
+    assert_raises ActionView::Template::Error, match: "`argument` set as non-keyword argument for hello template. Locals can only be set as keyword arguments." do
+      render
+    end
+  end
+
+  def test_locals_cannot_be_specified_with_block_arguments
+    @template = new_template("<%# locals: (&block) -%>\n<%= tag.div(&block) %>")
+    assert_raises ActionView::Template::Error, match: "`block` set as non-keyword argument for hello template. Locals can only be set as keyword arguments." do
+      render { "content" }
+    end
+  end
+
   def test_locals_can_be_specified
     @template = new_template("<%# locals: (message:) -%>\n<%= message %>")
     assert_equal "Hello", render(message: "Hello")
@@ -182,22 +260,76 @@ class TestERBTemplate < ActiveSupport::TestCase
     assert_equal "Hello", render
   end
 
-  def test_required_locals_can_be_specified
+  def test_strict_locals_default_with_safe_navigation_accepts_a_render_block
+    @template = new_template("<%# locals: (name: nil, message: name&.upcase) -%>\n<%= message %>")
+
+    assert_silent do
+      assert_equal "HELLO", @template.render(@context, { name: "Hello" }) { "content" }
+    end
+    assert_includes @context.method(@template.method_name).parameters, [:block, :_]
+  end
+
+  def test_strict_locals_can_explicitly_accept_the_render_block_with_safe_navigation
+    @template = new_template("<%# locals: (name: nil, message: name&.upcase, &_) -%>\n<%= message %> <%= _.call %>")
+
+    assert_equal "HELLO content", @template.render(@context, { name: "Hello" }) { "content" }
+  end
+
+  def test_required_locals_must_be_specified
     error = assert_raises(ActionView::Template::Error) do
       @template = new_template("<%# locals: (message:) -%>")
       render
     end
 
-    assert_match(/missing local: :message/, error.message)
+    assert_match(/missing local: :message for hello template/, error.message)
+    assert_instance_of ActionView::StrictLocalsError, error.cause
   end
 
-  def test_extra_locals_raises_error
+  def test_extra_locals_raises_strict_locals_error
     error = assert_raises(ActionView::Template::Error) do
       @template = new_template("<%# locals: (message:) -%>")
       render(message: "Hi", foo: "bar")
     end
 
-    assert_match(/unknown local: :foo/, error.message)
+    assert_match(/unknown local: :foo for hello template/, error.message)
+    assert_instance_of ActionView::StrictLocalsError, error.cause
+  end
+
+  def test_argument_error_in_the_template_is_not_hijacked_by_strict_locals_checking
+    error = assert_raises(ActionView::Template::Error) do
+      @template = new_template("<%# locals: () -%>\n<%= hello(:invalid_argument) %>")
+      render
+    end
+
+    assert_match(/in ['`].*hello'/, error.backtrace.first)
+    assert_instance_of ArgumentError, error.cause
+  end
+
+  def test_rails_injected_locals_does_not_raise_error_if_not_passed
+    @template = new_template("<%# locals: (message:) -%>")
+    assert_nothing_raised do
+      render(message: "Hi", message_counter: 1, message_iteration: 1, implicit_locals: %i[message_counter message_iteration])
+    end
+  end
+
+  def test_rails_injected_locals_can_be_specified
+    @template = new_template("<%# locals: (message: 'Hello') -%>\n<%= message %>")
+    assert_equal "Hello", render(message: "Hello", implicit_locals: %i[message])
+  end
+
+  def test_rails_local_assigns_and_strict_locals
+    @template = new_template("<%# locals: (class: ) -%>\n<%= local_assigns[:class] %>")
+    assert_equal "some-class", render(class: "some-class", implicit_locals: %i[message])
+  end
+
+  def test_rails_injected_locals_can_be_specified_as_kwargs
+    @template = new_template("<%# locals: (message: 'Hello', **kwargs) -%>\n<%= kwargs[:message_counter] %>-<%= kwargs[:message_iteration] %>")
+    assert_equal "1-2", render(message: "Hello", message_counter: 1, message_iteration: 2, implicit_locals: %i[message_counter message_iteration])
+  end
+
+  def test_rails_injected_locals_can_be_specified_as_required_argument
+    @template = new_template("<%# locals: (message: 'Hello', message_iteration:) -%>\n<%= message %>-<%= message_iteration %>")
+    assert_equal "Hello-2", render(message: "Hello", message_counter: 1, message_iteration: 2, implicit_locals: %i[message_counter message_iteration])
   end
 
   # TODO: This is currently handled inside ERB. The case of explicitly
@@ -224,6 +356,26 @@ class TestERBTemplate < ActiveSupport::TestCase
       assert_equal Encoding::UTF_8, render.encoding
       assert_match(/hello \u{fc}mlat\nHi!/, render)
     end
+  end
+
+  def test_strict_locals_with_non_ascii_default_values
+    # \xC3\xA9 = U+00E9 (e with acute), \xC3\xBC = U+00FC (u with diaeresis)
+    source = "<%# locals: (label: \"caf\xC3\xA9\") -%>\n<p><%= label %> \xC3\xBC</p>"
+    assert_equal Encoding::ASCII_8BIT, source.encoding
+
+    @template = new_template(source)
+    assert_equal Encoding::UTF_8, render.encoding
+    assert_equal "<p>caf\u{E9} \u{FC}</p>", render
+  end
+
+  def test_strict_locals_with_non_ascii_default_values_and_ascii_only_body
+    # \xC3\xA9 = U+00E9 (e with acute)
+    source = "<%# locals: (label: \"caf\xC3\xA9\") -%>\n<p><%= label %></p>"
+    assert_equal Encoding::ASCII_8BIT, source.encoding
+
+    @template = new_template(source)
+    assert_equal Encoding::UTF_8, render.encoding
+    assert_equal "<p>caf\u{E9}</p>", render
   end
 
   def test_error_when_template_isnt_valid_utf8
@@ -260,5 +412,171 @@ class TestERBTemplate < ActiveSupport::TestCase
   def test_template_inspect
     @template = new_template("hello")
     assert_equal "#<ActionView::Template hello template locals=[]>", @template.inspect
+  end
+
+  def test_template_translate_location
+    highlight = "nomethoderror"
+    source = "<%= nomethoderror %>"
+    compiled = "'.freeze; @output_buffer.append=  nomethoderror ; @output_buffer.safe_append='\n"
+
+    spot = spot_highlight(compiled, highlight)
+    expected = spot_highlight(source, highlight, snippet: compiled)
+
+    assert_equal expected, new_template(source).translate_location(nil, spot)
+  end
+
+  def test_template_translate_location_with_multiline_code_source
+    highlight = "nomethoderror"
+    source = "<%=\ngood(\n nomethoderror\n) %>"
+    extracted_line = " nomethoderror\n"
+    compiled = "ValidatedOutputBuffer.wrap(@output_buffer, ({}), '\ngood(\n nomethoderror\n) '.freeze, true).safe_none_append=(\ngood(\n nomethoderror\n) );\n@output_buffer"
+
+    spot = spot_highlight(compiled, highlight, first_column: 1, first_lineno: 6, last_lineno: 6, snippet: extracted_line)
+    expected = spot_highlight(source, highlight, first_column: 1, first_lineno: 3, last_lineno: 3, snippet: extracted_line)
+
+    assert_equal expected, new_template(source).translate_location(nil, spot)
+  end
+
+  def test_template_translate_location_with_multibyte_string_before_highlight
+    highlight = "nope"
+    # ensure the byte offset is enough to make us miss the highlight if wrong
+    multibyte = String.new("\u{a5}\u{a5}\u{a5}\u{a5}\u{a5}\u{a5}\u{a5}", encoding: Encoding::UTF_8) # yen symbol
+    source = "#{multibyte}<%= nope %>"
+    compiled = "#{multibyte}'.freeze; @output_buffer.append=  nope ; @output_buffer.safe_append='\n"
+
+    spot = spot_highlight(compiled, highlight)
+    expected = spot_highlight(source, highlight, snippet: compiled)
+
+    assert_equal expected, new_template(source).translate_location(nil, spot)
+  end
+
+  def test_template_translate_location_no_match_in_compiled
+    highlight = "nomatch"
+    source = "<%= nomatch %>"
+    compiled = "this source does not contain the highlight, so the original spot is returned"
+
+    spot = spot_highlight(compiled, highlight, first_column: 50)
+
+    assert_equal spot, new_template(source).translate_location(nil, spot)
+  end
+
+  def test_template_translate_location_text_includes_highlight
+    highlight = "nomethoderror"
+    source = " nomethoderror <%= nomethoderror %>"
+    compiled = " nomethoderror '.freeze; @output_buffer.append=  nomethoderror ; @output_buffer.safe_append='\n"
+
+    spot = spot_highlight(compiled, highlight)
+    expected = spot_highlight(source, highlight, snippet: compiled)
+
+    assert_equal expected, new_template(source).translate_location(nil, spot)
+  end
+
+  def test_template_translate_location_space_separated_erb_tags
+    highlight = "nomethoderror"
+    source = "<%= goodcode %> <%= nomethoderror %>"
+    compiled = "'.freeze; @output_buffer.append=  goodcode ; @output_buffer.safe_append=' '.freeze; @output_buffer.append=  nomethoderror ; @output_buffer.safe_append='\n"
+
+    spot = spot_highlight(compiled, highlight)
+    expected = spot_highlight(source, highlight, snippet: compiled)
+
+    assert_equal expected, new_template(source).translate_location(nil, spot)
+  end
+
+  def test_template_translate_location_consecutive_erb_tags
+    highlight = "nomethoderror"
+    source = "<%= goodcode %><%= nomethoderror %>"
+    compiled = "'.freeze; @output_buffer.append=  goodcode ; @output_buffer.append=  nomethoderror ; @output_buffer.safe_append='\n"
+
+    spot = spot_highlight(compiled, highlight)
+    expected = spot_highlight(source, highlight, snippet: compiled)
+
+    assert_equal expected, new_template(source).translate_location(nil, spot)
+  end
+
+  def test_template_translate_location_repeated_highlight_in_compiled_template
+    highlight = "nomethoderror"
+    source = "<%= nomethoderror %>"
+    compiled = "ValidatedOutputBuffer.wrap(@output_buffer, ({}), ' nomethoderror '.freeze, true).safe_none_append=  nomethoderror ; @output_buffer.safe_append='\n"
+
+    spot = spot_highlight(compiled, highlight)
+    expected = spot_highlight(source, highlight, snippet: compiled)
+
+    assert_equal expected, new_template(source).translate_location(nil, spot)
+  end
+
+  def test_template_translate_location_flaky_pathological_template
+    highlight = "flakymethod"
+    source = "<%= flakymethod %> flakymethod <%= flakymethod " # fails on second call, no tailing %>
+    compiled = "ValidatedOutputBuffer.wrap(@output_buffer, ({}), ' flakymethod '.freeze, true).safe_none_append=( flakymethod );@output_buffer.safe_append=' flakymethod '.freeze;ValidatedOutputBuffer.wrap(@output_buffer, ({}), ' flakymethod '.freeze, true).safe_none_append=( flakymethod "
+
+    spot = spot_highlight(compiled, highlight)
+    expected = spot_highlight(source, highlight, snippet: compiled)
+
+    assert_equal expected, new_template(source).translate_location(nil, spot)
+  end
+
+  def test_html_templates_use_erb_implementation_by_default
+    @template = new_template("<p><%= hello %>", format: :html)
+
+    assert_equal "<p>Hello", render
+  end
+
+  def test_herb_compiles_html_templates
+    previous = ActionView::Template::Handlers::ERB.erb_implementation
+    ActionView::Base.erb_implementation = :herb
+    @template = new_template("<div><%= hello %>", format: :html)
+
+    exception = assert_raises(ActionView::SyntaxErrorInTemplate) { render }
+
+    assert_includes exception.cause.message, "Opening tag `<div>` at (1:1) doesn't have a matching closing tag"
+  ensure
+    ActionView::Base.erb_implementation = previous
+  end
+
+  def test_herb_syntax_error_is_located_in_the_template
+    previous = ActionView::Template::Handlers::ERB.erb_implementation
+    ActionView::Base.erb_implementation = :herb
+    @template = new_template("<p>one</p>\n<% end %>\n<p>three</p>\n", format: :html)
+
+    exception = assert_raises(ActionView::SyntaxErrorInTemplate) { render }
+    location = exception.backtrace_locations.first
+
+    assert_equal "2", exception.line_number
+    assert_equal "hello template", location.path
+    assert_equal 2, location.lineno
+  ensure
+    ActionView::Base.erb_implementation = previous
+  end
+
+  def test_herb_compiles_other_formats_through_erubi
+    previous = ActionView::Template::Handlers::ERB.erb_implementation
+    ActionView::Base.erb_implementation = :herb
+    @template = new_template("<div><%= hello %>", format: :text)
+
+    assert_equal "<div>Hello", render
+  ensure
+    ActionView::Base.erb_implementation = previous
+  end
+
+  def test_erb_implementation_accepts_symbols
+    previous = ActionView::Template::Handlers::ERB.erb_implementation
+
+    ActionView::Base.erb_implementation = :herb
+
+    assert_equal ActionView::Template::Handlers::ERB::Herb, ActionView::Template::Handlers::ERB.erb_implementation
+
+    ActionView::Base.erb_implementation = :erubi
+
+    assert_equal ActionView::Template::Handlers::ERB::Erubi, ActionView::Template::Handlers::ERB.erb_implementation
+  ensure
+    ActionView::Base.erb_implementation = previous
+  end
+
+  def test_erb_implementation_rejects_unknown_symbols
+    error = assert_raises(ArgumentError) do
+      ActionView::Base.erb_implementation = :haml
+    end
+
+    assert_includes error.message, ":haml"
   end
 end

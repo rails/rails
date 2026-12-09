@@ -10,12 +10,18 @@ module ActiveRecord
         super
 
         db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
-        @connection = ActiveRecord::Base.public_send(db_config.adapter_method, db_config.configuration_hash)
+        @connection = db_config.new_connection
       end
 
       def test_can_query
         result = @connection.select_all("SELECT 1")
         assert_equal [[1]], result.rows
+      end
+
+      def test_database_version_with_null_pool
+        assert_nothing_raised do
+          @connection.database_version
+        end
       end
 
       def test_async_fallback
@@ -31,6 +37,7 @@ module ActiveRecord
 
       def test_can_close
         @connection.close
+        assert_not @connection.active?
       end
     end
   end

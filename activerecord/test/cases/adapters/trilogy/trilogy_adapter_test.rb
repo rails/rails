@@ -4,62 +4,87 @@ require "cases/helper"
 require "support/ddl_helper"
 require "models/book"
 require "models/post"
-
-require "active_support/error_reporter/test_helper"
+require "timeout"
 
 class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
+  uses_transaction :test_timeout_in_transaction_doesnt_query_closed_connection,
+    :test_timeout_in_fixture_set_insertion_doesnt_query_closed_connection,
+    :test_timeout_without_referential_integrity_doesnt_query_closed_connection
+
   setup do
-    @conn = ActiveRecord::Base.connection
+    @conn = ActiveRecord::Base.lease_connection
   end
 
   test "connection_error" do
     error = assert_raises ActiveRecord::ConnectionNotEstablished do
-      ActiveRecord::Base.trilogy_connection(host: "invalid", port: 12345).connect!
+      ActiveRecord::ConnectionAdapters::TrilogyAdapter.new(host: "invalid", port: 12345).connect!
     end
     assert_kind_of ActiveRecord::ConnectionAdapters::NullPool, error.connection_pool
   end
 
+  test "timeout in transaction doesnt query closed connection" do
+    assert_timeout_and_remove_connection do
+      @conn.transaction do
+        @conn.execute("SELECT SLEEP(1)")
+      end
+    end
+  end
+
+  test "timeout in fixture set insertion doesnt query closed connection" do
+    fixtures = [
+      ["traffic_lights", [
+        { "location" => "US", "state" => ["NY"], "long_state" => ["a"] },
+      ]]
+    ] * 2000
+
+    assert_timeout_and_remove_connection do
+      @conn.insert_fixtures_set(fixtures)
+    end
+  end
+
+  test "timeout without referential integrity doesnt query closed connection" do
+    assert_timeout_and_remove_connection do
+      @conn.disable_referential_integrity do
+        @conn.execute("SELECT SLEEP(1)")
+      end
+    end
+  end
+
   test "#explain for one query" do
     explain = @conn.explain("select * from posts")
-    assert_match %(possible_keys), explain
+    assert_match %r(posts), explain
   end
 
   test "#adapter_name answers name" do
     assert_equal "Trilogy", @conn.adapter_name
   end
 
-  test "#supports_json answers true without Maria DB and greater version" do
-    assert @conn.supports_json?
-  end
-
-  test "#supports_json answers false without Maria DB and lesser version" do
-    database_version = @conn.class::Version.new("5.0.0", nil)
-
-    @conn.stub(:database_version, database_version) do
-      assert_equal false, @conn.supports_json?
+  test "#supports_json answers true without Maria DB" do
+    @conn.stub(:mariadb?, false) do
+      assert_true @conn.supports_json?
     end
   end
 
   test "#supports_json answers false with Maria DB" do
     @conn.stub(:mariadb?, true) do
-      assert_equal false, @conn.supports_json?
+      assert_false @conn.supports_json?
     end
   end
 
   test "#supports_comments? answers true" do
-    assert @conn.supports_comments?
+    assert_predicate @conn, :supports_comments?
   end
 
   test "#supports_comments_in_create? answers true" do
-    assert @conn.supports_comments_in_create?
+    assert_predicate @conn, :supports_comments_in_create?
   end
 
   test "#supports_savepoints? answers true" do
-    assert @conn.supports_savepoints?
+    assert_predicate @conn, :supports_savepoints?
   end
 
   test "#requires_reloading? answers false" do
-    assert_equal false, @conn.requires_reloading?
+    assert_false @conn.requires_reloading?
   end
 
   test "#native_database_types answers known types" do
@@ -91,28 +116,28 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
   end
 
   test "#active? answers true with connection" do
-    assert @conn.active?
+    assert_predicate @conn, :active?
   end
 
   test "#active? answers false with connection and exception" do
-    @conn.send(:connection).stub(:ping, -> { raise ::Trilogy::BaseError.new }) do
-      assert_equal false, @conn.active?
+    @conn.instance_variable_get(:@raw_connection).stub(:ping, -> { raise ::Trilogy::BaseError.new }) do
+      assert_false @conn.active?
     end
   end
 
   test "#reconnect answers new connection with existing connection" do
-    old_connection = @conn.send(:connection)
+    old_connection = @conn.instance_variable_get(:@raw_connection)
     @conn.reconnect!
-    connection = @conn.send(:connection)
+    connection = @conn.instance_variable_get(:@raw_connection)
 
     assert_instance_of Trilogy, connection
     assert_not_equal old_connection, connection
   end
 
   test "#reset answers new connection with existing connection" do
-    old_connection = @conn.send(:connection)
+    old_connection = @conn.instance_variable_get(:@raw_connection)
     @conn.reset!
-    connection = @conn.send(:connection)
+    connection = @conn.instance_variable_get(:@raw_connection)
 
     assert_instance_of Trilogy, connection
     assert_not_equal old_connection, connection
@@ -120,7 +145,7 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
 
   test "#disconnect makes adapter inactive with connection" do
     @conn.disconnect!
-    assert_equal false, @conn.active?
+    assert_false @conn.active?
   end
 
   test "#disconnect answers nil with connection" do
@@ -133,11 +158,11 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
 
   test "#discard makes adapter inactive with connection" do
     @conn.discard!
-    assert_equal false, @conn.active?
+    assert_false @conn.active?
   end
 
   test "#exec_query fails with invalid query" do
-    error = assert_raises ActiveRecord::StatementInvalid, match: /'activerecord_unittest.bogus' doesn't exist/ do
+    error = assert_raises ActiveRecord::StatementInvalid, match: /'#{Regexp.escape(@conn.current_database)}\.bogus' doesn't exist/ do
       @conn.exec_query "SELECT * FROM bogus;"
     end
     assert_equal @conn.pool, error.connection_pool
@@ -149,7 +174,7 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
   end
 
   test "#execute fails with invalid query" do
-    error = assert_raises ActiveRecord::StatementInvalid, match: /Table 'activerecord_unittest.bogus' doesn't exist/ do
+    error = assert_raises ActiveRecord::StatementInvalid, match: /Table '#{Regexp.escape(@conn.current_database)}\.bogus' doesn't exist/ do
       @conn.execute "SELECT * FROM bogus;"
     end
     assert_equal @conn.pool, error.connection_pool
@@ -165,67 +190,51 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
 
   test "#select_all when query cache is enabled fires the same notification payload for uncached and cached queries" do
     @conn.cache do
-      event_fired = false
-      subscription = ->(name, start, finish, id, payload) {
-        event_fired = true
-
-        # First, we test keys that are defined by default by the AbstractAdapter
-        assert_includes payload, :sql
-        assert_equal "SELECT * FROM posts", payload[:sql]
-
-        assert_includes payload, :name
-        assert_equal "uncached query", payload[:name]
-
-        assert_includes payload, :connection
-        assert_equal @conn, payload[:connection]
-
-        assert_includes payload, :binds
-        assert_equal [], payload[:binds]
-
-        assert_includes payload, :type_casted_binds
-        assert_equal [], payload[:type_casted_binds]
-
-        # :stament_name is always nil and never set 🤷‍♂️
-        assert_includes payload, :statement_name
-        assert_nil payload[:statement_name]
-
-        assert_not_includes payload, :cached
-      }
-      ActiveSupport::Notifications.subscribed(subscription, "sql.active_record") do
+      notification = assert_notification("sql.active_record", name: "uncached query") do
         @conn.select_all "SELECT * FROM posts", "uncached query"
       end
-      assert event_fired
+      payload = notification.payload
 
-      event_fired = false
-      subscription = ->(name, start, finish, id, payload) {
-        event_fired = true
+      # First, we test keys that are defined by default by the AbstractAdapter
+      assert_includes payload, :sql
+      assert_equal "SELECT * FROM posts", payload[:sql]
 
-        # First, we test keys that are defined by default by the AbstractAdapter
-        assert_includes payload, :sql
-        assert_equal "SELECT * FROM posts", payload[:sql]
+      assert_includes payload, :connection
+      assert_equal @conn, payload[:connection]
 
-        assert_includes payload, :name
-        assert_equal "cached query", payload[:name]
+      assert_includes payload, :binds
+      assert_equal [], payload[:binds]
 
-        assert_includes payload, :connection
-        assert_equal @conn, payload[:connection]
+      assert_includes payload, :type_casted_binds
+      assert_equal [], payload[:type_casted_binds]
 
-        assert_includes payload, :binds
-        assert_equal [], payload[:binds]
+      assert_nil payload[:statement_name]
 
-        assert_includes payload, :type_casted_binds
-        assert_equal [], payload[:type_casted_binds].is_a?(Proc) ? payload[:type_casted_binds].call : payload[:type_casted_binds]
+      assert_not_includes payload, :cached
 
-        # Rails does not include :stament_name for cached queries 🤷‍♂️
-        assert_not_includes payload, :statement_name
-
-        assert_includes payload, :cached
-        assert_equal true, payload[:cached]
-      }
-      ActiveSupport::Notifications.subscribed(subscription, "sql.active_record") do
+      notification = assert_notification("sql.active_record", name: "cached query") do
         @conn.select_all "SELECT * FROM posts", "cached query"
       end
-      assert event_fired
+      payload = notification.payload
+
+      # First, we test keys that are defined by default by the AbstractAdapter
+      assert_includes payload, :sql
+      assert_equal "SELECT * FROM posts", payload[:sql]
+
+      assert_includes payload, :connection
+      assert_equal @conn, payload[:connection]
+
+      assert_includes payload, :binds
+      assert_equal [], payload[:binds]
+
+      assert_includes payload, :type_casted_binds
+      assert_equal [], payload[:type_casted_binds].is_a?(Proc) ? payload[:type_casted_binds].call : payload[:type_casted_binds]
+
+      # Rails does not include :statement_name for cached queries 🤷‍♂️
+      assert_not_includes payload, :statement_name
+
+      assert_includes payload, :cached
+      assert_true payload[:cached]
     end
   end
 
@@ -249,7 +258,6 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
       columns: ["author_id"],
       lengths: {},
       orders: {},
-      opclasses: {},
       where: nil,
       type: nil,
       using: :btree,
@@ -264,7 +272,6 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
         columns: index.columns,
         lengths: index.lengths,
         orders: index.orders,
-        opclasses: index.opclasses,
         where: index.where,
         type: index.type,
         using: index.using,
@@ -279,47 +286,40 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
     assert_equal [], @conn.indexes("users")
   end
 
-  test "#begin_db_transaction answers empty result" do
-    result = @conn.begin_db_transaction
-    assert_equal [], result.rows
-
-    # rollback transaction so it doesn't bleed into other tests
-    @conn.rollback_db_transaction
-  end
-
   test "#begin_db_transaction raises error" do
     error = Class.new(Exception)
     assert_raises error do
-      @conn.stub(:raw_execute, -> (*) { raise error }) do
+      @conn.stub(:perform_query, -> (*) { raise error }) do
         @conn.begin_db_transaction
       end
     end
 
     # rollback transaction so it doesn't bleed into other tests
     @conn.rollback_db_transaction
-  end
-
-  test "#commit_db_transaction answers empty result" do
-    result = @conn.commit_db_transaction
-    assert_equal [], result.rows
+  ensure
+    @conn.singleton_class.send(:remove_method, :perform_query)
   end
 
   test "#commit_db_transaction raises error" do
     error = Class.new(Exception)
     assert_raises error do
-      @conn.stub(:raw_execute, -> (*) { raise error }) do
+      @conn.stub(:perform_query, -> (*) { raise error }) do
         @conn.commit_db_transaction
       end
     end
+  ensure
+    @conn.singleton_class.send(:remove_method, :perform_query)
   end
 
   test "#rollback_db_transaction raises error" do
     error = Class.new(Exception)
     assert_raises error do
-      @conn.stub(:raw_execute, -> (*) { raise error }) do
+      @conn.stub(:perform_query, -> (*) { raise error }) do
         @conn.rollback_db_transaction
       end
     end
+  ensure
+    @conn.singleton_class.send(:remove_method, :perform_query)
   end
 
   test "#select_value returns a single value" do
@@ -339,54 +339,70 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
     ActiveRecord::Base.establish_connection(
       db_config.configuration_hash.merge("read_timeout" => 1)
     )
-    connection = ActiveRecord::Base.connection
+    connection = ActiveRecord::Base.lease_connection
 
     error = assert_raises(ActiveRecord::AdapterTimeout) do
       connection.execute("SELECT SLEEP(2)")
     end
     assert_kind_of ActiveRecord::QueryAborted, error
-    assert_equal Trilogy::TimeoutError, error.cause.class
+    assert_equal Trilogy::TimeoutError, driver_error_class(error)
     assert_equal connection.pool, error.connection_pool
   ensure
     ActiveRecord::Base.establish_connection :arunit
   end
 
-  # Create a temporary subscription to verify notification is sent.
-  # Optionally verify the notification payload includes expected types.
-  def assert_notification(notification, expected_payload = {}, &block)
-    notification_sent = false
+  test "socket has precedence over host" do
+    error = assert_raises ActiveRecord::ConnectionNotEstablished do
+      ActiveRecord::ConnectionAdapters::TrilogyAdapter.new(host: "invalid", port: 12345, socket: "/var/invalid.sock").connect!
+    end
+    assert_includes error.message, "/var/invalid.sock"
+  end
 
-    subscription = lambda do |*args|
-      notification_sent = true
-      event = ActiveSupport::Notifications::Event.new(*args)
-
-      expected_payload.each do |key, value|
-        assert(
-          value === event.payload[key],
-          "Expected notification payload[:#{key}] to match #{value.inspect}, but got #{event.payload[key].inspect}."
-        )
+  test "EPIPE raises ActiveRecord::ConnectionFailed" do
+    assert_raises(ActiveRecord::ConnectionFailed) do
+      @conn.raw_connection.stub(:query, -> (*) { raise Trilogy::SyscallError::EPIPE }) do
+        @conn.execute("SELECT 1")
       end
     end
-
-    ActiveSupport::Notifications.subscribed(subscription, notification) do
-      block.call if block_given?
-    end
-
-    assert notification_sent, "#{notification} notification was not sent"
   end
 
-  # Create a temporary subscription to verify notification was not sent.
-  def assert_no_notification(notification, &block)
-    notification_sent = false
-
-    subscription = lambda do |*args|
-      notification_sent = true
+  test "ETIMEDOUT raises ActiveRecord::ConnectionFailed" do
+    assert_raises(ActiveRecord::ConnectionFailed) do
+      @conn.raw_connection.stub(:query, -> (*) { raise Trilogy::SyscallError::ETIMEDOUT }) do
+        @conn.execute("SELECT 1")
+      end
     end
-
-    ActiveSupport::Notifications.subscribed(subscription, notification) do
-      block.call if block_given?
-    end
-
-    assert_not notification_sent, "#{notification} notification was sent"
   end
+
+  test "ECONNREFUSED raises ActiveRecord::ConnectionFailed" do
+    assert_raises(ActiveRecord::ConnectionFailed) do
+      @conn.raw_connection.stub(:query, -> (*) { raise Trilogy::SyscallError::ECONNREFUSED }) do
+        @conn.execute("SELECT 1")
+      end
+    end
+  end
+
+  test "ECONNRESET raises ActiveRecord::ConnectionFailed" do
+    assert_raises(ActiveRecord::ConnectionFailed) do
+      @conn.raw_connection.stub(:query, -> (*) { raise Trilogy::SyscallError::ECONNRESET }) do
+        @conn.execute("SELECT 1")
+      end
+    end
+  end
+
+  test "setting prepared_statements to true raises" do
+    assert_raises ArgumentError do
+      ActiveRecord::ConnectionAdapters::TrilogyAdapter.new(prepared_statements: true).connect!
+    end
+  end
+
+  private
+    def assert_timeout_and_remove_connection(&block)
+      assert_raises(Timeout::Error) do
+        Timeout.timeout(0.1, &block)
+      end
+    ensure
+      ActiveRecord::Base.connection_pool.remove(@conn) if @conn
+      @conn = nil
+    end
 end

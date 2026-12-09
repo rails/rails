@@ -35,6 +35,12 @@ class PostgresqlInvertibleMigrationTest < ActiveRecord::PostgreSQLTestCase
     end
   end
 
+  class RenameEnumValueMigration < SilentMigration
+    def change
+      rename_enum_value :color, from: "blue", to: "red"
+    end
+  end
+
   class AddAndValidateCheckConstraint < SilentMigration
     def change
       add_check_constraint :settings, "value >= 0", name: "positive_value", validate: false
@@ -49,8 +55,14 @@ class PostgresqlInvertibleMigrationTest < ActiveRecord::PostgreSQLTestCase
     end
   end
 
+  class RemoveIdentityColumnMigration < SilentMigration
+    def change
+      remove_column :settings, :number, :bigint, identity: true
+    end
+  end
+
   setup do
-    @connection = ActiveRecord::Base.connection
+    @connection = ActiveRecord::Base.lease_connection
   end
 
   teardown do
@@ -79,7 +91,7 @@ class PostgresqlInvertibleMigrationTest < ActiveRecord::PostgreSQLTestCase
     CreateEnumMigration.new.migrate(:up)
 
     assert @connection.column_exists?(:enums, :best_color, sql_type: "color", default: "blue", null: false)
-    assert_equal [["color", "blue,green"]], @connection.enum_types
+    assert_equal [["color", ["blue", "green"]]], @connection.enum_types
 
     CreateEnumMigration.new.migrate(:down)
 
@@ -94,7 +106,18 @@ class PostgresqlInvertibleMigrationTest < ActiveRecord::PostgreSQLTestCase
     assert_equal [], @connection.enum_types
 
     DropEnumMigration.new.migrate(:down)
-    assert_equal [["color", "blue,green"]], @connection.enum_types
+    assert_equal [["color", ["blue", "green"]]], @connection.enum_types
+  end
+
+  def test_migrate_revert_rename_enum_value
+    CreateEnumMigration.new.migrate(:up)
+    assert_equal [["color", ["blue", "green"]]], @connection.enum_types
+
+    RenameEnumValueMigration.new.migrate(:up)
+    assert_equal [["color", ["red", "green"]]], @connection.enum_types
+
+    RenameEnumValueMigration.new.migrate(:down)
+    assert_equal [["color", ["blue", "green"]]], @connection.enum_types
   end
 
   def test_migrate_revert_add_and_validate_check_constraint
@@ -118,5 +141,17 @@ class PostgresqlInvertibleMigrationTest < ActiveRecord::PostgreSQLTestCase
     assert @connection.foreign_key_exists?(:bars, :foos)
     AddAndValidateForeignKey.new.migrate(:down)
     assert_not @connection.foreign_key_exists?(:bars, :foos)
+  end
+
+  def test_migrate_revert_remove_identity_column
+    @connection.create_table(:settings) do |t|
+      t.bigint :number, identity: true
+    end
+
+    RemoveIdentityColumnMigration.new.migrate(:up)
+    assert_not @connection.column_exists?(:settings, :number)
+
+    RemoveIdentityColumnMigration.new.migrate(:down)
+    assert_predicate @connection.columns(:settings).find { |column| column.name == "number" }, :identity?
   end
 end

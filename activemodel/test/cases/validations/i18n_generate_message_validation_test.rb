@@ -39,7 +39,7 @@ class I18nGenerateMessageValidationTest < ActiveModel::TestCase
 
   # validates_confirmation_of: generate_message(attr_name, :confirmation, message: custom_message)
   def test_generate_message_confirmation_with_default_message
-    assert_equal "doesn’t match Title", @person.errors.generate_message(:title, :confirmation)
+    assert_equal "doesn't match Title", @person.errors.generate_message(:title, :confirmation)
   end
 
   def test_generate_message_confirmation_with_custom_message
@@ -57,7 +57,7 @@ class I18nGenerateMessageValidationTest < ActiveModel::TestCase
 
   # add_on_empty: generate_message(attr, :empty, message: custom_message)
   def test_generate_message_empty_with_default_message
-    assert_equal "can’t be empty", @person.errors.generate_message(:title, :empty)
+    assert_equal "can't be empty", @person.errors.generate_message(:title, :empty)
   end
 
   def test_generate_message_empty_with_custom_message
@@ -66,7 +66,7 @@ class I18nGenerateMessageValidationTest < ActiveModel::TestCase
 
   # validates_presence_of: generate_message(attr, :blank, message: custom_message)
   def test_generate_message_blank_with_default_message
-    assert_equal "can’t be blank", @person.errors.generate_message(:title, :blank)
+    assert_equal "can't be blank", @person.errors.generate_message(:title, :blank)
   end
 
   def test_generate_message_blank_with_custom_message
@@ -148,5 +148,17 @@ class I18nGenerateMessageValidationTest < ActiveModel::TestCase
 
   def test_generate_message_even_with_default_message
     assert_equal "must be even", @person.errors.generate_message(:title, :even, value: "title", count: 10)
+  end
+
+  def test_generate_message_without_translation_lists_every_key_considered
+    message = @person.errors.generate_message(:title, :unknown, value: "title")
+
+    %w[
+      activemodel.errors.models.person.attributes.title.unknown
+      activemodel.errors.models.person.unknown
+      activemodel.errors.messages.unknown
+      errors.attributes.title.unknown
+      errors.messages.unknown
+    ].each { |key| assert_includes message, "en.#{key}" }
   end
 end

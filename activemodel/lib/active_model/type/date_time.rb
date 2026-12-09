@@ -2,43 +2,45 @@
 
 module ActiveModel
   module Type
-    # = Active Model \DateTime \Type
+    # Active Model \DateTime \Type
+    # ============================
     #
     # Attribute type to represent dates and times. It is registered under the
-    # +:datetime+ key.
+    # `:datetime` key.
     #
-    #   class Event
-    #     include ActiveModel::Attributes
+    # ```
+    # class Event
+    #   include ActiveModel::Attributes
     #
-    #     attribute :start, :datetime
-    #   end
+    #   attribute :start, :datetime
+    # end
     #
-    #   event = Event.new
-    #   event.start = "Wed, 04 Sep 2013 03:00:00 EAT"
+    # event = Event.new
+    # event.start = "Wed, 04 Sep 2013 03:00:00 EAT"
     #
-    #   event.start.class # => Time
-    #   event.start.year  # => 2013
-    #   event.start.month # => 9
-    #   event.start.day   # => 4
-    #   event.start.hour  # => 3
-    #   event.start.min   # => 0
-    #   event.start.sec   # => 0
-    #   event.start.zone  # => "EAT"
+    # event.start.class # => Time
+    # event.start.year  # => 2013
+    # event.start.month # => 9
+    # event.start.day   # => 4
+    # event.start.hour  # => 0
+    # event.start.min   # => 0
+    # event.start.sec   # => 0
+    # event.start.zone  # => "UTC"
+    # ```
     #
-    # String values are parsed using the ISO 8601 datetime format. Partial
-    # time-only formats are also accepted.
-    #
-    #   event.start = "06:07:08+09:00"
-    #   event.start.utc # => 1999-12-31 21:07:08 UTC
+    # String values are parsed using the ISO 8601 datetime format. Use the
+    # `:time` type instead to parse partial time-only values.
     #
     # The degree of sub-second precision can be customized when declaring an
     # attribute:
     #
-    #   class Event
-    #     include ActiveModel::Attributes
+    # ```
+    # class Event
+    #   include ActiveModel::Attributes
     #
-    #     attribute :start, :datetime, precision: 4
-    #   end
+    #   attribute :start, :datetime, precision: 4
+    # end
+    # ```
     class DateTime < Value
       include Helpers::Timezone
       include Helpers::AcceptsMultiparameterTime.new(
@@ -48,6 +50,14 @@ module ActiveModel
 
       def type
         :datetime
+      end
+
+      def mutable? # :nodoc:
+        # Time#zone can be mutated by #utc or #localtime
+        # However when serializing the time zone will always
+        # be coerced and even if the zone was mutated Time instances
+        # remain equal, so we don't need to implement `#changed_in_place?`
+        true
       end
 
       private

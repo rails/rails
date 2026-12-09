@@ -2,6 +2,8 @@
 
 require "abstract_unit"
 require "controller/fake_models"
+require "support/etag_helper"
+require "test_renderable"
 
 class TestControllerWithExtraEtags < ActionController::Base
   self.view_paths = [ActionView::FixtureResolver.new(
@@ -72,7 +74,7 @@ class InheritedRenderTestController < ImplicitRenderTestController
 end
 
 class TestController < ActionController::Base
-  protect_from_forgery
+  protect_from_forgery with: :null_session
 
   before_action :set_variable_for_layout
 
@@ -176,6 +178,11 @@ class TestController < ActionController::Base
 
   def conditional_hello_with_expires_in_with_stale_if_error
     expires_in 1.minute, public: true, stale_if_error: 5.minutes
+    render action: "hello_world"
+  end
+
+  def conditional_hello_with_expires_in_with_immutable
+    expires_in 1.minute, public: true, immutable: true
     render action: "hello_world"
   end
 
@@ -363,6 +370,10 @@ class MetalTestController < ActionController::Metal
   def accessing_logger_in_template
     render inline: "<%= logger.class %>"
   end
+
+  def render_renderable
+    render renderable: TestRenderable.new, locals: params.fetch(:locals, {})
+  end
 end
 
 class ExpiresInRenderTest < ActionController::TestCase
@@ -440,6 +451,11 @@ class ExpiresInRenderTest < ActionController::TestCase
   def test_expires_in_header_with_stale_if_error
     get :conditional_hello_with_expires_in_with_stale_if_error
     assert_equal "max-age=60, public, stale-if-error=300", @response.headers["Cache-Control"]
+  end
+
+  def test_expires_in_header_with_immutable
+    get :conditional_hello_with_expires_in_with_immutable
+    assert_equal "max-age=60, public, immutable", @response.headers["Cache-Control"]
   end
 
   def test_expires_in_header_with_additional_headers
@@ -656,6 +672,7 @@ end
 class EtagRenderTest < ActionController::TestCase
   tests TestControllerWithExtraEtags
   include TemplateModificationHelper
+  include EtagHelper
 
   def test_strong_etag
     @request.if_none_match = strong_etag(["strong", "ab", :cde, [:f]])
@@ -682,6 +699,21 @@ class EtagRenderTest < ActionController::TestCase
 
     @request.if_none_match = %("nomatch")
     get :fresh
+    assert_response :success
+  end
+
+  def test_query_conditional_request
+    query :fresh
+    assert_response :success
+    assert_not_nil etag = @response.etag
+
+    @request.if_none_match = etag
+    query :fresh
+    assert_response :not_modified
+    assert_predicate @response.body, :blank?
+
+    @request.if_none_match = %("nomatch")
+    query :fresh
     assert_response :success
   end
 
@@ -728,15 +760,6 @@ class EtagRenderTest < ActionController::TestCase
       assert_not_equal etag, @response.etag
     end
   end
-
-  private
-    def weak_etag(record)
-      "W/#{strong_etag record}"
-    end
-
-    def strong_etag(record)
-      %("#{ActiveSupport::Digest.hexdigest(ActiveSupport::Cache.expand_cache_key(record))}")
-    end
 end
 
 class NamespacedEtagRenderTest < ActionController::TestCase
@@ -789,6 +812,16 @@ class MetalRenderTest < ActionController::TestCase
   def test_access_to_logger_in_view
     get :accessing_logger_in_template
     assert_equal "NilClass", @response.body
+  end
+
+  def test_render_renderable
+    get :render_renderable
+
+    assert_equal "Hello, World!", @response.body
+
+    get :render_renderable, params: { locals: { name: "Local" } }
+
+    assert_equal "Hello, Local!", @response.body
   end
 end
 
@@ -881,10 +914,6 @@ class HeadRenderTest < ActionController::TestCase
     with_routing do |set|
       set.draw do
         resources :customers
-
-        ActionDispatch.deprecator.silence do
-          get ":controller/:action"
-        end
       end
 
       get :head_with_location_object
@@ -1000,14 +1029,23 @@ class LiveHeadRenderTest < ActionController::TestCase
 
     @response.stream.on_error { flunk "action should not raise any errors" }
     sleep 0.2
+    pass
   end
 end
 
 class HttpCacheForeverTest < ActionController::TestCase
   class HttpCacheForeverController < ActionController::Base
     def cache_me_forever
-      http_cache_forever(public: params[:public]) do
+      last_modified = params[:last_modified] && Time.iso8601(params[:last_modified])
+      http_cache_forever(public: params[:public], last_modified: last_modified) do
         render plain: "hello"
+      end
+    end
+
+    def cache_me_forever_with_local_last_modified
+      last_modified = Time.new(2011, 1, 1, 9, 0, 0, "+09:00")
+      http_cache_forever(last_modified: last_modified) do
+        render plain: last_modified.utc_offset.to_s
       end
     end
   end
@@ -1017,7 +1055,7 @@ class HttpCacheForeverTest < ActionController::TestCase
   def test_cache_with_public
     get :cache_me_forever, params: { public: true }
     assert_response :ok
-    assert_equal "max-age=#{100.years}, public", @response.headers["Cache-Control"]
+    assert_equal "max-age=#{100.years}, public, immutable", @response.headers["Cache-Control"]
     assert_not_nil @response.etag
     assert_predicate @response, :weak_etag?
   end
@@ -1025,7 +1063,7 @@ class HttpCacheForeverTest < ActionController::TestCase
   def test_cache_with_private
     get :cache_me_forever
     assert_response :ok
-    assert_equal "max-age=#{100.years}, private", @response.headers["Cache-Control"]
+    assert_equal "max-age=#{100.years}, private, immutable", @response.headers["Cache-Control"]
     assert_not_nil @response.etag
     assert_predicate @response, :weak_etag?
   end
@@ -1037,6 +1075,20 @@ class HttpCacheForeverTest < ActionController::TestCase
     @request.if_modified_since = @response.headers["Last-Modified"]
     get :cache_me_forever
     assert_response :not_modified
+  end
+
+  def test_cache_response_code_with_last_modified
+    now = Time.now
+    get :cache_me_forever, params: { last_modified: now.iso8601 }
+    assert_response :ok
+    assert_equal now.utc.httpdate, @response.headers["Last-Modified"]
+  end
+
+  def test_cache_does_not_convert_the_given_last_modified_to_utc_in_place
+    get :cache_me_forever_with_local_last_modified
+    assert_response :ok
+    assert_equal "Sat, 01 Jan 2011 00:00:00 GMT", @response.headers["Last-Modified"]
+    assert_equal "32400", @response.body
   end
 
   def test_cache_response_code_with_etag

@@ -53,6 +53,11 @@ class TestCaseTest < ActionController::TestCase
       render plain: request.body.read
     end
 
+    def render_body_encoding
+      request.body.rewind
+      render plain: request.body.read.encoding.name
+    end
+
     def test_params
       render plain: ::JSON.dump(params.to_unsafe_h)
     end
@@ -132,13 +137,7 @@ class TestCaseTest < ActionController::TestCase
       send_file(__FILE__)
     end
 
-    def redirect_to_same_controller
-      redirect_to controller: "test", action: "test_uri", id: 5
-    end
 
-    def redirect_to_different_controller
-      redirect_to controller: "fail", id: 5
-    end
 
     def create
       head :created, location: "/resource"
@@ -190,11 +189,16 @@ class TestCaseTest < ActionController::TestCase
     super
     @controller = TestController.new
     @request.delete_header "PATH_INFO"
-    @routes = ActionDispatch::Routing::RouteSet.new.tap do |r|
-      r.draw do
-        ActionDispatch.deprecator.silence do
-          get ":controller(/:action(/:id))"
+    @routes = ActionDispatch::Routing::RouteSet.new.tap do |set|
+      actions = TestController.action_methods
+      set.draw do
+        actions.each do |action|
+          match "test_case_test/test/#{action}(/:id)",
+            to: "test_case_test/test##{action}", via: :all
         end
+
+        get "content", to: "content#index"
+        get "controller/action(/:id)", to: "controller#action"
       end
     end
   end
@@ -259,7 +263,7 @@ class TestCaseTest < ActionController::TestCase
 
     post :test_params, params: { foo: klass.new }
 
-    assert_equal JSON.parse(@response.body)["foo"], "bar"
+    assert_equal "bar", JSON.parse(@response.body)["foo"]
   end
 
   def test_body_stream
@@ -268,6 +272,14 @@ class TestCaseTest < ActionController::TestCase
     post :render_body, params: params.dup
 
     assert_equal params.to_query, @response.body
+  end
+
+  def test_body_stream_is_binary
+    params = Hash[:page, { name: "page name" }, "some key", 123]
+
+    post :render_body_encoding, params: params.dup
+
+    assert_equal Encoding::BINARY.name, @response.body
   end
 
   def test_document_body_and_params_with_post
@@ -288,6 +300,25 @@ class TestCaseTest < ActionController::TestCase
   def test_head
     head :test_params
     assert_equal 200, @response.status
+  end
+
+  def test_query
+    query :test_params, params: { foo: "bar" }
+    assert_equal 200, @response.status
+    assert_equal "QUERY", @request.request_method
+    parsed_params = ::JSON.parse(@response.body)
+    assert_equal "bar", parsed_params["foo"]
+  end
+
+  def test_query_sends_params_as_request_body
+    query :test_request_parameters, params: { foo: "bar" }
+    assert_match "foo", @response.body
+    assert_match "bar", @response.body
+  end
+
+  def test_query_does_not_populate_query_string
+    query :test_query_parameters, params: { foo: "bar" }
+    assert_equal({}, ::JSON.parse(@response.body))
   end
 
   def test_process_without_flash
@@ -419,13 +450,7 @@ class TestCaseTest < ActionController::TestCase
     process :test_xml_output, params: { response_as: "text/html" }
 
     # <area> auto-closes, so the <p> becomes a sibling
-    if defined?(JRUBY_VERSION)
-      # https://github.com/sparklemotion/nokogiri/issues/1653
-      # HTML parser "fixes" "broken" markup in slightly different ways
-      assert_select "root > map > area + p"
-    else
-      assert_select "root > area + p"
-    end
+    assert_select "root > area + p"
   end
 
   def test_should_not_impose_childless_html_tags_in_xml
@@ -607,11 +632,25 @@ class TestCaseTest < ActionController::TestCase
     assert_equal "application/json", parsed_env["CONTENT_TYPE"]
   end
 
+  test "blank Content-Type header" do
+    @request.headers["Content-Type"] = ""
+    assert_raises(ActionDispatch::Http::MimeNegotiation::InvalidType) do
+      get :test_headers
+    end
+  end
+
+  test "nil Content-Type header with post request" do
+    @request.headers["Content-Type"] = nil
+    assert_raises(match: /Unknown Content-Type/) do
+      post :render_body
+    end
+  end
+
   def test_using_as_json_sets_request_content_type_to_json
     post :render_body, params: { bool_value: true, str_value: "string", num_value: 2 }, as: :json
 
     assert_equal "application/json", @request.headers["CONTENT_TYPE"]
-    assert_equal true, @request.request_parameters["bool_value"]
+    assert_true @request.request_parameters["bool_value"]
     assert_equal "string", @request.request_parameters["str_value"]
     assert_equal 2, @request.request_parameters["num_value"]
   end
@@ -669,10 +708,6 @@ class TestCaseTest < ActionController::TestCase
     with_routing do |set|
       set.draw do
         get "file/*path", to: "test_case_test/test#test_params"
-
-        ActionDispatch.deprecator.silence do
-          get ":controller/:action"
-        end
       end
 
       get :test_params, params: { path: ["hello", "world"] }
@@ -1088,13 +1123,7 @@ class ResponseDefaultHeadersTest < ActionController::TestCase
     super
     @controller = TestController.new
     @request.env["PATH_INFO"] = nil
-    @routes = ActionDispatch::Routing::RouteSet.new.tap do |r|
-      r.draw do
-        ActionDispatch.deprecator.silence do
-          get ":controller(/:action(/:id))"
-        end
-      end
-    end
+    @routes = ActionDispatch::Routing::RouteSet.new
   end
 
   test "response contains default headers" do
@@ -1139,7 +1168,7 @@ module EngineControllerTests
 
     def test_engine_controller_route
       get :index
-      assert_equal @response.body, "bar"
+      assert_equal "bar", @response.body
     end
   end
 
@@ -1152,7 +1181,7 @@ module EngineControllerTests
 
     def test_engine_controller_route
       get :index
-      assert_equal @response.body, "bar"
+      assert_equal "bar", @response.body
     end
   end
 end
@@ -1220,13 +1249,7 @@ class AnonymousControllerTest < ActionController::TestCase
       end
     end.new
 
-    @routes = ActionDispatch::Routing::RouteSet.new.tap do |r|
-      r.draw do
-        ActionDispatch.deprecator.silence do
-          get ":controller(/:action(/:id))"
-        end
-      end
-    end
+    @routes = ActionDispatch::Routing::RouteSet.new
   end
 
   def test_controller_name

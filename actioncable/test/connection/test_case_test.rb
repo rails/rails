@@ -47,6 +47,14 @@ class ConnectionSimpleTest < ActionCable::Connection::TestCase
     assert_equal "456", connection.user_id
   end
 
+  def test_plain_cookie_with_explicit_value_and_string_key
+    cookies["user_id"] = { "value" => "456" }
+
+    connect
+
+    assert_equal "456", connection.user_id
+  end
+
   def test_disconnect
     cookies["user_id"] = "456"
 
@@ -133,6 +141,14 @@ class EncryptedCookiesConnectionTest < ActionCable::Connection::TestCase
     assert_equal "456", connection.user_id
   end
 
+  def test_connected_with_encrypted_cookies_with_explicit_value_and_symbol_key
+    cookies.encrypted["user_id"] = { value: "456" }
+
+    connect
+
+    assert_equal "456", connection.user_id
+  end
+
   def test_connection_rejected
     assert_reject_connection { connect }
   end
@@ -193,5 +209,26 @@ class EnvConnectionTest < ActionCable::Connection::TestCase
 
   def test_connection_rejected
     assert_reject_connection { connect }
+  end
+end
+
+class BroadcastingConnection < ActionCable::Connection::Base
+  identified_by :user_id
+
+  def connect
+    self.user_id = request.params[:user_id]
+    broadcast "presence", { user_id: user_id }
+  end
+end
+
+class BroadcastingConnectionTest < ActionCable::Connection::TestCase
+  include ActionCable::TestHelper
+
+  tests BroadcastingConnection
+
+  def test_broadcast_on_connect
+    assert_broadcast_on("presence", user_id: "42") do
+      connect params: { user_id: 42 }
+    end
   end
 end

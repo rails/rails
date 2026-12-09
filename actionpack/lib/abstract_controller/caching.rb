@@ -11,11 +11,11 @@ module AbstractController
 
     module ConfigMethods
       def cache_store
-        config.cache_store
+        config[:cache_store]
       end
 
       def cache_store=(store)
-        config.cache_store = ActiveSupport::Cache.lookup_store(*store)
+        config[:cache_store] = ActiveSupport::Cache.lookup_store(*store)
       end
 
       private
@@ -27,26 +27,25 @@ module AbstractController
     include ConfigMethods
     include AbstractController::Caching::Fragments
 
+    module ClassMethods
+      def view_cache_dependency(&dependency)
+        self._view_cache_dependencies = [
+          *_view_cache_dependencies, ActiveSupport::Ractors.try_shareable_proc(dependency)
+        ].freeze
+      end
+    end
+
+    Config.generate_accessors(self, :default_static_extension, :perform_caching, :enable_fragment_cache_logging)
+
     included do
       extend ConfigMethods
 
-      config_accessor :default_static_extension
       self.default_static_extension ||= ".html"
-
-      config_accessor :perform_caching
       self.perform_caching = true if perform_caching.nil?
-
-      config_accessor :enable_fragment_cache_logging
       self.enable_fragment_cache_logging = false
 
-      class_attribute :_view_cache_dependencies, default: []
+      class_attribute :_view_cache_dependencies, default: [].freeze
       helper_method :view_cache_dependencies if respond_to?(:helper_method)
-    end
-
-    module ClassMethods
-      def view_cache_dependency(&dependency)
-        self._view_cache_dependencies += [dependency]
-      end
     end
 
     def view_cache_dependencies

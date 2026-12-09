@@ -30,11 +30,11 @@ module Arel # :nodoc: all
     end
 
     module FetchAttribute
-      def fetch_attribute
+      def fetch_attribute(&)
         if left.is_a?(Arel::Attributes::Attribute)
-          yield left
+          left.fetch_attribute(&)
         elsif right.is_a?(Arel::Attributes::Attribute)
-          yield right
+          right.fetch_attribute(&)
         end
       end
     end
@@ -108,12 +108,6 @@ module Arel # :nodoc: all
 
       def invert
         Arel::Nodes::In.new(left, right)
-      end
-    end
-
-    class Or < Binary
-      def fetch_attribute(&block)
-        left.fetch_attribute(&block) && right.fetch_attribute(&block)
       end
     end
 

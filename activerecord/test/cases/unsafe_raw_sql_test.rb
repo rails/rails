@@ -74,8 +74,7 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
   test "order: allows quoted table and column names" do
     ids_expected = Post.order(Arel.sql("title")).pluck(:id)
 
-    quoted_title = Post.connection.quote_table_name("posts.title")
-    ids = Post.order(quoted_title).pluck(:id)
+    ids = Post.order(quote_table_name("posts.title")).pluck(:id)
 
     assert_equal ids_expected, ids
   end
@@ -172,7 +171,7 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
       "Mysql2" => "utf8mb4_bin",
       "Trilogy" => "utf8mb4_bin",
       "SQLite" => "binary"
-    }[ActiveRecord::Base.connection.adapter_name]
+    }[ActiveRecord::Base.lease_connection.adapter_name]
 
     ids_expected = Post.order(Arel.sql(%Q'author_id, title COLLATE "#{collation_name}" DESC')).pluck(:id)
 
@@ -189,7 +188,7 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
     assert_equal ids_expected, ids
   end
 
-  test "order: logs deprecation warning for unrecognized column" do
+  test "order: disallows dangerous query method" do
     e = assert_raises(ActiveRecord::UnknownAttributeReference) do
       Post.order("REPLACE(title, 'misc', 'zzzz')")
     end
@@ -202,7 +201,7 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
 
     titles = Post.pluck("title")
 
-    assert_equal titles_expected, titles
+    assert_equal_unordered titles_expected, titles
   end
 
   test "pluck: allows string column name with function and alias" do
@@ -210,7 +209,7 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
 
     titles = Post.pluck("UPPER(title) AS title")
 
-    assert_equal titles_expected, titles
+    assert_equal_unordered titles_expected, titles
   end
 
   test "pluck: allows symbol column name" do
@@ -218,7 +217,7 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
 
     titles = Post.pluck(:title)
 
-    assert_equal titles_expected, titles
+    assert_equal_unordered titles_expected, titles
   end
 
   test "pluck: allows multiple column names" do
@@ -226,7 +225,7 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
 
     values = Post.pluck(:title, :id)
 
-    assert_equal values_expected, values
+    assert_equal_unordered values_expected, values
   end
 
   test "pluck: allows column names with includes" do
@@ -234,7 +233,7 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
 
     values = Post.includes(:comments).pluck(:title, :id)
 
-    assert_equal values_expected, values
+    assert_equal_unordered values_expected, values
   end
 
   test "pluck: allows auto-generated attributes" do
@@ -242,7 +241,7 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
 
     values = Post.pluck(:tags_count)
 
-    assert_equal values_expected, values
+    assert_equal_unordered values_expected, values
   end
 
   test "pluck: allows table and column names" do
@@ -250,16 +249,15 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
 
     titles = Post.pluck("posts.title")
 
-    assert_equal titles_expected, titles
+    assert_equal_unordered titles_expected, titles
   end
 
   test "pluck: allows quoted table and column names" do
     titles_expected = Post.pluck(Arel.sql("title"))
 
-    quoted_title = Post.connection.quote_table_name("posts.title")
-    titles = Post.pluck(quoted_title)
+    titles = Post.pluck(quote_table_name("posts.title"))
 
-    assert_equal titles_expected, titles
+    assert_equal_unordered titles_expected, titles
   end
 
   test "pluck: allows nested functions" do
@@ -267,7 +265,7 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
 
     title_lengths = Post.pluck("length(trim(title))")
 
-    assert_equal title_lengths_expected, title_lengths
+    assert_equal_unordered title_lengths_expected, title_lengths
   end
 
   test "pluck: disallows invalid column name" do
@@ -292,10 +290,10 @@ class UnsafeRawSqlTest < ActiveRecord::TestCase
     excepted_values = Post.includes(:comments).pluck(:title).map { |title| [title, title.size] }
     values = Post.includes(:comments).pluck(:title, Arel.sql("length(title)"))
 
-    assert_equal excepted_values, values
+    assert_equal_unordered excepted_values, values
   end
 
-  test "pluck: logs deprecation warning" do
+  test "pluck: disallows dangerous query method" do
     e = assert_raises(ActiveRecord::UnknownAttributeReference) do
       Post.includes(:comments).pluck(:title, "REPLACE(title, 'misc', 'zzzz')")
     end

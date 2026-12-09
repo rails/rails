@@ -6,20 +6,32 @@ module ActiveRecord
       class Column < ConnectionAdapters::Column # :nodoc:
         delegate :oid, :fmod, to: :sql_type_metadata
 
-        def initialize(*, serial: nil, generated: nil, **)
+        def initialize(*, serial: nil, identity: nil, generated: nil, **)
           super
           @serial = serial
+          @identity = identity
           @generated = generated
+        end
+
+        def identity?
+          @identity
         end
 
         def serial?
           @serial
         end
-        alias_method :auto_incremented_by_db?, :serial?
+
+        def auto_incremented_by_db?
+          serial? || identity?
+        end
 
         def virtual?
           # We assume every generated column is virtual, no matter the concrete type
           @generated.present?
+        end
+
+        def virtual_stored?
+          @generated == "s"
         end
 
         def has_default?
@@ -41,12 +53,14 @@ module ActiveRecord
 
         def init_with(coder)
           @serial = coder["serial"]
+          @identity = coder["identity"]
           @generated = coder["generated"]
           super
         end
 
         def encode_with(coder)
           coder["serial"] = @serial
+          coder["identity"] = @identity
           coder["generated"] = @generated
           super
         end
@@ -54,15 +68,24 @@ module ActiveRecord
         def ==(other)
           other.is_a?(Column) &&
             super &&
-            serial? == other.serial?
+            identity? == other.identity? &&
+            serial? == other.serial? &&
+            generated == other.generated
         end
         alias :eql? :==
 
         def hash
-          Column.hash ^
-            super.hash ^
-            serial?.hash
+          [
+            Column,
+            super,
+            @identity,
+            @serial,
+            @generated,
+          ].hash
         end
+
+        protected
+          attr_reader :generated
       end
     end
     PostgreSQLColumn = PostgreSQL::Column # :nodoc:

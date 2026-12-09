@@ -12,10 +12,12 @@ module ActiveJob
     end
   end
 
-  # = Active Job Queue adapter
+  # Active Job Queue adapter
+  # ========================
   #
-  # The +ActiveJob::QueueAdapter+ module is used to load the
-  # correct adapter. The default queue adapter is the +:async+ queue.
+  # The `ActiveJob::QueueAdapter` module is used to load the
+  # correct adapter. The default queue adapter is `:async`,
+  # which loads the ActiveJob::QueueAdapters::AsyncAdapter.
   module QueueAdapter # :nodoc:
     extend ActiveSupport::Concern
 
@@ -24,31 +26,32 @@ module ActiveJob
       class_attribute :_queue_adapter, instance_accessor: false, instance_predicate: false
 
       delegate :queue_adapter, to: :class
-
-      self.queue_adapter = :async
     end
 
     # Includes the setter method for changing the active queue adapter.
     module ClassMethods
       # Returns the backend queue provider. The default queue adapter
-      # is the +:async+ queue. See QueueAdapters for more information.
+      # is `:async`. See QueueAdapters for more information.
       def queue_adapter
+        self.queue_adapter = :async if _queue_adapter.nil?
         _queue_adapter
       end
 
       # Returns string denoting the name of the configured queue adapter.
-      # By default returns <tt>"async"</tt>.
+      # By default returns `"async"`.
       def queue_adapter_name
+        self.queue_adapter = :async if _queue_adapter_name.nil?
         _queue_adapter_name
       end
 
       # Specify the backend queue provider. The default queue adapter
-      # is the +:async+ queue. See QueueAdapters for more
+      # is the `:async` queue. See QueueAdapters for more
       # information.
       def queue_adapter=(name_or_adapter)
         case name_or_adapter
         when Symbol, String
           queue_adapter = ActiveJob::QueueAdapters.lookup(name_or_adapter).new
+          queue_adapter.try(:check_adapter)
           assign_adapter(name_or_adapter.to_s, queue_adapter)
         else
           if queue_adapter?(name_or_adapter)
@@ -62,7 +65,7 @@ module ActiveJob
 
       private
         def assign_adapter(adapter_name, queue_adapter)
-          self._queue_adapter_name = adapter_name
+          self._queue_adapter_name = -adapter_name
           self._queue_adapter = queue_adapter
         end
 

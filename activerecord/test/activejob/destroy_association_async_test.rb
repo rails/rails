@@ -6,10 +6,13 @@ require "models/book_destroy_async"
 require "models/essay_destroy_async"
 require "models/tag"
 require "models/tagging"
+require "models/author"
 require "models/essay"
 require "models/category"
 require "models/post"
 require "models/content"
+require "models/subscription"
+require "models/subscriber"
 require "models/destroy_async_parent"
 require "models/destroy_async_parent_soft_delete"
 require "models/dl_keyed_belongs_to"
@@ -24,9 +27,45 @@ require "models/sharded/tag"
 require "models/sharded/blog_post"
 require "models/sharded/blog_post_tag"
 require "models/sharded/blog"
+require "models/cpk/book_destroy_async"
+require "models/cpk/chapter_destroy_async"
 
 class DestroyAssociationAsyncTest < ActiveRecord::TestCase
   include ActiveJob::TestHelper
+
+  class ArrayKeyTarget < ActiveRecord::Base
+    self.table_name = "posts"
+    serialize :body, coder: YAML, type: Array
+  end
+
+  class ArrayKeyOwner < ActiveRecord::Base
+    self.table_name = "comments"
+    serialize :body, coder: YAML, type: Array
+    belongs_to :array_key_target,
+      class_name: "DestroyAssociationAsyncTest::ArrayKeyTarget",
+      foreign_key: :body,
+      primary_key: :body,
+      dependent: :destroy_async
+  end
+
+  class AliasedKeyPost < ActiveRecord::Base
+    self.table_name = "posts"
+    alias_attribute :post_key, :author_id
+  end
+
+  class RemappedKeyPost < AliasedKeyPost
+    alias_attribute :post_key, :id
+  end
+
+  class AliasedKeyComment < ActiveRecord::Base
+    self.table_name = "comments"
+    self.inheritance_column = nil
+    belongs_to :keyed_post,
+      class_name: "DestroyAssociationAsyncTest::AliasedKeyPost",
+      primary_key: :post_key,
+      foreign_key: :post_id,
+      dependent: :destroy_async
+  end
 
   test "destroying a record destroys the has_many :through records using a job" do
     tag = Tag.create!(name: "Der be treasure")
@@ -72,7 +111,7 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
     assert_equal 2, delete_sqls.count
 
     delete_sqls.each do |sql|
-      assert_match(/#{Regexp.escape(Sharded::Tag.connection.quote_table_name("sharded_tags.blog_id"))} =/, sql)
+      assert_match(/#{Regexp.escape(quote_table_name("sharded_tags.blog_id"))} =/, sql)
     end
   ensure
     Sharded::Tag.delete_all
@@ -165,6 +204,57 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
     BookDestroyAsync.delete_all
   end
 
+  test "belongs to destroys a target identified by an Array-valued key" do
+    key = ["array", "identity"]
+    target = ArrayKeyTarget.create!(title: "Target", body: key)
+    other = ArrayKeyTarget.create!(title: "Other", body: ["other", "identity"])
+    owner = ArrayKeyOwner.create!(post_id: target.id, array_key_target: target)
+    owner.destroy
+
+    assert_difference -> { ArrayKeyTarget.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+    assert_equal ["other", "identity"], other.reload.body
+  ensure
+    ArrayKeyOwner.delete_all
+    ArrayKeyTarget.delete_all
+  end
+
+  test "belongs to falls back to the owner's key for columns the target didn't select" do
+    comment_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+      self.inheritance_column = nil
+
+      def self.name; "PartialTargetComment"; end
+
+      belongs_to :post, -> { select(:title) }, dependent: :destroy_async
+    end
+    post = Post.create!(title: "Partial target", body: "Partial target")
+    comment = comment_class.create!(post_id: post.id, body: "Partial target comment")
+
+    job = assert_enqueued_with(job: ActiveRecord::DestroyAssociationAsyncJob) { comment.destroy }
+
+    assert_equal [post.id], job.arguments.first[:association_ids]
+  end
+
+  test "belongs to destroys a target whose class remaps the primary key alias" do
+    [:assigned, :loaded].each do |target_source|
+      post = RemappedKeyPost.create!(author_id: 9_000_811, title: "Aliased key", body: "Aliased key")
+      decoy = AliasedKeyPost.create!(author_id: post.id, title: "Decoy", body: "Decoy")
+      comment = if target_source == :assigned
+        AliasedKeyComment.create!(keyed_post: post, body: "Aliased key comment")
+      else
+        AliasedKeyComment.create!(post_id: post.author_id, body: "Aliased key comment")
+      end
+
+      comment.destroy
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+
+      assert_not AliasedKeyPost.exists?(post.id), "#{target_source} target"
+      assert AliasedKeyPost.exists?(decoy.id), "#{target_source} target"
+    end
+  end
+
   test "belongs to associated by composite primary key" do
     blog = Sharded::Blog.create!
     blog_post = Sharded::BlogPostDestroyAsync.create!(blog_id: blog.id)
@@ -185,7 +275,7 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
 
     delete_sqls = sql.select { |sql| sql.start_with?("DELETE") }
     assert_equal 1, delete_sqls.count
-    assert_match(/#{Regexp.escape(Sharded::BlogPost.connection.quote_table_name("sharded_blog_posts.blog_id"))} =/, delete_sqls.first)
+    assert_match(/#{Regexp.escape(quote_table_name("sharded_blog_posts.blog_id"))} =/, delete_sqls.first)
   ensure
     Sharded::BlogPostDestroyAsync.delete_all
     Sharded::CommentDestroyAsync.delete_all
@@ -205,6 +295,20 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
   ensure
     DlKeyedBelongsTo.delete_all
     DestroyAsyncParent.delete_all
+  end
+
+  test "polymorphic belongs_to" do
+    writer = Author.create(name: "David")
+    essay = EssayDestroyAsync.create!(name: "Der be treasure", writer: writer)
+
+    essay.destroy
+
+    assert_difference -> { Author.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+  ensure
+    EssayDestroyAsync.delete_all
+    Author.delete_all
   end
 
   test "has_one" do
@@ -255,6 +359,51 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
     BookDestroyAsync.delete_all
   end
 
+  test "has_many with a selected scope" do
+    book1 = BookDestroyAsyncWithSelectedEssays.create!
+    _essays = %w[A B].map { |name| book1.essays.create!(name: name) }
+    book2 = BookDestroyAsyncWithSelectedEssays.create!
+    other = book2.essays.create!(name: "Other")
+    book1.destroy
+
+    assert_difference -> { EssayDestroyAsync.count }, -2 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+    assert EssayDestroyAsync.exists?(other.id)
+  end
+
+  test "has_many with an ordered scope" do
+    book = BookDestroyAsyncWithOrderedEssays.create!(name: "Arr, matey!")
+    book.essays.create!(name: "Der be treasure")
+
+    ActiveRecord.with(error_on_ignored_order: true) do
+      book.destroy
+    end
+
+    assert_difference -> { EssayDestroyAsync.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+  ensure
+    EssayDestroyAsync.delete_all
+    BookDestroyAsyncWithOrderedEssays.delete_all
+  end
+
+  test "destroy_async respects the order and limit when batching has_many records" do
+    [[1, 3], [2, 2], [nil, 1]].each do |batch_size, expected_jobs|
+      book = BookDestroyAsyncWithLimitedEssays.create!
+      essays = %w[A B C D E].map { |name| book.essays.create!(name: name) }
+      expected_ids = book.essays.ids
+      assert_equal essays.last(3).reverse.map(&:id), expected_ids
+
+      BookDestroyAsyncWithLimitedEssays.with(destroy_association_async_batch_size: batch_size) do
+        assert_enqueued_jobs(expected_jobs, only: ActiveRecord::DestroyAssociationAsyncJob) { book.destroy! }
+      end
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+
+      assert_equal essays.first(2).map(&:id), EssayDestroyAsync.where(id: essays.map(&:id)).order(:id).ids
+    end
+  end
+
   test "has_many with STI parent class destroys all children class records" do
     book = BookDestroyAsync.create!
     LongEssayDestroyAsync.create!(book: book)
@@ -283,22 +432,16 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
   end
 
   test "has_many associated with composite primary key" do
-    blog = Sharded::Blog.create!
-    blog_post = Sharded::BlogPostDestroyAsync.create!(blog_id: blog.id)
-
-    comment1 = Sharded::CommentDestroyAsync.create!(body: "Great post! :clap:")
-    comment2 = Sharded::CommentDestroyAsync.create!(body: "Terrible post! :thumbs-down:")
-
-    blog_post.comments << [comment1, comment2]
-
-    blog_post.save!
+    book = Cpk::BookDestroyAsync.create!(id: [1, 1])
+    _chapter1 = book.chapters.create!(id: [1, 1], title: "Chapter 1")
+    _chapter2 = book.chapters.create!(id: [1, 2], title: "Chapter 2")
 
     assert_enqueued_jobs 1, only: ActiveRecord::DestroyAssociationAsyncJob do
-      blog_post.destroy
+      book.destroy
     end
 
     sql = capture_sql do
-      assert_difference -> { Sharded::CommentDestroyAsync.count }, -2 do
+      assert_difference -> { Cpk::ChapterDestroyAsync.count }, -2 do
         perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
       end
     end
@@ -307,12 +450,11 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
     assert_equal 2, delete_sqls.count
 
     delete_sqls.each do |sql|
-      assert_match(/#{Regexp.escape(Sharded::Tag.connection.quote_table_name("sharded_comments.blog_id"))} =/, sql)
+      assert_match(/#{Regexp.escape(quote_table_name("cpk_chapters.author_id"))} =/, sql)
     end
   ensure
-    Sharded::CommentDestroyAsync.delete_all
-    Sharded::BlogPostDestroyAsync.delete_all
-    Sharded::Blog.delete_all
+    Cpk::ChapterDestroyAsync.delete_all
+    Cpk::BookDestroyAsync.delete_all
   end
 
   test "not enqueue the job if transaction is not committed" do
@@ -398,7 +540,7 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
 
     belongs.destroy
     perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
-    assert parent.reload.deleted?
+    assert_predicate parent.reload, :deleted?
   ensure
     DlKeyedBelongsToSoftDelete.delete_all
     DestroyAsyncParentSoftDelete.delete_all
@@ -427,5 +569,14 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
   ensure
     Tag.delete_all
     BookDestroyAsync.delete_all
+  end
+
+  test "subclass with destroy_async does not register duplicate after_commit callback" do
+    book = BookDestroyAsyncWithSubscriptions.create!(name: "Arr, matey!")
+    book.tags.create!(name: "Der be treasure")
+    book.subscriptions.create!(subscriber_id: "webster132")
+    book.destroy
+
+    assert_enqueued_jobs 2, only: ActiveRecord::DestroyAssociationAsyncJob
   end
 end

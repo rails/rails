@@ -64,7 +64,7 @@ module ActiveModel
       assert_equal BigDecimal("12.3"), data.decimal_field
       assert_equal "default string", data.string_with_default
       assert_equal Date.new(2016, 1, 1), data.date_field
-      assert_equal false, data.boolean_field
+      assert_false data.boolean_field
 
       data.integer_field = 10
       data.string_with_default = nil
@@ -72,7 +72,15 @@ module ActiveModel
 
       assert_equal 10, data.integer_field
       assert_nil data.string_with_default
-      assert_equal true, data.boolean_field
+      assert_true data.boolean_field
+    end
+
+    test "integer attributes do not truncate 64-bit integer strings" do
+      data = ModelForAttributesTest.new(integer_field: "9223372036854775807")
+      assert_equal 9223372036854775807, data.integer_field
+
+      data.integer_field = "-9223372036854775808"
+      assert_equal(-9223372036854775808, data.integer_field)
     end
 
     test "reading attributes" do
@@ -113,6 +121,22 @@ module ActiveModel
       assert_raise ActiveModel::UnknownAttributeError do
         ModelForAttributesTest.new(nonexistent: "nonexistent")
       end
+    end
+
+    test "respond_to? for a nonexistent attribute method does not build the attributes hash" do
+      data = ModelForAttributesTest.new(integer_field: 1)
+
+      assert_not_called(data, :attributes) do
+        assert_not_respond_to data, :nonexistent
+        assert_not_respond_to data, :nonexistent=
+      end
+      assert_respond_to data, :integer_field
+    end
+
+    test "respond_to? for a nonexistent attribute method before initialize" do
+      data = ModelForAttributesTest.allocate
+
+      assert_not_respond_to data, :nonexistent
     end
 
     test "children inherit attributes" do
@@ -160,7 +184,7 @@ module ActiveModel
     test "can't modify attributes if frozen" do
       data = ModelForAttributesTest.new
       data.freeze
-      assert data.frozen?
+      assert_predicate data, :frozen?
       assert_raise(FrozenError) { data.integer_field = 1 }
     end
 
@@ -174,6 +198,14 @@ module ActiveModel
       assert_raise(ArgumentError) do
         ModelForAttributesTest.attribute :foo, :unknown
       end
+    end
+
+    test ".type_for_attribute supports attribute aliases" do
+      with_alias = Class.new(ModelForAttributesTest) do
+        alias_attribute :integer_field, :x
+      end
+
+      assert_equal with_alias.type_for_attribute(:integer_field), with_alias.type_for_attribute(:x)
     end
   end
 end

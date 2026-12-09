@@ -26,7 +26,7 @@ module ActiveRecord
       topic.readonly!
 
       duped = topic.dup
-      assert duped.readonly?, "should be readonly"
+      assert_predicate duped, :readonly?, "should be readonly"
     end
 
     def test_dup_not_persisted
@@ -34,7 +34,7 @@ module ActiveRecord
       duped = topic.dup
 
       assert_not duped.persisted?, "topic not persisted"
-      assert duped.new_record?, "topic is new"
+      assert_predicate duped, :new_record?, "topic is new"
     end
 
     def test_dup_not_previously_new_record
@@ -175,8 +175,6 @@ module ActiveRecord
     end
 
     def test_dup_without_primary_key
-      skip if current_adapter?(:OracleAdapter)
-
       klass = Class.new(ActiveRecord::Base) do
         self.table_name = "parrots_pirates"
       end
@@ -186,6 +184,20 @@ module ActiveRecord
       assert_nothing_raised do
         record.dup
       end
+    end
+
+    def test_dup_clears_the_primary_key_the_record_was_loaded_with
+      model = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        self.primary_key = ["title", "id"]
+      end
+      record = model.instantiate("id" => 4, "title" => "Composite", "author_name" => "Mary")
+      model.primary_key = "id"
+
+      copy = record.dup
+
+      assert_equal [nil, nil], copy.id
+      assert_equal "Mary", copy.author_name
     end
 
     def test_dup_record_not_persisted_after_rollback_transaction

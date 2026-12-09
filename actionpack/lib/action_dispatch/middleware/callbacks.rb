@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module ActionDispatch
-  # = Action Dispatch \Callbacks
+  # # Action Dispatch Callbacks
   #
   # Provides callbacks to be executed before and after dispatching the request.
   class Callbacks

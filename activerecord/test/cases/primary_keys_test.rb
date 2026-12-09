@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "active_support/testing/ractors_assertions"
 require "cases/helper"
 require "support/schema_dumping_helper"
 require "models/topic"
@@ -11,9 +12,35 @@ require "models/mixed_case_monkey"
 require "models/dashboard"
 require "models/non_primary_key"
 require "models/cpk"
+require "models/auto_id"
 
 class PrimaryKeysTest < ActiveRecord::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
   fixtures :topics, :subscribers, :movies, :mixed_case_monkeys
+
+  def test_query_constraints_list_is_ractor_shareable
+    assert_ractor_shareable Topic.query_constraints_list
+  end
+
+  def test_cpk_query_constraints_list_is_ractor_shareable
+    assert_ractor_shareable Cpk::Order.query_constraints_list
+  end
+
+  def test_returning_columns_for_insert_is_ractor_shareable
+    columns = Topic._returning_columns_for_insert(ActiveRecord::Base.lease_connection)
+    assert_ractor_shareable columns
+  end
+
+  def test_returning_columns_for_insert_are_decided_by_the_inserting_connection
+    auto_id_only = Object.new
+    def auto_id_only.return_value_after_insert?(column) = column.name == "auto_id"
+    value_only = Object.new
+    def value_only.return_value_after_insert?(column) = column.name == "value"
+
+    assert_equal ["auto_id"], AutoId._returning_columns_for_insert(auto_id_only)
+    assert_equal ["value"], AutoId._returning_columns_for_insert(value_only)
+  end
 
   def test_to_key_with_default_primary_key
     topic = Topic.new
@@ -29,22 +56,64 @@ class PrimaryKeysTest < ActiveRecord::TestCase
     assert_equal keyboard.to_key, [keyboard.id]
   end
 
-  def test_read_attribute_with_custom_primary_key
+  def test_to_key_with_composite_primary_key
+    order = Cpk::Order.new
+    assert_equal [nil, nil], order.to_key
+    order.id = [1, 2]
+    assert_equal [1, 2], order.to_key
+  end
+
+  def test_read_attribute_id
+    topic = Topic.find(1)
+    id = assert_not_deprecated(ActiveRecord.deprecator) do
+      topic.read_attribute(:id)
+    end
+
+    assert_equal 1, id
+  end
+
+  def test_read_attribute_with_custom_primary_key_does_not_return_it_when_reading_the_id_attribute
     keyboard = Keyboard.create!
-    assert_equal keyboard.key_number, keyboard.read_attribute(:id)
+    id = keyboard.read_attribute(:id)
+
+    assert_nil id
   end
 
   def test_read_attribute_with_composite_primary_key
     book = Cpk::Book.new(id: [1, 2])
-    assert_equal [1, 2], book.read_attribute(:id)
+    id = assert_not_deprecated(ActiveRecord.deprecator) do
+      book.read_attribute(:id)
+    end
+
+    assert_equal 2, id
   end
 
-  def test_read_attribute_with_composite_primary_key_and_column_named_id
-    order = Cpk::Order.new
-    order.id = [1, 2]
+  def test_write_attribute_id
+    topic = Topic.find(1)
+    assert_not_deprecated(ActiveRecord.deprecator) do
+      topic.write_attribute(:id, 2)
+    end
 
-    assert_equal [1, 2], order.read_attribute(:id)
-    assert_equal 2, order.attributes["id"]
+    assert_equal 2, topic.id
+  end
+
+  def test_write_attribute_with_custom_primary_key
+    keyboard = Keyboard.create!
+    msg = "Using write_attribute(:id, value) to write the primary key value is deprecated and will be removed in Rails 9.0. Use #id= instead."
+    assert_deprecated(msg, ActiveRecord.deprecator) do
+      keyboard.write_attribute(:id, 42)
+    end
+
+    assert_equal 42, keyboard.key_number
+  end
+
+  def test_write_attribute_with_composite_primary_key
+    book = Cpk::Book.new
+    assert_not_deprecated(ActiveRecord.deprecator) do
+      book.write_attribute(:id, 42)
+    end
+
+    assert_equal 42, book.read_attribute(:id)
   end
 
   def test_to_key_with_primary_key_after_destroy
@@ -207,9 +276,200 @@ class PrimaryKeysTest < ActiveRecord::TestCase
   def test_quoted_primary_key_after_set_primary_key
     k = Class.new(ActiveRecord::Base)
     k.table_name = "bar"
-    assert_equal k.connection.quote_column_name("id"), k.quoted_primary_key
+    assert_equal k.lease_connection.quote_column_name("id"), k.quoted_primary_key
     k.primary_key = "foo"
-    assert_equal k.connection.quote_column_name("foo"), k.quoted_primary_key
+    assert_equal k.lease_connection.quote_column_name("foo"), k.quoted_primary_key
+  end
+
+  def test_primary_key_inherited
+    k = Class.new(ActiveRecord::Base)
+    k.primary_key = "foo"
+    subclass = Class.new(k)
+
+    assert_equal "foo", k.primary_key
+    assert_equal "foo", subclass.primary_key
+  end
+
+  def test_primary_key_inherited_when_assigned_after_subclass_is_defined
+    k = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    subclass = Class.new(k)
+    assert_equal "id", subclass.primary_key
+
+    k.primary_key = "title"
+    assert_equal "title", subclass.primary_key
+  end
+
+  def test_primary_key_assigned_on_subclass_is_not_overridden_by_parent
+    k = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    subclass = Class.new(k) { self.primary_key = "title" }
+
+    k.primary_key = "author_name"
+    assert_equal "author_name", k.primary_key
+    assert_equal "title", subclass.primary_key
+  end
+
+  def test_abstract_class_descendant_infers_primary_key_from_its_own_table
+    parent = Class.new(ActiveRecord::Base) do
+      self.abstract_class = true
+      self.table_name = "topics"
+    end
+    assert_equal "id", parent.primary_key
+
+    child = Class.new(parent) do
+      self.table_name = "movies"
+    end
+    assert_equal "movieid", child.primary_key
+  end
+
+  def test_schema_metadata_honors_primary_key_reader_override
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+
+      def self.primary_key
+        "title"
+      end
+    end
+
+    assert_not_includes model.content_columns.map(&:name), "title"
+    assert_includes model.content_columns.map(&:name), "id"
+    assert_equal ["title"], model.composite_query_constraints_list
+    assert_nil model.instantiate("id" => 1).title
+  end
+
+  def test_primary_key_reader_override_takes_precedence_over_a_declared_key
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.primary_key = "id"
+
+      def self.primary_key
+        "title"
+      end
+    end
+
+    assert_equal "title", model.primary_key_definition.name
+    assert_not_includes model.content_columns.map(&:name), "title"
+  end
+
+  def test_primary_key_reader_override_can_extend_the_default_key
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+
+      def self.primary_key
+        [super, "title"]
+      end
+    end
+
+    assert_equal ["id", "title"], model.primary_key
+    assert_equal ["id", "title"], model.query_constraints_list
+    assert_predicate model, :composite_primary_key?
+    assert_equal [1, "Title"], model.instantiate("id" => 1, "title" => "Title").id
+  end
+
+  def test_find_through_a_subclass_honors_its_parents_primary_key_reader_override
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "movies"
+
+      def self.primary_key
+        "name"
+      end
+    end
+    child = Class.new(parent)
+    movie = movies(:first)
+
+    assert_equal movie.name, child.all.find(movie.name).id
+  end
+
+  def test_primary_key_assignment_reloads_schema
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+    end
+    assert_equal ["id"], klass.composite_query_constraints_list
+    context = klass.schema_context
+
+    klass.primary_key = ["title", "id"]
+
+    assert_not_same context, klass.schema_context
+    assert_equal ["title", "id"], klass.query_constraints_list
+    assert_equal ["title", "id"], klass.composite_query_constraints_list
+  end
+
+  def test_record_keeps_its_composite_key_after_the_model_key_becomes_scalar
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.primary_key = ["title", "id"]
+    end
+    record = model.instantiate("title" => "Composite", "id" => 42)
+    model.primary_key = "title"
+
+    assert_equal ["Composite", 42], record.id
+    record.id = ["Changed", 44]
+    assert_equal ["Composite", 42], record.id_was
+    assert_equal [model, ["Changed", 44]].hash, record.hash
+    record.write_attribute(:id, 45)
+    assert_equal ["Changed", 45], record.id
+    error = assert_raises(TypeError) { record.id = 46 }
+    assert_equal 'Expected value matching ["title", "id"], got 46.', error.message
+  end
+
+  def test_record_keeps_its_scalar_key_after_the_model_key_becomes_composite
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.primary_key = "title"
+    end
+    record = model.instantiate("title" => "Scalar", "id" => 43)
+    model.primary_key = ["title", "id"]
+
+    record.id = "Changed"
+    assert_equal "Changed", record.id
+    assert_equal [model, "Changed"].hash, record.hash
+    assert_deprecated(ActiveRecord.deprecator) { record.write_attribute(:id, "Written") }
+    assert_equal "Written", record.id
+    assert_equal 43, record.read_attribute(:id)
+  end
+
+  def test_primary_key_assignment_reloads_descendant_schema
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.primary_key = "id"
+    end
+    child = Class.new(klass)
+    assert_equal ["id"], child.composite_query_constraints_list
+    context = child.schema_context
+
+    klass.primary_key = ["title", "id"]
+
+    assert_not_same context, child.schema_context
+    assert_equal ["title", "id"], child.query_constraints_list
+    assert_equal ["title", "id"], child.composite_query_constraints_list
+  end
+
+  def test_attributes_builder_is_reused_until_the_schema_is_reloaded
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+    end
+    builder = klass.attributes_builder
+
+    assert_same builder, klass.attributes_builder
+    assert builder.default_keys.include?("id")
+    assert_not builder.default_keys.include?("title")
+
+    klass.reset_column_information
+
+    assert_not_same builder, klass.attributes_builder
+  end
+
+  def test_primary_key_assignment_rebuilds_the_attributes_builder
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+    end
+    child = Class.new(klass)
+    builder = child.attributes_builder
+
+    klass.primary_key = "title"
+
+    assert_not_same builder, child.attributes_builder
+    assert child.attributes_builder.default_keys.include?("title")
+    assert_not child.attributes_builder.default_keys.include?("id")
   end
 
   def test_auto_detect_primary_key_from_schema
@@ -227,13 +487,11 @@ class PrimaryKeysTest < ActiveRecord::TestCase
   end
 
   def test_create_without_primary_key_no_extra_query
-    skip if current_adapter?(:OracleAdapter)
-
     klass = Class.new(ActiveRecord::Base) do
       self.table_name = "dashboards"
     end
     klass.create! # warmup schema cache
-    assert_queries(3, ignore_none: true) { klass.create! }
+    assert_queries_count(3, include_schema: true) { klass.create! }
   end
 
   def test_assign_id_raises_error_if_primary_key_doesnt_exist
@@ -244,7 +502,18 @@ class PrimaryKeysTest < ActiveRecord::TestCase
     assert_raises(ActiveModel::MissingAttributeError) { dashboard.id = "1" }
   end
 
-  def composite_primary_key_is_false_for_a_non_cpk_model
+  def test_reconfiguring_primary_key_resets_composite_primary_key
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "cpk_books"
+    end
+
+    assert_predicate klass, :composite_primary_key?
+
+    klass.primary_key = :id
+    assert_not_predicate klass, :composite_primary_key?
+  end
+
+  def test_composite_primary_key_is_false_for_a_non_cpk_model
     assert_not_predicate Dashboard, :composite_primary_key?
   end
 
@@ -257,27 +526,71 @@ class PrimaryKeysTest < ActiveRecord::TestCase
 
   if current_adapter?(:PostgreSQLAdapter)
     def test_serial_with_quoted_sequence_name
-      column = MixedCaseMonkey.columns_hash[MixedCaseMonkey.primary_key]
-      assert_equal "nextval('\"mixed_case_monkeys_monkeyID_seq\"'::regclass)", column.default_function
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table :serial_monkeys, primary_key: "monkeyID", id: :bigserial, force: true
+
+      column = connection.columns(:serial_monkeys).find { |c| c.name == "monkeyID" }
+      assert_equal "nextval('\"serial_monkeys_monkeyID_seq\"'::regclass)", column.default_function
       assert_predicate column, :serial?
+    ensure
+      connection.drop_table :serial_monkeys, if_exists: true
     end
 
     def test_serial_with_unquoted_sequence_name
-      column = Topic.columns_hash[Topic.primary_key]
-      assert_equal "nextval('topics_id_seq'::regclass)", column.default_function
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table :serial_monkeys, id: :bigserial, force: true
+
+      column = connection.columns(:serial_monkeys).find { |c| c.name == "id" }
+      assert_equal "nextval('serial_monkeys_id_seq'::regclass)", column.default_function
       assert_predicate column, :serial?
+    ensure
+      connection.drop_table :serial_monkeys, if_exists: true
+    end
+
+    def test_identity_primary_key_has_no_default_function
+      column = Topic.columns_hash[Topic.primary_key]
+      assert_nil column.default_function
+      assert_predicate column, :identity?
+    end
+  end
+
+  if RUBY_VERSION >= "4.0" && !in_memory_db?
+    class PrimaryKeysRactorTest < ActiveRecord::TestCase
+      include ActiveSupport::Testing::Isolation
+      include ActiveSupport::Testing::RactorsAssertions
+
+      def test_primary_key_can_be_read_from_a_ractor_when_single
+        Topic.primary_key
+        assert_equal "id", on_ractor { Topic.primary_key }
+      end
+
+      def test_primary_key_can_be_read_from_a_ractor_when_composite
+        Cpk::Order.primary_key
+        assert_equal ["shop_id", "id"], on_ractor { Cpk::Order.primary_key }
+      end
+
+      def test_primary_key_can_be_read_from_a_ractor_when_absent
+        NonPrimaryKey.primary_key
+        assert_nil on_ractor { NonPrimaryKey.primary_key }
+      end
+
+      def test_primary_key_can_be_reset_from_a_ractor
+        assert_equal "id", on_ractor { Topic.reset_primary_key }
+      end
     end
   end
 end
 
 class PrimaryKeyWithAutoIncrementTest < ActiveRecord::TestCase
+  skip_under_ractor_proxy
+
   self.use_transactional_tests = false
 
   class AutoIncrement < ActiveRecord::Base
   end
 
   def setup
-    @connection = ActiveRecord::Base.connection
+    @connection = ActiveRecord::Base.lease_connection
   end
 
   def teardown
@@ -308,13 +621,15 @@ class PrimaryKeyWithAutoIncrementTest < ActiveRecord::TestCase
 end
 
 class PrimaryKeyAnyTypeTest < ActiveRecord::TestCase
+  skip_under_ractor_proxy
+
   include SchemaDumpingHelper
 
   class Barcode < ActiveRecord::Base
   end
 
   setup do
-    @connection = ActiveRecord::Base.connection
+    @connection = ActiveRecord::Base.lease_connection
     @connection.create_table(:barcodes, primary_key: "code", id: :string, limit: 42, force: true)
   end
 
@@ -339,7 +654,7 @@ class PrimaryKeyAnyTypeTest < ActiveRecord::TestCase
     assert_no_match %r{t\.index \["code"\]}, schema
   end
 
-  if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && supports_datetime_with_precision?
+  if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
     test "schema typed primary key column" do
       @connection.create_table(:scheduled_logs, id: :timestamp, precision: 6, force: true)
       schema = dump_table_schema("scheduled_logs")
@@ -349,6 +664,8 @@ class PrimaryKeyAnyTypeTest < ActiveRecord::TestCase
 end
 
 class CompositePrimaryKeyTest < ActiveRecord::TestCase
+  skip_under_ractor_proxy
+
   include SchemaDumpingHelper
 
   self.use_transactional_tests = false
@@ -356,8 +673,8 @@ class CompositePrimaryKeyTest < ActiveRecord::TestCase
   fixtures :cpk_books, :cpk_orders
 
   def setup
-    @connection = ActiveRecord::Base.connection
-    @connection.schema_cache.clear!
+    ActiveRecord::Base.schema_cache.clear!
+    @connection = ActiveRecord::Base.lease_connection
     @connection.create_table(:uber_barcodes, primary_key: ["region", "code"], force: true) do |t|
       t.string :region
       t.integer :code
@@ -398,6 +715,13 @@ class CompositePrimaryKeyTest < ActiveRecord::TestCase
     assert_equal [1, 2], book.id
   ensure
     Cpk::Book.delete_all
+  end
+
+  def test_reading_composite_primary_key_after_partial_select_returns_nil
+    book = Cpk::Book.select(:title).first
+
+    assert_nil book.author_id
+    assert_equal [nil, nil], book.id
   end
 
   def test_assigning_a_non_array_value_to_model_with_composite_primary_key_raises
@@ -443,15 +767,13 @@ class CompositePrimaryKeyTest < ActiveRecord::TestCase
   end
 
   def test_derives_composite_primary_key
-    def test_primary_key_issues_warning
-      model = Class.new(ActiveRecord::Base) do
-        def self.table_name
-          "uber_barcodes"
-        end
+    model = Class.new(ActiveRecord::Base) do
+      def self.table_name
+        "uber_barcodes"
       end
-
-      assert_equal ["region", "code"], model.primary_key
     end
+
+    assert_equal ["region", "code"], model.primary_key
   end
 
   def test_collectly_dump_composite_primary_key
@@ -469,7 +791,7 @@ class CompositePrimaryKeyTest < ActiveRecord::TestCase
     assert_equal(["shop_id", "id"], Cpk::Order.primary_key)
   end
 
-  def composite_primary_key_is_true_for_a_cpk_model
+  def test_composite_primary_key_is_true_for_a_cpk_model
     assert_predicate Cpk::Book, :composite_primary_key?
   end
 
@@ -485,10 +807,12 @@ class CompositePrimaryKeyTest < ActiveRecord::TestCase
 end
 
 class PrimaryKeyIntegerNilDefaultTest < ActiveRecord::TestCase
+  skip_under_ractor_proxy
+
   include SchemaDumpingHelper
 
   def setup
-    @connection = ActiveRecord::Base.connection
+    @connection = ActiveRecord::Base.lease_connection
   end
 
   def teardown
@@ -496,7 +820,6 @@ class PrimaryKeyIntegerNilDefaultTest < ActiveRecord::TestCase
   end
 
   def test_schema_dump_primary_key_integer_with_default_nil
-    skip if current_adapter?(:SQLite3Adapter)
     @connection.create_table(:int_defaults, id: :integer, default: nil, force: true)
     schema = dump_table_schema "int_defaults"
     assert_match %r{create_table "int_defaults", id: :integer, default: nil}, schema
@@ -519,7 +842,7 @@ class PrimaryKeyIntegerTest < ActiveRecord::TestCase
     end
 
     setup do
-      @connection = ActiveRecord::Base.connection
+      @connection = ActiveRecord::Base.lease_connection
       @pk_type = current_adapter?(:PostgreSQLAdapter) ? :serial : :integer
     end
 

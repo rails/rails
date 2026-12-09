@@ -1,12 +1,11 @@
 # frozen_string_literal: true
 
 require_relative "../helper"
-require "active_model/attribute"
 
 module Arel
   module Visitors
     class TestDot < Arel::Test
-      def setup
+      setup do
         @visitor = Visitors::Dot.new
       end
 
@@ -23,14 +22,16 @@ module Arel
         Nodes::Avg,
       ].each do |klass|
         define_method("test_#{klass.name.gsub('::', '_')}") do
-          op = klass.new(:a, "z")
+          op = klass.new(:a)
           @visitor.accept op, Collectors::PlainString.new
+          pass
         end
       end
 
       def test_named_function
         func = Nodes::NamedFunction.new "omg", "omg"
         @visitor.accept func, Collectors::PlainString.new
+        pass
       end
 
       # unary ops
@@ -48,6 +49,7 @@ module Arel
         define_method("test_#{klass.name.gsub('::', '_')}") do
           op = klass.new(:a)
           @visitor.accept op, Collectors::PlainString.new
+          pass
         end
       end
 
@@ -65,7 +67,6 @@ module Arel
         Arel::Nodes::Matches,
         Arel::Nodes::NotEqual,
         Arel::Nodes::NotIn,
-        Arel::Nodes::Or,
         Arel::Nodes::TableAlias,
         Arel::Nodes::As,
         Arel::Nodes::JoinSource,
@@ -74,6 +75,19 @@ module Arel
         define_method("test_#{klass.name.gsub('::', '_')}") do
           binary = klass.new(:a, :b)
           @visitor.accept binary, Collectors::PlainString.new
+          pass
+        end
+      end
+
+      # nary ops
+      [
+        Arel::Nodes::And,
+        Arel::Nodes::Or,
+      ].each do |klass|
+        define_method("test_#{klass.name.gsub('::', '_')}") do
+          binary = klass.new([:a, :b])
+          @visitor.accept binary, Collectors::PlainString.new
+          pass
         end
       end
 
@@ -130,7 +144,7 @@ module Arel
       end
 
       def test_Arel_Nodes_RegExp
-        table = Table.new(:users)
+        table = Table.new(name: :users)
         node = Arel::Nodes::Regexp.new(table[:name], Nodes.build_quoted("foo%"))
 
         dot = @visitor.accept(node, Arel::Collectors::PlainString.new).value
@@ -142,7 +156,7 @@ module Arel
       end
 
       def test_Arel_Nodes_NotRegExp
-        table = Table.new(:users)
+        table = Table.new(name: :users)
         node = Arel::Nodes::NotRegexp.new(table[:name], Nodes.build_quoted("foo%"))
 
         dot = @visitor.accept(node, Arel::Collectors::PlainString.new).value
@@ -215,6 +229,7 @@ module Arel
         assert_edge("columns", dot)
         assert_edge("values", dot)
         assert_edge("select", dot)
+        assert_edge("returning", dot)
       end
 
       def test_Arel_Nodes_UpdateStatement
@@ -230,6 +245,7 @@ module Arel
         assert_edge("limit", dot)
         assert_edge("offset", dot)
         assert_edge("key", dot)
+        assert_edge("returning", dot)
       end
 
       def test_Arel_Nodes_DeleteStatement
@@ -244,6 +260,7 @@ module Arel
         assert_edge("limit", dot)
         assert_edge("offset", dot)
         assert_edge("key", dot)
+        assert_edge("returning", dot)
       end
     end
   end

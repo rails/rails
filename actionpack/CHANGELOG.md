@@ -1,474 +1,948 @@
-*   `ActionDispatch::Assertions#html_document` uses Nokogiri's HTML5 parser if it is available.
+*   Fix per-form CSRF tokens for forms with a relative action.
 
-    The HTML5 parser better represents what the DOM would be in a browser. Previously this test
-    helper always used Nokogiri's HTML4 parser.
+    The token of a form such as `form_with url: "search"` was generated for the
+    action appended to the path of the current request. A browser resolves the
+    action against the URL of the page instead, so from `/posts` the form is
+    submitted to `/search`, not `/posts/search`, and the token failed
+    verification there. The action is now resolved against the path of the
+    page, including `./` and `../` segments.
+
+    *Singye Dorji*
+
+*   Filter `rack.request.form_pairs` from `ActionDispatch::Request#filtered_env`.
+
+    Since Rack 3, the parsed form body is cached in the env as `rack.request.form_pairs`,
+    which `filter_parameters` did not apply to, so raw POST data could show up in
+    error pages and exception notifications.
+
+    *Joe Francis*
+
+*   Deprecate a blank `password:` in `http_basic_authenticate_with` and
+    `http_basic_authenticate_or_request_with`.
+
+    A blank password, such as the result of `ENV["PASSWORD"].to_s` when the
+    variable is not set, lets any request that sends the configured name with
+    an empty password authenticate.
+
+    ```ruby
+    http_basic_authenticate_with name: "admin", password: ENV["PASSWORD"].to_s
+    # DEPRECATION WARNING: Passing a blank `password:` to `http_basic_authenticate_with` is deprecated ...
+    ```
+
+    In Rails 8.3, both methods raise an `ArgumentError` for a blank password.
+
+    *Jesse Waites*
+
+*   Check the keys of JSON request parameters for valid encoding, as query string and form keys are.
+
+    *Darron Schall*
+
+*   Correctly parse escaped characters in quoted `Accept` header parameters.
+
+    Fixes #33980.
+
+    *Masaki Ozawa*
+
+*   The Active Record railtie prevents `ActionController::Live` streams from using the request's query cache.
+
+    Since the query cache state moved to `IsolatedExecutionState`, the streaming
+    thread inherited the request's query cache, so repeated reads inside a stream
+    returned stale results.
+
+    *Cestercian*
+
+*   Give `ActionController::Live` actions the event reporter context and tags of their request.
+
+    Live actions run on a pooled thread, which kept the `Rails.event` context and
+    tags of the request that created it. Events from later requests on that
+    thread had another user's context, and context set by the request itself
+    was missing.
+
+    *Bruno Costanzo*
+
+*   Raise `ActionController::BadRequest` for every `Rack::BadRequest` error raised while parsing request parameters.
+
+    `ActionDispatch::Request#POST` only converted three explicit Rack errors into
+    `ActionController::BadRequest`. Other malformed-body errors that Rack tags with
+    `Rack::BadRequest`, such as `Rack::Multipart::BoundaryTooLongError` or
+    `Rack::Multipart::MultipartPartLimitError`, escaped as 500s instead of 400s.
+
+    *Navid Emad*
+
+*   Patch Rack to prevent submitting requested parameters encoded in arbitrary encodings.
+
+    This is a part of the HTTP specification that has little to no legitimate use
+    but has been used several times in exploit chains targetting Rails applications.
+
+    Rails now patches Rack by default to disable that dangerous behavior.
+
+    It is likely that Rack 4.0 will make this the default.
+
+    In the unlikely case that your application do depend on that behavior, you
+    can prevent the patch from being applied by setting
+    `config.action_dispatch.allow_rack_multipart_encoding = true`.
+
+    *Jean Boussier*
+
+*   Apply `config.action_dispatch.cookies_same_site_protection` to every session
+    store.
+
+    `ActionDispatch::Session::CacheStore`, `MemCacheStore` and third-party
+    stores built on `AbstractStore` or the session mixins sent session cookies
+    with no `SameSite` attribute. Only `CookieStore` applied the configured
+    default.
+
+    [GHSA-gmj8-hvj3-49mw]
+
+    *Jean Boussier*
+
+*   Prevent `ActionController::Live` streams from blocking when a full buffer is
+    closed or aborted.
+
+    [GHSA-rwvh-fw6r-pwvp]
+
+    *Jeremy Daer*
+
+*   Set and extend the `Vary` header for rendered responses according to the
+    request headers used in format negotiation.
+
+    `Vary: Accept` was only added when the request carried a usable `Accept`
+    header. A response to a request without one, negotiated to HTML or
+    JavaScript, could be stored by a shared cache and served to later clients
+    that requested a different representation.
+
+    Responses now vary on `Accept` and `X-Requested-With` whenever the format is
+    not given by the URL. XHR requests without `Accept` also vary on
+    `Content-Type`, which Rails uses as a legacy format fallback. When
+    `config.action_dispatch.ignore_accept_header` is enabled, responses vary
+    only on `X-Requested-With`.
+
+    These fields are appended to an existing `Vary` value without duplicating
+    fields case-insensitively. `Vary: *` remains unchanged.
+
+    [GHSA-r9jg-fmfx-2gv6]
+
+    *Jeremy Daer*
+
+*   Skip writing a `CacheStore` session that another request deleted while this
+    one ran.
+
+    A request that loaded a session from `ActionDispatch::Session::CacheStore`
+    wrote it back when it finished, even after a concurrent `reset_session` or a
+    server-side delete had removed it, so the old session ID worked again.
+
+    [GHSA-2586-8ghr-69fj]
 
     *Mike Dalessio*
 
-*   The `with_routing` helper can now be called at the class level. When called at the class level, the routes will
-    be setup before each test, and reset after every test. For example:
+*   Don't write upgraded cookies to a response that skips the session.
+
+    Reading a signed or encrypted cookie written under a rotated secret, or in
+    the format a `:hybrid` serializer migrates from, writes it back in the
+    current format. That write ignored `request.session_options[:skip]`, so a
+    response that skips the session, such as the Active Storage proxy's
+    public, cacheable response, could still carry the session cookie in
+    `Set-Cookie`. Such a response now leaves the cookie unchanged, and a later
+    request that does not skip the session upgrades it. An application that
+    skips the session on every request no longer upgrades its signed or
+    encrypted cookies. Cookies the application sets are still written.
+
+    [GHSA-x6mj-8jx9-qhqv]
+
+    *Mike Dalessio*
+
+*   Detect conflicts between the `Forwarded` and `X-Forwarded-For` headers in
+    `ActionDispatch::RemoteIp`.
+
+    When `ip_spoofing_check` is enabled (the default), requests carrying both
+    headers with conflicting client addresses now raise
+    `ActionDispatch::RemoteIp::IpSpoofAttackError`.
+
+    [GHSA-2gff-2mmg-m73p]
+
+    *Gannon McGibbon*, *Mike Dalessio*
+
+*   `ActionController::Parameters#each_key` returns `self` when given a block.
+
+    It returned the internal `ActiveSupport::HashWithIndifferentAccess`, which
+    does not respond to `permitted?`, so passing that return value to mass
+    assignment skipped the Strong Parameters check. `each`, `each_pair` and
+    `each_value` already return `self`.
+
+    Document that `ActionController::Parameters#as_json` returns every
+    parameter, permitted or not, in a hash that mass assignment does not check.
+
+    [GHSA-wm3x-v3qw-4jh3]
+
+    *Mike Dalessio*
+
+*   Compute `action_methods` without converting every public instance method to a String.
+
+    Speeds up eager loading for applications whose controllers include the url helpers.
+
+    *Igor Wiedler*
+
+*   Accept a Symbol for the routing `format:` option.
+
+    `format: :json` now sets the same format requirement and `"json"` default as
+    `format: "json"`. `scope format: :json` and `resources ..., format: :json`
+    use the same path.
+
+    *Cestercian*
+
+*   Reset the parsed HTML document after `options` in integration tests.
+
+    `options` was the only request helper that the integration test runner
+    did not define, so it reached the session through `method_missing` and left
+    `html_document` (and so `assert_select`) reading the previous response.
+
+    *Tagami Daiki*
+
+*   Don't render authenticity tokens under the `:header_only` CSRF strategy.
+
+    `:header_only` verifies requests by their `Sec-Fetch-Site` header and never
+    reads a token, yet forms, `button_to` and `csrf_meta_tags` still minted a
+    masked one on every render, and the session stored the token behind it.
+    Under `:header_only` they now render none, so a page's bytes no longer
+    change from one request to the next. A form that posts to a controller still
+    checking tokens can ask for one with `authenticity_token: true`.
+
+    *Sam Ruby*
+
+*   Match URL-decoded query parameter names when filtering request and redirect logs.
+
+    A parameter such as `%70assword` is now matched by a `:password` filter.
+    Preserve the original URL encoding, parameter order, and duplicate keys in
+    the filtered URL. Actual redirect locations are unchanged.
+
+    *Basti*
+
+*   Keep route redirects from a string template on the request host.
+
+    For `redirect("/%{path}")`, the request `GET /old/%2Finjected.example` made
+    the target `//injected.example`, which browsers follow to another host. So did
+    a scheme in a param at the start of the template, as in `redirect("%{path}")`.
+    When interpolation would give the target a scheme or host that the template
+    lacks, the delimiter is now percent-encoded. Templates that name a scheme or
+    host, such as `redirect("//cdn.example.com/%{path}")`, are unchanged.
+
+    *Mike Dalessio*
+
+*   Deprecate the `ssl_default_redirect_status:` argument of `ActionDispatch::SSL`.
+
+    As of Rails 6.1, the default status is 308. This deprecates overriding it.
+    `ActionDispatch::SSL` used directly without the argument now also uses 308
+    instead of 307.
+
+    *Ben Sheldon*
+
+*   Short-circuit route matching for static paths.
+
+    The route set now precomputes an exact-match table from request method
+    and path to the route that is certain to be their first match: anchored
+    routes with a single request method, no extra request constraints, and
+    no dynamic segments outside trailing optional groups (so
+    `GET /posts(.:format)` is registered under `GET /posts`). Paths that an
+    earlier route could also match are excluded at build time, preserving
+    precedence, and anything not in the table takes the regular matcher.
+
+    Dispatching a request to such a route skips the simulator walk, the
+    pattern match, and parameter extraction: in a 193-route set, routing a
+    request to a static route takes ~0.8μs instead of 1.4–2.4μs, while
+    dynamic routes are unaffected. Matching behavior is unchanged.
+
+    *Akira Matsuda*
+
+*   Remove support for dynamic `:controller` and `:action` route segments.
+
+    A route may no longer read the controller or the action out of the URL:
 
     ```ruby
-    class RoutingTest < ActionController::TestCase
-      with_routing do |routes|
-        routes.draw do
-          resources :articles
-          resources :authors
-        end
-      end
+    get ":controller(/:action(/:id))"
+    ```
 
-      def test_articles_route
-        assert_routing("/articles", controller: "articles", action: "index")
-      end
+    Drawing such a route raises an `ArgumentError`. Deprecated since Rails 5.0,
+    so write out the routes the application serves instead:
 
-       def test_authors_route
-        assert_routing("/authors", controller: "authors", action: "index")
-      end
+    ```ruby
+    get "photos", to: "photos#index"
+    get "photos/:id", to: "photos#show"
+    ```
+
+    Passing a controller class without an action relied on the same mechanism,
+    so `get "show", to: PhotosController` now needs `action: "show"`, and a
+    `Regexp` for `:controller` or `:action` raises rather than drawing a route
+    that can never match.
+
+    `Request#controller_class` now raises `ActionDispatch::MissingController`
+    when the request has no `:controller` path parameter (for example, before
+    routing, or for a request routed to a Rack endpoint), instead of returning
+    a placeholder controller that responded with a 404.
+
+    *Aaron Patterson*
+
+*   Fix `Server-Timing` durations for nested same-name notifications.
+
+    Nested events such as `render_partial.action_view` report inclusive
+    durations, so summing them double-counted child work and could exceed
+    wall-clock / total request time. Server Timing now aggregates exclusive
+    time per event name.
+
+    Fixes #48375.
+
+    *Edil Talantbek uulu*
+
+*   Include default headers in `ActionController::Live` responses.
+
+    Previously, responses from `ActionController::Live` controllers, including
+    the Active Storage proxy controllers, were served over HTTP/1.1 without
+    `config.action_dispatch.default_headers` such as `X-Content-Type-Options`
+    and `X-Frame-Options`.
+
+    Fixes #53402.
+
+    *Tony Novak*
+
+*   Check `PATCH` and `QUERY` in `assert_recognizes` and `assert_routing` with `method: :all`.
+
+    Both assertions only recognized the path for `GET`, `POST`, `PUT` and
+    `DELETE`, so a route that did not accept `PATCH` or `QUERY` still passed an
+    assertion meant to cover every verb.
+
+    An assertion that passes today on a route drawn without those verbs now
+    fails, which is what it was meant to do.
+
+    *Carlos Daniel Pohlod*
+
+*   Allow `translate`'s (and `t`'s) `scope:` option to be resolved relative to
+    the current controller and action when it starts with a period,
+    mirroring the existing behavior for the key argument.
+
+    Calling `translate("bar", scope: ".foo")` from `PostsController#index` is
+    now equivalent to calling `translate("bar", scope: "posts.index.foo")`.
+
+    *Ben Sheldon*
+
+*   Add support for the HTTP QUERY method defined in RFC 10008.
+
+    QUERY is a safe and idempotent HTTP method that conveys the query in the
+    request content, making it suitable for queries too large or structured
+    for a URL query string:
+
+        # config/routes.rb
+        query "search", to: "search#index"
+        match "filter", to: "search#filter", via: :query
+
+        # request handling
+        request.query?                # => true
+        request.request_method_symbol # => :query
+
+        # integration tests
+        query "/search", params: { filters: { status: "active" } }, as: :json
+
+    Like GET and HEAD, QUERY requests are exempt from forgery protection:
+    HTML forms cannot emit QUERY requests, and cross-origin QUERY requests
+    always require a CORS preflight. The exemption applies only to requests
+    that actually arrive with the QUERY method: a `_method=query` override
+    tunneled through a form POST is verified like any other POST.
+
+    Routes drawn with `via: :all` (and custom constraints that don't check
+    the request method) now receive QUERY requests, where previously such
+    requests were refused with a 405 before routing ran.
+
+    Note that the application server must also accept the method. For
+    example, Puma only accepts the eight standard HTTP methods by default;
+    QUERY can be enabled with its `supported_http_methods` option.
+
+    *Magno Gouveia*, *Jeremy Daer*
+
+*   Split keyword arguments off `#args` on `Rails.application.middleware` entries.
+
+    Middleware entries now expose keyword arguments through a new `#kwargs`
+    accessor. `#args` previously bundled kwargs as a trailing hash inside the
+    positional array (via `Hash.ruby2_keywords_hash`); it now returns
+    positional arguments only. Code that inspects `middleware.args` directly
+    needs to also read `middleware.kwargs`.
+
+    *Ryuta Kamizono*
+
+*   Deprecate registering and unregistering MIME types after application initialization.
+
+    `Mime::Type.register`, `Mime::Type.register_alias`, and `Mime::Type.unregister` will raise
+    a `FrozenError` when called after application initialization in the next version of Rails.
+    Instead, register or unregister MIME types during initialization (e.g. in
+    `config/initializers/mime_types.rb` or a Railtie `initializer` block).
+
+    *Étienne Barrié*
+
+*   Deprecate `Mime::Type.register_callback`.
+
+    It was never intended as a public API and has no replacement.
+
+    *Étienne Barrié*
+
+*   Allow HTTP token authentication to require specific authentication schemes.
+
+    Pass `scheme:` to `authenticate_or_request_with_http_token` (and the other
+    token authentication methods) with a scheme name, or an array of names, to
+    require one of those schemes and use them in the `WWW-Authenticate`
+    challenge:
+
+    ```ruby
+    authenticate_or_request_with_http_token(scheme: ["Bearer", "DPoP"]) do |token, options, scheme|
+      # ...
     end
     ```
+
+    Any scheme name can be required. Without `scheme:`, `Token`, `Bearer`, and
+    `DPoP` are accepted. The request's scheme is yielded to the authentication
+    block as a downcased symbol in an optional third argument.
+
+    *Chad Cole*
+
+*   Fix route recognition still matching routes that were removed by redrawing
+    a route set as empty.
+
+    `Journey::Routes#clear` did not invalidate the memoized recognition data
+    (`ast` / `simulator`); only `add_route` did. After `RouteSet#draw` cleared
+    the set, a draw block that added no routes left the stale recognition data
+    in place, so previously drawn routes were still recognized.
+
+    *Kenta Ishizaki*
+
+*   Deprecate `ActionDispatch::Cookies::HTTP_HEADER`.
+
+    Use `Rack::SET_COOKIE` instead.
+
+    *Nikita Vasilevsky*
+
+*   Fix `ActionController::Live` streams hanging on client disconnect.
+
+    `ActionController::Live::Buffer#abort` cleared the streaming queue but never
+    enqueued the terminator that `each_chunk` uses to exit, so a reader thread
+    blocked in `SizedQueue#pop` was never woken and the request thread hung
+    indefinitely. `#abort` now enqueues the terminator, mirroring `#close`.
+
+    *Winfield Peterson*
+
+*   Deprecated the ActionController::Renderers::RENDERERS constant.
+
+    This constant was for internal usage but had a documentation and wasn't set
+    as private or :nodoc:.
+    Applications that needs to add or remove renderers should be using the public API instead:
+
+    ```ruby
+    ActionController.add_renderer(:rtf) do
+    end
+
+    ActionController.remove_renderer(:rtf)
+    ```
+
+    Gems or applications that used the constant to see the list of renderers, can now use a frozen
+    reader:
+
+    ```ruby
+    ActionController::Renderers.all.include?(:csv)
+    ```
+
+    *Edouard Chin*
+
+*   Deprecate `Mime::SET`, `Mime::LOOKUP`, `Mime::EXTENSION_LOOKUP`.
+
+    Use `Mime.symbols`, `Mime::Type.lookup` and `Mime::Type.lookup_by_extension` respectively instead.
+
+    `Mime.extensions` is also added to enumerate every registered extension
+    (including synonyms), replacing `Mime::EXTENSION_LOOKUP.map(&:first)`.
+
+    *Étienne Barrié*
+
+*   Add `config.action_dispatch.strict_accept_header` to stop forcing an
+    HTML response when the `Accept` header contains the `*/*` wildcard.
+
+    Rails used to treat any `Accept` header containing `*/*` as a browser and default
+    to HTML. When enabled, a request with `Accept: application/json, */*` returns JSON.
+
+    Defaults to `false`; new applications enable it via `load_defaults 8.2`.
+
+    *Willian Tenfen Wazilewski*, *Hartley McGuire*
+
+*   Rate limiting calls `cache_key` on `by:` if the object responds to it.
+
+    ```ruby
+    class CommentsController < ApplicationController
+      # Cache key in the store would be `rate-limit:comments:user/1`
+      rate_limit to: 2, within: 2.seconds, by: -> { current_user }
+    end
+    ```
+
+    *Daniel Sabourin*
+
+*   Add a configuration for `ActionDispatch::ExceptionWrapper.silent_exceptions` at `config.action_dispatch.silent_exceptions`.
+
+    Exceptions on this list do not fall back to framework-level backtraces when there is no application backtrace.
 
     *Andrew Novoselac*
 
-*   The `Mime::Type` now supports handling types with parameters and correctly handles quotes.
-    When parsing the accept header, the parameters before the q-parameter are kept and if a matching mime-type exists it is used.
-    To keep the current functionality, a fallback is created to look for the media-type without the parameters.
+*   Add a configuration for `ActionDispatch::ExceptionWrapper.wrapper_exceptions` at `config.action_dispatch.wrapper_exceptions`.
 
-    This change allows for custom MIME-types that are more complex like `application/vnd.api+json; profile="https://jsonapi.org/profiles/ethanresnick/cursor-pagination/" ext="https://jsonapi.org/ext/atomic"` for the [JSON API](https://jsonapi.org/).
+    Exceptions on this list are unwrapped by the middleware and their cause is reported on instead.
 
-    *Nicolas Erni*
+    *Andrew Novoselac*
 
-*   The url_for helpers now support a new option called `path_params`.
-    This is very useful in situations where you only want to add a required param that is part of the route's URL but for other route not append an extraneous query param.
+*   Release the executor state eagerly on rack hijack in
+    `ActionDispatch::Executor`.
 
-    Given the following router...
+    The executor completed its state via the response body's `close`
+    callback (or `rack.response_finished` where available). For WebSocket
+    upgrades and full rack hijack the body becomes a long-lived streaming
+    connection, so `close` never fires until the socket closes. Under
+    Puma this was masked because Action Cable's hijack detaches to a
+    worker pool; under fiber-scheduled servers (e.g. Falcon) the request
+    fiber stays inline and the reloader share is held until the client
+    disconnects, blocking every subsequent reload.
+
+    The executor now detects hijacked responses -- HTTP 101 upgrades and
+    `rack.hijack_io` -- and completes the state immediately rather than
+    waiting on body close.
+
+    *Joel Junström*
+
+*   Add `ActionController::Parameters#deep_transform_values` and `deep_transform_values!`.
+
+    Mirrors the existing `deep_transform_keys` / `deep_transform_keys!` pair,
+    and matches `Hash#deep_transform_values` from Active Support. The block is
+    yielded only for leaf values; nested hashes, arrays, and `Parameters`
+    instances are traversed automatically. The returned instance carries the
+    same `permitted?` status as the receiver.
+
+    Previously, transforming every nested value required dropping out of the
+    strong-parameters guardrails:
+
     ```ruby
-    Rails.application.routes.draw do
-      scope ":account_id" do
-        get "dashboard" => "pages#dashboard", as: :dashboard
-        get "search/:term" => "search#search", as: :search
-      end
-      delete "signout" => "sessions#destroy", as: :signout
-    end
+    params.to_unsafe_h.deep_transform_values { |v| v.is_a?(String) ? v.strip : v }
     ```
 
-    And given the following `ApplicationController`
+    With this addition, the same transformation keeps the result inside
+    `ActionController::Parameters`, so it still has to be filtered through
+    `permit` / `expect` before mass assignment:
+
     ```ruby
-      class ApplicationController < ActionController::Base
-        def default_url_options
-          { path_params: { account_id: "foo" } }
+    params = ActionController::Parameters.new(
+      user: { email: "  ALICE@EXAMPLE.COM  ", profile: { bio: "  Hello world  " } }
+    )
+    params.deep_transform_values { |v| v.is_a?(String) ? v.strip.downcase : v }
+    # => #<ActionController::Parameters {"user"=>{"email"=>"alice@example.com", "profile"=>{"bio"=>"hello world"}}} permitted: false>
+    ```
+
+    *Edil Talantbek uulu*
+
+*   `http_cache_forever` now accept an optional `last_modified:` keyword parameter.
+
+    It still defaults to January 1st 2011, but you now can substitute it for a relevant
+    time if there is one.
+
+    *Jean Boussier*
+
+*   Accept render options and block in `render` calls made with `:renderable`
+
+    ```ruby
+    class Greeting
+      def render_in(view_context, **)
+        if block_given?
+          view_context.render(html: yield)
+        else
+          view_context.render(inline: <<~ERB.strip, **)
+            Hello, <%= local_assigns[:name] || "World" %>
+          ERB
         end
       end
-    ```
+    end
 
-    The standard url_for helper and friends will now behave as follows:
+    ApplicationController.render(Greeting.new)                                        # => "Hello, World"
+    ApplicationController.render(Greeting.new) { "Hello, Block" }                     # => "Hello, Block"
+    ApplicationController.render(renderable: Greeting.new)                            # => "Hello, World"
+    ApplicationController.render(renderable: Greeting.new, locals: { name: "Local" }) # => "Hello, Local"
 
-    ```ruby
-    dashboard_path # => /foo/dashboard
-    dashboard_path(account_id: "bar") # => /bar/dashboard
+    *Sean Doyle*
 
-    signout_path # => /signout
-    signout_path(account_id: "bar") # => /signout?account_id=bar
-    signout_path(account_id: "bar", path_params: { account_id: "baz" }) # => /signout?account_id=bar
-    search_path("quin") # => /foo/search/quin
-    ```
+*   Support multiple arguments in `ActionController::Parameters#merge` and `#merge!`
 
-    *Jason Meller, Jeremy Beker*
-
-*   Change `action_dispatch.show_exceptions` to one of `:all`, `:rescuable`, or
-    `:none`. `:all` and `:none` behave the same as the previous `true` and
-    `false` respectively. The new `:rescuable` option will only show exceptions
-    that can be rescued (e.g. `ActiveRecord::RecordNotFound`). `:rescuable` is
-    now the default for the test environment.
-
-    *Jon Dufresne*
-
-*   `config.action_dispatch.cookies_serializer` now accepts `:message_pack` and
-    `:message_pack_allow_marshal` as serializers. These serializers require the
-    [`msgpack` gem](https://rubygems.org/gems/msgpack) (>= 1.7.0).
-
-    The Message Pack format can provide improved performance and smaller payload
-    sizes. It also supports roundtripping some Ruby types that are not supported
-    by JSON. For example:
-
-      ```ruby
-      cookies.encrypted[:foo] = [{ a: 1 }, { b: 2 }.with_indifferent_access, 1.to_d, Time.at(0, 123)]
-
-      # BEFORE with config.action_dispatch.cookies_serializer = :json
-      cookies.encrypted[:foo]
-      # => [{"a"=>1}, {"b"=>2}, "1.0", "1969-12-31T18:00:00.000-06:00"]
-      cookies.encrypted[:foo].map(&:class)
-      # => [Hash, Hash, String, String]
-
-      # AFTER with config.action_dispatch.cookies_serializer = :message_pack
-      cookies.encrypted[:foo]
-      # => [{:a=>1}, {"b"=>2}, 0.1e1, 1969-12-31 18:00:00.000123 -0600]
-      cookies.encrypted[:foo].map(&:class)
-      # => [Hash, ActiveSupport::HashWithIndifferentAccess, BigDecimal, Time]
-      ```
-
-    The `:message_pack` serializer can fall back to deserializing with
-    `ActiveSupport::JSON` when necessary, and the `:message_pack_allow_marshal`
-    serializer can fall back to deserializing with `Marshal` as well as
-    `ActiveSupport::JSON`. Additionally, the `:marshal`, `:json`, and
-    `:json_allow_marshal` (AKA `:hybrid`) serializers can now fall back to
-    deserializing with `ActiveSupport::MessagePack` when necessary. These
-    behaviors ensure old cookies can still be read so that migration is easier.
-
-    *Jonathan Hefner*
-
-*   Remove leading dot from domains on cookies set with `domain: :all`, to meet RFC6265 requirements
-
-    *Gareth Adams*
-
-*   Include source location in routes extended view.
-
-    ```bash
-    $ bin/rails routes --expanded
-
-    ...
-    --[ Route 14 ]----------
-    Prefix            | new_gist
-    Verb              | GET
-    URI               | /gist(.:format)
-    Controller#Action | gists/gists#new
-    Source Location   | config/routes/gist.rb:3
-    ```
-
-    *Luan Vieira, John Hawthorn and Daniel Colson*
-
-*   Add `without` as an alias of `except` on `ActiveController::Parameters`.
-
-    *Hidde-Jan Jongsma*
-
-*   Expand search field on `rails/info/routes` to also search **route name**, **http verb** and **controller#action**.
-
-    *Jason Kotchoff*
-
-*   Remove deprecated `poltergeist` and `webkit` (capybara-webkit) driver registration for system testing.
-
-    *Rafael Mendonça França*
-
-*   Remove deprecated ability to assign a single value to `config.action_dispatch.trusted_proxies`.
-
-    *Rafael Mendonça França*
-
-*   Deprecate `config.action_dispatch.return_only_request_media_type_on_content_type`.
-
-    *Rafael Mendonça França*
-
-*   Remove deprecated behavior on `Request#content_type`.
-
-    *Rafael Mendonça França*
-
-*   Change `ActionController::Instrumentation` to pass `filtered_path` instead of `fullpath` in the event payload to filter sensitive query params
+    Both methods now accept multiple hashes, matching Ruby's `Hash#merge` behavior.
 
     ```ruby
-    get "/posts?password=test"
-    request.fullpath         # => "/posts?password=test"
-    request.filtered_path    # => "/posts?password=[FILTERED]"
+    params1 = ActionController::Parameters.new(a: 1)
+    params2 = ActionController::Parameters.new(b: 2)
+    params1.merge(params2, { c: 3 })
+    # => #<ActionController::Parameters {"a"=>1, "b"=>2, "c"=>3} permitted: false>
     ```
 
-    *Ritikesh G*
+    *Bernie Chiu*
 
-*   Deprecate `AbstractController::Helpers::MissingHelperError`
-
-    *Hartley McGuire*
-
-*   Change `ActionDispatch::Testing::TestResponse#parsed_body` to parse HTML as
-    a Nokogiri document
+*   Add `ActionController::Parameters#fetch_values` for fetching multiple parameter values
 
     ```ruby
-    get "/posts"
-    response.content_type         # => "text/html; charset=utf-8"
-    response.parsed_body.class    # => Nokogiri::HTML5::Document
-    response.parsed_body.to_html  # => "<!DOCTYPE html>\n<html>\n..."
+    params = ActionController::Parameters.new(name: "Francesco", age: 22)
+    name, age = params.fetch_values(:name, :age)
+    # => ["Francesco", 22]
+
+    # With default values via block
+    name, email = params.fetch_values(:name, :email) { |key| "default_#{key}" }
+    # => ["Francesco", "default_email"]
+    ```
+
+    *Said Kaldybaev*
+
+*   Serve static CSS and HTML files with `charset=utf-8` in the Content-Type header.
+
+    Static CSS and HTML files served by `ActionDispatch::Static` now include
+    `; charset=utf-8` in their Content-Type response header, fixing browser
+    encoding issues with CSS files containing non-ASCII characters.
+
+    *Mike Dalessio*
+
+*   Add `query:` and `body:` kwargs to integration test request helpers.
+
+    `params:` was ambiguous for GET requests with `as: :json` — unclear
+    whether params should go in the query string or request body. This
+    caused failures in API-only apps which exclude `Rack::MethodOverride`.
+
+    Use `query:` to explicitly send params in the URL query string (any
+    HTTP method), and `body:` to send an encoded request body. They can
+    be combined.
+
+    `params:` retains existing behavior: GET → query string,
+    other methods → request body.
+
+        get  "/search", query: { q: "rails" }, as: :json
+        post "/search", query: { page: 1 }, body: { filters: {} }, as: :json
+
+    Fixes #57131.
+
+    *Denis Savchuk*
+
+*   Add `ActionDispatch::Request#safe_method?` and `#unsafe_method?`.
+
+    `safe_method?` returns true for HTTP methods that are defined as safe per
+    [RFC 9110 §9.2.1](https://httpwg.org/specs/rfc9110.html#safe.methods):
+    GET, HEAD, OPTIONS, and TRACE. `unsafe_method?` is the inverse.
+
+    ```ruby
+    request.safe_method?   # => true for GET, HEAD, OPTIONS, TRACE
+    request.unsafe_method? # => true for POST, PUT, PATCH, DELETE
+    ```
+
+    *Joseph Hale*
+
+*   Add `content_type` option to HTTP authentication methods.
+
+    `request_http_basic_authentication`, `request_http_digest_authentication`,
+    and `request_http_token_authentication` now accept a `content_type`
+    parameter to control the Content-Type of the 401 response. The default
+    behavior is unchanged.
+
+    ```ruby
+    http_basic_authenticate_with(
+      name: "admin", password: "secret",
+      message: '{"error":"Access denied"}',
+      content_type: "application/json"
+    )
+    ```
+
+    *Iliana Hadzhiatanasova*
+
+*   Add `RAILS_HOST_APP_PATH` environment variable to support editor links in devcontainer/Docker environments.
+
+    When Rails runs inside a container, file paths in error pages are container-internal paths
+    that don't exist on the host machine. Setting `RAILS_HOST_APP_PATH` to the host's application
+    path enables proper translation of container paths to host paths for editor links.
+
+    Example in `.devcontainer/devcontainer.json`:
+
+    ```json
+    {
+      "containerEnv": {
+        "EDITOR": "code",
+        "RAILS_HOST_APP_PATH": "${localWorkspaceFolder}"
+      }
+    }
+    ```
+
+    This allows the "open in editor" feature to work correctly when developing in containers.
+
+    *Victor Cobos*
+
+*   Make `event_backtrace` attribute in `rescue_from_handled.action_controller` notifications the full backtrace, when `config.action_controller.rescue_from_event_backtrace` is `:array`.
+
+    This also affects `action_controller.rescue_from_handled` events.
+
+    *zzak*
+
+*   Avoid loading `ActionController::Live` early in initializer, and introduce
+    `action_controller_live` load hook.
+
+    *Adrianna Chang*
+
+*   Make CSRF header-only protection compatible with local installs using HTTP
+
+    In local installations that don't use HTTPS and where the app is
+    accessed within a local network, requests won't be performed from a
+    secure context. In this case, the browser won't send the
+    `Sec-Fetch-Site` header. This means non-GET requests will be rejected
+    because CSRF protection will fail when using the header-only approach.
+
+    With this change, we allow these requests with missing `Sec-Fetch-Site`
+    headers if:
+
+    - They happen over HTTP
+    - The app is not configured to force SSL
+
+    The `Origin` check always happens in any case.
+
+    *Rosa Gutierrez*
+
+*   Deprecate calling `protect_from_forgery` without specifying a strategy.
+
+    When `protect_from_forgery` is called without the `:with` option, it currently defaults to
+    `:null_session`. This is inconsistent with `config.action_controller.default_protect_from_forgery`,
+    which uses `:exception`.
+
+    A new configuration option `config.action_controller.default_protect_from_forgery_with` has been
+    added to allow applications to configure the default strategy. It currently defaults to `:null_session`
+    for backwards compatibility, but will change to `:exception` in a future version of Rails.
+
+    Applications can opt into the new behavior now by setting:
+
+    ```ruby
+    config.action_controller.default_protect_from_forgery_with = :exception
+    ```
+
+    To silence the deprecation warning without changing behavior, explicitly pass the strategy:
+
+    ```ruby
+    protect_from_forgery with: :null_session
+    ```
+
+    *Said Kaldybaev*
+
+*   Add `ActionDispatch::Request#bearer_token` to extract the bearer token from the Authorization header.
+    Bearer tokens are commonly used for API and MCP requests.
+
+    *DHH*
+
+*   Add block support to `ActionController::Parameters#merge`
+
+    `ActionController::Parameters#merge` now accepts a block to resolve conflicts,
+    consistent with `Hash#merge` and `Parameters#merge!`.
+
+    ```ruby
+    params1 = ActionController::Parameters.new(a: 1, b: 2)
+    params2 = ActionController::Parameters.new(b: 3, c: 4)
+    params1.merge(params2) { |key, old_val, new_val| old_val + new_val }
+    # => #<ActionController::Parameters {"a"=>1, "b"=>5, "c"=>4} permitted: false>
+    ```
+
+    *Said Kaldybaev*
+
+*   Yield key to `ActionController::Parameters#fetch` block
+
+    ```ruby
+    key = params.fetch(:missing) { |missing_key| missing_key }
+    key # => :missing
+
+    key = params.fetch("missing") { |missing_key| missing_key }
+    key # => "missing"
     ```
 
     *Sean Doyle*
 
-*   Deprecate `ActionDispatch::IllegalStateError`.
+*   Add `config.action_controller.live_streaming_excluded_keys` to control execution state sharing in ActionController::Live.
 
-    *Samuel Williams*
+    When using ActionController::Live, actions are executed in a separate thread that shares
+    state from the parent thread. This new configuration allows applications to opt-out specific
+    state keys that should not be shared.
 
-*   Add HTTP::Request#route_uri_pattern that returns URI pattern of matched route.
-
-    *Joel Hawksley*, *Kate Higa*
-
-*   Add `ActionDispatch::AssumeSSL` middleware that can be turned on via `config.assume_ssl`.
-    It makes the application believe that all requests are arriving over SSL. This is useful
-    when proxying through a load balancer that terminates SSL, the forwarded request will appear
-    as though its HTTP instead of HTTPS to the application. This makes redirects and cookie
-    security target HTTP instead of HTTPS. This middleware makes the server assume that the
-    proxy already terminated SSL, and that the request really is HTTPS.
-
-    *DHH*
-
-*   Only use HostAuthorization middleware if `config.hosts` is not empty
-
-    *Hartley McGuire*
-
-*   Allow raising an error when a callback's only/unless symbols aren't existing methods.
-
-    When `before_action :callback, only: :action_name` is declared on a controller that doesn't respond to `action_name`, raise an exception at request time. This is a safety measure to ensure that typos or forgetfulness don't prevent a crucial callback from being run when it should.
-
-    For new applications, raising an error for undefined actions is turned on by default. If you do not want to opt-in to this behavior set `config.action_pack.raise_on_missing_callback_actions` to `false` in your application configuration. See #43487 for more details.
-
-    *Jess Bees*
-
-*   Allow cookie options[:domain] to accept a proc to set the cookie domain on a more flexible per-request basis
-
-    *RobL*
-
-*   When a host is not specified for an `ActionController::Renderer`'s env,
-    the host and related options will now be derived from the routes'
-    `default_url_options` and `ActionDispatch::Http::URL.secure_protocol`.
-
-    This means that for an application with a configuration like:
-
-      ```ruby
-      Rails.application.default_url_options = { host: "rubyonrails.org" }
-      Rails.application.config.force_ssl = true
-      ```
-
-    rendering a URL like:
-
-      ```ruby
-      ApplicationController.renderer.render inline: "<%= blog_url %>"
-      ```
-
-    will now return `"https://rubyonrails.org/blog"` instead of
-    `"http://example.org/blog"`.
-
-    *Jonathan Hefner*
-
-*   Add details of cookie name and size to `CookieOverflow` exception.
-
-    *Andy Waite*
-
-*   Don't double log the `controller`, `action`, or `namespaced_controller` when using `ActiveRecord::QueryLog`
-
-    Previously if you set `config.active_record.query_log_tags` to an array that included
-    `:controller`, `:namespaced_controller`, or `:action`, that item would get logged twice.
-    This bug has been fixed.
-
-    *Alex Ghiculescu*
-
-*   Add the following permissions policy directives: `hid`, `idle-detection`, `screen-wake-lock`,
-    `serial`, `sync-xhr`, `web-share`.
-
-    *Guillaume Cabanel*
-
-*   The `speaker`, `vibrate`, and `vr` permissions policy directives are now
-    deprecated.
-
-    There is no browser support for these directives, and no plan for browser
-    support in the future. You can just remove these directives from your
-    application.
-
-    *Jonathan Hefner*
-
-*   Added the `:status` option to `assert_redirected_to` to specify the precise
-    HTTP status of the redirect. Defaults to `:redirect` for backwards
-    compatibility.
-
-    *Jon Dufresne*
-
-*   Rescue `JSON::ParserError` in Cookies JSON deserializer to discards marshal dumps:
-
-    Without this change, if `action_dispatch.cookies_serializer` is set to `:json` and
-    the app tries to read a `:marshal` serialized cookie, it would error out which wouldn't
-    clear the cookie and force app users to manually clear it in their browser.
-
-    (See #45127 for original bug discussion)
-
-    *Nathan Bardoux*
-
-*   Add `HTTP_REFERER` when following redirects on integration tests
-
-    This makes `follow_redirect!` a closer simulation of what happens in a real browser
-
-    *Felipe Sateler*
-
-*   Added `exclude?` method to `ActionController::Parameters`.
-
-    *Ian Neubert*
-
-*   Rescue `EOFError` exception from `rack` on a multipart request.
-
-    *Nikita Vasilevsky*
-
-*   Log redirects from routes the same way as redirects from controllers.
-
-    *Dennis Paagman*
-
-*   Prevent `ActionDispatch::ServerTiming` from overwriting existing values in `Server-Timing`.
-    Previously, if another middleware down the chain set `Server-Timing` header,
-    it would overwritten by `ActionDispatch::ServerTiming`.
-
-    *Jakub Malinowski*
-
-*   Allow opting out of the `SameSite` cookie attribute when setting a cookie.
-
-    You can opt out of `SameSite` by passing `same_site: nil`.
-
-    `cookies[:foo] = { value: "bar", same_site: nil }`
-
-    Previously, this incorrectly set the `SameSite` attribute to the value of the `cookies_same_site_protection` setting.
-
-    *Alex Ghiculescu*
-
-*   Allow using `helper_method`s in `content_security_policy` and `permissions_policy`
-
-    Previously you could access basic helpers (defined in helper modules), but not
-    helper methods defined using `helper_method`. Now you can use either.
+    This is useful when streaming inside a `connected_to` block, where you may want
+    the streaming thread to use its own database connection context.
 
     ```ruby
-    content_security_policy do |p|
-      p.default_src "https://example.com"
-      p.script_src "https://example.com" if helpers.script_csp?
-    end
+    # config/application.rb
+    config.action_controller.live_streaming_excluded_keys = [:active_record_connected_to_stack]
     ```
 
-    *Alex Ghiculescu*
+    By default, all keys are shared.
 
-*   Reimplement `ActionController::Parameters#has_value?` and `#value?` to avoid parameters and hashes comparison.
+    *Eileen M. Alayce*
 
-    Deprecated equality between parameters and hashes is going to be removed in Rails 7.2.
-    The new implementation takes care of conversions.
+*   Add controller action source location to routes inspector.
 
-    *Seva Stefkin*
+    The routes inspector now shows where controller actions are defined.
+    In `rails routes --expanded`, a new "Action Location" field displays
+    the file and line number of each action method.
 
-*   Allow only String and Symbol keys in `ActionController::Parameters`.
-    Raise `ActionController::InvalidParameterKey` when initializing Parameters
-    with keys that aren't strings or symbols.
+    On the routing error page, when `RAILS_EDITOR` or `EDITOR` is set,
+    a clickable ✏️ icon appears next to each Controller#Action that opens
+    the action directly in the editor.
 
-    *Seva Stefkin*
+    *Guillermo Iguaran*
 
-*   Add the ability to use custom logic for storing and retrieving CSRF tokens.
+*   Active Support notifications for CSRF warnings.
 
-    By default, the token will be stored in the session.  Custom classes can be
-    defined to specify arbitrary behavior, but the ability to store them in
-    encrypted cookies is built in.
+    Switches from direct logging to event-driven logging, allowing others to
+    subscribe to and act on CSRF events:
 
-    *Andrew Kowpak*
+    - `csrf_token_fallback.action_controller`
+    - `csrf_request_blocked.action_controller`
+    - `csrf_javascript_blocked.action_controller`
 
-*   Make ActionController::Parameters#values cast nested hashes into parameters.
+    *Jeremy Daer*
+
+*   Modern header-based CSRF protection.
+
+    Modern browsers send the `Sec-Fetch-Site` header to indicate the relationship
+    between request initiator and target origins. Rails now uses this header to
+    verify same-origin requests without requiring authenticity tokens.
+
+    Two verification strategies are available via `protect_from_forgery using:`:
+
+    * `:header_only` - Uses `Sec-Fetch-Site` header only. Rejects requests
+      without a valid header. Default for new Rails 8.2 applications.
+
+    * `:header_or_legacy_token` - Uses `Sec-Fetch-Site` header when present,
+      falls back to authenticity token verification for older browsers.
+
+    Configure trusted origins for legitimate cross-site requests (OAuth callbacks,
+    third-party embeds) with `trusted_origins:`:
+
+    ```ruby
+    protect_from_forgery trusted_origins: %w[ https://accounts.google.com ]
+    ```
+
+    `InvalidAuthenticityToken` is deprecated in favor of `InvalidCrossOriginRequest`.
+
+    *Rosa Gutierrez*
+
+*   Fix `action_dispatch_request` early load hook call when building
+    Rails app middleware.
 
     *Gannon McGibbon*
 
-*   Introduce `html:` and `screenshot:` kwargs for system test screenshot helper
+*   Emit a structured event when `action_on_open_redirect` is set to `:notify`
+    in addition to the existing Active Support Notification.
 
-    Use these as an alternative to the already-available environment variables.
+    *Adrianna Chang*, *Hartley McGuire*
 
-    For example, this will display a screenshot in iTerm, save the HTML, and output
-    its path.
+*   Support `text/markdown` format in `DebugExceptions` middleware.
 
-    ```ruby
-    take_screenshot(html: true, screenshot: "inline")
-    ```
+    When `text/markdown` is requested via the Accept header, error responses
+    are returned with `Content-Type: text/markdown` instead of HTML.
+    The existing text templates are reused for markdown output, allowing
+    CLI tools and other clients to receive byte-efficient error information.
 
-    *Alex Ghiculescu*
+    *Guillermo Iguaran*
 
-*   Allow `ActionController::Parameters#to_h` to receive a block.
+*   Support dynamic `to:` and `within:` options in `rate_limit`.
 
-    *Bob Farrell*
-
-*   Allow relative redirects when `raise_on_open_redirects` is enabled
-
-    *Tom Hughes*
-
-*   Allow Content Security Policy DSL to generate for API responses.
-
-    *Tim Wade*
-
-*   Fix `authenticate_with_http_basic` to allow for missing password.
-
-    Before Rails 7.0 it was possible to handle basic authentication with only a username.
+    The `to:` and `within:` options now accept callables (lambdas or procs) and
+    method names (as symbols), in addition to static values. This allows for
+    dynamic rate limiting based on user attributes or other runtime conditions.
 
     ```ruby
-    authenticate_with_http_basic do |token, _|
-      ApiClient.authenticate(token)
+    class APIController < ApplicationController
+      rate_limit to: :max_requests, within: :time_window, by: -> { current_user.id }
+
+      private
+        def max_requests
+          current_user.premium? ? 1000 : 100
+        end
+
+        def time_window
+          current_user.premium? ? 1.hour : 1.minute
+        end
     end
     ```
 
-    This ability is restored.
+    *Murilo Duarte*
 
-    *Jean Boussier*
-
-*   Fix `content_security_policy` returning invalid directives.
-
-    Directives such as `self`, `unsafe-eval` and few others were not
-    single quoted when the directive was the result of calling a lambda
-    returning an array.
+*   Define `ActionController::Parameters#deconstruct_keys` to support pattern matching
 
     ```ruby
-    content_security_policy do |policy|
-      policy.frame_ancestors lambda { [:self, "https://example.com"] }
+    if params in { search:, page: }
+      Article.search(search).limit(page)
+    else
+      …
+    end
+
+    case (value = params[:string_or_hash_with_nested_key])
+    in String
+      # do something with a String `value`…
+    in { nested_key: }
+      # do something with `nested_key` or `value`
+    else
+      # …
     end
     ```
 
-    With this fix the policy generated from above will now be valid.
+    *Sean Doyle*
 
-    *Edouard Chin*
+*   Submit test requests using `as: :html` with `Content-Type: x-www-form-urlencoded`
 
-*   Fix `skip_forgery_protection` to run without raising an error if forgery
-    protection has not been enabled / `verify_authenticity_token` is not a
-    defined callback.
+    *Sean Doyle*
 
-    This fix prevents the Rails 7.0 Welcome Page (`/`) from raising an
-    `ArgumentError` if `default_protect_from_forgery` is false.
-
-    *Brad Trick*
-
-*   Make `redirect_to` return an empty response body.
-
-    Application controllers that wish to add a response body after calling
-    `redirect_to` can continue to do so.
-
-    *Jon Dufresne*
-
-*   Use non-capturing group for subdomain matching in `ActionDispatch::HostAuthorization`
-
-    Since we do nothing with the captured subdomain group, we can use a non-capturing group instead.
-
-    *Sam Bostock*
-
-*   Fix `ActionController::Live` to copy the IsolatedExecutionState in the ephemeral thread.
-
-    Since its inception `ActionController::Live` has been copying thread local variables
-    to keep things such as `CurrentAttributes` set from middlewares working in the controller action.
-
-    With the introduction of `IsolatedExecutionState` in 7.0, some of that global state was lost in
-    `ActionController::Live` controllers.
-
-    *Jean Boussier*
-
-*   Fix setting `trailing_slash: true` in route definition.
+*   Add `svg:` renderer:
 
     ```ruby
-    get '/test' => "test#index", as: :test, trailing_slash: true
+    class Page
+      def to_svg
+        body
+      end
+    end
 
-    test_path() # => "/test/"
+    class PagesController < ActionController::Base
+      def show
+        @page = Page.find(params[:id])
+
+        respond_to do |format|
+          format.html
+          format.svg { render svg: @page }
+        end
+      end
+    end
     ```
 
-    *Jean Boussier*
+    *Thiago Youssef*
 
-*   Make `Session#merge!` stringify keys.
+*   Add the latest standardized features to `permissions_policy`
 
-    Previously `Session#update` would, but `merge!` wouldn't.
+    Add the following features that have been standardized since the list was last updated:
 
-    *Drew Bragg*
+    * `attribution-reporting`
+    * `battery`
+    * `bluetooth`
+    * `ch-ua`
+    * `ch-ua-arch`
+    * `ch-ua-bitness`
+    * `ch-ua-full-version`
+    * `ch-ua-full-version-list`
+    * `ch-ua-high-entropy-values`
+    * `ch-ua-mobile`
+    * `ch-ua-model`
+    * `ch-ua-platform`
+    * `ch-ua-platform-version`
+    * `ch-ua-wow64`
+    * `compute-pressure`
+    * `cross-origin-isolated`
+    * `direct-sockets`
+    * `execution-while-not-rendered`
+    * `execution-while-out-of-viewport`
+    * `identity-credentials-get`
+    * `mediasession`
+    * `navigation-override`
+    * `otp-credentials`
+    * `publickey-credentials-get`
+    * `storage-access`
+    * `window-management`
+    * `xr-spatial-tracking`
 
-*   Add `:unsafe_hashes` mapping for `content_security_policy`
+    *Ruben Arakelyan*
 
-    ```ruby
-    # Before
-    policy.script_src  :strict_dynamic, "'unsafe-hashes'", "'sha256-rRMdkshZyJlCmDX27XnL7g3zXaxv7ei6Sg+yt4R3svU='"
-
-    # After
-    policy.script_src  :strict_dynamic, :unsafe_hashes, "'sha256-rRMdkshZyJlCmDX27XnL7g3zXaxv7ei6Sg+yt4R3svU='"
-    ```
-
-    *Igor Morozov*
-
-Please check [7-0-stable](https://github.com/rails/rails/blob/7-0-stable/actionpack/CHANGELOG.md) for previous changes.
+Please check [8-1-stable](https://github.com/rails/rails/blob/8-1-stable/actionpack/CHANGELOG.md) for previous changes.

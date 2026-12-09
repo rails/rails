@@ -4,8 +4,6 @@ require "active_support/notifications"
 
 module ActionDispatch
   class ServerTiming
-    SERVER_TIMING_HEADER = "Server-Timing"
-
     class Subscriber # :nodoc:
       include Singleton
       KEY = :action_dispatch_server_timing_events
@@ -31,8 +29,8 @@ module ActionDispatch
 
       def ensure_subscribed
         @mutex.synchronize do
-          # Subscribe to all events, except those beginning with "!"
-          # Ideally we would be more selective of what is being measured
+          # Subscribe to all events, except those beginning with "!" Ideally we would be
+          # more selective of what is being measured
           @subscriber ||= ActiveSupport::Notifications.subscribe(/\A[^!]/, self)
         end
       end
@@ -64,13 +62,43 @@ module ActionDispatch
       headers = response[1]
 
       header_info = events.group_by(&:name).map do |event_name, events_collection|
-        "%s;dur=%.2f" % [event_name, events_collection.sum(&:duration)]
+        "%s;dur=%.2f" % [event_name, exclusive_duration_sum(events_collection)]
       end
 
-      header_info.prepend(headers[SERVER_TIMING_HEADER]) if headers[SERVER_TIMING_HEADER].present?
-      headers[SERVER_TIMING_HEADER] = header_info.join(", ")
+      if headers[ActionDispatch::Constants::SERVER_TIMING].present?
+        header_info.prepend(headers[ActionDispatch::Constants::SERVER_TIMING])
+      end
+      headers[ActionDispatch::Constants::SERVER_TIMING] = header_info.join(", ")
 
       response
     end
+
+    private
+      # Sum durations for one event name without double-counting nested events.
+      # Nested notifications (e.g. a partial that renders another partial) report
+      # inclusive durations; subtracting direct same-name children yields exclusive
+      # time so the metric stays within wall-clock bounds.
+      def exclusive_duration_sum(events)
+        return 0.0 if events.empty?
+        return events.first.duration if events.one?
+
+        sorted = events.sort_by { |event| [event.time, -event.duration] }
+        children_ms = Hash.new(0.0)
+        stack = []
+
+        sorted.each do |event|
+          while stack.any? && stack.last.end <= event.time
+            stack.pop
+          end
+
+          if stack.any? && event.end <= stack.last.end
+            children_ms[stack.last] += event.duration
+          end
+
+          stack << event
+        end
+
+        events.sum { |event| event.duration - children_ms[event] }
+      end
   end
 end

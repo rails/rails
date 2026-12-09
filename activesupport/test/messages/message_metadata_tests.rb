@@ -67,6 +67,16 @@ module MessageMetadataTests
       end
     end
 
+    test ":expires_at is not converted to UTC in place" do
+      each_scenario do |data, codec|
+        expires_at = Time.new(2999, 1, 2, 10, 0, 0, "+09:00")
+        assert_roundtrip data, codec, { expires_at: expires_at }
+
+        assert_not_predicate expires_at, :utc?
+        assert_equal 9 * 3600, expires_at.utc_offset
+      end
+    end
+
     test "messages do not expire by default" do
       each_scenario do |data, codec|
         message = encode(data, codec, purpose: "x")
@@ -90,6 +100,13 @@ module MessageMetadataTests
     test "metadata works with NullSerializer" do
       codec = make_codec(serializer: ActiveSupport::MessageEncryptor::NullSerializer)
       assert_roundtrip "a string", codec, { purpose: "x", expires_in: 1.year }, { purpose: "x" }
+    end
+
+    test "messages with non-string purpose are readable" do
+      each_scenario do |data, codec|
+        message = encode(data, codec, purpose: [ "x", 1 ])
+        assert_equal data, decode(message, codec, purpose: [ "x", 1 ])
+      end
     end
 
     test "messages are readable regardless of use_message_serializer_for_metadata" do
@@ -121,13 +138,13 @@ module MessageMetadataTests
       ActiveSupport::JSON,
       ActiveSupport::MessagePack,
       CustomSerializer,
-    ]
+    ].freeze
 
     DATA = [
       "a string",
       { "a_number" => 123, "a_time" => Time.local(2004), "an_object" => { "key" => "value" } },
       ["a string", 123, Time.local(2004), { "key" => "value" }],
-    ]
+    ].freeze
 
     def using_message_serializer_for_metadata(value = true)
       original = ActiveSupport::Messages::Metadata.use_message_serializer_for_metadata

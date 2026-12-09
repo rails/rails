@@ -1,56 +1,125 @@
-*   Use `Rails::HTML5::SafeListSanitizer` by default in the Rails 7.1 configuration if it is
-    supported.
+*   Support rendering ActionText with locals
 
-    Action Text's sanitizer can be configured by setting
-    `config.action_text.sanitizer_vendor`. Supported values are `Rails::HTML4::Sanitizer` or
-    `Rails::HTML5::Sanitizer`.
+        <%= render @post.body, turbo_frame: :_top %>
 
-    The Rails 7.1 configuration will set this to `Rails::HTML5::Sanitizer` when it is supported, and
-    fall back to `Rails::HTML4::Sanitizer`. Previous configurations default to
-    `Rails::HTML4::Sanitizer`.
+    Attachment partials can then read them from `local_assigns`:
 
-    As a result of this change, the defaults for `ActionText::ContentHelper.allowed_tags` and
-    `.allowed_attributes` are applied at runtime, so the value of these attributes is now 'nil'
-    unless set by the application. You may call `sanitizer_allowed_tags` or
-    `sanitizer_allowed_attributes` to inspect the tags and attributes being allowed by the
-    sanitizer.
+        <%# app/views/users/_user.html.erb %>
+        <%= link_to user.name, user, data: { turbo_frame: local_assigns[:turbo_frame] } %>
 
-    *Mike Dalessio*
+    *Chris Oliver*
 
-*   Attachables now can override default attachment missing template.
+*   Locate attachables in bulk when extracting or rendering rich text content
 
-    When rendering Action Text attachments where the underlying attachable model has
-    been removed, a fallback template is used. You now can override this template on
-    a per-model basis. For example, you could render a placeholder image for a file
-    attachment or the text "Deleted User" for a User attachment.
+    `ActionText::Content` previously resolved each attachment's SGID with an
+    individual query, so rendering content with N attachments cost N queries.
+    Attachables, gallery attachments included, are now located in bulk, one
+    query per model class, memoised per content instance. This also fixes
+    quadratic query growth when saving rich text with many attachments, where
+    each attachment's `record` presence validation re-renders the body.
 
-    *Matt Swanson*, *Joel Drapper*
+    *Olly Headey*
 
-*   Update bundled Trix version from `1.3.1` to `2.0.4`.
+*   Add alternative text to Action Text attachments.
 
-    *Sarah Ridge*, *Sean Doyle*
+    Attachments could only be described by their caption, which is always shown
+    alongside the attachment. An image could not be described for people using a
+    screen reader without that description also appearing on the page, and the
+    default blob partial rendered images with no `alt` attribute at all.
 
-*   Apply `field_error_proc` to `rich_text_area` form fields.
+    Attachments now accept an `alt` attribute, exposed as `ActionText::Attachment#alt`
+    and rendered as the image's alternative text. It is independent of the caption,
+    so an attachment may have either, both, or neither.
 
-    *Kaíque Kandy Koga*
+        ActionText::Attachment.from_attachable(blob, alt: "A racecar on a track")
 
-*   Action Text attachment URLs rendered in a background job (a la Turbo
-    Streams) now use `Rails.application.default_url_options` and
-    `Rails.application.config.force_ssl` instead of `http://example.org`.
+    Images with no alternative text are unchanged and still render without an
+    `alt` attribute, since Action Text does not infer descriptions.
 
-    *Jonathan Hefner*
+    *Olly Headey*
 
-*   Support `strict_loading:` option for `has_rich_text` declaration
+*   Dispatch all Active Storage `direct-upload:`-prefixed events
+
+    Add support for `direct-upload:before-blob-request` and `direct-upload:before-storage-request`.
+
+    Add `id` and `file` properties for parity with Active Storage.
 
     *Sean Doyle*
 
-*   Update ContentAttachment so that it can encapsulate arbitrary HTML content in a document.
+*   Support block children in editor elements alongside value.
 
-    *Jamis Buck*
+    Blocks were introduced in #55827, but only as an alternative to the value
+    argument: the block was captured and used as the initial editor content,
+    making it either value OR block — not both.
 
-*   Fix an issue that caused the content layout to render multiple times when a
-    rich_text field was updated.
+    The block semantics are now changed so that blocks render as DOM children of
+    the editor element instead. Value and block are now independent: value flows
+    into the editor's content binding (the hidden input for Trix, the value
+    attribute for custom editors), while the block renders as inner DOM children
+    — useful for embedding custom elements such as prompt menus or toolbar
+    extensions.
 
-    *Jacob Herrington*
+    This enables other editors like Lexxy to use the block form for configuration
+    — injecting child elements into the editor tag — while the rich text value is
+    preserved separately.
 
-Please check [7-0-stable](https://github.com/rails/rails/blob/7-0-stable/actiontext/CHANGELOG.md) for previous changes.
+    Trix preserves the original block-as-initial-value contract by capturing the
+    block in `TrixEditor::Tag#render_in` when no value is present, keeping its
+    hidden input populated as before.
+
+    *Jorge Manrubia*
+
+*   Render `MissingAttachable` as "☒" in plain text.
+
+    Previously, `Content#to_plain_text` would replace a `MissingAttachable` with a blank string.
+    Now it renders the same "☒" character used in the HTML representation.
+
+    *Mike Dalessio*
+
+*   Add `to_markdown` to Action Text, mirroring `to_plain_text`.
+
+    Converts rich text content to Markdown, supporting headings, bold, italic,
+    strikethrough, inline code, code blocks, blockquotes, ordered and unordered
+    lists, links, tables, and attachments. Custom attachment representations can be
+    provided by implementing `attachable_markdown_representation` on the
+    attachable model.
+
+        message = Message.create!(content: "<h1>Hello</h1><p>This is <strong>bold</strong></p>")
+        message.content.to_markdown # => "# Hello\n\nThis is **bold**"
+
+    The `<action-text-markdown>` element is reserved for Action Text's own use and is
+    removed from rich text content, so Markdown typed inside one is escaped like any
+    other text.
+
+    *Mike Dalessio*
+
+*   Make `ActionText::Attachable#read_attribute_for_serialization` public.
+
+    *Sally Hall*
+
+*   Install generator now detects which JS package manager to use when
+    installing javascript dependencies for the editor.
+
+    *David Lowenfels*
+
+*   Deprecate Trix-specific classes, modules, and methods
+
+    * `ActionText::Attachable#to_trix_content_attachment_partial_path`. Override
+      `#to_editor_content_attachment_partial_path` instead.
+    * `ActionText::Attachments::TrixConversion`
+    * `ActionText::Content#to_trix_html`.
+    * `ActionText::RichText#to_trix_html`.
+    * `ActionText::TrixAttachment`
+
+    *Sean Doyle*
+
+*   Validate `RemoteImage` URLs at creation time.
+
+    `RemoteImage.from_node` now validates the URL before creating a `RemoteImage` object, using the
+    same regex that `AssetUrlHelper` uses during rendering. URLs like "image.png" that would
+    previously have been passed to the asset pipeline and raised a `ActionView::Template::Error` are
+    rejected early, and gracefully fail by resulting in a `MissingAttachable`.
+
+    *Mike Dalessio*
+
+Please check [8-1-stable](https://github.com/rails/rails/blob/8-1-stable/actiontext/CHANGELOG.md) for previous changes.
