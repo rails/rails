@@ -84,10 +84,10 @@ class ProxyWrappersTest < ActiveSupport::TestCase
     proxy = ActiveSupport::Deprecation::DeprecatedObjectProxy.new([1, 2, 3], "array is deprecated", @deprecator)
 
     assert_deprecated("array is deprecated", @deprecator) do
-      assert_equal true, proxy == [1, 2, 3]
+      assert_true proxy == [1, 2, 3]
     end
     assert_deprecated("array is deprecated", @deprecator) do
-      assert_equal false, !proxy
+      assert_false !proxy
     end
     assert_deprecated("array is deprecated", @deprecator) do
       assert_equal 3, proxy.instance_eval { size }

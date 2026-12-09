@@ -6,7 +6,106 @@ module ActiveRecord
       module CompatibilityBehavior # :nodoc: all
         extend Migration::CompatibilityBehavior::Resolver
 
-        class V7_0 < Migration::CompatibilityBehavior
+        class V8_1 < Migration::CompatibilityBehavior
+          module SerialPrimaryKey
+            private
+              def serial_primary_key(type, options)
+                type = type.to_sym if type.respond_to?(:to_sym)
+                return [type, options] if options.key?(:identity)
+
+                case type
+                when :primary_key
+                  [:bigserial, options.except(:limit, :default, :precision)]
+                when :integer, :bigint
+                  if options.key?(:default)
+                    [type, options]
+                  elsif type == :bigint || options[:limit] == 8
+                    [:bigserial, options]
+                  else
+                    [:serial, options]
+                  end
+                else
+                  [type, options]
+                end
+              end
+
+              def serial_primary_key_column(type, options)
+                return [type, options] unless type.to_s == "primary_key" || options[:primary_key]
+
+                type, options = serial_primary_key(type, options)
+                [type, options.merge(primary_key: true)]
+              end
+
+              def serial_primary_key_reference(options)
+                type = options.fetch(:type, :bigint)
+                return options unless type.to_s == "primary_key" || options[:primary_key]
+
+                type, options = serial_primary_key(type, options.except(:type))
+                options.merge(type: type, primary_key: true)
+              end
+          end
+
+          module TableDefinition
+            include SerialPrimaryKey
+
+            def column(name, type, **options)
+              type, options = serial_primary_key_column(type, options)
+              super
+            end
+
+            def references(*args, **options)
+              super(*args, **serial_primary_key_reference(options))
+            end
+            alias :belongs_to :references
+          end
+
+          include SerialPrimaryKey
+
+          PRIMARY_KEY_OPTIONS = [:limit, :default, :precision, :identity].freeze
+
+          def create_table(table_name, **options)
+            if id = options.fetch(:id, :primary_key)
+              primary_key_options = options.slice(*PRIMARY_KEY_OPTIONS)
+
+              if id.is_a?(Hash)
+                type, primary_key_options = serial_primary_key(
+                  id.fetch(:type, :primary_key), primary_key_options.merge(id.except(:type))
+                )
+                options = options.except(*PRIMARY_KEY_OPTIONS).merge(id: primary_key_options.merge(type: type))
+              else
+                type, primary_key_options = serial_primary_key(id, primary_key_options)
+                options = options.except(*PRIMARY_KEY_OPTIONS).merge(primary_key_options, id: type)
+              end
+            end
+
+            super
+          end
+
+          def add_column(table_name, column_name, type, **options)
+            type, options = serial_primary_key_column(type, options)
+            super
+          end
+
+          def add_columns(table_name, *column_names, type:, **options)
+            type, options = serial_primary_key_column(type, options)
+            super
+          end
+
+          def add_reference(table_name, ref_name, **options)
+            super(table_name, ref_name, **serial_primary_key_reference(options))
+          end
+          alias :add_belongs_to :add_reference
+
+          def enable_extension(...)
+            ActiveRecord.deprecator.silence { super }
+          end
+
+          def disable_extension(...)
+            ActiveRecord.deprecator.silence { super }
+          end
+        end
+
+        class V7_0 < V8_1
           def disable_extension(name, **options)
             options[:force] = :cascade unless options.key?(:force)
             super

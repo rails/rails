@@ -709,10 +709,10 @@ class AttributeMethodsTest < ActiveRecord::TestCase
 
   test "string attribute predicate" do
     [nil, "", " "].each do |value|
-      assert_equal false, Topic.new(author_name: value).author_name?
+      assert_false Topic.new(author_name: value).author_name?
     end
 
-    assert_equal true, Topic.new(author_name: "Name").author_name?
+    assert_true Topic.new(author_name: "Name").author_name?
 
     ActiveModel::Type::Boolean::FALSE_VALUES.each do |value|
       assert_predicate Topic.new(author_name: value), :author_name?
@@ -721,20 +721,20 @@ class AttributeMethodsTest < ActiveRecord::TestCase
 
   test "number attribute predicate" do
     [nil, 0, "0"].each do |value|
-      assert_equal false, Developer.new(salary: value).salary?
+      assert_false Developer.new(salary: value).salary?
     end
 
-    assert_equal true, Developer.new(salary: 1).salary?
-    assert_equal true, Developer.new(salary: "1").salary?
+    assert_true Developer.new(salary: 1).salary?
+    assert_true Developer.new(salary: "1").salary?
   end
 
   test "boolean attribute predicate" do
     [nil, "", false, "false", "f", 0].each do |value|
-      assert_equal false, Topic.new(approved: value).approved?
+      assert_false Topic.new(approved: value).approved?
     end
 
     [true, "true", "1", 1].each do |value|
-      assert_equal true, Topic.new(approved: value).approved?
+      assert_true Topic.new(approved: value).approved?
     end
   end
 
@@ -1306,11 +1306,11 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_equal("New topic", topic.title_alias_to_be_undefined)
     topic_class.undefine_attribute_methods
 
-    assert_equal false, topic_class.method_defined?(:title_alias_to_be_undefined)
+    assert_false topic_class.method_defined?(:title_alias_to_be_undefined)
 
     topic_class.define_attribute_methods
 
-    assert_equal true, topic_class.method_defined?(:title_alias_to_be_undefined)
+    assert_true topic_class.method_defined?(:title_alias_to_be_undefined)
     assert_equal "New topic", topic.title_alias_to_be_undefined
   end
 

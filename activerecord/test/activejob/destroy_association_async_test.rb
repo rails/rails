@@ -12,6 +12,7 @@ require "models/category"
 require "models/post"
 require "models/content"
 require "models/subscription"
+require "models/subscriber"
 require "models/destroy_async_parent"
 require "models/destroy_async_parent_soft_delete"
 require "models/dl_keyed_belongs_to"
@@ -358,6 +359,19 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
     BookDestroyAsync.delete_all
   end
 
+  test "has_many with a selected scope" do
+    book1 = BookDestroyAsyncWithSelectedEssays.create!
+    _essays = %w[A B].map { |name| book1.essays.create!(name: name) }
+    book2 = BookDestroyAsyncWithSelectedEssays.create!
+    other = book2.essays.create!(name: "Other")
+    book1.destroy
+
+    assert_difference -> { EssayDestroyAsync.count }, -2 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+    assert EssayDestroyAsync.exists?(other.id)
+  end
+
   test "has_many with an ordered scope" do
     book = BookDestroyAsyncWithOrderedEssays.create!(name: "Arr, matey!")
     book.essays.create!(name: "Der be treasure")
@@ -372,6 +386,22 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
   ensure
     EssayDestroyAsync.delete_all
     BookDestroyAsyncWithOrderedEssays.delete_all
+  end
+
+  test "destroy_async respects the order and limit when batching has_many records" do
+    [[1, 3], [2, 2], [nil, 1]].each do |batch_size, expected_jobs|
+      book = BookDestroyAsyncWithLimitedEssays.create!
+      essays = %w[A B C D E].map { |name| book.essays.create!(name: name) }
+      expected_ids = book.essays.ids
+      assert_equal essays.last(3).reverse.map(&:id), expected_ids
+
+      BookDestroyAsyncWithLimitedEssays.with(destroy_association_async_batch_size: batch_size) do
+        assert_enqueued_jobs(expected_jobs, only: ActiveRecord::DestroyAssociationAsyncJob) { book.destroy! }
+      end
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+
+      assert_equal essays.first(2).map(&:id), EssayDestroyAsync.where(id: essays.map(&:id)).order(:id).ids
+    end
   end
 
   test "has_many with STI parent class destroys all children class records" do
@@ -544,8 +574,9 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
   test "subclass with destroy_async does not register duplicate after_commit callback" do
     book = BookDestroyAsyncWithSubscriptions.create!(name: "Arr, matey!")
     book.tags.create!(name: "Der be treasure")
+    book.subscriptions.create!(subscriber_id: "webster132")
     book.destroy
 
-    assert_enqueued_jobs 1, only: ActiveRecord::DestroyAssociationAsyncJob
+    assert_enqueued_jobs 2, only: ActiveRecord::DestroyAssociationAsyncJob
   end
 end

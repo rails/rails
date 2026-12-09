@@ -307,13 +307,13 @@ module ActionDispatch
     test "#rescue_response? returns false for an exception that's not in rescue_responses" do
       exception = RuntimeError.new
       wrapper = ExceptionWrapper.new(@cleaner, exception)
-      assert_equal false, wrapper.rescue_response?
+      assert_false wrapper.rescue_response?
     end
 
     test "#rescue_response? returns true for an exception that is in rescue_responses" do
       exception = ActionController::RoutingError.new("")
       wrapper = ExceptionWrapper.new(@cleaner, exception)
-      assert_equal true, wrapper.rescue_response?
+      assert_true wrapper.rescue_response?
     end
 
     test "#application_trace cannot be nil" do
@@ -431,7 +431,7 @@ module ActionDispatch
       env = { "action_dispatch.show_exceptions" => :rescuable }
       request = ActionDispatch::Request.new(env)
 
-      assert_equal false, wrapper.show?(request)
+      assert_false wrapper.show?(request)
     end
 
     test "#show? returns true when using :rescuable and the exceptions is rescuable" do
@@ -441,7 +441,7 @@ module ActionDispatch
       env = { "action_dispatch.show_exceptions" => :rescuable }
       request = ActionDispatch::Request.new(env)
 
-      assert_equal true, wrapper.show?(request)
+      assert_true wrapper.show?(request)
     end
 
     test "#show? returns false when using :none and the exceptions is rescuable" do
@@ -451,7 +451,7 @@ module ActionDispatch
       env = { "action_dispatch.show_exceptions" => :none }
       request = ActionDispatch::Request.new(env)
 
-      assert_equal false, wrapper.show?(request)
+      assert_false wrapper.show?(request)
     end
 
     test "#show? returns true when using :all and the exceptions is not rescuable" do
@@ -461,7 +461,7 @@ module ActionDispatch
       env = { "action_dispatch.show_exceptions" => :all }
       request = ActionDispatch::Request.new(env)
 
-      assert_equal true, wrapper.show?(request)
+      assert_true wrapper.show?(request)
     end
 
     private

@@ -104,7 +104,7 @@ class DeleteAllTest < ActiveRecord::TestCase
   def test_delete_all_with_joins_and_where_part_is_hash
     pets = Pet.joins(:toys).where(toys: { name: "Bone" })
 
-    assert_equal true, pets.exists?
+    assert_true pets.exists?
     sqls = capture_sql do
       assert_equal pets.count, pets.delete_all
     end
@@ -119,21 +119,21 @@ class DeleteAllTest < ActiveRecord::TestCase
   def test_delete_all_with_joins_and_where_part_is_not_hash
     pets = Pet.joins(:toys).where("toys.name = ?", "Bone")
 
-    assert_equal true, pets.exists?
+    assert_true pets.exists?
     assert_equal pets.count, pets.delete_all
   end
 
   def test_delete_all_with_left_joins
     pets = Pet.left_joins(:toys).where(toys: { name: "Bone" })
 
-    assert_equal true, pets.exists?
+    assert_true pets.exists?
     assert_equal pets.count, pets.delete_all
   end
 
   def test_delete_all_with_includes
     pets = Pet.includes(:toys).where(toys: { name: "Bone" })
 
-    assert_equal true, pets.exists?
+    assert_true pets.exists?
     assert_equal pets.count, pets.delete_all
   end
 

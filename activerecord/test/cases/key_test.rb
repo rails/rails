@@ -64,7 +64,7 @@ class KeyTest < ActiveRecord::TestCase
     assert_same value, result
     assert_same value, Key.for(:payload).map_value.with_index { |_column, index| [value][index] }
     assert_nil Key.for(:payload).map_value { nil }
-    assert_equal false, Key.for(:payload).map_value { false }
+    assert_false Key.for(:payload).map_value { false }
   end
 
   def test_map_value_preserves_composite_shape_and_component_values

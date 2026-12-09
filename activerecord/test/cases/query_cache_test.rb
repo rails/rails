@@ -488,7 +488,7 @@ class QueryCacheTest < ActiveRecord::TestCase
       connection.select_all "select 1"
     end
 
-    assert_equal true, logger.events.last.payload[:neat]
+    assert_true logger.events.last.payload[:neat]
   ensure
     ActiveSupport::Notifications.unsubscribe subscriber
   end

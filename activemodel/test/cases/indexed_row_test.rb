@@ -73,10 +73,10 @@ class IndexedRowTest < ActiveModel::TestCase
   end
 
   test "#key?" do
-    assert_equal true, @row.key?("first_name")
-    assert_equal true, @row.key?("last_name")
-    assert_equal true, @row.key?("age")
-    assert_equal false, @row.key?("missing")
+    assert_true @row.key?("first_name")
+    assert_true @row.key?("last_name")
+    assert_true @row.key?("age")
+    assert_false @row.key?("missing")
   end
 
   test "#fetch" do
@@ -143,7 +143,7 @@ class EmptyMutableIndexedRowTest < ActiveModel::TestCase
 
     indexes = @row.indexes
     @row["missing"] = true
-    assert_equal true, @row["missing"]
+    assert_true @row["missing"]
     assert_equal 3, @row.indexes["missing"]
     assert_not_same indexes, @row.indexes
     assert_not indexes.key?("missing"), "shared indexes should not be modified"
@@ -196,7 +196,7 @@ class EmptyMutableIndexedRowTest < ActiveModel::TestCase
 
     assert_raises(KeyError) { row.fetch("id") }
     assert_equal(4, row.fetch("id") { 4 })
-    assert_equal false, row.key?("id")
+    assert_false row.key?("id")
     assert_equal [], row.keys
     assert_equal 0, row.size
 
@@ -236,7 +236,7 @@ class EmptyMutableIndexedRowTest < ActiveModel::TestCase
     assert_equal [nil], row.values
 
     row["id"] = false
-    assert_equal false, row.fetch("id")
+    assert_false row.fetch("id")
     assert_equal 1, row.size
     assert_equal({ "id" => false }, row.to_h)
 

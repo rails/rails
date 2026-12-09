@@ -4,9 +4,11 @@ require "cases/helper"
 require "models/author"
 require "models/post"
 require "models/comment"
+require "models/tag"
+require "models/tagging"
 
 class ShuffleUnorderedSelectsTest < ActiveRecord::TestCase
-  fixtures :authors, :author_addresses, :posts, :comments
+  fixtures :authors, :author_addresses, :posts, :comments, :tags, :taggings
 
   SAMPLES = 10
 
@@ -77,10 +79,10 @@ class ShuffleUnorderedSelectsTest < ActiveRecord::TestCase
   end
 
   test "associations loaded through the statement cache are not shuffled" do
-    author = authors(:david)
-    natural = with_shuffle(false) { author.posts.reload.map(&:id) }
+    tag = tags(:general)
+    natural = with_shuffle(false) { tag.taggings.reload.map(&:id) }
 
-    assert_equal [natural], with_shuffle(true) { sample { author.posts.reload.map(&:id) } }
+    assert_equal [natural], with_shuffle(true) { sample { tag.taggings.reload.map(&:id) } }
   end
 
   test "queries running under the query cache are shuffled" do

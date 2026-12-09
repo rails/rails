@@ -1345,7 +1345,7 @@ class RequestFormat < BaseRequestTest
   test "format is not nil with unknown format" do
     request = stub_request("QUERY_STRING" => "format=hello")
 
-    assert_equal true, request.format.nil?
+    assert_true request.format.nil?
     assert_not_predicate request.format, :html?
     assert_not_predicate request.format, :xml?
     assert_not_predicate request.format, :json?
@@ -1727,6 +1727,16 @@ class RequestParameterFilter < BaseRequestTest
     assert_equal "[FILTERED]", request.raw_post
     assert_equal "[FILTERED]", request.params["amount"]
     assert_equal "1", request.params["step"]
+  end
+
+  test "filtered_env filters rack.request.form_pairs" do
+    request = stub_request(
+      "REQUEST_METHOD" => "POST",
+      "rack.request.form_pairs" => [["credit_card_payment[card_number]", "4111111111111111"]],
+      "action_dispatch.parameter_filter" => [:card_number]
+    )
+
+    assert_equal "[FILTERED]", request.filtered_env["rack.request.form_pairs"]
   end
 
   test "filtered_path returns path with filtered query string" do
@@ -2121,7 +2131,7 @@ class RequestCacheControlDirectives < BaseRequestTest
 
   test "max_stale returns true when max-stale is present without a value" do
     request = stub_request("HTTP_CACHE_CONTROL" => "max-stale")
-    assert_equal true, request.cache_control_directives.max_stale
+    assert_true request.cache_control_directives.max_stale
   end
 
   test "max_stale? returns true when max-stale is present with or without a value" do
@@ -2188,8 +2198,8 @@ class RequestMimeNegotiationSettingsTest < ActiveSupport::TestCase
     old = ActionDispatch::Request.ignore_accept_header
     ActionDispatch::Request.ignore_accept_header = true
 
-    assert_equal true, ActionDispatch::Http::MimeNegotiation.ignore_accept_header
-    assert_equal true, ActionDispatch::TestRequest.ignore_accept_header
+    assert_true ActionDispatch::Http::MimeNegotiation.ignore_accept_header
+    assert_true ActionDispatch::TestRequest.ignore_accept_header
   ensure
     ActionDispatch::Request.ignore_accept_header = old
   end

@@ -1,3 +1,20 @@
+*   Add `assert_true` and `assert_false` to `ActiveSupport::Testing::Assertions`.
+
+    These assertions require the exact boolean values `true` and `false`,
+    respectively, rather than checking truthiness or falsiness.
+
+    *Xavier Noria*
+
+*   Add group and step filtering to `ActiveSupport::ContinuousIntegration`.
+
+    Use `bin/ci --group Checks` (`-g`) to run a named group or
+    `bin/ci --step "Style: Ruby"` (`-s`) to run a named step. Names match
+    exactly and case-insensitively. Either option can be repeated, and
+    `--group` scopes `--step` when both are given. Use `bin/ci --help` (`-h`)
+    to see all options.
+
+    *Thibaud Guillaume-Gentil*
+
 *   `Symbol#to_s` now returns `Symbol#name`, the symbol's interned frozen String,
     on Rubies before 4.1, which made that change in Ruby itself
     ([Feature #22137](https://bugs.ruby-lang.org/issues/22137)). Mutating the

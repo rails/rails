@@ -1142,7 +1142,7 @@ class AsyncHasOneAssociationsTest < ActiveRecord::TestCase
       end
 
       assert_equal 1, events.size
-      assert_equal true, events.first.payload[:async]
+      assert_true events.first.payload[:async]
     end
   end
 end

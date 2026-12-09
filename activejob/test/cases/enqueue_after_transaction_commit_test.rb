@@ -229,7 +229,7 @@ class EnqueueAfterTransactionCommitTest < ActiveSupport::TestCase
       include ActiveJob::Enqueuing
     end
 
-    assert_equal false, job_class.enqueue_after_transaction_commit
+    assert_false job_class.enqueue_after_transaction_commit
   end
 
   test "can set enqueue_after_transaction_commit without ActiveRecord" do
@@ -248,7 +248,7 @@ class EnqueueAfterTransactionCommitTest < ActiveSupport::TestCase
 
     ActiveJob::Base.enqueue_after_transaction_commit = true
 
-    assert_equal true, job_class.enqueue_after_transaction_commit
+    assert_true job_class.enqueue_after_transaction_commit
   ensure
     ActiveJob::Base.enqueue_after_transaction_commit = original
   end

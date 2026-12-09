@@ -95,6 +95,8 @@ module ActiveSupport
 
     # Returns `true` if the log level allows entries with severity
     # Logger::DEBUG to be written, `false` otherwise.
+    #
+    #: () -> bool
     def debug?; level <= DEBUG; end
 
     # Sets the log level to Logger::DEBUG.
@@ -102,6 +104,8 @@ module ActiveSupport
 
     # Returns `true` if the log level allows entries with severity
     # Logger::INFO to be written, `false` otherwise.
+    #
+    #: () -> bool
     def info?; level <= INFO; end
 
     # Sets the log level to Logger::INFO.
@@ -109,6 +113,8 @@ module ActiveSupport
 
     # Returns `true` if the log level allows entries with severity
     # Logger::WARN to be written, `false` otherwise.
+    #
+    #: () -> bool
     def warn?; level <= WARN; end
 
     # Sets the log level to Logger::WARN.
@@ -116,6 +122,8 @@ module ActiveSupport
 
     # Returns `true` if the log level allows entries with severity
     # Logger::ERROR to be written, `false` otherwise.
+    #
+    #: () -> bool
     def error?; level <= ERROR; end
 
     # Sets the log level to Logger::ERROR.
@@ -123,6 +131,8 @@ module ActiveSupport
 
     # Returns `true` if the log level allows entries with severity
     # Logger::FATAL to be written, `false` otherwise.
+    #
+    #: () -> bool
     def fatal?; level <= FATAL; end
 
     # Sets the log level to Logger::FATAL.

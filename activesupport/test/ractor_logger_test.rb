@@ -198,8 +198,8 @@ class RactorLoggerTest < ActiveSupport::TestCase
 
       capture_io do
         Timeout.timeout(5) do
-          assert_equal true, logger.info("swallowed")  # write error swallowed
-          assert_equal true, logger.flush              # flush error swallowed, no hang/raise
+          assert_true logger.info("swallowed")  # write error swallowed
+          assert_true logger.flush              # flush error swallowed, no hang/raise
 
           device.recover!
           logger.info("after recovery")

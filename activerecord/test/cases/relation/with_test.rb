@@ -116,6 +116,22 @@ module ActiveRecord
         assert_match "WITH RECURSIVE", relation.to_sql
       end
 
+      def test_with_recursive_with_ordered_term
+        skip "ORDER BY in a recursive CTE term is only supported by SQLite" unless current_adapter?(:SQLite3Adapter)
+
+        top_companies = Company.where(firm_id: nil)
+        child_companies = Company.where(firm_id: top_companies)
+
+        relation = Company.with_recursive(
+          top_companies_and_children: [
+            top_companies,
+            Company.joins("JOIN top_companies_and_children ON companies.firm_id = top_companies_and_children.id").order(:id),
+          ]
+        ).from("top_companies_and_children AS companies")
+
+        assert_equal (top_companies.ids + child_companies.ids).sort, relation.ids.sort
+      end
+
       def test_with_recursive_is_kept_by_merge
         top_companies = Company.where(firm_id: nil).to_a
         child_companies = Company.where(firm_id: top_companies).to_a
@@ -236,7 +252,7 @@ module ActiveRecord
       def test_unscoping
         relation = Post.with(posts_with_comments: Post.where("legacy_comments_count > 0"))
 
-        assert_equal true, relation.values[:with].flat_map(&:keys).include?(:posts_with_comments)
+        assert_true relation.values[:with].flat_map(&:keys).include?(:posts_with_comments)
         relation = relation.unscope(:with)
         assert_nil relation.values[:with]
         assert_equal Post.count, relation.count

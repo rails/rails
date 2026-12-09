@@ -11,6 +11,8 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
 
         include SchemaDumpingHelper
 
+        self.use_transactional_tests = false
+
         class Trade < ActiveRecord::Base
         end
 
@@ -130,6 +132,16 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
         end
 
         if supports_non_unique_constraint_name?
+          def test_check_constraints_with_same_name_on_different_tables
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
+            @connection.add_check_constraint :purchases, "price < 100", name: "quantity_check"
+
+            check_constraints = @connection.check_constraints(["trades", "purchases"])
+
+            assert_equal [["quantity_check", "`quantity` > 0"]], check_constraints["trades"].map { |check| [check.name, check.expression] }
+            assert_equal [["quantity_check", "`price` < 100"]], check_constraints["purchases"].map { |check| [check.name, check.expression] }
+          end
+
           def test_add_constraint_with_same_name_to_different_table
             @connection.add_check_constraint :trades, "quantity > 0", name: "greater_than_zero"
             @connection.add_check_constraint :purchases, "quantity > 0", name: "greater_than_zero"
@@ -274,9 +286,13 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
             assert_equal 1, check_constraints.size
 
             cc = check_constraints.first
-            assert_equal "quantity > 0", cc.expression
+            if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+              assert_equal "`quantity` > 0", cc.expression
+            elsif current_adapter?(:PostgreSQLAdapter)
+              assert_equal "quantity > 0", cc.expression
+            end
             assert_not_predicate cc, :enforced?
-            assert_not_predicate cc, :validate?
+            assert_not_predicate cc, :validate? if current_adapter?(:PostgreSQLAdapter)
             assert @connection.check_constraint_exists?(:trades, name: "quantity_check", enforced: false)
             assert_not @connection.check_constraint_exists?(:trades, name: "quantity_check", enforced: true)
           end
@@ -290,6 +306,8 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
           end
 
           def test_not_enforced_check_constraint_with_validate_false
+            skip unless current_adapter?(:PostgreSQLAdapter)
+
             assert_queries_match(/CHECK \(quantity > 0\) NOT ENFORCED NOT VALID\z/) do
               @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false, validate: false
             end
@@ -301,6 +319,8 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
 
           # PostgreSQL marks NOT ENFORCED constraints as NOT VALID internally, overriding `validate: true`.
           def test_not_enforced_check_constraint_with_validate_true
+            skip unless current_adapter?(:PostgreSQLAdapter)
+
             assert_queries_match(/CHECK \(quantity > 0\) NOT ENFORCED\z/) do
               @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false, validate: true
             end
@@ -337,7 +357,11 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
 
             output = dump_table_schema "trades"
 
-            assert_match %r{\s+add_check_constraint "trades", "quantity > 0", name: "quantity_check", validate: false, enforced: false$}, output
+            if current_adapter?(:PostgreSQLAdapter)
+              assert_match %r{\s+add_check_constraint "trades", "quantity > 0", name: "quantity_check", validate: false, enforced: false$}, output
+            elsif current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+              assert_match %r{\s+t\.check_constraint "`quantity` > 0", name: "quantity_check", enforced: false$}, output
+            end
           end
         end
 
@@ -417,13 +441,19 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
               assert_match(/change_check_constraint requires PostgreSQL 19\+/, error.message)
             end
           end
+        end
 
+        if current_adapter?(:PostgreSQLAdapter) || ActiveRecord::Base.lease_connection.try(:mariadb?)
           def test_not_enforced_check_constraint_raises_when_unsupported
             @connection.stub(:supports_enforced_check_constraints?, false) do
               error = assert_raises(ArgumentError) do
                 @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
               end
-              assert_match(/NOT ENFORCED check constraints require PostgreSQL 18\+/, error.message)
+              if current_adapter?(:PostgreSQLAdapter)
+                assert_match(/NOT ENFORCED check constraints require PostgreSQL 18\+/, error.message)
+              else
+                assert_match(/NOT ENFORCED check constraints are not supported by MariaDB/, error.message)
+              end
 
               assert_raises(ArgumentError) do
                 @connection.create_table :test_check_constraints, force: true do |t|
@@ -434,6 +464,44 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
             end
           ensure
             @connection.drop_table :test_check_constraints, if_exists: true
+          end
+        end
+
+        if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && !ActiveRecord::Base.lease_connection.mariadb?
+          # MySQL versions before 8.0.16 support neither check constraints nor +NOT ENFORCED+.
+          def test_not_enforced_check_constraint_before_mysql_8_0_16
+            version = ActiveRecord::ConnectionAdapters::AbstractAdapter::Version.new("8.0.15", "8.0.15")
+
+            @connection.stub(:database_version, version) do
+              assert_not_predicate @connection, :supports_check_constraints?
+              assert_not_predicate @connection, :supports_enforced_check_constraints?
+
+              assert_no_queries do
+                @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
+              end
+
+              error = assert_raises(ArgumentError) do
+                @connection.create_table :test_check_constraints, force: true do |t|
+                  t.integer :quantity
+                  t.check_constraint "quantity > 0", enforced: false
+                end
+              end
+              assert_match(/NOT ENFORCED check constraints require MySQL 8\.0\.16\+ \(got 8\.0\.15\)/, error.message)
+            end
+
+            assert_empty @connection.check_constraints("trades")
+          ensure
+            @connection.drop_table :test_check_constraints, if_exists: true
+          end
+
+          # MySQL allows a check constraint and a unique constraint of the same name on a table.
+          def test_not_enforced_check_constraint_with_unique_index_of_the_same_name
+            @connection.add_index :trades, :quantity, unique: true, name: "quantity_check"
+            @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
+
+            check_constraints = @connection.check_constraints("trades")
+            assert_equal 1, check_constraints.size
+            assert_not_predicate check_constraints.first, :enforced?
           end
         end
 

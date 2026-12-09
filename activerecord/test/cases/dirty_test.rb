@@ -24,8 +24,8 @@ class DirtyTest < ActiveRecord::TestCase
   def test_attribute_changes
     # New record - no changes.
     pirate = Pirate.new
-    assert_equal false, pirate.catchphrase_changed?
-    assert_equal false, pirate.non_validated_parrot_id_changed?
+    assert_false pirate.catchphrase_changed?
+    assert_false pirate.non_validated_parrot_id_changed?
 
     # Change catchphrase.
     pirate.catchphrase = "arrr"
@@ -965,6 +965,30 @@ class DirtyTest < ActiveRecord::TestCase
 
       assert_equal "Boeing2", aircraft.name
       assert_equal manufactured_at.utc.strftime("%Y-%m-%d %H:%M:%S"), aircraft.manufactured_at.strftime("%Y-%m-%d %H:%M:%S")
+    end
+  end
+
+  test "partial insert off with explicit nil for nullable default function attribute" do
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.database_version < "8.0"
+      skip "MySQL < 8.0 does not preserve explicit NULL for timestamp defaults"
+    end
+
+    with_partial_writes Aircraft, false do
+      aircraft = Aircraft.create!(name: "Boeing7", manufactured_at: nil)
+      aircraft.reload
+
+      assert_equal "Boeing7", aircraft.name
+      assert_nil aircraft.manufactured_at, "Explicitly set nil should be preserved in database"
+    end
+  end
+
+  test "partial insert off with unset nullable default function attribute" do
+    with_partial_writes Aircraft, false do
+      aircraft = Aircraft.create!(name: "Boeing9")
+      aircraft.reload
+
+      assert_equal "Boeing9", aircraft.name
+      assert_not_nil aircraft.manufactured_at, "Unset attribute should use database default"
     end
   end
 

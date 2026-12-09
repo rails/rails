@@ -1,3 +1,19 @@
+*   Fix threads and fibers started during a request changing the locale of the request.
+
+    With i18n 1.15 and later, they inherit a copy of `ActionView::I18nProxy`,
+    which still wrote locale changes into the request's I18n config and lookup context.
+
+    *M Ibtehaj Nasar*
+
+*   Fix the `:ruby` render tracker skipping `render` calls that pass an option
+    it doesn't recognize, like `cached:`, `locale:`, `variants:`, or `handlers:`,
+    or that pass a double splat or a key that isn't a symbol.
+
+    A `cache` block around such a call didn't change its digest when the
+    rendered partial changed, so it kept serving the old fragment.
+
+    *Jose Farias*
+
 *   Fix an unused block warning when the default value of a strict local uses
     the safe navigation operator.
 

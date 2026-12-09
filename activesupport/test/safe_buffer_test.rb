@@ -40,7 +40,7 @@ class SafeBufferTest < ActiveSupport::TestCase
   end
 
   test "Should be considered safe" do
-    assert_predicate @buffer, :html_safe?
+    assert_true @buffer.html_safe?
   end
 
   test "Should return a safe buffer when calling to_s" do
@@ -103,13 +103,13 @@ class SafeBufferTest < ActiveSupport::TestCase
     test "Should not return safe buffer from #{unsafe_method}" do
       skip unless String.method_defined?(unsafe_method)
       altered_buffer = @buffer.public_send(unsafe_method, *dummy_args)
-      assert_not_predicate altered_buffer, :html_safe?
+      assert_false altered_buffer.html_safe?
     end
 
     test "Should not return safe buffer from #{unsafe_method}!" do
       skip unless String.method_defined?("#{unsafe_method}!")
       @buffer.public_send("#{unsafe_method}!", *dummy_args)
-      assert_not_predicate @buffer, :html_safe?
+      assert_false @buffer.html_safe?
     end
   end
 
@@ -153,61 +153,61 @@ class SafeBufferTest < ActiveSupport::TestCase
 
   test "Should preserve html_safe? status on multiplication" do
     multiplied_safe_buffer = "<br />".html_safe * 2
-    assert_predicate multiplied_safe_buffer, :html_safe?
+    assert_true multiplied_safe_buffer.html_safe?
 
     @buffer.gsub!("", "<>")
-    assert_not_predicate @buffer, :html_safe?
+    assert_false @buffer.html_safe?
     multiplied_unsafe_buffer = @buffer * 2
-    assert_not_predicate multiplied_unsafe_buffer, :html_safe?
+    assert_false multiplied_unsafe_buffer.html_safe?
   end
 
   test "Should preserve html_safe? status on format" do
     safe_buffer = "<br />%{name}".html_safe
-    assert_predicate safe_buffer, :html_safe?
+    assert_true safe_buffer.html_safe?
     safe_buffer = safe_buffer % { name: "George" }
-    assert_predicate safe_buffer, :html_safe?
+    assert_true safe_buffer.html_safe?
 
     unsafe_buffer = @buffer.gsub!("", "<%{name}>")
-    assert_not_predicate unsafe_buffer, :html_safe?
+    assert_false unsafe_buffer.html_safe?
     unsafe_buffer = unsafe_buffer % { name: "George" }
-    assert_not_predicate unsafe_buffer, :html_safe?
+    assert_false unsafe_buffer.html_safe?
   end
 
   test "Should preserve html_safe? status on encode" do
     safe_buffer = "<br />".html_safe.encode("UTF-8")
     assert_instance_of ActiveSupport::SafeBuffer, safe_buffer
-    assert_predicate safe_buffer, :html_safe?
+    assert_true safe_buffer.html_safe?
 
     @buffer.gsub!("", "<>")
-    assert_not_predicate @buffer, :html_safe?
+    assert_false @buffer.html_safe?
     unsafe_buffer = @buffer.encode("UTF-8")
     assert_instance_of ActiveSupport::SafeBuffer, unsafe_buffer
-    assert_not_predicate unsafe_buffer, :html_safe?
-    assert_not_predicate @buffer.encode("UTF-16LE"), :html_safe?
+    assert_false unsafe_buffer.html_safe?
+    assert_false @buffer.encode("UTF-16LE").html_safe?
   end
 
   test "Should preserve html_safe? status on dedup" do
-    assert_predicate(-"<br />".html_safe, :html_safe?)
-    assert_predicate "<br />".html_safe.dedup, :html_safe?
+    assert_true((-"<br />".html_safe).html_safe?)
+    assert_true "<br />".html_safe.dedup.html_safe?
 
     @buffer.gsub!("", "<>")
-    assert_not_predicate(-@buffer, :html_safe?)
-    assert_not_predicate @buffer.dedup, :html_safe?
-    assert_not_predicate(-@buffer.dup.freeze, :html_safe?)
-    assert_not_predicate @buffer.dup.freeze.dedup, :html_safe?
+    assert_false((-@buffer).html_safe?)
+    assert_false @buffer.dedup.html_safe?
+    assert_false((-@buffer.dup.freeze).html_safe?)
+    assert_false @buffer.dup.freeze.dedup.html_safe?
   end
 
   test "Should preserve html_safe? status on unary plus of a frozen buffer" do
-    assert_predicate(+"<br />".html_safe.freeze, :html_safe?)
+    assert_true((+"<br />".html_safe.freeze).html_safe?)
 
     safe_buffer = "<br />".html_safe
     assert_same safe_buffer, +safe_buffer
 
     @buffer.gsub!("", "<>")
     unsafe_buffer = +@buffer.dup.freeze
-    assert_not_predicate unsafe_buffer, :html_safe?
+    assert_false unsafe_buffer.html_safe?
     assert_not_predicate unsafe_buffer, :frozen?
-    assert_not_predicate(+@buffer, :html_safe?)
+    assert_false((+@buffer).html_safe?)
   end
 
   test "Should concat as a normal string when safe" do
@@ -218,20 +218,20 @@ class SafeBufferTest < ActiveSupport::TestCase
 
   test "Should preserve html_safe? status on copy" do
     @buffer.gsub!("", "<>")
-    assert_not_predicate @buffer.dup, :html_safe?
+    assert_false @buffer.dup.html_safe?
   end
 
   test "Can call html_safe on a safe buffer" do
     @buffer = "hello".html_safe
     extra_safe = @buffer.html_safe
     assert_equal "hello", extra_safe
-    assert_predicate extra_safe, :html_safe?
+    assert_true extra_safe.html_safe?
   end
 
   test "Should return safe buffer when added with another safe buffer" do
     clean = "<script>".html_safe
     result_buffer = @buffer + clean
-    assert_predicate result_buffer, :html_safe?
+    assert_true result_buffer.html_safe?
     assert_equal "<script>", result_buffer
   end
 
@@ -249,49 +249,49 @@ class SafeBufferTest < ActiveSupport::TestCase
   test "Should be safe when sliced if original value was safe" do
     new_buffer = @buffer[0, 0]
     assert_not_nil new_buffer
-    assert_predicate new_buffer, :html_safe?, "should be safe"
+    assert_true new_buffer.html_safe?, "should be safe"
   end
 
   test "Should continue unsafe on slice" do
     safe_string = "foo".html_safe.gsub!("f", '<script>alert("lolpwnd");</script>')
 
     # calling gsub! makes the dirty flag true
-    assert_not safe_string.html_safe?, "should not be safe"
+    assert_false safe_string.html_safe?, "should not be safe"
 
     # should still be unsafe
-    assert_not safe_string[0..-1].html_safe?, "should not be safe"
-    assert_not safe_string.slice(0..-1).html_safe?, "should not be safe"
-    assert_not safe_string.slice!(0..-1).html_safe?, "should not be safe"
+    assert_false safe_string[0..-1].html_safe?, "should not be safe"
+    assert_false safe_string.slice(0..-1).html_safe?, "should not be safe"
+    assert_false safe_string.slice!(0..-1).html_safe?, "should not be safe"
     # even after slice! safe_string is still unsafe
-    assert_not safe_string.html_safe?, "should not be safe"
+    assert_false safe_string.html_safe?, "should not be safe"
   end
 
   test "Should continue safe on slice" do
     safe_string = "<div>foo</div>".html_safe
 
-    assert_predicate safe_string, :html_safe?
+    assert_true safe_string.html_safe?
 
     # should still be safe
-    assert_predicate safe_string[0..-1], :html_safe?
-    assert_predicate safe_string.slice(0..-1), :html_safe?
-    assert_predicate safe_string.slice!(0...1), :html_safe?
+    assert_true safe_string[0..-1].html_safe?
+    assert_true safe_string.slice(0..-1).html_safe?
+    assert_true safe_string.slice!(0...1).html_safe?
 
     # even after slice! safe_string is still safe
-    assert_predicate safe_string, :html_safe?
+    assert_true safe_string.html_safe?
   end
 
   test "Should continue safe on chr" do
     safe_string = "<div>foo</div>".html_safe
 
-    assert_predicate safe_string, :html_safe?
-    assert_predicate safe_string.chr, :html_safe?
+    assert_true safe_string.html_safe?
+    assert_true safe_string.chr.html_safe?
   end
 
   test "Should continue unsafe on chr" do
     safe_string = "<div>foo</div>"
 
-    assert_not safe_string.html_safe?, "should not be safe"
-    assert_not safe_string.chr.html_safe?, "should not be safe"
+    assert_false safe_string.html_safe?, "should not be safe"
+    assert_false safe_string.chr.html_safe?, "should not be safe"
   end
 
   test "Should return a SafeBuffer on slice! if original value was safe" do
@@ -330,7 +330,7 @@ class SafeBufferTest < ActiveSupport::TestCase
 
   test "Should interpolate to a safe string" do
     x = "foo %{x} bar".html_safe % { x: "qux" }
-    assert_predicate x, :html_safe?, "should be safe"
+    assert_true x.html_safe?, "should be safe"
   end
 
   test "Should not affect frozen objects when accessing characters" do
@@ -342,18 +342,18 @@ class SafeBufferTest < ActiveSupport::TestCase
     a = "foo123".html_safe
     a2 = a.sub(/([a-z]+)([0-9]+)/) { $2 + $1 }
     assert_equal "123foo", a2
-    assert_not_predicate a2, :html_safe?
+    assert_false a2.html_safe?
     a.sub!(/([a-z]+)([0-9]+)/) { $2 + $1 }
     assert_equal "123foo", a
-    assert_not_predicate a, :html_safe?
+    assert_false a.html_safe?
 
     b = "foo123 bar456".html_safe
     b2 = b.gsub(/([a-z]+)([0-9]+)/) { $2 + $1 }
     assert_equal "123foo 456bar", b2
-    assert_not_predicate b2, :html_safe?
+    assert_false b2.html_safe?
     b.gsub!(/([a-z]+)([0-9]+)/) { $2 + $1 }
     assert_equal "123foo 456bar", b
-    assert_not_predicate b, :html_safe?
+    assert_false b.html_safe?
   end
 
   test "Should support Enumerator" do

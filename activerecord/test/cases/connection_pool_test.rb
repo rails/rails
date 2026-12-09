@@ -502,7 +502,7 @@ module ActiveRecord
 
         assert_equal 2, pool.connections.length
         pool.connections.each do |conn|
-          assert_equal true, conn.allow_preconnect
+          assert_true conn.allow_preconnect
         end
       end
 
@@ -511,7 +511,7 @@ module ActiveRecord
         pool.activate
 
         conn = pool.checkout
-        assert_equal false, conn.allow_preconnect
+        assert_false conn.allow_preconnect
       ensure
         pool.checkin(conn) if conn
       end
@@ -530,7 +530,7 @@ module ActiveRecord
 
         # Now checkout will create a new connection (allow_preconnect = false)
         conn3 = pool.checkout
-        assert_equal false, conn3.allow_preconnect
+        assert_false conn3.allow_preconnect
 
         # Return them all
         pool.checkin(conn1)
@@ -790,6 +790,41 @@ module ActiveRecord
 
           assert_not_predicate conn, :connected?
         end
+      end
+
+      def test_disconnect_during_keepalive_does_not_leave_checkouts_waiting_for_maintenance
+        pool = new_pool_with_options(max_connections: 2, reaping_frequency: nil, async: false)
+        conn = pool.checkout
+        pool.checkin conn
+
+        pinging, resume = Concurrent::Event.new, Concurrent::Event.new
+        conn.define_singleton_method(:active?) do
+          pinging.set
+          raise "the ping was not resumed" unless resume.wait(5)
+          true
+        end
+
+        # A real thread, so the stuck ping does not block disconnect!
+        maintenance = Thread.new do
+          pool.keep_alive(-1)
+          nil
+        rescue ActiveRecordError => error
+          error
+        end
+        assert pinging.wait(5), "keep_alive did not ping the connection"
+
+        # Gives up waiting for the connection under maintenance and takes it
+        pool.disconnect!
+        resume.set
+        assert maintenance.join(5), "keep_alive did not return"
+        assert_equal "Cannot expire connection, it is not currently leased.", maintenance.value&.message
+
+        new_conn = pool.checkout
+        assert_not_same conn, new_conn
+        pool.checkin new_conn
+      ensure
+        resume&.set
+        maintenance&.join(5)
       end
 
       def test_remove_connection
@@ -1335,6 +1370,103 @@ module ActiveRecord
         @pool.unpin_connection!
       end
 
+      def test_disconnect_with_a_pinned_connection_waits_for_connections_other_threads_hold
+        @pool.checkout_timeout = 0.05
+        held = nil
+        child = new_thread do
+          held = @pool.checkout
+          stop_thread
+        end
+        pass_to_until(child, "the other thread did not check out a connection") { held }
+        @pool.pin_connection!(true)
+        pinned = true
+
+        assert_raises(ExclusiveConnectionTimeoutError) { @pool.disconnect }
+        assert_predicate held, :in_use?
+        assert_includes @pool.connections, held
+      ensure
+        child&.terminate
+        child&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      def test_disconnect_with_a_pinned_connection_times_out_while_another_thread_connects
+        @pool.checkout_timeout = 0.05
+        @pool.lease_connection
+
+        connecting = false
+        test = self
+        @pool.singleton_class.class_eval do
+          define_method(:new_connection) do
+            unless connecting
+              connecting = true
+              test.send(:stop_thread)
+            end
+            super()
+          end
+        end
+        child = new_thread { @pool.checkout }
+        pass_to_until(child, "the other thread did not start connecting") { connecting }
+        @pool.pin_connection!(true)
+        pinned = true
+
+        assert_raises(ExclusiveConnectionTimeoutError) do
+          Timeout.timeout(5) { @pool.disconnect }
+        end
+      ensure
+        child&.terminate
+        child&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      def test_clear_reloadable_connections_keeps_the_pinned_connection_in_the_pool
+        with_single_connection_pool(checkout_timeout: 0.1, reaping_frequency: nil) do |pool|
+          pinned_connection = pool.lease_connection
+          def pinned_connection.requires_reloading?
+            true
+          end
+          pool.pin_connection!(true)
+          pinned = true
+
+          pool.clear_reloadable_connections
+          pool.unpin_connection!
+          pinned = false
+
+          assert_equal [pinned_connection], pool.connections
+          assert_same pinned_connection, pool.checkout
+          assert_raises(ConnectionTimeoutError) { pool.checkout }
+        ensure
+          pool.unpin_connection! if pinned
+        end
+      end
+
+      def test_reap_leaves_the_pinned_connection_of_an_ended_thread_alone
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        def connection.requires_reloading?; false; end
+        connection.begin_transaction(joinable: false, _lazy: false)
+
+        # A group action steals the pinned connection, and checking it in leaves
+        # it with its thief.
+        child = new_thread { @pool.clear_reloadable_connections }
+        child.join(5)
+        assert_not_predicate child, :alive?
+        owner = connection.owner
+        assert_same child, owner
+
+        @pool.reap
+
+        assert_same owner, connection.owner
+        assert_predicate connection, :transaction_open?
+        assert_same connection, @pool.checkout
+      ensure
+        child&.terminate
+        child&.join(5)
+        connection&.rollback_transaction if connection&.transaction_open?
+        @pool.unpin_connection! if pinned
+      end
+
       def test_inspect_does_not_show_secrets
         assert_match(/#<ActiveRecord::ConnectionAdapters::ConnectionPool env_name="\w+" role=:writing>/, @pool.inspect)
 
@@ -1434,6 +1566,14 @@ module ActiveRecord
           pool.connections.find_all(&:in_use?)
         end
 
+        def pass_to_until(thread, message)
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+          until yield
+            flunk message if !thread.alive? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+            pass_to(thread)
+          end
+        end
+
         def with_single_connection_pool(**options)
           config = @db_config.configuration_hash.merge(max_connections: 1, **options)
           db_config = ActiveRecord::DatabaseConfigurations::HashConfig.new("arunit", "primary", config)
@@ -1522,6 +1662,148 @@ module ActiveRecord
           end
           assert_equal 1, enumerator.next
         end
+      end
+
+      # Fibers of one thread cannot wait for each other's lock, so the races
+      # with the pinned connection's lock need threads.
+      def test_disconnect_with_a_pinned_connection_waits_for_a_checkout_holding_its_lock
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        lock = connection.lock
+
+        has_lock, go, release = Concurrent::Event.new, Concurrent::Event.new, Concurrent::Event.new
+        checked_out = Concurrent::Promises.resolvable_future
+        borrower = Thread.new do
+          # #checkout takes the pinned connection's lock, then the monitor.
+          lock.synchronize do
+            has_lock.set
+            raise "the borrower was not let go" unless go.wait(5)
+            checked_out.fulfill(@pool.checkout)
+            raise "the borrower was not released" unless release.wait(5)
+          end
+        end
+        assert has_lock.wait(5), "the borrower did not take the lock"
+
+        disconnecter = thread_blocked_on(lock, "disconnect did not wait for the lock") { @pool.disconnect }
+
+        go.set
+        assert_same connection, checked_out.value(5), "the checkout did not finish"
+        assert_predicate disconnecter, :alive?, "disconnect did not wait for the lock"
+
+        release.set
+        assert borrower.join(5), "the borrower did not finish"
+        assert disconnecter.join(5), "disconnect did not finish"
+      ensure
+        go&.set
+        release&.set
+        borrower&.kill&.join(5)
+        disconnecter&.kill&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      def test_clear_reloadable_connections_with_a_pinned_connection_does_not_wait_for_its_lock
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        def connection.requires_reloading?; false; end
+
+        # Another thread holds the lock, e.g. inside a transaction; it may itself
+        # wait for the group action's locks next.
+        clearer = nil
+        connection.lock.synchronize do
+          clearer = Thread.new { @pool.clear_reloadable_connections }
+          assert clearer.join(5), "clear_reloadable_connections waited for the pinned connection's lock"
+        end
+      ensure
+        clearer&.kill&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      def test_clear_reloadable_connections_does_not_reap_the_pinned_connection_of_an_ended_thread
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        def connection.requires_reloading?; false; end
+
+        # A group action in a thread that has ended leaves that thread as the
+        # pinned connection's owner.
+        thief = Thread.new { @pool.clear_reloadable_connections }
+        assert thief.join(5), "clear_reloadable_connections did not finish"
+        assert_same thief, connection.owner
+
+        clearer = nil
+        connection.lock.synchronize do
+          clearer = Thread.new { @pool.clear_reloadable_connections }
+          assert clearer.join(5), "clear_reloadable_connections reaped the pinned connection under its lock"
+        end
+      ensure
+        thief&.kill&.join(5)
+        clearer&.kill&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      def test_group_action_inside_the_pinned_connections_lock_does_not_deadlock_with_a_disconnect
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        lock = connection.lock
+
+        has_lock, go = Concurrent::Event.new, Concurrent::Event.new
+        holder = Thread.new do
+          # A transaction on the pinned connection holds its lock around its block.
+          lock.synchronize do
+            has_lock.set
+            raise "the holder was not let go" unless go.wait(5)
+            @pool.clear_reloadable_connections
+          end
+        end
+        assert has_lock.wait(5), "the holder did not take the lock"
+
+        disconnecter = thread_blocked_on(lock, "disconnect did not wait for the lock") { @pool.disconnect }
+
+        go.set
+        assert holder.join(5), "the group action inside the lock did not finish"
+        assert disconnecter.join(5), "disconnect did not finish"
+        assert_not_predicate connection, :connected?
+      ensure
+        go&.set
+        holder&.kill&.join(5)
+        disconnecter&.kill&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      def test_disconnect_closes_the_pinned_connection_under_its_lock
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.checkout
+        raw_connection = connection.instance_variable_get(:@raw_connection)
+        assert raw_connection, "the pinned connection is not connected"
+
+        closing, resume = Concurrent::Event.new, Concurrent::Event.new
+        raw_connection.define_singleton_method(:close) do
+          closing.set
+          raise "the close was not resumed" unless resume.wait(5)
+        ensure
+          super()
+        end
+        disconnecter = Thread.new { @pool.disconnect }
+        assert closing.wait(5), "disconnect did not close the pinned connection"
+
+        # A checkout of the pinned connection takes its lock first.
+        borrower = thread_blocked_on(connection.lock, "the pinned connection was closed outside its lock") do
+          connection.lock.synchronize { }
+        end
+
+        resume.set
+        assert disconnecter.join(5), "disconnect did not finish"
+        assert borrower.join(5), "the borrower did not get the lock"
+        assert_not_predicate connection, :connected?
+      ensure
+        resume&.set
+        disconnecter&.kill&.join(5)
+        borrower&.kill&.join(5)
+        @pool.unpin_connection! if pinned
       end
 
       def test_disconnect_and_clear_reloadable_connections_are_able_to_preempt_other_waiting_threads
@@ -1649,6 +1931,52 @@ module ActiveRecord
         end
       end
 
+      def test_checkout_racing_a_disconnect_gets_a_connection_once_it_finishes
+        with_single_connection_pool(checkout_timeout: 1.0) do |pool|
+          release = Concurrent::Event.new
+          holder = new_thread { pool.with_connection { release.wait } }
+          pass_to(holder) until pool.stat[:busy] == 1
+
+          # Blocks new connections, then waits for the holder's connection
+          disconnecter = new_thread { pool.disconnect }
+          pass_to(disconnecter) until pool.num_waiting_in_queue == 1
+
+          # Let the disconnect finish once this checkout has found new connections
+          # blocked: it must still get a connection, not wait for its timeout
+          listener = Object.new
+          listener.define_singleton_method(:start) do |_name, _id, _payload|
+            release.set
+            disconnecter.join
+          end
+          listener.define_singleton_method(:finish) { |_name, _id, _payload| }
+          subscriber = ActiveSupport::Notifications.subscribe("checkout_wait.active_record", listener)
+
+          assert_predicate pool.checkout, :in_use?
+        ensure
+          ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+          release.set
+          holder&.join
+          disconnecter&.join
+        end
+      end
+
+      def test_flush_makes_a_connection_for_a_waiting_thread_it_took_one_from
+        with_single_connection_pool(checkout_timeout: 1.0) do |pool|
+          conn = pool.checkout
+          waiter = new_thread { pool.checkout }
+          pass_to(waiter) until pool.num_waiting_in_queue == 1
+
+          # The checkin signals the waiting thread, and the flush takes the
+          # connection before that thread runs
+          pool.synchronize do
+            pool.checkin(conn)
+            pool.flush(0)
+          end
+
+          assert_predicate waiter.value, :in_use?
+        end
+      end
+
       def test_full_pool_blocks
         cs = @pool.size.times.map { @pool.checkout }
         t = new_thread { @pool.checkout }
@@ -1766,23 +2094,22 @@ module ActiveRecord
         expected = (1..@pool.size).to_a.freeze
         # check out all connections so our threads start out waiting
         conns = expected.map { @pool.checkout }
-        mutex = Mutex.new
-        order = []
-        errors = []
+        order = Concurrent::Array.new
+        errors = Concurrent::Array.new
         dispose_held_connections = Concurrent::Event.new
 
         threads = expected.map do |i|
           t = new_thread {
             begin
               @pool.checkout # never checked back in
-              mutex.synchronize { order << i }
+              order << i
 
               # if the thread terminates, its connection may be
               # reclaimed by the pool, so we need to hold on to it
               # until we're done trickling in connections
               dispose_held_connections.wait
             rescue => e
-              mutex.synchronize { errors << e }
+              errors << e
             end
           }
           pass_to(t) until @pool.num_waiting_in_queue == i
@@ -1790,7 +2117,10 @@ module ActiveRecord
         end
 
         # this should wake up the waiting threads one by one in order
-        conns.each { |conn| @pool.checkin(conn); sleep 0.1 }
+        conns.each.with_index(1) do |conn, checked_in|
+          @pool.checkin(conn)
+          wait_for(message: "no waiting thread got the connection") { order.size + errors.size == checked_in }
+        end
 
         dispose_held_connections.set
         threads.each(&:join)
@@ -1812,20 +2142,19 @@ module ActiveRecord
         @pool.instance_variable_set(:@max_connections, 10)
         # take all the connections
         conns = (1..10).map { @pool.checkout }
-        mutex = Mutex.new
-        successes = []    # threads that successfully got a connection
-        errors = []
+        successes = Concurrent::Array.new # threads that successfully got a connection
+        errors = Concurrent::Array.new
         dispose_held_connections = Concurrent::Event.new
 
         make_thread = proc do |i|
           t = new_thread {
             begin
               @pool.checkout # never checked back in
-              mutex.synchronize { successes << i }
+              successes << i
 
               dispose_held_connections.wait
             rescue => e
-              mutex.synchronize { errors << e }
+              errors << e
             end
           }
           pass_to(t) until @pool.num_waiting_in_queue == i
@@ -1847,10 +2176,10 @@ module ActiveRecord
         checkin.call(group1.size)         # should wake up all group1
 
         wait_for(message: "group1 threads did not finish", timeout: group_wait_timeout, interval: 0.1) do
-          mutex.synchronize { (successes.size + errors.size) == group1.size }
+          (successes.size + errors.size) == group1.size
         end
 
-        winners = mutex.synchronize { successes.dup }
+        winners = successes.dup
         checkin.call(group2.size)         # should wake up everyone remaining
 
         dispose_held_connections.set
@@ -1884,15 +2213,12 @@ module ActiveRecord
         end
 
         begin
-          Timeout.timeout(5) do
-            # the kernel of the whole test is here, everything else is just scaffolding,
-            # this latch will not be released unless conn. pool allows for concurrent
-            # connection creation
-            all_threads_in_new_connection.wait
-          end
-        rescue Timeout::Error
-          flunk "pool unable to establish connections concurrently or implementation has " \
-                "changed, this test then needs to patch a different :new_connection method"
+          # the kernel of the whole test is here, everything else is just scaffolding,
+          # this latch will not be released unless conn. pool allows for concurrent
+          # connection creation
+          assert all_threads_in_new_connection.wait(5),
+            "pool unable to establish connections concurrently or implementation has " \
+            "changed, this test then needs to patch a different :new_connection method"
         ensure
           # clean up the threads
           all_go.count_down
@@ -1935,11 +2261,9 @@ module ActiveRecord
           conn
         end
 
-        # Give the checkout attempt time to start blocking
-        sleep 0.01
+        wait_for(message: "checkout did not wait for the connection under maintenance") { pool.num_waiting_in_queue == 1 }
 
         # checkout_thread is now waiting; #checkout has not returned
-        assert_equal 1, pool.num_waiting_in_queue
         assert_not checkout_complete.set?
 
         # Release maintenance, allowing checkout to occur
@@ -2014,6 +2338,20 @@ module ActiveRecord
       end
 
       private
+        # Starts a thread and waits until it sleeps in +lock+: no concurrent-ruby
+        # primitive can observe a thread blocked inside a Monitor.
+        def thread_blocked_on(lock, message, &block)
+          asking = Queue.new
+          lock.define_singleton_method(:synchronize) do |&inner|
+            asking << Thread.current
+            super(&inner)
+          end
+          thread = Thread.new(&block)
+          assert_same thread, asking.pop(timeout: 5), message
+          pass_to_until(thread, message) { thread.status == "sleep" }
+          thread
+        end
+
         def new_thread(...)
           Thread.new(...)
         end
@@ -2057,6 +2395,45 @@ module ActiveRecord
       def teardown
         super
         change_isolation_level(@previous_isolation_level)
+      end
+
+      def test_disconnect_and_clear_reloadable_connections_are_able_to_preempt_other_waiting_threads_with_fiber_isolation
+        with_single_connection_pool(checkout_timeout: 1.0) do |pool|
+          [:disconnect, :disconnect!, :clear_reloadable_connections, :clear_reloadable_connections!].each do |group_action_method|
+            conn               = pool.lease_connection # drain the only available connection
+            second_thread_done = Concurrent::Event.new
+            group_action_error = nil
+
+            begin
+              # Real threads, each running its own fiber, so that both can block in the queue at once
+              first_thread = Thread.new do
+                pool.with_connection { second_thread_done.wait }
+              end
+
+              wait_for(message: "expected 1 waiting in the queue") { pool.num_waiting_in_queue == 1 }
+
+              second_thread = Thread.new do
+                pool.send(group_action_method)
+              rescue ActiveRecord::ExclusiveConnectionTimeoutError => error
+                group_action_error = error
+              ensure
+                second_thread_done.set
+              end
+
+              wait_for(message: "expected 2 waiting in the queue") { pool.num_waiting_in_queue == 2 }
+
+              pool.checkin(conn)
+
+              assert second_thread.join(10), "#{group_action_method} got stuck"
+              assert_nil group_action_error, "#{group_action_method} is not able to preempt other waiting threads"
+            ensure
+              second_thread_done.set
+
+              raise "first_thread got stuck" if first_thread && !first_thread.join(10)
+              raise "second_thread got stuck" if second_thread && !second_thread.join(10)
+            end
+          end
+        end
       end
 
       private

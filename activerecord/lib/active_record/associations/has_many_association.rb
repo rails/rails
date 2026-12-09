@@ -31,12 +31,8 @@ module ActiveRecord
         when :destroy_async
           association_class = scope.model
           primary_key_column = association_class.query_constraints_list || Array(association_class.primary_key)
-          relation = scope.except(:order, :fallback_order)
-          batch_size = owner.class.destroy_association_async_batch_size || relation.count
 
-          relation.in_batches(of: batch_size, cursor: primary_key_column) do |batch|
-            batch_ids = batch.pluck(*primary_key_column)
-
+          each_destroy_async_batch(scope, primary_key_column) do |batch_ids|
             enqueue_destroy_association(
               owner_model_name: owner.class.to_s,
               owner_id: owner.id,
@@ -57,6 +53,20 @@ module ActiveRecord
       end
 
       private
+        def each_destroy_async_batch(relation, primary_key, &block)
+          batch_size = owner.class.destroy_association_async_batch_size
+
+          if relation.limit_value || !batch_size
+            ids = relation.pluck(*primary_key)
+            ids.each_slice(batch_size || ids.size, &block) unless ids.empty?
+          else
+            relation = relation.except(:order, :fallback_order)
+            relation.in_batches(of: batch_size || relation.count, cursor: primary_key) do |batch|
+              yield batch.pluck(*primary_key)
+            end
+          end
+        end
+
         # Returns the number of records in this collection.
         #
         # If the association has a counter cache it gets that value. Otherwise

@@ -444,7 +444,7 @@ module ActiveRecord
             # A Ractor self-proxy run checks out and registers a fresh
             # token-pinned connection, which connects eagerly; the child's
             # intermediate disconnected state is not observable through it.
-            assert_equal false, active unless ractor_proxy?
+            assert_false active unless ractor_proxy?
             assert_not_equal object_id, child_id
             rd.close
 

@@ -7,14 +7,14 @@ require "active_support/error_reporter/test_helper"
 module CacheStoreBehavior
   def test_should_read_and_write_strings
     key = SecureRandom.uuid
-    assert_equal true, @cache.write(key, "bar")
+    assert_true @cache.write(key, "bar")
     assert_equal "bar", @cache.read(key)
   end
 
   def test_should_overwrite
     key = SecureRandom.uuid
-    assert_equal true, @cache.write(key, "bar")
-    assert_equal true, @cache.write(key, "baz")
+    assert_true @cache.write(key, "bar")
+    assert_true @cache.write(key, "baz")
     assert_equal "baz", @cache.read(key)
   end
 
@@ -94,7 +94,7 @@ module CacheStoreBehavior
     key = SecureRandom.uuid
     assert_not_called(@cache, :write) do
       assert_nil @cache.fetch(key, skip_nil: true) { nil }
-      assert_equal false, @cache.exist?("foo")
+      assert_false @cache.exist?("foo")
     end
   end
 
@@ -116,26 +116,26 @@ module CacheStoreBehavior
 
   def test_should_read_and_write_hash
     key = SecureRandom.uuid
-    assert_equal true, @cache.write(key, a: "b")
+    assert_true @cache.write(key, a: "b")
     assert_equal({ a: "b" }, @cache.read(key))
   end
 
   def test_should_read_and_write_integer
     key = SecureRandom.uuid
-    assert_equal true, @cache.write(key, 1)
+    assert_true @cache.write(key, 1)
     assert_equal 1, @cache.read(key)
   end
 
   def test_should_read_and_write_nil
     key = SecureRandom.uuid
-    assert_equal true, @cache.write(key, nil)
+    assert_true @cache.write(key, nil)
     assert_nil @cache.read(key)
   end
 
   def test_should_read_and_write_false
     key = SecureRandom.uuid
-    assert_equal true, @cache.write(key, false)
-    assert_equal false, @cache.read(key)
+    assert_true @cache.write(key, false)
+    assert_false @cache.read(key)
   end
 
   def test_read_multi
@@ -273,7 +273,7 @@ module CacheStoreBehavior
     values = @cache.fetch_multi(key, other_key, skip_nil: true) { |k| k == key ? k : nil }
 
     assert_equal({ key => key, other_key => nil }, values)
-    assert_equal(false, @cache.exist?(other_key))
+    assert_false(@cache.exist?(other_key))
   end
 
   def test_fetch_multi_uses_write_multi_entries_store_provider_interface
@@ -423,22 +423,22 @@ module CacheStoreBehavior
   def test_exist
     key = SecureRandom.alphanumeric
     @cache.write(key, "bar")
-    assert_equal true, @cache.exist?(key)
-    assert_equal false, @cache.exist?(SecureRandom.uuid)
+    assert_true @cache.exist?(key)
+    assert_false @cache.exist?(SecureRandom.uuid)
   end
 
   def test_nil_exist
     key = SecureRandom.alphanumeric
     @cache.write(key, nil)
-    assert @cache.exist?(key)
+    assert_true @cache.exist?(key)
   end
 
   def test_delete
     key = SecureRandom.alphanumeric
     @cache.write(key, "bar")
-    assert @cache.exist?(key)
+    assert_true @cache.exist?(key)
     assert_same true, @cache.delete(key)
-    assert_not @cache.exist?(key)
+    assert_false @cache.exist?(key)
   end
 
   def test_delete_returns_false_if_not_exist
@@ -449,13 +449,13 @@ module CacheStoreBehavior
   def test_delete_multi
     key = SecureRandom.alphanumeric
     @cache.write(key, "bar")
-    assert @cache.exist?(key)
+    assert_true @cache.exist?(key)
     other_key = SecureRandom.alphanumeric
     @cache.write(other_key, "world")
-    assert @cache.exist?(other_key)
+    assert_true @cache.exist?(other_key)
     assert_equal 2, @cache.delete_multi([key, SecureRandom.uuid, other_key])
-    assert_not @cache.exist?(key)
-    assert_not @cache.exist?(other_key)
+    assert_false @cache.exist?(key)
+    assert_false @cache.exist?(other_key)
   end
 
   def test_delete_multi_empty_list
@@ -475,8 +475,8 @@ module CacheStoreBehavior
     @cache.write(key, "bar")
     @cache.write(other_key, "world")
     assert_equal 2, @cache.delete_multi(names)
-    assert_not @cache.exist?(key)
-    assert_not @cache.exist?(other_key)
+    assert_false @cache.exist?(key)
+    assert_false @cache.exist?(other_key)
   end
 
   def test_original_store_objects_should_not_be_immutable

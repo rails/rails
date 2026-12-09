@@ -7,6 +7,7 @@ module ActiveSupport
     # Serializes duration to string according to ISO 8601 Duration format.
     class ISO8601Serializer # :nodoc:
       DATE_COMPONENTS = %i(years months days).freeze
+      CARRIES = { days: [:hours, 24], hours: [:minutes, 60], minutes: [:seconds, 60] }.freeze
 
       def initialize(duration, precision: nil)
         @duration = duration
@@ -42,12 +43,36 @@ module ActiveSupport
             p[k] += v  unless v.zero?
           end
 
-          # Convert weeks to days and remove weeks if mixed with date parts
-          if week_mixed_with_date?(parts)
+          # Convert weeks to days and remove weeks if mixed with date parts,
+          # or if they have a fraction that must be carried into smaller parts
+          if week_mixed_with_date?(parts) || (fractional?(parts[:weeks]) && parts.size > 1)
             parts[:days] += parts.delete(:weeks) * SECONDS_PER_WEEK / SECONDS_PER_DAY
           end
 
-          parts
+          carry_fractions(parts)
+          parts.delete_if { |_, value| value.zero? }
+        end
+
+        # ISO 8601 only allows the last part to have a fraction, so the fraction
+        # of any larger part is carried into the next smaller one, taking a day
+        # as 24 hours: "PT1.5H15M" becomes "PT1H45M". Years and months have no
+        # fixed size, so their fractions are kept.
+        def carry_fractions(parts)
+          last = parts.keys.max_by { |part| PARTS.index(part) }
+
+          CARRIES.each do |part, (smaller, ratio)|
+            next if part == last || !fractional?(parts[part])
+
+            value = Rational(parts[part].to_s)
+            whole = value.truncate
+            parts[part] = whole
+            carried = parts[smaller] + (value - whole) * ratio
+            parts[smaller] = fractional?(carried) ? carried : carried.to_i
+          end
+        end
+
+        def fractional?(number)
+          number.finite? && number % 1 != 0
         end
 
         def week_mixed_with_date?(parts)

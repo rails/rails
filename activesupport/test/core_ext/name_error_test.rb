@@ -9,8 +9,8 @@ class NameErrorTest < ActiveSupport::TestCase
       SomeNameThatNobodyWillUse____Really ? 1 : 0
     end
     assert_equal "NameErrorTest::SomeNameThatNobodyWillUse____Really", exc.missing_name
-    assert exc.missing_name?(:SomeNameThatNobodyWillUse____Really)
-    assert exc.missing_name?("NameErrorTest::SomeNameThatNobodyWillUse____Really")
+    assert_true exc.missing_name?(:SomeNameThatNobodyWillUse____Really)
+    assert_true exc.missing_name?("NameErrorTest::SomeNameThatNobodyWillUse____Really")
     assert_equal NameErrorTest, exc.receiver
   end
 
@@ -18,7 +18,7 @@ class NameErrorTest < ActiveSupport::TestCase
     exc = assert_raise NameError do
       some_method_that_does_not_exist
     end
-    assert_not exc.missing_name?(:Foo)
+    assert_false exc.missing_name?(:Foo)
     assert_nil exc.missing_name
     assert_equal self, exc.receiver
   end
@@ -29,8 +29,8 @@ class NameErrorTest < ActiveSupport::TestCase
     end
     assert_equal Object, exc.receiver
     assert_equal "SomeTopLevelNameThatNobodyWillUse____Really", exc.missing_name
-    assert exc.missing_name?(:SomeTopLevelNameThatNobodyWillUse____Really)
-    assert exc.missing_name?("SomeTopLevelNameThatNobodyWillUse____Really")
+    assert_true exc.missing_name?(:SomeTopLevelNameThatNobodyWillUse____Really)
+    assert_true exc.missing_name?("SomeTopLevelNameThatNobodyWillUse____Really")
   end
 
   def test_missing_name_falls_back_to_the_message_without_a_receiver
@@ -38,13 +38,13 @@ class NameErrorTest < ActiveSupport::TestCase
 
     assert_raise(ArgumentError) { exc.receiver }
     assert_equal "Foo::Bar", exc.missing_name
-    assert exc.missing_name?("Foo::Bar")
+    assert_true exc.missing_name?("Foo::Bar")
   end
 
   def test_missing_name_ignores_a_message_that_is_not_about_a_constant
     exc = NameError.new("undefined local variable or method 'foo'")
 
     assert_nil exc.missing_name
-    assert_not exc.missing_name?("foo")
+    assert_false exc.missing_name?("foo")
   end
 end

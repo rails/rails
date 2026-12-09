@@ -210,6 +210,28 @@ if ActiveRecord::Base.lease_connection.supports_foreign_keys?
           assert_equal "fk_name", fk.name
         end
 
+        def test_foreign_keys_with_same_name_on_different_tables
+          if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+            skip unless @connection.mariadb? && @connection.database_version >= "12.1"
+          end
+
+          begin
+            @connection.create_table :astronauts_with_same_fk do |t|
+              t.bigint :favorite_rocket_id
+            end
+            @connection.add_foreign_key :astronauts, :rockets, name: "rocket_fk", on_delete: :cascade
+            @connection.add_foreign_key :astronauts_with_same_fk, :rockets,
+              column: :favorite_rocket_id, name: "rocket_fk", on_delete: :nullify
+
+            tables = ["astronauts", "astronauts_with_same_fk"]
+            expected = tables.index_with { |table| @connection.foreign_keys(table) }
+
+            assert_equal expected, @connection.foreign_keys(tables)
+          ensure
+            @connection.drop_table :astronauts_with_same_fk, if_exists: true
+          end
+        end
+
         def test_add_foreign_key_inferes_column
           @connection.add_foreign_key :astronauts, :rockets
 
@@ -647,7 +669,7 @@ if ActiveRecord::Base.lease_connection.supports_foreign_keys?
             assert_equal 1, foreign_keys.size
 
             fk = foreign_keys.first
-            assert_equal false, fk.deferrable
+            assert_false fk.deferrable
           end
 
           def test_deferrable_initially_deferred_foreign_key

@@ -650,7 +650,7 @@ class TestCaseTest < ActionController::TestCase
     post :render_body, params: { bool_value: true, str_value: "string", num_value: 2 }, as: :json
 
     assert_equal "application/json", @request.headers["CONTENT_TYPE"]
-    assert_equal true, @request.request_parameters["bool_value"]
+    assert_true @request.request_parameters["bool_value"]
     assert_equal "string", @request.request_parameters["str_value"]
     assert_equal 2, @request.request_parameters["num_value"]
   end

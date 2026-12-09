@@ -1646,6 +1646,29 @@ end
 Now you should get a connection to a remote browser and server, regardless if it
 is running in a Docker container or CI.
 
+System tests serve your Rails application. To serve another Rack application,
+for example one that also serves files the browser loads from elsewhere in
+production, pass it to `served_by`:
+
+```ruby
+require "test_helper"
+
+class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
+  driven_by :selenium, using: :headless_chrome
+
+  served_by app: Rack::Builder.new {
+    map("/tiles") { run Rack::Files.new(Rails.root.join("test/fixtures/files/tiles")) }
+    run Rails.application
+  }
+end
+```
+
+Before a test is torn down, it waits for the responses of the served
+application to finish, including streamed ones such as those of
+`ActionController::Live` actions, so that they don't write to the database
+after the test has rolled back its transaction. Use `served_by app:` rather than
+setting `Capybara.app`, which bypasses that wait.
+
 If your Capybara configuration requires more setup than provided by Rails, this
 additional configuration can be added into the `application_system_test_case.rb`
 file.

@@ -1180,7 +1180,7 @@ class FormTagHelperTest < ActionView::TestCase
 
   def test_form_with_content_exfiltration_prevention_is_html_safe
     with_prepend_content_exfiltration_prevention(true) do
-      assert_equal true, form_tag.html_safe?
+      assert_true form_tag.html_safe?
     end
   end
 

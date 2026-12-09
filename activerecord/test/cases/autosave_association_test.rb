@@ -567,9 +567,9 @@ class TestDefaultAutosaveAssociationOnABelongsToAssociation < ActiveRecord::Test
 
     squeak = Squeak.last
 
-    assert_equal true, squeak.valid?
-    assert_equal true, squeak.mouse.present?
-    assert_equal true, squeak.valid?
+    assert_true squeak.valid?
+    assert_true squeak.mouse.present?
+    assert_true squeak.valid?
   end
 
   test "composite primary key autosave" do

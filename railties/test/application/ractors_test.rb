@@ -365,6 +365,21 @@ if RUBY_VERSION >= "4.0" && ENV["RACK"] == "head"
         assert_equal "ApplicationController", on_ractor { ApplicationController.renderer.controller.name }
       end
 
+      test "controller etaggers are readable from a non-main Ractor" do
+        app_file "app/controllers/posts_controller.rb", <<~RUBY
+          class PostsController < ApplicationController
+            etag { "v1" }
+          end
+        RUBY
+
+        app "production"
+
+        ractorize!
+
+        assert_ractor_shareable PostsController.etaggers
+        assert_equal PostsController.etaggers.size, on_ractor { PostsController.etaggers.size }
+      end
+
       test "the routes' default env is readable from a non-main Ractor" do
         app "production"
 

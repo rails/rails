@@ -68,6 +68,8 @@ module ActiveSupport
   class HashWithIndifferentAccess < Hash
     # Returns `true` so that `Array#extract_options!` finds members of
     # this class.
+    #
+    #: () -> bool
     def extractable_options?
       true
     end
@@ -188,6 +190,8 @@ module ActiveSupport
     # hash.key?(:key)  # => true
     # hash.key?('key') # => true
     # ```
+    #
+    #: (top) -> bool
     def key?(key)
       super(convert_key(key))
     end

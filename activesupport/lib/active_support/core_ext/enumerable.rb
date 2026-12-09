@@ -100,6 +100,8 @@ module Enumerable
   # equivalent to `enum.to_a.size > 1`. Can be called with a block too,
   # much like any?, so `people.many? { |p| p.age > 26 }` returns `true`
   # if more than one person is over 26.
+  #
+  #: () ?{ (E) -> boolish } -> bool
   def many?
     cnt = 0
     if block_given?
@@ -204,7 +206,7 @@ module Enumerable
   # { a: "", b: 1, c: nil, d: [], e: false, f: true }.compact_blank
   # # => { b: 1, f: true }
   # ```
-  #: () -> Array[Elem]
+  #: () -> Array[E]
   def compact_blank
     reject(&:blank?)
   end
@@ -236,7 +238,7 @@ module Enumerable
   # Set.new.sole        # => Enumerable::SoleItemExpectedError: no item found
   # { a: 1, b: 2 }.sole # => Enumerable::SoleItemExpectedError: multiple items found
   # ```
-  #: () -> Elem
+  #: () -> E
   def sole
     result = nil
     found = false

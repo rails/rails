@@ -175,7 +175,7 @@ module ActiveRecord
       relation = relation.merge where: { name: :lol }, readonly: true
 
       assert_equal({ "name" => :lol }, relation.where_clause.to_h)
-      assert_equal true, relation.readonly_value
+      assert_true relation.readonly_value
     end
 
     test "merging an empty hash into a relation" do
@@ -232,8 +232,8 @@ module ActiveRecord
       relation = Relation.new(FakeKlass)
       readonly_false_relation = relation.readonly(false)
       # test merging in both directions
-      assert_equal false, relation.merge(readonly_false_relation).readonly_value
-      assert_equal false, readonly_false_relation.merge(relation).readonly_value
+      assert_false relation.merge(readonly_false_relation).readonly_value
+      assert_false readonly_false_relation.merge(relation).readonly_value
     end
 
     def test_relation_merging_with_merged_joins_as_symbols

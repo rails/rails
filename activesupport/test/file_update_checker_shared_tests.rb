@@ -130,11 +130,11 @@ module FileUpdateCheckerSharedTests
     i = 0
 
     checker = new_checker(tmpfiles) { i += 1 }
-    assert_not_predicate checker, :updated?
+    assert_false checker.updated?
 
     touch(tmpfiles)
 
-    assert_predicate checker, :updated?
+    assert_true checker.updated?
   end
 
   test "updated should become true when watched files are modified" do
@@ -143,11 +143,11 @@ module FileUpdateCheckerSharedTests
     FileUtils.touch(tmpfiles)
 
     checker = new_checker(tmpfiles) { i += 1 }
-    assert_not_predicate checker, :updated?
+    assert_false checker.updated?
 
     touch(tmpfiles)
 
-    assert_predicate checker, :updated?
+    assert_true checker.updated?
   end
 
   test "updated should become true when watched files are deleted" do
@@ -156,11 +156,11 @@ module FileUpdateCheckerSharedTests
     FileUtils.touch(tmpfiles)
 
     checker = new_checker(tmpfiles) { i += 1 }
-    assert_not_predicate checker, :updated?
+    assert_false checker.updated?
 
     rm_f(tmpfiles)
 
-    assert_predicate checker, :updated?
+    assert_true checker.updated?
   end
 
   test "should be robust to handle files with wrong modified time" do
@@ -200,13 +200,13 @@ module FileUpdateCheckerSharedTests
     i = 0
 
     checker = new_checker(tmpfiles) { i += 1 }
-    assert_not_predicate checker, :updated?
+    assert_false checker.updated?
 
     touch(tmpfiles)
 
-    assert_predicate checker, :updated?
+    assert_true checker.updated?
     checker.execute
-    assert_not_predicate checker, :updated?
+    assert_false checker.updated?
   end
 
   test "should execute the block if files change in a watched directory one extension" do

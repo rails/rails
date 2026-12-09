@@ -183,6 +183,8 @@ module ActiveSupport
     #
     #   tampered_message = signed_message.chop # editing the message invalidates the signature
     #   verifier.valid_message?(tampered_message) # => false
+    #
+    #: (String?) -> bool
     def valid_message?(message)
       !!catch_and_ignore(:invalid_message_format) { extract_encoded(message) }
     end

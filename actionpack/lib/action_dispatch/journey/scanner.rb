@@ -53,19 +53,16 @@ module ActionDispatch
         def scan
           next_byte = @scanner.peek_byte
           case
-          when (token = STATIC_TOKENS[next_byte]) && (token != :SYMBOL || next_byte_is_not_a_token?)
+          when (token = STATIC_TOKENS[next_byte]) && token != :SYMBOL && token != :STAR
             @scanner.pos += 1
-            @length = @scanner.skip(/\w+/).to_i + 1 if token == :SYMBOL || token == :STAR
+            token
+          when (token == :SYMBOL || token == :STAR) && (@length = @scanner.skip(/[:*]\w+/))
             token
           when @length = @scanner.skip(/(?:[\w%\-~!$&'*+,;=@]|\\[:()])+/)
             :LITERAL
           when @length = @scanner.skip(/./)
             :LITERAL
           end
-        end
-
-        def next_byte_is_not_a_token?
-          !STATIC_TOKENS[@scanner.string.getbyte(@scanner.pos + 1)]
         end
     end
   end

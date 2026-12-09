@@ -271,8 +271,8 @@ module ActiveSupport::Cache::RedisCacheStoreTests
     end
 
     def test_write_with_unless_exist
-      assert_equal true, @cache.write("foo", 1)
-      assert_equal false, @cache.write("foo", 1, unless_exist: true)
+      assert_true @cache.write("foo", 1)
+      assert_false @cache.write("foo", 1, unless_exist: true)
     end
 
     def test_increment_ttl
@@ -379,7 +379,7 @@ module ActiveSupport::Cache::RedisCacheStoreTests
       @cache = lookup_store(skip_nil: true)
       assert_not_called(@cache, :write) do
         assert_nil @cache.fetch("foo") { nil }
-        assert_equal false, @cache.exist?("foo")
+        assert_false @cache.exist?("foo")
       end
     end
 
@@ -568,8 +568,8 @@ module ActiveSupport::Cache::RedisCacheStoreTests
       other_key = SecureRandom.uuid
       @cache.write(other_key, SecureRandom.alphanumeric)
       @cache.delete_matched("#{prefix}*")
-      assert_not @cache.exist?(key)
-      assert @cache.exist?(other_key)
+      assert_false @cache.exist?(key)
+      assert_true @cache.exist?(other_key)
     end
 
     test "fails with regexp matchers" do
@@ -586,8 +586,8 @@ module ActiveSupport::Cache::RedisCacheStoreTests
       @cache.write(key, SecureRandom.uuid)
       @cache.write(other_key, SecureRandom.uuid)
       @cache.clear
-      assert_not @cache.exist?(key)
-      assert_not @cache.exist?(other_key)
+      assert_false @cache.exist?(key)
+      assert_false @cache.exist?(other_key)
     end
 
     test "only clear namespace cache key" do
@@ -598,7 +598,7 @@ module ActiveSupport::Cache::RedisCacheStoreTests
       @cache.redis.node_for(other_key).call("set", other_key, SecureRandom.alphanumeric)
       @cache.clear
 
-      assert_not @cache.exist?(key)
+      assert_false @cache.exist?(key)
       r = @cache.redis.node_for(other_key)
       assert_equal 1, r.call("exists", other_key)
       r.call("del", other_key)
@@ -611,8 +611,8 @@ module ActiveSupport::Cache::RedisCacheStoreTests
       cache.write("foo", "bar")
       cache.write("fu", "baz")
       cache.clear
-      assert_not cache.exist?("foo")
-      assert_not cache.exist?("fu")
+      assert_false cache.exist?("foo")
+      assert_false cache.exist?("fu")
     end
   end
 

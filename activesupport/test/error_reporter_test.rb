@@ -416,7 +416,7 @@ class ErrorReporterTest < ActiveSupport::TestCase
     @reporter.add_middleware(-> (error, context:, handled:, severity:, source:) {
       assert_equal reported_error, error
       assert_equal Hash.new, context
-      assert_equal true, handled
+      assert_true handled
       assert_equal :warning, severity
       assert_equal ActiveSupport::ErrorReporter::DEFAULT_SOURCE, source
 

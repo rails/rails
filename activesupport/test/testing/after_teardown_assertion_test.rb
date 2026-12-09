@@ -23,7 +23,7 @@ class AfterTeardownAssertionTest < ActiveSupport::TestCase
       super
     end
 
-    assert_equal true, @witness
+    assert_true @witness
     failures.clear
   end
 

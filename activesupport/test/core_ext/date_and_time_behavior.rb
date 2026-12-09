@@ -316,40 +316,40 @@ module DateAndTimeBehavior
   end
 
   def test_on_weekend_on_saturday
-    assert_predicate date_time_init(2015, 1, 3, 0, 0, 0), :on_weekend?
-    assert_predicate date_time_init(2015, 1, 3, 15, 15, 10), :on_weekend?
+    assert_true date_time_init(2015, 1, 3, 0, 0, 0).on_weekend?
+    assert_true date_time_init(2015, 1, 3, 15, 15, 10).on_weekend?
   end
 
   def test_on_weekend_on_sunday
-    assert_predicate date_time_init(2015, 1, 4, 0, 0, 0), :on_weekend?
-    assert_predicate date_time_init(2015, 1, 4, 15, 15, 10), :on_weekend?
+    assert_true date_time_init(2015, 1, 4, 0, 0, 0).on_weekend?
+    assert_true date_time_init(2015, 1, 4, 15, 15, 10).on_weekend?
   end
 
   def test_on_weekend_on_monday
-    assert_not_predicate date_time_init(2015, 1, 5, 0, 0, 0), :on_weekend?
-    assert_not_predicate date_time_init(2015, 1, 5, 15, 15, 10), :on_weekend?
+    assert_false date_time_init(2015, 1, 5, 0, 0, 0).on_weekend?
+    assert_false date_time_init(2015, 1, 5, 15, 15, 10).on_weekend?
   end
 
   def test_on_weekday_on_sunday
-    assert_not_predicate date_time_init(2015, 1, 4, 0, 0, 0), :on_weekday?
-    assert_not_predicate date_time_init(2015, 1, 4, 15, 15, 10), :on_weekday?
+    assert_false date_time_init(2015, 1, 4, 0, 0, 0).on_weekday?
+    assert_false date_time_init(2015, 1, 4, 15, 15, 10).on_weekday?
   end
 
   def test_on_weekday_on_monday
-    assert_predicate date_time_init(2015, 1, 5, 0, 0, 0), :on_weekday?
-    assert_predicate date_time_init(2015, 1, 5, 15, 15, 10), :on_weekday?
+    assert_true date_time_init(2015, 1, 5, 0, 0, 0).on_weekday?
+    assert_true date_time_init(2015, 1, 5, 15, 15, 10).on_weekday?
   end
 
   def test_before
-    assert_equal false, date_time_init(2017, 3, 6, 12, 0, 0).before?(date_time_init(2017, 3, 5, 12, 0, 0))
-    assert_equal false, date_time_init(2017, 3, 6, 12, 0, 0).before?(date_time_init(2017, 3, 6, 12, 0, 0))
-    assert_equal true, date_time_init(2017, 3, 6, 12, 0, 0).before?(date_time_init(2017, 3, 7, 12, 0, 0))
+    assert_false date_time_init(2017, 3, 6, 12, 0, 0).before?(date_time_init(2017, 3, 5, 12, 0, 0))
+    assert_false date_time_init(2017, 3, 6, 12, 0, 0).before?(date_time_init(2017, 3, 6, 12, 0, 0))
+    assert_true date_time_init(2017, 3, 6, 12, 0, 0).before?(date_time_init(2017, 3, 7, 12, 0, 0))
   end
 
   def test_after
-    assert_equal true, date_time_init(2017, 3, 6, 12, 0, 0).after?(date_time_init(2017, 3, 5, 12, 0, 0))
-    assert_equal false, date_time_init(2017, 3, 6, 12, 0, 0).after?(date_time_init(2017, 3, 6, 12, 0, 0))
-    assert_equal false, date_time_init(2017, 3, 6, 12, 0, 0).after?(date_time_init(2017, 3, 7, 12, 0, 0))
+    assert_true date_time_init(2017, 3, 6, 12, 0, 0).after?(date_time_init(2017, 3, 5, 12, 0, 0))
+    assert_false date_time_init(2017, 3, 6, 12, 0, 0).after?(date_time_init(2017, 3, 6, 12, 0, 0))
+    assert_false date_time_init(2017, 3, 6, 12, 0, 0).after?(date_time_init(2017, 3, 7, 12, 0, 0))
   end
 
   def with_bw_default(bw = :monday)

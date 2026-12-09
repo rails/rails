@@ -122,6 +122,13 @@ class FinderTest < ActiveRecord::TestCase
     assert_equal "The Third Topic of the day", records[1].title
   end
 
+  def test_find_with_ids_and_fallback_order_clause
+    records = Topic.fallback_order(:author_name).find([5, 3, 1])
+    assert_equal "The Third Topic of the day", records[0].title
+    assert_equal "The First Topic",            records[1].title
+    assert_equal "The Fifth Topic of the day", records[2].title
+  end
+
   def test_find_with_ids_and_limit
     records = Topic.limit(3).find([3, 2, 5, 1, 4])
     assert_equal 3, records.size
@@ -194,77 +201,77 @@ class FinderTest < ActiveRecord::TestCase
   end
 
   def test_exists
-    assert_equal true, Topic.exists?(1)
-    assert_equal true, Topic.exists?("1")
-    assert_equal true, Topic.exists?(title: "The First Topic")
-    assert_equal true, Topic.exists?(heading: "The First Topic")
-    assert_equal true, Topic.exists?(author_name: "Mary", approved: true)
-    assert_equal true, Topic.exists?(["parent_id = ?", 1])
-    assert_equal true, Topic.exists?(id: [1, 9999])
+    assert_true Topic.exists?(1)
+    assert_true Topic.exists?("1")
+    assert_true Topic.exists?(title: "The First Topic")
+    assert_true Topic.exists?(heading: "The First Topic")
+    assert_true Topic.exists?(author_name: "Mary", approved: true)
+    assert_true Topic.exists?(["parent_id = ?", 1])
+    assert_true Topic.exists?(id: [1, 9999])
 
-    assert_equal false, Topic.exists?(45)
-    assert_equal false, Topic.exists?(9999999999999999999999999999999)
-    assert_equal false, Topic.exists?(Topic.new.id)
+    assert_false Topic.exists?(45)
+    assert_false Topic.exists?(9999999999999999999999999999999)
+    assert_false Topic.exists?(Topic.new.id)
 
     assert_raise(ArgumentError) { Topic.exists?([1, 2]) }
   end
 
   def test_exists_with_scope
     davids = Author.where(name: "David")
-    assert_equal true, davids.exists?
-    assert_equal true, davids.exists?(authors(:david).id)
-    assert_equal false, davids.exists?(authors(:mary).id)
-    assert_equal false, davids.exists?("42")
-    assert_equal false, davids.exists?(42)
-    assert_equal false, davids.exists?(davids.new.id)
+    assert_true davids.exists?
+    assert_true davids.exists?(authors(:david).id)
+    assert_false davids.exists?(authors(:mary).id)
+    assert_false davids.exists?("42")
+    assert_false davids.exists?(42)
+    assert_false davids.exists?(davids.new.id)
 
     fake = Author.where(name: "fake author")
-    assert_equal false, fake.exists?
-    assert_equal false, fake.exists?(authors(:david).id)
+    assert_false fake.exists?
+    assert_false fake.exists?(authors(:david).id)
   end
 
   def test_exists_uses_existing_scope
     post = authors(:david).posts.first
     authors = Author.includes(:posts).where(name: "David", posts: { id: post.id })
-    assert_equal true, authors.exists?(authors(:david).id)
+    assert_true authors.exists?(authors(:david).id)
   end
 
   def test_any_with_scope_on_hash_includes
     post = authors(:david).posts.first
     categories = Categorization.includes(author: :posts).where(posts: { id: post.id })
-    assert_equal true, categories.exists?
+    assert_true categories.exists?
   end
 
   def test_exists_with_polymorphic_relation
     post = Post.create!(title: "Post", body: "default", taggings: [Tagging.new(comment: "tagging comment")])
     relation = Post.tagged_with_comment("tagging comment")
 
-    assert_equal true, relation.exists?(title: ["Post"])
-    assert_equal true, relation.exists?(["title LIKE ?", "Post%"])
-    assert_equal true, relation.exists?
-    assert_equal true, relation.exists?(post.id)
-    assert_equal true, relation.exists?(post.id.to_s)
+    assert_true relation.exists?(title: ["Post"])
+    assert_true relation.exists?(["title LIKE ?", "Post%"])
+    assert_true relation.exists?
+    assert_true relation.exists?(post.id)
+    assert_true relation.exists?(post.id.to_s)
 
-    assert_equal false, relation.exists?(false)
+    assert_false relation.exists?(false)
   end
 
   def test_exists_with_string
-    assert_equal false, Subscriber.exists?("foo")
-    assert_equal false, Subscriber.exists?("   ")
+    assert_false Subscriber.exists?("foo")
+    assert_false Subscriber.exists?("   ")
 
     Subscriber.create!(id: "foo")
     Subscriber.create!(id: "   ")
 
-    assert_equal true, Subscriber.exists?("foo")
-    assert_equal true, Subscriber.exists?("   ")
+    assert_true Subscriber.exists?("foo")
+    assert_true Subscriber.exists?("   ")
   end
 
   def test_exists_with_strong_parameters
-    assert_equal false, Subscriber.exists?(ProtectedParams.new(nick: "foo").permit!)
+    assert_false Subscriber.exists?(ProtectedParams.new(nick: "foo").permit!)
 
     Subscriber.create!(nick: "foo")
 
-    assert_equal true, Subscriber.exists?(ProtectedParams.new(nick: "foo").permit!)
+    assert_true Subscriber.exists?(ProtectedParams.new(nick: "foo").permit!)
 
     assert_raises(ActiveModel::ForbiddenAttributesError) do
       Subscriber.exists?(ProtectedParams.new(nick: "foo"))
@@ -287,11 +294,11 @@ class FinderTest < ActiveRecord::TestCase
   end
 
   def test_exists_returns_true_with_one_record_and_no_args
-    assert_equal true, Topic.exists?
+    assert_true Topic.exists?
   end
 
   def test_exists_returns_false_with_false_arg
-    assert_equal false, Topic.exists?(false)
+    assert_false Topic.exists?(false)
   end
 
   def test_exists_with_loaded_relation
@@ -337,15 +344,15 @@ class FinderTest < ActiveRecord::TestCase
   # exists? should handle nil for id's that come from URLs and always return false
   # (example: Topic.exists?(params[:id])) where params[:id] is nil
   def test_exists_with_nil_arg
-    assert_equal false, Topic.exists?(nil)
-    assert_equal true, Topic.exists?
+    assert_false Topic.exists?(nil)
+    assert_true Topic.exists?
 
-    assert_equal false, Topic.first.replies.exists?(nil)
-    assert_equal true, Topic.first.replies.exists?
+    assert_false Topic.first.replies.exists?(nil)
+    assert_true Topic.first.replies.exists?
   end
 
   def test_exists_with_empty_hash_arg
-    assert_equal true, Topic.exists?({})
+    assert_true Topic.exists?({})
   end
 
   def test_exists_with_distinct_and_offset_and_joins
@@ -366,27 +373,27 @@ class FinderTest < ActiveRecord::TestCase
   # Ensure +exists?+ runs without an error by excluding distinct value.
   # See https://github.com/rails/rails/pull/26981.
   def test_exists_with_order_and_distinct
-    assert_equal true, Topic.order(:id).distinct.exists?
+    assert_true Topic.order(:id).distinct.exists?
   end
 
   # Ensure +exists?+ runs without an error by excluding order value.
   def test_exists_with_order
-    assert_equal true, Topic.order(Arel.sql("invalid sql here")).exists?
+    assert_true Topic.order(Arel.sql("invalid sql here")).exists?
   end
 
   def test_exists_with_fallback_order
-    assert_equal true, Topic.fallback_order(Arel.sql("invalid sql here")).exists?
+    assert_true Topic.fallback_order(Arel.sql("invalid sql here")).exists?
   end
 
   def test_exists_with_large_number
-    assert_equal true, Topic.where(id: [1, 9223372036854775808]).exists?
-    assert_equal true, Topic.where(id: 1..9223372036854775808).exists?
-    assert_equal true, Topic.where(id: -9223372036854775809..9223372036854775808).exists?
-    assert_equal false, Topic.where(id: 9223372036854775808..9223372036854775809).exists?
-    assert_equal false, Topic.where(id: -9223372036854775810..-9223372036854775809).exists?
-    assert_equal false, Topic.where(id: 9223372036854775808..1).exists?
-    assert_equal true, Topic.where(id: 1).or(Topic.where(id: 9223372036854775808)).exists?
-    assert_equal true, Topic.where.not(id: 9223372036854775808).exists?
+    assert_true Topic.where(id: [1, 9223372036854775808]).exists?
+    assert_true Topic.where(id: 1..9223372036854775808).exists?
+    assert_true Topic.where(id: -9223372036854775809..9223372036854775808).exists?
+    assert_false Topic.where(id: 9223372036854775808..9223372036854775809).exists?
+    assert_false Topic.where(id: -9223372036854775810..-9223372036854775809).exists?
+    assert_false Topic.where(id: 9223372036854775808..1).exists?
+    assert_true Topic.where(id: 1).or(Topic.where(id: 9223372036854775808)).exists?
+    assert_true Topic.where.not(id: 9223372036854775808).exists?
 
     attr = Topic.predicate_builder
 
@@ -402,34 +409,34 @@ class FinderTest < ActiveRecord::TestCase
   end
 
   def test_exists_with_joins
-    assert_equal true, Topic.joins(:replies).where(replies_topics: { approved: true }).order("replies_topics.created_at DESC").exists?
+    assert_true Topic.joins(:replies).where(replies_topics: { approved: true }).order("replies_topics.created_at DESC").exists?
   end
 
   def test_exists_with_left_joins
-    assert_equal true, Topic.left_joins(:replies).where(replies_topics: { approved: true }).order("replies_topics.created_at DESC").exists?
+    assert_true Topic.left_joins(:replies).where(replies_topics: { approved: true }).order("replies_topics.created_at DESC").exists?
   end
 
   def test_exists_with_eager_load
-    assert_equal true, Topic.eager_load(:replies).where(replies_topics: { approved: true }).order("replies_topics.created_at DESC").exists?
+    assert_true Topic.eager_load(:replies).where(replies_topics: { approved: true }).order("replies_topics.created_at DESC").exists?
   end
 
   def test_exists_with_includes_limit_and_empty_result
-    assert_no_queries { assert_equal false, Topic.includes(:replies).limit(0).exists? }
-    assert_queries_count(1) { assert_equal false, Topic.includes(:replies).limit(1).where("0 = 1").exists? }
+    assert_no_queries { assert_false Topic.includes(:replies).limit(0).exists? }
+    assert_queries_count(1) { assert_false Topic.includes(:replies).limit(1).where("0 = 1").exists? }
   end
 
   def test_exists_with_distinct_association_includes_and_limit
     author = Author.first
     unique_categorized_posts = author.unique_categorized_posts.includes(:special_comments)
-    assert_no_queries { assert_equal false, unique_categorized_posts.limit(0).exists? }
-    assert_queries_count(1) { assert_equal true, unique_categorized_posts.limit(1).exists? }
+    assert_no_queries { assert_false unique_categorized_posts.limit(0).exists? }
+    assert_queries_count(1) { assert_true unique_categorized_posts.limit(1).exists? }
   end
 
   def test_exists_with_distinct_association_includes_limit_and_order
     author = Author.first
     unique_categorized_posts = author.unique_categorized_posts.includes(:special_comments).order("comments.tags_count DESC")
-    assert_no_queries { assert_equal false, unique_categorized_posts.limit(0).exists? }
-    assert_queries_count(1) { assert_equal true, unique_categorized_posts.limit(1).exists? }
+    assert_no_queries { assert_false unique_categorized_posts.limit(0).exists? }
+    assert_queries_count(1) { assert_true unique_categorized_posts.limit(1).exists? }
   end
 
   def test_exists_should_reference_correct_aliases_while_joining_tables_of_has_many_through_association
@@ -439,19 +446,19 @@ class FinderTest < ActiveRecord::TestCase
 
   def test_exists_with_empty_table_and_no_args_given
     Topic.delete_all
-    assert_equal false, Topic.exists?
+    assert_false Topic.exists?
   end
 
   def test_exists_with_aggregate_having_three_mappings
     existing_address = customers(:david).address
-    assert_equal true, Customer.exists?(address: existing_address)
+    assert_true Customer.exists?(address: existing_address)
   end
 
   def test_exists_with_aggregate_having_three_mappings_with_one_difference
     existing_address = customers(:david).address
-    assert_equal false, Customer.exists?(address: Address.new(existing_address.street, existing_address.city, existing_address.country + "1"))
-    assert_equal false, Customer.exists?(address: Address.new(existing_address.street, existing_address.city + "1", existing_address.country))
-    assert_equal false, Customer.exists?(address: Address.new(existing_address.street + "1", existing_address.city, existing_address.country))
+    assert_false Customer.exists?(address: Address.new(existing_address.street, existing_address.city, existing_address.country + "1"))
+    assert_false Customer.exists?(address: Address.new(existing_address.street, existing_address.city + "1", existing_address.country))
+    assert_false Customer.exists?(address: Address.new(existing_address.street + "1", existing_address.city, existing_address.country))
   end
 
   def test_exists_does_not_instantiate_records
@@ -462,7 +469,7 @@ class FinderTest < ActiveRecord::TestCase
 
   def test_include_when_non_AR_object_passed_on_unloaded_relation
     assert_no_queries do
-      assert_equal false, Customer.where(name: "David").include?("I'm not an AR object")
+      assert_false Customer.where(name: "David").include?("I'm not an AR object")
     end
   end
 
@@ -470,13 +477,13 @@ class FinderTest < ActiveRecord::TestCase
     customers = Customer.where(name: "David").load
 
     assert_no_queries do
-      assert_equal false, customers.include?("I'm not an AR object")
+      assert_false customers.include?("I'm not an AR object")
     end
   end
 
   def test_member_when_non_AR_object_passed_on_unloaded_relation
     assert_no_queries do
-      assert_equal false, Customer.where(name: "David").member?("I'm not an AR object")
+      assert_false Customer.where(name: "David").member?("I'm not an AR object")
     end
   end
 
@@ -484,19 +491,19 @@ class FinderTest < ActiveRecord::TestCase
     customers = Customer.where(name: "David").load
 
     assert_no_queries do
-      assert_equal false, customers.member?("I'm not an AR object")
+      assert_false customers.member?("I'm not an AR object")
     end
   end
 
   def test_include_on_unloaded_relation_with_match
     assert_queries_match(/1 AS one.*LIMIT/) do
-      assert_equal true, Customer.where(name: "David").include?(customers(:david))
+      assert_true Customer.where(name: "David").include?(customers(:david))
     end
   end
 
   def test_include_on_unloaded_relation_without_match
     assert_queries_match(/1 AS one.*LIMIT/) do
-      assert_equal false, Customer.where(name: "David").include?(customers(:mary))
+      assert_false Customer.where(name: "David").include?(customers(:mary))
     end
   end
 
@@ -505,13 +512,13 @@ class FinderTest < ActiveRecord::TestCase
     assert Customer.exists?(topic.id)
 
     assert_no_queries do
-      assert_equal false, Customer.where(name: "David").include?(topic)
+      assert_false Customer.where(name: "David").include?(topic)
     end
   end
 
   def test_include_on_unloaded_relation_with_offset
     assert_queries_match(/ORDER BY name ASC/) do
-      assert_equal true, Customer.offset(1).order("name ASC").include?(customers(:mary))
+      assert_true Customer.offset(1).order("name ASC").include?(customers(:mary))
     end
   end
 
@@ -520,9 +527,9 @@ class FinderTest < ActiveRecord::TestCase
     barney = customers(:barney)
     david = customers(:david)
 
-    assert_equal false, Customer.order(id: :desc).limit(2).include?(david)
-    assert_equal true,  Customer.order(id: :desc).limit(2).include?(barney)
-    assert_equal true,  Customer.order(id: :desc).limit(2).include?(mary)
+    assert_false Customer.order(id: :desc).limit(2).include?(david)
+    assert_true Customer.order(id: :desc).limit(2).include?(barney)
+    assert_true Customer.order(id: :desc).limit(2).include?(mary)
   end
 
   def test_include_on_unloaded_relation_with_having_referencing_aliased_select
@@ -530,8 +537,8 @@ class FinderTest < ActiveRecord::TestCase
     bob = authors(:bob)
     mary = authors(:mary)
 
-    assert_equal false, Author.select("COUNT(*) as total_posts", "authors.*").joins(:posts).group(:id).having("total_posts > 2").include?(bob)
-    assert_equal true, Author.select("COUNT(*) as total_posts", "authors.*").joins(:posts).group(:id).having("total_posts > 2").include?(mary)
+    assert_false Author.select("COUNT(*) as total_posts", "authors.*").joins(:posts).group(:id).having("total_posts > 2").include?(bob)
+    assert_true Author.select("COUNT(*) as total_posts", "authors.*").joins(:posts).group(:id).having("total_posts > 2").include?(mary)
   end
 
   def test_include_on_loaded_relation_with_match
@@ -539,7 +546,7 @@ class FinderTest < ActiveRecord::TestCase
     david     = customers(:david)
 
     assert_no_queries do
-      assert_equal true, customers.include?(david)
+      assert_true customers.include?(david)
     end
   end
 
@@ -548,7 +555,7 @@ class FinderTest < ActiveRecord::TestCase
     mary      = customers(:mary)
 
     assert_no_queries do
-      assert_equal false, customers.include?(mary)
+      assert_false customers.include?(mary)
     end
   end
 
@@ -570,13 +577,13 @@ class FinderTest < ActiveRecord::TestCase
 
   def test_member_on_unloaded_relation_with_match
     assert_queries_match(/1 AS one.*LIMIT/) do
-      assert_equal true, Customer.where(name: "David").member?(customers(:david))
+      assert_true Customer.where(name: "David").member?(customers(:david))
     end
   end
 
   def test_member_on_unloaded_relation_without_match
     assert_queries_match(/1 AS one.*LIMIT/) do
-      assert_equal false, Customer.where(name: "David").member?(customers(:mary))
+      assert_false Customer.where(name: "David").member?(customers(:mary))
     end
   end
 
@@ -585,13 +592,13 @@ class FinderTest < ActiveRecord::TestCase
     assert Customer.exists?(topic.id)
 
     assert_no_queries do
-      assert_equal false, Customer.where(name: "David").member?(topic)
+      assert_false Customer.where(name: "David").member?(topic)
     end
   end
 
   def test_member_on_unloaded_relation_with_offset
     assert_queries_match(/ORDER BY name ASC/) do
-      assert_equal true, Customer.offset(1).order("name ASC").member?(customers(:mary))
+      assert_true Customer.offset(1).order("name ASC").member?(customers(:mary))
     end
   end
 
@@ -600,9 +607,9 @@ class FinderTest < ActiveRecord::TestCase
     barney = customers(:barney)
     david = customers(:david)
 
-    assert_equal false, Customer.order(id: :desc).limit(2).member?(david)
-    assert_equal true,  Customer.order(id: :desc).limit(2).member?(barney)
-    assert_equal true,  Customer.order(id: :desc).limit(2).member?(mary)
+    assert_false Customer.order(id: :desc).limit(2).member?(david)
+    assert_true Customer.order(id: :desc).limit(2).member?(barney)
+    assert_true Customer.order(id: :desc).limit(2).member?(mary)
   end
 
   def test_member_on_loaded_relation_with_match
@@ -610,7 +617,7 @@ class FinderTest < ActiveRecord::TestCase
     david     = customers(:david)
 
     assert_no_queries do
-      assert_equal true, customers.member?(david)
+      assert_true customers.member?(david)
     end
   end
 
@@ -619,7 +626,7 @@ class FinderTest < ActiveRecord::TestCase
     mary      = customers(:mary)
 
     assert_no_queries do
-      assert_equal false, customers.member?(mary)
+      assert_false customers.member?(mary)
     end
   end
 

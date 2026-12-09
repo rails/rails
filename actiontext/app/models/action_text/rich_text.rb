@@ -38,7 +38,7 @@ module ActionText
     cattr_accessor :editor, instance_accessor: false
 
     serialize :body, coder: ActionText::Content
-    delegate :render_in, :to_s, :nil?, to: :body
+    delegate :to_s, :nil?, to: :body
 
     ##
     # :method: record
@@ -57,6 +57,10 @@ module ActionText
 
     before_validation do
       self.embeds = body.attachables.grep(ActiveStorage::Blob).uniq if body.present?
+    end
+
+    def render_in(view_context, ...)
+      body&.render_in(view_context, ...).to_s
     end
 
     # Returns a plain-text version of the markup contained by the `body` attribute,

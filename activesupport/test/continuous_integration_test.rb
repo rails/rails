@@ -9,13 +9,13 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
   test "successful step" do
     output = capture_io { @CI.step "Success!", "true" }.to_s
     assert_match(/Success! passed/, output)
-    assert @CI.success?
+    assert_true @CI.success?
   end
 
   test "failed step" do
     output = capture_io { @CI.step "Failed!", "false" }.to_s
     assert_match(/Failed! failed/, output)
-    assert_not @CI.success?
+    assert_false @CI.success?
   end
 
   test "run with only successful steps combined gives success" do
@@ -27,7 +27,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
     end.to_s
 
     assert_match(/CI passed/, output)
-    assert @CI.success?
+    assert_true @CI.success?
   end
 
   test "run with successful and failed steps combined gives failure" do
@@ -41,7 +41,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
     end.to_s
 
     assert_match(/CI failed/, output)
-    assert_not @CI.success?
+    assert_false @CI.success?
   end
 
   test "run with successful and failed steps combined presents a failure summary" do
@@ -97,7 +97,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_match(/Pass 1 passed/, output)
     assert_match(/Pass 2 passed/, output)
   end
@@ -110,7 +110,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert_not @CI.success?
+    assert_false @CI.success?
     assert_match(/Fail failed/, output)
   end
 
@@ -122,7 +122,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_match(/Pass 1 passed/, output)
     assert_match(/Pass 2 passed/, output)
   end
@@ -135,7 +135,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert_not @CI.success?
+    assert_false @CI.success?
     assert_match(/Fail failed/, output)
   end
 
@@ -179,7 +179,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       assert elapsed < 0.35, "Expected parallel execution to complete in ~0.2s, took #{elapsed}s"
     end
 
-    assert @CI.success?
+    assert_true @CI.success?
   end
 
   test "sub-groups cannot be parallelized" do
@@ -206,7 +206,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_match(/Unit passed/, output)
     assert_match(/System passed/, output)
   end
@@ -222,7 +222,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_match(/Style passed/, output)
     assert_match(/Unit passed/, output)
     assert_match(/System passed/, output)
@@ -236,7 +236,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
       end
     end.to_s
 
-    assert @CI.success?
+    assert_true @CI.success?
     assert_equal 2, output.scan("Tests passed").size
   end
 
@@ -280,7 +280,7 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
         end
       end.to_s
 
-      assert_not @CI.success?
+      assert_false @CI.success?
       assert_match(/No permission failed/, output)
     end
   end
@@ -297,6 +297,210 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
 
     temp_files_after = Dir.glob(File.join(Dir.tmpdir, "ci-*.log"))
     assert_equal temp_files_before, temp_files_after
+  end
+
+  %w[-g --group].each do |flag|
+    test "#{flag} selects a group by exact case-insensitive name" do
+      output = run_ci([flag, "checks"]) do
+        step "Setup", "true"
+        group "Checks", parallel: 2 do
+          step "Style: Ruby", "true"
+          group "Tests" do
+            step "Tests: Rails", "true"
+          end
+        end
+        group "Check" do
+          step "Singular check", "true"
+        end
+      end
+
+      assert_match(/Style: Ruby passed/, output)
+      assert_match(/Tests: Rails passed/, output)
+      assert_no_match(/Setup passed/, output)
+      assert_no_match(/Singular check passed/, output)
+    end
+  end
+
+  %w[-s --step].each do |flag|
+    test "#{flag} selects a step by exact case-insensitive name" do
+      output = run_ci([flag, "security: gem audit"]) do
+        group "Checks", parallel: 2 do
+          step "Security: Gem audit", "true"
+          step "Security: Gem audit update", "true"
+          step "Style: Ruby", "true"
+        end
+      end
+
+      assert_match(/Security: Gem audit passed/, output)
+      assert_no_match(/Security: Gem audit update passed/, output)
+      assert_no_match(/Style: Ruby passed/, output)
+    end
+  end
+
+  test "group selector scopes multiple step selectors" do
+    output = run_ci(["--group", "checks", "--step", "style: ruby", "--step", "tests: rails", "--step", "setup"]) do
+      step "Setup", "true"
+      group "Checks", parallel: 2 do
+        step "Style: Ruby", "true"
+        step "Security: Gem audit", "true"
+        group "Tests" do
+          step "Tests: Rails", "true"
+          step "Tests: Seeds", "true"
+        end
+      end
+    end
+
+    assert_match(/Style: Ruby passed/, output)
+    assert_match(/Tests: Rails passed/, output)
+    assert_no_match(/Setup passed/, output)
+    assert_no_match(/Security: Gem audit passed/, output)
+    assert_no_match(/Tests: Seeds passed/, output)
+  end
+
+  test "repeated group and step selectors are ORed within type and ANDed across types" do
+    output = run_ci([
+      "--group", "style", "-g", "security",
+      "--step", "style check", "-s", "security check"
+    ]) do
+      group "Style", parallel: 2 do
+        step "Style check", "true"
+        step "Extra style check", "true"
+      end
+      group "Security", parallel: 2 do
+        step "Security check", "true"
+      end
+      group "Tests" do
+        step "Style check", "true"
+      end
+    end
+
+    assert_equal 1, output.scan(/Style check passed/).size
+    assert_match(/Security check passed/, output)
+    assert_no_match(/Extra style check passed/, output)
+  end
+
+  test "step selector runs steps sharing a title in parallel groups" do
+    output = run_ci(["--step", "style"]) do
+      group "Checks", parallel: 2 do
+        group "Ruby" do
+          step "Style", "sleep 0.1"
+          step "Tests", "true"
+        end
+
+        group "JavaScript" do
+          step "Style", "sleep 0.1"
+          step "Tests", "true"
+        end
+      end
+    end
+
+    assert_true @CI.success?
+    assert_equal 2, output.scan("Style passed").size
+    assert_no_match(/Tests passed/, output)
+  end
+
+  test "group selector scopes steps sharing a title across sub-groups" do
+    output = run_ci(["--group", "ruby", "--step", "style"]) do
+      group "Checks", parallel: 2 do
+        group "Ruby" do
+          step "Style", "echo", "ruby-style"
+          step "Tests", "true"
+        end
+
+        group "JavaScript" do
+          step "Style", "echo", "js-style"
+          step "Tests", "true"
+        end
+      end
+    end
+
+    assert_true @CI.success?
+    assert_equal 1, output.scan("Style passed").size
+    assert_match(/ruby-style/, output)
+    assert_no_match(/js-style/, output)
+    assert_no_match(/Tests passed/, output)
+  end
+
+  test "group selector finds nested groups within unmatched sequential and parallel groups" do
+    output = run_ci(["--group", "tests"]) do
+      group "Sequential checks" do
+        step "Sequential direct check", "true"
+        group "Tests" do
+          step "Sequential nested test", "true"
+        end
+      end
+
+      group "Parallel checks", parallel: 2 do
+        step "Parallel direct check", "true"
+        group "Tests" do
+          step "Parallel nested test", "true"
+        end
+      end
+    end
+
+    assert_match(/Sequential nested test passed/, output)
+    assert_match(/Parallel nested test passed/, output)
+    assert_no_match(/Sequential direct check passed/, output)
+    assert_no_match(/Parallel direct check passed/, output)
+  end
+
+  test "filtered run exits with an error when no step matches" do
+    output = with_argv(["--step", "security"]) do
+      capture_io do
+        assert_raises SystemExit do
+          @CI.run("CI", nil) do
+            step "Security: Gem audit", "true"
+          end
+        end
+      end
+    end.to_s
+
+    assert_match(/No CI steps matched/, output)
+    assert_match(/security/, output)
+    assert_no_match(/Security: Gem audit passed/, output)
+    assert_no_match(/CI passed/, output)
+  end
+
+  %w[-h --help].each do |flag|
+    test "#{flag} prints help without running CI" do
+      executed = false
+      output = with_argv([flag]) do
+        capture_io do
+          @CI.run("CI", nil) do
+            executed = true
+          end
+        end
+      end.to_s
+
+      assert_not executed
+      assert_match(/Usage: bin\/ci \[options\]/, output)
+      assert_match(/--group NAME/, output)
+      assert_match(/--step NAME/, output)
+      assert_no_match(/CI passed/, output)
+    end
+  end
+
+  test "invalid option exits with usage" do
+    output = with_argv(["--unknown"]) do
+      capture_io do
+        assert_raises SystemExit do
+          @CI.run("CI", nil) { flunk "CI should not run" }
+        end
+      end
+    end.to_s
+
+    assert_match(/invalid option: --unknown/, output)
+    assert_match(/Usage: bin\/ci \[options\]/, output)
+  end
+
+  test "fail fast ignores unselected failing steps" do
+    output = run_ci(["--fail-fast", "--step", "Selected"]) do
+      step "Not selected", "false"
+      step "Selected", "true"
+    end
+
+    assert_match(/Selected passed/, output)
+    assert_no_match(/Not selected failed/, output)
   end
 
   %w[-f --fail-fast].each do |flag|
@@ -339,6 +543,12 @@ class ContinuousIntegrationTest < ActiveSupport::TestCase
   end
 
   private
+    def run_ci(argv, &block)
+      with_argv(argv) do
+        capture_io { @CI.run("CI", nil, &block) }
+      end.to_s
+    end
+
     def with_argv(argv)
       original_argv = ARGV.dup
       ARGV.replace(argv)

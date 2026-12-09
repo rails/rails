@@ -42,10 +42,27 @@ module ApplicationTests
 
     test "generators default values" do
       with_bare_config do |c|
-        assert_equal(true, c.generators.colorize_logging)
+        assert_true(c.generators.colorize_logging)
         assert_equal({}, c.generators.aliases)
         assert_equal({}, c.generators.options)
         assert_equal({}, c.generators.fallbacks)
+      end
+    end
+
+    test "engine generators can extend frozen application defaults" do
+      with_bare_config do |c|
+        c.generators.hide_namespace("shared")
+        c.generators.after_generate { :shared }
+        c.generators.freeze
+
+        generators = Rails::Engine::Configuration.new.generators
+        generators.hide_namespace("engine")
+        generators.after_generate { :engine }
+
+        assert_equal ["shared", "engine"], generators.hidden_namespaces
+        assert_equal [:shared, :engine], generators.after_generate_callbacks.map(&:call)
+        assert_equal ["shared"], c.generators.hidden_namespaces
+        assert_equal [:shared], c.generators.after_generate_callbacks.map(&:call)
       end
     end
 
@@ -146,8 +163,8 @@ module ApplicationTests
       assert_includes Rails::Generators.hidden_namespaces, "js"
       assert_includes Rails::Generators.hidden_namespaces, "css"
       assert Rails::Generators.options[:rails][:api]
-      assert_equal false, Rails::Generators.options[:rails][:assets]
-      assert_equal false, Rails::Generators.options[:rails][:helper]
+      assert_false Rails::Generators.options[:rails][:assets]
+      assert_false Rails::Generators.options[:rails][:helper]
       assert_nil Rails::Generators.options[:rails][:template_engine]
     end
 

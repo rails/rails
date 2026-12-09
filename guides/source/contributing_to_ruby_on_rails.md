@@ -415,17 +415,17 @@ $ bin/test actionview/test/template/form_helper_test.rb
 
 #### Running a Single Test
 
-You can run a single test by name using the `-n` option:
+You can run a single test by name using the `-i` option:
 
 ```bash
 $ cd actionmailer
-$ bin/test test/mail_layout_test.rb -n test_explicit_class_layout
+$ bin/test test/mail_layout_test.rb -i test_explicit_class_layout
 ```
 
 Or from the repository root:
 
 ```bash
-$ bin/test actionmailer/test/mail_layout_test.rb -n test_explicit_class_layout
+$ bin/test actionmailer/test/mail_layout_test.rb -i test_explicit_class_layout
 ```
 
 #### For a Specific Line
@@ -589,7 +589,7 @@ You can invoke `test_jdbcmysql`, `test_jdbcsqlite3` or `test_jdbcpostgresql` als
 
 #### Using Debuggers with Test
 
-To use an external debugger (pry, byebug, etc), install the debugger and use it as normal.  If debugger issues occur, run tests in serial by setting `PARALLEL_WORKERS=1` or run a single test with `-n test_long_test_name`.
+To use an external debugger (pry, byebug, etc), install the debugger and use it as normal.  If debugger issues occur, run tests in serial by setting `PARALLEL_WORKERS=1` or run a single test with `-i test_long_test_name`.
 
 If running tests against generators, you will need to set `RAILS_LOG_TO_STDOUT=true` in order for debugging tools to work.
 
@@ -719,7 +719,7 @@ value:
 ```
 
 As a last step, add the new configuration to configuration guide in
-`configuration.md`:
+`configuring.md`:
 
 ```markdown
 #### `config.active_job.existing_behavior

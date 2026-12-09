@@ -25,6 +25,8 @@ class Rails::Command::PluginTest < ActiveSupport::TestCase
     output = run_plugin_command("--help", allow_failure: true)
 
     assert_match "rails plugin new", output
+    assert_not_includes output, "--skip-namespace"
+    assert_not_includes output, "--skip-collision-check"
   end
 
   def test_plugin_new_with_mountable_option

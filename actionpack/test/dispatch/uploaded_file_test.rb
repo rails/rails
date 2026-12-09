@@ -118,9 +118,9 @@ module ActionDispatch
       tf = Tempfile.new
       tf << "thunderhorse"
       uf = Http::UploadedFile.new(tempfile: tf)
-      assert_equal true, uf.eof?
+      assert_true uf.eof?
       tf.rewind
-      assert_equal false, uf.eof?
+      assert_false uf.eof?
     end
 
     def test_delegate_to_path_to_tempfile

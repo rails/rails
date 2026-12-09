@@ -287,7 +287,7 @@ fr:
       RUBY
 
       load_app
-      assert_equal false, I18n.enforce_available_locales
+      assert_false I18n.enforce_available_locales
 
       assert_nothing_raised do
         I18n.locale = :es
@@ -302,7 +302,7 @@ fr:
       RUBY
 
       load_app
-      assert_equal false, I18n.enforce_available_locales
+      assert_false I18n.enforce_available_locales
 
       assert_nothing_raised do
         I18n.locale = :es

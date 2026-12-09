@@ -77,7 +77,7 @@ class MySQLBooleanTest < ActiveRecord::AbstractMysqlTestCase
   test "with booleans stored as 1 and 0" do
     @connection.execute "INSERT INTO mysql_booleans(archived, published) VALUES(1, '1')"
     boolean = BooleanType.first
-    assert_equal true, boolean.archived
+    assert_true boolean.archived
     assert_equal "1", boolean.published
   end
 

@@ -47,7 +47,7 @@ end
 
 class ParametersRequireTest < ActiveSupport::TestCase
   test "required parameters should accept and return false value" do
-    assert_equal(false, ActionController::Parameters.new(person: false).require(:person))
+    assert_false(ActionController::Parameters.new(person: false).require(:person))
   end
 
   test "required parameters must not be nil" do

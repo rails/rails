@@ -97,7 +97,7 @@ module ActiveRecord
       deferred_posts = Post.where(author_id: 1).load_async
       wait_for_async_query
 
-      assert_equal expected_records, deferred_posts.to_a
+      assert_equal_unordered expected_records, deferred_posts.to_a
       assert_equal Post.lease_connection.supports_concurrent_connections?, status[:async]
       assert_equal Thread.current.object_id, status[:thread_id]
       if Post.lease_connection.supports_concurrent_connections?
@@ -124,7 +124,7 @@ module ActiveRecord
       deferred_posts = Post.where(author_id: 1).load_async
       wait_for_async_query
 
-      assert_equal expected_records, deferred_posts.to_a
+      assert_equal_unordered expected_records, deferred_posts.to_a
       assert_equal Post.lease_connection.supports_concurrent_connections?, status[:async]
     ensure
       ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
@@ -270,7 +270,7 @@ module ActiveRecord
     def test_empty?
       deferred_posts = Post.where(author_id: 1).load_async
 
-      assert_equal false, deferred_posts.empty?
+      assert_false deferred_posts.empty?
       assert_predicate deferred_posts, :loaded?
     end
 
@@ -330,7 +330,7 @@ module ActiveRecord
 
         deferred_posts = Post.where(author_id: 1).load_async
 
-        assert_equal expected_records, deferred_posts.to_a
+        assert_equal_unordered expected_records, deferred_posts.to_a
         assert_not_equal Post.lease_connection.supports_concurrent_connections?, status[:async]
       ensure
         ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
@@ -401,7 +401,7 @@ module ActiveRecord
       def test_empty?
         deferred_posts = Post.where(author_id: 1).load_async
 
-        assert_equal false, deferred_posts.empty?
+        assert_false deferred_posts.empty?
         assert_predicate deferred_posts, :loaded?
       end
     end
@@ -473,7 +473,7 @@ module ActiveRecord
         deferred_posts = Post.where(author_id: 1).load_async
         wait_for_async_query
 
-        assert_equal expected_records, deferred_posts.to_a
+        assert_equal_unordered expected_records, deferred_posts.to_a
         assert_equal Post.lease_connection.supports_concurrent_connections?, status[:async]
       ensure
         ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
@@ -585,7 +585,7 @@ module ActiveRecord
       def test_empty?
         deferred_posts = Post.where(author_id: 1).load_async
 
-        assert_equal false, deferred_posts.empty?
+        assert_false deferred_posts.empty?
         assert_predicate deferred_posts, :loaded?
       end
     end
@@ -660,7 +660,7 @@ module ActiveRecord
         wait_for_async_query
         wait_for_async_query
 
-        assert_equal expected_records, deferred_posts.to_a
+        assert_equal_unordered expected_records, deferred_posts.to_a
         assert_equal expected_dogs, deferred_dogs.to_a
 
         assert_equal Post.lease_connection.async_enabled?, status[:async]

@@ -67,6 +67,8 @@ module ActiveSupport
       private_constant :SCAN_BATCH_SIZE
 
       # Advertise cache versioning support.
+      #
+      #: () -> bool
       def self.supports_cache_versioning?
         true
       end

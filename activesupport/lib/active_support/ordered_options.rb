@@ -69,6 +69,7 @@ module ActiveSupport
       true
     end
 
+    #: () -> bool
     def extractable_options?
       true
     end
@@ -154,6 +155,7 @@ module ActiveSupport
       @parent.keys | super
     end
 
+    #: (_ToSym) -> bool
     def overridden?(key)
       !!(@parent && @parent.key?(key) && own_key?(key.to_sym))
     end
@@ -167,6 +169,8 @@ module ActiveSupport
     end
 
     def each(&block)
+      return enum_for(:each) { keys.size } unless block
+
       to_h.each(&block)
       self
     end

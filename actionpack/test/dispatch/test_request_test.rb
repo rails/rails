@@ -51,7 +51,7 @@ class TestRequestTest < ActiveSupport::TestCase
 
   test "does not complain when there is no application config" do
     req = ActionDispatch::TestRequest.create({})
-    assert_equal false, req.env.empty?
+    assert_false req.env.empty?
   end
 
   test "default remote address is 0.0.0.0" do

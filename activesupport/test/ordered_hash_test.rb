@@ -62,22 +62,22 @@ class OrderedHashTest < ActiveSupport::TestCase
   end
 
   def test_has_key
-    assert_equal true, @ordered_hash.has_key?("blue")
-    assert_equal true, @ordered_hash.key?("blue")
-    assert_equal true, @ordered_hash.include?("blue")
-    assert_equal true, @ordered_hash.member?("blue")
+    assert_true @ordered_hash.has_key?("blue")
+    assert_true @ordered_hash.key?("blue")
+    assert_true @ordered_hash.include?("blue")
+    assert_true @ordered_hash.member?("blue")
 
-    assert_equal false, @ordered_hash.has_key?("indigo")
-    assert_equal false, @ordered_hash.key?("indigo")
-    assert_equal false, @ordered_hash.include?("indigo")
-    assert_equal false, @ordered_hash.member?("indigo")
+    assert_false @ordered_hash.has_key?("indigo")
+    assert_false @ordered_hash.key?("indigo")
+    assert_false @ordered_hash.include?("indigo")
+    assert_false @ordered_hash.member?("indigo")
   end
 
   def test_has_value
-    assert_equal true, @ordered_hash.has_value?("000099")
-    assert_equal true, @ordered_hash.value?("000099")
-    assert_equal false, @ordered_hash.has_value?("ABCABC")
-    assert_equal false, @ordered_hash.value?("ABCABC")
+    assert_true @ordered_hash.has_value?("000099")
+    assert_true @ordered_hash.value?("000099")
+    assert_false @ordered_hash.has_value?("ABCABC")
+    assert_false @ordered_hash.value?("ABCABC")
   end
 
   def test_each_key
@@ -249,7 +249,7 @@ class OrderedHashTest < ActiveSupport::TestCase
   end
 
   def test_each_after_yaml_serialization
-    assert_equal @values, YAML.load(YAML.dump(@ordered_hash)).values
+    assert_equal @values, YAML.load(YAML.dump(@ordered_hash), permitted_classes: [Psych::Omap]).values
   end
 
   def test_each_when_yielding_to_block_with_splat
@@ -273,7 +273,7 @@ class OrderedHashTest < ActiveSupport::TestCase
   end
 
   def test_order_after_yaml_serialization
-    @deserialized_ordered_hash = YAML.load(YAML.dump(@ordered_hash))
+    @deserialized_ordered_hash = YAML.load(YAML.dump(@ordered_hash), permitted_classes: [Psych::Omap])
 
     assert_equal @keys,   @deserialized_ordered_hash.keys
     assert_equal @values, @deserialized_ordered_hash.values
@@ -282,14 +282,14 @@ class OrderedHashTest < ActiveSupport::TestCase
   def test_order_after_yaml_serialization_with_nested_arrays
     @ordered_hash[:array] = %w(a b c)
 
-    @deserialized_ordered_hash = YAML.load(YAML.dump(@ordered_hash))
+    @deserialized_ordered_hash = YAML.load(YAML.dump(@ordered_hash), permitted_classes: [Psych::Omap, Symbol])
 
     assert_equal @ordered_hash.keys,   @deserialized_ordered_hash.keys
     assert_equal @ordered_hash.values, @deserialized_ordered_hash.values
   end
 
   def test_psych_serialize
-    @deserialized_ordered_hash = Psych.load(Psych.dump(@ordered_hash))
+    @deserialized_ordered_hash = Psych.load(Psych.dump(@ordered_hash), permitted_classes: [Psych::Omap])
 
     values = @deserialized_ordered_hash.map { |_, value| value }
     assert_equal @values, values

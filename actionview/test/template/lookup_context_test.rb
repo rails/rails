@@ -66,6 +66,23 @@ class LookupContextTest < ActiveSupport::TestCase
     assert_equal [:js, :html], @lookup_context.formats
   end
 
+  test "clears the implicit JS fallback when formats are reassigned" do
+    [[:js, :html], ["*/*"], nil].each do |formats|
+      @lookup_context.formats = [:js]
+      assert_predicate @lookup_context, :html_fallback_for_js
+
+      @lookup_context.formats = formats
+      assert_not @lookup_context.html_fallback_for_js
+    end
+  end
+
+  test "invalid formats preserve the current JS fallback" do
+    @lookup_context.formats = [:js]
+    assert_raises(ArgumentError) { @lookup_context.formats = [:invalid] }
+    assert_equal [:js, :html], @lookup_context.formats
+    assert_predicate @lookup_context, :html_fallback_for_js
+  end
+
   test "raises on invalid format assignment" do
     ex = assert_raises ArgumentError do
       @lookup_context.formats = [:html, :invalid, "also bad"]
@@ -115,6 +132,17 @@ class LookupContextTest < ActiveSupport::TestCase
     end
 
     assert_equal :pt, I18n.locale
+  end
+
+  test "changing the locale of a copy of the I18n proxy does not change the locale of the request" do
+    original_config = I18n.config
+    copy = ActionView::I18nProxy.new(original_config, @lookup_context).dup
+
+    copy.locale = :pt
+
+    assert_equal :pt, copy.locale
+    assert_equal :en, original_config.locale
+    assert_equal :en, @lookup_context.locale
   end
 
   test "find_template returns the template, or raises when there is none" do

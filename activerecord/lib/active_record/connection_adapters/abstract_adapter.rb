@@ -391,6 +391,12 @@ module ActiveRecord
         @owner = ActiveSupport::IsolatedExecutionState.context
       end
 
+      # Whether the current thread uses this connection while another thread
+      # has it pinned, as server threads do in transactional system tests.
+      def borrowed? # :nodoc:
+        @pinned && @owner != ActiveSupport::IsolatedExecutionState.context
+      end
+
       def connection_descriptor # :nodoc:
         @pool.connection_descriptor
       end
@@ -721,6 +727,16 @@ module ActiveRecord
       end
 
       def supports_disabling_indexes?
+        false
+      end
+
+      # Whether `(a, b) > (x, y)` reads an index on `(a, b)` from `(x, y)`.
+      def supports_row_value_comparison? # :nodoc:
+        false
+      end
+
+      # Whether row value comparisons plan better as `a >= x AND (a, b) > (x, y)`.
+      def row_value_comparison_needs_leading_bound? # :nodoc:
         false
       end
 

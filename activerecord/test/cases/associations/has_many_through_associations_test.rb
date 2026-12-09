@@ -806,7 +806,7 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
       posts(:thinking).people.where(readers: { skimmer: true }).create(first_name: "Jeb")
     end
     reader = posts(:thinking).readers.last
-    assert_equal true, reader.skimmer
+    assert_true reader.skimmer
   end
 
   def test_associate_with_create_and_no_options
@@ -1382,7 +1382,7 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     member = members(:groucho)
     club   = member.clubs.create!
 
-    assert_equal true, club.reload.membership.favorite
+    assert_true club.reload.membership.favorite
   end
 
   def test_deleting_from_has_many_through_a_belongs_to_should_not_try_to_update_counter

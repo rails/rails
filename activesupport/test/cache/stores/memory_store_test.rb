@@ -80,19 +80,19 @@ class MemoryStoreTest < StoreTest
   end
 
   def test_write_with_unless_exist
-    assert_equal true, @cache.write(1, "aaaaaaaaaa")
-    assert_equal false, @cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_true @cache.write(1, "aaaaaaaaaa")
+    assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
     @cache.write(1, nil)
-    assert_equal false, @cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
   end
 
   def test_namespaced_write_with_unless_exist
     namespaced_cache = lookup_store(expires_in: 60, namespace: "foo")
 
-    assert_equal true, namespaced_cache.write(1, "aaaaaaaaaa")
-    assert_equal false, namespaced_cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_true namespaced_cache.write(1, "aaaaaaaaaa")
+    assert_false namespaced_cache.write(1, "aaaaaaaaaa", unless_exist: true)
     namespaced_cache.write(1, nil)
-    assert_equal false, namespaced_cache.write(1, "aaaaaaaaaa", unless_exist: true)
+    assert_false namespaced_cache.write(1, "aaaaaaaaaa", unless_exist: true)
   end
 
   def test_local_cache_with_anonymous_subclass
@@ -105,9 +105,9 @@ class MemoryStoreTest < StoreTest
   end
 
   def test_write_expired_value_with_unless_exist
-    assert_equal true, @cache.write(1, "aaaa", expires_in: 1.second)
+    assert_true @cache.write(1, "aaaa", expires_in: 1.second)
     travel 2.seconds
-    assert_equal true, @cache.write(1, "bbbb", expires_in: 1.second, unless_exist: true)
+    assert_true @cache.write(1, "bbbb", expires_in: 1.second, unless_exist: true)
   end
 
   private
@@ -122,6 +122,17 @@ class MemoryStorePruningTest < StoreTest
     @cache = ActiveSupport::Cache.lookup_store(:memory_store, expires_in: 60, size: @record_size * 10 + 1)
   end
 
+  def test_pruning
+    assert_false @cache.pruning?
+
+    subscriber = ->(*) { assert_true @cache.pruning? }
+    ActiveSupport::Notifications.subscribed(subscriber, "cache_prune.active_support") do
+      @cache.prune(0)
+    end
+
+    assert_false @cache.pruning?
+  end
+
   def test_prune_size
     @cache.write(1, "aaaaaaaaaa") && sleep(0.001)
     @cache.write(2, "bbbbbbbbbb") && sleep(0.001)
@@ -131,11 +142,11 @@ class MemoryStorePruningTest < StoreTest
     @cache.read(2) && sleep(0.001)
     @cache.read(4)
     @cache.prune(@record_size * 3)
-    assert @cache.exist?(5)
-    assert @cache.exist?(4)
-    assert_not @cache.exist?(3), "no entry"
-    assert @cache.exist?(2)
-    assert_not @cache.exist?(1), "no entry"
+    assert_true @cache.exist?(5)
+    assert_true @cache.exist?(4)
+    assert_false @cache.exist?(3), "no entry"
+    assert_true @cache.exist?(2)
+    assert_false @cache.exist?(1), "no entry"
   end
 
   def test_prune_size_on_write
@@ -152,17 +163,17 @@ class MemoryStorePruningTest < StoreTest
     @cache.read(2) && sleep(0.001)
     @cache.read(4) && sleep(0.001)
     @cache.write(11, "llllllllll")
-    assert @cache.exist?(11)
-    assert @cache.exist?(10)
-    assert @cache.exist?(9)
-    assert @cache.exist?(8)
-    assert @cache.exist?(7)
-    assert_not @cache.exist?(6), "no entry"
-    assert_not @cache.exist?(5), "no entry"
-    assert @cache.exist?(4)
-    assert_not @cache.exist?(3), "no entry"
-    assert @cache.exist?(2)
-    assert_not @cache.exist?(1), "no entry"
+    assert_true @cache.exist?(11)
+    assert_true @cache.exist?(10)
+    assert_true @cache.exist?(9)
+    assert_true @cache.exist?(8)
+    assert_true @cache.exist?(7)
+    assert_false @cache.exist?(6), "no entry"
+    assert_false @cache.exist?(5), "no entry"
+    assert_true @cache.exist?(4)
+    assert_false @cache.exist?(3), "no entry"
+    assert_true @cache.exist?(2)
+    assert_false @cache.exist?(1), "no entry"
   end
 
   def test_prune_size_on_write_based_on_key_length
@@ -177,16 +188,16 @@ class MemoryStorePruningTest < StoreTest
     @cache.write(9, "iiiiiiiiii") && sleep(0.001)
     long_key = "*" * 2 * @record_size
     @cache.write(long_key, "llllllllll")
-    assert @cache.exist?(long_key)
-    assert @cache.exist?(9)
-    assert @cache.exist?(8)
-    assert @cache.exist?(7)
-    assert @cache.exist?(6)
-    assert @cache.exist?(5)
-    assert_not @cache.exist?(4), "no entry"
-    assert_not @cache.exist?(3), "no entry"
-    assert_not @cache.exist?(2), "no entry"
-    assert_not @cache.exist?(1), "no entry"
+    assert_true @cache.exist?(long_key)
+    assert_true @cache.exist?(9)
+    assert_true @cache.exist?(8)
+    assert_true @cache.exist?(7)
+    assert_true @cache.exist?(6)
+    assert_true @cache.exist?(5)
+    assert_false @cache.exist?(4), "no entry"
+    assert_false @cache.exist?(3), "no entry"
+    assert_false @cache.exist?(2), "no entry"
+    assert_false @cache.exist?(1), "no entry"
   end
 
   def test_pruning_is_capped_at_a_max_time
@@ -200,11 +211,11 @@ class MemoryStorePruningTest < StoreTest
     @cache.write(4, "dddddddddd") && sleep(0.001)
     @cache.write(5, "eeeeeeeeee") && sleep(0.001)
     @cache.prune(30, 0.001)
-    assert @cache.exist?(5)
-    assert @cache.exist?(4)
-    assert @cache.exist?(3)
-    assert @cache.exist?(2)
-    assert_not @cache.exist?(1)
+    assert_true @cache.exist?(5)
+    assert_true @cache.exist?(4)
+    assert_true @cache.exist?(3)
+    assert_true @cache.exist?(2)
+    assert_false @cache.exist?(1)
   end
 
   def test_cache_not_mutated

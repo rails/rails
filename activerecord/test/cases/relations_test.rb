@@ -1210,7 +1210,7 @@ class RelationTest < ActiveRecord::TestCase
   def test_empty_with_zero_limit
     posts = Post.limit(0)
 
-    assert_no_queries { assert_equal true, posts.empty? }
+    assert_no_queries { assert_true posts.empty? }
     assert_not_predicate posts, :loaded?
   end
 
@@ -1224,26 +1224,26 @@ class RelationTest < ActiveRecord::TestCase
   def test_empty
     posts = Post.all
 
-    assert_queries_count(1) { assert_equal false, posts.empty? }
+    assert_queries_count(1) { assert_false posts.empty? }
     assert_not_predicate posts, :loaded?
 
     no_posts = posts.where(title: "")
-    assert_queries_count(1) { assert_equal true, no_posts.empty? }
+    assert_queries_count(1) { assert_true no_posts.empty? }
     assert_not_predicate no_posts, :loaded?
 
     best_posts = posts.where(comments_count: 0)
     best_posts.load # force load
-    assert_no_queries { assert_equal false, best_posts.empty? }
+    assert_no_queries { assert_false best_posts.empty? }
   end
 
   def test_empty_complex_chained_relations
     posts = Post.select("comments_count").where("id is not null").group("author_id").where("legacy_comments_count > 0")
 
-    assert_queries_count(1) { assert_equal false, posts.empty? }
+    assert_queries_count(1) { assert_false posts.empty? }
     assert_not_predicate posts, :loaded?
 
     no_posts = posts.where(title: "")
-    assert_queries_count(1) { assert_equal true, no_posts.empty? }
+    assert_queries_count(1) { assert_true no_posts.empty? }
     assert_not_predicate no_posts, :loaded?
   end
 
@@ -1994,6 +1994,19 @@ class RelationTest < ActiveRecord::TestCase
 
   def test_grouping_by_column_with_reserved_name
     assert_equal [], Possession.select(:where).group(:where).to_a
+  end
+
+  def test_joined_includes_values_is_deprecated
+    scope = Post.includes(:comments, :author).joins(:comments)
+
+    assert_deprecated("joined_includes_values is deprecated", ActiveRecord.deprecator) do
+      assert_equal [:comments], scope.joined_includes_values
+    end
+  end
+
+  def test_includes_with_joins_on_same_association_triggers_eager_loading
+    assert_predicate Post.includes(:comments).joins(:comments), :eager_loading?
+    assert_not_predicate Post.includes(:author).joins(:comments), :eager_loading?
   end
 
   def test_references_triggers_eager_loading

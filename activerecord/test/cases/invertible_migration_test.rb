@@ -424,20 +424,20 @@ module ActiveRecord
         migration2 = DisableExtension1.new
         migration3 = DisableExtension2.new
 
-        assert_equal true, connection.extension_available?("hstore")
+        assert_true connection.extension_available?("hstore")
 
         migration1.migrate(:up)
         migration2.migrate(:up)
-        assert_equal true, connection.extension_enabled?("hstore")
+        assert_true connection.extension_enabled?("hstore")
 
         migration3.migrate(:up)
-        assert_equal false, connection.extension_enabled?("hstore")
+        assert_false connection.extension_enabled?("hstore")
 
         migration3.migrate(:down)
-        assert_equal true, connection.extension_enabled?("hstore")
+        assert_true connection.extension_enabled?("hstore")
 
         migration2.migrate(:down)
-        assert_equal false, connection.extension_enabled?("hstore")
+        assert_false connection.extension_enabled?("hstore")
       ensure
         enable_extension!("hstore", ActiveRecord::Base.lease_connection)
       end
