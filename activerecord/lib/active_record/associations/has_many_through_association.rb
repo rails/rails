@@ -12,6 +12,17 @@ module ActiveRecord
         @through_records = {}.compare_by_identity
       end
 
+      def reader
+        reset_scope_if_through_key_changed
+        super
+      end
+
+      def ids_reader
+        reset_scope_if_through_key_changed
+        reload if stale_target?
+        super
+      end
+
       def concat(*records)
         unless owner.new_record?
           records.flatten.each do |record|
@@ -35,6 +46,16 @@ module ActiveRecord
       end
 
       private
+        def reset_scope_if_through_key_changed
+          current_state = stale_state
+          return if @through_scope_state == current_state
+
+          reset_scope
+          @association_ids = nil
+          @proxy&.reset_scope
+          @through_scope_state = current_state
+        end
+
         def concat_records(records)
           ensure_not_nested
 
