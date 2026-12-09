@@ -2,6 +2,7 @@
 
 require "cases/helper"
 require "models/person"
+require "models/post"
 
 module ActiveRecord
   module ConnectionAdapters
@@ -480,6 +481,31 @@ module ActiveRecord
           ActiveRecord::Base.configurations = @prev_configs
           ActiveRecord::Base.establish_connection(:arunit)
           ENV["RAILS_ENV"] = previous_env
+        end
+
+        def test_shard_swap_without_a_role_keeps_prevent_writes
+          ActiveRecord::Base.while_preventing_writes do
+            ActiveRecord::Base.connected_to(shard: :default) do
+              assert_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
+            end
+          end
+
+          ActiveRecord::Base.connected_to(role: :writing, prevent_writes: true) do
+            ActiveRecord::Base.connected_to(shard: :default) do
+              assert_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
+              assert_raises(ActiveRecord::ReadOnlyError) { Post.create!(title: "title", body: "body") }
+            end
+          end
+
+          ActiveRecord::Base.connected_to(role: :reading) do
+            ActiveRecord::Base.connected_to(shard: :default) do
+              assert_predicate ActiveRecord::Base, :current_preventing_writes
+            end
+          end
+
+          ActiveRecord::Base.connected_to(shard: :default) do
+            assert_not_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
+          end
         end
 
         class ApplicationRecord < ActiveRecord::Base
