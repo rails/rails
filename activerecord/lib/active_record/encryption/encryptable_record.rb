@@ -82,7 +82,8 @@ module ActiveRecord
           end
 
           def encrypt_attribute(name, key_provider: nil, key: nil, deterministic: false, support_unencrypted_data: nil, downcase: false, ignore_case: false, previous: [], compress: true, compressor: nil, **context_properties)
-            encrypted_attributes << name.to_sym
+            # Assign a new set, so that a subclass doesn't add to the set of its parent
+            self.encrypted_attributes += [name.to_sym]
 
             decorate_attributes([name]) do |name, cast_type|
               scheme = scheme_for key_provider: key_provider, key: key, deterministic: deterministic, support_unencrypted_data: support_unencrypted_data, \

@@ -1,3 +1,8 @@
+*   Fix `encrypts` in a subclass adding the attribute to the `encrypted_attributes`
+    of its parent and siblings.
+
+    *Asım Mirza Çiftler*
+
 *   Fix `in_batches` and `find_each` on a relation with an offset.
 
     The offset was applied again to every batch query and kept on the yielded
