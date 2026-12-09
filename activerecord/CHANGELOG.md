@@ -1,3 +1,12 @@
+*   Prevent deadlocks between transactions that touch the same records through `touch: true` associations.
+
+    Records are now sorted before their `before_commit` callbacks run: deepest
+    `belongs_to ..., touch: true` chain first, then by table name, then by id.
+    Concurrent transactions that touch the same parents now update them in the
+    same order instead of the order the records were saved in.
+
+    *Andrew Vit*
+
 *   Fix a connection checkout waiting for its whole `checkout_timeout` after
     another thread failed to establish a connection.
 
