@@ -109,7 +109,7 @@ module ActiveRecord
               value
             end
           else
-            quote(column.cast_type.serialize(value))
+            super
           end
         end
 

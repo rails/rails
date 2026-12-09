@@ -229,7 +229,7 @@ module ActiveRecord
         # Then follows that by replacing any internal "*/" or "/*" with
         # "* /" or "/ *"
         comment = value.to_s.dup
-        comment.delete!("\0")
+        comment.delete!("\0") # before the escaping below, so "*\0/" can't become "*/"
         comment.gsub!(%r{\A\s*/\*\+?\s?|\s?\*/\s*\Z}, "")
         comment.gsub!("*/", "* /")
         comment.gsub!("/*", "/ *")
