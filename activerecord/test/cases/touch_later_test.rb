@@ -166,7 +166,7 @@ class TouchLaterTest < ActiveRecord::TestCase
   class FullCommitTest < ActiveRecord::TestCase
     self.use_transactional_tests = false
 
-    fixtures :nodes, :trees
+    fixtures :nodes, :trees, :owners, :pets
 
     def self.run(*args)
       super unless current_adapter?(:SQLite3Adapter)
@@ -221,6 +221,37 @@ class TouchLaterTest < ActiveRecord::TestCase
       end
     end
 
+    class ConcurrentOwner < ActiveRecord::Base
+      prepend WaitForConcurrentCommit
+      self.table_name = "owners"
+    end
+
+    class ConcurrentPet < ActiveRecord::Base
+      prepend WaitForConcurrentCommit
+      self.table_name = "pets"
+
+      belongs_to :owner, class_name: ConcurrentOwner.name, touch: true
+    end
+
+    def test_touch_callback_deadlocks_by_association_depth_across_tables
+      synchronization = Concurrent::CyclicBarrier.new(2)
+
+      assert_nothing_raised do
+        concurrent_transaction do
+          pets(:parrot).becomes(ConcurrentPet).update!(name: "Polly")
+          synchronization.wait(1)
+        end
+
+        concurrent_transaction do
+          pet = pets(:parrot).becomes(ConcurrentPet)
+          pet.owner.concurrent_thread = synchronization
+          pet.touch_later
+        end
+
+        resolve_threads
+      end
+    end
+
     def test_touch_callback_deadlocks_by_association_depth
       synchronization = Concurrent::CyclicBarrier.new(2)
 
@@ -245,13 +276,11 @@ class TouchLaterTest < ActiveRecord::TestCase
         super.becomes(ConcurrentNode)
       end
 
-      def concurrent_transaction
+      def concurrent_transaction(&block)
         @threads ||= []
-        @threads << Thread.new(name) do |name|
+        @threads << Thread.new do
           Thread.current.abort_on_exception = true
-          ActiveRecord::Base.transaction(requires_new: true) do
-            yield
-          end
+          ActiveRecord::Base.transaction(requires_new: true, &block)
         end
       end
 

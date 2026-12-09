@@ -726,22 +726,23 @@ module ActiveRecord
         method(:new).to_proc
       end
 
-      def self.association_depth(model, stack: [])
-        @association_depth ||= {}
-        @association_depth.fetch(model.name) do |key|
-          depths = model.reflect_on_all_associations(:belongs_to)
-            .select { |belonging| belonging.options[:touch] }
-            .map { |belonging|
-              if belonging.polymorphic?
-                1
-              elsif stack.include?(belonging.klass) || belonging.table_name == model.table_name
-                0
-              else
-                association_depth(belonging.klass, stack: [model].concat(stack)) + 1
-              end
-            }
+      @association_depth = ObjectSpace::WeakKeyMap.new
 
-          @association_depth[key] = depths.max || 0
+      def self.association_depth(model, stack: [])
+        @association_depth[model] ||= begin
+          depths = model.reflect_on_all_associations(:belongs_to).filter_map do |belonging|
+            next unless belonging.options[:touch]
+
+            if belonging.polymorphic?
+              1
+            elsif stack.include?(belonging.klass) || belonging.table_name == model.table_name
+              0
+            else
+              association_depth(belonging.klass, stack: [model].concat(stack)) + 1
+            end
+          end
+
+          depths.max || 0
         end
       end
 
