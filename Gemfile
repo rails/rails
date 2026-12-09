@@ -44,7 +44,20 @@ gem "json", ">= 2.0.0", "!=2.7.0"
 # Workaround until all supported Ruby versions ship with uri version 0.13.1 or higher.
 gem "uri", ">= 0.13.1", require: false
 
-gem "prism"
+# Workaround until https://github.com/ruby/prism/issues/4547 is resolved.
+#
+# On Ruby 4.0 and earlier, error_highlight looks up the node of an error in the
+# syntax tree parsed by the prism gem, using the node id assigned by the prism
+# built into Ruby. prism 2.2.0 numbers nodes differently, so the node is not
+# found.
+#
+# Ruby 4.1 does not need this: error_highlight uses Ruby::Prism, the parser
+# built into the interpreter, instead of the prism gem.
+if RUBY_VERSION < "4.1"
+  gem "prism", "< 2.2"
+else
+  gem "prism"
+end
 
 group :rubocop do
   gem "rubocop", "1.90.0", require: false
