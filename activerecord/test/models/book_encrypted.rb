@@ -42,6 +42,13 @@ class EncryptedBookNormalizedSecond < ActiveRecord::Base
   normalizes :logo, with: ->(value) { value.to_s.downcase }
 end
 
+class EncryptedBookWithEnumSecond < ActiveRecord::Base
+  self.table_name = "encrypted_books"
+
+  encrypts :format, deterministic: true
+  enum :format, { paperback: "paperback", hardcover: "hardcover" }
+end
+
 class EncryptedBookAttribute < ActiveRecord::Base
   self.table_name = "encrypted_books"
 
