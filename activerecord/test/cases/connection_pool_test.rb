@@ -797,11 +797,10 @@ module ActiveRecord
         conn = pool.checkout
         pool.checkin conn
 
-        pinging = Queue.new
-        resume = Queue.new
+        pinging, resume = Concurrent::Event.new, Concurrent::Event.new
         conn.define_singleton_method(:active?) do
-          pinging << true
-          resume.pop
+          pinging.set
+          raise "the ping was not resumed" unless resume.wait(5)
           true
         end
 
@@ -812,11 +811,11 @@ module ActiveRecord
         rescue ActiveRecordError => error
           error
         end
-        assert pinging.pop(timeout: 5), "keep_alive did not ping the connection"
+        assert pinging.wait(5), "keep_alive did not ping the connection"
 
         # Gives up waiting for the connection under maintenance and takes it
         pool.disconnect!
-        resume << true
+        resume.set
         assert maintenance.join(5), "keep_alive did not return"
         assert_equal "Cannot expire connection, it is not currently leased.", maintenance.value&.message
 
@@ -824,7 +823,7 @@ module ActiveRecord
         assert_not_same conn, new_conn
         pool.checkin new_conn
       ensure
-        resume << true
+        resume&.set
         maintenance&.join(5)
       end
 
@@ -1673,40 +1672,31 @@ module ActiveRecord
         connection = @pool.checkout
         lock = connection.lock
 
-        has_lock = Queue.new
-        go = Queue.new
-        checked_out = Queue.new
-        release = Queue.new
+        has_lock, go, release = Concurrent::Event.new, Concurrent::Event.new, Concurrent::Event.new
+        checked_out = Concurrent::Promises.resolvable_future
         borrower = Thread.new do
           # #checkout takes the pinned connection's lock, then the monitor.
           lock.synchronize do
-            has_lock << true
-            raise "the borrower was not let go" unless go.pop(timeout: 5)
-            checked_out << @pool.checkout
-            raise "the borrower was not released" unless release.pop(timeout: 5)
+            has_lock.set
+            raise "the borrower was not let go" unless go.wait(5)
+            checked_out.fulfill(@pool.checkout)
+            raise "the borrower was not released" unless release.wait(5)
           end
         end
-        assert has_lock.pop(timeout: 5), "the borrower did not take the lock"
+        assert has_lock.wait(5), "the borrower did not take the lock"
 
-        waiting = Queue.new
-        lock.define_singleton_method(:synchronize) do |&block|
-          waiting << Thread.current
-          super(&block)
-        end
-        disconnecter = Thread.new { @pool.disconnect }
-        assert_same disconnecter, waiting.pop(timeout: 5), "disconnect did not ask for the lock"
-        pass_to_until(disconnecter, "disconnect did not wait for the lock") { disconnecter.status == "sleep" }
+        disconnecter = thread_blocked_on(lock, "disconnect did not wait for the lock") { @pool.disconnect }
 
-        go << true
-        assert_same connection, checked_out.pop(timeout: 5), "the checkout did not finish"
+        go.set
+        assert_same connection, checked_out.value(5), "the checkout did not finish"
         assert_predicate disconnecter, :alive?, "disconnect did not wait for the lock"
 
-        release << true
+        release.set
         assert borrower.join(5), "the borrower did not finish"
         assert disconnecter.join(5), "disconnect did not finish"
       ensure
-        go&.close
-        release&.close
+        go&.set
+        release&.set
         borrower&.kill&.join(5)
         disconnecter&.kill&.join(5)
         @pool.unpin_connection! if pinned
@@ -1759,33 +1749,25 @@ module ActiveRecord
         connection = @pool.checkout
         lock = connection.lock
 
-        has_lock = Queue.new
-        go = Queue.new
+        has_lock, go = Concurrent::Event.new, Concurrent::Event.new
         holder = Thread.new do
           # A transaction on the pinned connection holds its lock around its block.
           lock.synchronize do
-            has_lock << true
-            raise "the holder was not let go" unless go.pop(timeout: 5)
+            has_lock.set
+            raise "the holder was not let go" unless go.wait(5)
             @pool.clear_reloadable_connections
           end
         end
-        assert has_lock.pop(timeout: 5), "the holder did not take the lock"
+        assert has_lock.wait(5), "the holder did not take the lock"
 
-        waiting = Queue.new
-        lock.define_singleton_method(:synchronize) do |&block|
-          waiting << Thread.current
-          super(&block)
-        end
-        disconnecter = Thread.new { @pool.disconnect }
-        assert_same disconnecter, waiting.pop(timeout: 5), "disconnect did not ask for the lock"
-        pass_to_until(disconnecter, "disconnect did not wait for the lock") { disconnecter.status == "sleep" }
+        disconnecter = thread_blocked_on(lock, "disconnect did not wait for the lock") { @pool.disconnect }
 
-        go << true
+        go.set
         assert holder.join(5), "the group action inside the lock did not finish"
         assert disconnecter.join(5), "disconnect did not finish"
         assert_not_predicate connection, :connected?
       ensure
-        go&.close
+        go&.set
         holder&.kill&.join(5)
         disconnecter&.kill&.join(5)
         @pool.unpin_connection! if pinned
@@ -1798,27 +1780,27 @@ module ActiveRecord
         raw_connection = connection.instance_variable_get(:@raw_connection)
         assert raw_connection, "the pinned connection is not connected"
 
-        closing = Queue.new
-        resume = Queue.new
+        closing, resume = Concurrent::Event.new, Concurrent::Event.new
         raw_connection.define_singleton_method(:close) do
-          closing << true
-          raise "the close was not resumed" unless resume.pop(timeout: 5)
+          closing.set
+          raise "the close was not resumed" unless resume.wait(5)
         ensure
           super()
         end
         disconnecter = Thread.new { @pool.disconnect }
-        assert closing.pop(timeout: 5), "disconnect did not close the pinned connection"
+        assert closing.wait(5), "disconnect did not close the pinned connection"
 
         # A checkout of the pinned connection takes its lock first.
-        borrower = Thread.new { connection.lock.synchronize { } }
-        pass_to_until(borrower, "the pinned connection was closed outside its lock") { borrower.status == "sleep" }
+        borrower = thread_blocked_on(connection.lock, "the pinned connection was closed outside its lock") do
+          connection.lock.synchronize { }
+        end
 
-        resume << true
+        resume.set
         assert disconnecter.join(5), "disconnect did not finish"
         assert borrower.join(5), "the borrower did not get the lock"
         assert_not_predicate connection, :connected?
       ensure
-        resume&.close
+        resume&.set
         disconnecter&.kill&.join(5)
         borrower&.kill&.join(5)
         @pool.unpin_connection! if pinned
@@ -2112,23 +2094,22 @@ module ActiveRecord
         expected = (1..@pool.size).to_a.freeze
         # check out all connections so our threads start out waiting
         conns = expected.map { @pool.checkout }
-        mutex = Mutex.new
-        order = []
-        errors = []
+        order = Concurrent::Array.new
+        errors = Concurrent::Array.new
         dispose_held_connections = Concurrent::Event.new
 
         threads = expected.map do |i|
           t = new_thread {
             begin
               @pool.checkout # never checked back in
-              mutex.synchronize { order << i }
+              order << i
 
               # if the thread terminates, its connection may be
               # reclaimed by the pool, so we need to hold on to it
               # until we're done trickling in connections
               dispose_held_connections.wait
             rescue => e
-              mutex.synchronize { errors << e }
+              errors << e
             end
           }
           pass_to(t) until @pool.num_waiting_in_queue == i
@@ -2136,7 +2117,10 @@ module ActiveRecord
         end
 
         # this should wake up the waiting threads one by one in order
-        conns.each { |conn| @pool.checkin(conn); sleep 0.1 }
+        conns.each.with_index(1) do |conn, checked_in|
+          @pool.checkin(conn)
+          wait_for(message: "no waiting thread got the connection") { order.size + errors.size == checked_in }
+        end
 
         dispose_held_connections.set
         threads.each(&:join)
@@ -2158,20 +2142,19 @@ module ActiveRecord
         @pool.instance_variable_set(:@max_connections, 10)
         # take all the connections
         conns = (1..10).map { @pool.checkout }
-        mutex = Mutex.new
-        successes = []    # threads that successfully got a connection
-        errors = []
+        successes = Concurrent::Array.new # threads that successfully got a connection
+        errors = Concurrent::Array.new
         dispose_held_connections = Concurrent::Event.new
 
         make_thread = proc do |i|
           t = new_thread {
             begin
               @pool.checkout # never checked back in
-              mutex.synchronize { successes << i }
+              successes << i
 
               dispose_held_connections.wait
             rescue => e
-              mutex.synchronize { errors << e }
+              errors << e
             end
           }
           pass_to(t) until @pool.num_waiting_in_queue == i
@@ -2193,10 +2176,10 @@ module ActiveRecord
         checkin.call(group1.size)         # should wake up all group1
 
         wait_for(message: "group1 threads did not finish", timeout: group_wait_timeout, interval: 0.1) do
-          mutex.synchronize { (successes.size + errors.size) == group1.size }
+          (successes.size + errors.size) == group1.size
         end
 
-        winners = mutex.synchronize { successes.dup }
+        winners = successes.dup
         checkin.call(group2.size)         # should wake up everyone remaining
 
         dispose_held_connections.set
@@ -2230,15 +2213,12 @@ module ActiveRecord
         end
 
         begin
-          Timeout.timeout(5) do
-            # the kernel of the whole test is here, everything else is just scaffolding,
-            # this latch will not be released unless conn. pool allows for concurrent
-            # connection creation
-            all_threads_in_new_connection.wait
-          end
-        rescue Timeout::Error
-          flunk "pool unable to establish connections concurrently or implementation has " \
-                "changed, this test then needs to patch a different :new_connection method"
+          # the kernel of the whole test is here, everything else is just scaffolding,
+          # this latch will not be released unless conn. pool allows for concurrent
+          # connection creation
+          assert all_threads_in_new_connection.wait(5),
+            "pool unable to establish connections concurrently or implementation has " \
+            "changed, this test then needs to patch a different :new_connection method"
         ensure
           # clean up the threads
           all_go.count_down
@@ -2281,11 +2261,9 @@ module ActiveRecord
           conn
         end
 
-        # Give the checkout attempt time to start blocking
-        sleep 0.01
+        wait_for(message: "checkout did not wait for the connection under maintenance") { pool.num_waiting_in_queue == 1 }
 
         # checkout_thread is now waiting; #checkout has not returned
-        assert_equal 1, pool.num_waiting_in_queue
         assert_not checkout_complete.set?
 
         # Release maintenance, allowing checkout to occur
@@ -2360,6 +2338,20 @@ module ActiveRecord
       end
 
       private
+        # Starts a thread and waits until it sleeps in +lock+: no concurrent-ruby
+        # primitive can observe a thread blocked inside a Monitor.
+        def thread_blocked_on(lock, message, &block)
+          asking = Queue.new
+          lock.define_singleton_method(:synchronize) do |&inner|
+            asking << Thread.current
+            super(&inner)
+          end
+          thread = Thread.new(&block)
+          assert_same thread, asking.pop(timeout: 5), message
+          pass_to_until(thread, message) { thread.status == "sleep" }
+          thread
+        end
+
         def new_thread(...)
           Thread.new(...)
         end
@@ -2418,7 +2410,7 @@ module ActiveRecord
                 pool.with_connection { second_thread_done.wait }
               end
 
-              wait_for_waiting_in_queue(pool, 1)
+              wait_for(message: "expected 1 waiting in the queue") { pool.num_waiting_in_queue == 1 }
 
               second_thread = Thread.new do
                 pool.send(group_action_method)
@@ -2428,7 +2420,7 @@ module ActiveRecord
                 second_thread_done.set
               end
 
-              wait_for_waiting_in_queue(pool, 2)
+              wait_for(message: "expected 2 waiting in the queue") { pool.num_waiting_in_queue == 2 }
 
               pool.checkin(conn)
 
@@ -2445,14 +2437,6 @@ module ActiveRecord
       end
 
       private
-        def wait_for_waiting_in_queue(pool, count)
-          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
-          until pool.num_waiting_in_queue == count
-            flunk "expected #{count} waiting in the queue" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-            Thread.pass
-          end
-        end
-
         def change_isolation_level(isolation_level)
           without_pool_maintenance(ConnectionPool::Reaper.pools) do
             ActiveSupport::IsolatedExecutionState.isolation_level = isolation_level
