@@ -125,7 +125,7 @@ module ActiveRecord
 
         def update_through_counter?(method)
           case method
-          when :destroy
+          when :destroy, :destroy_async
             !through_reflection.inverse_updates_counter_cache?
           when :nullify
             false
@@ -157,6 +157,10 @@ module ActiveRecord
               scope.each(&:_run_destroy_callbacks)
               count = scope.delete_all
             end
+          when :destroy_async
+            through_records = scope.to_a
+            enqueue_destroy_removed_records(scope.model, through_records)
+            count = through_records.size
           when :nullify
             count = scope.update_all(reflection.source_association_route.reference_origin_key.index_with(nil))
           else
@@ -165,7 +169,7 @@ module ActiveRecord
 
           delete_through_records(records)
 
-          if source_reflection.options[:counter_cache] && method != :destroy
+          if source_reflection.options[:counter_cache] && method != :destroy && method != :destroy_async
             counter = source_reflection.counter_cache_column
             klass.decrement_counter counter, records.map(&:id)
           end

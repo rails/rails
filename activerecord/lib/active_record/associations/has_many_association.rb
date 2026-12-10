@@ -128,8 +128,12 @@ module ActiveRecord
 
         # Deletes the records according to the `:dependent` option.
         def delete_records(records, method)
-          if method == :destroy
+          case method
+          when :destroy
             records.each(&:destroy!)
+            update_counter(-records.length) unless reflection.inverse_updates_counter_cache?
+          when :destroy_async
+            enqueue_destroy_removed_records(reflection.klass, records)
             update_counter(-records.length) unless reflection.inverse_updates_counter_cache?
           else
             query_constraints = reflection.klass.composite_query_constraints_list

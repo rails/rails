@@ -127,6 +127,8 @@ module ActiveRecord
             if target.persisted?
               target.destroy
             end
+          when :destroy_async
+            enqueue_destroy_removed_records(reflection.klass, [target]) if target.persisted?
           else
             nullify_owner_attributes(target)
             remove_inverse_instance(target)

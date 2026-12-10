@@ -143,6 +143,29 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
     BookDestroyAsyncWithScopedTags.delete_all
   end
 
+  test "replacing a has_many :through deletes missing records using a job" do
+    tag = Tag.create!(name: "Der be treasure")
+    tag2 = Tag.create!(name: "Der be rum")
+    book = BookDestroyAsync.create!(tags: [tag, tag2])
+
+    tag3 = Tag.create!(name: "Der be boat")
+    book.tags = [tag, tag3]
+    book.save!
+
+    assert_difference -> { Tagging.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+
+    assert tag.reload
+    assert tag2.reload
+    assert tag3.reload
+    assert book.tags == [tag, tag3]
+  ensure
+    Tag.delete_all
+    Tagging.delete_all
+    BookDestroyAsync.delete_all
+  end
+
   test "enqueues the has_many through to be deleted with custom primary key" do
     dl_keyed_has_many = DlKeyedHasManyThrough.create!
     dl_keyed_has_many2 = DlKeyedHasManyThrough.create!
@@ -326,6 +349,24 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
     BookDestroyAsync.delete_all
   end
 
+  test "has_one replacement" do
+    content = Content.create!(title: "hello")
+    book = BookDestroyAsync.create!(name: "Arr, matey!", content: content)
+
+    book.content = Content.new(title: "hi")
+    book.save!
+
+    assert_difference -> { Content.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+
+    assert_raises ActiveRecord::RecordNotFound do
+      content.reload
+    end
+  ensure
+    Content.delete_all
+    BookDestroyAsync.delete_all
+  end
 
   test "enqueues has_one to be deleted with custom primary key" do
     child = DlKeyedHasOne.create!
@@ -404,6 +445,30 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
     end
   end
 
+  test "has_many replacement" do
+    essay = EssayDestroyAsync.create!(name: "Der be treasure")
+    essay2 = EssayDestroyAsync.create!(name: "Der be rum")
+    book = BookDestroyAsync.create!(name: "Arr, matey!", essays: [essay, essay2])
+
+    essay3 = EssayDestroyAsync.create!(name: "Der be boat")
+    book.essays = [essay, essay3, EssayDestroyAsync.new(name: "Der be coat")]
+    book.save!
+
+    assert_difference -> { EssayDestroyAsync.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+
+    assert_raises ActiveRecord::RecordNotFound do
+      essay2.reload
+    end
+    assert essay.reload
+    assert essay3.reload
+    assert EssayDestroyAsync.find_by!(book_id: book.id, name: "Der be coat")
+  ensure
+    EssayDestroyAsync.delete_all
+    BookDestroyAsync.delete_all
+  end
+
   test "has_many with STI parent class destroys all children class records" do
     book = BookDestroyAsync.create!
     LongEssayDestroyAsync.create!(book: book)
@@ -429,6 +494,128 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
   ensure
     DlKeyedHasMany.delete_all
     DestroyAsyncParent.delete_all
+  end
+
+  test "enqueues the has_many to be deleted with custom primary key on replacement" do
+    dl_keyed_has_many = DlKeyedHasMany.new
+    parent = DestroyAsyncParent.create!(dl_keyed_has_many: [dl_keyed_has_many])
+
+    parent.dl_keyed_has_many = []
+    parent.save!
+
+    assert_difference -> { DlKeyedHasMany.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+
+    assert_raises ActiveRecord::RecordNotFound do
+      dl_keyed_has_many.reload
+    end
+  ensure
+    DlKeyedHasMany.delete_all
+    DestroyAsyncParent.delete_all
+  end
+
+  test "has_many replacement enqueues the job without saving the owner" do
+    essay = EssayDestroyAsync.create!(name: "Der be treasure")
+    essay2 = EssayDestroyAsync.create!(name: "Der be rum")
+    book = BookDestroyAsync.create!(essays: [essay, essay2])
+
+    assert_enqueued_jobs 1, only: ActiveRecord::DestroyAssociationAsyncJob do
+      book.essays = [essay]
+    end
+
+    assert_difference -> { EssayDestroyAsync.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+    assert_raises(ActiveRecord::RecordNotFound) { essay2.reload }
+  ensure
+    EssayDestroyAsync.delete_all
+    BookDestroyAsync.delete_all
+  end
+
+  test "has_one replacement enqueues the job without saving the owner" do
+    content = Content.create!(title: "hello")
+    book = BookDestroyAsync.create!(content: content)
+
+    assert_enqueued_jobs 1, only: ActiveRecord::DestroyAssociationAsyncJob do
+      book.content = Content.new(title: "hi")
+    end
+
+    assert_difference -> { Content.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+    assert_raises(ActiveRecord::RecordNotFound) { content.reload }
+  ensure
+    Content.delete_all
+    BookDestroyAsync.delete_all
+  end
+
+  test "deleting records from a has_many destroys them using a job" do
+    essay = EssayDestroyAsync.create!(name: "Der be treasure")
+    essay2 = EssayDestroyAsync.create!(name: "Der be rum")
+    book = BookDestroyAsync.create!(essays: [essay, essay2])
+
+    book.essays.delete(essay2)
+
+    assert_difference -> { EssayDestroyAsync.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+    assert_raises(ActiveRecord::RecordNotFound) { essay2.reload }
+    assert essay.reload
+  ensure
+    EssayDestroyAsync.delete_all
+    BookDestroyAsync.delete_all
+  end
+
+  test "replacing a has_many does not enqueue the job when the transaction is rolled back" do
+    essay = EssayDestroyAsync.create!(name: "Der be treasure")
+    essay2 = EssayDestroyAsync.create!(name: "Der be rum")
+    book = BookDestroyAsync.create!(essays: [essay, essay2])
+
+    BookDestroyAsync.transaction do
+      book.essays = [essay]
+      raise ActiveRecord::Rollback
+    end
+
+    assert_no_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    assert_equal book.id, essay2.reload.book_id
+  ensure
+    EssayDestroyAsync.delete_all
+    BookDestroyAsync.delete_all
+  end
+
+  test "replacing a has_many associated by composite primary key destroys the removed records using a job" do
+    book = Cpk::BookDestroyAsync.create!(id: [1, 1])
+    chapter1 = book.chapters.create!(id: [1, 1], title: "Chapter 1")
+    chapter2 = book.chapters.create!(id: [1, 2], title: "Chapter 2")
+
+    book.chapters = [chapter1]
+
+    assert_difference -> { Cpk::ChapterDestroyAsync.count }, -1 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+    assert_raises(ActiveRecord::RecordNotFound) { chapter2.reload }
+  ensure
+    Cpk::ChapterDestroyAsync.delete_all
+    Cpk::BookDestroyAsync.delete_all
+  end
+
+  test "replacing a has_many enqueues a job per batch" do
+    essays = 3.times.map { |i| EssayDestroyAsync.create!(name: "Essay #{i}") }
+    book = BookDestroyAsync.create!(essays: essays)
+
+    ActiveRecord::Base.with(destroy_association_async_batch_size: 2) do
+      assert_enqueued_jobs 2, only: ActiveRecord::DestroyAssociationAsyncJob do
+        book.essays = []
+      end
+    end
+
+    assert_difference -> { EssayDestroyAsync.count }, -3 do
+      perform_enqueued_jobs only: ActiveRecord::DestroyAssociationAsyncJob
+    end
+  ensure
+    EssayDestroyAsync.delete_all
+    BookDestroyAsync.delete_all
   end
 
   test "has_many associated with composite primary key" do

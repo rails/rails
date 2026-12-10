@@ -415,6 +415,34 @@ module ActiveRecord
           end
         end
 
+        def enqueue_destroy_removed_records(model, records)
+          job_class = owner.class.destroy_association_async_job
+          return unless job_class
+
+          # The owner is kept, so its after_commit may never run: enqueue
+          # when the transaction that removed the records commits.
+          if model.query_constraints_list
+            primary_key_column = model.query_constraints_list
+            ids = records.map { |record| primary_key_column.map { |column| record.read_attr(column) } }
+          else
+            primary_key_column = model.primary_key
+            ids = records.map { |record| record.read_attr(primary_key_column) }
+          end
+          batch_size = owner.class.destroy_association_async_batch_size || ids.size
+
+          ids.each_slice(batch_size) do |batch_ids|
+            job_arguments = {
+              owner_model_name: owner.class.to_s,
+              owner_id: owner.id,
+              association_class: model.to_s,
+              association_ids: batch_ids,
+              association_primary_key_column: primary_key_column,
+              ensuring_owner_destroyed: false
+            }
+            model.current_transaction.after_commit { job_class.perform_later(**job_arguments) }
+          end
+        end
+
         def inversable?(record)
           record &&
             ((!record.persisted? || !owner.persisted?) || matches_foreign_key?(record))
