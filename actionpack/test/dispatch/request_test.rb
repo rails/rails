@@ -564,6 +564,11 @@ class RequestDomain < BaseRequestTest
     assert_equal %w( dev www ), request.subdomains
     assert_equal "dev.www", request.subdomain
   end
+
+  test "extract_subdomains does not treat a host as an IP address when the address ends at a line break" do
+    assert_equal [], ActionDispatch::Http::URL.extract_subdomains("1.2.3.4", 1)
+    assert_equal %w( 1 2 3 ), ActionDispatch::Http::URL.extract_subdomains("1.2.3.4\nexample.com", 1)
+  end
 end
 
 class RequestDomainExtractor < BaseRequestTest
