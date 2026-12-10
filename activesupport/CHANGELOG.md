@@ -1,3 +1,12 @@
+*   Fix parallel tests hanging forever when a worker dies with tests left in its queue.
+
+    When a worker process was killed (a segfault or the OOM killer) while tests
+    were still assigned to it, the server waited forever for its queue to
+    drain. It now reaps dead workers while it waits, and reports the test the
+    worker was running as not reported.
+
+    *Rafael Mendonça França*
+
 *   Fix a worker whose `parallelize_teardown` raises not failing the test run.
 
     When a cleanup hook raised in a worker, the worker died before calling
