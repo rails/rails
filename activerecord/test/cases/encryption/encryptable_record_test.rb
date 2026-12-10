@@ -462,6 +462,152 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_encrypted_attribute EncryptedBookAttribute.create!(name: "2024-01-01"), :name, Date.new(2024, 1, 1)
   end
 
+  test "enum predicate methods work on encrypted attributes" do
+    [EncryptedBookWithEnumFirst, EncryptedBookWithEnumSecond].each do |klass|
+      book = klass.new(format: :hardcover)
+      assert_predicate book, :hardcover?
+      assert_not_predicate book, :paperback?
+
+      book.save!
+      assert_encrypted_attribute book, :format, "hardcover"
+
+      book.reload
+      assert_predicate book, :hardcover?
+      assert_not_predicate book, :paperback?
+
+      book.paperback!
+      assert_predicate book.reload, :paperback?
+      assert_not_predicate book, :hardcover?
+
+      assert_equal [book], klass.paperback.where(id: book.id).to_a
+      assert_empty klass.hardcover.where(id: book.id)
+    end
+  end
+
+  test "enum predicate methods work on encrypted binary attributes" do
+    [EncryptedBookWithBinaryEnumSecond, EncryptedBookWithNonDeterministicBinaryEnumSecond].each do |klass|
+      book = klass.create!(logo: :hardcover)
+      assert_predicate book, :hardcover?
+      assert_not_predicate book, :paperback?
+
+      book = klass.find(book.id)
+      assert_equal "hardcover", book.logo
+      assert_predicate book, :hardcover?
+      assert_not_predicate book, :paperback?
+    end
+  end
+
+  test "enum predicates do not encrypt or decrypt" do
+    [[EncryptedBookWithEnumFirst, :format], [EncryptedBookWithEnumSecond, :format],
+      [EncryptedBookWithBinaryEnumSecond, :logo], [EncryptedBookWithNonDeterministicBinaryEnumSecond, :logo]].each do |klass, attribute|
+      new_book = klass.new(attribute => :hardcover)
+      book = klass.create!(attribute => :hardcover).reload
+      assert_equal "hardcover", book.public_send(attribute)
+
+      ActiveRecord::Encryption.encryptor.stub(:encrypt, ->(*) { flunk "enum predicates must not encrypt" }) do
+        ActiveRecord::Encryption.encryptor.stub(:decrypt, ->(*) { flunk "enum predicates must not decrypt a decoded value" }) do
+          [new_book, book, book].each do |record|
+            assert_predicate record, :hardcover?
+            assert_not_predicate record, :paperback?
+          end
+        end
+      end
+
+      book.paperback!
+      assert_encrypted_attribute book, attribute, "paperback"
+    end
+  end
+
+  test "inherited predicates use the encrypted attribute's current enum mapping" do
+    [EncryptedBookWithEnumFirst, EncryptedBookWithEnumSecond].each do |parent|
+      child = Class.new(parent) do
+        enum :format, { soft: "paperback", hard: "hardcover" }
+      end
+
+      book = child.create!(format: :hard).reload
+      assert_predicate book, :hard?
+      assert_predicate book, :hardcover?
+      assert_not_predicate book, :soft?
+      assert_not_predicate book, :paperback?
+    end
+  end
+
+  test "encrypted enum predicates distinguish false and nil mapping values" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      attribute :format, :boolean
+      enum :format, { enabled: true, disabled: false, unspecified: nil }
+      encrypts :format
+    end
+
+    book = klass.create!(format: :disabled).reload
+    assert_predicate book, :disabled?
+    assert_not_predicate book, :enabled?
+    assert_not_predicate book, :unspecified?
+
+    book.unspecified!
+    assert_predicate book.reload, :unspecified?
+    assert_not_predicate book, :disabled?
+  end
+
+  test "encrypting an enum after defining subclasses updates their predicates" do
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      enum :format, { paperback: "P", hardcover: "H" }
+    end
+    child = Class.new(parent) do
+      enum :format, { soft: "P", hard: "H" }
+    end
+    parent.encrypts :format, deterministic: true
+
+    book = child.create!(format: :hard).reload
+    assert_predicate book, :hard?
+    assert_predicate book, :hardcover?
+    assert_not_predicate book, :soft?
+    assert_not_predicate book, :paperback?
+  end
+
+  test "encrypting an inherited enum does not change predicates on its parent" do
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      enum :format, { paperback: "P", hardcover: "H" }
+    end
+    child = Class.new(parent) do
+      encrypts :format, deterministic: true
+    end
+
+    assert_predicate parent.new(format: :hardcover), :hardcover?
+    book = child.create!(format: :hardcover).reload
+    assert_predicate book, :hardcover?
+    assert_not_predicate book, :paperback?
+  end
+
+  test "encrypted enum predicates work through normalization" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      enum :format, { paperback: "P", hardcover: "H" }, prefix: true
+      encrypts :format, deterministic: true
+      normalizes :format, with: ->(value) { value.strip.downcase }
+    end
+
+    book = klass.create!(format: " HARDCOVER ").reload
+    assert_predicate book, :format_hardcover?
+    assert_not_predicate book, :format_paperback?
+  end
+
+  test "encrypted enum predicates resolve attribute aliases" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      alias_attribute :book_format, :format
+      encrypts :format, deterministic: true
+      enum :book_format, { paperback: "P", hardcover: "H" }
+    end
+
+    book = klass.create!(book_format: :hardcover).reload
+    assert_predicate book, :hardcover?
+    assert_not_predicate book, :paperback?
+  end
+
   test "encryption methods work when encrypts is declared before enum" do
     book = EncryptedBookWithEnumSecond.create!(format: :hardcover)
     assert book.encrypted_attribute?(:format)
@@ -470,6 +616,137 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
 
     book.decrypt
     assert_equal "hardcover", UnencryptedBook.find(book.id).format
+  end
+
+  test "encrypted predicates recognize encryption declared through an alias" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      alias_attribute :book_format, :format
+      encrypts :book_format
+      enum :format, { paperback: "P", hardcover: "H" }
+    end
+
+    book = klass.create!(format: :hardcover).reload
+    assert_predicate book, :hardcover?
+    assert_not_predicate book, :paperback?
+  end
+
+  test "encrypted predicates apply a serialized attribute's coder" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      enum :format, { "true" => "Y", "false" => "N" }, prefix: true
+      encrypts :format
+      serialize :format, coder: JSON
+    end
+
+    book = klass.create!(format: true).reload
+    assert_equal true, book.format
+    assert_predicate book, :format_true?
+    assert_not_predicate book, :format_false?
+  end
+
+  test "encrypted enum predicate overrides can call super" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      enum :format, { hard: "H", soft: "S" }
+      encrypts :format
+
+      def hard?
+        super
+      end
+    end
+
+    assert_predicate klass.new(format: :hard), :hard?
+  end
+
+  test "encrypting a child preserves inherited predicate overrides that call super" do
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      enum :format, { hard: "H", soft: "S" }
+      attr_reader :predicate_calls
+
+      def hard?
+        @predicate_calls = (@predicate_calls || 0) + 1
+        super
+      end
+    end
+    child = Class.new(parent) { encrypts :format }
+    book = child.new(format: :hard)
+
+    assert_predicate book, :hard?
+    assert_equal 1, book.predicate_calls
+    assert_predicate parent.new(format: :hard), :hard?
+  end
+
+  test "encrypted enum predicates preserve non finite float equality" do
+    [true, false].each do |enum_first|
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "encrypted_books"
+        attribute :format, :float
+        enum :format, { positive: Float::INFINITY, negative: -Float::INFINITY } if enum_first
+        encrypts :format
+        enum :format, { positive: Float::INFINITY, negative: -Float::INFINITY } unless enum_first
+      end
+      book = klass.new(format: :positive)
+
+      ActiveRecord::Encryption.encryptor.stub(:encrypt, ->(*) { flunk "enum predicates must not encrypt" }) do
+        assert_predicate book, :positive?
+        assert_not_predicate book, :negative?
+      end
+
+      book.save!
+      assert_predicate book.reload, :positive?
+      book.negative!
+      assert_predicate book.reload, :negative?
+    end
+  end
+
+  test "encrypted predicates normalize legacy attribute values" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      enum :format, { "OPEN" => "O", "open" => "P" }, prefix: true
+      encrypts :format
+    end
+    book = klass.create!(format: "OPEN")
+    klass.normalizes :format, with: ->(value) { value.downcase }
+    book = klass.find(book.id)
+
+    assert_equal "OPEN", book.format
+    assert_predicate book, :format_open?
+    assert_not_predicate book, :format_OPEN?
+  end
+
+  test "encrypted predicates preserve normalization inside the enum type" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      normalizes :format, with: ->(value) { value.downcase }
+      enum :format, { upper: "H", lower: "h" }, prefix: true
+      encrypts :format
+    end
+    book = klass.create!(format: :upper).reload
+
+    assert_equal "lower", book.format
+    assert_nothing_raised do
+      assert_predicate book, :format_lower?
+      assert_not_predicate book, :format_upper?
+    end
+  end
+
+  test "unmapped encrypted integer values deserialize without serializing out of range values" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      attribute :format, :integer
+      encrypts :format
+      enum :format, { paperback: 0, hardcover: 1 }
+    end
+    book = klass.create!(format: :paperback)
+    ciphertext = ActiveRecord::Encryption.encryptor.encrypt((2**40).to_s)
+    UnencryptedBook.where(id: book.id).update_all(format: ciphertext)
+
+    book.reload
+    assert_nil book.format
+    assert_not_predicate book, :paperback?
+    assert_not_predicate book, :hardcover?
   end
 
   private

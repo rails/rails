@@ -4,6 +4,7 @@ require "cases/helper"
 require "models/author"
 require "models/book"
 require "active_support/log_subscriber/test_helper"
+require "active_support/testing/ractors_assertions"
 
 class EnumTest < ActiveRecord::TestCase
   fixtures :books, :authors, :author_addresses
@@ -1074,6 +1075,22 @@ class EnumTest < ActiveRecord::TestCase
     assert_not_predicate book, :written?
   end
 
+  test "predicate methods preserve non finite float equality" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      enum :rating, { positive: Float::INFINITY, negative: -Float::INFINITY, undefined: Float::NAN }, prefix: true
+    end
+    book = klass.new(rating: :positive)
+    assert_predicate book, :rating_positive?
+    assert_not_predicate book, :rating_negative?
+
+    book.rating = :negative
+    assert_predicate book, :rating_negative?
+
+    book.rating = :undefined
+    assert_not_predicate book, :rating_undefined?
+  end
+
   test "serializable? with large number label" do
     klass = Class.new(ActiveRecord::Base) do
       self.table_name = "books"
@@ -1224,5 +1241,22 @@ class EnumTest < ActiveRecord::TestCase
 
     assert_instance_of ActiveRecord::Enum::EnumType, klass.type_for_attribute(:status)
     assert Ractor.shareable?(klass._default_attributes)
+  end
+
+  if RUBY_VERSION >= "4.0" && !in_memory_db?
+    class RactorTest < ActiveRecord::TestCase
+      include ActiveSupport::Testing::RactorsAssertions
+      include ActiveSupport::Testing::Isolation
+
+      test "predicate methods in a Ractor" do
+        book = Book.new(status: :written, cover: :soft)
+
+        predicates = on_ractor(book) do |book|
+          [book.proposed?, book.written?, book.hard?, book.soft?]
+        end
+
+        assert_equal [false, true, false, true], predicates
+      end
+    end
   end
 end

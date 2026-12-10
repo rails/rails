@@ -195,6 +195,66 @@ module ActiveRecord
   module Enum
     def self.extended(base) # :nodoc:
       base.class_attribute(:defined_enums, instance_writer: false, default: {})
+      base.singleton_class.prepend(AttributeMethodGeneration)
+    end
+
+    module AttributeMethodGeneration # :nodoc:
+      # After the methods of an attribute or of an alias are defined, redefine
+      # the predicates of an encrypted enum attribute.
+      def define_attribute_method(attr_name, ...)
+        result = super
+        define_encrypted_enum_predicates(attr_name.to_s) unless defined_enums.empty?
+        result
+      end
+
+      def generate_alias_attribute_methods(code_generator, new_name, old_name)
+        result = super
+        define_encrypted_enum_predicates(old_name.to_s) unless defined_enums.empty?
+        result
+      end
+
+      private
+        def define_encrypted_enum_predicates(attr_name)
+          return unless enum_attribute?(attr_name) && PredicateType.for(type_for_attribute(attr_name))
+
+          ancestors.grep(EnumMethods).each do |mod|
+            mod.send(:define_encrypted_predicates, attr_name, attribute_aliases)
+          end
+        end
+
+        def enum_attribute?(attr_name)
+          defined_enums.key?(attr_name) ||
+            (!attribute_aliases.empty? && defined_enums.each_key.any? { |name| attribute_aliases[name] == attr_name })
+        end
+    end
+    private_constant :AttributeMethodGeneration
+
+    # The type that predicates of an encrypted enum attribute serialize its
+    # value with: the same type without encryption. `nil` when the attribute
+    # isn't encrypted.
+    module PredicateType # :nodoc:
+      @types = ObjectSpace::WeakMap.new
+
+      def self.for(type)
+        return @types[type] if @types.key?(type)
+        @types[type] = build(type)
+      end
+
+      def self.build(type)
+        case type
+        when Encryption::EncryptedAttributeType
+          self.for(type.cast_type) || type.cast_type
+        when EnumType
+          type.predicate_type
+        when Type::Serialized
+          subtype = self.for(type.subtype)
+          Type::Serialized.new(subtype, type.coder) if subtype
+        when ActiveModel::Attributes::Normalization::NormalizedValueType
+          cast_type = self.for(type.cast_type)
+          type.class.new(cast_type: cast_type, normalizer: type.normalizer, normalize_nil: type.normalize_nil) if cast_type
+        end
+      end
+      private_class_method :build
     end
 
     class EnumType < Type::Value # :nodoc:
@@ -209,6 +269,11 @@ module ActiveRecord
         @name = name
         @mapping = mapping
         @subtype = subtype
+        @predicate_subtype = PredicateType.for(subtype)
+        if @predicate_subtype
+          @predicate_type = EnumType.new(name, mapping, @predicate_subtype, raise_on_invalid_values: raise_on_invalid_values)
+          @predicate_type.freeze if mapping.frozen? && @predicate_subtype.frozen?
+        end
         @_raise_on_invalid_values = raise_on_invalid_values
       end
 
@@ -223,7 +288,8 @@ module ActiveRecord
       end
 
       def deserialize(value)
-        mapping.key(subtype.deserialize(value))
+        value = subtype.deserialize(value)
+        mapping.key(value) || (key_for_predicate_value(value) unless value.nil?)
       end
 
       def serialize(value)
@@ -242,10 +308,19 @@ module ActiveRecord
         end
       end
 
-      attr_reader :subtype
+      attr_reader :subtype, :predicate_type
 
       private
         attr_reader :name, :mapping
+
+        # When this enum redefines an encrypted enum of a parent class, its
+        # subtype deserializes to the label of the parent's enum, e.g.
+        # "hardcover" for `{ hardcover: "H" }`, so it's serialized back to "H".
+        def key_for_predicate_value(value)
+          return unless @predicate_subtype && @predicate_subtype.serializable?(value)
+          value = @predicate_subtype.serialize(value)
+          mapping.key(value) unless value.nil?
+        end
     end
 
     def enum(name, values = nil, **options)
@@ -338,6 +413,8 @@ module ActiveRecord
       class EnumMethods < Module # :nodoc:
         def initialize(klass)
           @klass = klass
+          @predicate_definitions = {}
+          @encrypted_predicates = {}
         end
 
         private
@@ -348,21 +425,10 @@ module ActiveRecord
               # Non-finite floats have no literal representation.
               compilable = !(Float === value && !value.finite?)
 
-              # def active?() status_for_database == 0 end
               klass.send(:detect_enum_conflict!, name, "#{value_method_name}?")
-              if compilable
-                reader = "#{name}_for_database"
-                reader_call = if ActiveModel::AttributeMethods::CALL_COMPILABLE_REGEXP.match?(reader)
-                  "self.#{reader}"
-                else
-                  "public_send(#{reader.to_sym.inspect})"
-                end
-                define_enum_method(code_generator, name, value, "?", as: "#{value_method_name}?") do |batch, method_name|
-                  batch << "def #{method_name}" << "#{reader_call} == #{value.inspect}" << "end"
-                end
-              else
-                define_method("#{value_method_name}?") { public_send(:"#{name}_for_database") == value }
-              end
+              predicate = "#{value_method_name}?"
+              @predicate_definitions[predicate] = [name, value]
+              define_enum_predicate(code_generator, name, predicate, value, encrypted: @encrypted_predicates.key?(predicate))
 
               # def active!() update!(status: 0) end
               klass.send(:detect_enum_conflict!, name, "#{value_method_name}!")
@@ -383,6 +449,55 @@ module ActiveRecord
               # scope :not_active, -> { where.not(status: 0) }
               klass.send(:detect_enum_conflict!, name, "not_#{value_method_name}", true)
               klass.scope "not_#{value_method_name}", -> { where(predicate_builder[name, value, :is_distinct_from]) }
+            end
+          end
+
+          def define_enum_predicate(code_generator, name, predicate, value, encrypted:)
+            reader = "#{name}_for_database"
+            reader_call = if ActiveModel::AttributeMethods::CALL_COMPILABLE_REGEXP.match?(reader)
+              "self.#{reader}"
+            else
+              "public_send(#{reader.to_sym.inspect})"
+            end
+
+            literal = if Float === value && !value.finite?
+              constant = "::Float::#{value.nan? ? "NAN" : "INFINITY"}"
+              value.negative? ? "-#{constant}" : constant
+            else
+              value.inspect
+            end
+            # def active?() status_for_database == 0 end
+            #
+            # For an encrypted attribute, the value for database is the
+            # ciphertext, so its value is serialized without encryption instead.
+            key = encrypted ? "#{name}\0encrypted" : name
+            define_enum_method(code_generator, key, value, "?", as: predicate) do |batch, method_name|
+              batch << "def #{method_name}"
+              if encrypted
+                batch << "attribute = @attributes[resolve_alias(#{name.dump})]" <<
+                  "enum_value = if predicate_type = ::ActiveRecord::Enum::PredicateType.for(attribute.type)" <<
+                  "predicate_type.serialize(attribute.value)" <<
+                  "else" << reader_call << "end"
+              end
+              batch << "#{encrypted ? "enum_value" : reader_call} == #{literal}" << "end"
+            end
+          end
+
+          # Redefines the predicates of an attribute that turned out to be
+          # encrypted, in the module that declared them so that overrides and
+          # `super` keep working. They are never redefined back, as records
+          # loaded before keep their encrypted type.
+          def define_encrypted_predicates(attr_name, aliases)
+            predicates = @predicate_definitions.select do |predicate, (name, _)|
+              !@encrypted_predicates.key?(predicate) && (aliases[name] || name) == attr_name
+            end
+            return if predicates.empty?
+
+            ActiveSupport::CodeGenerator.batch(self, __FILE__, __LINE__) do |code_generator|
+              predicates.each do |predicate, (name, value)|
+                define_enum_predicate(code_generator, name, predicate, value, encrypted: true)
+                @encrypted_predicates[predicate] = true
+              end
             end
           end
 

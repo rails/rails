@@ -42,11 +42,32 @@ class EncryptedBookNormalizedSecond < ActiveRecord::Base
   normalizes :logo, with: ->(value) { value.to_s.downcase }
 end
 
+class EncryptedBookWithEnumFirst < ActiveRecord::Base
+  self.table_name = "encrypted_books"
+
+  enum :format, { paperback: "paperback", hardcover: "hardcover" }
+  encrypts :format, deterministic: true
+end
+
 class EncryptedBookWithEnumSecond < ActiveRecord::Base
   self.table_name = "encrypted_books"
 
   encrypts :format, deterministic: true
   enum :format, { paperback: "paperback", hardcover: "hardcover" }
+end
+
+class EncryptedBookWithBinaryEnumSecond < ActiveRecord::Base
+  self.table_name = "encrypted_books"
+
+  encrypts :logo, deterministic: true
+  enum :logo, { paperback: "paperback", hardcover: "hardcover" }
+end
+
+class EncryptedBookWithNonDeterministicBinaryEnumSecond < ActiveRecord::Base
+  self.table_name = "encrypted_books"
+
+  encrypts :logo
+  enum :logo, { paperback: "paperback", hardcover: "hardcover" }
 end
 
 class EncryptedBookAttribute < ActiveRecord::Base
