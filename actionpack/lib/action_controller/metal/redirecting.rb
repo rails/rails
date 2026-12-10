@@ -11,7 +11,7 @@ module ActionController
 
     class UnsafeRedirectError < StandardError; end
 
-    ILLEGAL_HEADER_VALUE_REGEX = /[\x00-\x08\x0A-\x1F]/
+    ILLEGAL_HEADER_VALUE_REGEX = /[\x00-\x08\x0A-\x1F\x7F]/
 
     included do
       mattr_accessor :raise_on_open_redirects, default: false

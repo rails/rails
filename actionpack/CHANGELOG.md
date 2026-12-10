@@ -1,3 +1,14 @@
+*   Reject the `DEL` control character (`0x7F`) in `redirect_to` URLs.
+
+    `ActionController::Redirecting::ILLEGAL_HEADER_VALUE_REGEX` matched the
+    control characters that RFC 7230 §3.2.6 excludes from HTTP header field
+    values, but omitted `DEL` (`0x7F`), which that section also excludes. A
+    `redirect_to` to a URL containing `DEL` now raises
+    `ActionController::Redirecting::UnsafeRedirectError`, as the other control
+    characters already did.
+
+    *Gannon McGibbon*
+
 *   Fix per-form CSRF tokens for forms with a relative action.
 
     The token of a form such as `form_with url: "search"` was generated for the
