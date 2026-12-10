@@ -1061,6 +1061,55 @@ module ActiveRecord
         end
       end
 
+      test "does not re-send a query whose reconnect ran past the retry deadline" do
+        connection = main_ractor_connection(@connection)
+        attempts = 0
+        connection.singleton_class.define_method(:reconnect) do
+          sleep(0.2)
+          super()
+        end
+
+        assert_raises(ActiveRecord::ConnectionFailed) do
+          connection.stub(:retry_deadline, 0.1) do
+            connection.send(:with_raw_connection, allow_retry: true) do
+              attempts += 1
+              raise ActiveRecord::ConnectionFailed.new("Something happened to the connection") if attempts == 1
+            end
+          end
+        end
+
+        assert_equal 1, attempts
+      ensure
+        connection.singleton_class.remove_method(:reconnect)
+      end
+
+      test "does not re-send an intent whose reconnect ran past the retry deadline" do
+        connection = main_ractor_connection(@connection)
+        attempts = 0
+        connection.singleton_class.define_method(:reconnect) do
+          sleep(0.2)
+          super()
+        end
+        connection.singleton_class.define_method(:perform_query) do |raw_connection, intent|
+          if intent.raw_sql == "SELECT 1 AS retried"
+            attempts += 1
+            raise ActiveRecord::ConnectionFailed.new("Something happened to the connection") if attempts == 1
+          end
+          super(raw_connection, intent)
+        end
+
+        assert_raises(ActiveRecord::ConnectionFailed) do
+          connection.stub(:retry_deadline, 0.1) do
+            connection.select_all("SELECT 1 AS retried", "SQL", allow_retry: true).to_a
+          end
+        end
+
+        assert_equal 1, attempts
+      ensure
+        connection.singleton_class.remove_method(:reconnect)
+        connection.singleton_class.remove_method(:perform_query)
+      end
+
       test "#execute is retryable" do
         initial_connection_id = connection_id_from_server(@connection)
 

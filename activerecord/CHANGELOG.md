@@ -1,3 +1,11 @@
+*   Don't re-send a retryable query after its `retry_deadline` has passed.
+
+    A query that failed with a connection error was re-sent once the reconnect
+    finished, even when the reconnect itself took the query past its
+    `retry_deadline`. It now raises the original error instead.
+
+    *Rafael Mendonça França*
+
 *   Save nested autosave changes of records added to an autosave `has_and_belongs_to_many`
     or `has_many :through` collection.
 

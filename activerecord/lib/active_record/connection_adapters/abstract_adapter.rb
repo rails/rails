@@ -1256,6 +1256,9 @@ module ActiveRecord
               if attempt_retry(translated_exception, budget)
                 if retryable_connection_error?(translated_exception)
                   ensure_connection_ready(allow_retry:, materialize_transactions: false)
+                  # The reconnect has its own budget, so it can run past this
+                  # query's deadline: never re-send the query once it has.
+                  raise translated_exception if budget.expired?
                 end
                 retry
               end

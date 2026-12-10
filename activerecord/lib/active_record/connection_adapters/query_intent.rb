@@ -70,6 +70,7 @@ module ActiveRecord
       attr_writer :raw_sql, :session
       attr_accessor :adapter, :binds, :ran_async, :notification_payload, :log_handle,
                     :retry_budget
+      attr_reader :retry_error
 
       def initialize(adapter:, arel: nil, raw_sql: nil, processed_sql: nil, name: "SQL", binds: [], prepare: false, allow_async: false,
                      allow_retry: false, materialize_transactions: true, batch: false)
@@ -110,6 +111,7 @@ module ActiveRecord
         @finalized = false
 
         @retry_budget = nil
+        @retry_error = nil
       end
 
       def self.unordered_select?(arel)
@@ -285,6 +287,12 @@ module ActiveRecord
         @error = nil
       end
 
+      def abandon_retry # :nodoc:
+        # Settle the failure that led to the current retry, without re-sending the query.
+        @error = @retry_error
+        settle_failure
+      end
+
       # Check if result has been populated yet (without blocking)
       def raw_result_available?
         @raw_result_available
@@ -369,6 +377,7 @@ module ActiveRecord
         # result observation takes responsibility for pumping retries.
         def pump_retries
           while !@finalized && @error && adapter.attempt_retry(@error, @retry_budget)
+            @retry_error = @error
             reset_for_retry
             run_query!
           end
