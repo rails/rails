@@ -5,6 +5,7 @@ class Parrot < ActiveRecord::Base
 
   has_and_belongs_to_many :pirates
   has_and_belongs_to_many :treasures
+  has_and_belongs_to_many :autosaved_treasures, class_name: "Treasure", join_table: "parrots_treasures", association_foreign_key: "treasure_id", autosave: true
   has_many :loots, as: :looter, class_name: "Treasure"
   alias_attribute :title, :name
 

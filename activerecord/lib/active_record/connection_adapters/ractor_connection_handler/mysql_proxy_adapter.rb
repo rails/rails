@@ -39,6 +39,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_comments_in_create?)
         end
 
+        def supports_window_functions?
+          pure_remote_dispatch(:supports_window_functions?)
+        end
+
         def supports_common_table_expressions?
           pure_remote_dispatch(:supports_common_table_expressions?)
         end

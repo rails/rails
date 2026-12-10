@@ -2569,7 +2569,7 @@ The default value depends on the `config.load_defaults` target version:
 
 #### `config.action_dispatch.perform_deep_munge`
 
-Configures whether `deep_munge` method should be performed on the request parameters. This method automatically filters an array parameter to remove `nil` objects, which may be used to add undesireable `IS NULL` clauses to a SQL query.
+Configures whether `deep_munge` method should be performed on the request parameters. This method automatically filters an array parameter to remove `nil` objects, which may be used to add undesirable `IS NULL` clauses to a SQL query.
 
 See [CVE-2012-2660](https://groups.google.com/g/rubyonrails-security/c/8SA-M3as7A8/m/Mr9fi9X4kNgJ), [CVE-2012-2694](https://groups.google.com/g/rubyonrails-security/c/jILZ34tAHF4/m/7x0hLH-o0-IJ), and [CVE-2013-0155](https://groups.google.com/g/rubyonrails-security/c/c7jT-EeN9eI/m/L0u4e87zYGMJ) for further information.
 
@@ -3752,6 +3752,22 @@ config.active_storage.previewers = [ActiveStorage::Previewer::PopplerPDFPreviewe
 ```
 
 `PopplerPDFPreviewer` and `MuPDFPreviewer` can generate a thumbnail from the first page of a PDF blob; `VideoPreviewer` from the relevant frame of a video blob.
+
+#### `config.active_storage.transformers`
+
+Accepts an array of classes indicating the transformers available for Active Storage blobs, in
+addition to the one set by [`config.active_storage.variant_processor`](#config-active-storage-variant-processor).
+Each class must implement the interface defined by `ActiveStorage::Transformers::Transformer`,
+including `accept?`. A blob accepted by one of them is variable even when its media type is not an
+image, and its variants default to the blob's own format rather than to PNG.
+
+```ruby
+# config/application.rb
+require_relative "../lib/audio_transformer" # to resolve AudioTransformer
+config.active_storage.transformers = [ AudioTransformer ]
+```
+
+The default value is `[]`.
 
 #### `config.active_storage.paths`
 

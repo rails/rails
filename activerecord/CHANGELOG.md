@@ -10,6 +10,82 @@
 
     *Cestercian*
 
+*   Restore a savepoint when `reconnect!` loses the connection while sending its `SAVEPOINT`.
+
+    The `SAVEPOINT` marked its own transaction as dirty, so the retry of
+    `reconnect!` restored no transaction and returned with none open. Writes
+    inside the `transaction` blocks were then committed at once, and a rollback
+    of those blocks did not undo them.
+
+    *Rafael Mendonça França*
+
+*   Don't re-send a retryable query after its `retry_deadline` has passed.
+
+    A query that failed with a connection error was re-sent once the reconnect
+    finished, even when the reconnect itself took the query past its
+    `retry_deadline`. It now raises the original error instead.
+
+    *Rafael Mendonça França*
+
+*   Save nested autosave changes of records added to an autosave `has_and_belongs_to_many`
+    or `has_many :through` collection.
+
+    An existing record without changes of its own lost the changes of its autosave
+    associations when it was added to such a collection of a new record. They are now
+    saved with the owner.
+
+    Fixes #32476.
+
+    *Édipo Féderle* and *Rafael Mendonça França*
+
+*   Keep the enclosing `prevent_writes` when `connected_to` or `connected_to_all_shards`
+    swaps only the shard.
+
+    Writes inside `connected_to(shard:)` or `connected_to_all_shards` within
+    `while_preventing_writes` or `connected_to(..., prevent_writes: true)` now
+    raise `ActiveRecord::ReadOnlyError`.
+
+    *Asım Mirza Çiftler*
+
+*   Fix `encrypts` in a subclass adding the attribute to the `encrypted_attributes`
+    of its parent and siblings.
+
+    *Asım Mirza Çiftler*
+
+*   Add `ActiveRecord::Relation#distinct_on` to keep the first record of each set
+    of records with the same values in the given columns.
+
+    ```ruby
+    Message.order(:user_id, created_at: :desc).distinct_on(:user_id)
+    # => the latest message of each user
+    ```
+
+    PostgreSQL uses `DISTINCT ON`. Other databases use the `ROW_NUMBER()` window
+    function, which needs MySQL 8.0 or MariaDB 10.2.
+
+    *Ali Ismayilov*
+
+*   Prevent deadlocks between transactions that touch the same records through `touch: true` associations.
+
+    Records are now sorted before their `before_commit` callbacks run: deepest
+    `belongs_to ..., touch: true` chain first, then by table name, then by id.
+    Concurrent transactions that touch the same parents now update them in the
+    same order instead of the order the records were saved in.
+
+    *Andrew Vit*
+
+*   Fix a connection checkout waiting for its whole `checkout_timeout` after
+    another thread failed to establish a connection.
+
+    A connection that is being established counts towards the size of the pool,
+    so a checkout that found the pool full because of one started to wait for
+    a connection to be checked in. When that connection could not be
+    established, nothing woke the waiting checkout, which raised
+    `ActiveRecord::ConnectionTimeoutError` on a pool below its maximum size.
+    It now establishes its own connection.
+
+    *Rafael Mendonça França*
+
 *   Fix a connection checkout waiting for its whole `checkout_timeout` while the pool has room.
 
     A checkout that found new connections blocked by a `disconnect` or

@@ -129,7 +129,11 @@ module ActiveModel
           when ::String
             max_bytesize = max_cast_bytesize
             str = value.bytesize > max_bytesize ? value.byteslice(0, max_bytesize) : value
-            str.to_i rescue nil
+            begin
+              str.to_i
+            rescue Encoding::CompatibilityError
+              nil
+            end
           else
             value.to_i rescue nil
           end

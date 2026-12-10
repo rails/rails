@@ -1,3 +1,46 @@
+*   Fix parallel tests hanging forever when a worker dies right after it is forked.
+
+    The server only knew a worker once the worker had registered itself, so
+    when one was killed before that, the server waited forever for the tests
+    in its queue. A worker that registered late could also run a test after
+    the server had given up on it, and the test had no result if the worker
+    died in it. The parent now registers each worker when it forks it, so a
+    worker that dies early fails the run instead of hanging it, and the test
+    of a late worker is reported as not reported. As when a worker dies with
+    tests left in its queue, those tests get no result without work stealing.
+
+    *Rafael Mendonça França*
+
+*   Fix parallel tests passing when a worker exits with a non-zero status.
+
+    A worker whose `parallelize_teardown` raised an exception that is not a
+    `StandardError` (a failed assertion, `NotImplementedError`), called
+    `exit!`, or was killed after recording its last result, exited without
+    reporting a failure, and the run passed. The parent now keeps each
+    worker's exit status when it reaps it, and records a non-zero one as a
+    failed `parallelize_teardown` result, so the run fails.
+
+    *Rafael Mendonça França*
+
+*   Fix parallel tests hanging forever when a worker dies with tests left in its queue.
+
+    When a worker process was killed (a segfault or the OOM killer) while tests
+    were still assigned to it, the server waited forever for its queue to
+    drain. It now reaps dead workers while it waits, and reports the test the
+    worker was running as not reported.
+
+    *Rafael Mendonça França*
+
+*   Fix a worker whose `parallelize_teardown` raises not failing the test run.
+
+    When a cleanup hook raised in a worker, the worker died before calling
+    `stop_worker`, so the server reaped it silently and Minitest reported
+    success. The worker now reports the error to the server (and always calls
+    `stop_worker`), and the server records it as a failed result during
+    shutdown, so the run fails and the summary counts the error.
+
+    *Azmi Muwahid*
+
 *   Add `assert_true` and `assert_false` to `ActiveSupport::Testing::Assertions`.
 
     These assertions require the exact boolean values `true` and `false`,

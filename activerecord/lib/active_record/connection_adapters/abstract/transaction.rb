@@ -177,6 +177,7 @@ module ActiveRecord
         @records = nil
         @isolation_level = isolation
         @materialized = false
+        @restoring = false
         @joinable = joinable
         @run_commit_callbacks = run_commit_callbacks
         @lazy_enrollment_records = nil
@@ -271,7 +272,14 @@ module ActiveRecord
         if materialized?
           incomplete!
           @materialized = false
+          @restoring = true
+        end
+
+        # A restore whose BEGIN failed is resumed by the next one, as
+        # reconnect! retries.
+        if @restoring
           materialize!
+          @restoring = false
         end
       end
 
@@ -299,7 +307,7 @@ module ActiveRecord
         if @run_commit_callbacks
           if records
             if ActiveRecord.before_committed_on_all_records
-              ite = unique_records
+              ite = unique_records.sort_by!(&DeadlockPreventionOrder)
 
               instances_to_run_callbacks_on = records.each_with_object({}) do |record, candidates|
                 candidates[record] = record
@@ -309,7 +317,7 @@ module ActiveRecord
                 record.before_committed! if should_run_callbacks
               end
             else
-              records.uniq.each(&:before_committed!)
+              records.uniq.sort_by(&DeadlockPreventionOrder).each(&:before_committed!)
             end
           end
 
@@ -412,6 +420,10 @@ module ActiveRecord
       end
 
       delegate :materialize!, :materialized?, :restart, :isolation, to: :@parent
+
+      def restore!
+        # It has no BEGIN of its own to restore: its parent restores it.
+      end
 
       def rollback
         @state.rollback!
@@ -602,7 +614,16 @@ module ActiveRecord
       def restore_transactions
         return false unless restorable?
 
-        @stack.each(&:restore!)
+        # Each restore! sends its own BEGIN or SAVEPOINT, in order. Keep create_savepoint
+        # from materializing the rest of the stack in the middle of it, and put back the
+        # guard we found: a restore can run inside materialize_transactions.
+        materializing = @materializing_transactions
+        @materializing_transactions = true
+        begin
+          @stack.each(&:restore!)
+        ensure
+          @materializing_transactions = materializing
+        end
 
         true
       end
@@ -716,6 +737,59 @@ module ActiveRecord
           return unless transaction.is_a?(RealTransaction)
           return unless error.is_a?(ActiveRecord::PreparedStatementCacheExpired)
           @connection.clear_cache!
+        end
+    end
+
+    class DeadlockPreventionOrder # :nodoc:
+      include Comparable
+
+      def self.to_proc
+        method(:new).to_proc
+      end
+
+      @association_depth = ObjectSpace::WeakKeyMap.new
+
+      def self.association_depth(model, stack: [])
+        @association_depth[model] ||= begin
+          depths = model.reflect_on_all_associations(:belongs_to).filter_map do |belonging|
+            next unless belonging.options[:touch]
+
+            if belonging.polymorphic?
+              1
+            elsif stack.include?(belonging.klass) || belonging.table_name == model.table_name
+              0
+            else
+              association_depth(belonging.klass, stack: [model].concat(stack)) + 1
+            end
+          end
+
+          depths.max || 0
+        end
+      end
+
+      delegate :association_depth, to: :class
+
+      attr_reader :object
+
+      def initialize(record)
+        @object = record
+      end
+
+      def <=>(other)
+        by_depth(other) || by_table(other) || by_id(other)
+      end
+
+      private
+        def by_depth(other)
+          (association_depth(other.object.class) <=> association_depth(object.class)).nonzero?
+        end
+
+        def by_table(other)
+          (object.class.table_name <=> other.object.class.table_name).nonzero?
+        end
+
+        def by_id(other)
+          (object.id <=> other.object.id) || 0
         end
     end
   end

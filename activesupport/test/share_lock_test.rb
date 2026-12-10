@@ -597,7 +597,7 @@ class ShareLockFiberTest < ActiveSupport::TestCase
 
   def test_two_fibers_on_same_thread_are_distinct_share_owners
     fiber_a_holds = false
-    fiber_b_saw_lock_busy = nil
+    fiber_b_acquired_lock = nil
 
     fiber_a = Fiber.new do
       @lock.start_sharing
@@ -608,15 +608,15 @@ class ShareLockFiberTest < ActiveSupport::TestCase
 
     fiber_b = Fiber.new do
       # Fiber A's share must block fiber B's attempt at an exclusive lock.
-      # Under the old +Thread.current+ keying, fiber B would have looked
+      # Under the old `Thread.current` keying, fiber B would have looked
       # like the same owner and proceeded.
-      fiber_b_saw_lock_busy = @lock.start_exclusive(no_wait: true) == false
+      fiber_b_acquired_lock = @lock.start_exclusive(no_wait: true)
     end
 
     fiber_a.resume
     assert fiber_a_holds
     fiber_b.resume
-    assert fiber_b_saw_lock_busy, "fiber B should observe fiber A's share and decline the exclusive lock"
+    assert_false fiber_b_acquired_lock, "fiber B should observe fiber A's share and decline the exclusive lock"
     fiber_a.resume # drain stop_sharing
   end
 
@@ -627,15 +627,15 @@ class ShareLockFiberTest < ActiveSupport::TestCase
       @lock.stop_exclusive
     end
 
-    second_attempt_blocked = nil
+    second_attempt_acquired_lock = nil
     fiber_b = Fiber.new do
-      second_attempt_blocked = @lock.start_exclusive(no_wait: true) == false
+      second_attempt_acquired_lock = @lock.start_exclusive(no_wait: true)
     end
 
     fiber_a.resume
     fiber_b.resume
 
-    assert second_attempt_blocked, "a second fiber must not be able to claim the exclusive lock"
+    assert_false second_attempt_acquired_lock, "a second fiber must not be able to claim the exclusive lock"
     fiber_a.resume
   end
 
@@ -736,7 +736,7 @@ class ShareLockFiberTest < ActiveSupport::TestCase
     fiber_a.resume
     fiber_b.resume
 
-    assert can_acquire_exclusive_inline, "under :thread isolation, fibers on the same thread share an owner identity"
+    assert_true can_acquire_exclusive_inline, "under :thread isolation, fibers on the same thread share an owner identity"
     fiber_a.resume
   end
 end

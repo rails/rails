@@ -879,6 +879,21 @@ module Arel
         end
       end
 
+      test "distinct on is emulated with a window function" do
+        manager = Arel::SelectManager.new(@table)
+        manager.project(@table[:id], @table[:name].as("n"))
+        manager.distinct_on(@table[:name])
+        manager.order(@table[:name], @table[:id].desc)
+        manager.take(2)
+
+        assert_equal <<~SQL.squish, compile(manager.ast)
+          SELECT __ar_column_0 AS "id", __ar_column_1 AS n FROM (SELECT "users"."id" AS __ar_column_0, "users"."name" AS __ar_column_1,
+          ROW_NUMBER() OVER (PARTITION BY "users"."name" ORDER BY "users"."name", "users"."id" DESC) AS __ar_row_number__,
+          ROW_NUMBER() OVER (ORDER BY "users"."name", "users"."id" DESC) AS __ar_order__ FROM "users") __ar_distinct_on__
+          WHERE __ar_row_number__ = 1 ORDER BY __ar_order__ LIMIT 2
+        SQL
+      end
+
       test "Nodes::Regexp raises not implemented error" do
         node = Arel::Nodes::Regexp.new(@table[:name], Nodes.build_quoted("foo%"))
 

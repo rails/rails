@@ -513,7 +513,7 @@ masquerade as a legitimate user.
 
 The hashing process is computationally too expensive to reverse,
 meaning the original password cannot be recovered from the hash.
-The hashing algorithm is determininstic and hence will always produce
+The hashing algorithm is deterministic and hence will always produce
 the same output for a given input. When a user attempts to log in,
 we hash the supplied password and compare it to the hash in the database.
 
@@ -2038,7 +2038,7 @@ readable.
 
 In some cases, a browser may initiate a
 [pre-flight request](https://developer.mozilla.org/en-US/docs/Glossary/Preflight_request)
-to verify CORS permissions before making the specidied HTTP request.
+to verify CORS permissions before making the specified HTTP request.
 In other cases, the specified request will be initiated and fulfilled
 by the destination server, but the browser will block the response
 from being read without an appropriate CORS header.
@@ -2260,7 +2260,7 @@ The Rails team may sometimes bump dependencies to address security
 issues. Use `bundle update --conservative gem_name` to update
 vulnerable dependencies to the minimum required version. This way,
 developers are not forced to upgrade to the latest version of a
-depedency to pull in security fixes, and can upgrade on their own
+dependency to pull in security fixes, and can upgrade on their own
 timeline.
 
 [`bundler-audit`](https://github.com/rubysec/bundler-audit) can help you

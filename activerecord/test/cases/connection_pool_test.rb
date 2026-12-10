@@ -1574,6 +1574,63 @@ module ActiveRecord
           end
         end
 
+        def wait_until(message)
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+          until yield
+            flunk message if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+            Thread.pass
+          end
+        end
+
+        # Starts a thread whose checkout establishes a connection, which counts as
+        # a connection of the pool until +fail_connect+ is set and it raises.
+        def start_failing_connect(pool)
+          connecting = Concurrent::Event.new
+          fail_connect = Concurrent::Event.new
+          pool.define_singleton_method(:new_connection) do
+            connecting.set
+            fail_connect.wait(5)
+            raise ActiveRecord::ConnectionNotEstablished, "the database is down"
+          end
+
+          connecter = Thread.new do
+            pool.checkout
+          rescue ActiveRecord::ConnectionNotEstablished => error
+            error
+          end
+          assert connecting.wait(5), "the connect did not start"
+
+          [connecting, fail_connect, connecter]
+        end
+
+        # Real threads, so that under fiber isolation too both can block at once
+        def assert_checkout_waiting_behind_a_failed_connect_establishes_its_own_connection
+          with_single_connection_pool(checkout_timeout: 5.0) do |pool|
+            _, fail_connect, connecter = start_failing_connect(pool)
+
+            waiter = Thread.new do
+              pool.checkout
+            rescue ActiveRecord::ConnectionTimeoutError => error
+              error
+            end
+            wait_until("the checkout did not wait") { pool.num_waiting_in_queue == 1 }
+
+            # The connect fails: the pool is empty and has room, and no connection
+            # is checked in for the waiting thread
+            pool.singleton_class.remove_method(:new_connection)
+            fail_connect.set
+            assert connecter.join(5), "the connect did not end"
+            assert_kind_of ActiveRecord::ConnectionNotEstablished, connecter.value
+
+            assert waiter.join(2), "the checkout waited for its timeout on an empty pool"
+            assert_predicate waiter.value, :in_use?
+          ensure
+            fail_connect&.set
+            connecter&.kill&.join(5)
+            waiter&.kill&.join(5)
+          end
+        end
+
         def with_single_connection_pool(**options)
           config = @db_config.configuration_hash.merge(max_connections: 1, **options)
           db_config = ActiveRecord::DatabaseConfigurations::HashConfig.new("arunit", "primary", config)
@@ -1987,6 +2044,43 @@ module ActiveRecord
         connection = cs.first
         connection.close
         assert_equal connection, t.join.value
+      end
+
+      def test_checkout_waiting_behind_a_failed_connect_establishes_its_own_connection
+        assert_checkout_waiting_behind_a_failed_connect_establishes_its_own_connection
+      end
+
+      def test_failed_connect_does_not_wake_waiting_checkouts_during_a_group_action
+        with_single_connection_pool(max_connections: 2, checkout_timeout: 5.0) do |pool|
+          conn = pool.checkout
+          _, fail_connect, connecter = start_failing_connect(pool)
+
+          waiter = Thread.new { pool.checkout }
+          wait_until("the checkout did not wait") { pool.num_waiting_in_queue == 1 }
+
+          # Blocks new connections, then waits for the connection checked out above
+          disconnecter = Thread.new { pool.disconnect }
+          wait_until("disconnect did not wait") { pool.num_waiting_in_queue == 2 }
+
+          woken = false
+          pool.instance_variable_get(:@available).define_singleton_method(:wake_all) do
+            woken = true
+            super()
+          end
+          pool.singleton_class.remove_method(:new_connection)
+          fail_connect.set
+          assert connecter.join(5), "the connect did not end"
+          assert_not woken, "the waiting threads were woken up ahead of the disconnect"
+
+          pool.checkin(conn)
+          assert disconnecter.join(5), "disconnect did not finish"
+          assert_nil disconnecter.value
+          assert waiter.join(5), "the checkout did not get a connection once the disconnect finished"
+          assert_predicate waiter.value, :in_use?
+        ensure
+          fail_connect&.set
+          [connecter, waiter, disconnecter].each { |thread| thread&.kill&.join(5) }
+        end
       end
 
       def test_checkout_wait_is_instrumented_when_the_pool_is_full
@@ -2434,6 +2528,10 @@ module ActiveRecord
             end
           end
         end
+      end
+
+      def test_checkout_waiting_behind_a_failed_connect_establishes_its_own_connection_with_fiber_isolation
+        assert_checkout_waiting_behind_a_failed_connect_establishes_its_own_connection
       end
 
       private

@@ -97,6 +97,8 @@ module ActiveSupport
     end
 
     # Execute the block given if updated.
+    #
+    #: () ?{ () -> void } -> bool
     def execute_if_updated
       if updated?
         yield if block_given?

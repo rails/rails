@@ -57,14 +57,14 @@ module ActiveRecord
                             :order, :fallback_order, :joins, :left_outer_joins,
                             :references, :extending, :unscope, :optimizer_hints,
                             :annotate,
-                            :with].freeze
+                            :with, :distinct_on].freeze
 
     SINGLE_VALUE_METHODS = [:limit, :offset, :lock, :readonly, :reordering, :strict_loading,
                             :reverse_order, :distinct, :create_with, :skip_query_cache,
                             :with_recursive].freeze
 
     CLAUSE_METHODS = [:where, :having, :from].freeze
-    INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL = [:distinct, :with, :with_recursive].freeze
+    INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL = [:distinct, :distinct_on, :with, :with_recursive].freeze
 
     VALUE_METHODS = (MULTI_VALUE_METHODS + SINGLE_VALUE_METHODS + CLAUSE_METHODS).freeze
 
@@ -1240,6 +1240,9 @@ module ActiveRecord
     #   Post.where(published: true).load # => #<ActiveRecord::Relation>
     def load(&block)
       if !loaded? || scheduled?
+        # A scheduled relation is already marked as loaded; reset that, so that
+        # it is queried again if the query fails.
+        @loaded = nil
         @records = exec_queries(&block)
         @loaded = true
       end

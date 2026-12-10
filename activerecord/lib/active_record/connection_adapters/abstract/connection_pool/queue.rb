@@ -56,6 +56,15 @@ module ActiveRecord
           end
         end
 
+        # Wake up every thread waiting on the queue, without adding an element.
+        # Each one goes back to waiting, unless the block it gave to #poll
+        # returns true.
+        def wake_all
+          synchronize do
+            @cond.broadcast
+          end
+        end
+
         # Remove all elements from the queue.
         def clear
           synchronize do
@@ -81,18 +90,22 @@ module ActiveRecord
         # available, waiting up to `timeout` seconds for an element to
         # become available.
         #
+        # If a block is given as well, a waiting thread that is woken up while
+        # no element is available calls it, and stops waiting and returns
+        # `nil` when the block returns true.
+        #
         # Raises:
         #
         # - ActiveRecord::ConnectionTimeoutError if `timeout` is given and no element
         #
         # becomes available within `timeout` seconds,
-        def poll(timeout = nil)
-          synchronize { internal_poll(timeout) }
+        def poll(timeout = nil, &block)
+          synchronize { internal_poll(timeout, &block) }
         end
 
         private
-          def internal_poll(timeout)
-            no_wait_poll || (timeout && wait_poll(timeout))
+          def internal_poll(timeout, &block)
+            no_wait_poll || (timeout && wait_poll(timeout, &block))
           end
 
           def synchronize(&block)
@@ -135,6 +148,7 @@ module ActiveRecord
               @cond.wait(timeout - elapsed)
 
               return remove if any?
+              return if block_given? && yield
 
               elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
               if elapsed >= timeout
@@ -215,7 +229,7 @@ module ActiveRecord
         include BiasableQueue
 
         private
-          def internal_poll(timeout)
+          def internal_poll(timeout, &block)
             conn = super
             conn.lease if conn
             conn

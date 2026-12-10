@@ -1096,7 +1096,7 @@ module Arel
       table = Table.new name: :users
 
       manager.distinct_on(table["id"])
-      assert_equal Arel::Nodes::DistinctOn.new(table["id"]), manager.ast.cores.last.set_quantifier
+      assert_equal Arel::Nodes::DistinctOn.new([table["id"]]), manager.ast.cores.last.set_quantifier
 
       manager.distinct_on(false)
       assert_nil manager.ast.cores.last.set_quantifier

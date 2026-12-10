@@ -565,8 +565,14 @@ module ActiveRecord
         @transaction_manager = ConnectionAdapters::TransactionManager.new(self)
 
         if block_given?
-          # Reconfigure the connection without any transaction state in the way
-          result = yield
+          begin
+            # Reconfigure the connection without any transaction state in the way
+            result = yield
+          rescue Exception
+            # Put the transaction state back, so a retry can still restore it
+            @transaction_manager = old_state if old_state
+            raise
+          end
 
           # Now the connection's fully established, we can swap back
           if old_state
@@ -749,11 +755,17 @@ module ActiveRecord
               materialize_transactions: false
             )
 
-            intent.retry_budget ||= build_retry_budget(
-              allow_retry: intent.allow_retry, reconnectable: reconnectable
-            )
+            if intent.retry_budget&.expired? && retryable_connection_error?(intent.retry_error)
+              # The reconnect has its own budget, so it can run past this
+              # query's deadline: never re-send the query once it has.
+              intent.abandon_retry
+            else
+              intent.retry_budget ||= build_retry_budget(
+                allow_retry: intent.allow_retry, reconnectable: reconnectable
+              )
 
-            perform_sync_attempt(intent)
+              perform_sync_attempt(intent)
+            end
           end
         rescue Exception => error
           intent.finish_log(exception: error) unless intent.raw_result_available?

@@ -121,9 +121,9 @@ Zeitwerk manages.
 Adding Autoload Paths
 ---------------------
 
-We refer to the list of application directories whose contents are autoloaded and (optionally) reloaded as _autoload paths_. For example, `app/models/concerns` is an authoload path by default since it's inside `app`.
+We refer to the list of application directories whose contents are autoloaded and (optionally) reloaded as _autoload paths_. For example, `app/models/concerns` is an autoload path by default since it's inside `app`.
 
-Files directly inside the authload path define top-level constants, so
+Files directly inside the autoload path define top-level constants, so
 `app/models/user.rb` defines `User`, not `Models::User`. In Ruby, top-level
 constants belong to `Object`, so Zeitwerk describes autoload paths as
 representing the root namespace. Directories _inside_ an autoload path act as
