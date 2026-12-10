@@ -493,6 +493,13 @@ module ActiveRecord
         exec_rollback_to_savepoint(name)
       end
 
+      def begin_savepoint_transaction(name) # :nodoc:
+        # A transaction's own SAVEPOINT is transaction control: it must not dirty the
+        # transaction, or reconnect! could not restore it again if the SAVEPOINT is lost.
+        materialize_transactions
+        internal_execute("SAVEPOINT #{name}", "TRANSACTION", materialize_transactions: false)
+      end
+
       def default_sequence_name(table, column)
         nil
       end
