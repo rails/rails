@@ -92,7 +92,7 @@ module ActiveRecord
             save &&= owner.persisted?
 
             transaction_if(save) do
-              remove!(target, options[:dependent]) if target && !target.destroyed? && assigning_another_record
+              remove_target!(options[:dependent]) if target && !target.destroyed? && assigning_another_record
 
               if record
                 set_owner_attributes(record)
@@ -118,42 +118,27 @@ module ActiveRecord
           replace(record, false)
         end
 
-        def remove!(record, method)
+        def remove_target!(method)
           case method
           when :delete
-            record.delete
+            target.delete
           when :destroy
-            record.destroyed_by_association = reflection
-            if record.persisted?
-              record.destroy
+            target.destroyed_by_association = reflection
+            if target.persisted?
+              target.destroy
             end
           when :destroy_async
-            record.destroyed_by_association = reflection
-
-            if record.persisted?
-              primary_key_column = record.class.primary_key.to_sym
-              id = record.public_send(primary_key_column)
-
-              enqueue_destroy_association(
-                owner_model_name: owner.class.to_s,
-                owner_id: owner.id,
-                association_class: reflection.klass.to_s,
-                association_ids: [id],
-                association_primary_key_column: primary_key_column,
-                ensuring_owner_was_method: options.fetch(:ensuring_owner_was, nil),
-                ensuring_owner_destroyed: false
-              )
-            end
+            enqueue_destroy_removed_records(reflection.klass, [target]) if target.persisted?
           else
-            nullify_owner_attributes(record)
-            remove_inverse_instance(record)
+            nullify_owner_attributes(target)
+            remove_inverse_instance(target)
 
-            if record.persisted? && owner.persisted? && !record.save
-              set_owner_attributes(record)
+            if target.persisted? && owner.persisted? && !target.save
+              set_owner_attributes(target)
               raise RecordNotSaved.new(
                 "Failed to remove the existing associated #{reflection.name}. " \
                 "The record failed to save after its foreign key was set to nil.",
-                record
+                target
               )
             end
           end
