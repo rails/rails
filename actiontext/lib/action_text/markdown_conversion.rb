@@ -463,7 +463,7 @@ module ActionText
       end
 
       def encode_href(href)
-        URI::RFC2396_PARSER.escape(href, ENCODE_HREF_CHARS).gsub("&", "&amp;")
+        URI::RFC2396_PARSER.escape(href, ENCODE_HREF_CHARS).force_encoding(href.encoding).gsub("&", "&amp;")
       end
 
       # A fenced code block opens only at the start of a line. A link, a heading, a summary
