@@ -1,3 +1,15 @@
+*   Close the response body when the router passes a cascaded response.
+
+    When a route's application answered with an `X-Cascade: "pass"` header,
+    the router moved on to the next matching route and discarded that
+    response without closing its body. A body whose `close` releases a
+    resource — such as the mutex held by `Rack::Lock` in a mounted engine's
+    own middleware stack — was then never released. The router now closes a
+    passed response's body before continuing, as the Rack SPEC requires for a
+    body that is not sent to the server.
+
+    *Gannon McGibbon*
+
 *   Reject the `DEL` control character (`0x7F`) in `redirect_to` URLs.
 
     `ActionController::Redirecting::ILLEGAL_HEADER_VALUE_REGEX` matched the
