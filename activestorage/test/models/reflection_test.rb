@@ -20,6 +20,25 @@ class ActiveStorage::ReflectionTest < ActiveSupport::TestCase
     assert_equal :immediately, reflection.options[:analyze]
   end
 
+  test "attachments added to a parent reach subclasses that defined their own first" do
+    parent = Class.new(ActiveRecord::Base) { self.table_name = "users" }
+    child = Class.new(parent) { has_one_attached :badge }
+    parent.has_one_attached :avatar, dependent: false
+    parent.has_many_attached :highlights
+
+    assert_equal %i[ badge avatar highlights ], child.reflect_on_all_attachments.map(&:name)
+    assert_equal false, child.reflect_on_attachment(:avatar).options[:dependent]
+  end
+
+  test "attachments added to a parent keep the ones a subclass redefined" do
+    parent = Class.new(ActiveRecord::Base) { self.table_name = "users" }
+    child = Class.new(parent) { has_one_attached :avatar, dependent: false }
+    parent.has_one_attached :avatar
+
+    assert_equal child, child.reflect_on_attachment(:avatar).active_record
+    assert_equal false, child.reflect_on_attachment(:avatar).options[:dependent]
+  end
+
   test "reflection on a singular attachment with the same name as an attachment on another model" do
     reflection = Group.reflect_on_attachment(:avatar)
     assert_equal Group, reflection.active_record
