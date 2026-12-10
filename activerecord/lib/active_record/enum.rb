@@ -200,10 +200,7 @@ module ActiveRecord
     class EnumType < Type::Value # :nodoc:
       include Type::QueryPredicates::Decorator
 
-      delegate :type, to: :subtype
-
-      # For an attribute declared with +encrypts+ before +enum+.
-      delegate :encrypted?, :deterministic?, :previous_types, to: :subtype
+      delegate :type, :binary?, to: :subtype
 
       def initialize(name, mapping, subtype, raise_on_invalid_values: true)
         @name = name
@@ -348,20 +345,23 @@ module ActiveRecord
               # Non-finite floats have no literal representation.
               compilable = !(Float === value && !value.finite?)
 
-              # def active?() status_for_database == 0 end
+              # def active?
+              #   attribute = @attributes[resolve_alias("status")]
+              #   attribute.type.value_for_enum_predicate(attribute) == 0
+              # end
               klass.send(:detect_enum_conflict!, name, "#{value_method_name}?")
               if compilable
-                reader = "#{name}_for_database"
-                reader_call = if ActiveModel::AttributeMethods::CALL_COMPILABLE_REGEXP.match?(reader)
-                  "self.#{reader}"
-                else
-                  "public_send(#{reader.to_sym.inspect})"
-                end
                 define_enum_method(code_generator, name, value, "?", as: "#{value_method_name}?") do |batch, method_name|
-                  batch << "def #{method_name}" << "#{reader_call} == #{value.inspect}" << "end"
+                  batch << "def #{method_name}" <<
+                    "attribute = @attributes[resolve_alias(#{name.dump})]" <<
+                    "attribute.type.value_for_enum_predicate(attribute) == #{value.inspect}" <<
+                    "end"
                 end
               else
-                define_method("#{value_method_name}?") { public_send(:"#{name}_for_database") == value }
+                define_method("#{value_method_name}?") do
+                  attribute = @attributes[resolve_alias(name)]
+                  attribute.type.value_for_enum_predicate(attribute) == value
+                end
               end
 
               # def active!() update!(status: 0) end

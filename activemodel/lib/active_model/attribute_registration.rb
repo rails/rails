@@ -29,8 +29,9 @@ module ActiveModel
         reset_default_attributes
       end
 
-      def decorate_attributes(names = nil, &decorator) # :nodoc:
+      def decorate_attributes(names = nil, decorator = nil, &block) # :nodoc:
         names = names&.map { |name| resolve_attribute_name(name) }
+        decorator ||= block
 
         add_pending_attribute_modification(PendingDecorator.new(names, decorator))
 

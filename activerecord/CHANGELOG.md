@@ -1,3 +1,11 @@
+*   Fix enum predicates on attributes declared with `encrypts`.
+
+    `published?` compared the ciphertext with the enum value, so it always
+    returned `false`. The encryption now wraps the enum, and any other
+    attribute decoration, whichever is declared first.
+
+    *Manh Kha*
+
 *   Honor MySQL `algorithm:` and `lock:` options in `remove_reference`.
 
     `remove_reference(:posts, :user, algorithm: :inplace, lock: :none)` and
