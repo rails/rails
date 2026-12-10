@@ -6,14 +6,17 @@ module ActionDispatch
       class Utils # :nodoc:
         # Normalizes URI path.
         #
-        # Strips off trailing slash and ensures there is a leading slash. Also converts
-        # downcase URL encoded string to uppercase.
+        # Strips off trailing slash, ensures there is a leading slash, and collapses
+        # repeated slashes into one. Also converts downcase URL encoded string to
+        # uppercase.
         #
-        #     normalize_path("/foo")  # => "/foo"
-        #     normalize_path("/foo/") # => "/foo"
-        #     normalize_path("foo")   # => "/foo"
-        #     normalize_path("")      # => "/"
-        #     normalize_path("/%ab")  # => "/%AB"
+        #     normalize_path("/foo")      # => "/foo"
+        #     normalize_path("/foo/")     # => "/foo"
+        #     normalize_path("//foo")     # => "/foo"
+        #     normalize_path("/foo//bar") # => "/foo/bar"
+        #     normalize_path("foo")       # => "/foo"
+        #     normalize_path("")          # => "/"
+        #     normalize_path("/%ab")      # => "/%AB"
         def self.normalize_path(path)
           return "/".dup unless path
 
