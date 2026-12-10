@@ -41,7 +41,7 @@ class Array
   # [ 1, 2, 3 ].including(4, 5) # => [ 1, 2, 3, 4, 5 ]
   # [ [ 0, 1 ] ].including([ [ 1, 0 ] ]) # => [ [ 0, 1 ], [ 1, 0 ] ]
   # ```
-  #: (*top) -> Array[top]
+  #: [F] (*F | Array[F]) -> Array[E | F]
   def including(*elements)
     self + elements.flatten(1)
   end
