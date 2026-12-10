@@ -1825,7 +1825,10 @@ module ActionView
         tokens = []
         build_tag_values(*args).each do |value|
           value = value.to_s
-          value = CGI.unescape_html(value) if value.include?("&")
+          if value.include?("&")
+            unescaped = CGI.unescape_html(value)
+            value = unescaped if unescaped.valid_encoding?
+          end
           # The block form of split yields each token without building an
           # array per value.
           value.split(/\s+/) { |token| tokens << token }

@@ -1,3 +1,14 @@
+*   Fix `token_list` and `class_names` raising `ArgumentError` on values whose
+    HTML character references decode to invalid UTF-8.
+
+    A value that holds a character reference to a surrogate code point, such as
+    `&#xD800;`, was unescaped into an invalid byte sequence, and `token_list`
+    then raised while splitting the value into tokens. Such a value is now kept
+    as given and escaped on output, the same as `tag`'s `class` attribute
+    already does.
+
+    *Gannon McGibbon*
+
 *   Fix threads and fibers started during a request changing the locale of the request.
 
     With i18n 1.15 and later, they inherit a copy of `ActionView::I18nProxy`,
