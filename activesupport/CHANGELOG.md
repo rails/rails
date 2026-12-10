@@ -1,3 +1,14 @@
+*   Fix parallel tests hanging forever when a worker stops early.
+
+    A worker that left its loop with an exception other than `Interrupt`
+    (a `parallelize_setup` hook raising `LoadError` or calling `exit`, a
+    test calling `exit` or receiving `SIGTERM`, or a reporter that raises)
+    unregistered itself as if it had finished, so the server waited forever
+    for the tests left in its queue. The worker now reports why it stopped,
+    which fails the run, and the server handles it as a worker that died.
+
+    *Rafael Mendonça França*
+
 *   Add `ActiveSupport::Duration#in_quarters`
 
     ```ruby
