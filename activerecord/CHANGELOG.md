@@ -1,3 +1,25 @@
+*   Add the `_as` key to `joins` and `left_outer_joins` to give the table of an association an alias.
+
+    ```ruby
+    Employee.joins(manager: { _as: :boss }).where(boss: { status: :active })
+    # SELECT "employees".* FROM "employees"
+    # INNER JOIN "employees" AS "boss" ON "boss"."id" = "employees"."manager_id"
+    # WHERE "boss"."status" = 1
+    ```
+
+    The alias is used as it is given, whatever the other joins of the query are,
+    so the same association can be joined more than once:
+
+    ```ruby
+    Post.joins({ tags: { _as: :t1 } }, { tags: { _as: :t2 } })
+        .where(t1: { name: "ruby" }, t2: { name: "rails" })
+    ```
+
+    An `ArgumentError` is raised when the alias is also the name of another table
+    of the query, or of an association or a column of the model.
+
+    *Abubakar Azeem*
+
 *   Restore a savepoint when `reconnect!` loses the connection while sending its `SAVEPOINT`.
 
     The `SAVEPOINT` marked its own transaction as dirty, so the retry of

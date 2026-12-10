@@ -13,6 +13,7 @@ require "models/comment"
 require "models/edge"
 require "models/essay"
 require "models/price_estimate"
+require "models/rating"
 require "models/topic"
 require "models/treasure"
 require "models/vertex"
@@ -22,7 +23,7 @@ require "support/stubs/strong_parameters"
 module ActiveRecord
   class WhereTest < ActiveRecord::TestCase
     fixtures :authors, :author_addresses, :categories, :categorizations, :cars, :treasures, :price_estimates,
-      :binaries, :edges, :essays, :posts, :comments, :topics
+      :binaries, :edges, :essays, :posts, :comments, :topics, :ratings
 
     class AliasedSponsor < ActiveRecord::Base
       self.table_name = "sponsors"
@@ -687,5 +688,156 @@ module ActiveRecord
       Comment.create!(label: :default, post: post, body: "Nice weather today")
       assert_equal [post], Post.joins(:comments).where(comments: { label: :default, body: "Nice weather today" }).to_a
     end
+
+    def test_where_on_an_explicit_join_alias_casts_values_as_attributes_of_the_model
+      parent = comment_with_a_child_labelled_child
+      relation = Comment.joins(children: { _as: :kids })
+
+      assert_equal [parent], relation.where(kids: { label: "child" }).to_a
+      assert_equal [parent], relation.where(kids: { label: :child }).to_a
+      assert_equal [parent], relation.where("kids.label": "child").to_a
+      assert_equal [parent], relation.where.not(kids: { label: "default" }).to_a
+      assert_empty relation.where(kids: { label: "default" })
+    end
+
+    def test_where_on_an_explicit_join_alias_resolves_attribute_aliases
+      body = posts(:welcome).body
+      expected = Comment.joins(:post).where(posts: { text: body }).order(:id).to_a
+
+      assert_not_empty expected
+      assert_equal expected, Comment.joins(post: { _as: :article }).where(article: { text: body }).order(:id).to_a
+    end
+
+    def test_having_group_order_select_and_pluck_on_an_explicit_join_alias
+      parent = comment_with_a_child_labelled_child
+      child = parent.children.first
+      relation = Comment.joins(children: { _as: :kids })
+
+      assert_equal({ "child" => 1 }, relation.group(kids: :label).having(kids: { label: "child" }).count)
+      assert_equal [parent], relation.order(kids: { label: :desc }).to_a
+      assert_equal [parent], relation.order("kids.label" => :desc).to_a
+      assert_equal ["child"], relation.select(kids: [:label]).map(&:label)
+      assert_equal ["child"], relation.pluck("kids.label")
+      assert_equal [["child", child.id]], relation.pluck(kids: [:label, :id])
+    end
+
+    def test_where_on_an_explicit_join_alias_before_the_join_raises
+      [
+        Comment.where(kids: { label: "child" }),
+        Comment.where("kids.label": "child"),
+        Comment.where.not(kids: { label: "child" }),
+        Comment.where.not(kids: { label: "child", id: 1 }),
+        Comment.where(kids: { label: "child" }).or(Comment.where(kids: { id: 1 })),
+        Comment.group(:id).having(kids: { label: "child" }),
+      ].each do |relation|
+        relation = relation.joins(children: { _as: :kids })
+
+        error = assert_raises(ArgumentError) { relation.to_sql }
+        assert_match(/'kids\.label' was built before 'kids' was joined with `_as`/, error.message)
+        assert_raises(ArgumentError) { relation.to_a }
+      end
+    end
+
+    def test_where_on_the_tables_an_explicit_join_alias_goes_through_casts_values_as_attributes_of_their_models
+      comment = ratings(:normal_comment_rating).comment
+      comment.update_columns(label: "child")
+      expected = Author.joins(:ratings).where(comments: { label: "child" }).to_a
+      relation = Author.joins(ratings: { _as: :r })
+
+      assert_equal [comment.post.author], expected
+      assert_equal ["r_join_2", "r_join", "r"], relation.arel.join_sources.map { |join| join.left.name }
+
+      assert_equal expected, relation.where(r_join: { label: "child" }).to_a
+      assert_equal expected, relation.where("r_join.label": :child).to_a
+      assert_equal expected, relation.where(r_join: { label: "child" }, r_join_2: { text: comment.post.body }).to_a
+      assert_empty relation.where(r_join: { label: "child" }).where.not(r_join_2: { text: comment.post.body })
+      assert_equal ["child"], relation.where(r_join: { id: comment.id }).pluck("r_join.label")
+      assert_equal relation.to_sql, relation.where(r_join: { label: "child" }).unscope(where: "r_join.label").to_sql
+    end
+
+    def test_where_on_the_tables_an_explicit_join_alias_goes_through_before_the_join_raises
+      [
+        Author.where(r_join: { label: "child" }),
+        Author.where.not("r_join.label": "child"),
+        Author.group(:id).having(r_join: { label: "child" }),
+      ].each do |relation|
+        relation = relation.joins(ratings: { _as: :r })
+
+        error = assert_raises(ArgumentError) { relation.to_sql }
+        assert_match(/'r_join\.label' was built before 'r_join' was joined with `_as`/, error.message)
+      end
+
+      error = assert_raises(ArgumentError) do
+        Author.where(r_join_2: { text: "hello" }).joins(ratings: { _as: :r }).to_sql
+      end
+      assert_match(/'r_join_2\.text' was built before 'r_join_2' was joined with `_as`/, error.message)
+    end
+
+    def test_having_group_order_select_and_pluck_on_the_tables_an_explicit_join_alias_goes_through
+      comment = ratings(:normal_comment_rating).comment
+      comment.update_columns(label: "child")
+      relation = Author.joins(ratings: { _as: :r })
+      rated = relation.where(r_join: { id: comment.id })
+
+      assert_equal({ "child" => 1 }, relation.group(r_join: :label).having(r_join: { label: "child" }).count)
+      assert_equal comment.post.author, relation.order(r_join: { label: :desc }).first
+      assert_equal comment.post.author, relation.order("r_join.label" => :desc).first
+      assert_equal [comment.post.title], rated.select(r_join_2: [:title]).map(&:title)
+      assert_equal [["child", comment.post_id]], rated.pluck(r_join: [:label, :post_id])
+    end
+
+    def test_rewhere_and_unscope_where_on_the_tables_an_explicit_join_alias_goes_through
+      relation = Author.joins(ratings: { _as: :r })
+      conditions = relation.where(r_join: { label: "child" })
+
+      assert_equal relation.where(r_join: { label: "default" }).to_sql,
+        conditions.rewhere(r_join: { label: "default" }).to_sql
+      assert_equal relation.to_sql, conditions.unscope(where: { r_join: :label }).to_sql
+    end
+
+    def test_arel_and_string_conditions_on_an_explicit_join_alias_before_the_join_are_used_as_written
+      parent = comment_with_a_child_labelled_child
+      kids = Arel::Table.new(name: "kids")
+
+      assert_equal [parent], Comment.where(kids[:label].eq(1)).joins(children: { _as: :kids }).to_a
+      assert_equal [parent], Comment.where("kids.label = 1").joins(children: { _as: :kids }).to_a
+    end
+
+    def test_order_and_select_on_an_explicit_join_alias_before_the_join_are_used_as_written
+      parent = comment_with_a_child_labelled_child
+      relation = Comment.order("kids.id").select("comments.*", kids: [:label]).joins(children: { _as: :kids })
+
+      assert_equal [parent], relation.to_a
+    end
+
+    def test_rewhere_on_an_explicit_join_alias
+      relation = Post.joins(author: { _as: :writer }).where(writer: { name: "David" })
+
+      assert_equal Post.where(author_id: authors(:mary).id).order(:id).to_a,
+        relation.rewhere(writer: { name: "Mary" }).order(:id).to_a
+    end
+
+    def test_or_on_an_explicit_join_alias
+      relation = Post.joins(author: { _as: :writer })
+      david_or_mary = relation.where(writer: { name: "David" }).or(relation.where(writer: { name: "Mary" }))
+
+      assert_equal Post.where(author_id: [authors(:david).id, authors(:mary).id]).order(:id).to_a,
+        david_or_mary.order(:id).to_a
+    end
+
+    def test_unscope_where_on_an_explicit_join_alias
+      relation = Post.joins(author: { _as: :writer })
+      conditions = relation.where(writer: { name: "David" }, type: "SpecialPost")
+
+      assert_equal relation.where(type: "SpecialPost").to_sql, conditions.unscope(where: "writer.name").to_sql
+      assert_equal relation.where(type: "SpecialPost").to_sql, conditions.unscope(where: { writer: :name }).to_sql
+    end
+
+    private
+      def comment_with_a_child_labelled_child
+        child = Comment.where.not(parent_id: nil).sole
+        child.update_columns(label: "child")
+        child.parent
+      end
   end
 end

@@ -6,6 +6,23 @@ module ActiveRecord
   module Associations
     # Keeps track of table aliases for ActiveRecord::Associations::JoinDependency
     class AliasTracker # :nodoc:
+      # What a name has in place of a count once it is reserved for a join with
+      # an explicit alias: the alias the name is made from, which is the name
+      # itself unless it is for a table a through association goes through,
+      # and the association that is joined. It is kept in the aliases
+      # themselves, since they are all that is shared with the tracker of the
+      # joins in an association scope.
+      Reservation = Data.define(:name, :alias_name, :association_name) do
+        def derived?
+          name != alias_name
+        end
+
+        def to_s
+          derived? ? "'#{name}' made from the alias '#{alias_name}'" : "'#{name}'"
+        end
+      end
+      private_constant :Reservation
+
       def self.create(pool, initial_table, joins, aliases = nil)
         pool.with_connection do |connection|
           if joins.empty?
@@ -20,7 +37,7 @@ module ActiveRecord
               h[k] = initial_count_for(connection, k, joins)
             }
           end
-          aliases[initial_table] = 1
+          aliases[initial_table] = 1 unless aliases.fetch(initial_table, nil).is_a?(Reservation)
           new(connection.table_alias_length, aliases)
         end
       end
@@ -56,20 +73,33 @@ module ActiveRecord
       end
 
       def aliased_table_for(arel_table, table_name = nil)
+        requested = table_name
         table_name ||= arel_table.name
+        count = aliases[table_name]
 
-        if aliases[table_name] == 0
+        if count == 0
           # If it's zero, we can have our table_name
           aliases[table_name] = 1
           arel_table = arel_table.alias(table_name) if arel_table.name != table_name
         else
+          # A requested name that is reserved is taken, like any other name in
+          # use. The name of the table itself is the one the join is written
+          # with, so there is no other name to fall back to.
+          raise_reserved(count) if !requested && count.is_a?(Reservation)
+
           # Otherwise, we need to use an alias
           aliased_name = table_alias_for(yield)
 
           # Update the count
-          count = aliases[aliased_name] += 1
+          count = aliases[aliased_name]
+          raise_reserved(count) if count.is_a?(Reservation)
+          count = aliases[aliased_name] = count + 1
 
-          aliased_name = "#{truncate(aliased_name)}_#{count}" if count > 1
+          if count > 1
+            aliased_name = "#{truncate(aliased_name)}_#{count}"
+            reservation = aliases.fetch(aliased_name, nil)
+            raise_reserved(reservation) if reservation.is_a?(Reservation)
+          end
 
           arel_table = arel_table.alias(aliased_name)
         end
@@ -77,9 +107,55 @@ module ActiveRecord
         arel_table
       end
 
+      # Reserves `name` for the join of the association `association_name`
+      # that is given the explicit alias `alias_name`. The name is the alias,
+      # or a name made from it for a table a through association goes through.
+      # It is used as it is, so it must be free: it is never suffixed or
+      # truncated.
+      def reserve(name, alias_name, association_name)
+        reservation = Reservation.new(name, alias_name, association_name)
+
+        if name.length > @table_alias_length
+          raise ArgumentError,
+            "The table alias #{reservation} is longer than the #{@table_alias_length} characters the database allows."
+        end
+
+        # Reading the count also counts the string joins and the Arel joins
+        # that use the name.
+        count = aliases[name]
+
+        if count.is_a?(Reservation)
+          raise_given_more_than_once(reservation, count)
+        elsif count != 0
+          raise ArgumentError, "The table alias #{reservation} is already the name of a table in the query."
+        end
+
+        aliases[name] = reservation
+      end
+
       attr_reader :aliases
 
       private
+        def raise_reserved(reservation)
+          raise ArgumentError,
+            "The table alias #{reservation} given with `_as` is also the name of another joined table. " \
+            "Give one of the two joins a different alias."
+        end
+
+        def raise_given_more_than_once(*reservations)
+          message = "The table alias '#{reservations.first.name}' is given to more than one join."
+
+          # The name was not given as it is for a table a through association
+          # goes through, so say where it comes from.
+          if (derived = reservations.find(&:derived?))
+            message = "#{message.chomp(".")}: it is also the name made from the alias '#{derived.alias_name}' " \
+              "for a table that the association '#{derived.association_name}' goes through. " \
+              "Give one of the two joins a different alias."
+          end
+
+          raise ArgumentError, message
+        end
+
         def table_alias_for(table_name)
           table_name[0...@table_alias_length].tr(".", "_")
         end
