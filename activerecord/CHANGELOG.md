@@ -1,3 +1,7 @@
+*   Implement `ActiveRecord::AttributeMethods::Query` in terms of `ActiveModel::AttributeMethods::Query`
+
+    *Sean Doyle*
+
 *   Restore a savepoint when `reconnect!` loses the connection while sending its `SAVEPOINT`.
 
     The `SAVEPOINT` marked its own transaction as dirty, so the retry of
