@@ -1,3 +1,13 @@
+*   Fix `parallelize_teardown` blocks running against discarded connection pools.
+
+    Since 8.1.4, Active Record discarded every connection pool before the
+    application's `parallelize_teardown` blocks ran, so a block that used the
+    database raised. The parent process also ran those blocks again, with no
+    worker number. They now run only in the workers, with usable pools, and the
+    parent discards its pools after the workers have exited.
+
+    *Alan Lacerda*
+
 *   Raise instead of dropping a transaction that already sent queries when `verify!` reconnects.
 
     On a lost connection, `verify!` and `reconnect!(restore_transactions: true)`
