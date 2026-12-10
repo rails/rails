@@ -58,7 +58,7 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
             assert_equal "price > discounted_price", constraint.expression
           end
 
-          if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+          if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && (!@connection.mariadb? || @connection.database_version >= "11.1")
             begin
               @connection.add_check_constraint(:constraint_test, <<~SQL,
                 json_schema_valid(_utf8mb4'\n        {\n          "oneOf": [\n            {\n              "type": "null"\n            },\n            {\n              "type": "array",\n              "minItems": 1,\n              "items": {\n                "type": "integer",\n                "minimum": 0\n              }\n            }\n          ]\n        }',`options`)
