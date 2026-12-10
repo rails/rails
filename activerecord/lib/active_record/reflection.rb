@@ -23,37 +23,27 @@ module ActiveRecord
       end
 
       def add_reflection(ar, name, reflection)
-        ar.clear_reflections_cache
         name = name.to_sym
-        ar._reflections = ar._reflections.except(name).merge!(name => reflection).freeze
 
-        # Subclasses that defined an association of their own hold a copy of
-        # the reflections, and every subclass may have cached them, so pass
-        # the new one down unless a subclass defines that name itself.
-        ar.descendants.each do |subclass|
-          subclass.clear_reflections_cache
-          next if subclass._reflections.equal?(subclass.superclass._reflections)
+        ar.clear_reflections_cache
+        ar.descendants.each(&:clear_reflections_cache)
 
-          existing = subclass._reflections[name]
-          next if existing && existing.active_record < ar
+        ActiveSupport::ClassAttribute.update(ar, :_reflections) do |reflections|
+          existing = reflections[name]
+          next reflections if existing && existing.active_record < ar
 
-          subclass._reflections = subclass._reflections.except(name).merge!(name => reflection).freeze
+          reflections.except(name).merge!(name => reflection).freeze
         end
       end
 
       def add_aggregate_reflection(ar, name, reflection)
         name = name.to_sym
-        ar.aggregate_reflections = ar.aggregate_reflections.merge(name => reflection).freeze
 
-        # Like associations, pass the new aggregation down to subclasses that
-        # hold their own copy, unless a subclass defines that name itself.
-        ar.descendants.each do |subclass|
-          next if subclass.aggregate_reflections.equal?(subclass.superclass.aggregate_reflections)
+        ActiveSupport::ClassAttribute.update(ar, :aggregate_reflections) do |reflections|
+          existing = reflections[name]
+          next reflections if existing && existing.active_record < ar
 
-          existing = subclass.aggregate_reflections[name]
-          next if existing && existing.active_record < ar
-
-          subclass.aggregate_reflections = subclass.aggregate_reflections.merge(name => reflection).freeze
+          reflections.merge(name => reflection).freeze
         end
       end
 

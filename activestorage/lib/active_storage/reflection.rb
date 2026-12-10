@@ -31,15 +31,12 @@ module ActiveStorage
     module ReflectionExtension # :nodoc:
       def add_attachment_reflection(model, name, reflection)
         name = name.to_s
-        model.attachment_reflections = model.attachment_reflections.merge(name => reflection)
 
-        model.descendants.each do |subclass|
-          next if subclass.attachment_reflections.equal?(subclass.superclass.attachment_reflections)
+        ActiveSupport::ClassAttribute.update(model, :attachment_reflections) do |reflections|
+          existing = reflections[name]
+          next reflections if existing && existing.active_record < model
 
-          existing = subclass.attachment_reflections[name]
-          next if existing && existing.active_record < model
-
-          subclass.attachment_reflections = subclass.attachment_reflections.merge(name => reflection)
+          reflections.merge(name => reflection)
         end
       end
 

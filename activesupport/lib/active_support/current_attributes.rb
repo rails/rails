@@ -139,17 +139,12 @@ module ActiveSupport
           end
         end
 
-        self.defaults = no_default ? defaults.except(*names) : defaults.merge(names.index_with { default })
-
-        descendants.each do |subclass|
-          next if subclass.defaults.equal?(subclass.superclass.defaults)
-
+        ActiveSupport::ClassAttribute.update(self, :defaults) do |defaults, klass|
           inherited = names.reject do |name|
-            subclass.ancestors.any? { |klass| klass < self && klass.send(:attribute_declared?, name) }
+            klass.ancestors.any? { |ancestor| ancestor < self && ancestor.send(:attribute_declared?, name) }
           end
-          next if inherited.empty?
 
-          subclass.defaults = no_default ? subclass.defaults.except(*inherited) : subclass.defaults.merge(inherited.index_with { default })
+          no_default ? defaults.except(*inherited) : defaults.merge(inherited.index_with { default })
         end
       end
 
