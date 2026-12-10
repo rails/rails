@@ -1216,6 +1216,42 @@ module ActiveRecord
         assert_reconnect_restores_transaction_stack { |connection| drop_configure_query_once(connection) }
       end
 
+      test "reconnect! restores a materialized transaction from inside a nested transaction that restarts it" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        connection.begin_transaction
+        connection.begin_transaction
+        assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+        connection.materialize_transactions
+
+        connection.reconnect!(restore_transactions: true)
+
+        assert_equal 2, connection.open_transactions
+        assert_predicate connection.current_transaction, :materialized?
+        assert raw_transaction_open?(connection)
+      ensure
+        connection&.disconnect!
+      end
+
+      test "rollback after a reconnect inside a nested transaction that restarts its parent does not commit" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        count = "SELECT COUNT(*) FROM posts"
+        before = connection.select_value(count)
+
+        connection.transaction do
+          connection.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+            connection.materialize_transactions
+            connection.reconnect!(restore_transactions: true)
+          end
+          connection.insert("INSERT INTO posts (title, body) VALUES ('nested', 'reconnect')")
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal before, connection.select_value(count)
+      ensure
+        connection&.disconnect!
+      end
+
       test "rollback after configure_connection lost the connection does not commit" do
         assert_rollback_after_reconnect_does_not_commit { |connection| fail_configure_once(connection) }
       end
