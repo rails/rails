@@ -139,18 +139,8 @@ module ActionView
       # label_text :post, :published, value: false
       # # => "Draft"
       # ```
-      def label_text(object_name, method_name, object: nil, value: nil, strip_tags: true)
-        object_name, method_name = object_name.to_s, method_name.to_s
-        object ||= instance_values[object_name]
-
-        method_and_value = value.to_s.present? ? "#{method_name}.#{value}" : method_name
-
-        content ||= Tags::Translator
-          .new(object, object_name, method_and_value, scope: "helpers.label")
-          .translate
-        content ||= method_name.humanize
-
-        strip_tags ? self.strip_tags(content) : content
+      def label_text(object_name, method_name, object: nil, value: nil)
+        Tags::Label.new(object_name, method_name, self, object: object, value: value).translation
       end
 
       # Generate an HTML `name` attribute value for the given name and

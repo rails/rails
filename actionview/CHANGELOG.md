@@ -13,6 +13,9 @@
     end
     ```
 
+    `label` with `value: false` now looks up its translation under the
+    `false` key, the way `value: true` already did.
+
     *Sean Doyle*
 
 *   Fix `token_list` and `class_names` raising `ArgumentError` on values whose

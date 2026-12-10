@@ -2045,10 +2045,8 @@ module ActionView
       #   # => "Draft"
       # end
       # ```
-      def label_text(method, value: nil, strip_tags: true)
-        object_name = @options.fetch(:as) { @object_name }
-
-        @template.label_text(object_name, method, object: @object, value: value, strip_tags: strip_tags)
+      def label_text(method, value: nil)
+        @template.label_text(@object_name, method, object: @object, value: value)
       end
 
       ##

@@ -337,6 +337,15 @@ class FormHelperTest < ActionView::TestCase
     )
   end
 
+  def test_label_with_false_value
+    I18n.with_locale :label do
+      assert_dom_equal(
+        %{<label for="post_published_false">Draft</label>},
+        label(:post, :published, value: false)
+      )
+    end
+  end
+
   def test_label_for_radio_buttons_with_value
     assert_dom_equal(
       '<label for="post_title_great_title">The title goes here</label>',
@@ -1944,12 +1953,12 @@ class FormHelperTest < ActionView::TestCase
     end
   end
 
-  def test_label_text_with_html
+  def test_label_text_is_not_html_safe
     I18n.with_locale :label do
-      assert_equal(
-        "Write entire text here",
-        label_text(:post, :body_html)
-      )
+      text = label_text(:post, :body_html)
+
+      assert_equal %{Write entire text <a href="/">here</a>}, text
+      assert_not_predicate text, :html_safe?
     end
   end
 
