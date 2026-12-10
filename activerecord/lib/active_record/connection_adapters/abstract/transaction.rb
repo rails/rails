@@ -741,6 +741,8 @@ module ActiveRecord
       @association_depth = ObjectSpace::WeakKeyMap.new
 
       def self.association_depth(model, stack: [])
+        return 0 unless model.respond_to?(:reflect_on_all_associations)
+
         @association_depth[model] ||= begin
           depths = model.reflect_on_all_associations(:belongs_to).filter_map do |belonging|
             next unless belonging.options[:touch]
@@ -776,10 +778,14 @@ module ActiveRecord
         end
 
         def by_table(other)
-          (object.class.table_name <=> other.object.class.table_name).nonzero?
+          table_name = object.class.respond_to?(:table_name) ? object.class.table_name.to_s : ""
+          other_table_name = other.object.class.respond_to?(:table_name) ? other.object.class.table_name.to_s : ""
+          (table_name <=> other_table_name).nonzero?
         end
 
         def by_id(other)
+          return 0 unless object.respond_to?(:id) && other.object.respond_to?(:id)
+
           (object.id <=> other.object.id) || 0
         end
     end

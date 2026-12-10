@@ -1828,4 +1828,21 @@ class ConcurrentTransactionTest < ActiveRecord::TestCase
     end
     assert topic2.persisted?
   end
+
+  def test_add_transaction_record_with_custom_non_active_record_object
+    events = []
+    custom_record = Class.new do
+      define_method(:before_committed!) { events << :before_committed }
+      define_method(:committed!) { |should_run_callbacks: true| events << :committed if should_run_callbacks }
+      define_method(:rolledback!) { |force_restore_state: false, should_run_callbacks: true| }
+      define_method(:trigger_transactional_callbacks?) { true }
+    end.new
+
+    Topic.transaction do
+      Topic.create!(title: "With custom record")
+      Topic.lease_connection.add_transaction_record(custom_record)
+    end
+
+    assert_equal [:before_committed, :committed], events
+  end
 end
