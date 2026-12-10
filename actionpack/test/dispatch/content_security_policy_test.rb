@@ -680,17 +680,13 @@ end
 
 class ContentSecurityPolicyReportOnlyIntegrationTest < ActionDispatch::IntegrationTest
   class PolicyController < ActionController::Base
-    content_security_policy_report_only only: [:override_with_block, :override_both_with_block, :override_with_block_disable_csp] do |p|
+    content_security_policy_report_only only: :override_with_block do |p|
       p.default_src "https://other.domain.com"
-    end
-
-    content_security_policy only: [:override_both_with_block] do |p|
-      p.default_src "https://new.domain.com"
     end
 
     content_security_policy_report_only(false, only: :disable_cspro_with_bool)
 
-    content_security_policy(false, only: [:disable_csp_with_bool, :override_with_block_disable_csp])
+    content_security_policy(false, only: :disable_csp_with_bool)
 
     def index
       head :ok
@@ -707,14 +703,6 @@ class ContentSecurityPolicyReportOnlyIntegrationTest < ActionDispatch::Integrati
     def override_with_block
       head :ok
     end
-
-    def override_with_block_disable_csp
-      head :ok
-    end
-
-    def override_both_with_block
-      head :ok
-    end
   end
 
   ROUTES = ActionDispatch::Routing::RouteSet.new
@@ -724,8 +712,6 @@ class ContentSecurityPolicyReportOnlyIntegrationTest < ActionDispatch::Integrati
       get "/disable-cspro-with-bool", to: "policy#disable_cspro_with_bool"
       get "/disable-csp-with-bool", to: "policy#disable_csp_with_bool"
       get "/override-with-block", to: "policy#override_with_block"
-      get "/override-with-block-and-disable-csp", to: "policy#override_with_block_disable_csp"
-      get "/override-both-with-block", to: "policy#override_both_with_block"
     end
   end
 
@@ -742,7 +728,7 @@ class ContentSecurityPolicyReportOnlyIntegrationTest < ActionDispatch::Integrati
       env["action_dispatch.content_security_policy"] = POLICY
       env["action_dispatch.content_security_policy_nonce_generator"] = proc { "iyhD0Yc0W+c=" }
       env["action_dispatch.content_security_policy_report_only"] = true
-      env["action_dispatch.show_exceptions"] = false
+      env["action_dispatch.show_exceptions"] = :none
 
       @app.call(env)
     end
@@ -781,28 +767,12 @@ class ContentSecurityPolicyReportOnlyIntegrationTest < ActionDispatch::Integrati
     assert_nil response.headers["Content-Security-Policy-Report-Only"]
   end
 
-  def test_overrides_with_block_content_security_policy_report_only_header
-    get "/override-with-block"
-    assert_response :success
+  def test_overriding_with_block_raises_when_policy_is_sent_as_report_only
+    error = assert_raises(ArgumentError) do
+      get "/override-with-block"
+    end
 
-    assert_equal "default-src https://other.domain.com", response.headers["Content-Security-Policy-Report-Only"]
-    assert_equal "default-src 'self'", response.headers["Content-Security-Policy"]
-  end
-
-  def test_overrides_with_block_and_disable_content_security_policy_report_only_header
-    get "/override-with-block-and-disable-csp"
-    assert_response :success
-
-    assert_equal "default-src https://other.domain.com", response.headers["Content-Security-Policy-Report-Only"]
-    assert_nil response.headers["Content-Security-Policy"]
-  end
-
-  def test_overrides_with_block_both_content_security_policy_headers
-    get "/override-both-with-block"
-    assert_response :success
-
-    assert_equal "default-src https://other.domain.com", response.headers["Content-Security-Policy-Report-Only"]
-    assert_equal "default-src https://new.domain.com", response.headers["Content-Security-Policy"]
+    assert_match "content_security_policy_report_only can't take a block", error.message
   end
 end
 

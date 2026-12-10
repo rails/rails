@@ -77,6 +77,15 @@ module ActionController # :nodoc:
           if !enabled
             request.content_security_policy_report_only = false
           elsif block_given?
+            # `true` sends the enforced policy as report-only, so a separate report-only
+            # policy would start enforcing it again.
+            if request.content_security_policy_report_only && !report_only_policy
+              raise ArgumentError, "content_security_policy_report_only can't take a block " \
+                "when the Content-Security-Policy is sent as report-only (" \
+                "config.content_security_policy_report_only = true). Define the report-only " \
+                "policy with a block in config.content_security_policy_report_only instead."
+            end
+
             policy = current_content_security_policy_report_only
             instance_exec(policy, &block)
             request.content_security_policy_report_only = policy
