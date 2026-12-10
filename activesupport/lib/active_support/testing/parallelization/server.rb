@@ -15,6 +15,7 @@ module ActiveSupport
           @distributor = distributor
           @active_workers = Concurrent::Map.new
           @worker_pids = Concurrent::Map.new
+          @worker_exit_statuses = Concurrent::Map.new
           @in_flight = Concurrent::Map.new
           @worker_errors = Concurrent::Array.new
           @reporter = nil
@@ -100,6 +101,28 @@ module ActiveSupport
           end
         end
 
+        # Waits for the worker process +pid+ (without blocking when +flags+ is
+        # Process::WNOHANG) and returns whether it has exited. Every worker
+        # is reaped here, so its exit status is kept for #worker_exit_status
+        # whichever wait reaps it first.
+        def reap_worker(pid, flags = 0)
+          return true if @worker_exit_statuses.key?(pid)
+
+          if result = Process.waitpid2(pid, flags)
+            @worker_exit_statuses[pid] = result.last
+            true
+          end
+        rescue Errno::ECHILD
+          # Not a child of this process, so its exit status is unknown.
+          @worker_exit_statuses[pid] = nil
+          true
+        end
+
+        # The Process::Status of a worker reaped by #reap_worker, or nil.
+        def worker_exit_status(pid)
+          @worker_exit_statuses[pid]
+        end
+
         def remove_dead_workers(dead_pids)
           dead_pids.each do |dead_pid|
             if worker_id = @worker_pids.key(dead_pid)
@@ -132,6 +155,7 @@ module ActiveSupport
           wait_for_active_workers
 
           @in_flight.values.each do |(klass, name, reporter)|
+            @reporter = reporter
             result = Minitest::Result.from(klass.new(name))
             error = RuntimeError.new("result not reported")
             error.set_backtrace([""])
@@ -158,9 +182,7 @@ module ActiveSupport
 
           def reap_dead_workers
             dead_pids = @worker_pids.values.select do |pid|
-              Process.waitpid(pid, Process::WNOHANG)
-            rescue Errno::ECHILD
-              true
+              reap_worker(pid, Process::WNOHANG)
             end
 
             remove_dead_workers(dead_pids)

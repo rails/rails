@@ -1,3 +1,14 @@
+*   Fix parallel tests passing when a worker exits with a non-zero status.
+
+    A worker whose `parallelize_teardown` raised an exception that is not a
+    `StandardError` (a failed assertion, `NotImplementedError`), called
+    `exit!`, or was killed after recording its last result, exited without
+    reporting a failure, and the run passed. The parent now keeps each
+    worker's exit status when it reaps it, and records a non-zero one as a
+    failed `parallelize_teardown` result, so the run fails.
+
+    *Rafael Mendonça França*
+
 *   Fix parallel tests hanging forever when a worker dies with tests left in its queue.
 
     When a worker process was killed (a segfault or the OOM killer) while tests

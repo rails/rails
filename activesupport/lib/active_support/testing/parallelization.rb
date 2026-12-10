@@ -66,19 +66,23 @@ module ActiveSupport
       end
 
       def shutdown
-        dead_worker_pids = @worker_pool.filter_map do |pid|
-          Process.waitpid(pid, Process::WNOHANG)
-        rescue Errno::ECHILD
-          pid
+        dead_worker_pids = @worker_pool.select do |pid|
+          @queue_server.reap_worker(pid, Process::WNOHANG)
         end
         @queue_server.remove_dead_workers(dead_worker_pids)
 
         begin
           @queue_server.shutdown
           @worker_pool.each do |pid|
-            Process.waitpid(pid)
-          rescue Errno::ECHILD
-            nil
+            @queue_server.reap_worker(pid)
+          end
+
+          # A worker that exits with a non-zero status failed after its
+          # last result was recorded, without reporting why: an exception
+          # that is not a StandardError in its parallelize_teardown hooks,
+          # exit!, or a crash. Fail the run instead of passing silently.
+          @worker_pool.each_with_index do |pid, number|
+            report_failed_exit(number, @queue_server.worker_exit_status(pid))
           end
 
           # All workers have exited by now, so every cleanup failure has
@@ -90,6 +94,15 @@ module ActiveSupport
           Parallelization.run_cleanup_hooks.each(&:call)
         end
       end
+
+      private
+        def report_failed_exit(worker_number, status)
+          return if status.nil? || status.success?
+
+          error = RuntimeError.new("worker exited unexpectedly (#{status})")
+          error.set_backtrace([""])
+          @queue_server.report_worker_error(worker_number, error)
+        end
     end
   end
 end
