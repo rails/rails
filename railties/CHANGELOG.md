@@ -1,3 +1,15 @@
+*   Pass the password reset token of the authentication generator as a query
+    parameter instead of a path segment.
+
+    The generated `passwords` route was `resources :passwords, param: :token`,
+    which put the token in `/passwords/<token>/edit`. Request paths are not
+    filtered in the `Started GET` log line, so the token was logged. Query
+    string values are filtered by `config.filter_parameters`, so the generator
+    now defines `resource :password` and links to `/password/edit?token=...`.
+    The `passwords_path` helper becomes `password_path`.
+
+    *saddestmartian*
+
 *   Match partial or complete route paths literally when searching the routes page, and return empty search results for a missing JSON query.
 
     *Andy Wang*
