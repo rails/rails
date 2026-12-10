@@ -5,25 +5,11 @@ module ActionView
     module Tags # :nodoc:
       class Label < Base # :nodoc:
         class LabelBuilder # :nodoc:
-          attr_reader :object
+          attr_reader :object, :translation
 
-          def initialize(template_object, object_name, method_name, object, tag_value)
-            @template_object = template_object
-            @object_name = object_name
-            @method_name = method_name
+          def initialize(object, translation)
             @object = object
-            @tag_value = tag_value
-          end
-
-          def translation
-            method_and_value = @tag_value.present? ? "#{@method_name}.#{@tag_value}" : @method_name
-
-            content ||= Translator
-              .new(object, @object_name, method_and_value, scope: "helpers.label")
-              .translate
-            content ||= @method_name.humanize
-
-            content
+            @translation = translation
           end
 
           def to_s
@@ -54,7 +40,8 @@ module ActionView
           options.delete("name")
           options.delete("namespace")
 
-          builder = LabelBuilder.new(@template_object, @object_name, @method_name, @object, tag_value)
+          translation = @template_object.label_text(@object_name, @method_name, object: @object, value: tag_value, strip_tags: false)
+          builder = LabelBuilder.new(@object, translation)
 
           content = if block_given?
             @template_object.capture(builder, &block)

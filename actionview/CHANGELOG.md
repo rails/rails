@@ -1,3 +1,20 @@
+*   Introduce `label_text` form helper
+
+    Generate the text-only label contents for a field:
+
+    ```ruby
+    # Helper method
+    label_text :article, :title # => "Title"
+
+    # FormBuilder method
+    fields model: @article do |form|
+      form.label :title         # => "<label for=\"article_title\">Title</label>"
+      form.label_text :title    # => "Title"
+    end
+    ```
+
+    *Sean Doyle*
+
 *   Fix `token_list` and `class_names` raising `ArgumentError` on values whose
     HTML character references decode to invalid UTF-8.
 
