@@ -990,6 +990,23 @@ class TransactionTest < ActiveRecord::TestCase
     end
   end if Topic.lease_connection.supports_savepoints?
 
+  def test_named_savepoint_survives_a_nested_transaction_rollback
+    @first.update!(approved: true)
+
+    Topic.transaction do
+      Topic.lease_connection.create_savepoint("first")
+
+      Topic.transaction(requires_new: true) do
+        @first.update!(approved: false)
+        raise ActiveRecord::Rollback
+      end
+
+      @first.update!(approved: false)
+      Topic.lease_connection.rollback_to_savepoint("first")
+      assert_predicate @first.reload, :approved?
+    end
+  end if Topic.lease_connection.supports_savepoints?
+
   def test_releasing_named_savepoints
     Topic.transaction do
       Topic.lease_connection.materialize_transactions

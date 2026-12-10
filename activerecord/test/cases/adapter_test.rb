@@ -1346,6 +1346,27 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "a retryable query that loses the connection after a named savepoint raises and does not commit" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        count = "SELECT COUNT(*) FROM posts"
+        before = connection.select_value(count)
+
+        connection.stub(:backoff, ->(_) { }) do
+          assert_raises(ActiveRecord::ConnectionFailed) do
+            connection.transaction do
+              connection.create_savepoint("first")
+              drop_query_once(connection, "SELECT 1 AS lost")
+              connection.select_all("SELECT 1 AS lost", allow_retry: true)
+              connection.insert("INSERT INTO posts (title, body) VALUES ('lost', 'named savepoint')")
+            end
+          end
+        end
+
+        assert_equal before, connection.select_value(count)
+      ensure
+        connection&.disconnect!
+      end
+
       test "reconnect! restores a savepoint once after a nested transaction rolled back before any query" do
         connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
         connection.begin_transaction(joinable: false)
@@ -1509,9 +1530,13 @@ module ActiveRecord
       end
 
       def drop_savepoint_once(connection)
+        drop_query_once(connection, "SAVEPOINT")
+      end
+
+      def drop_query_once(connection, sql)
         dropped = false
         connection.singleton_class.define_method(:perform_query) do |raw_connection, intent|
-          if !dropped && intent.processed_sql.start_with?("SAVEPOINT")
+          if !dropped && intent.processed_sql.start_with?(sql)
             dropped = true
             raise ActiveRecord::ConnectionFailed.new("connection dropped")
           end

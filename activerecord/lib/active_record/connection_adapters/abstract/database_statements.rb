@@ -659,7 +659,10 @@ module ActiveRecord
       end
 
       def begin_savepoint_transaction(name) # :nodoc:
-        create_savepoint(name)
+        # A transaction's own SAVEPOINT is transaction control: it must not dirty the
+        # transaction, or reconnect! could not restore it again if the SAVEPOINT is lost.
+        materialize_transactions
+        query_command("SAVEPOINT #{name}", "TRANSACTION", materialize_transactions: false)
       end
 
       def commit_savepoint_transaction(name) # :nodoc:
