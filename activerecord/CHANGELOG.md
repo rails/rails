@@ -1,3 +1,13 @@
+*   Fix `parallelize_teardown` blocks running against discarded connection pools.
+
+    Since 8.1.4, Active Record discarded every connection pool before the
+    application's `parallelize_teardown` blocks ran, so a block that used the
+    database raised. The parent process also ran those blocks again, with no
+    worker number. They now run only in the workers, with usable pools, and the
+    parent discards its pools after the workers have exited.
+
+    *Alan Lacerda*
+
 *   Restore a savepoint when `reconnect!` loses the connection while sending its `SAVEPOINT`.
 
     The `SAVEPOINT` marked its own transaction as dirty, so the retry of
