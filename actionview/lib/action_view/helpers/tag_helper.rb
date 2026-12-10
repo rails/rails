@@ -548,7 +548,12 @@ module ActionView
       #   token_list(nil, false, 123, "", "foo", { bar: true })
       #    # => "123 foo bar"
       def token_list(*args)
-        tokens = build_tag_values(*args).flat_map { |value| CGI.unescape_html(value.to_s).split(/\s+/) }.uniq
+        tokens = build_tag_values(*args).flat_map do |value|
+          value = value.to_s
+          unescaped = CGI.unescape_html(value)
+          value = unescaped if unescaped.valid_encoding?
+          value.split(/\s+/)
+        end.uniq
 
         safe_join(tokens, " ")
       end

@@ -586,6 +586,14 @@ class TagHelperTest < ActionView::TestCase
     end
   end
 
+  def test_token_list_and_class_names_keep_surrogate_character_references_verbatim
+    [:token_list, :class_names].each do |helper_method|
+      helper = ->(*arguments) { public_send(helper_method, *arguments) }
+
+      assert_equal "foo bar-&amp;#xD800;", helper.("foo", "bar-&#xD800;")
+    end
+  end
+
   def test_content_tag_with_data_attributes
     assert_dom_equal '<p data-number="1" data-string="hello" data-string-with-quotes="double&quot;quote&quot;party&quot;">limelight</p>',
       content_tag("p", "limelight", data: { number: 1, string: "hello", string_with_quotes: 'double"quote"party"' })
