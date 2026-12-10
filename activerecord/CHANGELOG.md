@@ -1,3 +1,12 @@
+*   Keep the enclosing `prevent_writes` when `connected_to` or `connected_to_all_shards`
+    swaps only the shard.
+
+    Writes inside `connected_to(shard:)` or `connected_to_all_shards` within
+    `while_preventing_writes` or `connected_to(..., prevent_writes: true)` now
+    raise `ActiveRecord::ReadOnlyError`.
+
+    *Asım Mirza Çiftler*
+
 *   Fix `encrypts` in a subclass adding the attribute to the `encrypted_attributes`
     of its parent and siblings.
 
