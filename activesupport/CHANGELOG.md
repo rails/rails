@@ -1,3 +1,18 @@
+*   Add `Symbol` class support for inflections
+
+    New inflections include:
+
+    * `camelize` (and its `camelcase` alias)
+    * `dasherize`
+    * `underscore`
+
+    ```ruby
+    :firstName.underscore           # => :first_name
+    :first_name.camelcase(:lower)   # => :firstName
+    ```
+
+    *Sean Doyle*
+
 *   Fix parallel tests hanging forever when a worker stops early.
 
     A worker that left its loop with an exception other than `Interrupt`
