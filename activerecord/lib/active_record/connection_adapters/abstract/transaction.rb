@@ -598,7 +598,16 @@ module ActiveRecord
       def restore_transactions
         return false unless restorable?
 
-        @stack.each(&:restore!)
+        # Each restore! sends its own BEGIN or SAVEPOINT, in order. Keep create_savepoint
+        # from materializing the rest of the stack in the middle of it, and put back the
+        # guard we found: a restore can run inside materialize_transactions.
+        materializing = @materializing_transactions
+        @materializing_transactions = true
+        begin
+          @stack.each(&:restore!)
+        ensure
+          @materializing_transactions = materializing
+        end
 
         true
       end
