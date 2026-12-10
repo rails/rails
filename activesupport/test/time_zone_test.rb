@@ -909,9 +909,9 @@ class TimeZoneTest < ActiveSupport::TestCase
 
   def test_zone_match
     zone = ActiveSupport::TimeZone["Eastern Time (US & Canada)"]
-    assert zone =~ /Eastern/
-    assert zone =~ /New_York/
-    assert zone !~ /Nonexistent_Place/
+    assert_true zone =~ /Eastern/
+    assert_true zone =~ /New_York/
+    assert_false zone =~ /Nonexistent_Place/
   end
 
   def test_zone_match?
