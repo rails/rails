@@ -21,7 +21,7 @@ class FileUpdateCheckerTest < ActiveSupport::TestCase
     checker = new_checker(tmpfiles) { i += 1 }
     touch(tmpfiles)
 
-    assert checker.execute_if_updated
+    assert_true checker.execute_if_updated
     assert_equal 1, i
 
     original_last_update_at = checker.instance_variable_get(:@last_update_at)
@@ -37,12 +37,14 @@ class FileUpdateCheckerTest < ActiveSupport::TestCase
 
     assert_false checker.updated?, "Should not reload after time travel when state is preserved"
 
+    assert_false checker.execute_if_updated
+
     final_state = checker.instance_variable_get(:@last_update_at)
     assert_not_equal Time.at(0), final_state,
       "State should not be corrupted after time travel"
 
     touch(tmpfiles)
-    assert checker.execute_if_updated
+    assert_true checker.execute_if_updated
     assert_equal 3, i
   end
 end

@@ -49,6 +49,7 @@ module ActiveSupport
       @rotate_values << previous_value
     end
 
+    #: (String, ?on_rotation: (^() -> void)?) -> bool
     def secure_compare!(other_value, on_rotation: @on_rotation)
       if secure_compare(@value, other_value)
         true
