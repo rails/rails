@@ -107,10 +107,45 @@ class StrictLoadingTest < ActiveRecord::TestCase
     end
 
     # strict_loading is enabled for has_many through a belongs_to
-    assert_not developer.ship.strict_loading?
+    assert_predicate developer.ship, :strict_loading?
+    assert_predicate developer.ship, :strict_loading_n_plus_one_only?
     assert developer.ship.parts.all?(&:strict_loading?)
     assert_raises ActiveRecord::StrictLoadingViolationError do
       developer.ship.parts.first.trinkets.to_a
+    end
+  end
+
+  def test_strict_loading_n_plus_one_only_mode_does_not_apply_when_turned_off
+    developer = Developer.first
+    firm = Firm.create!(name: "NASA")
+    project = Project.create!(name: "Apollo", firm: firm)
+    developer.projects << project
+
+    developer.reload
+    developer.strict_loading!(false, mode: :n_plus_one_only)
+    assert_not_predicate developer, :strict_loading?
+
+    assert developer.projects.none?(&:strict_loading?)
+    assert_nothing_raised do
+      developer.projects.detect { |record| record.id == project.id }.firm
+    end
+  end
+
+  def test_strict_loading_n_plus_one_only_mode_does_not_apply_when_set_on_the_model
+    developer = Developer.first
+    firm = Firm.create!(name: "NASA")
+    project = Project.create!(name: "Apollo", firm: firm)
+    developer.projects << project
+
+    with_strict_loading_mode(Developer, :n_plus_one_only) do
+      developer = Developer.find(developer.id)
+      assert_not_predicate developer, :strict_loading?
+      assert_predicate developer, :strict_loading_n_plus_one_only?
+
+      assert developer.projects.none?(&:strict_loading?)
+      assert_nothing_raised do
+        developer.projects.detect { |record| record.id == project.id }.firm
+      end
     end
   end
 
@@ -773,6 +808,16 @@ class StrictLoadingTest < ActiveRecord::TestCase
   end
 
   private
+    def with_strict_loading_mode(model, mode)
+      previous_strict_loading_mode = model.strict_loading_mode
+
+      model.strict_loading_mode = mode
+
+      yield
+    ensure
+      model.strict_loading_mode = previous_strict_loading_mode
+    end
+
     def with_strict_loading_by_default(model)
       previous_strict_loading_by_default = model.strict_loading_by_default
 

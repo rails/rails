@@ -126,8 +126,12 @@ module ActiveRecord
       end
 
       def set_strict_loading(record)
-        if owner.strict_loading_n_plus_one_only? && reflection.macro == :has_many
-          record.strict_loading!
+        if owner.strict_loading? && owner.strict_loading_n_plus_one_only?
+          if reflection.macro == :has_many
+            record.strict_loading!
+          else
+            record.strict_loading!(mode: :n_plus_one_only)
+          end
         else
           record.strict_loading!(false, mode: owner.strict_loading_mode)
         end
