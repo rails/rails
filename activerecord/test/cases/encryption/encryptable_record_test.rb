@@ -608,6 +608,14 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_not_predicate book, :paperback?
   end
 
+  test "encryption wraps the enum whichever is declared first" do
+    [EncryptedBookWithEnumFirst, EncryptedBookWithEnumSecond].each do |klass|
+      type = klass.type_for_attribute(:format)
+      assert_instance_of ActiveRecord::Encryption::EncryptedAttributeType, type
+      assert_instance_of ActiveRecord::Enum::EnumType, type.cast_type
+    end
+  end
+
   test "encryption methods work when encrypts is declared before enum" do
     book = EncryptedBookWithEnumSecond.create!(format: :hardcover)
     assert book.encrypted_attribute?(:format)
