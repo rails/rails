@@ -1,3 +1,13 @@
+*   Stop reporting ERB syntax errors on lines past the end of the template.
+
+    When Ruby only notices a mistake at the end of a template, as with
+    `<%= foo( %>` or a stray `<% end %>`, it reports a line of the method compiled
+    around the template. The error page then showed that line number with an empty
+    source pane. It now shows the end of the template, and the message says to look
+    earlier for the mistake.
+
+    *Islam Elsayed*
+
 *   Fix threads and fibers started during a request changing the locale of the request.
 
     With i18n 1.15 and later, they inherit a copy of `ActionView::I18nProxy`,
