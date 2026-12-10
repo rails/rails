@@ -396,6 +396,10 @@ module ActiveRecord
 
       delegate :materialize!, :materialized?, :restart, to: :@parent
 
+      def restore!
+        # It has no BEGIN of its own to restore: its parent restores it.
+      end
+
       def rollback
         @state.rollback!
         @parent.restart
