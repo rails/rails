@@ -152,15 +152,17 @@ class ActiveStorage::Blob < ActiveStorage::Record
       end
     end
 
-    # Concatenate multiple blobs into a single "composed" blob.
+    # Concatenate multiple blobs into a single "composed" blob. The blob instance is going to
+    # be saved before the composed file is written to the service, so a failed save writes nothing.
     def compose(blobs, key: nil, filename:, content_type: nil, metadata: nil)
       raise ActiveRecord::RecordNotSaved, "All blobs must be persisted." if blobs.any?(&:new_record?)
 
       content_type ||= blobs.pluck(:content_type).compact.first
 
       new(key: key, filename: filename, content_type: content_type, metadata: metadata, byte_size: blobs.sum(&:byte_size)).tap do |combined_blob|
-        combined_blob.compose(blobs.pluck(:key))
+        combined_blob.composed = true
         combined_blob.save!
+        combined_blob.compose(blobs.pluck(:key))
       end
     end
 
@@ -278,7 +280,6 @@ class ActiveStorage::Blob < ActiveStorage::Record
   end
 
   def compose(keys) # :nodoc:
-    self.composed = true
     service.compose(keys, key, **service_metadata)
   end
 
