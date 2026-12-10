@@ -1,3 +1,12 @@
+*   Restore a savepoint when `reconnect!` loses the connection while sending its `SAVEPOINT`.
+
+    The `SAVEPOINT` marked its own transaction as dirty, so the retry of
+    `reconnect!` restored no transaction and returned with none open. Writes
+    inside the `transaction` blocks were then committed at once, and a rollback
+    of those blocks did not undo them.
+
+    *Rafael Mendonça França*
+
 *   Don't re-send a retryable query after its `retry_deadline` has passed.
 
     A query that failed with a connection error was re-sent once the reconnect
