@@ -50,6 +50,24 @@ class ServerTest < ActiveSupport::TestCase
     assert_not server.active_workers?  # all workers gone
   end
 
+  test "server removes a worker registered after it stopped once its process is gone" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    distributor = ActiveSupport::Testing::Parallelization::SharedQueueDistributor.new
+    server = ActiveSupport::Testing::Parallelization::Server.new(distributor: distributor)
+    pid = fork { exit!(0) }
+
+    # The parent may register a worker it forked after the worker stopped.
+    server.start_worker("worker-1", pid)
+    server.stop_worker("worker-1")
+    server.start_worker("worker-1", pid)
+    assert server.active_workers?
+
+    Timeout.timeout(5, Minitest::Assertion, "Expected shutdown to not hang") { server.shutdown }
+    assert_not server.active_workers?
+    assert_predicate server.worker_exit_status(pid), :success?
+  end
+
   test "record_worker_errors records worker errors as failed results" do
     distributor = ActiveSupport::Testing::Parallelization::SharedQueueDistributor.new
     server = ActiveSupport::Testing::Parallelization::Server.new(distributor: distributor)

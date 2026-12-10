@@ -52,8 +52,18 @@ module ActiveSupport
 
       def start
         before_fork
-        @worker_pool = @worker_count.times.map do |worker|
-          Worker.new(worker, @url).start
+        @worker_pool = @worker_count.times.map do |number|
+          worker = Worker.new(number, @url)
+          pid = worker.start
+
+          # Register the worker from its fork, not only once it calls
+          # start_worker itself: a worker that dies before that call would
+          # otherwise be unknown to the server, which then waits forever for
+          # the tests in its queue. The worker may have called start_worker,
+          # or died, by now, so this registration is idempotent, and a dead
+          # pid is reaped while the server waits.
+          @queue_server.start_worker(worker.id, pid)
+          pid
         end
       end
 

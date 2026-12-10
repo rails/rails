@@ -4,6 +4,8 @@ module ActiveSupport
   module Testing
     class Parallelization # :nodoc:
       class Worker
+        attr_reader :id
+
         def initialize(number, url)
           @id = SecureRandom.uuid
           @number = number
