@@ -113,20 +113,22 @@ module ActiveSupport
         end
     end
 
-    SECONDS_PER_MINUTE = 60
-    SECONDS_PER_HOUR   = 3600
-    SECONDS_PER_DAY    = 86400
-    SECONDS_PER_WEEK   = 604800
-    SECONDS_PER_MONTH  = 2629746  # 1/12 of a gregorian year
-    SECONDS_PER_YEAR   = 31556952 # length of a gregorian year (365.2425 days)
+    SECONDS_PER_MINUTE  = 60
+    SECONDS_PER_HOUR    = 3600
+    SECONDS_PER_DAY     = 86400
+    SECONDS_PER_WEEK    = 604800
+    SECONDS_PER_MONTH   = 2629746  # 1/12 of a gregorian year
+    SECONDS_PER_QUARTER = 7889238  # 1/4 of a gregorian year
+    SECONDS_PER_YEAR    = 31556952 # length of a gregorian year (365.2425 days)
 
-    SECONDS_PER_MINUTE_F = SECONDS_PER_MINUTE.to_f
-    SECONDS_PER_HOUR_F   = SECONDS_PER_HOUR.to_f
-    SECONDS_PER_DAY_F    = SECONDS_PER_DAY.to_f
-    SECONDS_PER_WEEK_F   = SECONDS_PER_WEEK.to_f
-    SECONDS_PER_MONTH_F  = SECONDS_PER_MONTH.to_f
-    SECONDS_PER_YEAR_F   = SECONDS_PER_YEAR.to_f
-    private_constant :SECONDS_PER_MINUTE_F, :SECONDS_PER_HOUR_F, :SECONDS_PER_DAY_F, :SECONDS_PER_WEEK_F, :SECONDS_PER_MONTH_F, :SECONDS_PER_YEAR_F
+    SECONDS_PER_MINUTE_F  = SECONDS_PER_MINUTE.to_f
+    SECONDS_PER_HOUR_F    = SECONDS_PER_HOUR.to_f
+    SECONDS_PER_DAY_F     = SECONDS_PER_DAY.to_f
+    SECONDS_PER_WEEK_F    = SECONDS_PER_WEEK.to_f
+    SECONDS_PER_MONTH_F   = SECONDS_PER_MONTH.to_f
+    SECONDS_PER_QUARTER_F = SECONDS_PER_QUARTER.to_f
+    SECONDS_PER_YEAR_F    = SECONDS_PER_YEAR.to_f
+    private_constant :SECONDS_PER_MINUTE_F, :SECONDS_PER_HOUR_F, :SECONDS_PER_DAY_F, :SECONDS_PER_WEEK_F, :SECONDS_PER_MONTH_F, :SECONDS_PER_QUARTER_F, :SECONDS_PER_YEAR_F
 
     PARTS_IN_SECONDS = {
       seconds: 1,
@@ -443,6 +445,15 @@ module ActiveSupport
     # ```
     def in_months
       value / SECONDS_PER_MONTH_F
+    end
+
+    # Returns the amount of quarters a duration covers as a float
+    #
+    # ```
+    # 6.weeks.in_quarters # => 0.46
+    # ```
+    def in_quarters
+      value / SECONDS_PER_QUARTER_F
     end
 
     # Returns the amount of years a duration covers as a float
