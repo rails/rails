@@ -33,6 +33,25 @@ class PostgresqlLtreeTest < ActiveRecord::PostgreSQLTestCase
     assert_not_predicate type, :binary?
   end
 
+  def test_add_array_column_with_default
+    # The extension array type isn't in the type map yet, so the default must be
+    # quoted through a type loaded on demand rather than the string fallback.
+    @connection.reload_type_map
+    @connection.add_column "ltrees", "paths", :ltree, array: true, default: ["1.2"]
+    Ltree.reset_column_information
+
+    assert_equal ["1.2"], Ltree.new.paths
+  end
+
+  def test_lookup_cast_type_raises_a_clean_error_for_a_missing_type
+    assert_raises(ActiveRecord::StatementInvalid) do
+      # A savepoint keeps the failing lookup from aborting the test transaction.
+      @connection.transaction(requires_new: true) do
+        @connection.lookup_cast_type("a_type_that_does_not_exist")
+      end
+    end
+  end
+
   def test_write
     ltree = Ltree.new(path: "1.2.3.4")
     assert ltree.save!
