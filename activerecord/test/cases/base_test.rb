@@ -2166,6 +2166,24 @@ class BasicsTest < ActiveRecord::TestCase
     end
   end
 
+  test "#connected_to_many keeps enclosing prevent_writes when role is nil" do
+    SecondAbstractClass.connected_to(role: :reading) do
+      assert SecondAbstractClass.current_preventing_writes
+
+      ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: nil, shard: :default) do
+        assert SecondAbstractClass.current_preventing_writes
+      end
+
+      ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: nil, shard: :default, prevent_writes: false) do
+        assert_not SecondAbstractClass.current_preventing_writes
+      end
+    end
+
+    ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: nil, shard: :default) do
+      assert_not SecondAbstractClass.current_preventing_writes
+    end
+  end
+
   test "#connected_to_many cannot be called with the reading role and prevent_writes: false" do
     error = assert_raises ArgumentError do
       ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: :reading, prevent_writes: false) { }
