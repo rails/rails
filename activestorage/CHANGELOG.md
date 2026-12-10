@@ -1,3 +1,14 @@
+*   Save the blob before writing its file in `ActiveStorage::Blob.compose`.
+
+    `compose` wrote the composed file to the service and then saved the blob.
+    If the save failed, the file stayed in the service with no blob referring
+    to it, and a custom `key` already used by another blob replaced that
+    blob's file. The blob is now saved first, as in `create_and_upload!`, and
+    nothing is written if the save fails. If the write fails, the saved blob
+    remains, as it does when an upload fails.
+
+    *Gannon McGibbon*
+
 *   Prevent caches from storing errors from Active Storage proxy downloads.
 
     A cache could store a 404 before an upload completed and continue to serve
