@@ -109,6 +109,14 @@ class DistinctOnTest < ActiveRecord::TestCase
     end
   end
 
+  def test_distinct_on_with_last_and_second_to_last
+    posts = Post.order(:author_id, :id).distinct_on(:author_id).to_a
+
+    assert_equal posts.last, Post.order(:author_id, :id).distinct_on(:author_id).last
+    assert_equal posts.last(2), Post.order(:author_id, :id).distinct_on(:author_id).last(2)
+    assert_equal posts[-2], Post.order(:author_id, :id).distinct_on(:author_id).second_to_last
+  end
+
   private
     def supports_distinct_on?
       connection = Post.lease_connection
