@@ -102,4 +102,13 @@ class ServerTest < ActiveSupport::TestCase
     assert_includes error.message, "parallelize_teardown failed"
     assert_includes error.message, "worker 1"
   end
+
+  test "report_worker_error raises DRbConnError for an error the server cannot unmarshal" do
+    distributor = ActiveSupport::Testing::Parallelization::SharedQueueDistributor.new
+    server = ActiveSupport::Testing::Parallelization::Server.new(distributor: distributor)
+    unknown = DRb::DRbUnknown.new(NameError.new("uninitialized constant WorkerOnlyError"), "")
+
+    assert_raises(DRb::DRbConnError) { server.report_worker_error(0, unknown) }
+    assert_nothing_raised { server.record_worker_errors }
+  end
 end

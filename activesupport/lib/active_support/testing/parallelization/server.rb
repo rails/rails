@@ -60,6 +60,8 @@ module ActiveSupport
         # The error is reported as a failed result by #record_worker_errors,
         # so the test run fails instead of passing silently.
         def report_worker_error(worker_number, error)
+          raise DRb::DRbConnError if error.is_a?(DRb::DRbUnknown)
+
           @worker_errors << [worker_number, error]
           nil
         end
