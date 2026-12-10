@@ -8,6 +8,22 @@ class ParallelizationCleanupTest < ActiveSupport::TestCase
   end
 end
 
+class ParallelizationDeadWorkerTest < ActiveSupport::TestCase
+  # Run only by the workers that ParallelizationTest starts.
+  def self.runnable_methods
+    []
+  end
+
+  test "dies" do
+    Process.kill("KILL", Process.pid)
+    sleep
+  end
+
+  test "stranded" do
+    assert true
+  end
+end
+
 class ParallelizationTest < ActiveSupport::TestCase
   def setup
     @original_worker_id = ActiveSupport::TestCase.parallel_worker_id
@@ -98,6 +114,32 @@ class ParallelizationTest < ActiveSupport::TestCase
 
     Timeout.timeout(3, Minitest::Assertion, "Expected shutdown to not hang") { parallelization.shutdown }
     assert_not server.active_workers?
+  end
+
+  test "shutdown handles workers that die with tests left in their queue" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    assert_shutdown_reports_test_of_dead_worker
+  end
+
+  test "shutdown handles workers that die with tests left in their queue with work stealing" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    assert_shutdown_reports_test_of_dead_worker(work_stealing: true)
+  end
+
+  test "shutdown runs the tests of living workers when another worker dies" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    # Round-robin assignment gives the living worker 1 one test of its own.
+    assert_shutdown_reports_test_of_dead_worker(workers: 2, passes: 1)
+  end
+
+  test "shutdown runs the tests of living workers when another worker dies with work stealing" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    # Worker 1 also steals the test left in the dead worker 0's queue.
+    assert_shutdown_reports_test_of_dead_worker(workers: 2, work_stealing: true, passes: 2)
   end
 
   test "shutdown stops the DRb service started in initialize" do
@@ -365,6 +407,34 @@ class ParallelizationTest < ActiveSupport::TestCase
   end
 
   private
+    def assert_shutdown_reports_test_of_dead_worker(workers: 1, work_stealing: false, passes: 0)
+      summary_reporter = Minitest::SummaryReporter.new(StringIO.new)
+      reporter = Minitest::CompositeReporter.new(summary_reporter)
+
+      parallelization = ActiveSupport::Testing::Parallelization.new(workers, work_stealing: work_stealing)
+      parallelization.start
+      parallelization << [ParallelizationDeadWorkerTest, "test_dies", reporter]
+      workers.times do
+        parallelization << [ParallelizationDeadWorkerTest, "test_stranded", reporter]
+      end
+
+      Timeout.timeout(5, Minitest::Assertion, "Expected shutdown to not hang") { parallelization.shutdown }
+
+      assert_equal passes + 1, summary_reporter.count
+      assert_equal 1, summary_reporter.results.size
+      failure = summary_reporter.results.first
+      assert_equal "test_dies", failure.name
+      assert_includes failure.failures.first.message, "result not reported"
+    ensure
+      parallelization&.instance_variable_get(:@worker_pool)&.each do |pid|
+        Process.kill("KILL", pid)
+        Process.waitpid(pid)
+      rescue Errno::ESRCH, Errno::ECHILD
+        nil
+      end
+      DRb.stop_service
+    end
+
     def assert_cleanup_error_is_recorded_as_failed_result
       parent_cleanup_called = false
       ActiveSupport::Testing::Parallelization.run_cleanup_hook do |worker|

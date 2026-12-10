@@ -18,6 +18,7 @@ module ActiveSupport
           @in_flight = Concurrent::Map.new
           @worker_errors = Concurrent::Array.new
           @reporter = nil
+          @worker_died = false
         end
 
         def record(reporter, result)
@@ -104,6 +105,7 @@ module ActiveSupport
             if worker_id = @worker_pids.key(dead_pid)
               @active_workers.delete(worker_id)
               @worker_pids.delete(worker_id)
+              @worker_died = true
             end
           end
         end
@@ -117,8 +119,11 @@ module ActiveSupport
         end
 
         def shutdown
-          # Wait for initial queue to drain
-          while @distributor.pending?
+          # Wait for initial queue to drain. Tests queued for a worker that
+          # died would never drain, so stop waiting once one dies: closing the
+          # distributor still lets living workers take what is left to them.
+          while @distributor.pending? && !@worker_died
+            reap_dead_workers
             sleep 0.1
           end
 
