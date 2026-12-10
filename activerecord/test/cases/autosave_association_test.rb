@@ -1208,6 +1208,8 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
     # We are running without transactional tests and need to cleanup.
     Bird.delete_all
     Parrot.delete_all
+    PriceEstimate.delete_all
+    Treasure.delete_all
     @ship.delete
     @pirate.delete
     Cpk::Book.delete_all
