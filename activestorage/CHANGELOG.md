@@ -1,3 +1,11 @@
+*   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
+
+    A subclass that had already declared an attachment of its own did not see
+    attachments declared on its parent afterwards, so attaching a file to them
+    on the subclass raised `NoMethodError` and their options were ignored.
+
+    *Carlos Daniel Pohlod*
+
 *   Save the blob before writing its file in `ActiveStorage::Blob.compose`.
 
     `compose` wrote the composed file to the service and then saved the blob.
