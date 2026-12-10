@@ -27,6 +27,26 @@ class ParallelizationDeadWorkerTest < ActiveSupport::TestCase
     Process.kill("KILL", Process.pid)
     sleep
   end
+
+  test "exits" do
+    exit
+  end
+
+  test "is terminated" do
+    Process.kill("TERM", Process.pid)
+    sleep
+  end
+
+  test "breaks the reporter" do
+    assert true
+  end
+end
+
+class ParallelizationBrokenReporter < Minitest::CompositeReporter
+  def record(result)
+    raise "reporter broke" if result.name == "test_breaks_the_reporter"
+    super
+  end
 end
 
 # Stands for what may happen to a worker between its fork and its
@@ -229,6 +249,86 @@ class ParallelizationTest < ActiveSupport::TestCase
       assert_includes failure.failures.first.message, "result not reported"
     end
     assert_equal ["Parallelization worker 0", "Parallelization worker 1"], exit_failures.map(&:klass).sort
+  end
+
+  test "shutdown fails the run when a worker's parallelize_setup raises LoadError" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    assert_shutdown_reports_worker_stopped_in_setup("LoadError: cannot load such file") do
+      raise LoadError, "cannot load such file -- missing"
+    end
+  end
+
+  test "shutdown fails the run when a worker's parallelize_setup calls exit" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    assert_shutdown_reports_worker_stopped_in_setup("SystemExit: exit") do
+      exit
+    end
+  end
+
+  test "shutdown fails the run when the parallelize_setup of every worker raises LoadError with work stealing" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    reporter = Minitest::CompositeReporter.new(Minitest::SummaryReporter.new(StringIO.new))
+    started = File.join(Dir.mktmpdir, "started")
+    hook = ->(_) do
+      # Stop only once the parent has registered every worker.
+      sleep 0.05 until File.exist?(started)
+      raise LoadError, "cannot load such file -- missing"
+    end
+
+    # A living worker would steal the tests of a stopped one, so every worker stops.
+    error = with_after_fork_hook(hook) do
+      with_started_parallelization(2, {}, work_stealing: true) do |parallelization|
+        parallelization << [ParallelizationCleanupTest, "test_passes", reporter]
+        parallelization << [ParallelizationCleanupTest, "test_passes", reporter]
+        FileUtils.touch(started)
+
+        # No result was recorded, so the stopped workers fail the run by raising.
+        Timeout.timeout(5, Minitest::Assertion, "Expected shutdown to not hang") do
+          assert_raises(RuntimeError) { parallelization.shutdown }
+        end
+      end
+    end
+    assert_includes error.message, "worker 0: LoadError: cannot load such file"
+    assert_includes error.message, "worker 1: LoadError: cannot load such file"
+  end
+
+  test "shutdown fails the run when a worker exits in a test" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    assert_shutdown_reports_worker_stopped_in_test("test_exits", "SystemExit: exit")
+  end
+
+  test "shutdown fails the run when every worker exits in a test with work stealing" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    assert_shutdown_reports_worker_stopped_in_test("test_exits", "SystemExit: exit", work_stealing: true)
+  end
+
+  test "shutdown fails the run when a worker is terminated in a test" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    assert_shutdown_reports_worker_stopped_in_test("test_is_terminated", "SignalException: SIGTERM")
+  end
+
+  test "shutdown fails the run when every worker is terminated in a test with work stealing" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    assert_shutdown_reports_worker_stopped_in_test("test_is_terminated", "SignalException: SIGTERM", work_stealing: true)
+  end
+
+  test "shutdown fails the run when the reporter raises" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    assert_shutdown_reports_worker_stopped_in_test("test_breaks_the_reporter", "reporter broke")
+  end
+
+  test "shutdown fails the run when the reporter raises for every worker with work stealing" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    assert_shutdown_reports_worker_stopped_in_test("test_breaks_the_reporter", "reporter broke", work_stealing: true)
   end
 
   test "shutdown stops the DRb service started in initialize" do
@@ -558,6 +658,73 @@ class ParallelizationTest < ActiveSupport::TestCase
         nil
       end
       DRb.stop_service
+    end
+
+    def assert_shutdown_reports_worker_stopped_in_setup(message, &stop)
+      summary_reporter = Minitest::SummaryReporter.new(StringIO.new)
+      reporter = Minitest::CompositeReporter.new(summary_reporter)
+      started = File.join(Dir.mktmpdir, "started")
+      hook = ->(number) do
+        if number == 1
+          # Stop only once the parent has registered the worker.
+          sleep 0.05 until File.exist?(started)
+          stop.call
+        end
+      end
+
+      with_after_fork_hook(hook) do
+        with_started_parallelization(2, {}) do |parallelization|
+          # Round-robin assignment gives each worker one test.
+          parallelization << [ParallelizationCleanupTest, "test_passes", reporter]
+          parallelization << [ParallelizationDeadWorkerTest, "test_stranded", reporter]
+          FileUtils.touch(started)
+
+          Timeout.timeout(5, Minitest::Assertion, "Expected shutdown to not hang") { parallelization.shutdown }
+        end
+      end
+
+      # The test left in the stopped worker's queue gets no result, but the
+      # reason the worker stopped fails the run, reported once.
+      assert_not summary_reporter.passed?
+      assert_equal 1, summary_reporter.results.size
+      failure = summary_reporter.results.first
+      assert_equal "Parallelization worker 1", failure.klass
+      assert_includes failure.failures.first.message, message
+    end
+
+    def assert_shutdown_reports_worker_stopped_in_test(name, message, work_stealing: false)
+      summary_reporter = Minitest::SummaryReporter.new(StringIO.new)
+      reporter = ParallelizationBrokenReporter.new(summary_reporter)
+
+      # Round-robin assignment gives each worker one of the first two tests
+      # and one of the last two. Without work stealing only worker 0 stops;
+      # with it a living worker would steal the tests of a stopped one, so
+      # both stop.
+      second = work_stealing ? [ParallelizationDeadWorkerTest, name] : [ParallelizationCleanupTest, "test_passes"]
+
+      with_started_parallelization(2, {}, work_stealing: work_stealing) do |parallelization|
+        parallelization << [ParallelizationDeadWorkerTest, name, reporter]
+        parallelization << [*second, reporter]
+        parallelization << [ParallelizationDeadWorkerTest, "test_stranded", reporter]
+        parallelization << [ParallelizationDeadWorkerTest, "test_stranded", reporter]
+
+        Timeout.timeout(5, Minitest::Assertion, "Expected shutdown to not hang") { parallelization.shutdown }
+      end
+
+      assert_not summary_reporter.passed?
+      stopped = work_stealing ? ["Parallelization worker 0", "Parallelization worker 1"] : ["Parallelization worker 0"]
+      worker_failures = summary_reporter.results.select { |result| result.klass.start_with?("Parallelization worker") }
+      assert_equal stopped, worker_failures.map(&:klass).sort
+      worker_failures.each do |failure|
+        assert_includes failure.failures.first.message, message
+      end
+    end
+
+    def with_after_fork_hook(hook)
+      ActiveSupport::Testing::Parallelization.after_fork_hooks << hook
+      yield
+    ensure
+      ActiveSupport::Testing::Parallelization.after_fork_hooks.delete(hook)
     end
 
     def assert_cleanup_error_is_recorded_as_failed_result

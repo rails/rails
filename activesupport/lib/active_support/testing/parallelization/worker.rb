@@ -29,6 +29,9 @@ module ActiveSupport
             work_from_queue
           rescue Interrupt
             @queue.interrupt
+          rescue Exception => stopped_early
+            # Reported below, so it does not fail the run a second time
+            # through the worker's exit status.
           ensure
             set_process_title("(stopping)")
 
@@ -37,7 +40,14 @@ module ActiveSupport
             rescue => error
               report_cleanup_error(error)
             ensure
-              @queue.stop_worker(@id)
+              if stopped_early
+                # The server would wait forever for the tests left in the
+                # queue of a worker that stopped. Report why, and let the
+                # server find this worker as one that died.
+                report_cleanup_error(stopped_early)
+              else
+                @queue.stop_worker(@id)
+              end
             end
           end
         end
