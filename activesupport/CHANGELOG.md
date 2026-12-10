@@ -1,3 +1,7 @@
+*   Fix `ActiveSupport::CurrentAttributes` subclasses missing attribute defaults added to their parent class later.
+
+    *Carlos Daniel Pohlod*
+
 *   Raise `ActiveSupport::EncryptedFile::InvalidKeyLengthError` when reading
     with a key of the wrong length, not only when writing.
 
