@@ -164,7 +164,12 @@ if RUBY_VERSION >= "4.0" && ENV["RACK"] == "head"
         use_frameworks %i[activerecord activestorage activejob actionmailer actiontext]
         add_to_config "config.active_storage.draw_routes = false"
         app_file "config/routes.rb", "Rails.application.routes.draw { }"
-        add_to_env_config "production", "config.eager_load = false"
+        # Keep the request class lazy while eager loading the application.
+        add_to_env_config "production", <<~RUBY
+          config.before_eager_load do |app|
+            app.config.eager_load_namespaces.delete(ActionDispatch)
+          end
+        RUBY
         app_file "config/initializers/parameter_parsers.rb", <<~RUBY
           ActiveSupport.on_load(:action_dispatch_request) do
             parameter_parsers[:xml] = Ractor.shareable_lambda { |raw_post| { "xml" => raw_post } }
