@@ -1,3 +1,20 @@
+*   Fix PostgreSQL extension columns (`hstore`, `citext`, ...) raising or casting
+    incorrectly when loaded from a schema cache dumped against another database.
+
+    Extension types are assigned a different OID in every database, so a schema
+    cache dumped in one database (e.g. development) records an OID that doesn't
+    exist in another (e.g. test loaded from `structure.sql`). The cached column
+    then failed to resolve its type, surfacing as `TypeError: can't cast Hash` or
+    `NoMethodError: undefined method 'type' for nil` on the first write.
+
+    The column type is now re-resolved from the portable SQL type name when the
+    cached cast type is missing. Array columns (e.g. `hstore[]`) keep their array
+    wrapper through the fallback.
+
+    Fixes #52944.
+
+    *Islam Gagiev*
+
 *   Restore a savepoint when `reconnect!` loses the connection while sending its `SAVEPOINT`.
 
     The `SAVEPOINT` marked its own transaction as dirty, so the retry of
