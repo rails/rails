@@ -9,10 +9,10 @@ module ActiveRecord
       end
 
       def create_savepoint(name = current_savepoint_name)
-        # A SAVEPOINT is transaction control: it must not dirty the transaction,
-        # or reconnect! could not restore it again if the SAVEPOINT is lost.
-        materialize_transactions
-        internal_execute("SAVEPOINT #{name}", "TRANSACTION", materialize_transactions: false)
+        # A savepoint the application makes is state a reconnect cannot restore, so
+        # it dirties the transaction: while it may hold one, the transaction is
+        # neither restored nor restarted in place of nesting a savepoint.
+        internal_execute("SAVEPOINT #{name}", "TRANSACTION")
       end
 
       def exec_rollback_to_savepoint(name = current_savepoint_name)
