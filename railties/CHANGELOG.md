@@ -1,3 +1,14 @@
+*   Skip Solid installers whose gem is not in the `Gemfile` of a new application.
+
+    A template that removed `solid_cache` from the `Gemfile` made `rails new`
+    abort with `Unrecognized command "solid_cache:install"`, because the
+    generator ran every Solid installer. It now runs `solid_cache:install`,
+    `solid_queue:install` and `solid_cable:install` only for the gems that
+    are dependencies of the new application, including a gem declared
+    through `eval_gemfile`, as `gem("solid_cache")` or over several lines.
+
+    *Viktor Schmidt*
+
 *   Allow `config.content_security_policy_report_only` to accept a block that
     defines a separate report-only policy.
 
