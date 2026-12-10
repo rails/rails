@@ -263,4 +263,43 @@ class ClassAttributeTest < ActiveSupport::TestCase
     assert_equal 1, klass.new.shared_setting
     assert_equal 2, object.shared_setting
   end
+
+  test "ClassAttribute.update writes the new value on the class and on descendants holding their own" do
+    child = Class.new(@klass) { self.setting = [:child] }
+    grandchild = Class.new(child)
+    great_grandchild = Class.new(grandchild) { self.setting = [:great_grandchild] }
+    @klass.setting = [:parent]
+
+    ActiveSupport::ClassAttribute.update(@klass, :setting) { |setting| setting + [:added] }
+
+    assert_equal [:parent, :added], @klass.setting
+    assert_equal [:parent, :added], @sub.setting
+    assert_equal [:child, :added], child.setting
+    assert_equal [:child, :added], grandchild.setting
+    assert_equal [:great_grandchild, :added], great_grandchild.setting
+  end
+
+  test "ClassAttribute.update keeps the value the block returns unchanged for a descendant" do
+    child = Class.new(@klass) { self.setting = { name: :child } }
+    @klass.setting = {}
+
+    ActiveSupport::ClassAttribute.update(@klass, :setting) do |setting, klass|
+      next setting if klass != @klass && setting.key?(:name)
+
+      setting.merge(name: :parent)
+    end
+
+    assert_equal({ name: :parent }, @klass.setting)
+    assert_equal({ name: :parent }, @sub.setting)
+    assert_equal({ name: :child }, child.setting)
+  end
+
+  test "ClassAttribute.update leaves the ancestors of the class alone" do
+    @klass.setting = [:parent]
+
+    ActiveSupport::ClassAttribute.update(@sub, :setting) { |setting| setting + [:added] }
+
+    assert_equal [:parent], @klass.setting
+    assert_equal [:parent, :added], @sub.setting
+  end
 end

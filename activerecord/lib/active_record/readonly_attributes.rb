@@ -31,13 +31,8 @@ module ActiveRecord
       # ```
       def attr_readonly(*attributes)
         attributes = attributes.map(&:to_s)
-        self._attr_readonly = ActiveSupport::Ractors.make_shareable(_attr_readonly | attributes)
-
-        # Pass the new attributes down to subclasses that hold their own copy.
-        descendants.each do |subclass|
-          next if subclass._attr_readonly.equal?(subclass.superclass._attr_readonly)
-
-          subclass._attr_readonly = ActiveSupport::Ractors.make_shareable(subclass._attr_readonly | attributes)
+        ActiveSupport::ClassAttribute.update(self, :_attr_readonly) do |readonly|
+          ActiveSupport::Ractors.make_shareable(readonly | attributes)
         end
 
         if ActiveRecord._raise_on_assign_to_attr_readonly
