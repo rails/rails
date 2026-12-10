@@ -113,6 +113,10 @@ class RedirectController < ActionController::Base
     redirect_to "javascript:alert(document.domain)\b", allow_other_host: true
   end
 
+  def unsafe_redirect_with_del_character
+    redirect_to "http://test.host/\x7F"
+  end
+
   def only_path_redirect
     redirect_to action: "other_host", only_path: true
   end
@@ -621,6 +625,17 @@ class RedirectTest < ActionController::TestCase
 
       assert_equal msg, error.message
     end
+  end
+
+  def test_unsafe_redirect_with_del_character
+    error = assert_raise(ActionController::Redirecting::UnsafeRedirectError) do
+      get :unsafe_redirect_with_del_character
+    end
+
+    msg = "The redirect URL http://test.host/\x7F contains one or more illegal HTTP header field character. " \
+      "Set of legal characters defined in https://datatracker.ietf.org/doc/html/rfc7230#section-3.2.6"
+
+    assert_equal msg, error.message
   end
 
   def test_only_path_redirect
