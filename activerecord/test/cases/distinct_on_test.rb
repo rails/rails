@@ -95,6 +95,20 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_raises(ArgumentError) { Post.distinct.distinct_on(:author_id).to_a }
   end
 
+  def test_distinct_on_with_delete_all_raises_error
+    error = assert_raises(ActiveRecord::ActiveRecordError) do
+      Post.order(:author_id, :id).distinct_on(:author_id).delete_all
+    end
+
+    assert_equal "delete_all doesn't support distinct_on", error.message
+  end
+
+  def test_distinct_on_with_update_all_is_deprecated
+    assert_deprecated("`distinct_on` is not supported by `update_all`", ActiveRecord.deprecator) do
+      Post.order(:author_id, :id).distinct_on(:author_id).update_all(title: "Updated")
+    end
+  end
+
   private
     def supports_distinct_on?
       connection = Post.lease_connection

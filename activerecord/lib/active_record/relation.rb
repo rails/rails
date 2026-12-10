@@ -64,7 +64,7 @@ module ActiveRecord
                             :with_recursive].freeze
 
     CLAUSE_METHODS = [:where, :having, :from].freeze
-    INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL = [:distinct, :with, :with_recursive].freeze
+    INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL = [:distinct, :distinct_on, :with, :with_recursive].freeze
 
     VALUE_METHODS = (MULTI_VALUE_METHODS + SINGLE_VALUE_METHODS + CLAUSE_METHODS).freeze
 
