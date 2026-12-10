@@ -1,3 +1,11 @@
+*   Fix enum predicates on attributes declared with `encrypts`.
+
+    `published?` compared the ciphertext with the enum value, so it always
+    returned `false`. The encryption now wraps the enum, and any other
+    attribute decoration, whichever is declared first.
+
+    *Manh Kha*
+
 *   Restore a savepoint when `reconnect!` loses the connection while sending its `SAVEPOINT`.
 
     The `SAVEPOINT` marked its own transaction as dirty, so the retry of

@@ -169,10 +169,7 @@ module ActiveRecord
     end
 
     class EnumType < Type::Value # :nodoc:
-      delegate :type, to: :subtype
-
-      # For an attribute declared with +encrypts+ before +enum+.
-      delegate :encrypted?, :deterministic?, :previous_types, to: :subtype
+      delegate :type, :binary?, to: :subtype
 
       def initialize(name, mapping, subtype, raise_on_invalid_values: true)
         @name = name
@@ -305,9 +302,15 @@ module ActiveRecord
 
           def define_enum_methods(name, value_method_name, value, scopes, instance_methods)
             if instance_methods
-              # def active?() status_for_database == 0 end
+              # def active?
+              #   attribute = @attributes[self.class.attribute_aliases["status"] || "status"]
+              #   attribute.type.value_for_enum_predicate(attribute) == 0
+              # end
               klass.send(:detect_enum_conflict!, name, "#{value_method_name}?")
-              define_method("#{value_method_name}?") { public_send(:"#{name}_for_database") == value }
+              define_method("#{value_method_name}?") do
+                attribute = @attributes[self.class.attribute_aliases[name] || name]
+                attribute.type.value_for_enum_predicate(attribute) == value
+              end
 
               # def active!() update!(status: 0) end
               klass.send(:detect_enum_conflict!, name, "#{value_method_name}!")

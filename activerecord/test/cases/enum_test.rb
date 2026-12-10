@@ -1023,6 +1023,22 @@ class EnumTest < ActiveRecord::TestCase
     assert_not_predicate book, :written?
   end
 
+  test "predicate methods preserve non finite float equality" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      enum :rating, { positive: Float::INFINITY, negative: -Float::INFINITY, undefined: Float::NAN }, prefix: true
+    end
+    book = klass.new(rating: :positive)
+    assert_predicate book, :rating_positive?
+    assert_not_predicate book, :rating_negative?
+
+    book.rating = :negative
+    assert_predicate book, :rating_negative?
+
+    book.rating = :undefined
+    assert_not_predicate book, :rating_undefined?
+  end
+
   test "serializable? with large number label" do
     klass = Class.new(ActiveRecord::Base) do
       self.table_name = "books"
