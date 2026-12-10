@@ -1,3 +1,14 @@
+*   Save nested autosave changes of records added to an autosave `has_and_belongs_to_many`
+    or `has_many :through` collection.
+
+    An existing record without changes of its own lost the changes of its autosave
+    associations when it was added to such a collection of a new record. They are now
+    saved with the owner.
+
+    Fixes #32476.
+
+    *Édipo Féderle* and *Rafael Mendonça França*
+
 *   Keep the enclosing `prevent_writes` when `connected_to` or `connected_to_all_shards`
     swaps only the shard.
 
