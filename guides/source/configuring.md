@@ -323,6 +323,10 @@ See [Adding a Nonce](security.html#adding-a-nonce) in the Security Guide
 
 #### `config.content_security_policy_report_only`
 
+Set to `true` to send the `content_security_policy` as
+`Content-Security-Policy-Report-Only` instead of enforcing it, or pass a block to
+define a separate policy that is reported alongside the enforced one.
+
 See the [Security guide](security.html#adding-a-csp-to-legacy-content) for more
 information.
 

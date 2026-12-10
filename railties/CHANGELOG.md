@@ -1,3 +1,10 @@
+*   Allow `config.content_security_policy_report_only` to accept a block that
+    defines a separate report-only policy.
+
+    Fixes #40452.
+
+    *Shaun Russell*
+
 *   Match partial or complete route paths literally when searching the routes page, and return empty search results for a missing JSON query.
 
     *Andy Wang*
