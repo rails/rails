@@ -1301,6 +1301,51 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "reconnect! restores a savepoint when its SAVEPOINT loses the connection" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        connection.begin_transaction(joinable: false)
+        connection.begin_transaction
+        assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
+        connection.materialize_transactions
+
+        drop_savepoint_once(connection)
+        connection.stub(:backoff, ->(_) { }) do
+          connection.reconnect!(restore_transactions: true)
+        end
+
+        assert_equal 2, connection.open_transactions
+        assert_predicate connection.current_transaction, :materialized?
+        assert raw_transaction_open?(connection)
+      ensure
+        connection&.disconnect!
+      end
+
+      test "rollback after a restored savepoint lost its SAVEPOINT does not commit" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        count = "SELECT COUNT(*) FROM posts"
+        before = connection.select_value(count)
+
+        connection.stub(:backoff, ->(_) { }) do
+          connection.transaction(joinable: false) do
+            connection.transaction(requires_new: true) do
+              connection.transaction(requires_new: true) do
+                assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+                connection.select_value("SELECT 1")
+                raise ActiveRecord::Rollback
+              end
+              drop_savepoint_once(connection)
+              connection.reconnect!(restore_transactions: true)
+              connection.insert("INSERT INTO posts (title, body) VALUES ('lost', 'savepoint')")
+            end
+            raise ActiveRecord::Rollback
+          end
+        end
+
+        assert_equal before, connection.select_value(count)
+      ensure
+        connection&.disconnect!
+      end
+
       test "rollback after configure_connection lost the connection does not commit" do
         assert_rollback_after_reconnect_does_not_commit { |connection| fail_configure_once(connection) }
       end
@@ -1391,6 +1436,17 @@ module ActiveRecord
             end
           end
           super()
+        end
+      end
+
+      def drop_savepoint_once(connection)
+        dropped = false
+        connection.singleton_class.define_method(:perform_query) do |raw_connection, intent|
+          if !dropped && intent.processed_sql.start_with?("SAVEPOINT")
+            dropped = true
+            raise ActiveRecord::ConnectionFailed.new("connection dropped")
+          end
+          super(raw_connection, intent)
         end
       end
 
