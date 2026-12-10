@@ -152,14 +152,14 @@ module ActionDispatch
         message = []
         message << "  "
         if wrapper.has_cause?
-          message << "#{wrapper.exception_class_name} (#{wrapper.message})"
+          message << "#{wrapper.exception_class_name} (#{escape_control_chars(wrapper.message)})"
           wrapper.wrapped_causes.each do |wrapped_cause|
-            message << "Caused by: #{wrapped_cause.exception_class_name} (#{wrapped_cause.message})"
+            message << "Caused by: #{wrapped_cause.exception_class_name} (#{escape_control_chars(wrapped_cause.message)})"
           end
 
-          message << "\nInformation for: #{wrapper.exception_class_name} (#{wrapper.message}):"
+          message << "\nInformation for: #{wrapper.exception_class_name} (#{escape_control_chars(wrapper.message)}):"
         else
-          message << "#{wrapper.exception_class_name} (#{wrapper.message}):"
+          message << "#{wrapper.exception_class_name} (#{escape_control_chars(wrapper.message)}):"
         end
 
         message.concat(wrapper.annotated_source_code)
@@ -168,7 +168,7 @@ module ActionDispatch
 
         if wrapper.has_cause?
           wrapper.wrapped_causes.each do |wrapped_cause|
-            message << "\nInformation for cause: #{wrapped_cause.exception_class_name} (#{wrapped_cause.message}):"
+            message << "\nInformation for cause: #{wrapped_cause.exception_class_name} (#{escape_control_chars(wrapped_cause.message)}):"
             message.concat(wrapped_cause.annotated_source_code)
             message << "  "
             message.concat(wrapped_cause.exception_trace)
@@ -176,6 +176,12 @@ module ActionDispatch
         end
 
         message
+      end
+
+      def escape_control_chars(message)
+        message = message.to_s
+        message = message.scrub unless message.valid_encoding?
+        message.gsub(/[[:cntrl:]]/) { |char| char.dump[1..-2] }
       end
 
       def log_array(logger, lines, request)
