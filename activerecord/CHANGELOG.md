@@ -1,3 +1,12 @@
+*   Restore a savepoint when `reconnect!` loses the connection while sending its `SAVEPOINT`.
+
+    The `SAVEPOINT` marked its own transaction as dirty, so the retry of
+    `reconnect!` restored no transaction and returned with none open. Writes
+    inside the `transaction` blocks were then committed at once, and a rollback
+    of those blocks did not undo them.
+
+    *Rafael Mendonça França*
+
 *   Save nested autosave changes of records added to an autosave `has_and_belongs_to_many`
     or `has_many :through` collection.
 
