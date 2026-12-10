@@ -13,7 +13,6 @@ module ActiveSupport
         include DRb::DRbUndumped
         def initialize(distributor:)
           @distributor = distributor
-          @active_workers = Concurrent::Map.new
           @worker_pids = Concurrent::Map.new
           @worker_exit_statuses = Concurrent::Map.new
           @in_flight = Concurrent::Map.new
@@ -49,12 +48,13 @@ module ActiveSupport
         end
 
         def start_worker(worker_id, worker_pid)
-          @active_workers[worker_id] = true
+          # A worker is active while it has a pid here. Parallelization#start
+          # also registers each worker it forks, which can race with the
+          # worker's own calls, so each of these is a single write.
           @worker_pids[worker_id] = worker_pid
         end
 
         def stop_worker(worker_id)
-          @active_workers.delete(worker_id)
           @worker_pids.delete(worker_id)
         end
 
@@ -126,7 +126,6 @@ module ActiveSupport
         def remove_dead_workers(dead_pids)
           dead_pids.each do |dead_pid|
             if worker_id = @worker_pids.key(dead_pid)
-              @active_workers.delete(worker_id)
               @worker_pids.delete(worker_id)
               @worker_died = true
             end
@@ -134,7 +133,7 @@ module ActiveSupport
         end
 
         def active_workers?
-          @active_workers.size > 0
+          @worker_pids.size > 0
         end
 
         def interrupt

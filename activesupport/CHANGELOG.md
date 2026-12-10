@@ -1,3 +1,16 @@
+*   Fix parallel tests hanging forever when a worker dies right after it is forked.
+
+    The server only knew a worker once the worker had registered itself, so
+    when one was killed before that, the server waited forever for the tests
+    in its queue. A worker that registered late could also run a test after
+    the server had given up on it, and the test had no result if the worker
+    died in it. The parent now registers each worker when it forks it, so a
+    worker that dies early fails the run instead of hanging it, and the test
+    of a late worker is reported as not reported. As when a worker dies with
+    tests left in its queue, those tests get no result without work stealing.
+
+    *Rafael Mendonça França*
+
 *   Fix parallel tests passing when a worker exits with a non-zero status.
 
     A worker whose `parallelize_teardown` raised an exception that is not a
