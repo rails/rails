@@ -33,7 +33,7 @@ class ConnectionTest < ActiveRecord::AbstractMysqlTestCase
 
   def test_no_automatic_reconnection_after_timeout
     assert_predicate @connection, :active?
-    cause_server_side_disconnect
+    remote_disconnect @connection
     assert_not_predicate @connection, :active?
   ensure
     # Repair all fixture connections so other tests won't break.
@@ -42,14 +42,14 @@ class ConnectionTest < ActiveRecord::AbstractMysqlTestCase
 
   def test_successful_reconnection_after_timeout_with_manual_reconnect
     assert_predicate @connection, :active?
-    cause_server_side_disconnect
+    remote_disconnect @connection
     @connection.reconnect!
     assert_predicate @connection, :active?
   end
 
   def test_successful_reconnection_after_timeout_with_verify
     assert_predicate @connection, :active?
-    cause_server_side_disconnect
+    remote_disconnect @connection
     @connection.verify!
     assert_predicate @connection, :active?
   end
@@ -267,11 +267,6 @@ class ConnectionTest < ActiveRecord::AbstractMysqlTestCase
   end
 
   private
-    def cause_server_side_disconnect
-      @connection.update("set @@wait_timeout=1")
-      sleep 2
-    end
-
     def test_lock_free(lock_name)
       @connection.select_value("SELECT IS_FREE_LOCK(#{@connection.quote(lock_name)})") == 1
     end

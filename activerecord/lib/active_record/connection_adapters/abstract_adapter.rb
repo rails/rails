@@ -858,6 +858,20 @@ module ActiveRecord
         budget = build_retry_budget(allow_retry: true, reconnectable: false)
 
         @lock.synchronize do
+          if restore_transactions && !transaction_manager.restorable?
+            # The open transaction already sent queries, so a new connection
+            # cannot bring it back, and returning without it would let the
+            # rest of the block run outside any transaction. Leave the
+            # connection and the transactions as they are: the block's
+            # rollback deals with them, as after a failed query.
+            @verified = false
+            raise ConnectionFailed.new(
+              "Cannot reconnect inside a transaction that already sent queries: " \
+              "it cannot be restored on a new connection. Roll it back first.",
+              connection_pool: @pool
+            )
+          end
+
           attempt_configure_connection do
             @allow_preconnect = false
 
@@ -954,6 +968,10 @@ module ActiveRecord
       def verify
         return if @verified
         return if (last_activity = seconds_since_last_activity) && last_activity < verify_timeout
+        # A transaction that already sent queries cannot be restored, so there
+        # is nothing to repair here: its next query raises, as on any
+        # connection lost inside such a transaction.
+        return unless transaction_manager.restorable?
         verify!
       end
 

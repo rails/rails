@@ -979,6 +979,128 @@ module ActiveRecord
         assert_operator Post.count, :>, 0
       end
 
+      test "verify! does not drop a dirty transaction after remote disconnection" do
+        Post.transaction do
+          Post.create!(title: "lost", body: "connection")
+          remote_disconnect @connection
+
+          error = assert_raises(ActiveRecord::ConnectionFailed) { @connection.verify! }
+          assert_match(/Cannot reconnect inside a transaction that already sent queries/, error.message)
+          assert_predicate @connection, :transaction_open?
+          assert_not_predicate @connection, :verified?
+
+          assert_raises(ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed) do
+            Post.create!(title: "lost", body: "connection")
+          end
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal 0, Post.where(title: "lost").count
+      end
+
+      test "reconnect! restoring transactions does not drop a dirty transaction after remote disconnection" do
+        Post.transaction do
+          Post.create!(title: "lost", body: "connection")
+          remote_disconnect @connection
+
+          assert_raises(ActiveRecord::ConnectionFailed) { @connection.reconnect!(restore_transactions: true) }
+          assert_predicate @connection, :transaction_open?
+
+          assert_raises(ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed) do
+            Post.create!(title: "lost", body: "connection")
+          end
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal 0, Post.where(title: "lost").count
+      end
+
+      test "verify! in a nested transaction does not drop the dirty transactions after remote disconnection" do
+        assert_raises(ActiveRecord::ConnectionFailed) do
+          Post.transaction do
+            Post.create!(title: "lost", body: "outer")
+            Post.transaction(requires_new: true) do
+              Post.create!(title: "lost", body: "inner")
+              remote_disconnect @connection
+              @connection.verify!
+              Post.create!(title: "lost", body: "after verify")
+            end
+          end
+        end
+
+        assert_not_predicate @connection, :transaction_open?
+        assert_equal 0, Post.where(title: "lost").count
+      end
+
+      test "a pinned connection lost inside a dirty transaction does not autocommit later writes" do
+        pool = ActiveRecord::Base.connection_pool
+
+        # As transactional tests use it: the test's transaction sends a query,
+        # then the connection is lost and the next query fails.
+        pool.pin_connection!(true)
+        begin
+          connection = pool.lease_connection
+          connection.begin_transaction(joinable: false, _lazy: false)
+          Post.create!(title: "lost", body: "before")
+          remote_disconnect connection
+          assert_raises(ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed) do
+            Post.create!(title: "lost", body: "failed")
+          end
+
+          # Another checkout gets the pinned connection, without a new connection
+          # that would let it write outside the test's transaction.
+          error = Thread.new do
+            pool.with_connection { Post.create!(title: "lost", body: "other checkout") }
+            nil
+          rescue => error
+            error
+          end.value
+          assert_kind_of ActiveRecord::ActiveRecordError, error
+
+          # Teardown finds the transaction still open and rolls it back.
+          assert_predicate connection, :transaction_open?
+          connection.rollback_transaction
+        ensure
+          connection.rollback_transaction if connection&.transaction_open?
+          pool.unpin_connection!
+        end
+
+        # The next test starts as usual.
+        pool.pin_connection!(true)
+        begin
+          connection = pool.lease_connection
+          connection.begin_transaction(joinable: false, _lazy: false)
+          assert_equal 1, connection.select_value("SELECT 1")
+          connection.rollback_transaction
+        ensure
+          pool.unpin_connection!
+        end
+
+        assert_equal 0, Post.where(title: "lost").count
+      end
+
+      test "verify! keeps a dirty transaction on a live connection" do
+        Post.transaction do
+          Post.create!(title: "kept", body: "connection")
+          @connection.verify!
+          assert_predicate @connection, :transaction_open?
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal 0, Post.where(title: "kept").count
+      end
+
+      test "reconnect! without restoring transactions clears a dirty transaction" do
+        @connection.begin_transaction
+        Post.create!(title: "cleared", body: "connection")
+        remote_disconnect @connection
+
+        @connection.reconnect!
+
+        assert_not_predicate @connection, :transaction_open?
+        assert_equal 0, Post.where(title: "cleared").count
+      end
+
       test "connection failures consume the reconnect allowance" do
         budget = ActiveRecord::ConnectionAdapters::RetryBudget.new(
           retries: 2, deadline: nil, reconnectable: true

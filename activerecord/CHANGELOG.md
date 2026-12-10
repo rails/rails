@@ -1,3 +1,15 @@
+*   Raise instead of dropping a transaction that already sent queries when `verify!` reconnects.
+
+    On a lost connection, `verify!` and `reconnect!(restore_transactions: true)`
+    reconnected and returned with no transaction open when the transaction
+    already sent queries and so could not be restored. Later writes in the
+    `transaction` block were committed at once, and its rollback did not undo
+    them. In transactional tests, writes after a lost connection leaked into
+    later tests. They now raise `ActiveRecord::ConnectionFailed` and leave the
+    transaction open for the block to roll back.
+
+    *Rafael Mendonça França*
+
 *   Fix enum predicates on attributes declared with `encrypts`.
 
     `published?` compared the ciphertext with the enum value, so it always
