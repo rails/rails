@@ -140,6 +140,17 @@ module ActiveSupport
         end
 
         self.defaults = no_default ? defaults.except(*names) : defaults.merge(names.index_with { default })
+
+        descendants.each do |subclass|
+          next if subclass.defaults.equal?(subclass.superclass.defaults)
+
+          inherited = names.reject do |name|
+            subclass.ancestors.any? { |klass| klass < self && klass.send(:attribute_declared?, name) }
+          end
+          next if inherited.empty?
+
+          subclass.defaults = no_default ? subclass.defaults.except(*inherited) : subclass.defaults.merge(inherited.index_with { default })
+        end
       end
 
       # Calls this callback before #reset is called on the instance. Used for resetting external collaborators that depend on current values.
@@ -165,6 +176,10 @@ module ActiveSupport
       private
         def generated_attribute_methods
           @generated_attribute_methods ||= Module.new.tap { |mod| include mod }
+        end
+
+        def attribute_declared?(name)
+          @generated_attribute_methods&.method_defined?(name, false)
         end
 
         def current_instances

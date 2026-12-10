@@ -1,3 +1,7 @@
+*   Fix `ActiveSupport::CurrentAttributes` subclasses missing attribute defaults added to their parent class later.
+
+    *Carlos Daniel Pohlod*
+
 *   Fix parallel tests hanging forever when a worker stops early.
 
     A worker that left its loop with an exception other than `Interrupt`
