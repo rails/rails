@@ -1,3 +1,14 @@
+*   Reject the `DEL` control character (`0x7F`) in `redirect_to` URLs.
+
+    `ActionController::Redirecting::ILLEGAL_HEADER_VALUE_REGEX` matched the
+    control characters that RFC 7230 §3.2.6 excludes from HTTP header field
+    values, but omitted `DEL` (`0x7F`), which that section also excludes. A
+    `redirect_to` to a URL containing `DEL` now raises
+    `ActionController::Redirecting::UnsafeRedirectError`, as the other control
+    characters already did.
+
+    *Gannon McGibbon*
+
 *   Allow `content_security_policy_report_only` to accept a block, so a
     `Content-Security-Policy-Report-Only` header can be sent alongside the
     `Content-Security-Policy` header.
