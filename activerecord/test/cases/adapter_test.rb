@@ -1108,6 +1108,64 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "reconnect! restores a savepoint once after a nested transaction rolled back before any query" do
+        connection = ActiveRecord::Base.connection_pool.send(:new_connection)
+        connection.begin_transaction(joinable: false)
+        connection.begin_transaction(joinable: false)
+        connection.materialize_transactions
+        connection.transaction(requires_new: true) { raise ActiveRecord::Rollback }
+
+        savepoints = capture_savepoints(connection) do
+          connection.reconnect!(restore_transactions: true)
+        end
+
+        assert_equal ["SAVEPOINT active_record_1"], savepoints
+        assert_equal 2, connection.open_transactions
+        assert_predicate connection.current_transaction, :materialized?
+        assert raw_transaction_open?(connection)
+      ensure
+        connection&.disconnect!
+      end
+
+      test "reconnect! leaves a transaction without a query for the next query to materialize" do
+        connection = ActiveRecord::Base.connection_pool.send(:new_connection)
+        connection.begin_transaction(joinable: false)
+        connection.begin_transaction(joinable: false)
+        connection.materialize_transactions
+        connection.begin_transaction(joinable: false)
+
+        savepoints = capture_savepoints(connection) do
+          connection.reconnect!(restore_transactions: true)
+        end
+        assert_equal ["SAVEPOINT active_record_1"], savepoints
+        assert_not_predicate connection.current_transaction, :materialized?
+
+        savepoints = capture_savepoints(connection) do
+          connection.materialize_transactions
+        end
+        assert_equal ["SAVEPOINT active_record_2"], savepoints
+        assert_equal 3, connection.open_transactions
+        assert raw_transaction_open?(connection)
+      ensure
+        connection&.disconnect!
+      end
+
+      test "the first query of nested transactions on a new connection sends each savepoint once" do
+        connection = ActiveRecord::Base.connection_pool.send(:new_connection)
+        connection.begin_transaction(joinable: false)
+        connection.begin_transaction(joinable: false)
+
+        savepoints = capture_savepoints(connection) do
+          connection.execute("SELECT 1")
+        end
+
+        assert_equal ["SAVEPOINT active_record_1"], savepoints
+        assert_equal 2, connection.open_transactions
+        assert raw_transaction_open?(connection)
+      ensure
+        connection&.disconnect!
+      end
+
       test "rollback after configure_connection lost the connection does not commit" do
         assert_rollback_after_reconnect_does_not_commit { |connection| fail_configure_once(connection) }
       end
@@ -1118,6 +1176,17 @@ module ActiveRecord
     end
 
     private
+      def capture_savepoints(connection)
+        savepoints = []
+        subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+          savepoints << payload[:sql] if payload[:connection].equal?(connection) && payload[:sql].start_with?("SAVEPOINT")
+        end
+        yield
+        savepoints
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+      end
+
       def assert_reconnect_restores_transaction_stack
         connection = ActiveRecord::Base.connection_pool.send(:new_connection)
         connection.begin_transaction
