@@ -1,3 +1,7 @@
+*   Fix `ActiveSupport::CurrentAttributes` subclasses missing attribute defaults added to their parent class later.
+
+    *Carlos Daniel Pohlod*
+
 *   Fix `String#parameterize` raising `TypeError` when `separator` is `nil`.
 
     `parameterize` already treats a `nil` separator the same as an empty one when
