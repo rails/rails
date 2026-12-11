@@ -60,7 +60,8 @@ module ActiveRecord
         #   semantically equal to be considered different.
         #   For instance two hashes with the same keys and values but a different order have a
         #   different serialized representation, but are semantically equal once deserialized.
-        #   If set to +true+ the comparison will be done on the deserialized object.
+        #   If set to +true+, a value whose serialized form differs from the stored one is also
+        #   compared as a deserialized object, and counts as changed only if the objects differ.
         #   This options should only be enabled if the +type+ is known to have
         #   a proper <tt>==</tt> method that deeply compare the objects.
         # * +yaml+ - Optional. Yaml specific options. The allowed config is:

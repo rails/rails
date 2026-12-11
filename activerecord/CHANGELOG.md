@@ -1,3 +1,12 @@
+*   Only deserialize the stored value of a `comparable` serialized attribute
+    when its serialized representation differs.
+
+    Checking such an attribute for changes no longer loads the stored value
+    when it serializes to the same representation, and reports it as
+    unchanged in that case.
+
+    *Roman Basinschi*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 
