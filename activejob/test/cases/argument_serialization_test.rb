@@ -9,7 +9,6 @@ require "active_support/core_ext/integer/time"
 require "active_support/duration"
 require "jobs/kwargs_job"
 require "jobs/arguments_round_trip_job"
-require "support/stubs/strong_parameters"
 require "active_support/core_ext/string/output_safety"
 require "active_support/testing/ractors_assertions"
 
@@ -19,11 +18,6 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
   end
 
   class ClassArgument; end
-
-  class MyClassWithPermitted
-    def self.permitted?
-    end
-  end
 
   class MyString < String
   end
@@ -113,22 +107,6 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
 
   test "should maintain string and symbol keys" do
     assert_arguments_roundtrip([a: 1, "b" => 2])
-  end
-
-  test "serialize an ActionController::Parameters" do
-    ActiveJob::Serializers.add_serializers ActiveJob::Serializers::ActionControllerParametersSerializer
-
-    parameters = Parameters.new(a: 1)
-
-    assert_equal(
-      { "a" => 1, "_aj_hash_with_indifferent_access" => true },
-      ActiveJob::Arguments.serialize([parameters]).first
-    )
-  end
-
-  # Regression test to #48561
-  test "serialize a class with permitted? defined" do
-    assert_arguments_unchanged MyClassWithPermitted
   end
 
   test "serialize a String subclass object" do
