@@ -1115,7 +1115,106 @@ module ActiveRecord
         end
       end
 
+      # As between two transactional tests while another thread, such as an
+      # Action Cable worker, checks out: the checkout reads the pinned
+      # connection's lock, the pin ends and a new pin installs a lock of its own.
+      def test_checkout_across_an_unpin_and_a_pin_of_another_connection_does_not_deadlock
+        checkout_across_repin(same_connection: false)
+      end
+
+      # A new pin of the same connection installs a new lock too.
+      def test_checkout_across_an_unpin_and_a_new_pin_of_the_same_connection_does_not_deadlock
+        checkout_across_repin(same_connection: true)
+      end
+
       private
+        # Starts a thread and waits until it sleeps in +lock+: no concurrent-ruby
+        # primitive can observe a thread blocked inside a Monitor.
+        def thread_blocked_on(lock, message, &block)
+          asking = Queue.new
+          lock.define_singleton_method(:synchronize) do |&inner|
+            asking << Thread.current
+            super(&inner)
+          end
+          thread = Thread.new(&block)
+          assert_same thread, asking.pop(timeout: 5), message
+          pass_to_until(thread, message) { thread.status == "sleep" }
+          thread
+        end
+
+        def pass_to_until(thread, message)
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+          until yield
+            flunk message if !thread.alive? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+            pass_to(thread)
+          end
+        end
+
+        def checkout_across_repin(same_connection:)
+          @pool.pin_connection!(true)
+          pinned = true
+          old = @pool.checkout
+
+          # Pause the reader once, right after it read the first pin's lock.
+          read, go = Concurrent::Event.new, Concurrent::Event.new
+          old.define_singleton_method(:lock) do
+            lock = super()
+            if Thread.current[:pause_after_reading_lock]
+              Thread.current[:pause_after_reading_lock] = false
+              read.set
+              raise "the reader was not let go" unless go.wait(5)
+            end
+            lock
+          end
+
+          reader = Thread.new do
+            Thread.current[:pause_after_reading_lock] = true
+            @pool.checkout
+          end
+          assert read.wait(5), "the reader did not read the pinned connection's lock"
+
+          @pool.unpin_connection!
+          pinned = false
+          # Keep the old connection checked out, so the next pin takes another.
+          assert_same old, @pool.checkout unless same_connection
+          @pool.pin_connection!(true)
+          pinned = true
+          connection = @pool.checkout
+          assert_equal same_connection, old.equal?(connection)
+          # verify! reconnects inside the connection's lock.
+          connection.disconnect!
+
+          # Once the reader verifies the new pinned connection, another thread
+          # checks it out. The verification goes on once that thread waits.
+          verifying, resume = Concurrent::Event.new, Concurrent::Event.new
+          connection.define_singleton_method(:verify!) do
+            if Thread.current.equal?(reader) && !verifying.set?
+              verifying.set
+              raise "the reader was not resumed" unless resume.wait(5)
+            end
+            super()
+          end
+
+          go.set
+          assert verifying.wait(5), "the reader did not verify the new pinned connection"
+          second = thread_blocked_on(connection.lock, "the second checkout did not wait") { @pool.checkout }
+          resume.set
+
+          # Without a retry, the reader holds the old pin's lock and the monitor
+          # and waits for the new pin's lock, which the second checkout holds
+          # while it waits for the monitor.
+          assert reader.join(5), "the reader deadlocked with the second checkout"
+          assert second.join(5), "the second checkout did not finish"
+          assert_same connection, reader.value
+          assert_same connection, second.value
+        ensure
+          go&.set
+          resume&.set
+          reader&.kill&.join(5)
+          second&.kill&.join(5)
+          @pool.unpin_connection! if pinned
+        end
+
         def new_thread(...)
           Thread.new(...)
         end
