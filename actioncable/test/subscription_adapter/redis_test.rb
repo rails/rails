@@ -251,11 +251,14 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
   end
 
   class FakeAdapter
-    def initialize(connection)
+    # With a gate, the listener connects only once the test pushes to it.
+    def initialize(connection, gate: nil)
       @connection = connection
+      @gate = gate
     end
 
     def redis_connection_for_subscriptions
+      @gate&.pop
       @connection
     end
 
@@ -355,4 +358,40 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
   ensure
     listener.instance_variable_get(:@thread)&.kill
   end
+
+  test "a confirmation for a channel dropped while the listener reconnects does not consume a later subscribe acknowledgement" do
+    events, gate = Queue.new, Queue.new
+    listener = ActionCable::SubscriptionAdapter::Redis::Listener.new(
+      FakeAdapter.new(FakeConnection.new(FakePubSub.new(events)), gate: gate), {}, InlineExecutor.new
+    )
+    stale, fresh = Concurrent::Event.new, Concurrent::Event.new
+    old_subscriber, new_subscriber = ->(_message) { }, ->(_message) { }
+    gate << :connect
+    listener.add_subscriber("channel", old_subscriber, -> { stale.set })
+
+    # The connection drops before the acknowledgement, and the last subscriber
+    # leaves after the listener reset, while it waits to connect again.
+    events << :drop
+    wait_until_waiting(gate)
+    listener.remove_subscriber("channel", old_subscriber)
+    gate << :connect
+    wait_until_waiting(events)
+
+    listener.add_subscriber("channel", new_subscriber, -> { fresh.set })
+    events << ["subscribe", "channel", 1]
+
+    assert fresh.wait(2), "the new subscription was never confirmed"
+    assert_not stale.set?
+  ensure
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  private
+    def wait_until_waiting(queue)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
+      until queue.num_waiting == 1
+        flunk "the listener never waited" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        sleep 0.01
+      end
+    end
 end

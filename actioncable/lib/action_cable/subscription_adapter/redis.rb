@@ -215,29 +215,30 @@ module ActionCable
             end
 
             def resubscribe
+              # Lock order matches `add_subscriber` -> `add_channel`: `@sync`
+              # first, then `@subscription_lock`.
               channels = @sync.synchronize do
+                @subscription_lock.synchronize do
+                  # This runs once the listener is connected again, so it sees
+                  # every subscriber that left or came while it was away. Only
+                  # one SUBSCRIBE is sent per channel still in `@subscribers`:
+                  # drop the confirmations of the other channels, so they can't
+                  # consume the acknowledgement of a later subscribe, and merge
+                  # each channel's pending confirmations into one entry, which
+                  # that single acknowledgement runs.
+                  @subscribe_callbacks.select! { |channel, _| @subscribers.key?(channel) }
+                  @subscribe_callbacks.transform_values! { |callbacks| [callbacks.flatten.compact] }
+                end
+
                 @subscribers.keys
               end
               @subscribed_client.call("subscribe", *channels) unless channels.empty?
             end
 
             def reset
-              # Lock order matches `add_subscriber` -> `add_channel`: `@sync`
-              # first, then `@subscription_lock`.
-              @sync.synchronize do
-                @subscription_lock.synchronize do
-                  @subscribed_client = nil
-                  @when_connected.clear
-                  # `resubscribe` only re-sends one SUBSCRIBE per channel still
-                  # in `@subscribers`, so drop confirmations for channels that
-                  # no longer have subscribers: they must not consume the
-                  # acknowledgement of a later subscribe. Merge each remaining
-                  # channel's pending confirmations into a single entry so one
-                  # resubscribe acknowledgement runs them all. `flatten` is
-                  # idempotent, so repeated reconnects keep the entry flat.
-                  @subscribe_callbacks.select! { |channel, _| @subscribers.key?(channel) }
-                  @subscribe_callbacks.transform_values! { |callbacks| [callbacks.flatten.compact] }
-                end
+              @subscription_lock.synchronize do
+                @subscribed_client = nil
+                @when_connected.clear
               end
             end
         end
