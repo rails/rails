@@ -156,6 +156,7 @@ module ActiveSupport
           @in_flight.values.each do |(klass, name, reporter)|
             @reporter = reporter
             result = Minitest::Result.from(klass.new(name))
+            result.time = 0
             error = RuntimeError.new("result not reported")
             error.set_backtrace([""])
             result.failures << Minitest::UnexpectedError.new(error)
