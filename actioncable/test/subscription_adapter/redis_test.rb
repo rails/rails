@@ -292,4 +292,24 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
   ensure
     listener.instance_variable_get(:@thread)&.kill
   end
+
+  test "removes a subscriber whose removal is run before its addition" do
+    executor = OutOfOrderExecutor.new
+    listener = ActionCable::SubscriptionAdapter::Redis::Listener.new(
+      FakeAdapter.new(FakeConnection.new(FakePubSub.new(Queue.new))), {}, executor
+    )
+    received = []
+    subscriber = -> message { received << message }
+
+    listener.add_subscriber("channel", subscriber, nil)
+    listener.remove_subscriber("channel", subscriber)
+    executor.run_all
+
+    listener.broadcast("channel", "message")
+    executor.run_all
+
+    assert_empty received
+  ensure
+    listener.instance_variable_get(:@thread)&.kill
+  end
 end
