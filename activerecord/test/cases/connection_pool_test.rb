@@ -1863,127 +1863,16 @@ module ActiveRecord
         @pool.unpin_connection! if pinned
       end
 
-      def test_checkout_retries_when_pinned_connection_is_replaced
-        connection_a = @pool.checkout
-        connection_b = @pool.checkout
-        connection_a.lock_thread = Thread.current
-        connection_b.lock_thread = Thread.current
-
-        checkout_started = Concurrent::CountDownLatch.new
-        continue_checkout = Concurrent::CountDownLatch.new
-        connection_b_locked = Concurrent::CountDownLatch.new
-        connection_b_lock_attempted = Concurrent::CountDownLatch.new
-
-        connection_a_lock = connection_a.lock
-        connection_a_lock_wrapper = Object.new
-        connection_a_lock_wrapper.define_singleton_method(:synchronize) do |&block|
-          checkout_started.count_down
-          raise "checkout did not continue" unless continue_checkout.wait(1)
-          connection_a_lock.synchronize(&block)
-        end
-        connection_a.instance_variable_set(:@lock, connection_a_lock_wrapper)
-
-        connection_b_lock = connection_b.lock
-        checkout_thread = nil
-        connection_b_lock_wrapper = Object.new
-        connection_b_lock_wrapper.define_singleton_method(:synchronize) do |&block|
-          connection_b_lock_attempted.count_down if Thread.current.equal?(checkout_thread)
-          connection_b_lock.synchronize(&block)
-        end
-        connection_b.instance_variable_set(:@lock, connection_b_lock_wrapper)
-
-        @pool.instance_variable_set(:@pinned_connection, connection_a)
-        checkout_thread = Thread.new { @pool.checkout }
-
-        assert checkout_started.wait(1)
-        @pool.instance_variable_set(:@pinned_connection, connection_b)
-
-        pool_thread = Thread.new do
-          connection_b.lock.synchronize do
-            connection_b_locked.count_down
-            continue_checkout.count_down
-            raise "checkout did not attempt the replacement connection" unless connection_b_lock_attempted.wait(1)
-            @pool.synchronize { }
-          end
-        end
-
-        assert connection_b_locked.wait(1)
-        assert pool_thread.join(1), "pool lock could not be acquired while holding the replacement connection lock"
-        assert checkout_thread.join(1), "checkout did not complete"
-        assert_same connection_b, checkout_thread.value
-        pool_thread.value
-      ensure
-        continue_checkout&.count_down
-        [pool_thread, checkout_thread].compact.each do |thread|
-          thread.kill
-          thread.join
-        end
-        @pool.instance_variable_set(:@pinned_connection, nil)
-        [connection_a, connection_b].compact.each do |connection|
-          connection.lock_thread = nil
-          @pool.checkin(connection) if connection.in_use?
-        end
+      # As between two transactional tests while another thread, such as an
+      # Action Cable worker, checks out: the checkout reads the pinned
+      # connection's lock, the pin ends and a new pin installs a lock of its own.
+      def test_checkout_across_an_unpin_and_a_pin_of_another_connection_does_not_deadlock
+        checkout_across_repin(same_connection: false)
       end
 
-      def test_checkout_retries_when_pinned_connection_lock_is_replaced
-        connection = @pool.checkout
-        connection.lock_thread = Thread.current
-
-        checkout_started = Concurrent::CountDownLatch.new
-        continue_checkout = Concurrent::CountDownLatch.new
-        replacement_lock_locked = Concurrent::CountDownLatch.new
-        replacement_lock_attempted = Concurrent::CountDownLatch.new
-
-        original_lock = connection.lock
-        original_lock_wrapper = Object.new
-        original_lock_wrapper.define_singleton_method(:synchronize) do |&block|
-          checkout_started.count_down
-          raise "checkout did not continue" unless continue_checkout.wait(1)
-          original_lock.synchronize(&block)
-        end
-        connection.instance_variable_set(:@lock, original_lock_wrapper)
-
-        @pool.instance_variable_set(:@pinned_connection, connection)
-        checkout_thread = Thread.new { @pool.checkout }
-
-        assert checkout_started.wait(1)
-
-        connection.lock_thread = Thread.current
-        replacement_lock = connection.lock
-        checkout_thread_id = checkout_thread.object_id
-        replacement_lock_wrapper = Object.new
-        replacement_lock_wrapper.define_singleton_method(:synchronize) do |&block|
-          replacement_lock_attempted.count_down if Thread.current.object_id == checkout_thread_id
-          replacement_lock.synchronize(&block)
-        end
-        connection.instance_variable_set(:@lock, replacement_lock_wrapper)
-        connection.define_singleton_method(:verify) { lock.synchronize { } }
-
-        pool_thread = Thread.new do
-          connection.lock.synchronize do
-            replacement_lock_locked.count_down
-            continue_checkout.count_down
-            raise "checkout did not attempt the replacement lock" unless replacement_lock_attempted.wait(1)
-            @pool.synchronize { }
-          end
-        end
-
-        assert replacement_lock_locked.wait(1)
-        assert pool_thread.join(1), "pool lock could not be acquired while holding the replacement connection lock"
-        assert checkout_thread.join(1), "checkout did not complete"
-        assert_same connection, checkout_thread.value
-        pool_thread.value
-      ensure
-        continue_checkout&.count_down
-        [pool_thread, checkout_thread].compact.each do |thread|
-          thread.kill
-          thread.join
-        end
-        @pool.instance_variable_set(:@pinned_connection, nil)
-        if connection
-          connection.lock_thread = nil
-          @pool.checkin(connection) if connection.in_use?
-        end
+      # A new pin of the same connection installs a new lock too.
+      def test_checkout_across_an_unpin_and_a_new_pin_of_the_same_connection_does_not_deadlock
+        checkout_across_repin(same_connection: true)
       end
 
       def test_disconnect_and_clear_reloadable_connections_are_able_to_preempt_other_waiting_threads
@@ -2567,6 +2456,71 @@ module ActiveRecord
           assert_same thread, asking.pop(timeout: 5), message
           pass_to_until(thread, message) { thread.status == "sleep" }
           thread
+        end
+
+        def checkout_across_repin(same_connection:)
+          @pool.pin_connection!(true)
+          pinned = true
+          old = @pool.checkout
+
+          # Pause the reader once, right after it read the first pin's lock.
+          read, go = Concurrent::Event.new, Concurrent::Event.new
+          old.define_singleton_method(:lock) do
+            lock = super()
+            if Thread.current[:pause_after_reading_lock]
+              Thread.current[:pause_after_reading_lock] = false
+              read.set
+              raise "the reader was not let go" unless go.wait(5)
+            end
+            lock
+          end
+
+          reader = Thread.new do
+            Thread.current[:pause_after_reading_lock] = true
+            @pool.checkout
+          end
+          assert read.wait(5), "the reader did not read the pinned connection's lock"
+
+          @pool.unpin_connection!
+          pinned = false
+          # Keep the old connection checked out, so the next pin takes another.
+          assert_same old, @pool.checkout unless same_connection
+          @pool.pin_connection!(true)
+          pinned = true
+          connection = @pool.checkout
+          assert_equal same_connection, old.equal?(connection)
+          # verify! reconnects inside the connection's lock.
+          connection.disconnect!
+
+          # Once the reader verifies the new pinned connection, another thread
+          # checks it out. The verification goes on once that thread waits.
+          verifying, resume = Concurrent::Event.new, Concurrent::Event.new
+          connection.define_singleton_method(:verify) do
+            if Thread.current.equal?(reader) && !verifying.set?
+              verifying.set
+              raise "the reader was not resumed" unless resume.wait(5)
+            end
+            super()
+          end
+
+          go.set
+          assert verifying.wait(5), "the reader did not verify the new pinned connection"
+          second = thread_blocked_on(connection.lock, "the second checkout did not wait") { @pool.checkout }
+          resume.set
+
+          # Without a retry, the reader holds the old pin's lock and the monitor
+          # and waits for the new pin's lock, which the second checkout holds
+          # while it waits for the monitor.
+          assert reader.join(5), "the reader deadlocked with the second checkout"
+          assert second.join(5), "the second checkout did not finish"
+          assert_same connection, reader.value
+          assert_same connection, second.value
+        ensure
+          go&.set
+          resume&.set
+          reader&.kill&.join(5)
+          second&.kill&.join(5)
+          @pool.unpin_connection! if pinned
         end
 
         def new_thread(...)
