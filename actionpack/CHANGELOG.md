@@ -1,3 +1,20 @@
+*   Fix `Mime::Type#==` so that unrelated unregistered media types are not
+    equal, and comparing against an operand without `#to_sym` does not raise.
+
+    `Mime::Type#==` fell back to comparing symbols. Two unregistered types both
+    have a `nil` symbol, so they compared equal, and an operand that does not
+    respond to `#to_sym` raised `NoMethodError`. Symbols are now compared only
+    when the receiver has one and the operand responds to `#to_sym`, so two
+    unregistered types are equal only when their media types match.
+
+    As a result, an unregistered media type passed to `format.custom` is no
+    longer treated as the `*/*` wildcard during content negotiation. Requests
+    that fell through to implicit rendering because of it, including requests
+    for that media type itself, now raise `ActionController::UnknownFormat`.
+    Register the media type with `Mime::Type.register` to respond to it.
+
+    *Gannon McGibbon*
+
 *   Don't deserialize the session again when `CacheStore` checks that it still
     exists before writing it back.
 

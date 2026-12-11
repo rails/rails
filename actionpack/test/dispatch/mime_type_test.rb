@@ -240,6 +240,15 @@ class MimeTypeTest < ActiveSupport::TestCase
     assert_not_operator Mime[:html], :==, nil
   end
 
+  test "unregistered types are only equal when their media types match" do
+    assert_operator Mime::Type.new("application/x-widget"), :==, Mime::Type.new("application/x-widget")
+    assert_not_operator Mime::Type.new("application/x-widget"), :==, Mime::Type.new("application/x-gadget")
+  end
+
+  test "== returns false for an operand that does not respond to to_sym" do
+    assert_not_operator Mime[:html], :==, Object.new
+  end
+
   test "type convenience methods" do
     types = Mime.symbols.uniq - [:iphone]
 

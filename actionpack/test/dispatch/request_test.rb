@@ -1521,6 +1521,12 @@ class RequestMimeType < BaseRequestTest
     assert_equal Mime[:html], request.negotiate_mime([Mime[:xml], Mime::ALL])
   end
 
+  test "negotiate_mime does not treat an unregistered type as a wildcard" do
+    request = stub_request("HTTP_ACCEPT" => "text/html")
+
+    assert_nil request.negotiate_mime([Mime[:xml], Mime::Type.new("application/x-widget")])
+  end
+
   test "negotiate_mime with content_type" do
     request = stub_request(
       "CONTENT_TYPE" => "application/xml; charset=UTF-8",
