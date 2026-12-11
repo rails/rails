@@ -263,6 +263,11 @@ class SecureCookiesTest < SSLTest
     assert_response :ok
   end
 
+  def test_flag_cookies_as_secure_with_redirect_disabled
+    get headers: { Rack::SET_COOKIE => DEFAULT }, ssl_options: { redirect: false }
+    assert_cookies "id=1; path=/; secure", "token=abc; path=/; secure; HttpOnly"
+  end
+
   def test_no_cookies
     get
     assert_nil response.headers[Rack::SET_COOKIE]

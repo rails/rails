@@ -1,3 +1,16 @@
+*   Flag cookies as `secure` when `config.ssl_options` disables SSL redirection.
+
+    `ActionDispatch::SSL` stored `redirect: false` as a request exclusion that
+    matched every request, and the same exclusion skipped adding the `secure`
+    flag to cookies, so turning off the redirect also stopped secure cookie
+    flagging even when `secure_cookies: true` was set. Because `redirect:` and
+    `secure_cookies:` are documented as independent options, `redirect: false`
+    now leaves secure cookie flagging to the `secure_cookies:` option, which is
+    enabled by default. A `redirect: { exclude: ... }` callable still skips
+    flagging for the requests it matches.
+
+    *Gannon McGibbon*
+
 *   Don't deserialize the session again when `CacheStore` checks that it still
     exists before writing it back.
 
