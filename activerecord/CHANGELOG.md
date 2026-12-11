@@ -1,3 +1,16 @@
+*   Fix SQLite index introspection for table names with a hyphen, space, slash, or non-ASCII character.
+
+    `connection.indexes` reads each index back by parsing its stored
+    `CREATE INDEX` statement, and the parser matched only word characters where
+    the table name appears. A table whose name held any other character failed
+    the match, so a partial index returned with `where: nil` and `schema.rb`
+    recorded it as a full index, while an expression index raised
+    `NoMethodError`. The table name is already known at that point, so the
+    parser now skips over it as a whole quoted-or-bare identifier instead of
+    matching its characters.
+
+    *Gannon McGibbon*
+
 *   Fix `parallelize_teardown` blocks running against discarded connection pools.
 
     Since 8.1.4, Active Record discarded every connection pool before the
