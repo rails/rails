@@ -172,6 +172,21 @@ class ParallelizationTest < ActiveSupport::TestCase
     assert_shutdown_reports_test_of_dead_worker(work_stealing: true)
   end
 
+  test "shutdown reports the test of a dead worker to a verbose reporter" do
+    skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
+
+    io = StringIO.new
+    reporter = Minitest::CompositeReporter.new(Minitest::ProgressReporter.new(io, verbose: true))
+
+    with_started_parallelization(1, {}) do |parallelization|
+      parallelization << [ParallelizationDeadWorkerTest, "test_dies", reporter]
+
+      Timeout.timeout(5, Minitest::Assertion, "Expected shutdown to not hang") { parallelization.shutdown }
+    end
+
+    assert_equal 2, io.string.scan("0.00 s = E").size
+  end
+
   test "shutdown runs the tests of living workers when another worker dies" do
     skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
 
