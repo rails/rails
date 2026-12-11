@@ -1419,6 +1419,10 @@ active_record_encryption.key_derivation_salt
 secret_key_base
 ```
 
+Use `credentials:rekey` to re-encrypt an existing credentials file with a new
+master key without changing its contents. See [Rotating the Credentials Master
+Key](security.html#rotating-the-credentials-master-key).
+
 You can learn about credentials in the [Rails Security
 Guide](security.html#encrypted-credentials-file).
 

@@ -1,3 +1,8 @@
+*   Add `bin/rails credentials:rekey` to re-encrypt an existing credentials file
+    with the first configured master key without changing its contents.
+
+    *Eileen M. Alayce*
+
 *   Add `--package-manager` option to `rails new`.
 
     Choose Yarn (the default), npm, or pnpm for new applications that use Node.js

@@ -2200,6 +2200,48 @@ Rails.app.creds.option(:system, :access_key_id)
 
 Run `bin/rails credentials:help` for further information about credentials.
 
+### Rotating the Credentials Master Key
+
+The master key accepts a comma-separated list. Rails reads that list from
+`RAILS_MASTER_KEY` when the variable is set, or from the key file otherwise.
+
+The key file is `config/master.key`, and `config/credentials/production.key`
+for an environment-specific credentials file. The first key encrypts credentials.
+Iff the first key cannot decrypt the secrets, Rails will use the next key as a
+fallback.
+
+To re-encrypt an existing credentials file without changing its contents, put
+the new key first and the old key after it. In the key file:
+
+```
+<new-key>,<old-key>
+```
+
+```bash
+$ bin/rails credentials:rekey
+```
+
+When the running environment supplies the key through `RAILS_MASTER_KEY`, set
+the same list there:
+
+```bash
+$ RAILS_MASTER_KEY="$NEW_KEY,$OLD_KEY" bin/rails credentials:rekey --environment production
+```
+
+`credentials:rekey` uses the same file as `credentials:show`. It does not open
+an editor, print the decrypted credentials, or change a file already encrypted
+with the first key. It leaves all credential values, including
+`secret_key_base`, unchanged.
+
+After it reports that the file was re-encrypted, check that the new key alone
+can decrypt it, then remove the old key from the key file or
+`RAILS_MASTER_KEY`. The old key can still decrypt older copies of the file,
+such as a previous commit or backup.
+
+If a master key was exposed, also replace any secrets it could decrypt.
+Re-keying the current file does not protect older copies encrypted with the
+exposed key.
+
 ### Rotating the `secret_key_base`
 
 You can rotate your application's `secret_key_base` without immediately

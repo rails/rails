@@ -226,6 +226,49 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
     assert_match %r/foo: bar/, run_show_command(environment: "prod")
   end
 
+  def test_rekey_preserves_credentials_and_leaves_ciphertext_unchanged_on_retry
+    content_path = "config/custom.yml.enc"
+    add_to_env_config "production", "config.credentials.content_path = #{content_path.inspect}"
+    contents = "# Keep this comment.\nfoo: bar\n\n"
+    write_credentials contents, environment: "production"
+    old_key = read_file("config/credentials/production.key")
+    new_key = ActiveSupport::EncryptedFile.generate_key
+
+    switch_env("RAILS_MASTER_KEY", "#{new_key},#{old_key}") do
+      assert_equal "Re-encrypted '#{content_path}' with the primary key.\n", rails("credentials:rekey", "--environment", "production")
+
+      ciphertext = read_file(content_path)
+      assert_equal "'#{content_path}' is already encrypted with the primary key.\n", rails("credentials:rekey", "--environment", "production")
+      assert_equal ciphertext, read_file(content_path)
+    end
+
+    switch_env("RAILS_MASTER_KEY", new_key) do
+      assert_equal contents, run_show_command(environment: "production")
+    end
+  end
+
+  def test_rekey_does_not_create_missing_credentials
+    remove_file "config/credentials.yml.enc"
+
+    output = rails("credentials:rekey", allow_failure: true)
+
+    assert_not_predicate $?, :success?
+    assert_match "File 'config/credentials.yml.enc' does not exist.", output
+    assert_no_file "config/credentials.yml.enc"
+  end
+
+  def test_rekey_leaves_credentials_unchanged_when_decryption_fails
+    ciphertext = read_file("config/credentials.yml.enc")
+
+    switch_env("RAILS_MASTER_KEY", ActiveSupport::EncryptedFile.generate_key) do
+      output = rails("credentials:rekey", allow_failure: true)
+
+      assert_not_predicate $?, :success?
+      assert_match "Couldn't decrypt 'config/credentials.yml.enc'.", output
+    end
+
+    assert_equal ciphertext, read_file("config/credentials.yml.enc")
+  end
 
   test "diff enroll diffing" do
     FileUtils.rm(app_path(".gitattributes"))
