@@ -1,3 +1,12 @@
+*   Don't deserialize the session again when `CacheStore` checks that it still
+    exists before writing it back.
+
+    The check used `exist?`, which reads and deserializes the whole entry, so
+    every request that loaded a session deserialized it twice. It now reads the
+    entry raw, so the Redis and Memcached stores skip deserializing it.
+
+    *Oleksii Chebotar*
+
 *   Close the response body when the router passes a cascaded response.
 
     When a route's application answered with an `X-Cascade: "pass"` header,
