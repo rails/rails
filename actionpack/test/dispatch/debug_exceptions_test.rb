@@ -690,6 +690,70 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     assert_not_empty (output.rewind && output.read).lines
   end
 
+  test "escapes control characters in the logged exception message" do
+    app = lambda do |env|
+      ActionDispatch::Request.new(env).params
+      [200, { "Content-Type" => "text/plain" }, ["ok"]]
+    end
+    @app = self.class.build_app(app)
+
+    output = StringIO.new
+
+    env = { "action_dispatch.show_exceptions"           => :all,
+            "action_dispatch.show_detailed_exceptions"  => true,
+            "action_dispatch.logger"                    => Logger.new(output),
+            "action_dispatch.log_rescued_responses"     => true }
+
+    get "/?a%0A%1B=1&a%0A%1B[b]=2", headers: env
+    assert_response 400
+
+    log = output.rewind && output.read
+    assert_includes log, "for param `a\\n\\e'"
+    assert_not_includes log, "\e"
+  end
+
+  test "logs an exception with a binary control character message without crashing" do
+    app = lambda do |env|
+      raise StandardError, "boom \xFF\e".b
+    end
+    @app = self.class.build_app(app)
+
+    output = StringIO.new
+
+    env = { "action_dispatch.show_exceptions" => :all,
+            "action_dispatch.logger"          => Logger.new(output) }
+
+    assert_raises(StandardError) do
+      get "/", headers: env
+    end
+
+    log = output.rewind && output.read
+    assert_includes log, "StandardError (boom"
+    assert_not_includes log, "\e"
+  end
+
+  test "logs an exception whose message is not a string without crashing" do
+    app = lambda do |env|
+      exception = StandardError.new
+      exception.define_singleton_method(:message) { :"boom\e" }
+      raise exception
+    end
+    @app = self.class.build_app(app)
+
+    output = StringIO.new
+
+    env = { "action_dispatch.show_exceptions" => :all,
+            "action_dispatch.logger"          => Logger.new(output) }
+
+    assert_raises(StandardError) do
+      get "/", headers: env
+    end
+
+    log = output.rewind && output.read
+    assert_includes log, "StandardError (boom\\e)"
+    assert_not_includes log, "\e"
+  end
+
   test "logs exception causes" do
     @app = DevelopmentApp
 

@@ -1,3 +1,15 @@
+*   Escape control characters in exception messages written to the log.
+
+    `ActionDispatch::DebugExceptions` interpolated an exception's message into
+    the log verbatim, so control characters in the message -- including those
+    in a message built from request input, such as the key quoted in the
+    `ActionController::BadRequest` raised for a malformed request parameter -- were
+    written to the log unchanged. They are now escaped to inert text (for
+    example `\n` and `\e`) before the message is logged; a message that spans
+    several lines is therefore logged on a single line.
+
+    *Gannon McGibbon*
+
 *   Reject the `DEL` control character (`0x7F`) in `redirect_to` URLs.
 
     `ActionController::Redirecting::ILLEGAL_HEADER_VALUE_REGEX` matched the
