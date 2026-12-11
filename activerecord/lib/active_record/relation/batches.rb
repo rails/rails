@@ -271,6 +271,14 @@ module ActiveRecord
         return BatchEnumerator.new(of: of, start: start, finish: finish, relation: self, cursor: cursor, order: order, use_ranges: use_ranges)
       end
 
+      if distinct_on_values.any? && !loaded?
+        # Batching reorders by the cursor, which changes the rows DISTINCT ON
+        # picks, so batch over the distinct rows as a subquery instead.
+        relation = only(:preload, :includes, :readonly, :strict_loading, :extending).from(self, model.table_name)
+        relation = relation.preload(eager_load_values) if eager_load_values.any?
+        return relation.in_batches(of: of, start: start, finish: finish, load: load, cursor: cursor, order: order, use_ranges: use_ranges, &block)
+      end
+
       cursor = Array(cursor).map(&:to_s)
       batch_limit = of
 
