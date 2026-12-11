@@ -1796,6 +1796,41 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal 0, users[2].family_members.to_a.size
   end
 
+  class MemberWithScopedClubs < ActiveRecord::Base
+    self.table_name = "members"
+    has_many :memberships, class_name: "Membership", foreign_key: "member_id"
+    has_many :favorite_clubs, -> { where(memberships: { favorite: true }) },
+      through: :memberships, source: :club
+    has_many :clubs, through: :memberships, source: :club
+    has_many :favorite_fellow_members, through: :clubs, source: :favorites
+  end
+
+  def test_has_many_through_scope_referencing_join_table_respects_alias_when_table_already_joined
+    member = MemberWithScopedClubs.create!(name: "Groucho")
+    favorite = Club.create!(name: "Favorite")
+    plain = Club.create!(name: "Plain")
+    Membership.create!(member_id: member.id, club: favorite, favorite: true)
+    Membership.create!(member_id: member.id, club: plain, favorite: false)
+
+    loaded = MemberWithScopedClubs.joins(:memberships).eager_load(:favorite_clubs).find(member.id)
+
+    assert_equal [favorite], loaded.favorite_clubs.to_a
+  end
+
+  def test_has_many_through_scope_respects_alias_when_join_table_repeats_in_chain
+    groucho = MemberWithScopedClubs.create!(name: "Groucho")
+    harpo = Member.create!(name: "Harpo")
+    zeppo = Member.create!(name: "Zeppo")
+    club = Club.create!(name: "Shared")
+    Membership.create!(member_id: groucho.id, club: club, favorite: false)
+    Membership.create!(member_id: harpo.id, club: club, favorite: true)
+    Membership.create!(member_id: zeppo.id, club: club, favorite: false)
+
+    loaded = MemberWithScopedClubs.eager_load(:favorite_fellow_members).find(groucho.id)
+
+    assert_equal [harpo], loaded.favorite_fellow_members.to_a
+  end
+
   def test_through_scope_is_affected_by_unscoping
     author = authors(:david)
 
