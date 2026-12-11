@@ -1,3 +1,7 @@
+*   Fix channels that use `stream_from` sometimes sending `confirm_subscription` twice.
+
+    *Sampo Kuokkanen*
+
 *   Fix the PostgreSQL subscription adapter dropping broadcasts to long multibyte stream names.
 
     PostgreSQL identifiers are limited to 63 *bytes*, and the adapter hashes any

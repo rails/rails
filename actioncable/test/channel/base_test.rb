@@ -241,21 +241,53 @@ class ActionCable::Channel::BaseTest < ActionCable::TestCase
   end
 
   test "notification for transmit_subscription_confirmation" do
-    @channel.subscribe_to_channel
-
     events = []
     ActiveSupport::Notifications.subscribe("transmit_subscription_confirmation.action_cable") { |e| events << e }
 
-    @channel.stub(:subscription_confirmation_sent?, false) do
-      @channel.send(:transmit_subscription_confirmation)
+    @channel.send(:transmit_subscription_confirmation)
 
-      assert_equal 1, events.length
-      assert_equal "transmit_subscription_confirmation.action_cable", events[0].name
-      assert_equal "ActionCable::Channel::BaseTest::ChatChannel", events[0].payload[:channel_class]
-      assert_equal "{id: 1}", events[0].payload[:identifier]
-    end
+    assert_equal 1, events.length
+    assert_equal "transmit_subscription_confirmation.action_cable", events[0].name
+    assert_equal "ActionCable::Channel::BaseTest::ChatChannel", events[0].payload[:channel_class]
+    assert_equal "{id: 1}", events[0].payload[:identifier]
   ensure
     ActiveSupport::Notifications.unsubscribe "transmit_subscription_confirmation.action_cable"
+  end
+
+  test "subscription confirmation is sent once when a stream ends a new deferral while it is being sent" do
+    sending = Concurrent::CountDownLatch.new
+    finish_sending = Concurrent::CountDownLatch.new
+    confirmations = Concurrent::AtomicFixnum.new
+
+    @connection.define_singleton_method(:transmit) do |message|
+      if message[:type] == "confirm_subscription" && confirmations.increment == 1
+        sending.count_down
+        finish_sending.wait(5)
+      end
+      super(message)
+    end
+
+    @channel.send(:defer_subscription_confirmation!) # stream_from in #subscribed
+    @channel.send(:ensure_confirmation_sent)         # end of #subscribe_to_channel
+
+    # The stream's pubsub callback starts sending the confirmation on another thread.
+    first = Thread.new { @channel.send(:ensure_confirmation_sent) }
+    assert sending.wait(5), "confirmation was not sent"
+
+    # An action streams from another broadcasting, and its callback runs meanwhile.
+    @channel.send(:defer_subscription_confirmation!)
+    @channel.send(:ensure_confirmation_sent)
+    assert_equal 1, confirmations.value, "confirmation sent again while the first was still being sent"
+    assert_not @channel.send(:subscription_confirmation_sent?), "confirmation reported as sent before it was written"
+
+    finish_sending.count_down
+    first.join
+
+    assert_equal 1, confirmations.value
+    assert_predicate @channel, :subscription_confirmation_sent?
+  ensure
+    finish_sending&.count_down
+    first&.join
   end
 
   test "notification for transmit_subscription_rejection" do
