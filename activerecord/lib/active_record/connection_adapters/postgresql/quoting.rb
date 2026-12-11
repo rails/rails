@@ -186,7 +186,6 @@ module ActiveRecord
           end
         end
 
-        # TODO: Make this method private after we release 8.1.
         def lookup_cast_type(sql_type) # :nodoc:
           super(query_value("SELECT #{quote(sql_type)}::regtype::oid").to_i)
         end
