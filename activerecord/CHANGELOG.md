@@ -1,3 +1,12 @@
+*   Keep `readonly` and strict loading when `becomes` returns another class.
+
+    `becomes` with a different class dropped the record's readonly flag and
+    its strict loading setting, so a readonly record could be saved through
+    the returned instance. Calling `becomes` with the same class already kept
+    them.
+
+    *Islam Gagiev*
+
 *   Add `config.active_record.postgresql_adapter_unqualified_extension_names`
     to make `PostgreSQLAdapter#extensions` return extension names only.
 
