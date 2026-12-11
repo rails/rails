@@ -77,7 +77,7 @@ module ActiveRecord
           )
 
           assert_includes rendered, "# This file is generated. Do not edit manually."
-          assert_includes rendered, "#   bundle exec rake db:postgresql:update_well_known_oids"
+          assert_includes rendered, "# bundle exec rake db:postgresql:update_well_known_oids"
           assert_includes rendered, "FIRST_UNKNOWN_PG_VERSION = 13_00_00"
           assert_includes rendered, "def self.type_aliases_for_version(version)"
           assert_includes rendered, "ARRAY_TYPES = {"

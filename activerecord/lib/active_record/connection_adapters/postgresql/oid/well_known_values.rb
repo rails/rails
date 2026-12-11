@@ -13,7 +13,7 @@ module ActiveRecord
     module PostgreSQL
       module OID
         module WellKnown # :nodoc:
-          FIRST_UNKNOWN_PG_VERSION = 19_00_00
+          FIRST_UNKNOWN_PG_VERSION = 20_00_00
 
           def self.type_aliases_for_version(version)
             mapping = {
@@ -101,6 +101,11 @@ module ActiveRecord
               mapping[4534] = "tstzmultirange"
               mapping[4535] = "datemultirange"
               mapping[4536] = "int8multirange"
+            end
+
+            if version >= 19_00_00
+              mapping[6437] = "oid8"
+              mapping[6490] = "regdatabase"
             end
 
             mapping.freeze
@@ -192,6 +197,8 @@ module ActiveRecord
             6153 => 4534,
             6155 => 4535,
             6157 => 4536,
+            6442 => 6437,
+            6491 => 6490,
           }.freeze
 
           ARRAY_TYPE_DELIMITERS = {
