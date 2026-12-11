@@ -352,9 +352,20 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_equal Encoding::US_ASCII, book.reload.name.encoding
   end
 
-  test "forced encoding for deterministic attributes will replace invalid characters" do
-    book = EncryptedBook.create!(name: "Hello \x93\xfa".b)
-    assert_equal "Hello ��", book.reload.name
+  test "preserves non-ASCII values for deterministic attributes on binary columns" do
+    book = EncryptedBookWithBinaryDeterministic.create!(logo: "café")
+    other = EncryptedBookWithBinaryDeterministic.create!(logo: "cafè")
+
+    assert_equal "café".b, book.reload.logo
+    assert_equal book, EncryptedBookWithBinaryDeterministic.find_by(logo: "café")
+    assert_equal other, EncryptedBookWithBinaryDeterministic.find_by(logo: "cafè")
+  end
+
+  test "forced encoding for deterministic attributes replaces characters the target encoding lacks" do
+    ActiveRecord::Encryption.config.forced_encoding_for_deterministic_encryption = Encoding::US_ASCII
+
+    book = EncryptedBook.create!(name: "café")
+    assert_equal "caf?", book.reload.name
   end
 
   test "forced encoding for deterministic attributes can be disabled" do

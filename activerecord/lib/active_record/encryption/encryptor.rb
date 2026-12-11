@@ -177,6 +177,7 @@ module ActiveRecord
 
         def force_encoding_if_needed(value)
           if forced_encoding_for_deterministic_encryption && value && value.encoding != forced_encoding_for_deterministic_encryption
+            return value if value.encoding == Encoding::BINARY && !value.ascii_only?
             value.encode(forced_encoding_for_deterministic_encryption, invalid: :replace, undef: :replace)
           else
             value
