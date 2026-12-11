@@ -251,13 +251,13 @@ module ActiveRecord
     end
 
     private
-      def _enum(name, values, prefix: nil, suffix: nil, scopes: true, instance_methods: true, validate: false, **options)
+      def _enum(enum_name, values, prefix: nil, suffix: nil, scopes: true, instance_methods: true, validate: false, **options)
         values = assert_valid_enum_definition_values(values)
         assert_valid_enum_options(options)
 
         # statuses = { }
         enum_values = ActiveSupport::HashWithIndifferentAccess.new
-        name = name.to_s.freeze
+        name = enum_name.to_s.freeze
 
         # def self.statuses() statuses end
         detect_enum_conflict!(name, name.pluralize, true)
@@ -275,6 +275,9 @@ module ActiveRecord
 
         attribute(name, **options)
 
+        # The decorator is made Ractor-shareable by ractorize!, which refuses a
+        # block whose outer variables may be reassigned: don't reassign `name`,
+        # `enum_values` or `validate` in this method.
         decorate_attributes([name]) do |_name, subtype|
           if subtype == ActiveModel::Type.default_value
             raise "Undeclared attribute type for enum '#{name}' in #{self.name}. Enums must be" \
@@ -320,8 +323,8 @@ module ActiveRecord
         detect_negative_enum_conditions!(value_method_names) if scopes
 
         if validate
-          validate = {} unless Hash === validate
-          validates_inclusion_of name, in: enum_values.keys, **validate
+          validation_options = Hash === validate ? validate : {}
+          validates_inclusion_of name, in: enum_values.keys, **validation_options
         end
 
         enum_values.freeze

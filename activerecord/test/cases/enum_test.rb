@@ -1243,6 +1243,23 @@ class EnumTest < ActiveRecord::TestCase
     assert Ractor.shareable?(klass._default_attributes)
   end
 
+  if RUBY_VERSION >= "4.0"
+    test "pending attribute modifications of a model with enums can be made shareable" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "books"
+        enum :status, [:proposed, :written, :published], validate: true
+      end
+
+      ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+        klass.send(:make_pending_attribute_modifications_shareable)
+      end
+
+      assert Ractor.shareable?(klass.send(:pending_attribute_modifications))
+      assert_instance_of ActiveRecord::Enum::EnumType, klass.type_for_attribute(:status)
+      assert_not_predicate klass.new(status: "unknown"), :valid?
+    end
+  end
+
   if RUBY_VERSION >= "4.0" && !in_memory_db?
     class RactorTest < ActiveRecord::TestCase
       include ActiveSupport::Testing::RactorsAssertions
