@@ -348,13 +348,40 @@ module ActiveRecord
       assert_equal 1, dirty_count
     end
 
+    test "async foreground fallback connection checkout failure raises the checkout error" do
+      connection = @connection
+      pool = connection.pool
+      intent = build_intent(connection, allow_async: true)
+      session = ActiveRecord::AsynchronousQueriesTracker::Session.new
+      timeout_error = ActiveRecord::ConnectionTimeoutError.new("could not obtain a connection")
+
+      pool.stub(:schedule_query, ->(_intent) { }) do
+        connection.stub(:async_enabled?, true) do
+          ActiveRecord::Base.stub(:asynchronous_queries_session, session) do
+            intent.execute!
+          end
+        end
+      end
+
+      assert_nil intent.adapter
+
+      pool.stub(:with_connection, ->(*) { raise timeout_error }) do
+        assert_same timeout_error, assert_raises(ActiveRecord::ConnectionTimeoutError) { intent.cast_result }
+        assert_same timeout_error, assert_raises(ActiveRecord::ConnectionTimeoutError) { intent.cast_result }
+      end
+
+      assert_predicate intent, :raw_result_available?
+      assert_predicate intent, :finalized?
+    end
+
     private
-      def build_intent(connection, allow_retry: false, materialize_transactions: false)
+      def build_intent(connection, allow_retry: false, allow_async: false, materialize_transactions: false)
         ActiveRecord::ConnectionAdapters::QueryIntent.new(
           adapter: connection,
           raw_sql: "SELECT 1",
           name: "SQL",
           allow_retry: allow_retry,
+          allow_async: allow_async,
           materialize_transactions: materialize_transactions
         )
       end
