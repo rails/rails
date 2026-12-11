@@ -397,6 +397,14 @@ module ActiveRecord
             reflection.source_reflection.active_record.default_scopes.any?
         end
 
+        def with_destroyed_by_association(records)
+          records.each { |record| record.destroyed_by_association = reflection }
+          yield
+        ensure
+          # A callback can stop the cascade before all the records are destroyed.
+          records.each { |record| record.destroyed_by_association = nil unless record.destroyed? }
+        end
+
         def enqueue_destroy_association(options)
           job_class = owner.class.destroy_association_async_job
 
