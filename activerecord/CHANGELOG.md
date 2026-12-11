@@ -1,3 +1,17 @@
+*   Raise when a `where` hash has a dot-notation key and an association key with the same name.
+
+    A `where` hash that held both `"author.name" => value` and `author: record`
+    normalized both entries to the `"author"` key, so Active Record kept only one
+    of the two conditions. `where("author.name" => name, author: author)` dropped
+    the `author.name` condition; `where(author: nil, "author.name" => name)`
+    dropped the association condition; and `where(author: record, "author.name" =>
+    name)` wrote the dotted value onto the record in memory.
+
+    Such a hash now raises `ArgumentError`. Combine the conditions with separate
+    `where` calls, which has always produced the intended query.
+
+    *Gannon McGibbon*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 
