@@ -319,6 +319,78 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
     end
   end
 
+  def test_add_foreign_key_with_algorithm_and_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent }
+
+      expected = /\AALTER TABLE `delete_me` ADD CONSTRAINT `fk_rails_\w+`\s+FOREIGN KEY \(`parent_id`\)\s+REFERENCES `delete_me` \(`id`\)\s*, ALGORITHM = COPY, LOCK = SHARED\z/
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.add_foreign_key(:delete_me, :delete_me, column: :parent_id, algorithm: :copy, lock: :shared)
+      end
+      assert ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_foreign_key_with_algorithm_and_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      expected = /\AALTER TABLE `delete_me` DROP FOREIGN KEY `?fk_rails_\w+`?, ALGORITHM = INPLACE, LOCK = NONE\z/
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.remove_foreign_key(:delete_me, column: :parent_id, algorithm: :inplace, lock: :none)
+      end
+      assert_not ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_foreign_key_with_invalid_algorithm
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      assert_raises(ArgumentError) do
+        ActiveRecord::Base.lease_connection.remove_foreign_key(:delete_me, column: :parent_id, algorithm: :invalid)
+      end
+      assert ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_add_foreign_key_with_algorithm_and_lock_in_bulk_change
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent }
+
+      expected = /\AALTER TABLE `delete_me` ADD CONSTRAINT `fk_rails_\w+`\s+FOREIGN KEY \(`parent_id`\)\s+REFERENCES `delete_me` \(`id`\)\s*, ALGORITHM = COPY\z/
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.change_table(:delete_me, bulk: true) do |t|
+          t.foreign_key :delete_me, column: :parent_id, algorithm: :copy
+        end
+      end
+      assert ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_foreign_key_and_algorithm_and_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      assert_queries_match(/\AALTER TABLE `delete_me` DROP FOREIGN KEY `?fk_rails_\w+`?, ALGORITHM = INPLACE, LOCK = NONE\z/) do
+        assert_queries_match("ALTER TABLE `delete_me` DROP COLUMN `parent_id`, ALGORITHM = INPLACE, LOCK = NONE") do
+          ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me }, algorithm: :inplace, lock: :none)
+        end
+      end
+      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
   def test_index_in_bulk_change
     %w(SPATIAL FULLTEXT UNIQUE).each do |type|
       expected = "ALTER TABLE `people` ADD #{type} INDEX `index_people_on_last_name` (`last_name`)"
