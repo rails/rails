@@ -5,6 +5,8 @@ require "models/reply"
 require "models/topic"
 require "models/movie"
 require "models/car"
+require "models/pirate"
+require "models/bird"
 
 module ActiveRecord
   class DupTest < ActiveRecord::TestCase
@@ -50,6 +52,26 @@ module ActiveRecord
 
       duped = topic.dup
       assert_not_predicate duped, :destroyed?
+    end
+
+    def test_dup_not_marked_for_destruction
+      topic = Topic.first
+      topic.mark_for_destruction
+
+      duped = topic.dup
+      assert_not_predicate duped, :marked_for_destruction?
+    end
+
+    def test_dup_of_a_record_marked_for_destruction_is_saved_through_autosave
+      pirate = Pirate.create!(catchphrase: "Don' botharrr talkin' like one, savvy?")
+      bird = pirate.birds.create!(name: "Polly")
+      bird.mark_for_destruction
+
+      other_pirate = Pirate.new(catchphrase: "Arr")
+      other_pirate.birds << bird.dup
+      other_pirate.save!
+
+      assert_equal ["Polly"], other_pirate.reload.birds.map(&:name)
     end
 
     def test_dup_has_no_id
