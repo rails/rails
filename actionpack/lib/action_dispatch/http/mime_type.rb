@@ -271,9 +271,10 @@ module Mime
       def parse(accept_header)
         if !accept_header.include?(",")
           if (index = accept_header.index(PARAMETER_SEPARATOR_REGEXP))
+            q = accept_header[index..].split(PARAMETER_SEPARATOR_REGEXP)[1]
             accept_header = accept_header[0, index].strip
           end
-          return [] if accept_header.blank?
+          return [] if accept_header.blank? || (q && q.to_f == 0.0)
           parse_trailing_star(accept_header) || Array(Mime::Type.lookup(accept_header))
         else
           list, index = [], 0
@@ -283,6 +284,7 @@ module Mime
             next unless params
             params.strip!
             next if params.empty?
+            next if q && q.to_f == 0.0
 
             params = parse_trailing_star(params) || [params]
 

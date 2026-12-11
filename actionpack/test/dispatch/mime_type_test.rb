@@ -95,6 +95,17 @@ class MimeTypeTest < ActiveSupport::TestCase
     assert_equal expect, Mime::Type.parse(accept)
   end
 
+  test "parse drops entries refused with q=0" do
+    assert_equal [], Mime::Type.parse("application/json;q=0")
+    assert_equal [], Mime::Type.parse("application/json;q=0.000")
+    assert_equal [], Mime::Type.parse("*/*;q=0")
+    assert_equal [], Mime::Type.parse("application/xml;q=0, application/json;q=0")
+
+    assert_equal ["text/html"], Mime::Type.parse("application/json;q=0, text/html").map(&:to_s)
+    assert_equal ["application/json"], Mime::Type.parse("application/json;q=0.001").map(&:to_s)
+    assert_equal ["application/json"], Mime::Type.parse("application/json;q=").map(&:to_s)
+  end
+
   test "parse arbitrary media type parameters" do
     accept = 'multipart/form-data; boundary="simple boundary"'
     expect = [Mime[:multipart_form]]

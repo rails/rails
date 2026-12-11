@@ -1,3 +1,15 @@
+*   Honor `q=0` in `Accept` headers as "not acceptable".
+
+    `Mime::Type.parse` ignored a `q=0` quality value. A single entry such as
+    `application/json;q=0` still resolved to `application/json`, and in a list
+    the refused entry was kept and merely sorted last. RFC 9110 §12.4.2 defines
+    `q=0` as "not acceptable", so an entry weighted `q=0` is now dropped from
+    the parsed list, in both the single-entry and comma-separated forms. An
+    accepted `*/*` or `application/*` is unaffected, so a type refused with
+    `q=0` can still match an accepted wildcard in the same header.
+
+    *Gannon McGibbon*
+
 *   Don't deserialize the session again when `CacheStore` checks that it still
     exists before writing it back.
 
