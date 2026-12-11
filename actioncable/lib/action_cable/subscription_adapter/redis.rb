@@ -119,8 +119,7 @@ module ActionCable
               case type
               when "subscribe", "psubscribe"
                 if callbacks = @subscribe_callbacks[chan]
-                  next_callback = callbacks.shift
-                  @executor.post(&next_callback) if next_callback
+                  Array(callbacks.shift).each { |callback| @executor.post(&callback) }
                   @subscribe_callbacks.delete(chan) if callbacks.empty?
                 end
               when "message", "pmessage"
@@ -216,7 +215,21 @@ module ActionCable
             end
 
             def resubscribe
+              # Lock order matches `add_subscriber` -> `add_channel`: `@sync`
+              # first, then `@subscription_lock`.
               channels = @sync.synchronize do
+                @subscription_lock.synchronize do
+                  # This runs once the listener is connected again, so it sees
+                  # every subscriber that left or came while it was away. Only
+                  # one SUBSCRIBE is sent per channel still in `@subscribers`:
+                  # drop the confirmations of the other channels, so they can't
+                  # consume the acknowledgement of a later subscribe, and merge
+                  # each channel's pending confirmations into one entry, which
+                  # that single acknowledgement runs.
+                  @subscribe_callbacks.select! { |channel, _| @subscribers.key?(channel) }
+                  @subscribe_callbacks.transform_values! { |callbacks| [callbacks.flatten.compact] }
+                end
+
                 @subscribers.keys
               end
               @subscribed_client.call("subscribe", *channels) unless channels.empty?
