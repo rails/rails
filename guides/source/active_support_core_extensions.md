@@ -92,7 +92,7 @@ require "active_support/core_ext/hash/indifferent_access"
 
 NOTE: Throughout this guide, each extension includes a note indicating where it is defined, which tells you exactly what to `require`.
 
-You can also loading all extensions for a given class using `active_support/core_ext/<class>`:
+You can also load all extensions for a given class using `active_support/core_ext/<class>`:
 
 ```ruby
 require "active_support/core_ext/hash"
