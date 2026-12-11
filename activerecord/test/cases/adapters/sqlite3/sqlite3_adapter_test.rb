@@ -931,6 +931,21 @@ module ActiveRecord
             assert_equal "id, max(id, number)", index.columns
           end
         end
+
+        def test_index_introspection_with_unconventional_table_name
+          @conn.create_table("sales-2024", force: true) { |t| t.integer :number }
+
+          @conn.add_index "sales-2024", :id, name: "partial", unique: true, where: "number > 0"
+          @conn.add_index "sales-2024", "max(id, number)", name: "expression"
+
+          indexes = @conn.indexes("sales-2024")
+          partial = indexes.find { |idx| idx.name == "partial" }
+          expression = indexes.find { |idx| idx.name == "expression" }
+
+          assert_equal ["id"], partial.columns
+          assert_equal "number > 0", partial.where
+          assert_equal "max(id, number)", expression.columns
+        end
       end
 
       def test_primary_key
