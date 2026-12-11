@@ -71,6 +71,21 @@ class MimeTypeTest < ActiveSupport::TestCase
     assert_equal expect.map(&:to_s).sort!, parsed.map(&:to_s).sort!
   end
 
+  test "repeated wildcard ranges in an Accept header are expanded only once" do
+    expanded = []
+    original = Mime::Type.method(:parse_data_with_trailing_star)
+    counting = ->(range) do
+      expanded << range
+      original.call(range)
+    end
+
+    Mime::Type.stub(:parse_data_with_trailing_star, counting) do
+      Mime::Type.parse("text/*,text/*,application/*,text/*,application/*")
+    end
+
+    assert_equal ["text", "application"], expanded
+  end
+
   test "parse without q" do
     accept = "text/xml,application/xhtml+xml,text/yaml,application/xml,text/html,image/png,text/plain,application/pdf,*/*"
     expect = [Mime[:html], Mime[:xml], Mime[:yaml], Mime[:png], Mime[:text], Mime[:pdf], "*/*"]

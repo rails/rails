@@ -277,6 +277,7 @@ module Mime
           parse_trailing_star(accept_header) || Array(Mime::Type.lookup(accept_header))
         else
           list, index = [], 0
+          expanded_ranges = nil
           accept_header.scan(ACCEPT_HEADER_REGEXP).each do |header|
             params, q = header.split(PARAMETER_SEPARATOR_REGEXP)
 
@@ -284,7 +285,14 @@ module Mime
             params.strip!
             next if params.empty?
 
-            params = parse_trailing_star(params) || [params]
+            if params =~ TRAILING_STAR_REGEXP
+              range = $1
+              expanded_ranges ||= Set.new
+              next unless expanded_ranges.add?(range)
+              params = parse_data_with_trailing_star(range)
+            else
+              params = [params]
+            end
 
             params.each do |m|
               list << AcceptItem.new(index, m.to_s, q)
