@@ -130,15 +130,20 @@ module ActionDispatch
         end
 
         def match_head_routes(routes, req)
-          head_routes = routes.select { |r| r.requires_matching_verb? && r.matches?(req) }
-          return head_routes unless head_routes.empty?
-
-          begin
-            req.request_method = "GET"
-            routes.select! { |r| r.matches?(req) }
+          # A HEAD request matches an explicit HEAD route directly, or falls back
+          # to a GET route. When an explicit HEAD route matched, an earlier route
+          # that also matches HEAD directly, such as a +via: :all+ route, keeps
+          # its precedence instead of being dropped.
+          if routes.any? { |r| r.requires_matching_verb? && r.matches?(req) }
+            routes.select { |r| r.matches?(req) }
+          else
+            begin
+              req.request_method = "GET"
+              routes.select! { |r| r.matches?(req) }
+            ensure
+              req.request_method = "HEAD"
+            end
             routes
-          ensure
-            req.request_method = "HEAD"
           end
         end
     end

@@ -1,3 +1,13 @@
+*   Keep route precedence for `HEAD` requests when a later route names `:head`.
+
+    A `HEAD` request to a path covered by an earlier `via: :all` route, or a
+    mounted application, and a later route that names `:head` was served by
+    the later route, even though every other verb was served by the earlier
+    one. The earlier all-verb route now keeps its precedence for `HEAD` as it
+    already did for the other verbs.
+
+    *Gannon McGibbon*
+
 *   Reject the `DEL` control character (`0x7F`) in `redirect_to` URLs.
 
     `ActionController::Redirecting::ILLEGAL_HEADER_VALUE_REGEX` matched the

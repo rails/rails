@@ -3973,6 +3973,36 @@ class TestRoutingMapper < ActionDispatch::IntegrationTest
     assert_equal "HEAD", @response.body
   end
 
+  def test_head_request_keeps_precedence_of_earlier_all_verb_route
+    draw do
+      match "*path", to: ->(_env) { [200, {}, ["catch_all"]] }, via: :all
+      match "/widgets/:id", to: ->(_env) { [200, {}, ["widget"]] }, via: [:get, :head]
+    end
+
+    # The earlier via: :all route wins for every verb, HEAD included, rather
+    # than the later route that names :head.
+    get "/widgets/1"
+    assert_equal "catch_all", @response.body
+
+    head "/widgets/1"
+    assert_equal "catch_all", @response.body
+  end
+
+  def test_head_request_is_served_by_route_naming_head_over_earlier_get_route
+    draw do
+      get "/widgets/:id", to: ->(_env) { [200, {}, ["from_get"]] }
+      match "/widgets/:id", to: ->(_env) { [200, {}, ["from_head"]] }, via: :head
+    end
+
+    # A later route that names :head answers HEAD over an earlier get route;
+    # a get route does not take precedence for HEAD the way an all-verb route does.
+    get "/widgets/1"
+    assert_equal "from_get", @response.body
+
+    head "/widgets/1"
+    assert_equal "from_head", @response.body
+  end
+
   def test_passing_action_parameters_to_url_helpers_raises_error_if_parameters_are_not_permitted
     draw do
       root to: "projects#index"
