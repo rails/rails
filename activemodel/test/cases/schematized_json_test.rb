@@ -85,4 +85,43 @@ class SchematizedJsonTest < ActiveModel::TestCase
       @account.broken.nesting = { not: :valid }
     end
   end
+
+  class ProtectedParams
+    attr_accessor :permitted
+    alias :permitted? :permitted
+
+    def initialize(attributes)
+      @attributes = attributes
+      @permitted = false
+    end
+
+    def permit!
+      @permitted = true
+      self
+    end
+
+    def to_h
+      @attributes
+    end
+
+    def each(&block)
+      @attributes.each(&block)
+    end
+  end
+
+  test "mass assignment rejects unpermitted parameters" do
+    assert_raises(ActiveModel::ForbiddenAttributesError) do
+      @account.settings = ProtectedParams.new("max_invites" => "5")
+    end
+    assert_equal 10, @account.settings.max_invites
+
+    @account.settings = ProtectedParams.new("max_invites" => "5").permit!
+    assert_equal 5, @account.settings.max_invites
+  end
+
+  test "schema keys are not aliased by embedded question marks or equals signs" do
+    assert_raises(NoMethodError) { @account.flags = { "premium?" => "true" } }
+    assert_raises(NoMethodError) { @account.flags = { "=premium" => "true" } }
+    assert_raises(NoMethodError) { @account.flags = { "pre?mium" => "true" } }
+  end
 end
