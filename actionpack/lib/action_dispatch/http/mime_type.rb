@@ -391,6 +391,7 @@ module Mime
       mime_string = mime_type.to_s
       return true if @string == mime_string || @synonyms.include?(mime_string)
 
+      return false unless @symbol && mime_type.respond_to?(:to_sym)
       mime_symbol = mime_type.to_sym
       @symbol == mime_symbol || @synonyms.any? { |synonym| synonym.to_sym == mime_symbol }
     end
