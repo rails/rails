@@ -13,7 +13,7 @@ module Rails
 
       module ClassMethods # :nodoc:
         def migration_lookup_at(dirname)
-          Dir.glob("#{dirname}/[0-9]*_*.rb")
+          Dir.glob("[0-9]*_*.rb", base: dirname).map! { |file| File.join(dirname, file) }
         end
 
         def migration_exists?(dirname, file_name)
