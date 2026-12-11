@@ -1,3 +1,8 @@
+*   Fix channels that use `stream_from` sometimes sending `confirm_subscription` twice.
+
+    *Sampo Kuokkanen*
+
+
 ## Rails 8.1.4.1 (November 03, 2026) ##
 
 *   No changes.
