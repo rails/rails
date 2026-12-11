@@ -119,6 +119,19 @@ class NormalizedAttributeTest < ActiveModel::TestCase
     assert_equal "0", aircraft.name
   end
 
+  test "normalizations added to a parent are re-applied in place in subclasses that declared their own first" do
+    parent = Class.new(Aircraft)
+    child = Class.new(parent) { normalizes :wheels_owned_at, with: -> time { time.noon } }
+    parent.normalizes :name, with: -> name { name.titlecase }
+
+    aircraft = child.new(name: "fly high")
+    aircraft.name.replace("fly low")
+    aircraft.validate
+
+    assert_equal "Fly Low", aircraft.name
+    assert_equal [:wheels_owned_at, :name], child.normalized_attributes.to_a
+  end
+
   test ".normalized_attributes is ractor safe" do
     assert_ractor_shareable NormalizedAircraft.normalized_attributes
   end

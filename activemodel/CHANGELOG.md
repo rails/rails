@@ -1,3 +1,7 @@
+*   Fix `normalizes` added to a parent class later not being re-applied on in-place changes in subclasses that declared their own.
+
+    *Carlos Daniel Pohlod*
+
 *   Combine `except_on` given at both the `validates` level and inside a specific
     validator, like `on` already does.
 
