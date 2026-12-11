@@ -1064,6 +1064,24 @@ The `ssl_params` are passed directly to
 [`OpenSSL::SSL::SSLContext#set_params`](https://docs.ruby-lang.org/en/master/OpenSSL/SSL/SSLContext.html#method-i-set_params)
 and can be any valid attribute of the SSL context.
 
+When the connection to Redis drops, the adapter reconnects and subscribes again
+to its channels. `reconnect_attempts` sets how long it waits before each
+attempt: an integer retries that many times at once, and an array of delays in
+seconds sets the wait before each attempt. Once those attempts are used up, the
+adapter keeps retrying until Redis can be reached again, waiting one second
+before the next attempt and doubling the wait each time, up to 30 seconds. Each
+of these waits varies by up to 20%, so processes that lost Redis at the same time
+don't all reconnect at once.
+
+```yaml#6
+# config/cable.yml
+
+production:
+  adapter: redis
+  url: redis://redis.infra.local:6379/1
+  reconnect_attempts: [0.1, 0.5, 2]
+```
+
 ### PostgreSQL
 
 The PostgreSQL adapter uses the

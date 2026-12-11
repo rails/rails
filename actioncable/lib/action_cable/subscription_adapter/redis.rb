@@ -82,6 +82,14 @@ module ActionCable
           # zero and stops the listener.
           INTERNAL_CHANNEL = "_action_cable_internal"
 
+          # Once the configured reconnect attempts are used up, the listener keeps
+          # retrying, doubling its wait from a second up to this many seconds.
+          MAX_RECONNECT_DELAY = 30
+
+          # While Redis stays unreachable at the same delay, the listener logs
+          # its failure at most this often, in seconds.
+          RECONNECT_LOG_INTERVAL = 300
+
           def initialize(adapter, config_options, executor)
             super(executor)
 
@@ -89,8 +97,11 @@ module ActionCable
 
             @subscribe_callbacks = Hash.new { |h, k| h[k] = [] }
             @subscription_lock = Mutex.new
+            @stopped = ConditionVariable.new
 
             @reconnect_attempt = 0
+            @reconnect_delay = nil
+            @reconnect_logged_at = nil
             # Use the same config as used by Redis conn
             @reconnect_attempts = config_options.fetch(:reconnect_attempts, 1)
             @reconnect_attempts = Array.new(@reconnect_attempts, 0) if @reconnect_attempts.is_a?(Integer)
@@ -100,12 +111,15 @@ module ActionCable
             @when_connected = []
 
             @thread = nil
+            @stopping = false
           end
 
           def listen(conn)
             pubsub_client = conn.pubsub
 
+            logger&.info "Reconnected to Redis after #{@reconnect_attempt} attempts." if @reconnect_attempt > 0
             @reconnect_attempt = 0
+            @reconnect_delay = nil
             @subscribed_client = pubsub_client
 
             pubsub_client.call("subscribe", INTERNAL_CHANNEL)
@@ -139,6 +153,8 @@ module ActionCable
             @subscription_lock.synchronize do
               return if @thread.nil?
 
+              @stopping = true
+              @stopped.broadcast
               when_connected do
                 @subscribed_client.call("unsubscribe")
                 @subscribed_client = nil
@@ -165,14 +181,21 @@ module ActionCable
           private
             def ensure_listener_running
               # The internal sentinel subscription keeps the listener alive in
-              # normal operation, but the thread can still die for other reasons
-              # (e.g. exhausting the Redis reconnect attempts). Since this method
-              # memoizes with `||=`, a dead thread would never be replaced and
-              # every later subscribe would queue forever. Drop a dead thread so
-              # the next subscribe spawns a fresh listener.
+              # normal operation and connection errors are retried, but the thread
+              # can still die for other reasons (e.g. being killed). Since this
+              # method memoizes with `||=`, a dead thread would never be replaced
+              # and every later subscribe would queue forever. Drop a dead thread
+              # so the next subscribe spawns a fresh listener, which subscribes
+              # again to every channel once it connects. Forgetting the dead
+              # thread's client keeps `resubscribe` from running here, under
+              # `@subscription_lock`.
               if @thread && !@thread.alive?
                 @thread = nil
                 @reconnect_attempt = 0
+                @reconnect_delay = nil
+                @stopping = false
+                @subscribed_client = nil
+                when_connected { resubscribe }
               end
 
               @thread ||= Thread.new do
@@ -183,12 +206,9 @@ module ActionCable
                   listen conn
                 rescue RedisClient::ConnectionError => e
                   reset
-                  if retry_connecting?
-                    logger&.warn "Redis connection failed: #{e.message}. Trying to reconnect..."
+                  if retry_connecting?(e)
                     when_connected { resubscribe }
                     retry
-                  else
-                    logger&.error "Failed to reconnect to Redis after #{@reconnect_attempt} attempts."
                   end
                 end
               end
@@ -202,16 +222,50 @@ module ActionCable
               end
             end
 
-            def retry_connecting?
+            def retry_connecting?(error)
+              # A shutdown waits for the thread to end, so stop retrying once it
+              # has started, even while Redis can't be reached.
+              return false if @stopping
+
               @reconnect_attempt += 1
 
-              return false if @reconnect_attempt > @reconnect_attempts.size
+              if delay = @reconnect_attempts[@reconnect_attempt - 1]
+                logger&.warn "Redis connection failed: #{error.message}. Trying to reconnect..."
+              else
+                # Once the configured attempts are used up, keep retrying instead
+                # of letting the listener die with subscriptions that would never
+                # receive broadcasts again. Back off up to MAX_RECONNECT_DELAY, and
+                # add jitter, so processes that lost Redis together don't all
+                # reconnect at the same moment.
+                previous_delay = @reconnect_delay
+                @reconnect_delay = previous_delay ? [previous_delay * 2, MAX_RECONNECT_DELAY].min : 1
+                log_reconnect_failure(error, previous_delay)
+                delay = @reconnect_delay * (0.8 + rand * 0.4)
+              end
 
-              sleep_t = @reconnect_attempts[@reconnect_attempt - 1]
+              wait_to_reconnect(delay) if delay > 0
 
-              sleep(sleep_t) if sleep_t > 0
+              !@stopping
+            end
 
-              true
+            def wait_to_reconnect(delay)
+              # Wake up as soon as a shutdown starts, rather than after a delay
+              # that can be up to MAX_RECONNECT_DELAY plus its jitter.
+              @subscription_lock.synchronize do
+                @stopped.wait(@subscription_lock, delay) unless @stopping
+              end
+            end
+
+            def log_reconnect_failure(error, previous_delay)
+              now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+              # Log when the listener starts backing off and when its delay grows,
+              # then only every RECONNECT_LOG_INTERVAL while Redis stays down.
+              if @reconnect_delay != previous_delay || now - @reconnect_logged_at >= RECONNECT_LOG_INTERVAL
+                @reconnect_logged_at = now
+                logger&.warn "Redis connection failed: #{error.message}. Still trying to reconnect " \
+                  "after #{@reconnect_attempt - 1} attempts, every #{@reconnect_delay}s or so..."
+              end
             end
 
             def resubscribe

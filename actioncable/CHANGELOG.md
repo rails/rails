@@ -1,3 +1,19 @@
+*   Keep the Redis adapter's listener reconnecting after `reconnect_attempts`
+    are used up.
+
+    The listener used to give up, leaving every channel it had without
+    broadcasts until the process restarted. It now keeps retrying, waiting from
+    one second up to 30 seconds between attempts with some jitter, and subscribes
+    to its channels again once Redis can be reached. While it retries, it logs
+    when its wait grows and then every five minutes, and once when it reconnects.
+
+    *Rafael Mendonça França*
+
+*   Restore existing Redis subscriptions when a new channel restarts a listener
+    whose thread died.
+
+    *Jay Liu*
+
 *   Fix Redis adapter confirmations kept across a reconnect being consumed by
     the wrong subscription.
 
