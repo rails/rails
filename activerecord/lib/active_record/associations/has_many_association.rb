@@ -25,8 +25,7 @@ module ActiveRecord
 
         when :destroy
           # No point in executing the counter update since we're going to destroy the parent anyway
-          load_target.each { |t| t.destroyed_by_association = reflection }
-          destroy_all
+          with_destroyed_by_association(load_target) { destroy_all }
         when :destroy_async
           load_target.each do |t|
             t.destroyed_by_association = reflection

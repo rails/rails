@@ -228,6 +228,52 @@ class CounterCacheTest < ActiveRecord::TestCase
     end
   end
 
+  test "counter cache after a rolled back dependent destroy" do
+    car = cars(:honda)
+    car.engines.create!
+    engine = car.reload.engines.to_a.first
+
+    Car.transaction do
+      car.destroy!
+      raise ActiveRecord::Rollback
+    end
+
+    assert_predicate engine, :persisted?
+    engine.destroy!
+    assert_equal 0, car.engines.count
+    assert_equal 0, car.reload.engines_count
+  end
+  uses_transaction :test_counter_cache_after_a_rolled_back_dependent_destroy
+
+  test "counter cache for an unvisited sibling after a dependent destroy fails" do
+    car = cars(:honda)
+    2.times { car.engines.create! }
+    first, second = car.reload.engines.to_a
+    first.readonly!
+
+    assert_raises(ActiveRecord::ReadOnlyRecord) { car.destroy! }
+
+    second.destroy!
+    assert_equal 1, car.engines.count
+    assert_equal 1, car.reload.engines_count
+  end
+
+  test "destroying a duplicate of a dependently destroyed record decrements the new parent's counter cache" do
+    car, other_car = cars(:honda, :zyke)
+    car.engines.create!
+    engine = car.reload.engines.to_a.first
+    car.destroy!
+    assert_equal :engines, engine.destroyed_by_association.name
+
+    copy = engine.dup
+    copy.update!(my_car: other_car)
+    assert_equal 1, other_car.reload.engines_count
+
+    copy.destroy!
+    assert_equal 0, other_car.engines.count
+    assert_equal 0, other_car.reload.engines_count
+  end
+
   test "reset the right counter if two have the same foreign key" do
     michael = people(:michael)
     assert_nothing_raised do
