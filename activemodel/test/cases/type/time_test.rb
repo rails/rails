@@ -21,6 +21,13 @@ module ActiveModel
         assert_equal ::Time.utc(2000,  1,  1, 3, 30, 0), type.cast("2023-01-01T00:00:00-03:30")
       end
 
+      def test_type_cast_time_from_multiparameter_uses_dummy_date
+        type = Type::Time.new
+        assert_equal ::Time.utc(2000, 1, 1, 9, 30, 0),
+          type.cast(1 => 1999, 2 => 12, 3 => 31, 4 => 9, 5 => 30)
+        assert_equal ::Time.utc(2000, 1, 1, 0, 0, 0), type.cast(4 => 24, 5 => 0)
+      end
+
       def test_user_input_in_time_zone
         ::Time.use_zone("Pacific Time (US & Canada)") do
           type = Type::Time.new

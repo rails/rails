@@ -91,6 +91,10 @@ module ActiveModel
             new_time(*time_hash.values_at(:year, :mon, :mday, :hour, :min, :sec, :sec_fraction, :offset))
           end
         end
+
+        def value_from_multiparameter_assignment(values_hash)
+          super(values_hash.except(1, 2, 3)).change(year: 2000, month: 1, day: 1)
+        end
     end
   end
 end
