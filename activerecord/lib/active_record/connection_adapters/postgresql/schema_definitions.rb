@@ -254,10 +254,11 @@ module ActiveRecord
           super.merge!(opclass: opclasses)
         end
 
-        def defined_for?(columns = nil, include: nil, nulls_not_distinct: nil, **options)
+        def defined_for?(columns = nil, include: nil, nulls_not_distinct: nil, with: nil, **options)
           super(columns, **options) &&
             (include.nil? || Array(self.include) == Array(include).map(&:to_s)) &&
-            (nulls_not_distinct.nil? || self.nulls_not_distinct == nulls_not_distinct)
+            (nulls_not_distinct.nil? || self.nulls_not_distinct == nulls_not_distinct) &&
+            (with.nil? || normalize_storage_parameters(storage_parameters) == normalize_storage_parameters(with))
         end
 
         def as_schema_json
@@ -276,6 +277,19 @@ module ActiveRecord
           @nulls_not_distinct = coder["nulls_not_distinct"]
           @storage_parameters = coder["storage_parameters"]
         end
+
+        private
+          # Reads storage parameters given as a hash, or as a string the way
+          # pg_get_indexdef prints them (fillfactor='70', deduplicate_items=off),
+          # into names and values as strings, so the two forms compare equal.
+          def normalize_storage_parameters(parameters)
+            return parameters.to_h { |name, value| [name.to_s, value.to_s] } if parameters.is_a?(Hash)
+
+            parameters.to_s.scan(/\s*"?([^\s",=]+)"?\s*=\s*('(?:[^']|'')*'|[^,]*)\s*(?:,|\z)/).to_h do |name, value|
+              value = value.strip
+              [name, value.start_with?("'") ? value[1...-1].gsub("''", "'") : value]
+            end
+          end
       end
 
       ValidateConstraint = Data.define(:name) # :nodoc:
