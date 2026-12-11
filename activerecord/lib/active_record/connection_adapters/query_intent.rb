@@ -323,7 +323,7 @@ module ActiveRecord
 
         if @error
           begin
-            adapter.handle_warnings(self, @warnings)
+            adapter.handle_warnings(self, @warnings) if adapter
           rescue
             # The query failed, so we need to swallow this exception
             # from handle_warnings to avoid masking the original.
@@ -475,6 +475,10 @@ module ActiveRecord
             end
           rescue => error
             @error = error
+            unless @adapter
+              @raw_result_available = true
+              @finalized = true
+            end
           end
         end
 
