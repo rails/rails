@@ -125,6 +125,11 @@ Please refer to the [Changelog][active-record] for detailed changes.
 
 ### Notable changes
 
+*   `PostgreSQLAdapter#extensions` returns extension names only, without the
+    schema of their member objects, when
+    `config.active_record.postgresql_adapter_unqualified_extension_names` is
+    `true`, which is the default with `config.load_defaults 8.2`.
+
 *   PostgreSQL `DROP DATABASE` now automatically uses the `FORCE` option on
     supported versions, disconnecting clients before dropping. This allows
     `bin/rails db:reset` and similar commands to work without first shutting

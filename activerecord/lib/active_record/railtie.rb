@@ -221,6 +221,16 @@ To keep using the current cache store, you can turn off cache versioning entirel
       end
     end
 
+    initializer "active_record.postgresql_adapter_unqualified_extension_names" do
+      config.after_initialize do
+        unqualified_extension_names = config.active_record.postgresql_adapter_unqualified_extension_names
+
+        ActiveSupport.on_load(:active_record_postgresqladapter) do
+          self.unqualified_extension_names = true if unqualified_extension_names
+        end
+      end
+    end
+
     initializer "active_record.set_configs" do |app|
       configs = app.config.active_record
 
@@ -253,6 +263,7 @@ To keep using the current cache store, you can turn off cache versioning entirel
           :postgresql_adapter_decode_dates,
           :postgresql_adapter_decode_money,
           :postgresql_adapter_decode_bytea,
+          :postgresql_adapter_unqualified_extension_names,
           :use_legacy_signed_id_verifier,
         )
 

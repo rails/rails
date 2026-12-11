@@ -3267,6 +3267,40 @@ module ApplicationTests
       assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_dates
     end
 
+    test "PostgresqlAdapter.unqualified_extension_names is true by default for new apps" do
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names
+    end
+
+    test "PostgresqlAdapter.unqualified_extension_names is false by default for upgraded apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_false ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names
+    end
+
+    test "PostgresqlAdapter.unqualified_extension_names can be configured via config.active_record.postgresql_adapter_unqualified_extension_names" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config "config.active_record.postgresql_adapter_unqualified_extension_names = true"
+
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names
+    end
+
     test "PostgresqlAdapter.decode_money is true by default for new apps" do
       app_file "config/initializers/active_record.rb", <<~RUBY
         ActiveRecord::Base.establish_connection(adapter: "postgresql")

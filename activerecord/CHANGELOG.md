@@ -1,3 +1,15 @@
+*   Add `config.active_record.postgresql_adapter_unqualified_extension_names`
+    to make `PostgreSQLAdapter#extensions` return extension names only.
+
+    Since Rails 8.0 it can return a schema-qualified name, such as
+    `"heroku_ext.pgcrypto"`. With this option it returns the extension name
+    only, such as `"pgcrypto"`, as an extension has an unqualified name and
+    does not belong to a schema.
+
+    The option is enabled by `config.load_defaults 8.2`.
+
+    *Yasuo Honda*
+
 *   Fix `parallelize_teardown` blocks running against discarded connection pools.
 
     Since 8.1.4, Active Record discarded every connection pool before the
