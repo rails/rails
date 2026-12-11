@@ -1,3 +1,15 @@
+*   Fix `has_many :through` scopes that filter the join table to bind to the
+    correct join when that table is already joined.
+
+    When a `has_many :through` association has a scope that references the join
+    table by name (for example `-> { where(memberships: { favorite: true }) }`)
+    and the association is loaded on a relation that already joins that table
+    (such as with `eager_load`), Active Record aliased the join table but the
+    scope's condition still referenced the unaliased table. The condition was
+    applied to the wrong join, so unmatched records could appear in the result.
+
+    *Gannon McGibbon*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 

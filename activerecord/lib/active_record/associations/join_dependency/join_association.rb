@@ -38,6 +38,9 @@ module ActiveRecord
             chain << [reflection, table]
           end
 
+          # The nearest table toward the owner wins when a name repeats in the chain.
+          joined_tables = { real_table_name(foreign_table) => foreign_table }
+
           # The chain starts with the target table, but we want to end with it here (makes
           # more sense in this context), so we reverse
           chain.reverse_each do |reflection, table|
@@ -67,6 +70,8 @@ module ActiveRecord
               others = nodes.children.extract! do |node|
                 !Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
               end
+              tables = joined_tables.merge(real_table_name(table) => table)
+              others.map! { |node| rebind_table_references(node, tables) }
             end
 
             joins << join_type.new(table, Arel::Nodes::On.new(nodes))
@@ -78,6 +83,7 @@ module ActiveRecord
             end
 
             # The current table in this iteration becomes the foreign table in the next
+            joined_tables[real_table_name(table)] = table
             foreign_table, foreign_klass = table, klass
           end
 
@@ -111,6 +117,40 @@ module ActiveRecord
               right = join.right
               right.expr = Arel::Nodes::And.new(constraints.unshift right.expr)
             end
+          end
+
+          # A scope can reference a join table by its real name (for example
+          # `-> { where(memberships: { favorite: true }) }`). When that table is
+          # already joined the chain aliases it, so return a copy of the node with
+          # such references rebound to the alias; nodes without one are returned as is.
+          def rebind_table_references(node, tables)
+            case node
+            when ActiveRecord::PredicateBuilder::ComparisonAttribute
+              attribute = rebind_table_references(node.attribute, tables)
+              attribute.equal?(node.attribute) ? node : node.class.new(attribute, node.type_caster)
+            when Arel::Attributes::Attribute
+              aliased = tables[node.relation.name] if node.relation.is_a?(Arel::Table) && node.relation.table_alias.nil?
+              aliased.is_a?(Arel::Nodes::TableAlias) ? node.class.new(aliased, node.name) : node
+            when Arel::Nodes::Binary
+              left = rebind_table_references(node.left, tables)
+              right = rebind_table_references(node.right, tables)
+              left.equal?(node.left) && right.equal?(node.right) ? node : node.dup.tap { |copy| copy.left = left; copy.right = right }
+            when Arel::Nodes::Unary
+              expr = rebind_table_references(node.expr, tables)
+              expr.equal?(node.expr) ? node : node.dup.tap { |copy| copy.expr = expr }
+            when Arel::Nodes::Nary
+              children = node.children.map { |child| rebind_table_references(child, tables) }
+              children.each_with_index.all? { |child, index| child.equal?(node.children[index]) } ? node : node.class.new(children)
+            when Arel::Nodes::HomogeneousIn
+              attribute = rebind_table_references(node.attribute, tables)
+              attribute.equal?(node.attribute) ? node : node.class.new(node.values, attribute, node.type)
+            else
+              node
+            end
+          end
+
+          def real_table_name(table)
+            table.is_a?(Arel::Nodes::TableAlias) ? table.table_name : table.name
           end
       end
     end
