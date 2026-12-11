@@ -59,11 +59,15 @@ module ActiveJob
       end
 
       # Has this step been resumed from a previous job execution?
+      #
+      #: () -> bool
       def resumed?
         @resumed
       end
 
       # Has the cursor been advanced during this job execution?
+      #
+      #: () -> bool
       def advanced?
         initial_cursor != cursor
       end

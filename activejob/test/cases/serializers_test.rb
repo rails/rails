@@ -42,6 +42,11 @@ class SerializersTest < ActiveSupport::TestCase
     ActiveJob::Serializers.serializers = @original_serializers
   end
 
+  test "ObjectSerializer#serialize? is true for instances of klass and false otherwise" do
+    assert_true DummySerializer.instance.serialize?(@value_object)
+    assert_false DummySerializer.instance.serialize?("a string")
+  end
+
   test "can't serialize unknown object" do
     assert_raises ActiveJob::SerializationError do
       ActiveJob::Serializers.serialize @value_object

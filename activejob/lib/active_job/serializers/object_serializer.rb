@@ -36,6 +36,8 @@ module ActiveJob
       end
 
       # Determines if an argument should be serialized by a serializer.
+      #
+      #: (top) -> bool
       def serialize?(argument)
         argument.is_a?(klass)
       end
