@@ -16,6 +16,7 @@ module ActiveModel
         :binary
       end
 
+      #: () -> bool
       def binary?
         true
       end

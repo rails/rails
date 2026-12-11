@@ -28,7 +28,7 @@ module ActiveModel
         type = Type::Binary.new
 
         assert_equal :binary, type.type
-        assert_predicate type, :binary?
+        assert_true type.binary?
       end
 
       def test_serialize_returns_binary_data
