@@ -200,7 +200,7 @@ module ActiveRecord
 
         def wrap_sql_literal(node)
           case node
-          when Arel::Nodes::SqlLiteral, Arel::Nodes::BoundSqlLiteral, ::String
+          when Arel::Nodes::SqlLiteral, Arel::Nodes::BoundSqlLiteral, Arel::Nodes::Fragments, ::String
             Arel::Nodes::Grouping.new(node)
           else node
           end
