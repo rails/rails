@@ -36,10 +36,11 @@ module ActionDispatch
           req.path_parameters = req_params.empty? ? route.defaults.dup : req_params.merge(route.defaults)
           req.route = route
 
-          _, headers, _ = response = route.app.serve(req)
+          _, headers, body = response = route.app.serve(req)
 
           return response unless headers[Constants::X_CASCADE] == "pass"
 
+          body.close if body.respond_to?(:close)
           req.path_parameters = req_params
         end
 
@@ -49,9 +50,11 @@ module ActionDispatch
           req.path_parameters = parameters
           req.route = matched_route
 
-          _, headers, _ = response = matched_route.app.serve(req)
+          _, headers, body = response = matched_route.app.serve(req)
 
           return response unless headers[Constants::X_CASCADE] == "pass"
+
+          body.close if body.respond_to?(:close)
         end
 
         [404, { Constants::X_CASCADE => "pass" }, ["Not Found"]]
