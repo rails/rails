@@ -1,3 +1,18 @@
+*   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
+    its lock is replaced concurrently.
+
+    When using transactional tests, the pinned connection is unpinned at the end
+    of an example and a new one is pinned at the start of the next. If another
+    thread was in `checkout` during that window, it could lock the old connection
+    and then verify the *new* pinned connection while holding the old one's lock,
+    causing an ABBA deadlock with a thread checking out the new connection.
+
+    `checkout` now captures the pinned connection and its lock, and only verifies
+    the connection if both are still current after acquiring the locks, retrying
+    otherwise.
+
+    *VANDENBOGAERDE Nicolas*
+
 *   Add `config.active_record.postgresql_adapter_unqualified_extension_names`
     to make `PostgreSQLAdapter#extensions` return extension names only.
 
