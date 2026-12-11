@@ -1,3 +1,16 @@
+*   Fix races in the Redis adapter's listener that lost subscriptions, raised
+    `NoMethodError` on shutdown, or kept a shutdown from returning.
+
+    A channel added or removed while the listener connected could be left
+    unsubscribed in Redis, or end the listener. A confirmation added while the
+    listener handled an acknowledgement could be lost. A shutdown while the
+    listener connected could raise `NoMethodError` in the main thread, which
+    `ActionCable.server.restart` hits on code reloads in development, and a
+    shutdown whose UNSUBSCRIBE raised, or that Redis never answered, raised
+    or never returned.
+
+    *Rafael Mendonça França*
+
 *   Keep the Redis adapter's listener reconnecting after `reconnect_attempts`
     are used up.
 

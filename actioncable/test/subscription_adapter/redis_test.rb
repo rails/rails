@@ -213,6 +213,8 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
   # subscription confirmation is still in flight. The blocking event queue is the
   # only point at which the listener loop advances, so the test fully controls the
   # ordering of the drop and the acknowledgements; no real Redis is involved.
+  INTERNAL_CHANNEL = ActionCable::SubscriptionAdapter::Redis::Listener::INTERNAL_CHANNEL
+
   class FakePubSub
     def initialize(events)
       @events = events
@@ -238,6 +240,27 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
 
     def call(*command)
       @commands << command
+    end
+  end
+
+  # Records every command, and tells the test each time the listener waits for
+  # an event, so the test knows it has done all it could before that.
+  class IdlePubSub < FakePubSub
+    attr_reader :commands, :idle
+
+    def initialize(events)
+      super
+      @commands = Concurrent::Array.new
+      @idle = Queue.new
+    end
+
+    def call(*command)
+      @commands << command
+    end
+
+    def next_event(_timeout)
+      @idle << true
+      super
     end
   end
 
@@ -548,7 +571,199 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
     listener.instance_variable_get(:@thread)&.kill
   end
 
+  test "a channel added while the listener connects is subscribed" do
+    gate = Queue.new
+    listener, pubsub, _events = build_idle_listener(gate: gate)
+
+    # Stop add_channel after it found no client, before it queues its
+    # SUBSCRIBE for the listener.
+    found_no_client, append = Queue.new, Queue.new
+    pending = listener.instance_variable_get(:@when_connected)
+    pending.define_singleton_method(:<<) do |block|
+      found_no_client << true
+      append.pop
+      super(block)
+    end
+
+    adding = Thread.new { listener.add_subscriber("channel", ->(_message) { }, nil) }
+    found_no_client.pop
+
+    # The listener connects, and waits for the lock add_channel holds.
+    gate << :connect
+    sleep 0.2
+    assert_empty pubsub.commands
+    assert_empty pubsub.idle
+
+    append << true
+    adding.join
+    pubsub.idle.pop
+    assert_equal [["subscribe", INTERNAL_CHANNEL], ["subscribe", "channel"]], pubsub.commands
+  ensure
+    adding&.kill
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  test "no channel is unsubscribed before the listener's internal subscription" do
+    gate = Queue.new
+    listener, pubsub, _events = build_idle_listener(gate: gate)
+    at_internal, go = pause_at_internal_subscribe(pubsub)
+
+    first, second = ->(_message) { }, ->(_message) { }
+    listener.add_subscriber("channel", first, nil)
+    gate << :connect
+    at_internal.pop
+
+    changing = Thread.new do
+      listener.remove_subscriber("channel", first)
+      listener.add_subscriber("other channel", second, nil)
+    end
+    assert_nil changing.join(0.2), "remove_subscriber did not wait for the listener"
+    assert_empty pubsub.commands
+
+    go << true
+    changing.join
+    assert_equal [["subscribe", INTERNAL_CHANNEL], ["subscribe", "channel"], ["unsubscribe", "channel"], ["subscribe", "other channel"]], pubsub.commands
+  ensure
+    changing&.kill
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  test "a confirmation added while the listener handles an acknowledgement is kept" do
+    listener, pubsub, events = build_idle_listener
+    first, second = Concurrent::Event.new, Concurrent::Event.new
+    removed, added = ->(_message) { }, ->(_message) { }
+    listener.add_subscriber("channel", removed, -> { first.set })
+    pubsub.idle.pop
+
+    # Stop the listener after it took the acknowledged confirmation, before
+    # it deletes the channel's emptied list.
+    deleting, delete = Queue.new, Queue.new
+    callbacks = listener.instance_variable_get(:@subscribe_callbacks)
+    callbacks.define_singleton_method(:delete) do |channel|
+      deleting << true
+      delete.pop
+      super(channel)
+    end
+
+    events << ["subscribe", "channel", 1]
+    deleting.pop
+
+    changing = Thread.new do
+      listener.remove_subscriber("channel", removed)
+      listener.add_subscriber("channel", added, -> { second.set })
+    end
+    assert_nil changing.join(0.2), "add_channel did not wait for the listener"
+
+    delete << true
+    changing.join
+    pubsub.idle.pop
+    assert_predicate first, :set?
+    delete << true
+    events << ["subscribe", "channel", 1]
+    pubsub.idle.pop
+
+    assert_predicate second, :set?
+  ensure
+    changing&.kill
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  test "shutdown while the listener connects waits for it and ends its thread" do
+    gate = Queue.new
+    listener, pubsub, events = build_idle_listener(gate: gate)
+    at_internal, go = pause_at_internal_subscribe(pubsub)
+
+    listener.add_subscriber("channel", ->(_message) { }, nil)
+    gate << :connect
+    at_internal.pop
+
+    thread = listener.instance_variable_get(:@thread)
+    stopping = Thread.new { listener.shutdown }
+    assert_nil stopping.join(0.2), "shutdown did not wait for the listener"
+    assert_empty pubsub.commands
+
+    go << true
+    wait_for(message: "shutdown did not unsubscribe") { pubsub.commands.include?(["unsubscribe"]) }
+    assert_equal [["subscribe", INTERNAL_CHANNEL], ["subscribe", "channel"], ["unsubscribe"]], pubsub.commands
+    events << ["unsubscribe", "channel", 0]
+
+    assert stopping.join(2), "shutdown did not return"
+    assert_not_predicate thread, :alive?
+    assert_nil thread.value
+  ensure
+    stopping&.kill
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  test "shutdown returns when its unsubscribe raises" do
+    listener, pubsub, events = build_idle_listener
+    listener.add_subscriber("channel", ->(_message) { }, nil)
+    pubsub.idle.pop
+
+    # The connection drops as shutdown writes its UNSUBSCRIBE, so the
+    # listener's read raises too.
+    pubsub.define_singleton_method(:call) do |*command|
+      if command == ["unsubscribe"]
+        events << :drop
+        raise RedisClient::ConnectionError, "connection dropped"
+      end
+      super(*command)
+    end
+
+    thread = listener.instance_variable_get(:@thread)
+    stopping = Thread.new { listener.shutdown }
+
+    assert stopping.join(2), "shutdown did not return"
+    assert_not_predicate thread, :alive?
+  ensure
+    stopping&.kill
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  test "shutdown returns when the listener's read times out before Redis answers its unsubscribe" do
+    listener, pubsub, events = build_idle_listener
+    listener.add_subscriber("channel", ->(_message) { }, nil)
+    pubsub.idle.pop
+
+    thread = listener.instance_variable_get(:@thread)
+    stopping = Thread.new { listener.shutdown }
+    wait_for(message: "shutdown did not unsubscribe") { pubsub.commands.include?(["unsubscribe"]) }
+    assert_nil stopping.join(0.2), "shutdown did not wait for the listener"
+
+    # next_event returns nil when its timeout passes without an event.
+    events << nil
+
+    assert stopping.join(2), "shutdown did not return"
+    assert_not_predicate thread, :alive?
+  ensure
+    stopping&.kill
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
   private
+    def build_idle_listener(gate: nil, reconnect_attempts: 1)
+      events = Queue.new
+      pubsub = IdlePubSub.new(events)
+      listener = ActionCable::SubscriptionAdapter::Redis::Listener.new(
+        FakeAdapter.new(FakeConnection.new(pubsub), gate: gate), { reconnect_attempts: reconnect_attempts }, InlineExecutor.new
+      )
+      [listener, pubsub, events]
+    end
+
+    def pause_at_internal_subscribe(pubsub)
+      # Stops the listener as it sends its internal SUBSCRIBE, until the test
+      # pushes to the second queue.
+      reached, go = Queue.new, Queue.new
+      pubsub.define_singleton_method(:call) do |*command|
+        if command == ["subscribe", INTERNAL_CHANNEL]
+          reached << true
+          go.pop
+        end
+        super(*command)
+      end
+      [reached, go]
+    end
+
     def build_backoff_listener(reconnect_attempts:, logger: nil)
       ActionCable::SubscriptionAdapter::Redis::Listener.new(
         FakeAdapter.new(nil, logger: logger), { reconnect_attempts: reconnect_attempts }, InlineExecutor.new
@@ -576,5 +791,167 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
         flunk "the listener never waited" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
         sleep 0.01
       end
+    end
+end
+
+class RedisAdapterTest::ListenerShutdownAndReconnect < ActionCable::TestCase
+  # The same races as ListenerReconnection, against a Redis server whose
+  # pub/sub connections the test kills, with the server's own executor.
+  setup do
+    @adapters = []
+    @tx_adapter = build_adapter
+  end
+
+  teardown do
+    @adapters.each do |adapter|
+      adapter.instance_variable_get(:@listener)&.instance_variable_get(:@thread)&.kill
+    end
+  end
+
+  test "shutdown while the listener waits to reconnect returns once it is woken" do
+    rx_adapter = build_adapter(reconnect_attempts: [1])
+    assert subscribe(rx_adapter, "channel")[:confirmed].wait(3)
+    thread = listener_thread(rx_adapter)
+
+    drop_pubsub_connections
+    wait_for(message: "the listener did not reset") { rx_adapter.send(:listener).instance_variable_get(:@subscribed_client).nil? }
+
+    started = now
+    rx_adapter.shutdown
+    assert_operator now - started, :<, 3
+    assert_not_predicate thread, :alive?
+    assert_nil thread.value
+  end
+
+  test "shutdown at any moment after the first subscribe returns and ends the listener" do
+    40.times do |i|
+      rx_adapter = build_adapter
+      subscribe(rx_adapter, "channel")
+      sleep(i * 0.0005)
+      thread = listener_thread(rx_adapter)
+      Timeout.timeout(5) { rx_adapter.shutdown }
+      assert_not_predicate thread, :alive? if thread
+    end
+  end
+
+  test "shutdown as the connection is killed returns" do
+    20.times do |i|
+      rx_adapter = build_adapter(reconnect_attempts: [0.05, 0.05])
+      assert subscribe(rx_adapter, "channel")[:confirmed].wait(3)
+      thread = listener_thread(rx_adapter)
+      killer = Thread.new { sleep(i * 0.0005); drop_pubsub_connections }
+      Timeout.timeout(5) { rx_adapter.shutdown }
+      killer.join
+      assert_not_predicate thread, :alive?
+    end
+  end
+
+  test "channels added and removed while the listener reconnects are subscribed and confirmed" do
+    rx_adapter = build_adapter(reconnect_attempts: [0.3, 0.3, 0.3])
+    stays = subscribe(rx_adapter, "stays")
+    leaves = subscribe(rx_adapter, "leaves")
+    assert stays[:confirmed].wait(3)
+    assert leaves[:confirmed].wait(3)
+
+    drop_pubsub_connections
+    wait_for(message: "the listener did not reset") { rx_adapter.send(:listener).instance_variable_get(:@subscribed_client).nil? }
+    rx_adapter.unsubscribe("leaves", leaves[:callback])
+    added = subscribe(rx_adapter, "added")
+
+    assert added[:confirmed].wait(3)
+    assert_equal "after", broadcast_until_received(added[:queue], "added")
+    assert_equal "after", broadcast_until_received(stays[:queue], "stays")
+
+    again = subscribe(rx_adapter, "leaves")
+    assert again[:confirmed].wait(3), "the confirmation of the subscriber that left took this acknowledgement"
+    assert_equal "after", broadcast_until_received(again[:queue], "leaves")
+    assert_nil leaves[:queue].pop(timeout: 0.2)
+  ensure
+    rx_adapter&.shutdown
+  end
+
+  test "subscribers that come and go while the connection is killed all end up subscribed and confirmed" do
+    rx_adapter = build_adapter(reconnect_attempts: [0.01] * 200)
+    stop = false
+    killer = Thread.new { until stop; sleep 0.05; drop_pubsub_connections; end }
+
+    kept = Concurrent::Array.new
+    workers = 6.times.map do |w|
+      Thread.new do
+        60.times do |i|
+          channel = "channel #{(w + i) % 4}"
+          subscription = subscribe(rx_adapter, channel).merge(channel: channel)
+          if i % 3 == 0
+            kept << subscription
+          else
+            rx_adapter.unsubscribe(channel, subscription[:callback])
+          end
+        end
+      end
+    end
+    assert workers.all? { |worker| worker.join(30) }, "a subscribe or unsubscribe never returned"
+    stop = true
+    killer.join
+
+    kept.each do |subscription|
+      assert subscription[:confirmed].wait(5), "a subscription to #{subscription[:channel]} was not confirmed"
+      assert_equal "after", broadcast_until_received(subscription[:queue], subscription[:channel])
+    end
+
+    thread = listener_thread(rx_adapter)
+    Timeout.timeout(5) { rx_adapter.shutdown }
+    assert_not_predicate thread, :alive?
+  ensure
+    stop = true
+    killer&.join
+  end
+
+  private
+    def cable_config
+      { adapter: "redis", driver: "ruby" }.tap do |x|
+        if host = ENV["REDIS_URL"]
+          x[:url] = host
+        end
+      end
+    end
+
+    def build_adapter(**options)
+      server = ActionCable::Server::Base.new
+      server.config.cable = cable_config.merge(options).with_indifferent_access
+      server.config.logger = Logger.new(nil)
+      server.config.pubsub_adapter.new(server).tap { |adapter| @adapters << adapter }
+    end
+
+    def subscribe(adapter, channel)
+      queue = Queue.new
+      confirmed = Concurrent::Event.new
+      callback = ->(message) { queue << message }
+      adapter.subscribe(channel, callback, -> { confirmed.set })
+      { queue: queue, confirmed: confirmed, callback: callback }
+    end
+
+    def listener_thread(adapter)
+      adapter.send(:listener).instance_variable_get(:@thread)
+    end
+
+    def redis_conn
+      @redis_conn ||= ::RedisClient.config(**cable_config.except(:adapter)).new_client
+    end
+
+    def drop_pubsub_connections
+      redis_conn.call("client", "kill", "type", "pubsub")
+    end
+
+    def broadcast_until_received(queue, channel)
+      deadline = now + 3
+      while now < deadline
+        @tx_adapter.broadcast(channel, "after")
+        received = queue.pop(timeout: 0.2)
+        return received if received
+      end
+    end
+
+    def now
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
 end
