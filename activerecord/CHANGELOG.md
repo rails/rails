@@ -1,3 +1,22 @@
+*   Preserve binary data when using deterministic encryption.
+
+    Deterministic encryption re-encoded every value to
+    `forced_encoding_for_deterministic_encryption` (UTF-8 by default) with
+    `undef: :replace`, so any `ASCII-8BIT` value with a byte above `0x7F` lost
+    that byte to the U+FFFD replacement character. This includes binary data
+    and any non-ASCII value assigned to a binary column, which Active Model
+    casts to `ASCII-8BIT` before encryption: the stored value was corrupted,
+    and distinct values that differed only in those bytes produced the same
+    ciphertext, so they were treated as equal in finders and uniqueness
+    validations. Such values are now left unchanged.
+
+    Values that convert cleanly, including ASCII-only binary data and text,
+    are still re-encoded as before, so their deterministic ciphertexts are
+    unchanged. Values stored corrupted before this change keep the replacement
+    characters and are no longer matched by a query for the original value.
+
+    *Gannon McGibbon*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 

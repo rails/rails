@@ -103,6 +103,12 @@ class EncryptedBookWithBinary < ActiveRecord::Base
   encrypts :logo
 end
 
+class EncryptedBookWithBinaryDeterministic < ActiveRecord::Base
+  self.table_name = "encrypted_books"
+
+  encrypts :logo, deterministic: true
+end
+
 class EncryptedBookWithJson < ActiveRecord::Base
   self.table_name = "encrypted_books"
 
