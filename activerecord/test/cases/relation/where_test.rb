@@ -540,6 +540,15 @@ module ActiveRecord
       assert_equal [4], Edge.where(condition).merge(edges).pluck(:sink_id)
     end
 
+    def test_where_with_arel_fragments_is_grouped
+      condition = Arel.sql("sink_id = 2") + Arel.sql("OR sink_id = 4")
+      edges = Edge.where(sink_id: [3, 4])
+
+      assert_equal edges.where("sink_id = 2 OR sink_id = 4").to_sql, edges.where(condition).to_sql
+      assert_equal [4], Edge.where(condition).where(sink_id: [3, 4]).pluck(:sink_id)
+      assert_equal [4], Edge.where(condition).merge(edges).pluck(:sink_id)
+    end
+
     def test_where_with_sql_literal_and_bind_values
       condition = Arel.sql("sink_id = ? OR sink_id = ?")
       edges = Edge.where(sink_id: [3, 4])

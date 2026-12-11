@@ -1,3 +1,17 @@
+*   Fix `where` and `having` not parenthesizing Arel SQL fragments built with `+`.
+
+    `Arel.sql("a") + Arel.sql("b")` produces an `Arel::Nodes::Fragments`, which
+    was emitted without grouping, so a top-level `OR` could escape a neighbouring
+    condition and return extra rows.
+
+    ```ruby
+    Post.where(Arel.sql("id = 1") + Arel.sql("OR id = 2")).where(author_id: 3)
+    # Before: WHERE id = 1 OR id = 2 AND "posts"."author_id" = 3
+    # After:  WHERE (id = 1 OR id = 2) AND "posts"."author_id" = 3
+    ```
+
+    *Gannon McGibbon*
+
 *   Add `config.active_record.postgresql_adapter_unqualified_extension_names`
     to make `PostgreSQLAdapter#extensions` return extension names only.
 
