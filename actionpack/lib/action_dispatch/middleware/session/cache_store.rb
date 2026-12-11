@@ -82,11 +82,15 @@ module ActionDispatch
 
         # The request-local cache still holds the entry this request loaded, so
         # a lookup through it cannot see a delete made by another request.
+        #
+        # Only the presence of the session matters, so the entry is read raw:
+        # stores that support it, like the Redis and Memcached stores, then
+        # don't deserialize the session a second time in the request.
         def exist_in_backend?(key)
           if @cache.respond_to?(:with_local_cache)
-            @cache.with_local_cache { @cache.exist?(key) }
+            @cache.with_local_cache { @cache.exist?(key, raw: true) }
           else
-            @cache.exist?(key)
+            @cache.exist?(key, raw: true)
           end
         end
 

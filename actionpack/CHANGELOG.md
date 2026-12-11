@@ -1,3 +1,12 @@
+*   Don't deserialize the session again when `CacheStore` checks that it still
+    exists before writing it back.
+
+    The check used `exist?`, which reads and deserializes the whole entry, so
+    every request that loaded a session deserialized it twice. It now reads the
+    entry raw, so the Redis and Memcached stores skip deserializing it.
+
+    *Oleksii Chebotar*
+
 *   Reject the `DEL` control character (`0x7F`) in `redirect_to` URLs.
 
     `ActionController::Redirecting::ILLEGAL_HEADER_VALUE_REGEX` matched the
