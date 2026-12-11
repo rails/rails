@@ -437,7 +437,7 @@ module ActiveRecord
       # Any non-Active Record object passed to this implementation is guaranteed to return `false`.
       return false unless record.is_a?(model)
 
-      if loaded? || offset_value || limit_value || having_clause.any?
+      if loaded? || offset_value || limit_value || having_clause.any? || distinct_on_values.any?
         records.include?(record)
       else
         exists?(record.class.primary_key_definition.where_hash(record.id))
