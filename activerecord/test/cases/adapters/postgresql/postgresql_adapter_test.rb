@@ -1138,6 +1138,22 @@ module ActiveRecord
         reset_pool
       end
 
+      def test_lookup_cast_type_loads_a_type_not_in_the_type_map
+        @connection.create_enum "feeling", ["good", "bad"]
+
+        cast_type = @connection.lookup_cast_type("feeling[]")
+
+        assert_instance_of PostgreSQLAdapter::OID::Array, cast_type
+        assert_instance_of PostgreSQLAdapter::OID::Enum, cast_type.subtype
+      ensure
+        @connection.drop_enum "feeling", if_exists: true
+        reset_pool
+      end
+
+      def test_lookup_cast_type_ignores_the_modifiers_of_a_built_in_type
+        assert_equal @connection.lookup_cast_type("numeric"), @connection.lookup_cast_type("numeric(5,2)")
+      end
+
       def test_only_reload_type_map_once_for_every_unrecognized_type
         reset_pool
         connection = ActiveRecord::Base.lease_connection
