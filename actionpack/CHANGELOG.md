@@ -1,3 +1,16 @@
+*   Expand each wildcard media range in an `Accept` header at most once when
+    parsing it.
+
+    `Mime::Type.parse` expanded a `text/*` or `application/*` range by scanning
+    the whole MIME registry for matching types on every occurrence of the range
+    in the header. Each distinct wildcard range is now expanded at most once.
+
+    The set of parsed types is unchanged, but a header that repeats a wildcard
+    range can now parse its types in a different order; headers that do not
+    repeat a wildcard range are unaffected.
+
+    *Gannon McGibbon*
+
 *   Reject the `DEL` control character (`0x7F`) in `redirect_to` URLs.
 
     `ActionController::Redirecting::ILLEGAL_HEADER_VALUE_REGEX` matched the
