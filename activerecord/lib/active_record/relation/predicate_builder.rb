@@ -40,12 +40,15 @@ module ActiveRecord
         elsif (idx = key.rindex("."))
           table_name, column_name = key[0, idx], key[idx + 1, key.length]
 
-          if (existing = converted[table_name])
+          if (existing = converted[table_name]).is_a?(Hash)
             existing[column_name] = value
+          elsif converted.key?(table_name)
+            raise_dot_notation_conflict(table_name)
           else
             converted[table_name] = { column_name => value }
           end
         else
+          raise_dot_notation_conflict(key) if converted[key].is_a?(Hash)
           converted[key] = value
         end
       end
@@ -230,6 +233,11 @@ module ActiveRecord
 
     private
       attr_reader :table
+
+      def raise_dot_notation_conflict(key)
+        raise ArgumentError, "Conflicting `where` conditions for #{key.inspect}: " \
+          "a dot-notation condition and a non-hash value can't share the same key."
+      end
 
       def grouping_queries(queries)
         if queries.one?

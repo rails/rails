@@ -249,6 +249,28 @@ module ActiveRecord
       assert_equal({ topics: { title: "rails" }, "topics.approved" => true }, defaults)
     end
 
+    def test_where_raises_when_a_dot_notation_key_and_an_association_key_share_a_name
+      topic = Topic.new
+
+      error = assert_raises(ArgumentError) do
+        Reply.where(topic: topic, "topic.title" => "Rails")
+      end
+      assert_match(/Conflicting `where` conditions/, error.message)
+      assert_nil topic.title
+
+      assert_raises(ArgumentError) do
+        Reply.where("topic.title" => "Rails", topic: Topic.new)
+      end
+
+      assert_raises(ArgumentError) do
+        Reply.where(topic: nil, "topic.title" => "Rails")
+      end
+
+      assert_raises(ArgumentError) do
+        Reply.where("replies.content" => "Stop", replies: [1, 2])
+      end
+    end
+
     def test_is_ractor_shareable
       assert_ractor_shareable Topic.predicate_builder
     end
