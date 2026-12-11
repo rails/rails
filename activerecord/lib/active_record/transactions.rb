@@ -525,6 +525,7 @@ module ActiveRecord
           if force_restore_state || restore_state[:level] <= 1
             @new_record = restore_state[:new_record]
             @previously_new_record = restore_state[:previously_new_record]
+            @destroyed_by_association = nil if @destroyed && !restore_state[:destroyed]
             @destroyed = restore_state[:destroyed]
             locking_column = self.class.locking_column if self.class.locking_enabled?
             @attributes = restore_state[:attributes].map do |attr|

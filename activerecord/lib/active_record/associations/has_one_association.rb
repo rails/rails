@@ -30,8 +30,7 @@ module ActiveRecord
           when :delete
             target.delete
           when :destroy
-            target.destroyed_by_association = reflection
-            target.destroy
+            with_destroyed_by_association([target]) { target.destroy }
             throw(:abort) unless target.destroyed?
           when :destroy_async
             if target.class.query_constraints_list
@@ -123,10 +122,7 @@ module ActiveRecord
           when :delete
             target.delete
           when :destroy
-            target.destroyed_by_association = reflection
-            if target.persisted?
-              target.destroy
-            end
+            with_destroyed_by_association([target]) { target.destroy } if target.persisted?
           else
             nullify_owner_attributes(target)
             remove_inverse_instance(target)
