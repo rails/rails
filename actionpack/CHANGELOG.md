@@ -959,7 +959,13 @@
     end
     ```
 
-    *Sean Doyle*
+    A pattern with a `**` rest (`**rest` or `**nil`) or with no keys, such as
+    `params in { **rest }` or `params in { search:, **rest }`, requires the
+    parameters to be permitted and otherwise raises
+    `ActionController::UnfilteredParameters`, like `#to_h`. A pattern made only
+    of explicit keys does not.
+
+    *Sean Doyle*, *Gannon McGibbon*
 
 *   Submit test requests using `as: :html` with `Content-Type: x-www-form-urlencoded`
 

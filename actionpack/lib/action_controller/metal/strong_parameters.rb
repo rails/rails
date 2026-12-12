@@ -317,6 +317,9 @@ module ActionController
     end
 
     def deconstruct_keys(keys)
+      # `keys` is nil when a pattern has a rest (`**`) or is empty, yielding a plain
+      # Hash that mass assignment does not check, so the parameters must be permitted.
+      raise UnfilteredParameters if keys.nil? && !permitted?
       params = keys ? slice(*keys) : self
       params.each.with_object({}) { |(key, value), hash| hash.merge!(key.to_sym => value) }
     end
