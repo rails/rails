@@ -942,6 +942,39 @@ class RedisAdapterTest::ListenerShutdownAndReconnect < ActionCable::TestCase
     killer&.join
   end
 
+  test "a broadcast the listener reads while the server restarts does not end its thread with an error" do
+    server = ActionCable::Server::Base.new(config: ActionCable::Server::Configuration.new)
+    server.config.cable = cable_config.with_indifferent_access
+    server.config.logger = Logger.new(nil)
+    @adapters << server.pubsub
+    assert subscribe(server.pubsub, "channel")[:confirmed].wait(3)
+    thread = listener_thread(server.pubsub)
+    # Read the error through Thread#value, rather than have
+    # abort_on_exception raise it in the main thread.
+    thread.abort_on_exception = thread.report_on_exception = false
+
+    handled = Concurrent::Event.new
+    server.pubsub.send(:listener).define_singleton_method(:broadcast) do |*args|
+      super(*args)
+    ensure
+      handled.set
+    end
+
+    # Hold Server#restart after it shuts the executor down until the listener
+    # has handled a broadcast, or has ended, as it has once the adapter is shut
+    # down first.
+    redis = redis_conn
+    server.executor.define_singleton_method(:shutdown) do
+      super()
+      redis.call("publish", "channel", "hello")
+      20.times { break if handled.wait(0.1) || !thread.alive? }
+    end
+
+    Timeout.timeout(5) { server.restart }
+    assert thread.join(2)
+    assert_nil thread.value
+  end
+
   private
     def cable_config
       { adapter: "redis", driver: "ruby" }.tap do |x|
