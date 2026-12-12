@@ -1041,6 +1041,22 @@ module ActiveRecord
             File.delete(database_path) if File.exist?(database_path)
           end
 
+          def test_establish_connection_raises_adapter_not_found_on_invalid_adapter
+            error_classes = on_ractor do
+              handler = ConnectionAdapters::RactorConnectionHandler.instance
+              config = DatabaseConfigurations::HashConfig.new("arunit", "ractor_invalid_adapter", "adapter" => "ridiculous")
+
+              [config, { "adapter" => "ridiculous" }].map do |invalid_config|
+                handler.establish_connection(invalid_config, owner_name: "RactorInvalidAdapter")
+                nil
+              rescue => error
+                error.class.name
+              end
+            end
+
+            assert_equal ["ActiveRecord::AdapterNotFound", "ActiveRecord::AdapterNotFound"], error_classes
+          end
+
           def test_model_entry_points_work_with_and_without_main_ractor_warmup
             expected = Topic.count
 
