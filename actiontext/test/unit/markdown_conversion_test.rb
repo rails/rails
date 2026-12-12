@@ -1021,6 +1021,13 @@ class ActionText::MarkdownConversionTest < ActiveSupport::TestCase
     assert_converted_to("hello", "<asdf>hello</asdf>")
   end
 
+  test "element names that resolve to internal visit_ helpers pass through their content" do
+    assert_converted_to("hello", "<xml:_heading>hello</xml:_heading>")
+    assert_converted_to("hello", "<xml:-heading>hello</xml:-heading>")
+    assert_converted_to("hello", "<xml:_unsupported>hello</xml:_unsupported>")
+    assert_converted_to("hello", "<xml:_table_header_row>hello</xml:_table_header_row>")
+  end
+
   test "<script> tags are ignored" do
     assert_converted_to(
       "hello",

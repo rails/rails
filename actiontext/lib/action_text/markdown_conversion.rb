@@ -138,7 +138,7 @@ module ActionText
           end
         elsif node.element?
           method_name = :"visit_#{node.name.tr("-", "_")}"
-          if respond_to?(method_name, true)
+          if !method_name.start_with?("visit__") && respond_to?(method_name, true)
             send(method_name, node, child_values)
           else
             visit__container(node, child_values)
