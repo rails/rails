@@ -96,6 +96,19 @@ class SQLite3QuotingTest < ActiveRecord::SQLite3TestCase
     end
   end
 
+  def test_quoted_date_raises_for_years_sqlite_cannot_order
+    assert_equal "0000-06-15", @conn.quoted_date(Date.new(0, 6, 15))
+    assert_equal "2026-05-01", @conn.quoted_date(Date.new(2026, 5, 1))
+    assert_equal "9999-06-15", @conn.quoted_date(Date.new(9999, 6, 15))
+
+    assert_raises(ActiveModel::RangeError) { @conn.quoted_date(Date.new(10000, 1, 1)) }
+    assert_raises(ActiveModel::RangeError) { @conn.quoted_date(Date.new(-1, 1, 1)) }
+
+    with_timezone_config default: :utc do
+      assert_raises(ActiveModel::RangeError) { @conn.quoted_date(Time.new(9999, 12, 31, 23, 0, 0, "-14:00")) }
+    end
+  end
+
   def test_quote_numeric_infinity
     assert_equal "'Infinity'", @conn.quote(Float::INFINITY)
     assert_equal "'-Infinity'", @conn.quote(-Float::INFINITY)

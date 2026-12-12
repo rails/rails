@@ -71,6 +71,14 @@ module ActiveRecord
           quote_column_name(attr)
         end
 
+        def quoted_date(value)
+          result = super
+          unless result.match?(/\A\d{4}-/)
+            raise ActiveModel::RangeError, "SQLite3 stores dates and times as text and only sorts years from 0000 to 9999 correctly; #{value} is out of range"
+          end
+          result
+        end
+
         def quoted_time(value)
           value = value.change(year: 2000, month: 1, day: 1)
           quoted_date(value).sub(/\A\d\d\d\d-\d\d-\d\d /, "2000-01-01 ")
