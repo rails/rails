@@ -63,15 +63,20 @@ module ActionText
 
         # +locate_many+ sends every GID to the locator of the first, so GIDs
         # are grouped by locator. It returns the located records in the order
-        # of its GIDs, omitting any it couldn't find, so GIDs and records are
-        # walked in lockstep, advancing the record pointer only on a match.
+        # of its GIDs, omitting any it couldn't find or returning +nil+ for
+        # them, so GIDs and records are walked in lockstep, advancing the
+        # record pointer past +nil+ entries and matches.
         gids_by_sgid.group_by { |_sgid, gid| GlobalID::Locator.locator_for(gid) }.each_value do |pairs|
           records = GlobalID::Locator.locate_many(pairs.map(&:last), ignore_missing: true)
 
           index = 0
           pairs.each do |sgid, gid|
+            break if index >= records.size
+
             record = records[index]
-            if record && gid.model_id.to_s == record.id.to_s && record.class <= gid.model_class
+            if record.nil?
+              index += 1
+            elsif matches_gid?(record, gid)
               attachables_by_sgid[sgid] = record
               index += 1
             end
@@ -104,6 +109,11 @@ module ActionText
         def located_attachable(node)
           located_node, located_sgid, attachable = ActiveSupport::IsolatedExecutionState[:action_text_located_attachable]
           attachable if node.equal?(located_node) && node["sgid"] == located_sgid
+        end
+
+        def matches_gid?(record, gid)
+          record_id = record.id.is_a?(Array) ? record.id.map(&:to_s) : record.id.to_s
+          gid.model_id == record_id && record.class <= gid.model_class
         end
     end
 
