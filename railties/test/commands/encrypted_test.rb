@@ -150,6 +150,17 @@ class Rails::Command::EncryptedTest < ActiveSupport::TestCase
     assert_no_match(/\.rb:\d+:in /, output)
   end
 
+  test "show command prints an error when passed wrong key" do
+    run_edit_command(key: "config/tokens.key")
+
+    stderr_output = capture(:stderr) do
+      assert_empty run_show_command(stderr: true, allow_failure: true)
+    end
+
+    assert_equal 1, $?.exitstatus
+    assert_equal "Couldn't decrypt #{app_path(@encrypted_file)}. Perhaps you passed the wrong key?\n", stderr_output
+  end
+
   test "edit command prints an error and does not open the editor when the key has the wrong length" do
     run_edit_command
     app_file "config/master.key", read_file("config/master.key").chop

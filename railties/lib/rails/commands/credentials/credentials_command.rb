@@ -39,7 +39,7 @@ module Rails
         load_environment_config!
 
         say credentials.read.presence || missing_credentials!
-      rescue ActiveSupport::EncryptedFile::InvalidKeyLengthError => error
+      rescue ActiveSupport::EncryptedFile::InvalidKeyLengthError, ActiveSupport::EncryptedConfiguration::DecryptionError => error
         say_error error.message
         exit 1
       end
@@ -81,7 +81,7 @@ module Rails
         else
           missing_credentials!
         end
-      rescue ActiveSupport::EncryptedFile::InvalidKeyLengthError => error
+      rescue ActiveSupport::EncryptedFile::InvalidKeyLengthError, ActiveSupport::EncryptedConfiguration::DecryptionError => error
         say_error error.message
         exit 1
       end
@@ -95,7 +95,7 @@ module Rails
         else
           missing_credentials!
         end
-      rescue ActiveSupport::EncryptedFile::InvalidKeyLengthError => error
+      rescue ActiveSupport::EncryptedFile::InvalidKeyLengthError, ActiveSupport::EncryptedConfiguration::DecryptionError => error
         say_error error.message
         exit 1
       end

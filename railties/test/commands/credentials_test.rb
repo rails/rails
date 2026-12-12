@@ -214,6 +214,17 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
     assert_no_match(/\.rb:\d+:in /, output)
   end
 
+  test "show command prints an error when the master key is wrong" do
+    app_file "config/master.key", ActiveSupport::EncryptedConfiguration.generate_key
+
+    stderr_output = capture(:stderr) do
+      assert_empty run_show_command(stderr: true, allow_failure: true)
+    end
+
+    assert_equal 1, $?.exitstatus
+    assert_equal "Couldn't decrypt #{app_path("config/credentials.yml.enc")}. Perhaps you passed the wrong key?\n", stderr_output
+  end
+
   test "show command displays content specified by environment option" do
     write_credentials "foo: bar", environment: "production"
 
@@ -398,6 +409,17 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
     assert_match("Invalid or missing credential path: egg.spam", stderr_output)
   end
 
+  test "fetch command prints an error when the master key is wrong" do
+    app_file "config/master.key", ActiveSupport::EncryptedConfiguration.generate_key
+
+    stderr_output = capture(:stderr) do
+      assert_empty run_fetch_command("secret_key_base", stderr: true, allow_failure: true)
+    end
+
+    assert_equal 1, $?.exitstatus
+    assert_equal "Couldn't decrypt #{app_path("config/credentials.yml.enc")}. Perhaps you passed the wrong key?\n", stderr_output
+  end
+
   test "keys lists the path of every key without the values" do
     write_credentials <<~YAML
       # Commented out: true
@@ -435,6 +457,17 @@ class Rails::Command::CredentialsTest < ActiveSupport::TestCase
 
     assert_not_predicate $?, :success?
     assert_equal "Encryption key must be exactly 32 characters.\n", output
+  end
+
+  test "keys command prints an error when the master key is wrong" do
+    app_file "config/master.key", ActiveSupport::EncryptedConfiguration.generate_key
+
+    stderr_output = capture(:stderr) do
+      assert_empty run_keys_command(stderr: true, allow_failure: true)
+    end
+
+    assert_equal 1, $?.exitstatus
+    assert_equal "Couldn't decrypt #{app_path("config/credentials.yml.enc")}. Perhaps you passed the wrong key?\n", stderr_output
   end
 
   private
