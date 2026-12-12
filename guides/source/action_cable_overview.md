@@ -689,6 +689,11 @@ class ChatChannel < ApplicationCable::Channel
 end
 ```
 
+NOTE: Broadcasts are delivered to subscribers concurrently, so Action Cable
+doesn't guarantee their order: two broadcasts to the same stream can arrive out
+of order. If your application depends on the order of messages, include a
+sequence number in each message and order them on the client.
+
 As an alternative to broadcasting data to a stream, you can
 [`transmit`](https://api.rubyonrails.org/classes/ActionCable/Channel/Base.html#method-i-transmit)
 a message to a single specific client subscribed to a channel instance:
