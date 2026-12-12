@@ -3042,11 +3042,10 @@ a modal. Visually this works, but for a screen reader user, nothing happened:
 the "modal" opened silently, focus did not move into it, and the user can still
 navigate to elements behind it. There is no indication that a dialog appeared.
 
-The [`<dialog>`][dialog-el] element solves this. When a screen reader enters a
-`<dialog>`, it creates a **bounded context**: browse mode is limited to the
-dialog's content, and the user cannot navigate outside it with arrow keys or
-quick navigation. The screen reader announces the dialog's role, name, and
-description immediately, so the user knows where they are and why.
+A modal [`<dialog>`][dialog-el] gives a screen reader user a **bounded context**.
+The screen reader can announce the dialog's role, name, and description on
+entry, and browse-mode navigation stays within the modal. A non-modal dialog
+leaves the surrounding page available.
 
 [dialog-el]: https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog
 
@@ -3066,13 +3065,13 @@ preventing focus from leaving is not enough.
 The native `<dialog>` element handles this correctly. [`showModal()`][showModal]
 promotes the dialog into the browser's top layer and marks the rest of the
 document as blocked: the content behind it becomes non-focusable,
-non-interactive for touch and click, and hidden from screen readers. This is the
-only reliable way to fully contain focus across all platforms and input methods.
+non-interactive for touch and click, and hidden from screen readers.
 
-Building a custom modal without `<dialog>` requires replicating all of that by
-hand: applying the [`inert`][inert-attr] attribute to every sibling of the
-modal, managing focus restoration, handling Escape key dismissal, and preventing
-scrolling, all of which the native element provides for free.
+A custom modal needs the same behavior. Make the rest of the document
+[`inert`][inert-attr], move and restore focus, and handle Escape dismissal.
+The native element handles those steps. Background scrolling is separate. If
+your design keeps the background fixed, apply a scroll lock while the modal
+is open.
 
 [showModal]: https://developer.mozilla.org/en-US/docs/Web/API/HTMLDialogElement/showModal
 
