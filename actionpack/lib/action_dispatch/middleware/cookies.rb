@@ -379,7 +379,7 @@ module ActionDispatch
       # a hash of options as documented above.
       def []=(name, options)
         if options.is_a?(Hash)
-          options.symbolize_keys!
+          options = options.symbolize_keys
           value = options[:value]
         else
           value = options
@@ -406,7 +406,7 @@ module ActionDispatch
       def delete(name, options = {})
         return unless @cookies.has_key? name.to_s
 
-        options.symbolize_keys!
+        options = options.symbolize_keys
         handle_options(options)
 
         value = @cookies.delete(name.to_s)
@@ -418,7 +418,7 @@ module ActionDispatch
       # can pass in an options hash to test if a deletion applies to a specific
       # `:path`, `:domain` etc.
       def deleted?(name, options = {})
-        options.symbolize_keys!
+        options = options.symbolize_keys
         handle_options(options)
         @delete_cookies[name.to_s] == options
       end

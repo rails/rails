@@ -1,3 +1,14 @@
+*   Don't mutate the options hash passed to `ActionDispatch::Cookies::CookieJar`.
+
+    `CookieJar#[]=`, `#delete`, and `#deleted?` symbolized and normalized the
+    caller's options hash in place. A `domain: :all` option was replaced with
+    the request's resolved domain, so an application that reused one options
+    hash across requests sent a stale domain on later cookies, and passing a
+    frozen options hash raised `FrozenError`. The methods now operate on a copy
+    of the given options.
+
+    *Gannon McGibbon*
+
 *   Reject the `DEL` control character (`0x7F`) in `redirect_to` URLs.
 
     `ActionController::Redirecting::ILLEGAL_HEADER_VALUE_REGEX` matched the
