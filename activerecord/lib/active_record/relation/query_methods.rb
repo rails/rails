@@ -1792,8 +1792,16 @@ module ActiveRecord
     #   Message.order(:user_id, created_at: :desc).distinct_on(:user_id)
     #   # Returns the latest message of each user
     #
-    # PostgreSQL uses `DISTINCT ON`, so the order must start with the same columns.
-    # Other databases use the `ROW_NUMBER()` window function instead.
+    # The order must start with the same columns. PostgreSQL uses `DISTINCT ON`;
+    # other databases use the `ROW_NUMBER()` window function instead.
+    #
+    # Finders, calculations, batches and #reverse_order work on the records
+    # `distinct_on` keeps, while conditions chained with #where apply before it
+    # picks them:
+    #
+    #   messages = Message.order(:user_id, created_at: :desc).distinct_on(:user_id)
+    #   messages.find_by(read: false)  # The latest message of a user, if it is unread
+    #   messages.where(read: false)    # The latest unread message of each user
     def distinct_on(*args)
       check_if_method_has_arguments!(:distinct_on, args)
       spawn.distinct_on!(*args)
@@ -1904,7 +1912,13 @@ module ActiveRecord
     # User.order(name: :asc).reverse_order # generated SQL has 'ORDER BY users.name DESC'
     # ```
     def reverse_order
-      spawn.reverse_order!
+      if distinct_on_values.any?
+        # Reversing the order inside DISTINCT ON would keep the last row of
+        # each group, so reverse the order of the rows it keeps instead.
+        distinct_on_rows.order!(reverse_sql_order(effective_order_values))
+      else
+        spawn.reverse_order!
+      end
     end
 
     def reverse_order! # :nodoc:
@@ -2029,6 +2043,21 @@ module ActiveRecord
     end
 
     protected
+      def distinct_on_subquery # :nodoc:
+        # DISTINCT ON keeps the first row of each group in the order of the
+        # relation, so conditions, orders or aggregates added to it change which
+        # rows it keeps. Query the rows it keeps from a subquery instead.
+        model.unscoped.from(self, model.table_name)
+      end
+
+      def distinct_on_rows # :nodoc:
+        # Like distinct_on_subquery, carrying over only what decides how the
+        # records are loaded. The records get the columns the subquery selects.
+        relation = only(:preload, :includes, :readonly, :strict_loading, :extending).from(self, model.table_name)
+        relation = relation.preload(eager_load_values) if eager_load_values.any?
+        relation
+      end
+
       def build_subquery(subquery_alias, select_value) # :nodoc:
         global_hints, local_hints = model.adapter_class.partition_optimizer_hints(optimizer_hints_values)
         subquery = except(:optimizer_hints).optimizer_hints!(*local_hints).arel.as(subquery_alias)

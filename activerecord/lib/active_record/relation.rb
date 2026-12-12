@@ -496,7 +496,13 @@ module ActiveRecord
           timestamp = records.filter_map { |record| record.read_attribute(timestamp_column) }.max
         end
       else
-        collection = eager_loading? ? apply_join_dependency : self
+        collection = if distinct_on_values.any?
+          distinct_on_subquery
+        elsif eager_loading?
+          apply_join_dependency
+        else
+          self
+        end
 
         with_connection do |c|
           column = c.visitor.compile(table[timestamp_column])
@@ -607,6 +613,10 @@ module ActiveRecord
       raise ArgumentError, "Empty list of attributes to change" if updates.blank?
 
       return 0 if @none
+
+      if distinct_on_values.any?
+        raise ActiveRecordError.new("update_all doesn't support distinct_on")
+      end
 
       invalid_methods = INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL.select do |method|
         value = @values[method]
@@ -1275,6 +1285,7 @@ module ActiveRecord
     def to_sql
       @to_sql ||= if eager_loading?
         apply_join_dependency do |relation, join_dependency|
+          relation = eager_load_distinct_on_rows(relation)
           relation = join_dependency.apply_column_aliases(relation)
           relation.to_sql
         end
@@ -1510,6 +1521,7 @@ module ActiveRecord
                 if relation.null_relation?
                   [].freeze
                 else
+                  relation = eager_load_distinct_on_rows(relation)
                   relation = join_dependency.apply_column_aliases(relation)
                   @_join_dependency = join_dependency
                   c.select_all(relation.arel, "#{model.name} Eager Load", async: async)
@@ -1522,6 +1534,16 @@ module ActiveRecord
             end
           end
         end
+      end
+
+      # DISTINCT ON over the joined rows keeps one associated record per group.
+      # Pick the records it keeps in a subquery, then load them with all of
+      # their associated records.
+      def eager_load_distinct_on_rows(relation)
+        return relation if distinct_on_values.empty?
+
+        kept = model.unscoped.from(relation.reselect(primary_key), model.table_name).select(primary_key)
+        relation.except(:distinct_on, :limit, :offset).where!(primary_key => kept)
       end
 
       def instantiate_records(rows, &block)

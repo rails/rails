@@ -45,6 +45,10 @@ module ActiveRecord
 
             scope = reflection.join_scope(table, foreign_table, foreign_klass)
 
+            if scope.distinct_on_values.any?
+              raise ArgumentError, "Cannot join or eager load the association '#{reflection.name}', its scope uses distinct_on. Use preload instead."
+            end
+
             unless scope.references_values.empty?
               associations = scope.eager_load_values | scope.includes_values
 
