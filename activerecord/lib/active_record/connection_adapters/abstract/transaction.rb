@@ -748,10 +748,11 @@ module ActiveRecord
         method(:new).to_proc
       end
 
-      @association_depth = ObjectSpace::WeakKeyMap.new
-
+      # Each Ractor keeps its own cache: a class-level map would not be
+      # readable from the others.
       def self.association_depth(model, stack: [])
-        @association_depth[model] ||= begin
+        cache = ActiveSupport::Ractors.store_if_absent(:active_record_association_depths) { ObjectSpace::WeakKeyMap.new }
+        cache[model] ||= begin
           depths = model.reflect_on_all_associations(:belongs_to).filter_map do |belonging|
             next unless belonging.options[:touch]
 
