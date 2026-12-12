@@ -1,16 +1,17 @@
 # frozen_string_literal: true
 
-require "drb"
-require "drb/unix" unless Gem.win_platform?
 require "active_support/core_ext/module/attribute_accessors"
 require "active_support/testing/parallelization/test_distributor"
 require "active_support/testing/parallelization/thread_pool_executor"
-require "active_support/testing/parallelization/server"
-require "active_support/testing/parallelization/worker"
 
 module ActiveSupport
   module Testing
     class Parallelization # :nodoc:
+      # Process parallelization runs over DRb, so the server and worker (and
+      # DRb) load only when it starts.
+      autoload :Server, "active_support/testing/parallelization/server"
+      autoload :Worker, "active_support/testing/parallelization/worker"
+
       @@before_fork_hooks = []
 
       def self.before_fork_hook(&blk)
