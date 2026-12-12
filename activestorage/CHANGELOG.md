@@ -1,3 +1,11 @@
+*   Skip blobs that are already analyzed in `ActiveStorage::AnalyzeJob`.
+
+    A blob enqueued more than once, e.g. when attached to several records in one commit, is
+    downloaded and analyzed only once. Calling `analyze_later` on an analyzed blob no longer
+    re-analyzes it; call `ActiveStorage::Blob#analyze` instead.
+
+    *Andrew Fader*
+
 *   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
 
     A subclass that had already declared an attachment of its own did not see
