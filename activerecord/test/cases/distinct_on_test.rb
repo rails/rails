@@ -134,6 +134,50 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal posts[-2], Post.order(:author_id, :id).distinct_on(:author_id).second_to_last
   end
 
+  def test_find_each_with_distinct_on
+    expected = Post.order(:author_id, :id).distinct_on(:author_id).ids.sort
+
+    assert_equal expected, Post.order(:author_id, :id).distinct_on(:author_id).find_each(batch_size: 2).map(&:id).sort
+    assert_equal expected, Post.order(:author_id, :id).distinct_on(:author_id).in_batches(of: 2).flat_map { |batch| batch.map(&:id) }.sort
+    assert_equal Post.order(:author_id, :id).distinct_on(:author_id).limit(3).ids.sort,
+      Post.order(:author_id, :id).distinct_on(:author_id).limit(3).find_each(batch_size: 2).map(&:id).sort
+  end
+
+  def test_in_batches_with_distinct_on_and_batch_options
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids.sort
+
+    assert_equal ids.reverse, relation.find_each(batch_size: 2, order: :desc).map(&:id)
+    assert_equal ids.drop(1), relation.find_each(batch_size: 2, start: ids[1]).map(&:id)
+    assert_equal ids[0..-2], relation.find_each(batch_size: 2, finish: ids[-2]).map(&:id)
+    assert_equal relation.map(&:author_id).sort, relation.find_each(batch_size: 2, cursor: [:author_id, :id]).map(&:author_id)
+    assert_equal ids, relation.in_batches(of: 2, use_ranges: true).flat_map(&:ids)
+    assert_equal ids, relation.in_batches(of: 2, load: true).flat_map { |batch| batch.map(&:id) }
+  end
+
+  def test_in_batches_with_distinct_on_uses_the_order
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+
+    assert_equal relation.ids.sort, relation.find_each(batch_size: 2, error_on_ignore: true).map(&:id)
+  end
+
+  def test_find_each_size_with_distinct_on
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    start = relation.ids.sort[1]
+
+    assert_equal 3, relation.find_each(batch_size: 2, start: start).size
+    assert_equal 2, relation.find_in_batches(batch_size: 2, start: start).size
+  end
+
+  def test_find_each_with_distinct_on_keeps_relation_options
+    posts = Post.preload(:author).readonly.strict_loading.order(:author_id, :id).distinct_on(:author_id).find_each(batch_size: 2).to_a
+
+    assert_predicate posts, :any?
+    assert posts.all?(&:readonly?)
+    assert posts.all?(&:strict_loading?)
+    assert_no_queries { posts.each(&:author) }
+  end
+
   private
     def supports_distinct_on?
       connection = Post.lease_connection

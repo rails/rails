@@ -91,7 +91,7 @@ module ActiveRecord
         end
       else
         enum_for(:find_each, start: start, finish: finish, batch_size: batch_size, error_on_ignore: error_on_ignore, cursor: cursor, order: order) do
-          relation = self
+          relation = distinct_on_values.any? ? distinct_on_rows : self
           cursor = Array(cursor)
           batch_directions = build_batch_directions(cursor, order)
           apply_limits(relation, start, finish, batch_directions, build_batch_predicate(cursor, batch_directions)).size
@@ -165,6 +165,7 @@ module ActiveRecord
       relation = self
       unless block_given?
         return to_enum(:find_in_batches, start: start, finish: finish, batch_size: batch_size, error_on_ignore: error_on_ignore, cursor: cursor, order: order) do
+          relation = distinct_on_rows if distinct_on_values.any?
           cursor = Array(cursor)
           batch_directions = build_batch_directions(cursor, order)
           total = apply_limits(relation, start, finish, batch_directions, build_batch_predicate(cursor, batch_directions)).size
@@ -263,7 +264,7 @@ module ActiveRecord
     def in_batches(of: 1000, start: nil, finish: nil, load: false, error_on_ignore: nil, cursor: primary_key, order: DEFAULT_ORDER, use_ranges: nil, &block)
       ensure_valid_options_for_batching!(cursor, start, finish, order)
 
-      unless effective_order_values.empty?
+      unless effective_order_values.empty? || distinct_on_values.any?
         act_on_ignored_order(error_on_ignore)
       end
 
@@ -289,6 +290,8 @@ module ActiveRecord
           batch_limit: batch_limit,
           &block
         )
+      elsif distinct_on_values.any?
+        distinct_on_rows.in_batches(of: of, start: start, finish: finish, load: load, cursor: cursor, order: order, use_ranges: use_ranges, &block)
       else
         batch_on_unloaded_relation(
           relation: self,
@@ -452,6 +455,17 @@ module ActiveRecord
         end
 
         nil
+      end
+
+      def distinct_on_rows
+        # DISTINCT ON keeps the first row of each group in the relation's order,
+        # but batching orders by the cursor and filters past the last batch,
+        # which changes the row it keeps. Select the kept rows in a subquery
+        # instead, the way calculations do, carrying over only what decides
+        # how the records are loaded.
+        relation = only(:preload, :includes, :readonly, :strict_loading, :extending).from(self, model.table_name)
+        relation = relation.preload(eager_load_values) if eager_load_values.any?
+        relation
       end
 
       def record_cursor_values(record, cursor)
