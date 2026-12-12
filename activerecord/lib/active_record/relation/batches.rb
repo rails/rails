@@ -457,17 +457,6 @@ module ActiveRecord
         nil
       end
 
-      def distinct_on_rows
-        # DISTINCT ON keeps the first row of each group in the relation's order,
-        # but batching orders by the cursor and filters past the last batch,
-        # which changes the row it keeps. Select the kept rows in a subquery
-        # instead, the way calculations do, carrying over only what decides
-        # how the records are loaded.
-        relation = only(:preload, :includes, :readonly, :strict_loading, :extending).from(self, model.table_name)
-        relation = relation.preload(eager_load_values) if eager_load_values.any?
-        relation
-      end
-
       def record_cursor_values(record, cursor)
         record.attributes.slice(*cursor).values
       end

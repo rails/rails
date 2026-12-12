@@ -234,7 +234,10 @@ module ActiveRecord
       end
 
       if distinct_on_values.any?
-        relation = model.unscoped.from(self, model.table_name)
+        # Group the rows DISTINCT ON keeps, not the rows it picks them from.
+        relation = except(:group, :having).distinct_on_subquery
+        relation.group_values = group_values
+        relation.having_clause = having_clause
         relation.async! if @async
         relation.calculate(operation, column_name)
       elsif has_include?(column_name)
