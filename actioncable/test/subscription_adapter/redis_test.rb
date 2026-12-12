@@ -776,6 +776,46 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
     listener.instance_variable_get(:@thread)&.kill
   end
 
+  test "a subscriber added to a channel that had one when the listener was shut down is not confirmed" do
+    listener, pubsub, events = build_idle_listener
+    first = ->(_message) { }
+    listener.add_subscriber("channel", first, nil)
+    pubsub.idle.pop
+    thread = listener.instance_variable_get(:@thread)
+
+    stopping = Thread.new { listener.shutdown }
+    wait_for(message: "shutdown did not unsubscribe") { pubsub.commands.include?(["unsubscribe"]) }
+    events << ["unsubscribe", "channel", 0]
+    assert stopping.join(2), "shutdown did not return"
+
+    # The channel still has its first subscriber, so SubscriberMap skips
+    # add_channel and confirms the second one itself.
+    confirmed = false
+    listener.add_subscriber("channel", ->(_message) { }, -> { confirmed = true })
+
+    assert_not confirmed, "a subscriber was confirmed after the shutdown"
+
+    listener.remove_subscriber("channel", first)
+    assert_not_predicate thread, :alive?
+  ensure
+    stopping&.kill
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  test "a second subscriber added to a channel after a shutdown that found no listener is not confirmed" do
+    listener, _pubsub, _events = build_idle_listener
+    listener.shutdown
+
+    listener.add_subscriber("channel", ->(_message) { }, nil)
+    confirmed = false
+    listener.add_subscriber("channel", ->(_message) { }, -> { confirmed = true })
+
+    assert_not confirmed, "a subscriber was confirmed after the shutdown"
+    assert_nil listener.instance_variable_get(:@thread), "a listener started after the shutdown"
+  ensure
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
   private
     def build_idle_listener(gate: nil, reconnect_attempts: 1)
       events = Queue.new
