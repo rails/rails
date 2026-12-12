@@ -262,14 +262,14 @@ class DefaultScopingTest < ActiveRecord::TestCase
 
   def test_default_scope_doesnt_run_on_increment
     dev = DeveloperwithDefaultMentorScopeNot.create!(name: "Eileen")
-    update_sql = capture_sql { dev.increment!(:salary) }.first
+    update_sql = capture_sql { dev.increment!(:salary) }.second
 
     assert_no_match(/mentor_id/, update_sql)
   end
 
   def test_default_scope_with_all_queries_runs_on_increment
     dev = DeveloperWithDefaultMentorScopeAllQueries.create!(name: "Eileen")
-    update_sql = capture_sql { dev.increment!(:salary) }.first
+    update_sql = capture_sql { dev.increment!(:salary) }.second
 
     assert_match(/mentor_id/, update_sql)
   end

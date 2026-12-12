@@ -1713,6 +1713,19 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_nil post.reload[:wibble]
   end
 
+  def test_reload_clears_destroyed_when_the_row_exists
+    post = posts(:welcome)
+    post.delete
+    assert_predicate post, :destroyed?
+
+    Post.create!(id: post.id, title: "Recreated", body: "Recreated")
+    post.reload
+
+    assert_not_predicate post, :destroyed?
+    assert post.update(title: "Updated")
+    assert_equal "Updated", Post.find(post.id).title
+  end
+
   def test_reload_preserves_custom_instance_variables
     post = posts(:welcome)
     custom_state = Object.new
@@ -1829,7 +1842,7 @@ class PersistenceTest < ActiveRecord::TestCase
 
   def test_delete_uses_query_constraints_config
     clothing_item = clothing_items(:green_t_shirt)
-    sql = capture_sql { clothing_item.delete }.first
+    sql = capture_sql { clothing_item.delete }.second
     assert_match(/WHERE .*clothing_type/, sql)
     assert_match(/WHERE .*color/, sql)
   end
@@ -1850,14 +1863,14 @@ class PersistenceTest < ActiveRecord::TestCase
 
     sql = nil
     assert_difference -> { topic.reload.replies_count }, +1 do
-      sql = capture_sql { topic.increment!(:replies_count) }.first
+      sql = capture_sql { topic.increment!(:replies_count) }.second
     end
     assert_match(/WHERE .*author_name/, sql)
     assert_match(/WHERE .*id/, sql)
 
     sql = nil
     assert_difference -> { topic.reload.replies_count }, -1 do
-      sql = capture_sql { topic.decrement!(:replies_count) }.first
+      sql = capture_sql { topic.decrement!(:replies_count) }.second
     end
     assert_match(/WHERE .*author_name/, sql)
     assert_match(/WHERE .*id/, sql)

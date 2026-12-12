@@ -382,12 +382,12 @@ class RelationScopingTest < ActiveRecord::TestCase
     dev2 = Author.where(organization_id: 1).last
 
     Author.where(organization_id: 1).scoping do
-      delete_sql = capture_sql { dev1.delete }.first
+      delete_sql = capture_sql { dev1.delete }.second
       assert_no_match(/organization_id/, delete_sql)
     end
 
     Author.where(organization_id: 1).scoping(all_queries: true) do
-      delete_scoped_sql = capture_sql { dev2.delete }.first
+      delete_scoped_sql = capture_sql { dev2.delete }.second
       assert_match(/organization_id/, delete_scoped_sql)
     end
   end

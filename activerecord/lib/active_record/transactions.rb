@@ -421,6 +421,14 @@ module ActiveRecord
       with_transaction_returning_status { super }
     end
 
+    def delete # :nodoc:
+      with_transaction_returning_status { super }
+    end
+
+    def increment!(*, **) # :nodoc:
+      with_transaction_returning_status { super }
+    end
+
     def before_committed! # :nodoc:
       _run_before_commit_callbacks
     end
@@ -499,7 +507,11 @@ module ActiveRecord
           new_record: @new_record,
           previously_new_record: @previously_new_record,
           destroyed: @destroyed,
-          attributes: @attributes,
+          # Dup so that in-place attribute replacement on the record (for
+          # example `clear_attribute_change` in `increment!`, which rewrites
+          # the attribute as coming from the database) does not also rewrite
+          # the snapshot a rollback restores from.
+          attributes: @attributes.dup,
           frozen?: frozen?,
           level: 0
         }
