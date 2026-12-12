@@ -1,3 +1,11 @@
+*   Keep the Redis adapter from confirming a subscription once it was shut down.
+
+    A stream that subscribed after `ActionCable.server.restart`, as on a code
+    reload in development, to a channel that still had a subscriber was sent
+    `confirm_subscription` although nothing listened for its broadcasts.
+
+    *Rafael Mendonça França*
+
 *   Fix `ActionCable.server.restart` raising `Concurrent::RejectedExecutionError`
     when the Redis adapter's listener handles a message during the restart.
 
