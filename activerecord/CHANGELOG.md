@@ -1,3 +1,8 @@
+*   Discard deferred association touches when their transaction is rolled back,
+    so they cannot overwrite timestamps on a later save.
+
+    *Masaki Ozawa*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 
