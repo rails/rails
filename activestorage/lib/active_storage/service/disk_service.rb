@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "fileutils"
+require "securerandom"
 require "active_support/core_ext/numeric/bytes"
 
 module ActiveStorage
@@ -19,8 +20,10 @@ module ActiveStorage
 
     def upload(key, io, checksum: nil, **)
       instrument :upload, key: key, checksum: checksum do
-        IO.copy_stream(io, make_path_for(key))
-        ensure_integrity_of(key, checksum) if checksum
+        write_atomically(key) do |file|
+          IO.copy_stream(io, file)
+          ensure_integrity_of(file, checksum) if checksum
+        end
       end
     end
 
@@ -142,7 +145,7 @@ module ActiveStorage
     end
 
     def compose(source_keys, destination_key, **)
-      File.open(make_path_for(destination_key), "w") do |destination_file|
+      write_atomically(destination_key) do |destination_file|
         source_keys.each do |source_key|
           File.open(path_for(source_key), "rb") do |source_file|
             IO.copy_stream(source_file, destination_file)
@@ -203,13 +206,45 @@ module ActiveStorage
         path_for(key).tap { |path| FileUtils.mkdir_p File.dirname(path) }
       end
 
-      def ensure_integrity_of(key, checksum)
-        return if File.open(path_for(key), "rb") do |file|
-          compute_checksum(file)
-        end == checksum
+      def write_atomically(key)
+        path = make_path_for(key)
+        previous_stat = begin
+          File.stat(path)
+        rescue SystemCallError
+          nil
+        end
 
-        delete key
-        raise ActiveStorage::IntegrityError
+        temp_path = File.join(File.dirname(path), ".#{SecureRandom.hex}.tmp")
+        temp_file = File.open(temp_path, File::RDWR | File::CREAT | File::EXCL | File::BINARY)
+
+        if previous_stat
+          begin
+            temp_file.chown(previous_stat.uid, previous_stat.gid)
+            temp_file.chmod(previous_stat.mode)
+          rescue Errno::EPERM, Errno::EACCES
+            # Changing file ownership failed, moving on.
+          end
+        end
+
+        return_val = yield temp_file
+
+        temp_file.close
+        File.rename(temp_path, path)
+        temp_file = nil
+
+        return_val
+      ensure
+        if temp_file
+          temp_file.close rescue nil
+          File.unlink(temp_path) rescue nil
+        end
+      end
+
+      def ensure_integrity_of(file, checksum)
+        file.rewind
+        unless compute_checksum(file) == checksum
+          raise ActiveStorage::IntegrityError
+        end
       end
 
       def url_helpers

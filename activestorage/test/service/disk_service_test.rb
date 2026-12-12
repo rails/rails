@@ -215,4 +215,41 @@ class ActiveStorage::Service::DiskServiceTest < ActiveSupport::TestCase
   ensure
     @service.root = tmp_config.dig(:tmp, :root)
   end
+
+  class StreamFailingAfterFirstChunk # :nodoc:
+    def initialize(chunk)
+      @chunk = chunk
+    end
+
+    def read(length = nil, outbuf = nil)
+      raise IOError, "stream interrupted" if @read
+
+      @read = true
+      outbuf&.replace(@chunk)
+      outbuf || @chunk
+    end
+  end
+
+  test "upload does not leave a file behind when the stream fails mid-upload" do
+    key = SecureRandom.base58(24)
+
+    assert_raises(IOError) do
+      @service.upload(key, StreamFailingAfterFirstChunk.new("partially written bytes"))
+    end
+
+    assert_not @service.exist?(key)
+  ensure
+    @service.delete(key)
+  end
+
+  test "upload stores a key with a long multibyte name" do
+    key = SecureRandom.base58(24) + "é" * 100
+    data = "multibyte key payload"
+
+    @service.upload(key, StringIO.new(data))
+
+    assert_equal data, @service.download(key)
+  ensure
+    @service.delete(key)
+  end
 end
