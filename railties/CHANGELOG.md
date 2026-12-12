@@ -1,3 +1,9 @@
+*   Add the JavaScript MIME type essences and `text/css` to
+    `config.active_storage.content_types_to_serve_as_binary` when
+    `config.load_defaults "8.2"` is set.
+
+    *Gannon McGibbon*
+
 *   Skip Solid installers whose gem is not in the `Gemfile` of a new application.
 
     A template that removed `solid_cache` from the `Gemfile` made `rails new`

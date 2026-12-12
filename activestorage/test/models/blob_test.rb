@@ -450,6 +450,31 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     end
   end
 
+  test "serving matches content types ignoring case and media type parameters, and handles multi-valued, blank, or malformed types" do
+    ActiveStorage.with(content_types_to_serve_as_binary: %w( text/html ), content_types_allowed_inline: %w( image/png )) do
+      assert_equal ActiveStorage.binary_content_type, ActiveStorage::Blob.new(content_type: "TEXT/HTML; charset=utf-8").content_type_for_serving
+      assert_equal :attachment, ActiveStorage::Blob.new(content_type: "TEXT/HTML; charset=utf-8").forced_disposition_for_serving
+      assert_nil ActiveStorage::Blob.new(content_type: "Image/PNG; name=photo").forced_disposition_for_serving
+
+      assert_equal ActiveStorage.binary_content_type, ActiveStorage::Blob.new(content_type: "image/png;,text/html").content_type_for_serving
+      assert_equal :attachment, ActiveStorage::Blob.new(content_type: "image/png;,text/html").forced_disposition_for_serving
+      assert_equal :attachment, ActiveStorage::Blob.new(content_type: "image/png,image/png").forced_disposition_for_serving
+      assert_equal :attachment, ActiveStorage::Blob.new(content_type: " image/png").forced_disposition_for_serving
+      assert_equal ActiveStorage.binary_content_type, ActiveStorage::Blob.new(content_type: "image/png;\ntext/html").content_type_for_serving
+      assert_equal :attachment, ActiveStorage::Blob.new(content_type: "image/png;\ntext/html").forced_disposition_for_serving
+
+      ["", "; charset=utf-8"].each do |content_type|
+        blob = ActiveStorage::Blob.new(content_type: content_type)
+        assert_equal content_type, blob.content_type_for_serving
+        assert_equal :attachment, blob.forced_disposition_for_serving
+      end
+
+      blank_blob = ActiveStorage::Blob.new(content_type: nil)
+      assert_nil blank_blob.content_type_for_serving
+      assert_equal :attachment, blank_blob.forced_disposition_for_serving
+    end
+  end
+
   test "URLs force attachment as content disposition when the content type is not allowed inline" do
     blob = create_blob(content_type: "application/zip")
 
