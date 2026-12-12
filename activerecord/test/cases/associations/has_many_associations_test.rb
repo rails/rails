@@ -592,6 +592,39 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     enum :last_read, { unread: 0, reading: 2, read: 3, forgotten: nil }
   end
 
+  class TopicWithDependentReplies < ActiveRecord::Base
+    self.table_name = "topics"
+    has_many :replies, class_name: "TopicWithDependentReplies", foreign_key: :parent_id, dependent: :nullify
+  end
+
+  class TopicWithIndependentReplies < TopicWithDependentReplies
+    has_many :replies, class_name: "TopicWithDependentReplies", foreign_key: :parent_id
+  end
+
+  class TopicWithParentReplies < TopicWithDependentReplies
+    belongs_to :parent, class_name: "TopicWithDependentReplies"
+    has_many :replies, through: :parent
+  end
+
+  def test_overriding_has_many_without_dependent_leaves_associated_records_alone
+    topic = TopicWithIndependentReplies.create!
+    reply = topic.replies.create!
+
+    topic.destroy!
+
+    assert_equal topic.id, reply.reload.parent_id
+  end
+
+  def test_overriding_dependent_has_many_with_through_leaves_parent_association_alone
+    parent = TopicWithDependentReplies.create!
+    reply = parent.replies.create!
+    topic = TopicWithParentReplies.create!(parent: parent)
+
+    topic.destroy!
+
+    assert_equal [reply], parent.replies.reload
+  end
+
   def test_association_enum_works_properly
     author = SpecialAuthor.create!(name: "Test")
     book = SpecialBook.create!(last_read: "reading")
