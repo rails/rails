@@ -1,3 +1,15 @@
+*   Write files atomically in `ActiveStorage::Service::DiskService`.
+
+    `DiskService#upload` and `#compose` copied directly into the destination
+    path, so a concurrent reader or `exist?` check could observe a partially
+    written file, and an upload that failed partway through left a truncated
+    file behind. Both now stage the bytes in a temporary file in the same
+    directory and rename it into place once the write and any checksum
+    verification succeed, so the destination path only ever appears with its
+    complete contents.
+
+    *Gannon McGibbon*
+
 *   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
 
     A subclass that had already declared an attachment of its own did not see
