@@ -469,13 +469,23 @@ module ActiveRecord
       # A modified copy replaces it instead, leaving the stack seen by the other
       # execution context untouched.
       def append_to_connected_to_stack(entry)
-        if entry[:shard].present? && entry[:klasses].any?(&:shard_swapping_prohibited?)
+        if entry[:shard].present? && shard_swap_prohibited_for?(entry[:klasses])
           raise ShardSwapProhibitedError, "cannot swap `shard` while shard swapping is prohibited."
         end
 
         stack = connected_to_stack.dup
         stack << entry
         ActiveSupport::IsolatedExecutionState[:active_record_connected_to_stack] = stack
+      end
+
+      # A swap on `Base` applies to every connection class (see `current_shard`),
+      # so it is prohibited whenever any connection class prohibits swapping.
+      def shard_swap_prohibited_for?(klasses)
+        if klasses.include?(Base)
+          ActiveSupport::IsolatedExecutionState[:active_record_prohibit_shard_swapping]&.any?
+        else
+          klasses.any?(&:shard_swapping_prohibited?)
+        end
       end
 
       def pop_connected_to_stack
