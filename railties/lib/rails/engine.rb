@@ -842,9 +842,11 @@ module Rails
       end
 
       def fixtures_in_root_and_not_in_vendor_or_dot_dir?(fixtures)
-        fixtures.exist? && fixtures.to_s.start_with?(Rails.root.to_s) &&
-          !fixtures.to_s.start_with?(Rails.root.join("vendor").to_s) &&
-          !fixtures.to_s.start_with?("#{Rails.root}/.".to_s)
+        root = File.join(Rails.root, "")
+        fixtures_path = fixtures.to_s
+        fixtures.exist? && fixtures_path.start_with?(root) &&
+          !fixtures_path.start_with?("#{root}vendor/") &&
+          !fixtures_path.start_with?("#{root}.")
       end
 
       def build_request(env)
