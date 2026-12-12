@@ -198,4 +198,13 @@ class AttributesDirtyTest < ActiveModel::TestCase
     assert_true @model.size_changed?
     assert_equal({ "size" => [2, 5] }, @model.changes)
   end
+
+  test "dirty methods work on a frozen model" do
+    @model.name = "Ringo"
+    @model.freeze
+
+    assert_predicate @model, :changed?
+    assert_equal [nil, "Ringo"], @model.name_change
+    assert_equal({}, @model.previous_changes)
+  end
 end
