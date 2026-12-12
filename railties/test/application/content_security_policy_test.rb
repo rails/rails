@@ -334,6 +334,141 @@ module ApplicationTests
       assert_policy "default-src 'self' https:"
     end
 
+    test "content security policy is added to custom exceptions_app error responses when apply_policy_headers_to_exceptions_app is enabled" do
+      controller :pages, <<-RUBY
+        class PagesController < ApplicationController
+          def boom
+            raise "boom"
+          end
+        end
+      RUBY
+
+      controller :errors, <<-RUBY
+        class ErrorsController < ApplicationController
+          content_security_policy do |p|
+            p.default_src :self
+          end
+
+          def show
+            render html: "<h1>Error</h1>", status: 500
+          end
+        end
+      RUBY
+
+      app_file "config/initializers/content_security_policy.rb", <<-RUBY
+        Rails.application.config.content_security_policy do |p|
+          p.default_src :self, :https
+        end
+      RUBY
+
+      app_file "config/routes.rb", <<-RUBY
+        Rails.application.routes.draw do
+          get "/boom" => "pages#boom"
+          match "/500" => "errors#show", via: :all
+        end
+      RUBY
+
+      add_to_config "config.exceptions_app = self.routes"
+      add_to_config "config.action_dispatch.show_exceptions = :all"
+      add_to_env_config "development", "config.consider_all_requests_local = false"
+      add_to_config "config.action_dispatch.apply_policy_headers_to_exceptions_app = true"
+
+      app("development")
+
+      quietly { get "/boom" }
+
+      assert_equal 500, last_response.status
+      assert_equal "default-src 'self'", last_response.headers["Content-Security-Policy"]
+    end
+
+    test "content security policy on custom exceptions_app error responses is not inherited from the controller that raised" do
+      controller :pages, <<-RUBY
+        class PagesController < ApplicationController
+          content_security_policy false
+
+          def boom
+            raise "boom"
+          end
+        end
+      RUBY
+
+      controller :errors, <<-RUBY
+        class ErrorsController < ApplicationController
+          def show
+            render html: "<h1>Error</h1>", status: 500
+          end
+        end
+      RUBY
+
+      app_file "config/initializers/content_security_policy.rb", <<-RUBY
+        Rails.application.config.content_security_policy do |p|
+          p.default_src :self, :https
+        end
+      RUBY
+
+      app_file "config/routes.rb", <<-RUBY
+        Rails.application.routes.draw do
+          get "/boom" => "pages#boom"
+          match "/500" => "errors#show", via: :all
+        end
+      RUBY
+
+      add_to_config "config.exceptions_app = self.routes"
+      add_to_config "config.action_dispatch.show_exceptions = :all"
+      add_to_env_config "development", "config.consider_all_requests_local = false"
+      add_to_config "config.action_dispatch.apply_policy_headers_to_exceptions_app = true"
+
+      app("development")
+
+      quietly { get "/boom" }
+
+      assert_equal 500, last_response.status
+      assert_equal "default-src 'self' https:", last_response.headers["Content-Security-Policy"]
+    end
+
+    test "content security policy is not added to custom exceptions_app error responses when apply_policy_headers_to_exceptions_app is disabled" do
+      controller :pages, <<-RUBY
+        class PagesController < ApplicationController
+          def boom
+            raise "boom"
+          end
+        end
+      RUBY
+
+      controller :errors, <<-RUBY
+        class ErrorsController < ApplicationController
+          def show
+            render html: "<h1>Error</h1>", status: 500
+          end
+        end
+      RUBY
+
+      app_file "config/initializers/content_security_policy.rb", <<-RUBY
+        Rails.application.config.content_security_policy do |p|
+          p.default_src :self, :https
+        end
+      RUBY
+
+      app_file "config/routes.rb", <<-RUBY
+        Rails.application.routes.draw do
+          get "/boom" => "pages#boom"
+          match "/500" => "errors#show", via: :all
+        end
+      RUBY
+
+      add_to_config "config.exceptions_app = self.routes"
+      add_to_config "config.action_dispatch.show_exceptions = :all"
+      add_to_env_config "development", "config.consider_all_requests_local = false"
+      add_to_config "config.action_dispatch.apply_policy_headers_to_exceptions_app = false"
+
+      app("development")
+
+      quietly { get "/boom" }
+
+      assert_equal 500, last_response.status
+      assert_nil last_response.headers["Content-Security-Policy"]
+    end
+
     private
       def assert_policy(expected, report_only: false)
         assert_equal 200, last_response.status

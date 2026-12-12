@@ -137,8 +137,26 @@ module Rails
           end
         end
 
+        POLICY_HEADER_ENV_KEYS = %w[
+          action_dispatch.content_security_policy
+          action_dispatch.content_security_policy_report_only
+          action_dispatch.permissions_policy
+        ].freeze
+
         def show_exceptions_app
-          config.exceptions_app || ActionDispatch::PublicExceptions.new(Rails.public_path)
+          exceptions_app = config.exceptions_app
+
+          if exceptions_app && !config.api_only && config.action_dispatch.apply_policy_headers_to_exceptions_app
+            exceptions_app = restore_policy_defaults(exceptions_app)
+            exceptions_app = ::ActionDispatch::PermissionsPolicy::Middleware.new(exceptions_app) if config.permissions_policy
+            exceptions_app = ::ActionDispatch::ContentSecurityPolicy::Middleware.new(exceptions_app)
+          end
+
+          exceptions_app || ActionDispatch::PublicExceptions.new(Rails.public_path)
+        end
+
+        def restore_policy_defaults(exceptions_app)
+          ->(env) { exceptions_app.call(env.merge!(app.env_config.slice(*POLICY_HEADER_ENV_KEYS))) }
         end
     end
   end
