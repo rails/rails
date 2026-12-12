@@ -176,7 +176,7 @@ class ActiveStorage::Blob < ActiveStorage::Record
     private
       def filter_metadata(metadata)
         if metadata.is_a?(Hash)
-          metadata.without(*PROTECTED_METADATA)
+          metadata.reject { |key, _| PROTECTED_METADATA.include?(key.to_s) }
         else
           metadata
         end

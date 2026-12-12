@@ -107,6 +107,21 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     end
   end
 
+  test "create_before_direct_upload! filters protected metadata passed as symbol keys" do
+    blob = ActiveStorage::Blob.create_before_direct_upload!(
+      filename: "hello.txt", byte_size: 6, checksum: OpenSSL::Digest::MD5.base64digest("Hello"),
+      content_type: "text/plain",
+      metadata: { identified: true, analyzed: true, composed: true, foo: "bar" }
+    )
+
+    blob.reload
+
+    assert_nil blob.identified
+    assert_nil blob.analyzed
+    assert_nil blob.composed
+    assert_equal "bar", blob.metadata[:foo]
+  end
+
   test "record touched after analyze" do
     user = User.create!(
       name: "Nate",
