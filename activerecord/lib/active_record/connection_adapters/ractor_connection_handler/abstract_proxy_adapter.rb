@@ -309,6 +309,7 @@ module ActiveRecord
               batch: intent.batch,
               allow_retry: intent.allow_retry,
               materialize_transactions: intent.materialize_transactions,
+              single_statement: intent.single_statement?,
             )
 
             token = @connection_token

@@ -209,6 +209,8 @@ module ActiveRecord
             else
               if intent.has_binds?
                 raw_connection.send_query_params(intent.processed_sql, intent.type_casted_binds)
+              elsif intent.single_statement?
+                raw_connection.send_query_params(intent.processed_sql, [])
               else
                 raw_connection.send_query(intent.processed_sql)
               end

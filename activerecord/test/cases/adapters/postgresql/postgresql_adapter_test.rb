@@ -31,6 +31,21 @@ module ActiveRecord
         assert_kind_of ActiveRecord::ConnectionAdapters::NullPool, error.connection_pool
       end
 
+      def test_relation_query_without_binds_rejects_multiple_statements
+        @connection.execute("DROP TABLE IF EXISTS multiple_statements_test")
+        @connection.execute("CREATE TABLE multiple_statements_test (id serial primary key)")
+        @connection.execute("INSERT INTO multiple_statements_test DEFAULT VALUES")
+
+        multi = "SELECT id FROM multiple_statements_test; DELETE FROM multiple_statements_test"
+
+        assert_raises(ActiveRecord::StatementInvalid) { @connection.select_all(multi) }
+        assert_raises(ActiveRecord::StatementInvalid) { @connection.exec_query(multi) }
+
+        assert_equal 1, @connection.select_value("SELECT COUNT(*) FROM multiple_statements_test")
+      ensure
+        @connection.execute("DROP TABLE IF EXISTS multiple_statements_test")
+      end
+
       def test_reconnection_error
         fake_connection = Class.new do
           def async_exec(*)

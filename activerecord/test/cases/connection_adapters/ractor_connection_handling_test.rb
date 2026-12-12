@@ -607,6 +607,20 @@ module ActiveRecord
             assert_equal [[1]], result.rows
           end
 
+          def test_relation_query_without_binds_rejects_multiple_statements
+            skip unless current_adapter?(:PostgreSQLAdapter)
+            conn = proxy_connection
+            conn.insert(Arel.sql("INSERT INTO #{widgets_table} (name, price) VALUES ('w', 1)"))
+
+            assert_raises(ActiveRecord::StatementInvalid) do
+              conn.select_all("SELECT id FROM #{widgets_table}; DELETE FROM #{widgets_table}")
+            end
+            assert_equal 1, conn.select_value("SELECT COUNT(*) FROM #{widgets_table}")
+
+            conn.execute("INSERT INTO #{widgets_table} (name, price) VALUES ('a', 1); INSERT INTO #{widgets_table} (name, price) VALUES ('b', 2)")
+            assert_equal 3, conn.select_value("SELECT COUNT(*) FROM #{widgets_table}")
+          end
+
           def test_select_all_preserves_concrete_column_types
             conn = proxy_connection
             conn.insert(Arel.sql("INSERT INTO #{widgets_table} (name, price) VALUES ('w', 5)"))

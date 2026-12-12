@@ -182,7 +182,7 @@ module ActiveRecord
       # will be cleared. If the query is read-only, consider using #select_all
       # instead.
       def exec_query(sql, name = "SQL", binds = [], prepare: false)
-        intent = internal_build_intent(sql, name, binds, prepare: prepare)
+        intent = internal_build_intent(sql, name, binds, prepare: prepare, single_statement: true)
         intent.execute!
         intent.cast_result
       end
@@ -203,7 +203,7 @@ module ActiveRecord
           returning ||= pk
         end
 
-        intent = QueryIntent.new(adapter: self, raw_sql: sql, name: name, binds: binds)
+        intent = QueryIntent.new(adapter: self, raw_sql: sql, name: name, binds: binds, single_statement: true)
 
         _exec_insert(intent, sequence_name, returning: returning)
       end
@@ -218,7 +218,7 @@ module ActiveRecord
       # `binds` as the bind substitutes. `name` is logged along with
       # the executed `sql` statement.
       def exec_delete(sql, name = nil, binds = [])
-        intent = internal_build_intent(sql, name, binds)
+        intent = internal_build_intent(sql, name, binds, single_statement: true)
         intent.execute!
         intent.affected_rows
       end
@@ -227,7 +227,7 @@ module ActiveRecord
       # `binds` as the bind substitutes. `name` is logged along with
       # the executed `sql` statement.
       def exec_update(sql, name = nil, binds = [])
-        intent = internal_build_intent(sql, name, binds)
+        intent = internal_build_intent(sql, name, binds, single_statement: true)
         intent.execute!
         intent.affected_rows
       end
@@ -235,7 +235,7 @@ module ActiveRecord
       deprecate :exec_insert, :exec_delete, :exec_update, deprecator: ActiveRecord.deprecator
 
       def exec_insert_all(inserter, name) # :nodoc:
-        intent = internal_build_intent(inserter.to_sql, name)
+        intent = internal_build_intent(inserter.to_sql, name, single_statement: true)
         intent.execute!
         intent.cast_result
       end
@@ -948,7 +948,7 @@ module ActiveRecord
           raise NotImplementedError
         end
 
-        def internal_build_intent(sql, name = "SQL", binds = [], prepare: false, allow_retry: false, materialize_transactions: true, &block)
+        def internal_build_intent(sql, name = "SQL", binds = [], prepare: false, allow_retry: false, materialize_transactions: true, single_statement: false, &block)
           QueryIntent.new(
             adapter: self,
             raw_sql: sql,
@@ -956,7 +956,8 @@ module ActiveRecord
             binds: binds,
             prepare: prepare,
             allow_retry: allow_retry,
-            materialize_transactions: materialize_transactions
+            materialize_transactions: materialize_transactions,
+            single_statement: single_statement
           )
         end
 

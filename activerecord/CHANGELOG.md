@@ -1,3 +1,16 @@
+*   Restore rejection of multiple statements in PostgreSQL queries without bind
+    parameters.
+
+    Since the Active Record adapter refactor in Rails 8.0, PostgreSQL queries
+    without bind parameters issued through relation methods (`Model.where("...")`,
+    `find_by_sql`) or the connection query methods (`select_all`, `select_value`,
+    `exec_query`, `insert`, `update`, `delete`) were sent using the simple query
+    protocol, which allows several semicolon-separated statements to run. They now
+    use the extended query protocol again, which accepts only a single statement.
+    Use `execute` to run more than one statement at once.
+
+    *Gannon McGibbon*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 

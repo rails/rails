@@ -5,13 +5,14 @@ module ActiveRecord
     class RactorConnectionHandler # :nodoc:
       class AbstractProxyAdapter < AbstractAdapter # :nodoc:
         class QueryRequest
-          attr_reader :sql, :name, :prepare, :batch, :allow_retry, :materialize_transactions
+          attr_reader :sql, :name, :prepare, :batch, :allow_retry, :materialize_transactions, :single_statement
 
-          def initialize(sql:, name:, binds:, prepare:, batch:, allow_retry:, materialize_transactions:)
+          def initialize(sql:, name:, binds:, prepare:, batch:, allow_retry:, materialize_transactions:, single_statement: false)
             @prepare = !!prepare
             @batch = !!batch
             @allow_retry = !!allow_retry
             @materialize_transactions = !!materialize_transactions
+            @single_statement = !!single_statement
             @sql = sql
             @name = name
             @binds_payload = Proxy.dump_binds(binds)
@@ -32,6 +33,7 @@ module ActiveRecord
               allow_retry: allow_retry,
               materialize_transactions: materialize_transactions,
               batch: batch,
+              single_statement: single_statement,
             )
             intent.notification_payload = {}
 

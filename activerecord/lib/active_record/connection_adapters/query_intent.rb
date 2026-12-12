@@ -73,7 +73,7 @@ module ActiveRecord
       attr_reader :retry_error
 
       def initialize(adapter:, arel: nil, raw_sql: nil, processed_sql: nil, name: "SQL", binds: [], prepare: false, allow_async: false,
-                     allow_retry: false, materialize_transactions: true, batch: false)
+                     allow_retry: false, materialize_transactions: true, batch: false, single_statement: false)
         if arel.nil? && raw_sql.nil? && processed_sql.nil?
           raise ArgumentError, "One of arel, raw_sql, or processed_sql must be provided"
         end
@@ -89,6 +89,7 @@ module ActiveRecord
         @allow_retry = allow_retry
         @materialize_transactions = materialize_transactions
         @batch = batch
+        @single_statement = single_statement
         @processed_sql = processed_sql
         @type_casted_binds = nil
         @notification_payload = nil
@@ -137,6 +138,7 @@ module ActiveRecord
           allow_retry: allow_retry,
           materialize_transactions: materialize_transactions,
           batch: batch,
+          single_statement: single_statement?,
           type_casted_binds: type_casted_binds,
           notification_payload: notification_payload
         }
@@ -219,6 +221,10 @@ module ActiveRecord
       def has_binds?
         compile_arel!
         binds && !binds.empty?
+      end
+
+      def single_statement?
+        @single_statement || !@arel.nil?
       end
 
       def execute!
