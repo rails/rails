@@ -197,6 +197,12 @@ module ActionCable
             thread.join
           end
 
+          def add_subscriber(channel, subscriber, on_success)
+            # Once shut down, nothing listens, so a subscriber added to a channel
+            # that still has one is not confirmed either.
+            super(channel, subscriber, on_success && -> { on_success.call unless @stopping })
+          end
+
           def add_channel(channel, on_success)
             @subscription_lock.synchronize do
               # Once shut down, the listener isn't started or replaced again,
