@@ -777,8 +777,17 @@ module ActiveRecord
       end
 
       def <=>(other)
-        by_depth(other) || by_table(other) || by_id(other)
+        if model? && other.model?
+          by_depth(other) || by_table(other) || by_id(other)
+        else
+          (model? ? 0 : 1) <=> (other.model? ? 0 : 1)
+        end
       end
+
+      protected
+        def model?
+          ActiveRecord::Base === object
+        end
 
       private
         def by_depth(other)
