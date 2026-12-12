@@ -329,6 +329,44 @@ class PathsTest < ActiveSupport::TestCase
       assert_equal ["/foo/bar/app/special"], @root.load_paths
     end
   end
+
+  test "children only includes paths nested under a directory separator" do
+    @root.add "config/routes"
+    @root.add "config/routes.rb"
+    @root.add "config/routes/admin"
+
+    assert_equal [@root["config/routes/admin"]], @root["config/routes"].children
+  end
+
+  test "children handles a trailing separator without including the parent itself" do
+    @root.add "app/"
+    @root.add "app/models"
+    @root.add "app/models/concerns"
+    @root.add "app_admin"
+
+    assert_equal [@root["app/models"], @root["app/models/concerns"]], @root["app/"].children
+  end
+
+  test "an empty path keeps its top-level children" do
+    @root.add ""
+    @root.add "app"
+    @root.add "config"
+
+    assert_equal [@root["app"], @root["config"]], @root[""].children
+  end
+
+  test "sibling paths sharing a prefix do not override parent loading flags" do
+    File.stub(:directory?, true) do
+      @root.add "app", with: ["/app/models", "/app/admin", "/app/views"], eager_load: true, autoload: true, autoload_once: true, load_path: true
+      @root.add "app_admin", with: "/app/admin"
+      @root.add "app/views", with: "/app/views"
+
+      assert_equal ["/app/models", "/app/admin"], @root.eager_load
+      assert_equal ["/app/models", "/app/admin"], @root.autoload_paths
+      assert_equal ["/app/models", "/app/admin"], @root.autoload_once
+      assert_equal ["/app/models", "/app/admin"], @root.load_paths
+    end
+  end
 end
 
 class PathsIntegrationTest < ActiveSupport::TestCase
