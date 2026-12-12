@@ -122,6 +122,16 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_not_equal "Updated", posts(:thinking).reload.title
   end
 
+  def test_distinct_on_rows_with_delete_all_and_update_all_raises_error
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+
+    assert_no_difference("Post.count") do
+      assert_raises(ActiveRecord::ActiveRecordError, match: "delete_all doesn't support distinct_on") { relation.reverse_order.delete_all }
+      assert_raises(ActiveRecord::ActiveRecordError, match: "delete_all doesn't support distinct_on") { relation.in_batches(use_ranges: true).delete_all }
+    end
+    assert_raises(ActiveRecord::ActiveRecordError, match: "update_all doesn't support distinct_on") { relation.in_batches(of: 1).update_all(title: "Updated") }
+  end
+
   def test_include_with_distinct_on
     relation = Post.order(:author_id, :id).distinct_on(:author_id)
 
