@@ -614,7 +614,7 @@ module ActiveRecord
 
       return 0 if @none
 
-      if distinct_on_values.any?
+      if distinct_on_values.any? || from_distinct_on?
         raise ActiveRecordError.new("update_all doesn't support distinct_on")
       end
 
@@ -1095,6 +1095,7 @@ module ActiveRecord
         value = @values[method]
         Array === value ? value.any? : value
       end
+      invalid_methods |= [:distinct_on] if from_distinct_on?
       if invalid_methods.any?
         raise ActiveRecordError.new("delete_all doesn't support #{invalid_methods.join(', ')}")
       end
@@ -1602,6 +1603,13 @@ module ActiveRecord
         # A grouped count returns a hash with one entry per group, and each
         # group is one record of the relation.
         result.is_a?(Hash) ? result.size : result
+      end
+
+      # Batches and reverse_order query the rows DISTINCT ON keeps from a
+      # subquery, which delete_all and update_all would replace with the table.
+      def from_distinct_on?
+        subquery = from_clause.value
+        Relation === subquery && subquery.distinct_on_values.any?
       end
   end
 end
