@@ -1,3 +1,18 @@
+*   Include the attachment's node digest in its versioned cache key
+
+    `ActionText::Attachment#cache_key` combines the attachment's class, a digest
+    of its node, and the attachable's cache key, so two attachments of the same
+    attachable with different content (such as a different caption) produce
+    different keys. Its `cache_key_with_version` fell through to the attachable
+    and ignored the node, so wherever the versioned key is used the two
+    attachments collapsed to a single cache entry.
+
+    `ActionText::Attachment` now defines `cache_version` and
+    `cache_key_with_version`, so the versioned key carries the node digest that
+    `cache_key` already does.
+
+    *Gannon McGibbon*
+
 *   Support rendering ActionText with locals
 
         <%= render @post.body, turbo_frame: :_top %>
