@@ -792,6 +792,23 @@ class TransactionTest < ActiveRecord::TestCase
     assert_not_predicate topic_two, :persisted?
   end
 
+  def test_update_bang_rolled_back_to_a_savepoint_restores_new_record
+    topic = Topic.new(title: "A new topic")
+
+    Topic.transaction do
+      Topic.transaction(requires_new: true) do
+        topic.update!(content: "Some content")
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_predicate topic, :new_record?
+    assert_nil topic.id
+
+    topic.save!
+    assert Topic.exists?(topic.id)
+  end
+
   def test_nested_transaction_without_new_transaction_applies_parent_state_on_rollback
     topic_one = Topic.new(title: "A new topic")
     topic_two = Topic.new(title: "Another new topic")
