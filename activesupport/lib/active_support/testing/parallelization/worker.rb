@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "drb"
+require "drb/unix" unless Gem.win_platform?
+
 module ActiveSupport
   module Testing
     class Parallelization # :nodoc:
