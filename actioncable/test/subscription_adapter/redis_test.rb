@@ -740,6 +740,42 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
     listener.instance_variable_get(:@thread)&.kill
   end
 
+  test "a channel added after shutdown returned starts no listener" do
+    listener, pubsub, events = build_idle_listener
+    listener.add_subscriber("channel", ->(_message) { }, nil)
+    pubsub.idle.pop
+    thread = listener.instance_variable_get(:@thread)
+
+    stopping = Thread.new { listener.shutdown }
+    wait_for(message: "shutdown did not unsubscribe") { pubsub.commands.include?(["unsubscribe"]) }
+    events << ["unsubscribe", "channel", 0]
+    assert stopping.join(2), "shutdown did not return"
+    assert_not_predicate thread, :alive?
+    sent = pubsub.commands.size
+
+    # Server#restart shuts the executor down before the adapter, and the
+    # executor still runs the add_subscriber it had queued.
+    listener.add_subscriber("other channel", ->(_message) { }, nil)
+
+    assert_same thread, listener.instance_variable_get(:@thread), "the listener's thread was replaced"
+    assert_empty pubsub.commands.drop(sent), "commands were sent to Redis after the shutdown"
+  ensure
+    stopping&.kill
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  test "a channel added after a shutdown that found no listener starts none" do
+    listener, pubsub, _events = build_idle_listener
+    listener.shutdown
+
+    listener.add_subscriber("channel", ->(_message) { }, nil)
+
+    assert_nil listener.instance_variable_get(:@thread), "a listener started after the shutdown"
+    assert_empty pubsub.commands, "commands were sent to Redis after the shutdown"
+  ensure
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
   private
     def build_idle_listener(gate: nil, reconnect_attempts: 1)
       events = Queue.new
@@ -953,5 +989,80 @@ class RedisAdapterTest::ListenerShutdownAndReconnect < ActionCable::TestCase
 
     def now
       Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    end
+end
+
+class RedisAdapterTest::ServerRestart < ActionCable::TestCase
+  # Server#restart, as on a code reload in development, with streams still
+  # subscribing to the adapter it shuts down.
+  setup do
+    @server = ActionCable::Server::Base.new(config: ActionCable::Server::Configuration.new)
+    @server.config.cable = cable_config.with_indifferent_access
+    @server.config.logger = Logger.new(nil)
+    @server.config.executor_pool_size = 1
+  end
+
+  teardown do
+    @listener&.instance_variable_get(:@thread)&.kill
+  end
+
+  test "a subscribe queued in the executor when the server restarts leaves no listener behind" do
+    pubsub = @server.pubsub
+    assert subscribe(pubsub, "before").wait(3)
+    @listener = pubsub.send(:listener)
+    thread = @listener.instance_variable_get(:@thread)
+
+    # The executor's only thread is busy, as with a slow callback, so the
+    # add_subscriber of the next subscribe waits in its queue.
+    busy, release = Concurrent::Event.new, Concurrent::Event.new
+    @server.executor.post { busy.set; release.wait(5) }
+    assert busy.wait(3)
+    pubsub.subscribe("queued", ->(_message) { }, nil)
+
+    Timeout.timeout(5) { @server.restart }
+    assert_not_predicate thread, :alive?
+
+    release.set
+    wait_for(message: "the queued add_subscriber did not run") { @listener.instance_variable_get(:@subscribers).key?("queued") }
+    @listener.instance_variable_get(:@sync).synchronize { }
+
+    assert_not @listener.instance_variable_get(:@thread).alive?, "a listener of the adapter that was shut down runs"
+    assert_equal 0, redis_conn.call("pubsub", "numsub", "queued").last, "Redis has a subscription of that adapter"
+  end
+
+  test "a subscribe to the adapter that was shut down leaves no listener behind" do
+    pubsub = @server.pubsub
+    assert subscribe(pubsub, "before").wait(3)
+    @listener = pubsub.send(:listener)
+
+    Timeout.timeout(5) { @server.restart }
+
+    # A channel that streams in the worker pool while the server restarts still
+    # has the old adapter. Its executor rejects the post, so add_subscriber
+    # runs in the caller.
+    pubsub.subscribe("late", ->(_message) { }, nil)
+    assert @listener.instance_variable_get(:@subscribers).key?("late")
+
+    assert_not @listener.instance_variable_get(:@thread).alive?, "a listener of the adapter that was shut down runs"
+    assert_equal 0, redis_conn.call("pubsub", "numsub", "late").last, "Redis has a subscription of that adapter"
+  end
+
+  private
+    def cable_config
+      { adapter: "redis", driver: "ruby" }.tap do |x|
+        if host = ENV["REDIS_URL"]
+          x[:url] = host
+        end
+      end
+    end
+
+    def subscribe(pubsub, channel)
+      Concurrent::Event.new.tap do |confirmed|
+        pubsub.subscribe(channel, ->(_message) { }, -> { confirmed.set })
+      end
+    end
+
+    def redis_conn
+      @redis_conn ||= ::RedisClient.config(**cable_config.except(:adapter)).new_client
     end
 end
