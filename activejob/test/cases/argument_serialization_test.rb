@@ -8,6 +8,7 @@ require "active_support/core_ext/hash/indifferent_access"
 require "active_support/core_ext/integer/time"
 require "active_support/duration"
 require "jobs/kwargs_job"
+require "jobs/mixed_arguments_job"
 require "jobs/arguments_round_trip_job"
 require "active_support/core_ext/string/output_safety"
 require "active_support/testing/ractors_assertions"
@@ -237,6 +238,44 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
     KwargsJob.perform_now(argument: 2)
 
     assert_equal "Job with argument: 2", JobBuffer.last_value
+  end
+
+  test "serializes keyword arguments as the last argument, marked apart from a positional Hash" do
+    assert_equal(
+      [1, { "keyword" => 2, "_aj_ruby2_keywords" => ["keyword"] }],
+      MixedArgumentsJob.new(1, keyword: 2).serialize["arguments"]
+    )
+    assert_equal(
+      [{ "keyword" => 2, "_aj_symbol_keys" => ["keyword"] }],
+      MixedArgumentsJob.new({ keyword: 2 }).serialize["arguments"]
+    )
+  end
+
+  test "keeps keyword arguments as the last of arguments" do
+    assert_equal [1, { keyword: 2 }], MixedArgumentsJob.new(1, keyword: 2).arguments
+    assert_equal [1, { keyword: 2 }], ActiveJob::Arguments.deserialize(MixedArgumentsJob.new(1, keyword: 2).serialize["arguments"])
+  end
+
+  test "performs a deserialized job with its keyword arguments as keywords" do
+    ActiveJob::Base.deserialize(MixedArgumentsJob.new(1, keyword: 2).serialize).perform_now
+    assert_equal [1, 2], JobBuffer.last_value
+
+    ActiveJob::Base.deserialize(KwargsJob.new(argument: 2).serialize).perform_now
+    assert_equal "Job with argument: 2", JobBuffer.last_value
+  end
+
+  test "performs a deserialized job with a positional Hash as a positional argument" do
+    ActiveJob::Base.deserialize(MixedArgumentsJob.new({ keyword: 2 }).serialize).perform_now
+    assert_equal [{ keyword: 2 }, nil], JobBuffer.last_value
+  end
+
+  test "deserializes the keyword arguments of a job enqueued by an older release as keywords" do
+    arguments = ActiveJob::Arguments.deserialize([1, { "keyword" => 2, "_aj_ruby2_keywords" => ["keyword"] }])
+
+    assert_equal [1, { keyword: 2 }], arguments
+    assert_kind_of ActiveJob::Arguments::KeywordArguments, arguments.last
+    assert_equal [{ keyword: 2 }, [1]], [arguments.extract_options!, arguments]
+    assert_not_kind_of ActiveJob::Arguments::KeywordArguments, ActiveJob::Arguments.deserialize([{ "keyword" => 2, "_aj_symbol_keys" => ["keyword"] }]).last
   end
 
   test "raises a friendly SerializationError for records without ids" do
