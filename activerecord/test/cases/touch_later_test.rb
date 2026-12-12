@@ -163,6 +163,80 @@ class TouchLaterTest < ActiveRecord::TestCase
   ensure
     ActiveRecord.before_committed_on_all_records = original
   end
+  class TransactionTest < ActiveRecord::TestCase
+    self.use_transactional_tests = false
+
+    def test_saving_parent_after_committed_association_touch
+      owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
+
+      travel_to(Time.utc(2026, 1, 2)) { Pet.create!(owner: owner) }
+      assert_equal Time.utc(2026, 1, 2), Owner.find(owner.id).updated_at
+
+      travel_to(Time.utc(2026, 1, 3)) { owner.update!(name: "Updated") }
+      assert_equal Time.utc(2026, 1, 3), owner.reload.updated_at
+    end
+
+    def test_saving_parent_after_rolled_back_association_touch
+      owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
+
+      travel_to(Time.utc(2026, 1, 2)) do
+        Owner.transaction do
+          Pet.create!(owner: owner)
+          raise ActiveRecord::Rollback
+        end
+      end
+      assert_equal Time.utc(2026, 1, 1), Owner.find(owner.id).updated_at
+
+      travel_to(Time.utc(2026, 1, 3)) { owner.update!(name: "Updated") }
+      assert_equal Time.utc(2026, 1, 3), owner.reload.updated_at
+    end
+
+    def test_rolling_back_savepoint_keeps_only_the_outer_deferred_touch
+      owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
+
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { Pet.create!(owner: owner) }
+        Owner.transaction(requires_new: true) do
+          travel_to(Time.utc(2026, 1, 3)) { owner.touch_later(:happy_at) }
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      owner.reload
+      assert_equal Time.utc(2026, 1, 2), owner.updated_at
+      assert_nil owner.happy_at
+    end
+
+    def test_rolling_back_outer_transaction_discards_touch_from_released_savepoint
+      owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
+
+      Owner.transaction do
+        Owner.transaction(requires_new: true) do
+          travel_to(Time.utc(2026, 1, 2)) { Pet.create!(owner: owner) }
+        end
+        raise ActiveRecord::Rollback
+      end
+      assert_equal Time.utc(2026, 1, 1), Owner.find(owner.id).updated_at
+
+      travel_to(Time.utc(2026, 1, 3)) { owner.update!(name: "Updated") }
+      assert_equal Time.utc(2026, 1, 3), owner.reload.updated_at
+    end
+
+    def test_rolling_back_immediate_touch_in_savepoint_keeps_the_outer_deferred_touch
+      owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
+
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { Pet.create!(owner: owner) }
+        Owner.transaction(requires_new: true) do
+          owner.touch(time: Time.utc(2026, 1, 3))
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      assert_equal Time.utc(2026, 1, 2), owner.reload.updated_at
+    end
+  end
+
   class FullCommitTest < ActiveRecord::TestCase
     self.use_transactional_tests = false
 
