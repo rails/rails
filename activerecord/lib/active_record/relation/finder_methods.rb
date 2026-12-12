@@ -412,6 +412,10 @@ module ActiveRecord
 
       return false if !conditions || limit_value == 0
 
+      if distinct_on_values.any?
+        return model.unscoped.from(self, model.table_name).exists?(conditions)
+      end
+
       if eager_loading?
         relation = apply_join_dependency(eager_loading: false)
         return relation.exists?(conditions)
@@ -437,7 +441,7 @@ module ActiveRecord
       # Any non-Active Record object passed to this implementation is guaranteed to return `false`.
       return false unless record.is_a?(model)
 
-      if loaded? || offset_value || limit_value || having_clause.any? || distinct_on_values.any?
+      if loaded? || offset_value || limit_value || having_clause.any?
         records.include?(record)
       else
         exists?(record.class.primary_key_definition.where_hash(record.id))
