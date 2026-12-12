@@ -648,6 +648,16 @@ class PostgresqlRangeTest < ActiveRecord::PostgreSQLTestCase
     assert_equal(-Float::INFINITY...Float::INFINITY, record.float_range)
   end
 
+  def test_infinite_range_bound_on_the_wrong_side_is_rejected
+    assert_raises(ArgumentError) do
+      PostgresqlRange.create!(num_range: Float::INFINITY..3)
+    end
+
+    assert_raises(ArgumentError) do
+      PostgresqlRange.create!(num_range: 3..-Float::INFINITY)
+    end
+  end
+
   def test_endless_range_values
     record = PostgresqlRange.create!(
       int4_range: 1..,
