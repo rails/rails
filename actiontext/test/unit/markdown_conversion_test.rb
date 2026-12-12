@@ -36,6 +36,10 @@ class ActionText::MarkdownConversionTest < ActiveSupport::TestCase
     assert_equal "![photo](data:image/png;base64,abc)", ActionText::MarkdownConversion.markdown_link("photo", "data:image/png;base64,abc", image: true)
   end
 
+  test "markdown_link keeps non-ASCII characters in the URL and title" do
+    assert_equal "[café](https://example.com/café)", ActionText::MarkdownConversion.markdown_link("café", "https://example.com/café")
+  end
+
   # --- Text tests ---
 
   test "plain text passes through unchanged" do
@@ -783,6 +787,13 @@ class ActionText::MarkdownConversionTest < ActiveSupport::TestCase
     assert_converted_to(
       "[link](https://example.com/foo%28bar%29)",
       '<a href="https://example.com/foo%28bar%29">link</a>'
+    )
+  end
+
+  test "<a> tags with non-ASCII characters in href and text are converted to a link" do
+    assert_converted_to(
+      "[日本語](https://example.com/日本語)",
+      '<a href="https://example.com/日本語">日本語</a>'
     )
   end
 
