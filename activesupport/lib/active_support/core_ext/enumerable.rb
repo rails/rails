@@ -225,6 +225,19 @@ module Enumerable
   def in_order_of(key, series, filter: true)
     if filter
       group_by(&key).values_at(*series).compact.flatten(1)
+    elsif instance_of?(Array) && size >= 128 &&
+        series.instance_of?(Array) && series.size >= 32 && series.all?(Integer)
+      # Array#index uses ==, so only use hash lookups for integer pairs.
+      positions = {}
+      series.each_with_index { |value, index| positions[value] ||= index }
+      sort_by do |element|
+        value = element.public_send(key)
+        if Integer === value
+          positions.fetch(value, series.size)
+        else
+          series.index(value) || series.size
+        end
+      end
     else
       sort_by { |v| series.index(v.public_send(key)) || series.size }
     end

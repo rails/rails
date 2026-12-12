@@ -436,6 +436,16 @@ class EnumerableTests < ActiveSupport::TestCase
     assert_equal [ Payment.new(1), Payment.new(5), Payment.new(3) ], values.in_order_of(:price, [ 1, 5 ], filter: false)
   end
 
+  def test_in_order_of_with_filter_false_uses_first_position_and_numeric_equality
+    values = (1..200).map { |i| Payment.new(i) }
+    values.first.price = 1.0
+    series = [2, 1, 2] + (3..199).to_a
+
+    ordered = values.in_order_of(:price, series, filter: false)
+
+    assert_equal [2, 1.0, *(3..200)], ordered.map(&:price)
+  end
+
   def test_in_order_of_with_filter_false_preserves_nil_elements
     values = [ 3, nil, 1, 2 ]
     assert_equal [ 1, 2, 3, nil ], values.in_order_of(:itself, [ 1, 2, 3 ], filter: false)
