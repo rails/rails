@@ -144,9 +144,8 @@ module Rails
       end
 
       def children
-        keys = @root.keys.find_all { |k|
-          k.start_with?(@current) && k != @current
-        }
+        prefix = @current.empty? ? "" : File.join(@current, "")
+        keys = @root.keys.find_all { |key| key.start_with?(prefix) && key != prefix }
         @root.values_at(*keys.sort)
       end
 
