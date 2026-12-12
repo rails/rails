@@ -1,3 +1,14 @@
+*   Quote the role name in `PostgreSQLAdapter#session_auth=`.
+
+    The argument was interpolated into `SET SESSION AUTHORIZATION` without
+    quoting; it is now quoted as an identifier. Pass the role name as it is
+    stored: a name that was already wrapped in quotes (`'"My Role"'`) must now
+    be passed bare (`"My Role"`), and a mixed-case name is no longer folded to
+    lower case. Passing `"DEFAULT"` (any case) still resets the session to the
+    connection's default authorization.
+
+    *Gannon McGibbon*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 

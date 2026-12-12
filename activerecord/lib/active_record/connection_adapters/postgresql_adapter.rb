@@ -792,7 +792,9 @@ module ActiveRecord
       # Set the authorized user for this session
       def session_auth=(user)
         clear_cache!
-        query_command("SET SESSION AUTHORIZATION #{user}", nil, materialize_transactions: true)
+        user = user.to_s
+        authorization = user.casecmp?("default") ? "DEFAULT" : PG::Connection.quote_ident(user)
+        query_command("SET SESSION AUTHORIZATION #{authorization}", nil, materialize_transactions: true)
       end
 
       def use_insert_returning?

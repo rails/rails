@@ -52,6 +52,14 @@ class SchemaAuthorizationTest < ActiveRecord::PostgreSQLTestCase
     end
   end
 
+  def test_session_auth_quotes_the_user_name
+    assert_queries_match(/SET SESSION AUTHORIZATION "u1""u2"/) do
+      @connection.session_auth = 'u1"u2'
+    rescue ActiveRecord::StatementInvalid
+      # the role does not exist; we assert only that the name was quoted
+    end
+  end
+
   def test_setting_auth_clears_stmt_cache
     assert_nothing_raised do
       set_session_auth
