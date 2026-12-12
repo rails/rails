@@ -62,6 +62,7 @@ Below are the default values associated with each target version. In cases of co
 
 - [`ActiveSupport.raise_on_invalid_time_zone_parse`](#activesupport-raise-on-invalid-time-zone-parse): `true`
 - [`config.action_controller.default_protect_from_forgery_with`](#config-action-controller-default-protect-from-forgery-with): `:exception`
+- [`config.action_controller.forgery_protection_allowed_sites`](#config-action-controller-forgery-protection-allowed-sites): `:same_origin`
 - [`config.action_controller.forgery_protection_verification_strategy`](#config-action-controller-forgery-protection-verification-strategy): `:header_only`
 - [`config.action_controller.rescue_from_event_backtrace`](#config-action-controller-rescue-from-event-backtrace): `:array`
 - [`config.action_dispatch.default_headers`](#config-action-dispatch-default-headers): `{ "X-Frame-Options" => "SAMEORIGIN", "X-Content-Type-Options" => "nosniff", "X-Permitted-Cross-Domain-Policies" => "none", "Referrer-Policy" => "strict-origin-when-cross-origin" }`
@@ -2206,12 +2207,12 @@ The default value depends on the `config.load_defaults` target version:
 Configures how Rails verifies requests for CSRF protection. Available strategies are:
 
 * `:header_only` - Uses the `Sec-Fetch-Site` header sent by modern browsers to verify
-  that requests originate from the same site. Requests without a valid header are rejected.
+  that requests originate from an allowed site. Requests without a valid header are rejected.
   This is simpler and more secure but only works with browsers that support the
   [Fetch Metadata Request Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Sec-Fetch-Site).
 
 * `:header_or_legacy_token` - A hybrid approach that checks the `Sec-Fetch-Site` header first.
-  If the header indicates same-origin or same-site, the request is allowed. When the
+  If the header indicates an allowed site, the request is allowed. When the
   header is missing or has the value "none", it falls back to checking the authenticity
   token. This supports older browsers while logging when fallback occurs.
 
@@ -2221,6 +2222,25 @@ The default value depends on the `config.load_defaults` target version:
 | --------------------- | ---------------------------- |
 | (original)            | `:header_or_legacy_token`    |
 | 8.2                   | `:header_only`               |
+
+#### `config.action_controller.forgery_protection_allowed_sites`
+
+Controls which `Sec-Fetch-Site` values verify a non-GET request. Available values are:
+
+* `:same_site` - Trusts same-origin and same-site requests, including a same-site
+  request from a sibling subdomain.
+
+* `:same_origin` - Trusts same-origin requests only. A same-site request from a
+  sibling subdomain is treated the same as a cross-site request.
+
+Both the `:header_only` and `:header_or_legacy_token` verification strategies consult this value.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `:same_site`         |
+| 8.2                   | `:same_origin`       |
 
 #### `config.action_controller.default_protect_from_forgery`
 

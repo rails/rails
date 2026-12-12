@@ -103,6 +103,12 @@ module ActionController # :nodoc:
       # * :header_or_legacy_token - Combined approach: Sec-Fetch-Site with fallback to token
       self.forgery_protection_verification_strategy = :header_or_legacy_token
 
+      # Controls which `Sec-Fetch-Site` values verify a non-GET request. Options are:
+      # * :same_site - Trust same-origin and same-site requests (default).
+      # * :same_origin - Trust same-origin requests only; same-site requests from
+      #   sibling subdomains are treated as cross-site.
+      self.forgery_protection_allowed_sites = :same_site
+
       # Origins allowed for cross-site requests, such as OAuth/SSO callbacks,
       # third-party embeds, and legitimate remote form submission.
       # Example: %w[ https://accounts.google.com ]
@@ -222,7 +228,7 @@ module ActionController # :nodoc:
       #     Built-in verification strategies are:
       #
       #     *   `:header_only` - Uses the `Sec-Fetch-Site` header sent by modern
-      #         browsers to verify that requests originate from the same site. This
+      #         browsers to verify that requests originate from an allowed site. This
       #         approach does not require authenticity tokens but only works with
       #         browsers that support the Fetch Metadata Request Headers. Requests
       #         without a valid `Sec-Fetch-Site` header will be rejected. This is
@@ -231,8 +237,9 @@ module ActionController # :nodoc:
       #         tokens can ask for one with `authenticity_token: true`.
       #
       #     *   `:header_or_legacy_token` - A hybrid approach that first checks the
-      #         `Sec-Fetch-Site` header. If the header indicates same-site or
-      #         same-origin, the request is allowed. Requests with a cross-site
+      #         `Sec-Fetch-Site` header. If the header indicates an allowed site
+      #         (`same-origin`, and `same-site` unless `forgery_protection_allowed_sites`
+      #         is `:same_origin`), the request is allowed. Requests with a cross-site
       #         value are rejected. When the header is missing or "none", it falls
       #         back to checking the authenticity token. This mode logs when
       #         falling back to help identify requests that should be fixed to work
@@ -279,6 +286,7 @@ module ActionController # :nodoc:
         self.csrf_token_storage_strategy = storage_strategy(options[:store] || SessionStore.new)
         self.forgery_protection_verification_strategy = verification_strategy(options[:using] || forgery_protection_verification_strategy)
         self.forgery_protection_trusted_origins = Array(options[:trusted_origins]) if options.key?(:trusted_origins)
+        self.forgery_protection_allowed_sites = allowed_sites(forgery_protection_allowed_sites)
 
         if options[:prepend]
           prepend_before_action :verify_request_for_forgery_protection, options
@@ -342,6 +350,15 @@ module ActionController # :nodoc:
             raise ArgumentError, "Invalid request forgery verification strategy, use :header_only or :header_or_legacy_token."
           end
         end
+
+        def allowed_sites(name)
+          case name
+          when :same_origin, :same_site
+            name
+          else
+            raise ArgumentError, "Invalid forgery protection allowed sites, use :same_origin or :same_site."
+          end
+        end
     end
 
     AbstractController::Config.generate_accessors(
@@ -355,6 +372,7 @@ module ActionController # :nodoc:
       :csrf_token_storage_strategy,
       :forgery_protection_verification_strategy,
       :forgery_protection_trusted_origins,
+      :forgery_protection_allowed_sites,
       :default_protect_from_forgery_with,
     )
 
@@ -541,6 +559,8 @@ module ActionController # :nodoc:
           "HTTP Origin header (#{request.origin}) didn't match request.base_url (#{request.base_url})"
         elsif sec_fetch_site_value == "cross-site"
           "Sec-Fetch-Site header (cross-site) indicates a cross-site request"
+        elsif sec_fetch_site_value == "same-site" && !same_site_allowed?
+          "Sec-Fetch-Site header (same-site) is not allowed by forgery_protection_allowed_sites"
         elsif using_header_only_for_forgery_protection?
           "Sec-Fetch-Site header is missing or invalid (#{sec_fetch_site_value.inspect})"
         else
@@ -640,10 +660,16 @@ module ActionController # :nodoc:
         forgery_protection_verification_strategy == :header_only
       end
 
+      def same_site_allowed?
+        forgery_protection_allowed_sites == :same_site
+      end
+
       def verified_via_header_only?
         case sec_fetch_site_value
-        when "same-origin", "same-site"
+        when "same-origin"
           true
+        when "same-site"
+          same_site_allowed? || origin_trusted?
         when "cross-site"
           origin_trusted?
         when nil
@@ -655,8 +681,10 @@ module ActionController # :nodoc:
 
       def verified_with_legacy_token?
         case sec_fetch_site_value
-        when "same-origin", "same-site"
+        when "same-origin"
           true
+        when "same-site"
+          same_site_allowed? || origin_trusted?
         when "cross-site"
           origin_trusted?
         else # "none" or missing

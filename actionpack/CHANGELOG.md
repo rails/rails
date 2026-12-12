@@ -1,3 +1,16 @@
+*   Add `config.action_controller.forgery_protection_allowed_sites` to choose which
+    `Sec-Fetch-Site` values verify a non-GET request.
+
+    `:same_site` (the default) trusts same-origin and same-site requests, as
+    before. `:same_origin` trusts same-origin requests only, so a request from a
+    sibling subdomain is treated the same as a cross-site request. Both the
+    `:header_only` and `:header_or_legacy_token` verification strategies consult
+    the setting.
+
+    New applications loading defaults for 8.2 use `:same_origin`.
+
+    *Gannon McGibbon*
+
 *   Don't deserialize the session again when `CacheStore` checks that it still
     exists before writing it back.
 
