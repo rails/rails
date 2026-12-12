@@ -61,6 +61,18 @@
 # }
 
 ###
+# Apply the Content-Security-Policy and Permissions-Policy headers to error pages
+# rendered by a custom `config.exceptions_app`.
+#
+# When enabled, a custom `exceptions_app` (such as the application's routes) is
+# wrapped with the ContentSecurityPolicy and PermissionsPolicy middleware so its
+# error responses receive the application's configured policies. Error pages that
+# rely on inline styles or scripts may need updating to comply with the
+# application's Content-Security-Policy.
+#++
+# Rails.application.config.action_dispatch.apply_policy_headers_to_exceptions_app = true
+
+###
 # Controls whether the PostgresqlAdapter should decode bytea and money columns automatically with manual queries.
 #
 # Example:

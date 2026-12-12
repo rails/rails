@@ -64,6 +64,7 @@ Below are the default values associated with each target version. In cases of co
 - [`config.action_controller.default_protect_from_forgery_with`](#config-action-controller-default-protect-from-forgery-with): `:exception`
 - [`config.action_controller.forgery_protection_verification_strategy`](#config-action-controller-forgery-protection-verification-strategy): `:header_only`
 - [`config.action_controller.rescue_from_event_backtrace`](#config-action-controller-rescue-from-event-backtrace): `:array`
+- [`config.action_dispatch.apply_policy_headers_to_exceptions_app`](#config-action-dispatch-apply-policy-headers-to-exceptions-app): `true`
 - [`config.action_dispatch.default_headers`](#config-action-dispatch-default-headers): `{ "X-Frame-Options" => "SAMEORIGIN", "X-Content-Type-Options" => "nosniff", "X-Permitted-Cross-Domain-Policies" => "none", "Referrer-Policy" => "strict-origin-when-cross-origin" }`
 - [`config.action_dispatch.strict_accept_header`](#config-action-dispatch-strict-accept-header): `true`
 - [`config.action_view.erb_implementation`](#config-action-view-erb-implementation): `:herb`
@@ -2508,6 +2509,23 @@ Is used to determine whether to ignore accept headers from a request. Defaults t
 Controls whether an `Accept` header containing `*/*` forces an HTML response.
 When enabled, Rails honors more specific types instead — e.g. `Accept:
 application/json, */*` returns JSON instead of HTML.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+#### `config.action_dispatch.apply_policy_headers_to_exceptions_app`
+
+Controls whether the application's `Content-Security-Policy` and `Permissions-Policy`
+headers are applied to error pages rendered by a custom `config.exceptions_app`
+(such as the application's routes). When enabled, the custom `exceptions_app` is
+wrapped with the `ContentSecurityPolicy` and `PermissionsPolicy` middleware so its
+error responses receive the application's configured policies. The controller that
+renders the error page can set its own policies; those of the controller that raised
+are not carried over.
 
 The default value depends on the `config.load_defaults` target version:
 
