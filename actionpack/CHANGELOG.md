@@ -1,3 +1,16 @@
+*   Don't send a cookie's previous value after it is deleted in the same
+    request.
+
+    Assigning a cookie and then deleting it in the same request left the
+    written value in the jar's pending writes alongside the deletion. On
+    Rack 3, which keeps multiple `Set-Cookie` headers that share a name, the
+    response carried both the written value and the expired deletion.
+    `CookieJar#delete` now drops the pending write for the cookie by name, as
+    assigning a cookie already clears a pending deletion, so the response
+    sends only the deletion whatever `:path` or `:domain` the deletion names.
+
+    *Gannon McGibbon*
+
 *   Don't mutate the options hash passed to `ActionDispatch::Cookies::CookieJar`.
 
     `CookieJar#[]=`, `#delete`, and `#deleted?` symbolized and normalized the
