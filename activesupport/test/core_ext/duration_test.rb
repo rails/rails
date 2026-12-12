@@ -4,10 +4,12 @@ require_relative "../abstract_unit"
 require "active_support/inflector"
 require "active_support/time"
 require "active_support/json"
+require "active_support/testing/ractors_assertions"
 require_relative "../time_zone_test_helpers"
 require "yaml"
 
 class DurationTest < ActiveSupport::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
   include TimeZoneTestHelpers
 
   def test_is_a
@@ -700,6 +702,10 @@ class DurationTest < ActiveSupport::TestCase
       assert_equal duration, ActiveSupport::Duration.parse(duration.iso8601), expected_output.inspect
       assert_equal time + duration, time + ActiveSupport::Duration.parse(duration.iso8601), expected_output.inspect
     end
+  end
+
+  def test_iso8601_output_in_ractor
+    assert_equal "PT1H45M", on_ractor { (1.5.hours + 15.minutes).iso8601 }
   end
 
   def test_iso8601_output_precision
