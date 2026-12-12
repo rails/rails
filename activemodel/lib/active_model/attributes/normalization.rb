@@ -118,7 +118,14 @@ module ActiveModel
             NormalizedValueType.new(cast_type: cast_type, normalizer: with, normalize_nil: apply_to_nil)
           end
 
-          self.normalized_attributes = (normalized_attributes + names.map(&:to_sym)).freeze
+          names = names.map(&:to_sym)
+          self.normalized_attributes = (normalized_attributes + names).freeze
+
+          descendants.each do |subclass|
+            next if subclass.normalized_attributes.equal?(subclass.superclass.normalized_attributes)
+
+            subclass.normalized_attributes = (subclass.normalized_attributes + names).freeze
+          end
         end
 
         # Normalizes a given `value` using normalizations declared for `name`.
