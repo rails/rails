@@ -1,3 +1,12 @@
+*   Return 404 from the representation controllers when the original file is missing.
+
+    Generating a variant or preview downloads the original. When the file was
+    gone from the service, the redirect and proxy controllers raised
+    `ActiveStorage::FileNotFoundError` and answered 500. They now answer 404 with
+    `Cache-Control: no-store`, as blob streaming already does.
+
+    *Yaroslav Shmarov*
+
 *   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
 
     A subclass that had already declared an attachment of its own did not see

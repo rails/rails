@@ -65,6 +65,18 @@ class ActiveStorage::Representations::ProxyControllerWithVariantsTest < ActionDi
     assert_response :not_found
   end
 
+  test "showing variant of a blob whose file is missing" do
+    @blob.service.delete(@blob.key)
+
+    get rails_blob_representation_proxy_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(@transformations))
+
+    assert_response :not_found
+    assert_equal "no-store", response.headers["Cache-Control"]
+  end
+
   test "sessions are disabled" do
     get rails_blob_representation_proxy_url(
       disposition: :attachment,
@@ -163,6 +175,18 @@ class ActiveStorage::Representations::ProxyControllerWithPreviewsTest < ActionDi
       variation_key: "invalid")
 
     assert_response :not_found
+  end
+
+  test "showing preview of a blob whose file is missing" do
+    @blob.service.delete(@blob.key)
+
+    get rails_blob_representation_proxy_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(@transformations))
+
+    assert_response :not_found
+    assert_equal "no-store", response.headers["Cache-Control"]
   end
 end
 
