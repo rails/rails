@@ -463,7 +463,7 @@ module ActiveRecord
     # the expected number of results should be provided in the `expected_size`
     # argument.
     def raise_record_not_found_exception!(ids = nil, result_size = nil, expected_size = nil, key = primary_key, not_found_ids = nil) # :nodoc:
-      conditions = " [#{arel.where_sql(model)}]" unless where_clause.empty?
+      conditions = " [#{escape_control_chars(arel.where_sql(model))}]" unless where_clause.empty?
 
       name = model.name
 
@@ -484,6 +484,11 @@ module ActiveRecord
     end
 
     private
+      def escape_control_chars(sql)
+        sql = sql.scrub unless sql.valid_encoding?
+        sql.gsub(/[[:cntrl:]]/) { |char| char.dump[1..-2] }
+      end
+
       def construct_relation_for_exists(conditions)
         conditions = sanitize_forbidden_attributes(conditions)
 
