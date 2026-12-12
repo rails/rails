@@ -214,8 +214,8 @@ module ActiveRecord
               type_cast_time_range_values(range)
             else
               [
-                type_cast_range_value(range.begin),
-                type_cast_range_value(range.end)
+                type_cast_range_value(range.begin, :lower),
+                type_cast_range_value(range.end, :upper)
               ]
             end
 
@@ -236,8 +236,16 @@ module ActiveRecord
             end
           end
 
-          def type_cast_range_value(value)
-            infinity?(value) ? "" : type_cast(value)
+          # An omitted range bound reads as -infinity on the lower side and
+          # +infinity on the upper, so an infinite value maps to an empty bound
+          # only when its sign matches its side; the opposite cannot be represented.
+          def type_cast_range_value(value, bound)
+            return type_cast(value) unless infinity?(value)
+
+            unbounded = bound == :lower ? -::Float::INFINITY : ::Float::INFINITY
+            return "" if value == unbounded
+
+            raise ArgumentError, "Active Record cannot serialize #{value} as the #{bound} bound of a PostgreSQL range"
           end
 
           def type_cast_time_range_values(range)

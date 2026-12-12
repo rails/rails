@@ -1,3 +1,13 @@
+*   Reject PostgreSQL range bounds with an infinity on the wrong side.
+
+    An omitted range bound reads as `-infinity` on the lower side and
+    `+infinity` on the upper side, so Active Record wrote any infinite bound as
+    an empty bound. A `Float::INFINITY` lower bound or a `-Float::INFINITY`
+    upper bound was therefore stored as an unbounded range instead of the one
+    given. Such a bound is now rejected with an `ArgumentError`.
+
+    *Gannon McGibbon*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 
