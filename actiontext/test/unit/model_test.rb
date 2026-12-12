@@ -115,6 +115,18 @@ class ActionText::ModelTest < ActiveSupport::TestCase
     assert_equal "Hello world", message.body.to_plain_text
   end
 
+  test "stored body that serializes differently is not dirty" do
+    message = Message.create!(subject: "Greetings", content: "<div>Hello world</div>")
+    ActionText::RichText.where(id: message.content.id).update_all(["body = ?", "<div>Hello\u00A0world</div>"])
+
+    content = Message.find(message.id).content
+    assert_not_predicate content, :body_changed?
+    assert_not_predicate content, :changed?
+
+    content.body = "<div>Hello there</div>"
+    assert_predicate content, :body_changed?
+  end
+
   test "saving content via nested attributes" do
     message = Message.create! subject: "Greetings", content: "<h1>Hello world</h1>",
       review_attributes: { author_name: "Marcia", content: "Nice work!" }

@@ -872,4 +872,42 @@ class SerializedAttributeTestWithYamlSafeLoad < SerializedAttributeTest
     topic.content = {}
     assert_predicate topic, :content_changed?
   end
+
+  def test_changed_in_place_when_comparable_is_set_only_deserializes_a_different_representation
+    coder = Class.new do
+      attr_reader :loads
+
+      def initialize
+        @loads = 0
+      end
+
+      def load(payload)
+        @loads += 1 if payload
+        payload && JSON.parse(payload)
+      end
+
+      def dump(value)
+        value && JSON.generate(value)
+      end
+    end.new
+
+    Topic.serialize :content, coder: coder, comparable: true
+    topic = Topic.create!(content: { "a" => 1, "b" => 2 })
+
+    topic = Topic.find(topic.id)
+    topic.content
+    assert_no_difference -> { coder.loads } do
+      assert_not_predicate topic, :changed?
+    end
+
+    Topic.where(id: topic.id).update_all(["content = ?", '{ "a": 1, "b": 2 }'])
+    topic = Topic.find(topic.id)
+    topic.content
+    assert_difference -> { coder.loads }, +1 do
+      assert_not_predicate topic, :changed?
+    end
+
+    topic.content["a"] = 2
+    assert_predicate topic, :changed?
+  end
 end
