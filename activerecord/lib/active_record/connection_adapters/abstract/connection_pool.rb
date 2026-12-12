@@ -857,7 +857,9 @@ module ActiveRecord
         end
 
         removed_connections.each do |conn|
-          conn.disconnect!
+          ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+            conn.disconnect!
+          end
         end
 
         bulk_make_new_connections(new_connections_needed) if new_connections_needed > 0
