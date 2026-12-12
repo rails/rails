@@ -412,6 +412,10 @@ module ActiveRecord
 
       return false if !conditions || limit_value == 0
 
+      if distinct_on_values.any?
+        return model.unscoped.from(self, model.table_name).exists?(conditions)
+      end
+
       if eager_loading?
         relation = apply_join_dependency(eager_loading: false)
         return relation.exists?(conditions)
