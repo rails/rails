@@ -286,7 +286,7 @@ module ActionView
     end
 
     def spot(location) # :nodoc:
-      return unless defined?(ErrorHighlight)
+      return unless Thread::Backtrace::Location.error_highlight_supported?
 
       node_id = RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location(location)
       found =
