@@ -155,14 +155,18 @@ module ActionDispatch
       rescue NameError => exc
       end
 
-      wrapper = ExceptionWrapper.new(nil, exc)
+      if Thread::Backtrace::Location.error_highlight_supported?
+        wrapper = ExceptionWrapper.new(nil, exc)
 
-      code = {}
-      File.foreach(__FILE__).to_a.drop(lineno - 1).take(6).each_with_index do |line, i|
-        code[lineno + i] = line
+        code = {}
+        File.foreach(__FILE__).to_a.drop(lineno - 1).take(6).each_with_index do |line, i|
+          code[lineno + i] = line
+        end
+        code[lineno + 2] = ["        1", ".time", "\n"]
+        assert_equal({ code: code, line_number: lineno + 2, trace: wrapper.source_extracts.first[:trace] }, wrapper.source_extracts.first)
+      else
+        assert_nil exc.backtrace_locations.first.spot(exc)
       end
-      code[lineno + 2] = ["        1", ".time", "\n"]
-      assert_equal({ code: code, line_number: lineno + 2, trace: wrapper.source_extracts.first[:trace] }, wrapper.source_extracts.first)
     end
 
     test "#source_extracts works without error_highlight" do
