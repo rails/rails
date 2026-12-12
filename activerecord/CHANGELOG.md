@@ -1,3 +1,8 @@
+*   Discard deferred association touches when their transaction is rolled back,
+    so they cannot overwrite timestamps on a later save.
+
+    *Masaki Ozawa*
+
 *   Support a relation with a `limit` or `offset` as a condition on MySQL and
     MariaDB.
 
