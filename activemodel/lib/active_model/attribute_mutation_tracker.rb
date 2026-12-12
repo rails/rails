@@ -138,7 +138,11 @@ module ActiveModel
       end
 
       def fetch_value(attr_name)
-        attributes.send(:_read_attribute, attr_name)
+        if finalized_changes&.include?(attr_name)
+          finalized_changes[attr_name].last
+        else
+          attributes.send(:_read_attribute, attr_name)
+        end
       end
 
       def clone_value(attr_name)
