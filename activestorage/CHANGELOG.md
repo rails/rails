@@ -1,3 +1,12 @@
+*   Filter protected metadata flags passed to `ActiveStorage::Blob.create_before_direct_upload!` with symbol keys.
+
+    The `metadata:` hash is filtered to remove the `analyzed`, `identified`,
+    and `composed` flags. The filter matched only string keys, so those flags
+    given with symbol keys were kept and stored. It now removes them whether the
+    keys are strings or symbols.
+
+    *Gannon McGibbon*
+
 *   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
 
     A subclass that had already declared an attachment of its own did not see
