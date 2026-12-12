@@ -927,6 +927,12 @@ class AssetTagHelperTest < ActionView::TestCase
     PictureLinkToTag.each { |method, tag| assert_dom_equal(tag, eval(method)) }
   end
 
+  def test_picture_tag_does_not_treat_hash_in_sources_array_as_attributes
+    assert_raise(ArgumentError) do
+      picture_tag(["picture.webp", { "data-x" => "1" }])
+    end
+  end
+
   def test_video_path
     VideoPathToTag.each { |method, tag| assert_dom_equal(tag, eval(method)) }
   end

@@ -535,8 +535,8 @@ module ActionView
       # # => <picture><img src="/rails/active_storage/blobs/.../profile_picture.webp" /></picture>
       # ```
       def picture_tag(*sources, &block)
-        sources.flatten!
         options = sources.extract_options!.symbolize_keys
+        sources.flatten!
         image_options = options.delete(:image) || {}
         skip_pipeline = options.delete(:skip_pipeline)
 

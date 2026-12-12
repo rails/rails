@@ -3086,6 +3086,32 @@ class FormHelperTest < ActionView::TestCase
     assert_dom_equal expected, @rendered
   end
 
+  def test_button_with_hash_value_keeps_explicit_options
+    form_for(@post) do |f|
+      concat f.button({ "data-x" => "1" }, class: "special")
+      concat f.button(form: "the_form")
+    end
+
+    expected = whole_form("/posts/123", "edit_post_123", "edit_post", method: "patch") do
+      %(<button name="button" type="submit" class="special">#{ERB::Util.html_escape({ "data-x" => "1" }.to_s)}</button>) +
+      %(<button name="button" type="submit" form="the_form">Update Post</button>)
+    end
+
+    assert_dom_equal expected, @rendered
+  end
+
+  def test_submit_with_hash_value_keeps_explicit_options
+    form_for(@post) do |f|
+      concat f.submit({ "data-x" => "1" }, class: "special")
+    end
+
+    expected = whole_form("/posts/123", "edit_post_123", "edit_post", method: "patch") do
+      %(<input type="submit" name="commit" value-data-x="1" class="special" data-disable-with="#{ERB::Util.html_escape({ "data-x" => "1" }.to_s)}" />)
+    end
+
+    assert_dom_equal expected, @rendered
+  end
+
   def test_nested_fields_for
     @comment.body = "Hello World"
     form_for(@post) do |f|

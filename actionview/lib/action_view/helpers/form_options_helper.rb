@@ -828,7 +828,7 @@ module ActionView
       private
         def option_html_attributes(element)
           if Array === element
-            element.select { |e| Hash === e }.reduce({}, :merge!)
+            element.drop(1).select { |e| Hash === e }.reduce({}, :merge!)
           else
             {}
           end
@@ -837,7 +837,7 @@ module ActionView
         def option_text_and_value(option)
           # Options are [text, value] pairs or strings used for both.
           if !option.is_a?(String) && option.respond_to?(:first) && option.respond_to?(:last)
-            option = option.reject { |e| Hash === e } if Array === option
+            option = [option.first, *option.drop(1).reject { |e| Hash === e }] if Array === option
             [option.first, option.last]
           else
             [option, option]
