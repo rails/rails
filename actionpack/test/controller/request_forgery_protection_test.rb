@@ -2185,6 +2185,82 @@ class TrustedOriginsHeaderOrLegacyTokenControllerTest < ActionController::TestCa
   end
 end
 
+class SameOriginAllowedSitesHeaderOnlyController < ActionController::Base
+  include RequestForgeryProtectionActions
+  self.forgery_protection_allowed_sites = :same_origin
+  self.forgery_protection_trusted_origins = ["https://trusted.example.com"]
+  protect_from_forgery using: :header_only, with: :exception
+end
+
+class SameOriginAllowedSitesHeaderOrLegacyTokenController < ActionController::Base
+  include RequestForgeryProtectionActions
+  self.forgery_protection_allowed_sites = :same_origin
+  self.forgery_protection_trusted_origins = ["https://trusted.example.com"]
+  protect_from_forgery with: :exception
+end
+
+class SameOriginAllowedSitesHeaderOnlyControllerTest < ActionController::TestCase
+  test "blocks POST with same-site Sec-Fetch-Site when allowed sites is same-origin" do
+    @request.set_header "HTTP_SEC_FETCH_SITE", "same-site"
+    assert_raises(ActionController::InvalidCrossOriginRequest) do
+      post :index
+    end
+  end
+
+  test "allows POST with same-origin Sec-Fetch-Site when allowed sites is same-origin" do
+    @request.set_header "HTTP_SEC_FETCH_SITE", "same-origin"
+    post :index
+    assert_response :success
+  end
+
+  test "allows POST with same-site Sec-Fetch-Site from a trusted origin when allowed sites is same-origin" do
+    @request.set_header "HTTP_SEC_FETCH_SITE", "same-site"
+    @request.set_header "HTTP_ORIGIN", "https://trusted.example.com"
+    post :index
+    assert_response :success
+  end
+end
+
+class SameOriginAllowedSitesHeaderOrLegacyTokenControllerTest < ActionController::TestCase
+  def setup
+    @token = Base64.urlsafe_encode64("railstestrailstestrailstestrails")
+    @old_request_forgery_protection_token = ActionController::Base.request_forgery_protection_token
+    ActionController::Base.request_forgery_protection_token = :custom_authenticity_token
+  end
+
+  def teardown
+    ActionController::Base.request_forgery_protection_token = @old_request_forgery_protection_token
+  end
+
+  test "blocks POST with same-site Sec-Fetch-Site even with a valid token when allowed sites is same-origin" do
+    session[:_csrf_token] = @token
+    @request.set_header "HTTP_SEC_FETCH_SITE", "same-site"
+    @controller.stub :form_authenticity_token, @token do
+      assert_raises(ActionController::InvalidCrossOriginRequest) do
+        post :index, params: { custom_authenticity_token: @token }
+      end
+    end
+  end
+
+  test "allows POST with same-site Sec-Fetch-Site from a trusted origin when allowed sites is same-origin" do
+    @request.set_header "HTTP_SEC_FETCH_SITE", "same-site"
+    @request.set_header "HTTP_ORIGIN", "https://trusted.example.com"
+    post :index
+    assert_response :success
+  end
+end
+
+class InvalidAllowedSitesTest < ActionController::TestCase
+  def test_raises_argument_error_for_invalid_allowed_sites
+    assert_raises(ArgumentError) do
+      Class.new(ActionController::Base) do
+        self.forgery_protection_allowed_sites = :invalid
+        protect_from_forgery with: :null_session
+      end
+    end
+  end
+end
+
 class InvalidAuthenticityTokenDeprecationTest < ActiveSupport::TestCase
   test "InvalidAuthenticityToken is deprecated" do
     assert_deprecated("ActionController::InvalidAuthenticityToken has been deprecated", ActionController.deprecator) do
