@@ -1303,6 +1303,38 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal 4, company.clients_of_firm.uniq.size
   end
 
+  def test_loading_a_collection_with_many_built_records_does_not_scale_quadratically
+    comparisons = 0
+    client_class = Class.new(ActiveRecord::Base) do
+      def self.name; "ClientCountingEquality"; end
+      self.table_name = "people"
+      define_method(:==) do |other|
+        comparisons += 1
+        super(other)
+      end
+    end
+    firm_class = Class.new(ActiveRecord::Base) do
+      def self.name; "FirmCountingEquality"; end
+      self.table_name = "people"
+      has_many :clients, anonymous_class: client_class, foreign_key: :primary_contact_id, inverse_of: false
+    end
+
+    firm = firm_class.create!(first_name: "firm")
+    count = 50
+    count.times { client_class.create!(first_name: "saved", primary_contact_id: firm.id) }
+
+    firm = firm_class.find(firm.id)
+    count.times { firm.clients.build(first_name: "built") }
+
+    comparisons = 0
+    merged = firm.clients.load_target
+
+    assert_equal count * 2, merged.length,
+      "the merge should keep every loaded and built record"
+    assert_operator comparisons, :<=, count * 2,
+      "merging #{count} loaded and #{count} built records compared records #{comparisons} times, which grows with the product of the two counts"
+  end
+
   def test_collection_not_empty_after_building
     company = companies(:first_firm)
     assert_empty company.contracts

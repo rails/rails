@@ -333,8 +333,11 @@ module ActiveRecord
         def merge_target_lists(persisted, memory)
           return persisted if memory.empty?
 
+          memory_index = {}
+          memory.each { |record| memory_index[record] = record }
+
           persisted.map! do |record|
-            if mem_record = memory.delete(record)
+            if mem_record = memory_index.delete(record)
 
               ((record.attribute_names & mem_record.attribute_names) - mem_record.changed_attribute_names_to_save - mem_record.class._attr_readonly).each do |name|
                 mem_record._write_attribute(name, record._read_attribute(name))
@@ -346,7 +349,7 @@ module ActiveRecord
             end
           end
 
-          persisted + memory.reject(&:persisted?)
+          persisted + memory.reject { |record| record.persisted? || !memory_index.key?(record) }
         end
 
         def _create_record(attributes, raise = false, &block)
