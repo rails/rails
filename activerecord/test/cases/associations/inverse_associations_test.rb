@@ -626,6 +626,19 @@ class InverseHasManyTests < ActiveRecord::TestCase
     end
   end
 
+  def test_find_multiple_ids_on_loaded_inverse_association
+    human = Human.create!
+    3.times { Interest.create!(human: human) }
+    interests = human.interests.load
+    first, _, last = interests.to_a
+
+    assert_no_queries do
+      assert_equal [first, last], interests.find([last.id.to_s, first.id])
+      assert_raises(ActiveRecord::RecordNotFound) { interests.find(first.id, first.id.to_s) }
+      assert_raises(ActiveRecord::RecordNotFound) { interests.find(first.id, -1) }
+    end
+  end
+
   def test_inverse_should_be_set_on_composite_primary_key_child
     author = Cpk::Author.new(name: "John")
     book = author.books.build(id: [nil, 1], title: "The Rails Way")
