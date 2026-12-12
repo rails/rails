@@ -156,6 +156,20 @@ class ActiveStorage::DiskDirectUploadsControllerTest < ActionDispatch::Integrati
     end
   end
 
+  test "direct upload forces the binary content type for content types served as binary" do
+    data = "<html></html>"
+    checksum = OpenSSL::Digest::MD5.base64digest(data)
+
+    post rails_direct_uploads_url, params: { blob: {
+      filename: "page.html", byte_size: data.size, checksum: checksum, content_type: "text/html" } }
+
+    details = response.parsed_body
+    assert_equal "application/octet-stream", details["direct_upload"]["headers"]["Content-Type"]
+
+    put details["direct_upload"]["url"], params: data, headers: details["direct_upload"]["headers"]
+    assert_response :no_content
+  end
+
   test "creating a direct upload with a null byte in its filename" do
     checksum = OpenSSL::Digest::MD5.base64digest("Hello")
 

@@ -1,3 +1,20 @@
+*   Send `application/octet-stream` for Active Storage direct uploads of content types served as binary.
+
+    Server-side uploads store a file whose content type is listed in
+    `config.active_storage.content_types_to_serve_as_binary`, such as
+    `text/html`, as `application/octet-stream` so it downloads rather than
+    rendering inline. Direct uploads used the file's declared content type
+    instead. `ActiveStorage::Blob#service_url_for_direct_upload` and
+    `#service_headers_for_direct_upload` now use `#content_type_for_serving`,
+    the content type server-side uploads store, so a direct upload of one of
+    these content types is sent to the service as `application/octet-stream`.
+
+    A direct-upload client must send the `Content-Type` from the returned
+    `headers`. A custom client that sends a different one will have the upload
+    rejected by the service.
+
+    *Gannon McGibbon*
+
 *   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
 
     A subclass that had already declared an attachment of its own did not see
