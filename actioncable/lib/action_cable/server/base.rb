@@ -88,13 +88,16 @@ module ActionCable
           @worker_pool.halt if @worker_pool
           @worker_pool = nil
 
+          # Shutdown the pub/sub adapter before the executor: its listener posts
+          # broadcasts and confirmations to the executor until it ends, and a
+          # post to an executor that was shut down raises in the listener's
+          # thread, which re-raises it in the main thread.
+          @pubsub.shutdown if @pubsub
+          @pubsub = nil
+
           # Shutdown the executor
           @executor.shutdown if @executor
           @executor = nil
-
-          # Shutdown the pub/sub adapter
-          @pubsub.shutdown if @pubsub
-          @pubsub = nil
         end
       end
 

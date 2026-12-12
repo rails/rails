@@ -111,6 +111,7 @@ module ActiveRecord
     # ```
     def find(*args)
       return super if block_given?
+      return distinct_on_rows.find(*args) if distinct_on_values.any?
       find_with_ids(*args)
     end
 
@@ -125,12 +126,14 @@ module ActiveRecord
     # Post.find_by "published_at < ?", 2.weeks.ago
     # ```
     def find_by(arg, *args)
+      return distinct_on_rows.find_by(arg, *args) if distinct_on_values.any?
       where(arg, *args).take
     end
 
     # Like #find_by, except that if no record is found, raises
     # an ActiveRecord::RecordNotFound error.
     def find_by!(arg, *args)
+      return distinct_on_rows.find_by!(arg, *args) if distinct_on_values.any?
       where(arg, *args).take!
     end
 
@@ -180,6 +183,7 @@ module ActiveRecord
     # Product.find_sole_by(["price = ?", price])
     # ```
     def find_sole_by(arg, *args)
+      return distinct_on_rows.find_sole_by(arg, *args) if distinct_on_values.any?
       where(arg, *args).sole
     end
 
@@ -412,6 +416,10 @@ module ActiveRecord
 
       return false if !conditions || limit_value == 0
 
+      if distinct_on_values.any?
+        return distinct_on_subquery.exists?(conditions)
+      end
+
       if eager_loading?
         relation = apply_join_dependency(eager_loading: false)
         return relation.exists?(conditions)
@@ -501,7 +509,8 @@ module ActiveRecord
         )
         relation = except(:includes, :eager_load, :preload).joins!(join_dependency)
 
-        if eager_loading && has_limit_or_offset? && !(
+        # DISTINCT ON keeps one joined row per group, so the limit already counts records.
+        if eager_loading && has_limit_or_offset? && distinct_on_values.empty? && !(
           using_limitable_reflections?(join_dependency.reflections) && using_limitable_joins?
         )
           relation = skip_query_cache_if_necessary do
@@ -659,12 +668,12 @@ module ActiveRecord
         else
           relation = ordered_relation
 
-          if limit_value
-            limit = [limit_value - index, limit].min
+          if relation.limit_value
+            limit = [relation.limit_value - index, limit].min
           end
 
           if limit > 0
-            relation = relation.offset((offset_value || 0) + index) unless index.zero?
+            relation = relation.offset((relation.offset_value || 0) + index) unless index.zero?
             relation.limit(limit).to_a
           else
             []
@@ -698,7 +707,9 @@ module ActiveRecord
 
           order_columns = _order_columns
           if !order_columns.empty?
-            return order(order_columns.map { |column| predicate_builder.predicate_attribute(table[column]).asc })
+            # Ordering by other columns inside DISTINCT ON would change the rows it keeps.
+            relation = distinct_on_values.any? ? distinct_on_rows : self
+            return relation.order(order_columns.map { |column| predicate_builder.predicate_attribute(table[column]).asc })
           end
 
           if ActiveRecord.raise_on_missing_required_finder_order_columns

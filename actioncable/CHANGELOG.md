@@ -1,3 +1,19 @@
+*   Fix `ActionCable.server.restart` raising `Concurrent::RejectedExecutionError`
+    when the Redis adapter's listener handles a message during the restart.
+
+    The restart, which runs on code reloads in development, now shuts the
+    pub/sub adapter down before the executor its listener posts to.
+
+    *Rafael Mendonça França*
+
+*   Keep the Redis adapter from starting a listener once it was shut down.
+
+    A stream that subscribed after `ActionCable.server.restart`, as on a code
+    reload in development, started a listener thread and Redis subscriptions
+    that nothing ended. Such a subscribe is now ignored.
+
+    *Rafael Mendonça França*
+
 *   Fix races in the Redis adapter's listener that lost subscriptions, raised
     `NoMethodError` on shutdown, or kept a shutdown from returning.
 

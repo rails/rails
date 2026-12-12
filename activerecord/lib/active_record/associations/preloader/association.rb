@@ -324,6 +324,18 @@ module ActiveRecord
               scope.merge!(preload_scope)
             end
 
+            # One query loads the records of every owner, so keep the first
+            # records of each group for each owner.
+            if scope.distinct_on_values.any?
+              keys = Array(destination_key_name).map { |key| scope.table[key] }
+              if scope.order_values.empty?
+                scope.order!(*keys, *scope.distinct_on_values)
+              else
+                scope.order_values = keys + scope.order_values
+              end
+              scope.distinct_on_values = keys | scope.distinct_on_values
+            end
+
             cascade_strict_loading(scope)
           end
 

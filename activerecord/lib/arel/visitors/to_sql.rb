@@ -206,6 +206,7 @@ module Arel # :nodoc: all
           core = o.cores.first.clone
           partitions = Array.wrap(core.set_quantifier.expr)
           core.set_quantifier = nil
+          check_distinct_on_order(partitions, o.orders)
 
           outer_projections = []
           core.projections = core.projections.flat_map { |projection| distinct_on_projections(projection, core) }
@@ -237,6 +238,48 @@ module Arel # :nodoc: all
           outer_core.projections = outer_projections
           outer_core.wheres << Nodes::SqlLiteral.new("__ar_row_number__ = 1", retryable: true)
           outer
+        end
+
+        # Like PostgreSQL, refuse an order whose leading expressions aren't the
+        # DISTINCT ON expressions: the rows kept for each group would depend on
+        # the database.
+        def check_distinct_on_order(partitions, orders)
+          orders = orders.flat_map { |order| String === order ? split_sql_order(order) : order }
+          leading = orders.first(partitions.size).map { |order| distinct_on_expression(order) }
+          expected = partitions.map { |partition| distinct_on_expression(partition) }
+
+          unless leading.all? { |order| expected.any? { |partition| same_distinct_on_expression?(order, partition) } }
+            raise ArgumentError, "The order of a relation with distinct_on must start with its distinct_on columns"
+          end
+        end
+
+        # Splits an order given as SQL on the commas outside of parentheses and
+        # quoted strings.
+        def split_sql_order(sql)
+          depth, quoted = 0, false
+          sql.each_char.slice_when do |char, _|
+            quoted = !quoted if char == "'"
+            unless quoted
+              depth += 1 if char == "("
+              depth -= 1 if char == ")"
+            end
+            char == "," && depth == 0 && !quoted
+          end.map { |chars| chars.join.delete_suffix(",") }
+        end
+
+        def distinct_on_expression(node)
+          node = node.expr while Nodes::NullsFirst === node || Nodes::NullsLast === node
+          node = node.expr if Nodes::Ordering === node
+          sql = String === node ? node : compile(node)
+          sql.sub(/\s+(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?\s*\z/i, "").sub(/\s+NULLS\s+(?:FIRST|LAST)\s*\z/i, "").delete("\"`").strip
+        end
+
+        # A column matches with or without its table name.
+        def same_distinct_on_expression?(a, b)
+          return true if a == b
+
+          column = /\A(?:\w+\.)?(\w+)\z/
+          (!a.include?(".") || !b.include?(".")) && a[column, 1] && a[column, 1] == b[column, 1]
         end
 
         def row_number_over(window, name)

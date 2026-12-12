@@ -46,7 +46,7 @@ module ActionCable
       end
 
       def shutdown
-        @listener.shutdown if @listener
+        listener.shutdown
       end
 
       def redis_connection_for_subscriptions
@@ -172,14 +172,15 @@ module ActionCable
 
           def shutdown
             thread = @subscription_lock.synchronize do
-              return if @thread.nil?
-
               # The listener checks the flag before it connects again and
               # before it publishes a client, so a shutdown that finds no
               # client, or whose UNSUBSCRIBE is lost with the connection,
-              # still ends it.
+              # still ends it. It is set even when no listener has started, so
+              # a channel added after the shutdown doesn't start one.
               @stopping = true
               @stopped.broadcast
+
+              return if @thread.nil?
 
               if @subscribed_client
                 begin
@@ -198,6 +199,12 @@ module ActionCable
 
           def add_channel(channel, on_success)
             @subscription_lock.synchronize do
+              # Once shut down, the listener isn't started or replaced again,
+              # since nothing would end it. A subscriber added later, as when a
+              # task queued in the executor runs after a server restart, is
+              # never confirmed.
+              return if @stopping
+
               ensure_listener_running
               @subscribe_callbacks[channel] << on_success
               when_connected { @subscribed_client.call("subscribe", channel) }
@@ -206,6 +213,8 @@ module ActionCable
 
           def remove_channel(channel)
             @subscription_lock.synchronize do
+              return if @stopping
+
               when_connected { @subscribed_client.call("unsubscribe", channel) }
             end
           end
@@ -220,12 +229,12 @@ module ActionCable
               # so the next subscribe spawns a fresh listener, which subscribes
               # again to every channel once it connects. Forgetting the dead
               # thread's client keeps `resubscribe` from running here, under
-              # `@subscription_lock`.
+              # `@subscription_lock`. `@stopping` stays false, since only
+              # `shutdown` sets it.
               if @thread && !@thread.alive?
                 @thread = nil
                 @reconnect_attempt = 0
                 @reconnect_delay = nil
-                @stopping = false
                 @subscribed_client = nil
                 when_connected { resubscribe }
               end
