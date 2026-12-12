@@ -82,6 +82,10 @@ module ActiveRecord
       private_constant :OPTIMIZER_HINT, :OPTIMIZER_HINTS, :GLOBAL_OPTIMIZER_HINT
 
       class << self
+        def count_distinct_columns(columns) # :nodoc:
+          Arel::Nodes::Count.new(columns, true)
+        end
+
         def ractor_connection_proxy_class # :nodoc:
           RactorConnectionHandler::MysqlProxyAdapter
         end

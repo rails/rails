@@ -75,6 +75,10 @@ module ActiveRecord
           end
         end
 
+        def count_distinct_columns(columns) # :nodoc:
+          Arel::Nodes::NamedFunction.new("ROW", columns).count(true)
+        end
+
         def ractor_connection_proxy_class # :nodoc:
           RactorConnectionHandler::PostgreSQLProxyAdapter
         end

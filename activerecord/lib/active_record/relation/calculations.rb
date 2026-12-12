@@ -551,7 +551,11 @@ module ActiveRecord
 
           column = relation.aggregate_column(column_name)
           column_alias = column_alias_tracker.alias_for("#{operation} #{column_name.to_s.downcase}")
-          select_value = operation_over_aggregate_column(column, operation, distinct)
+          if operation == "count" && column_name == :all && distinct && model.composite_primary_key?
+            relation, select_value = grouped_distinct_count(relation, group_fields)
+          else
+            select_value = operation_over_aggregate_column(column, operation, distinct)
+          end
           select_value.distinct = true if distinct && (operation == "sum" || operation == "average")
           select_value = select_value.as(model.adapter_class.quote_column_name(column_alias))
 
@@ -616,6 +620,29 @@ module ActiveRecord
             end
           end
         end
+      end
+
+      def grouped_distinct_count(relation, group_fields)
+        keys = primary_key.map { |name| table[name] }
+        if count = model.adapter_class.count_distinct_columns(keys)
+          return relation, count
+        end
+
+        remaining = keys - group_fields
+        if remaining.size <= 1
+          key = remaining.first || keys.first
+          return relation, key.count(true) unless model.columns_hash.fetch(key.name).null
+        end
+
+        ranks = Arel::Nodes::NamedFunction.new("DENSE_RANK", []).over(Arel::Nodes::Window.new.order(*keys))
+        projected_keys = keys.map.with_index { |key, i| key.as("record_key_#{i}") }
+        source = relation.only(:from).reselect(*projected_keys, ranks.as("record_rank")).distinct
+        aliases = relation.alias_tracker(relation.arel.join_sources)
+        name = aliases.aliased_table_for(Arel::Table.new(name: "record_ranks")) { "record_ranks" }.name
+        records = source.arel.as(name)
+        conditions = keys.map.with_index { |key, i| records["record_key_#{i}"].is_not_distinct_from(key) }
+        join = table.create_join(records, table.create_on(table.create_and(conditions)))
+        [relation.joins(join), records["record_rank"].count(true)]
       end
 
       def type_for(field, &block)
