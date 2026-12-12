@@ -49,6 +49,41 @@ module ActiveRecord
     # the name of the sharded database's abstract connection class.
     #
     class ShardSelector
+      # Keeps the selected shard active while the server iterates and closes a
+      # lazy or streaming response body, which runs after #call has returned and
+      # left the +connected_to+ block.
+      class Body # :nodoc:
+        def initialize(body, shard, set_shard)
+          @body = body
+          @shard = shard
+          @set_shard = set_shard
+          @closed = false
+        end
+
+        def close
+          return if @closed
+          @closed = true
+          @set_shard.call(@shard) { @body.close if @body.respond_to?(:close) }
+        end
+
+        def closed?
+          @closed
+        end
+
+        def respond_to_missing?(method_name, include_all = false)
+          @body.respond_to?(method_name, include_all) || super
+        end
+
+        def method_missing(method_name, *args, &block)
+          if method_name == :each || method_name == :call || method_name == :to_ary
+            @set_shard.call(@shard) { @body.public_send(method_name, *args, &block) }
+          else
+            @body.public_send(method_name, *args, &block)
+          end
+        end
+        ruby2_keywords(:method_missing)
+      end
+
       def initialize(app, resolver, options = {})
         @app = app
         @resolver = resolver
@@ -63,7 +98,8 @@ module ActiveRecord
         shard = selected_shard(request)
 
         set_shard(shard) do
-          @app.call(env)
+          status, headers, body = @app.call(env)
+          [status, headers, Body.new(body, shard, method(:set_shard))]
         end
       end
 

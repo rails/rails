@@ -1,3 +1,16 @@
+*   Keep the selected shard active while a streaming response body is iterated.
+
+    `ActiveRecord::Middleware::ShardSelector` entered `connected_to` only around
+    the application call, so a lazy or streaming response body (such as an
+    `Enumerator` body) ran its queries after the middleware returned, on the
+    default shard instead of the selected one. The middleware now wraps the
+    response body to keep the selected shard, with `prohibit_shard_swapping` in
+    effect when `lock` is set, until the body is closed. Because `lock` defaults
+    to on, a response body that swaps the shard itself now raises
+    `ActiveRecord::ShardSwapProhibitedError`; pass `lock: false` to allow it.
+
+    *Gannon McGibbon*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 
