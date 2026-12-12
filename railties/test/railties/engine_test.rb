@@ -397,12 +397,24 @@ module RailtiesTest
 
       boot_rails
 
-      test_class = Class.new
-      test_class.singleton_class.attr_accessor :fixture_paths
-      test_class.fixture_paths = []
-      ActiveSupport.run_load_hooks(:active_record_fixtures, test_class)
+      assert_equal ["#{Bukkits::Engine.root}/test/fixtures/"], fixture_paths
+    end
 
-      assert_equal test_class.fixture_paths, ["#{Bukkits::Engine.root}/test/fixtures/"]
+    test "does not add fixtures from a sibling directory sharing the application root prefix" do
+      assert_empty fixture_paths_for_engine_at(tmp_path("app_sibling"))
+    end
+
+    test "adds fixtures from an engine under vendor_portal" do
+      root = app_path("vendor_portal")
+      assert_equal ["#{root}/test/fixtures/"], fixture_paths_for_engine_at(root)
+    end
+
+    test "does not add fixtures from a vendored engine" do
+      assert_empty fixture_paths_for_engine_at(app_path("vendor/engines/bukkits"))
+    end
+
+    test "does not add fixtures from an engine under a hidden directory" do
+      assert_empty fixture_paths_for_engine_at(app_path(".bundle/gems/bukkits"))
     end
 
     test "adds its mailer previews to mailer preview paths" do
@@ -1913,6 +1925,21 @@ en:
   private
     def app
       Rails.application
+    end
+
+    def fixture_paths_for_engine_at(root)
+      FileUtils.mkdir_p(File.join(root, "test/fixtures"))
+      add_to_config "Bukkits::Engine.config.root = #{root.inspect}"
+      boot_rails
+      fixture_paths
+    end
+
+    def fixture_paths
+      test_class = Class.new
+      test_class.singleton_class.attr_accessor :fixture_paths
+      test_class.fixture_paths = []
+      ActiveSupport.run_load_hooks(:active_record_fixtures, test_class)
+      test_class.fixture_paths
     end
 
     def undefine_config_option(name)
