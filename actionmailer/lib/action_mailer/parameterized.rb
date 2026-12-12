@@ -144,7 +144,7 @@ module ActionMailer
         def processed_mailer
           @processed_mailer ||= @mailer_class.new.tap do |mailer|
             mailer.params = @params
-            mailer.process @action, *@args
+            mailer.process @action, *@args, **@kwargs
           end
         end
 
@@ -153,7 +153,7 @@ module ActionMailer
             super
           else
             @mailer_class.delivery_job.set(options).perform_later(
-              @mailer_class.name, @action.to_s, delivery_method.to_s, params: @params, args: @args)
+              @mailer_class.name, @action.to_s, delivery_method.to_s, params: @params, **job_arguments)
           end
         end
     end

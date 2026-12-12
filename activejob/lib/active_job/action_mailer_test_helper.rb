@@ -122,9 +122,12 @@ module ActiveJob
 
       expected = ->(job_args) do
         job_kwargs = job_args.extract_options!
+        # the action's arguments, its named ones as a trailing Hash
+        mailer_args = job_kwargs[:args]
+        mailer_args += [job_kwargs[:kwargs]] if job_kwargs[:kwargs]
 
         [mailer.to_s, method.to_s, "deliver_now"] == job_args &&
-          params === job_kwargs[:params] && args === job_kwargs[:args]
+          params === job_kwargs[:params] && args === mailer_args
       end
 
       assert_enqueued_with(job: mailer.delivery_job, args: expected, queue: queue.to_s, &block)
