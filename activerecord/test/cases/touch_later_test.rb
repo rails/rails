@@ -163,6 +163,27 @@ class TouchLaterTest < ActiveRecord::TestCase
   ensure
     ActiveRecord.before_committed_on_all_records = original
   end
+  class RollbackTest < ActiveRecord::TestCase
+    self.use_transactional_tests = false
+
+    def test_touch_later_from_belongs_to_is_reverted_on_rollback
+      invoice = Invoice.create!(updated_at: Time.now.utc - 25.days)
+      updated_at = invoice.updated_at
+
+      Invoice.transaction do
+        LineItem.create!(invoice: invoice)
+        assert_not_equal updated_at, invoice.updated_at
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal updated_at, invoice.updated_at
+      assert_not_predicate invoice, :changed?
+      assert_equal invoice.reload.cache_key_with_version, invoice.cache_key_with_version
+    ensure
+      Invoice.delete_all
+    end
+  end
+
   class FullCommitTest < ActiveRecord::TestCase
     self.use_transactional_tests = false
 
