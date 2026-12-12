@@ -1,3 +1,13 @@
+*   Keep the single-table inheritance type condition on `find_by` when another
+    class in the same hierarchy is evaluating a `default_scope`.
+
+    Previously, if one STI class's `default_scope` ran `find_by` on another class
+    in the same hierarchy, that `find_by` built and cached its statement without
+    the type condition. Subsequent `find_by` lookups on that class could then
+    return records of other types stored in the same table.
+
+    *Gannon McGibbon*
+
 *   Quote the role name in `PostgreSQLAdapter#session_auth=`.
 
     The argument was interpolated into `SET SESSION AUTHORIZATION` without
