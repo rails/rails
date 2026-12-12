@@ -133,7 +133,9 @@ module ActiveRecord
             include(Module.new do
               define_method name do
                 if ((value = super()) && encrypted_attribute?(name)) || !ActiveRecord::Encryption.config.support_unencrypted_data
-                  send(original_attribute_name)
+                  original = send(original_attribute_name)
+                  # Writes that skip this setter (update_column, insert_all, ...) leave the original stale or missing.
+                  value.nil? || original&.downcase == value.downcase ? original : value
                 else
                   value
                 end
