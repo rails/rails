@@ -1,3 +1,17 @@
+*   Match `config.active_storage.content_types_to_serve_as_binary` and
+    `config.active_storage.content_types_allowed_inline` case-insensitively and
+    ignoring media type parameters.
+
+    Active Storage compared a blob's content type to these lists with an exact
+    string match, so a content type that differed in case or carried a media
+    type parameter, such as `text/html; charset=utf-8`, matched neither list. A
+    blob is served inline only when its content type is a single well-formed
+    media type that is allowed inline, and as an `application/octet-stream`
+    attachment when any of its comma- or newline-separated values must be
+    served as binary.
+
+    *Gannon McGibbon*
+
 *   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
 
     A subclass that had already declared an attachment of its own did not see
