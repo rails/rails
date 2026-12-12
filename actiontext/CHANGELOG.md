@@ -1,3 +1,13 @@
+*   Anchor the remote image `content-type` check to the whole string.
+
+    `ActionText::Attachables::RemoteImage` tested the `content-type` with a
+    pattern anchored by `^`, which matches the start of any line, so a value
+    such as `"application/pdf\nimage/gif"` was treated as an image. The pattern now
+    uses `\A` and `\z`, so the value is treated as an image only when the whole
+    string is `image` or begins with `image/`.
+
+    *Gannon McGibbon*
+
 *   Support rendering ActionText with locals
 
         <%= render @post.body, turbo_frame: :_top %>
