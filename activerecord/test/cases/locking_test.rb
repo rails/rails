@@ -1222,6 +1222,27 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
     assert_equal "after-rollback", Person.find(@person.id).first_name
   end
 
+  def test_lock_version_restored_after_rolled_back_increment_bang
+    p = Person.find(@person.id)
+    assert_equal 0, p.lock_version
+
+    Person.transaction do
+      p.increment!(:followers_count)
+      assert_equal 1, p.lock_version
+      raise ActiveRecord::Rollback
+    end
+
+    # The rollback restored lock_version to 0 in the database, so the
+    # in-memory record must not keep the bumped value, or the next save
+    # raises StaleObjectError although nothing else changed the row.
+    assert_equal 0, Person.find(@person.id).lock_version
+    assert_equal 0, p.lock_version
+    assert_nothing_raised do
+      p.update!(first_name: "after-rollback")
+    end
+    assert_equal "after-rollback", Person.find(@person.id).first_name
+  end
+
   def test_lock_version_restored_after_savepoint_rollback
     p = Person.find(@person.id)
     assert_equal 0, p.lock_version

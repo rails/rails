@@ -1,3 +1,13 @@
+*   Restore record state after a rolled-back `delete` or `increment!`.
+
+    `delete` and `increment!` now remember the record's transaction state
+    like `save`, `destroy`, and `touch` do, so rolling back the transaction
+    they ran in no longer leaves the record `destroyed?` and frozen, or with
+    a bumped `lock_version` that raises `StaleObjectError` on the next save.
+    `reload` also clears `destroyed?` when it finds the row.
+
+    *Azmi Muwahid*
+
 *   Quote the role name in `PostgreSQLAdapter#session_auth=`.
 
     The argument was interpolated into `SET SESSION AUTHORIZATION` without
