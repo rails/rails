@@ -1,3 +1,7 @@
+*   Preserve an explicitly assigned `nil` for nullable columns with database default functions when partial inserts are enabled.
+
+    *Andy Wang*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 
