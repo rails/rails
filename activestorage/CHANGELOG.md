@@ -1,3 +1,14 @@
+*   Keep named elements on the page from breaking Active Storage direct uploads.
+
+    A named element such as `<img name="head">` on the page, or an
+    `<input name="disabled">` inside a form, shadowed the `document` and form
+    properties that the direct upload JavaScript reads, so uploads could fail or
+    form inputs could stay disabled. The direct upload code now reads those
+    properties and calls those methods through the prototype chain, so page
+    markup can no longer replace them.
+
+    *Gannon McGibbon*
+
 *   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
 
     A subclass that had already declared an attachment of its own did not see
