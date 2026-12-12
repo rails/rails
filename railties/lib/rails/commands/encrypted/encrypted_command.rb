@@ -30,7 +30,7 @@ module Rails
         load_environment_config!
 
         say encrypted_configuration.read.presence || missing_encrypted_configuration_message
-      rescue ActiveSupport::EncryptedFile::InvalidKeyLengthError => error
+      rescue ActiveSupport::EncryptedFile::InvalidKeyLengthError, ActiveSupport::EncryptedConfiguration::DecryptionError => error
         say_error error.message
         exit 1
       end
