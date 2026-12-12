@@ -1,3 +1,16 @@
+*   Raise `ActiveModel::RangeError` when quoting a date or time whose year is outside `0..9999` on SQLite3.
+
+    SQLite3 stores dates and times as text, which sorts chronologically only for
+    four-digit years. A year of 10000 or more, or a negative year, was written
+    as text that sorts out of order, so comparisons and `ORDER BY` on the column
+    returned wrong results, and a far-future value could read back as `nil`. The
+    year is checked as stored, after a time is converted to the database time
+    zone, so a time near the end of year 9999 that rolls over to year 10000 is
+    caught too. Such a value now raises on write instead of being stored in a
+    form that cannot be ordered, as an out-of-range integer already does.
+
+    *Gannon McGibbon*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 
