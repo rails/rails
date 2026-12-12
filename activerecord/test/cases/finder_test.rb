@@ -1425,6 +1425,26 @@ class FinderTest < ActiveRecord::TestCase
     assert_raise(ActiveRecord::RecordNotFound) { Topic.where(["approved = ?", true]).find(1) }
   end
 
+  def test_record_not_found_escapes_control_characters_in_conditions
+    conditions = Topic.sanitize_sql_array(["title = ?", "a\e\n\u0085\u007fb日"])
+    error = assert_raises(ActiveRecord::RecordNotFound) do
+      Topic.where(conditions).find(1)
+    end
+
+    assert_no_match(/[[:cntrl:]]/, error.message)
+    assert_includes error.message, '\e'
+    assert_includes error.message, "日"
+  end
+
+  def test_record_not_found_with_invalid_encoding_in_conditions
+    skip unless current_adapter?(:SQLite3Adapter)
+    error = assert_raises(ActiveRecord::RecordNotFound) do
+      Topic.in_order_of(:title, ["a\xFF\eb"]).first!
+    end
+
+    assert_no_match(/[[:cntrl:]]/, error.message)
+  end
+
   def test_find_on_hash_conditions
     assert Topic.where(approved: false).find(1)
     assert_raise(ActiveRecord::RecordNotFound) { Topic.where(approved: true).find(1) }
