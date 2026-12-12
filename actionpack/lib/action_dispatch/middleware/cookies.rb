@@ -414,6 +414,7 @@ module ActionDispatch
         handle_options(options)
 
         value = @cookies.delete(name.to_s)
+        @set_cookies.delete(name.to_s)
         @delete_cookies[name.to_s] = options
         value
       end
