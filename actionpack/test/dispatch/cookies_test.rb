@@ -90,6 +90,26 @@ class CookieJarTest < ActiveSupport::TestCase
     assert_nil request.cookie_jar.encrypted[:missing]
     assert_nil request.cookie_jar.signed_or_encrypted[:missing]
   end
+
+  def test_cookie_jar_does_not_mutate_the_options_hash
+    set_options = { value: "david", domain: :all }
+    request.cookie_jar["user_name"] = set_options
+    assert_equal({ value: "david", domain: :all }, set_options)
+
+    delete_options = { domain: :all }
+    request.cookie_jar.delete("user_name", delete_options)
+    assert request.cookie_jar.deleted?("user_name", delete_options)
+    assert_equal({ domain: :all }, delete_options)
+  end
+
+  def test_cookie_jar_accepts_a_frozen_options_hash
+    request.cookie_jar["user_name"] = { value: "david", domain: :all }.freeze
+    assert_equal "david", request.cookie_jar["user_name"]
+
+    request.cookie_jar.delete("user_name", { domain: :all }.freeze)
+    assert_not request.cookie_jar.key?("user_name")
+    assert request.cookie_jar.deleted?("user_name", { domain: :all }.freeze)
+  end
 end
 
 class CookiesMiddlewareTest < ActiveSupport::TestCase
