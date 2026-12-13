@@ -1,3 +1,14 @@
+*   Add a pub/sub channel again for its next subscriber when the adapter
+    raised while adding it.
+
+    When a subscription adapter's `add_channel` raised, for example because its
+    database could not be reached, the subscriber stayed registered and the
+    channel was never added again. Later streams from that channel were
+    confirmed but received no broadcasts until all of its subscribers in the
+    process were gone.
+
+    *Esteve Castells*
+
 *   Fix channels that use `stream_from` sometimes sending `confirm_subscription` twice.
 
     *Sampo Kuokkanen*
