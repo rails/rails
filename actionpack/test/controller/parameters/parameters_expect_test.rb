@@ -85,6 +85,22 @@ class ParametersExpectTest < ActiveSupport::TestCase
     end
   end
 
+  test "key to explicit nested array: returns permitted arrays of arrays" do
+    params = ActionController::Parameters.new(matrix: [[1, 2], [3, 4]], polygon: [[[0, 0], [1, 1]]])
+
+    assert_equal [[1, 2], [3, 4]], params.expect(matrix: [[]])
+    assert_equal [[[0, 0], [1, 1]]], params.expect(polygon: [[[]]])
+  end
+
+  test "key to explicit nested array: raises when params is not an array of arrays" do
+    params = ActionController::Parameters.new(flat: [1, 2], empty: [], scalar: "1")
+
+    [:flat, :empty, :scalar].each do |key|
+      assert_raises(ActionController::ParameterMissing) { params.expect(key => [[]]) }
+      assert_raises(ActionController::ExpectedParameterMissing) { params.expect!(key => [[]]) }
+    end
+  end
+
   test "key to explicit array: returns nested attributes keyed by index" do
     params = ActionController::Parameters.new(
       person: { name: "Ann", pets_attributes: { "0" => { name: "Rex", category: "dog" }, "1" => { id: "7", name: "Tom", category: "cat" } } }

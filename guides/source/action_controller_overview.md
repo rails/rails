@@ -904,6 +904,30 @@ params.expect(users: [[:name]])
 # => [#<ActionController::Parameters {"name" => "John Doe"} permitted: true>, #<ActionController::Parameters {"name" => "Jane Doe"} permitted: true>]
 ```
 
+Arrays of arrays are permitted by nesting the array declarations, one level per
+array. Only the nesting that is declared is permitted, anything deeper is
+filtered out:
+
+```ruby
+params = ActionController::Parameters.new(matrix: [[1, 2], [3, 4]])
+params.expect(matrix: [])
+# => param is missing or the value is empty or invalid: matrix (ActionController::ParameterMissing)
+params.expect(matrix: [[]])
+# => [[1, 2], [3, 4]]
+
+params = ActionController::Parameters.new(
+  geometry: { type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] }
+)
+params.expect(geometry: [:type, coordinates: [[[]]]])
+# => #<ActionController::Parameters {"type" => "Polygon", "coordinates" => [[[0, 0], [1, 0], [1, 1], [0, 0]]]} permitted: true>
+
+params = ActionController::Parameters.new(
+  conditions: [[{ attr: "age", op: ">", val: "18" }]]
+)
+params.expect(conditions: [[[:attr, :op, :val]]])
+# => [[#<ActionController::Parameters {"attr" => "age", "op" => ">", "val" => "18"} permitted: true>]]
+```
+
 Permit all attributes under a key using:
 
 ```ruby
