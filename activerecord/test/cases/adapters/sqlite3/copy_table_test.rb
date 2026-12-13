@@ -92,6 +92,29 @@ class CopyTableTest < ActiveRecord::SQLite3TestCase
     end
   end
 
+  def test_alter_table_keeps_generated_columns_written_in_any_sqlite_syntax
+    {
+      "total INTEGER GENERATED ALWAYS AS (qty * 2) STORED" => true,
+      "total INTEGER GENERATED ALWAYS AS (qty * 2) VIRTUAL" => false,
+      '"total" INTEGER AS (coalesce(qty, 0) * 2) STORED' => true,
+      '"total" INTEGER GENERATED ALWAYS AS (qty * 2)' => false,
+      "[total] INTEGER AS (qty * 2)" => false,
+    }.each do |definition, stored|
+      @connection.drop_table :generated_items, if_exists: true
+      @connection.execute("CREATE TABLE generated_items (id INTEGER PRIMARY KEY, qty INTEGER NOT NULL, note TEXT, #{definition})")
+      @connection.execute("INSERT INTO generated_items (qty, note) VALUES (5, 'a, b')")
+
+      @connection.change_column_null(:generated_items, :note, false)
+
+      column = @connection.columns(:generated_items).find { |col| col.name == "total" }
+      assert_predicate column, stored ? :virtual_stored? : :virtual?, definition
+      assert_equal [10], @connection.select_values("SELECT total FROM generated_items"), definition
+      assert_equal ["a, b"], @connection.select_values("SELECT note FROM generated_items"), definition
+    end
+  ensure
+    @connection.drop_table :generated_items, if_exists: true
+  end
+
 private
   def copy_table(from, to, options = {})
     @connection.send(:copy_table, from, to, { temporary: true }.merge(options))
