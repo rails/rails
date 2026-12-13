@@ -1,5 +1,5 @@
 import { DirectUploadsController } from "./direct_uploads_controller"
-import { findElement } from "./helpers"
+import { findElement, callMethod, getProperty } from "./helpers"
 
 const processingAttribute = "data-direct-uploads-processing"
 const submitButtonsByForm = new WeakMap
@@ -8,14 +8,14 @@ let started = false
 export function start() {
   if (!started) {
     started = true
-    document.addEventListener("click", didClick, true)
-    document.addEventListener("submit", didSubmitForm, true)
-    document.addEventListener("ajax:before", didSubmitRemoteElement)
+    callMethod(document, "addEventListener", "click", didClick, true)
+    callMethod(document, "addEventListener", "submit", didSubmitForm, true)
+    callMethod(document, "addEventListener", "ajax:before", didSubmitRemoteElement)
   }
 }
 
 function didClick(event) {
-  const button = event.target.closest("button, input")
+  const button = callMethod(event.target, "closest", "button, input")
   if (button && button.type === "submit" && button.form) {
     submitButtonsByForm.set(button.form, button)
   }
@@ -26,7 +26,7 @@ function didSubmitForm(event) {
 }
 
 function didSubmitRemoteElement(event) {
-  if (event.target.tagName == "FORM") {
+  if (getProperty(event.target, "tagName") == "FORM") {
     handleFormSubmissionEvent(event)
   }
 }
@@ -34,7 +34,7 @@ function didSubmitRemoteElement(event) {
 function handleFormSubmissionEvent(event) {
   const form = event.target
 
-  if (form.hasAttribute(processingAttribute)) {
+  if (callMethod(form, "hasAttribute", processingAttribute)) {
     event.preventDefault()
     return
   }
@@ -44,10 +44,10 @@ function handleFormSubmissionEvent(event) {
 
   if (inputs.length) {
     event.preventDefault()
-    form.setAttribute(processingAttribute, "")
+    callMethod(form, "setAttribute", processingAttribute, "")
     inputs.forEach(disable)
     controller.start(error => {
-      form.removeAttribute(processingAttribute)
+      callMethod(form, "removeAttribute", processingAttribute)
       if (error) {
         inputs.forEach(enable)
       } else {
@@ -67,12 +67,12 @@ function submitForm(form) {
     button.click()
     button.disabled = disabled
   } else {
-    button = document.createElement("input")
+    button = callMethod(document, "createElement", "input")
     button.type = "submit"
     button.style.display = "none"
-    form.appendChild(button)
+    callMethod(form, "appendChild", button)
     button.click()
-    form.removeChild(button)
+    callMethod(form, "removeChild", button)
   }
   submitButtonsByForm.delete(form)
 }
