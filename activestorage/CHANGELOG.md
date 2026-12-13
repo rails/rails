@@ -1,3 +1,12 @@
+*   Keep named elements on the page from breaking Active Storage direct uploads.
+
+    A named element such as `<img name="head">` on the page, or an
+    `<input name="disabled">` inside a form, shadowed the `document` and form
+    properties that the direct upload JavaScript reads, so uploads could fail or
+    form inputs could stay disabled.
+
+    *Gannon McGibbon*
+
 *   Save the blob before writing its file in `ActiveStorage::Blob.compose`.
 
     `compose` wrote the composed file to the service and then saved the blob.
