@@ -198,6 +198,8 @@ The primary operation of `ActiveRecord::Relation` can be summarized as:
     https://api.rubyonrails.org/classes/ActiveRecord/QueryMethods.html#method-i-reverse_order
 [`select`]:
     https://api.rubyonrails.org/classes/ActiveRecord/QueryMethods.html#method-i-select
+[`select_except`]:
+    https://api.rubyonrails.org/classes/ActiveRecord/QueryMethods.html#method-i-select_except
 [`where`]:
     https://api.rubyonrails.org/classes/ActiveRecord/QueryMethods.html#method-i-where
 [`with_lock`]:
@@ -1739,6 +1741,13 @@ The SQL query used by this find call will be somewhat like:
 
 ```sql
 SELECT isbn, out_of_print FROM books
+```
+
+To select all fields except a few, such as large text columns, use the
+[`select_except`][] method:
+
+```ruby
+Book.select_except(:description, :cover_image)
 ```
 
 Be careful because this also means you're initializing a model record with only

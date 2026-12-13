@@ -1,3 +1,12 @@
+*   Add `ActiveRecord::QueryMethods#select_except` to select all columns except the given ones.
+
+    ```ruby
+    Post.select_except(:body, :metadata)
+    # SELECT "posts"."id", "posts"."title", ... FROM "posts"
+    ```
+
+    *Joshua Young*
+
 *   Quote the role name in `PostgreSQLAdapter#session_auth=`.
 
     The argument was interpolated into `SET SESSION AUTHORIZATION` without

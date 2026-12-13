@@ -3,6 +3,7 @@
 require "cases/helper"
 require "models/post"
 require "models/comment"
+require "models/developer"
 
 module ActiveRecord
   class SelectTest < ActiveRecord::TestCase
@@ -113,6 +114,28 @@ module ActiveRecord
       assert_equal post.title, post.post_title
       assert_not_nil post.comment_body
       assert_not_nil post.post_title
+    end
+
+    def test_select_except
+      post = Post.joins(:comments).select_except(:body, "title").take
+
+      assert_equal Post.column_names - ["body", "title"], post.attribute_names
+      assert_raises(ActiveModel::MissingAttributeError) { post.body }
+    end
+
+    def test_select_except_with_attribute_alias
+      post = Post.select_except(:text).take
+
+      assert_equal Post.column_names - ["body"], post.attribute_names
+    end
+
+    def test_select_except_with_unknown_column
+      error = assert_raises(ActiveModel::UnknownAttributeError) { Post.select_except(:body, :bdy) }
+      assert_equal "bdy", error.attribute
+    end
+
+    def test_select_except_with_ignored_column
+      assert_equal Developer.select_except(:salary).to_sql, Developer.select_except(:first_name, :salary).to_sql
     end
 
     def test_reselect

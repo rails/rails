@@ -496,6 +496,29 @@ module ActiveRecord
       self
     end
 
+    # Works like #select, but selects all of the model's columns except the
+    # given ones. Attribute aliases are resolved to their columns.
+    #
+    # ```
+    # User.select_except(:password_digest, :bio)
+    # # SELECT "users"."id", "users"."name", ... FROM "users"
+    # ```
+    #
+    # Raises ActiveModel::UnknownAttributeError if a given column doesn't
+    # exist on the model. Ignored columns are allowed, since they're never
+    # selected anyway.
+    def select_except(*columns)
+      check_if_method_has_arguments!(__callee__, columns, "Call `select_except' with at least one column.")
+
+      columns = columns.map { |column| model.attribute_aliases[column.to_s] || column.to_s }
+      column_names = model.column_names
+
+      unknown_column = (columns - column_names - model.ignored_columns).first
+      raise UnknownAttributeError.new(model.new, unknown_column) if unknown_column
+
+      select(*(column_names - columns))
+    end
+
     # Add a Common Table Expression (CTE) that you can then reference within another SELECT statement.
     #
     # Note: CTE's are only supported in MySQL for versions 8.0 and above. You will not be able to
