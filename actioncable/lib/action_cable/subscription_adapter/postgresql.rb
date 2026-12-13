@@ -30,7 +30,9 @@ module ActionCable
       end
 
       def shutdown
-        @listener.shutdown if @listener
+        # A listener that was shut down stays that way, also one that never
+        # had a thread: it starts none for a subscribe that comes later.
+        listener.shutdown
       end
 
       def with_subscriptions_connection(&block) # :nodoc:
@@ -82,11 +84,9 @@ module ActionCable
 
             @adapter = adapter
             @queue = Queue.new
-
-            @thread = Thread.new do
-              Thread.current.abort_on_exception = true
-              listen
-            end
+            @lock = Mutex.new
+            @thread = nil
+            @stopping = false
           end
 
           def listen
@@ -116,16 +116,41 @@ module ActionCable
           end
 
           def shutdown
+            thread = @lock.synchronize do
+              @stopping = true
+              @thread
+            end
+            return unless thread
+
             @queue.push([:shutdown])
-            Thread.pass while @thread.alive?
+            Thread.pass while thread.alive?
+          end
+
+          def add_subscriber(channel, subscriber, on_success)
+            # Once shut down, nothing listens, so a subscriber added to a channel
+            # that still has one is not confirmed either.
+            super(channel, subscriber, on_success && -> { on_success.call unless @stopping })
           end
 
           def add_channel(channel, on_success)
-            @queue.push([:listen, channel, on_success])
+            @lock.synchronize do
+              # Once shut down, the listener isn't started again.
+              return if @stopping
+
+              @thread ||= Thread.new do
+                Thread.current.abort_on_exception = true
+                listen
+              end
+              @queue.push([:listen, channel, on_success])
+            end
           end
 
           def remove_channel(channel)
-            @queue.push([:unlisten, channel])
+            @lock.synchronize do
+              return if @stopping
+
+              @queue.push([:unlisten, channel])
+            end
           end
         end
     end
