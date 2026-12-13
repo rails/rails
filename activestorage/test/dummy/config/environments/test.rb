@@ -47,6 +47,7 @@ Rails.application.configure do
   config.active_storage.service_configurations = SERVICE_CONFIGURATIONS.merge(
     "local" => { "service" => "Disk", "root" => Dir.mktmpdir("active_storage_tests") },
     "local_public" => { "service" => "Disk", "root" => Dir.mktmpdir("active_storage_tests"), "public" => true },
+    "local_prefixed" => { "service" => "Disk", "root" => Dir.mktmpdir("active_storage_tests"), "prefix" => "prefixed" },
     "disk_mirror_1" => { "service" => "Disk", "root" => Dir.mktmpdir("active_storage_tests_1") },
     "disk_mirror_2" => { "service" => "Disk", "root" => Dir.mktmpdir("active_storage_tests_2") },
     "disk_mirror_3" => { "service" => "Disk", "root" => Dir.mktmpdir("active_storage_tests_3") },

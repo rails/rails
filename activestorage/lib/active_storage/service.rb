@@ -38,6 +38,19 @@ module ActiveStorage
   # config.active_storage.service = :local
   # ```
   #
+  # The `Disk`, `GCS`, and `S3` services accept a `prefix` option that scopes the
+  # service to a directory of its root or bucket, so that several applications
+  # or environments can share one bucket:
+  #
+  # ```
+  # amazon:
+  #   service: S3
+  #   bucket: shared-bucket
+  #   prefix: <%= Rails.env %>/uploads
+  # ```
+  #
+  # Keys stay the same; the service stores the file for a key under the prefix.
+  #
   # If you are using Active Storage outside of a Ruby on \Rails application, you
   # can configure the service to use like this:
   #
@@ -157,6 +170,10 @@ module ActiveStorage
       !!@public
     end
 
+    # Returns the path that the service stores files under, or `nil` when it
+    # stores them at the top level of its root or bucket.
+    attr_reader :prefix
+
     def inspect # :nodoc:
       "#<#{self.class}#{name.present? ? " name=#{name.inspect}" : ""}>"
     end
@@ -183,6 +200,23 @@ module ActiveStorage
     end
 
     private
+      def prefix=(prefix)
+        case prefix
+        when nil, String, Symbol, Pathname
+          path = prefix.to_s.delete_prefix("/").delete_suffix("/")
+        end
+
+        if path.nil? || path.match?(/[[:cntrl:]]/) || path.split("/", -1).intersect?([ "", ".", ".." ])
+          raise ArgumentError, "Invalid Active Storage service prefix: #{prefix.inspect}"
+        end
+
+        @prefix = path.presence
+      end
+
+      def prefixed_key(key)
+        prefix ? "#{prefix}/#{key}" : key
+      end
+
       def default_chunk_size
         5.megabytes
       end

@@ -1,3 +1,17 @@
+*   Add a `prefix` option to the Disk, S3, and GCS services.
+
+    The service stores the file for each key under the prefix, so several
+    applications or environments can share a bucket. Blob keys don't change.
+
+    ```yaml
+    amazon:
+      service: S3
+      bucket: shared-bucket
+      prefix: <%= Rails.env %>/uploads
+    ```
+
+    *Esteve Castells*
+
 *   Give each parallel test worker its own directory for Disk services.
 
     When tests run in parallel processes, each worker uses a subdirectory of the
