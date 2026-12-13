@@ -16,6 +16,16 @@ class AnnotateTest < ActiveRecord::TestCase
     end
   end
 
+  def test_annotate_with_nul_byte
+    assert_queries_match(%r{/\* foo \*/}) do
+      assert Post.select(:id).annotate("f\0oo").first
+    end
+
+    assert_queries_match(%r{/\* \* /foo \*/}) do
+      assert Post.select(:id).annotate("*\0/foo").first
+    end
+  end
+
   def test_annotate_is_sanitized
     quoted_posts_id = Regexp.escape(quote_table_name("posts.id"))
     quoted_posts = Regexp.escape(quote_table_name("posts"))
