@@ -31,6 +31,15 @@ class RaiseOnUnpermittedParamsTest < ActiveSupport::TestCase
     end
   end
 
+  test "raises on unexpected params in hashes nested in arrays of arrays" do
+    params = ActionController::Parameters.new(
+      conditions: [[{ attr: "age", op: ">", val: "18", admin: true }]])
+
+    assert_raises(ActionController::UnpermittedParameters) do
+      params.permit(conditions: [[[:attr, :op, :val]]])
+    end
+  end
+
   test "expect never raises on unexpected params" do
     params = ActionController::Parameters.new(
       id: 1,

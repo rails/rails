@@ -1,3 +1,22 @@
+*   Permit nested arrays in strong parameters.
+
+    Arrays of arrays are declared by nesting the array declarations, one level
+    per array. Previously, nested arrays were always filtered out, so data such
+    as matrices or GeoJSON coordinates could only be accepted with `permit!`.
+
+    ```ruby
+    params.expect(matrix: [[]])                    # [[1, 2], [3, 4]]
+    params.expect(coordinates: [[[]]])             # [[[0, 0], [1, 1]]]
+    params.permit(conditions: [[[:attr, :value]]]) # [[{ attr: "age", value: "18" }]]
+    ```
+
+    Only the declared nesting is permitted, so a filter such as `[[:name]]`
+    still filters out arrays of arrays.
+
+    Fixes #23640.
+
+    *Abdelrhman Haider*
+
 *   Don't mutate the options hash passed to `ActionDispatch::Cookies::CookieJar`.
 
     `CookieJar#[]=`, `#delete`, and `#deleted?` symbolized and normalized the

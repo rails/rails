@@ -577,6 +577,18 @@ module ActionController
     #     params = ActionController::Parameters.new(tags: ["rails", "parameters"])
     #     params.permit(tags: [])
     #
+    # Arrays of arrays are declared by nesting the array declarations, one level
+    # per array. Only the declared nesting is permitted:
+    #
+    #     params = ActionController::Parameters.new(matrix: [[1, 2], [3, 4]])
+    #     params.permit(matrix: [[]])               # => {"matrix" => [[1, 2], [3, 4]]}
+    #
+    #     params = ActionController::Parameters.new(polygon: [[[0, 0], [1, 1]]])
+    #     params.permit(polygon: [[[]]])            # => {"polygon" => [[[0, 0], [1, 1]]]}
+    #
+    #     params = ActionController::Parameters.new(rows: [[{ id: 1, admin: true }]])
+    #     params.permit(rows: [[[:id]]])            # => {"rows" => [[{"id" => 1}]]}
+    #
     # Sometimes it is not possible or convenient to declare the valid keys of a hash
     # parameter or its internal structure. Just map to an empty hash:
     #
@@ -1400,7 +1412,11 @@ module ActionController
       def each_array_element(object, filter, &block)
         case object
         when Array
-          object.grep(Parameters).filter_map(&block)
+          if nested_array_filter?(filter)
+            object.filter_map { |element| yield element if element.is_a?(Parameters) || element.is_a?(Array) }
+          else
+            object.grep(Parameters).filter_map(&block)
+          end
         when Parameters
           if object.nested_attributes? && !specify_numeric_keys?(filter)
             object.each_nested_attribute(&block)
@@ -1517,7 +1533,29 @@ module ActionController
 
       def permit_array_of_hashes(value, filter, on_unpermitted:, explicit_arrays:)
         each_array_element(value, filter) do |element|
-          element.permit_filters(Array.wrap(filter), on_unpermitted:, explicit_arrays:)
+          if element.is_a?(Parameters)
+            element.permit_filters(Array.wrap(filter), on_unpermitted:, explicit_arrays:)
+          else
+            permit_nested_array(element, filter, on_unpermitted:, explicit_arrays:)
+          end
+        end
+      end
+
+      # Whether elements of an array can themselves be arrays, which is only
+      # the case when the filter declares that nesting explicitly:
+      #
+      #     { matrix: [[]] }                 # [[1, 2], [3, 4]]
+      #     { polygons: [[[]]] }             # [[[0, 0], [1, 1]], [[2, 2], [3, 3]]]
+      #     { rows: [[[:id, :value]]] }      # [[{ id: 1, value: "a" }], [{ id: 2, value: "b" }]]
+      def nested_array_filter?(filter)
+        filter == EMPTY_ARRAY || array_filter?(filter)
+      end
+
+      def permit_nested_array(array, filter, on_unpermitted:, explicit_arrays:)
+        if filter == EMPTY_ARRAY
+          permit_array_of_scalars(array)
+        else
+          permit_array_of_hashes(array, filter.first, on_unpermitted:, explicit_arrays:)
         end
       end
 

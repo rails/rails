@@ -79,6 +79,63 @@ class NestedParametersPermitTest < ActiveSupport::TestCase
     assert_equal ["Tragedy"], permitted[:book][:genres]
   end
 
+  test "nested arrays of arrays of scalars" do
+    params = ActionController::Parameters.new(matrix: [[1, 2], [3, 4]])
+
+    permitted = params.permit(matrix: [[]])
+
+    assert_equal [[1, 2], [3, 4]], permitted[:matrix]
+  end
+
+  test "nested arrays of arrays of arrays of scalars" do
+    params = ActionController::Parameters.new(
+      geometry: { type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] })
+
+    permitted = params.permit(geometry: [:type, coordinates: [[[]]]])
+
+    assert_equal [[[0, 0], [1, 0], [1, 1], [0, 0]]], permitted[:geometry][:coordinates]
+  end
+
+  test "nested arrays of arrays of hashes" do
+    params = ActionController::Parameters.new(
+      search: { conditions: [[{ attr: "age", op: ">", val: "18", admin: true }], [{ attr: "name", op: "=", val: "x" }]] })
+
+    permitted = params.permit(search: { conditions: [[[:attr, :op, :val]]] })
+
+    assert_equal(
+      [[{ "attr" => "age", "op" => ">", "val" => "18" }], [{ "attr" => "name", "op" => "=", "val" => "x" }]],
+      permitted[:search][:conditions].map { |row| row.map(&:to_h) }
+    )
+    assert_predicate permitted[:search][:conditions][0][0], :permitted?
+  end
+
+  test "nested arrays of arrays filter out elements that are not arrays of permitted scalars" do
+    params = ActionController::Parameters.new(matrix: [[1, { a: 1 }], [2], 3, [[4]], "5", [Object.new]])
+
+    permitted = params.permit(matrix: [[]])
+
+    assert_equal [[2]], permitted[:matrix]
+  end
+
+  test "nested arrays of arrays still permit hashes as empty parameters" do
+    params = ActionController::Parameters.new(matrix: [{ a: 1 }])
+
+    permitted = params.permit(matrix: [[]])
+
+    assert_equal [{}], permitted[:matrix].map(&:to_h)
+  end
+
+  test "nested arrays are filtered out unless the filter declares them" do
+    params = ActionController::Parameters.new(
+      tags: [["a", "b"]], comments: [[{ text: "x" }]], authors: [[{ name: "x" }]])
+
+    permitted = params.permit(tags: [], comments: [[:text]], authors: [:name])
+
+    assert_filtered_out permitted, :tags
+    assert_equal [], permitted[:comments]
+    assert_equal [], permitted[:authors]
+  end
+
   test "permit may specify symbols or strings" do
     params = ActionController::Parameters.new(
       book: {
