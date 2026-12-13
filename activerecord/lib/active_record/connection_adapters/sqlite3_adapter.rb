@@ -580,7 +580,7 @@ module ActiveRecord
           tables.index_with do |table|
             create_table_sql, structure = structure_for(structures, table)
 
-            build_table_structure(structure, split_table_structure_sql(create_table_sql, structure.map { |column| column["name"] }))
+            build_table_structure(structure, split_table_structure_sql(create_table_sql))
           end
         end
 
@@ -617,8 +617,8 @@ module ActiveRecord
           SQL
 
           tables.index_with do |table_name|
-            create_table_sql, structure = structures[table_name] || [nil, []]
-            column_strings = split_table_structure_sql(create_table_sql, structure.map { |column| column["name"] })
+            create_table_sql = structures.dig(table_name, 0)
+            column_strings = split_table_structure_sql(create_table_sql)
 
             build_foreign_keys(table_name, fk_infos.fetch(stored[table_name], []), column_strings)
           end
@@ -863,10 +863,11 @@ module ActiveRecord
 
         COLLATE_REGEX = /.*"(\w+)".*collate\s+"(\w+)".*/i
         PRIMARY_KEY_AUTOINCREMENT_REGEX = /.*"(\w+)".+PRIMARY KEY AUTOINCREMENT/i
-        GENERATED_ALWAYS_AS_REGEX = /.*"(\w+)".+GENERATED ALWAYS AS \((.+)\) (?:STORED|VIRTUAL)/i
+        PARENTHESIZED_REGEX = /(?<parens>\((?:[^()'"]|'[^']*'|"[^"]*"|\g<parens>)*\))/
+        GENERATED_ALWAYS_AS_REGEX = /\A(?:"(?<name>[^"]+)"|`(?<name>[^`]+)`|\[(?<name>[^\]]+)\]|(?<name>\w+))\s.*?\b(?:GENERATED\s+ALWAYS\s+)?AS\s*#{PARENTHESIZED_REGEX}/im
 
         def table_structure_with_collation(table_name, basic_structure)
-          column_strings = table_structure_sql(table_name, basic_structure.map { |column| column["name"] })
+          column_strings = table_structure_sql(table_name)
 
           build_table_structure(basic_structure, column_strings)
         end
@@ -882,7 +883,9 @@ module ActiveRecord
               # the value in $1 and $2 respectively.
               collation_hash[$1] = $2 if COLLATE_REGEX =~ column_string
               auto_increments[$1] = true if PRIMARY_KEY_AUTOINCREMENT_REGEX =~ column_string
-              generated_columns[$1] = $2 if GENERATED_ALWAYS_AS_REGEX =~ column_string
+              if (match = GENERATED_ALWAYS_AS_REGEX.match(column_string))
+                generated_columns[match[:name]] = match[:parens][1...-1]
+              end
             end
 
             basic_structure.map do |column|
@@ -909,13 +912,9 @@ module ActiveRecord
 
         UNQUOTED_OPEN_PARENS_REGEX = /\((?![^'"]*['"][^'"]*$)/
         FINAL_CLOSE_PARENS_REGEX = /\);*\z/
+        COLUMN_DEFINITION_REGEX = /(?:'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|#{PARENTHESIZED_REGEX}|[^,'"`\[()])+/
 
-        def table_structure_sql(table_name, column_names = nil)
-          unless column_names
-            column_info = table_info(table_name)
-            column_names = column_info.map { |column| column["name"] }
-          end
-
+        def table_structure_sql(table_name)
           sql = <<~SQL
             SELECT sql FROM
               (SELECT * FROM sqlite_master UNION ALL
@@ -923,7 +922,7 @@ module ActiveRecord
             WHERE type = 'table' AND name = #{quote(table_name)}
           SQL
 
-          split_table_structure_sql(query_value(sql), column_names)
+          split_table_structure_sql(query_value(sql))
         end
 
         # The sql is the statement the table was created with, and will have the
@@ -935,18 +934,16 @@ module ActiveRecord
         # "o_id" integer,
         # CONSTRAINT "fk_rails_78146ddd2e" FOREIGN KEY ("o_id") REFERENCES "os" ("id"));
         # ```
-        def split_table_structure_sql(sql, column_names)
+        def split_table_structure_sql(sql)
           return [] unless sql
 
-          # Splitting with left parentheses and discarding the first part will return all
-          # columns separated with comma(,).
+          # Discarding everything up to the first left parenthesis leaves the column
+          # definitions, which are split on the commas outside parentheses and quotes.
           sql.partition(UNQUOTED_OPEN_PARENS_REGEX)
              .last
              .sub(FINAL_CLOSE_PARENS_REGEX, "")
-             # column definitions can have a comma in them, so split on commas followed
-             # by a space and a column name in quotes or followed by the keyword CONSTRAINT
-             .split(/,(?=\s(?:CONSTRAINT|"(?:#{Regexp.union(column_names).source})"))/i)
-             .map(&:strip)
+             .to_enum(:scan, COLUMN_DEFINITION_REGEX)
+             .map { Regexp.last_match[0].strip }
         end
 
         def table_info(table_name)

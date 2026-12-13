@@ -1,3 +1,13 @@
+*   Keep SQLite generated columns when a migration rebuilds the table.
+
+    Generated columns written without quotes around the name, with the `AS (...)`
+    shorthand, or without `STORED` or `VIRTUAL` weren't recognized, so
+    `change_column`, `change_column_null`, `remove_column` and other
+    migrations that copy the table turned them into plain columns and lost
+    their values.
+
+    *M Ibtehaj Nasar*
+
 *   Fix `preload` to read back the records of an association whose scope
     selects without the key they are matched to their owners by.
 
