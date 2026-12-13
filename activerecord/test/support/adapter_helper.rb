@@ -38,6 +38,10 @@ module AdapterHelper
     end
   end
 
+  def supports_explain_generic_plan?
+    current_adapter?(:PostgreSQLAdapter) && ActiveRecord::Base.lease_connection.database_version >= 16_00_00
+  end
+
   def supports_virtual_columns_in_primary_key?
     return false unless supports_virtual_columns?
 
