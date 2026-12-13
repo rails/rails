@@ -372,6 +372,16 @@ end
 class SubConditionalStiPost < ConditionalStiPost
 end
 
+class StiPostLookedUpBySibling < Post
+end
+
+class StiPostWithSiblingDefaultScope < Post
+  default_scope do
+    StiPostLookedUpBySibling.find_by(title: "shared-with-sibling")
+    all
+  end
+end
+
 class PostWithDestroyCallback < ActiveRecord::Base
   self.inheritance_column = :disabled
   self.table_name = "posts"

@@ -481,7 +481,7 @@ module ActiveRecord
         def relation
           relation = Relation.create(self)
 
-          if finder_needs_type_condition? && !ignore_default_scope?
+          if finder_needs_type_condition?
             relation._where!(type_condition)
           else
             relation

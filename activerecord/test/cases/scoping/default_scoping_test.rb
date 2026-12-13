@@ -814,6 +814,16 @@ class DefaultScopingTest < ActiveRecord::TestCase
     assert_equal 2, SubConditionalStiPost.unscope(where: :title).to_a.size
   end
 
+  def test_sibling_sti_default_scope_does_not_cache_find_by_without_type_condition
+    Post.create!(title: "shared-with-sibling", body: "")
+
+    # Evaluating this sibling's default_scope runs the first
+    # StiPostLookedUpBySibling.find_by in the process, which caches its statement.
+    StiPostWithSiblingDefaultScope.all.to_a
+
+    assert_nil StiPostLookedUpBySibling.find_by(title: "shared-with-sibling")
+  end
+
   def test_with_abstract_class_scope_should_be_executed_in_correct_context
     assert_match %r/#{Regexp.escape(quote_table_name("lions.is_vegetarian"))}/i, Lion.all.to_sql
     assert_match %r/#{Regexp.escape(quote_table_name("lions.gender"))}/i, Lion.female.to_sql
