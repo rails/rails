@@ -213,7 +213,14 @@ module ActionCable
 
               ensure_listener_running
               @subscribe_callbacks[channel] << on_success
-              when_connected { @subscribed_client.call("subscribe", channel) }
+              begin
+                when_connected { @subscribed_client.call("subscribe", channel) }
+              rescue RedisClient::ConnectionError
+                # A dropped connection makes the listener's next read raise too.
+                # Once it reconnects, it subscribes again to every channel that
+                # has a subscriber. A SUBSCRIBE queued until the listener
+                # connects still raises in the listener, which reconnects.
+              end
             end
           end
 
