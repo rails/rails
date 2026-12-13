@@ -1,3 +1,14 @@
+*   Speed up loading a collection association that has many records built in memory.
+
+    Loading the association merged the records read from the database with the
+    records already built in memory, matching them by scanning the whole
+    in-memory list once for every loaded record, so loading a collection with
+    `P` loaded records and `N` records built with `build` cost `O(P * N)`
+    comparisons. The in-memory records are now indexed once, so the merge is
+    `O(P + N)`.
+
+    *Gannon McGibbon*
+
 *   Quote the role name in `PostgreSQLAdapter#session_auth=`.
 
     The argument was interpolated into `SET SESSION AUTHORIZATION` without
