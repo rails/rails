@@ -187,6 +187,11 @@ module ActiveRecord
           remote_dispatch(:remove_foreign_key, ...)
         end
 
+        def remove_reference(...)
+          remote_dispatch(:remove_reference, ...)
+        end
+        alias :remove_belongs_to :remove_reference
+
         def table_alias_length
           remote_dispatch(:table_alias_length)
         end
