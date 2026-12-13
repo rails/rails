@@ -1,3 +1,14 @@
+*   Parse the `Accept` header without catastrophic backtracking.
+
+    `Mime::Type.parse` scanned the header with a regexp whose quoted-string
+    branch could backtrack quadratically on a value that opens a quote and
+    never closes it, such as `text/html,a"\"\"\"...`. A single request with a
+    large `Accept` header could tie up a request handler. The quoted-string run
+    is now matched possessively, which is linear and keeps the same parsing of
+    escaped quotes and commas.
+
+    *Bruno Costanzo*
+
 *   Don't mutate the options hash passed to `ActionDispatch::Cookies::CookieJar`.
 
     `CookieJar#[]=`, `#delete`, and `#deleted?` symbolized and normalized the

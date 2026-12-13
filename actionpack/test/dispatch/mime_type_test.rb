@@ -119,6 +119,13 @@ class MimeTypeTest < ActiveSupport::TestCase
     assert_equal expect, Mime::Type.parse(accept)
   end
 
+  test "parse an unterminated quoted parameter in linear time" do
+    accept = 'text/html,a"' + ('\\"' * 50_000)
+    Timeout.timeout(5) do
+      assert_raises(Mime::Type::InvalidMimeType) { Mime::Type.parse(accept) }
+    end
+  end
+
   test "parse wildcard with arbitrary media type parameters" do
     accept = '*/*; boundary="simple"'
     expect = ["*/*"]
