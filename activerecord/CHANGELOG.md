@@ -1,3 +1,17 @@
+*   Escape control characters in the conditions of `ActiveRecord::RecordNotFound`
+    messages.
+
+    When a raising finder (such as `find`, `first!`, or `sole`) misses,
+    `FinderMethods#raise_record_not_found_exception!` appends the relation's
+    `WHERE` clause to the message. The clause was interpolated verbatim, so
+    control characters in a SQL string literal -- for example from
+    `sanitize_sql_array` or `in_order_of` on a string column -- appeared in
+    the message unchanged. They are now escaped to inert text (for example
+    `\n` and `\e`), as the looked-up ids already are. Printable and multi-byte
+    characters are left as they are, so the SQL stays readable.
+
+    *Gannon McGibbon*
+
 *   Quote the role name in `PostgreSQLAdapter#session_auth=`.
 
     The argument was interpolated into `SET SESSION AUTHORIZATION` without
