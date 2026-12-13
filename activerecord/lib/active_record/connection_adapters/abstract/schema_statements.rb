@@ -1206,15 +1206,14 @@ module ActiveRecord
       #
       # Note: only supported by MySQL.
       def remove_reference(table_name, ref_name, foreign_key: false, polymorphic: false, **options)
-        conditional_options = options.slice(:if_exists, :if_not_exists)
         column_options = options.slice(:if_exists, :if_not_exists, :algorithm, :lock)
 
         if foreign_key
           reference_name = Base.pluralize_table_names ? ref_name.to_s.pluralize : ref_name
           if foreign_key.is_a?(Hash)
-            foreign_key_options = foreign_key.merge(conditional_options)
+            foreign_key_options = foreign_key.merge(column_options)
           else
-            foreign_key_options = { to_table: reference_name, **conditional_options }
+            foreign_key_options = { to_table: reference_name, **column_options }
           end
           foreign_key_options[:column] ||= "#{ref_name}_id"
           remove_foreign_key(table_name, **foreign_key_options)
@@ -1285,6 +1284,12 @@ module ActiveRecord
       #
       #   ALTER TABLE "articles" ADD CONSTRAINT fk_rails_e74ce85cbc FOREIGN KEY ("author_id") REFERENCES "authors" ("id") NOT ENFORCED
       #
+      # ====== Creating a foreign key with a specific algorithm and lock mode
+      #
+      #   add_foreign_key :articles, :authors, algorithm: :copy, lock: :shared
+      #
+      # Note: only supported by MySQL.
+      #
       # The +options+ hash can include the following keys:
       # [<tt>:column</tt>]
       #   The foreign key column name on +from_table+. Defaults to <tt>to_table.singularize + "_id"</tt>.
@@ -1348,6 +1353,12 @@ module ActiveRecord
       # don't exist.
       #
       #   remove_foreign_key :accounts, :branches, if_exists: true
+      #
+      # Removes the foreign key with a specific algorithm and lock mode.
+      #
+      #   remove_foreign_key :accounts, :branches, algorithm: :inplace, lock: :none
+      #
+      # Note: only supported by MySQL.
       #
       # The +options+ hash accepts the same keys as SchemaStatements#add_foreign_key
       # with an addition of

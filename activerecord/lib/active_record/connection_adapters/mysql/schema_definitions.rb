@@ -182,6 +182,16 @@ module ActiveRecord
           @operations << DropIndex.new(index_name)
         end
 
+        def add_foreign_key(to_table, **options)
+          extract_algorithm_and_lock!(options)
+          super
+        end
+
+        def remove_foreign_key(to_table = nil, **options)
+          extract_algorithm_and_lock!(options)
+          super
+        end
+
         def change_column(column_name, type, **options)
           extract_algorithm_and_lock!(options)
           conn = @td.conn

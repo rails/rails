@@ -1,3 +1,10 @@
+*   Honor MySQL `algorithm:` and `lock:` options in `add_foreign_key` and `remove_foreign_key`.
+
+    The options were silently dropped, even when invalid, including in
+    `change_table` and in `remove_reference` with `foreign_key: true`.
+
+    *Sachin Ujjainkar*
+
 *   Quote the role name in `PostgreSQLAdapter#session_auth=`.
 
     The argument was interpolated into `SET SESSION AUTHORIZATION` without
