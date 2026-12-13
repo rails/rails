@@ -1,3 +1,14 @@
+*   Keep the PostgreSQL adapter from starting a listener or confirming a
+    subscription once it was shut down.
+
+    A stream that subscribed after `ActionCable.server.restart`, as on a code
+    reload in development, started a listener and a database connection that
+    nothing ended, could raise `Concurrent::RejectedExecutionError` in the main
+    thread, and was sent `confirm_subscription` although nothing listened for
+    its broadcasts. Such a subscribe is now ignored.
+
+    *Rafael Mendonça França*
+
 *   Keep the Redis adapter from confirming a subscription once it was shut down.
 
     A stream that subscribed after `ActionCable.server.restart`, as on a code
