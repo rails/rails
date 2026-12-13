@@ -662,6 +662,14 @@ class DurationTest < ActiveSupport::TestCase
     end
   end
 
+  def test_iso8601_output_in_ractor
+    skip "Requires Ruby 4.0" if RUBY_VERSION < "4.0"
+
+    # Ractor.new warns that Ractors are experimental.
+    output = silence_warnings { Ractor.new { (1.5.hours + 15.minutes).iso8601 }.value }
+    assert_equal "PT1H45M", output
+  end
+
   def test_iso8601_output_precision
     expectations = [
         [nil, "P1Y1MT8.55S",  1.year + 1.month + (8.55).seconds ],
