@@ -756,6 +756,38 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
     listener.instance_variable_get(:@thread)&.kill
   end
 
+  test "a subscribe whose write times out is forgotten and its channel added again by the next subscriber" do
+    listener, pubsub, events = build_idle_listener(executor: DroppingExecutor.new)
+    listener.add_subscriber("other channel", ->(_message) { }, nil)
+    pubsub.idle.pop
+
+    # The write times out, but the connection stays open, so the listener
+    # doesn't reconnect.
+    failed = false
+    pubsub.define_singleton_method(:call) do |*command|
+      if command == ["subscribe", "channel"] && !failed
+        failed = true
+        raise RedisClient::WriteTimeoutError, "Waited 1 seconds"
+      end
+      super(*command)
+    end
+
+    confirmed = []
+    received = []
+    listener.add_subscriber("channel", ->(message) { received << [:first, message] }, -> { confirmed << :first })
+    listener.add_subscriber("channel", ->(message) { received << [:second, message] }, -> { confirmed << :second })
+
+    assert_includes pubsub.commands, ["subscribe", "channel"]
+    events << ["subscribe", "channel", 2]
+    events << ["message", "channel", "hello"]
+    wait_for(message: "the listener did not deliver the broadcast") { received.any? }
+
+    assert_equal [:second], confirmed
+    assert_equal [[:second, "hello"]], received
+  ensure
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
   test "a queued subscribe that raises as the listener connects is sent again once it reconnects" do
     gate = Queue.new
     listener, pubsub, events = build_idle_listener(gate: gate, executor: DroppingExecutor.new)

@@ -215,6 +215,14 @@ module ActionCable
               @subscribe_callbacks[channel] << on_success
               begin
                 when_connected { @subscribed_client.call("subscribe", channel) }
+              rescue RedisClient::TimeoutError
+                # The connection is still open, so the listener doesn't
+                # reconnect and nothing sends the SUBSCRIBE again. Take the
+                # confirmation back and raise, so the subscriber is forgotten
+                # and the channel's next subscriber adds it again.
+                @subscribe_callbacks[channel].pop
+                @subscribe_callbacks.delete(channel) if @subscribe_callbacks[channel].empty?
+                raise
               rescue RedisClient::ConnectionError
                 # A dropped connection makes the listener's next read raise too.
                 # Once it reconnects, it subscribes again to every channel that
