@@ -304,6 +304,18 @@ class CookiesTest < ActionController::TestCase
       head :ok
     end
 
+    def set_and_delete_cookie
+      cookies[:user_name] = "david"
+      cookies.delete :user_name
+      head :ok
+    end
+
+    def set_and_delete_cookie_with_different_path
+      cookies[:user_name] = { value: "david", path: "/a" }
+      cookies.delete :user_name, path: "/b"
+      head :ok
+    end
+
     def set_cookie_with_domain
       cookies[:user_name] = { value: "rizwanreza", domain: :all }
       head :ok
@@ -1005,6 +1017,26 @@ class CookiesTest < ActionController::TestCase
     get :delete_and_set_cookie
     assert_set_cookie_header "user_name=david; path=/; expires=Mon, 10 Oct 2005 05:00:00 GMT; SameSite=Lax"
     assert_equal({ "user_name" => "david" }, @response.cookies)
+  end
+
+  def test_set_then_delete_cookie_only_sends_the_deletion
+    get :set_and_delete_cookie
+
+    set_cookies = @response.headers["Set-Cookie"]
+    set_cookies = set_cookies.split("\n") if set_cookies.is_a?(String)
+
+    assert_equal 1, set_cookies.length
+    assert_set_cookie_header "user_name=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax"
+  end
+
+  def test_set_then_delete_cookie_with_different_path_only_sends_the_deletion
+    get :set_and_delete_cookie_with_different_path
+
+    set_cookies = @response.headers["Set-Cookie"]
+    set_cookies = set_cookies.split("\n") if set_cookies.is_a?(String)
+
+    assert_equal 1, set_cookies.length
+    assert_set_cookie_header "user_name=; path=/b; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax"
   end
 
   def test_raise_data_overflow
