@@ -21,6 +21,10 @@ module ActiveStorage
 
     # Stitch together from named services.
     def self.build(primary:, mirrors:, name:, configurator:, **options) # :nodoc:
+      if options.key?(:prefix)
+        raise ArgumentError, "The Mirror service doesn't accept a prefix: set it on the services it mirrors"
+      end
+
       new(
         primary: configurator.build(primary),
         mirrors: mirrors.collect { |mirror_name| configurator.build mirror_name }

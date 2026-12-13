@@ -15,7 +15,7 @@ module ActiveStorage
     attr_reader :client, :bucket, :default_digest_type, :default_digest_class
     attr_reader :multipart_upload_threshold, :upload_options
 
-    def initialize(bucket:, upload: {}, public: false, default_digest_type: :md5, **options)
+    def initialize(bucket:, upload: {}, public: false, default_digest_type: :md5, prefix: nil, **options)
       @client = Aws::S3::Resource.new(**options)
       @transfer_manager = Aws::S3::TransferManager.new(client: @client.client) if defined?(Aws::S3::TransferManager)
       @bucket = @client.bucket(bucket)
@@ -25,6 +25,7 @@ module ActiveStorage
 
       @multipart_upload_threshold = upload.delete(:multipart_threshold) || 100.megabytes
       @public = public
+      self.prefix = prefix
 
       @upload_options = upload
       @upload_options[:acl] = "public-read" if public? && ActiveStorage.s3_public_uploads_via_acl
@@ -72,7 +73,7 @@ module ActiveStorage
 
     def delete_prefixed(prefix)
       instrument :delete_prefixed, prefix: prefix do
-        bucket.objects(prefix: prefix).batch_delete!
+        bucket.objects(prefix: prefixed_key(prefix)).batch_delete!
       end
     end
 
@@ -167,7 +168,7 @@ module ActiveStorage
 
       def upload_stream(key:, **options, &block)
         if @transfer_manager
-          @transfer_manager.upload_stream(key: key, bucket: bucket.name, **options, &block)
+          @transfer_manager.upload_stream(key: prefixed_key(key), bucket: bucket.name, **options, &block)
         else
           object_for(key).upload_stream(**options, &block)
         end
@@ -208,7 +209,7 @@ module ActiveStorage
       end
 
       def object_for(key)
-        bucket.object(key)
+        bucket.object(prefixed_key(key))
       end
 
       # Reads the object for the given key in chunks, yielding each to the block.
