@@ -1,3 +1,21 @@
+*   Add `deliver_broadcast` to `ActionCable::Channel::TestCase` to test what a
+    channel does when a broadcast arrives on one of its streams.
+
+    The message goes through the handler that `stream_from` or `stream_for`
+    built, so their block, callback, and coder run, and so does an override of
+    the channel's `stream_handler`. Without a block or callback, the message is
+    transmitted to the subscriber:
+
+    ```ruby
+    subscribe room: "15"
+
+    deliver_broadcast "chat_15", { text: "Hi!" }
+
+    assert_equal [{ "text" => "Hi!" }], transmissions
+    ```
+
+    *Esteve Castells*
+
 *   Decode a broadcast once and encode it once per channel identifier, rather
     than once per subscriber, for streams without a callback or coder.
 
