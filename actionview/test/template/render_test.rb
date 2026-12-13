@@ -225,7 +225,11 @@ module RenderTestCases
     translating_frame = ActionDispatch::ExceptionWrapper::SourceMapLocation.new(erb_btl, ex.template)
     translated_spot = translating_frame.spot(ex.cause)
 
-    assert_equal 6, translated_spot[:first_column]
+    if Thread::Backtrace::Location.error_highlight_supported?
+      assert_equal 6, translated_spot[:first_column]
+    else
+      assert_nil translated_spot
+    end
   end
 
   def test_render_runtime_error_without_error_highlight
@@ -269,7 +273,11 @@ module RenderTestCases
     translating_frame = ActionDispatch::ExceptionWrapper::SourceMapLocation.new(erb_btl, ex.template)
     translated_spot = translating_frame.spot(ex.cause)
 
-    assert_equal 8, translated_spot[:first_column]
+    if Thread::Backtrace::Location.error_highlight_supported?
+      assert_equal 8, translated_spot[:first_column]
+    else
+      assert_nil translated_spot
+    end
   end
 
   def test_render_location_conditional_append_2
@@ -282,7 +290,11 @@ module RenderTestCases
     translating_frame = ActionDispatch::ExceptionWrapper::SourceMapLocation.new(erb_btl, ex.template)
     translated_spot = translating_frame.spot(ex.cause)
 
-    assert_instance_of Integer, translated_spot[:first_column]
+    if Thread::Backtrace::Location.error_highlight_supported?
+      assert_instance_of Integer, translated_spot[:first_column]
+    else
+      assert_nil translated_spot
+    end
   end
 
   def test_render_partial
