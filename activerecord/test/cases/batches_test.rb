@@ -1125,6 +1125,15 @@ class EachTest < ActiveRecord::TestCase
     end
   end
 
+  def test_in_batches_with_limit_zero
+    posts = Post.limit(0)
+
+    assert_no_queries do
+      posts.in_batches(of: 2) { flunk "should not yield" }
+      posts.find_each(batch_size: 2) { flunk "should not yield" }
+    end
+  end
+
   def test_in_batches_update_all_with_offset_and_limit
     Post.update_all(author_id: 0)
     expected_ids = Post.order(:id).offset(1).limit(3).pluck(:id)
