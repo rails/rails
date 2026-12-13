@@ -28,10 +28,14 @@ module ActiveModel
           round_power = 10**number_of_insignificant_digits
           rounded_off_nsec = value.nsec % round_power
 
-          if rounded_off_nsec > 0
-            value.change(nsec: value.nsec - rounded_off_nsec)
-          else
+          if rounded_off_nsec == 0
             value
+          elsif value.is_a?(::Time)
+            # Much faster than #change. TimeWithZone is_a? Time and forwards
+            # #floor; DateTime has no #floor, so it still uses #change.
+            value.floor(precision)
+          else
+            value.change(nsec: value.nsec - rounded_off_nsec)
           end
         end
 
