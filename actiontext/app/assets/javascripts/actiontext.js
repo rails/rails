@@ -458,8 +458,17 @@
       }
     }
   }
+  function getProperty(object, name) {
+    return Reflect.get(Object.getPrototypeOf(object), name, object);
+  }
+  function setProperty(object, name, value) {
+    Reflect.set(Object.getPrototypeOf(object), name, value, object);
+  }
+  function callMethod(object, name, ...args) {
+    return getProperty(object, name).apply(object, args);
+  }
   function getMetaValue(name) {
-    const element = findElement(document.head, `meta[name="${name}"]`);
+    const element = findElement(getProperty(document, "head"), `meta[name="${name}"]`);
     if (element) {
       return element.getAttribute("content");
     }
@@ -469,7 +478,7 @@
       selector = root;
       root = document;
     }
-    const elements = root.querySelectorAll(selector);
+    const elements = callMethod(root, "querySelectorAll", selector);
     return toArray(elements);
   }
   function findElement(root, selector) {
@@ -477,19 +486,19 @@
       selector = root;
       root = document;
     }
-    return root.querySelector(selector);
+    return callMethod(root, "querySelector", selector);
   }
   function dispatchEvent(element, type, eventInit = {}) {
-    const {disabled: disabled} = element;
+    const disabled = getProperty(element, "disabled");
     const {bubbles: bubbles, cancelable: cancelable, detail: detail} = eventInit;
-    const event = document.createEvent("Event");
+    const event = callMethod(document, "createEvent", "Event");
     event.initEvent(type, bubbles || true, cancelable || true);
     event.detail = detail || {};
     try {
-      element.disabled = false;
-      element.dispatchEvent(event);
+      setProperty(element, "disabled", false);
+      callMethod(element, "dispatchEvent", event);
     } finally {
-      element.disabled = disabled;
+      setProperty(element, "disabled", disabled);
     }
     return event;
   }
@@ -645,14 +654,14 @@
       this.dispatch("initialize");
     }
     start(callback) {
-      const hiddenInput = document.createElement("input");
+      const hiddenInput = callMethod(document, "createElement", "input");
       hiddenInput.type = "hidden";
       hiddenInput.name = this.input.name;
       this.input.insertAdjacentElement("beforebegin", hiddenInput);
       this.dispatch("start");
       this.directUpload.create(((error, attributes) => {
         if (error) {
-          hiddenInput.parentNode.removeChild(hiddenInput);
+          callMethod(hiddenInput.parentNode, "removeChild", hiddenInput);
           this.dispatchError(error);
         } else {
           hiddenInput.value = attributes.signed_id;
@@ -784,13 +793,13 @@
   function start() {
     if (!started) {
       started = true;
-      document.addEventListener("click", didClick, true);
-      document.addEventListener("submit", didSubmitForm, true);
-      document.addEventListener("ajax:before", didSubmitRemoteElement);
+      callMethod(document, "addEventListener", "click", didClick, true);
+      callMethod(document, "addEventListener", "submit", didSubmitForm, true);
+      callMethod(document, "addEventListener", "ajax:before", didSubmitRemoteElement);
     }
   }
   function didClick(event) {
-    const button = event.target.closest("button, input");
+    const button = callMethod(event.target, "closest", "button, input");
     if (button && button.type === "submit" && button.form) {
       submitButtonsByForm.set(button.form, button);
     }
@@ -799,13 +808,13 @@
     handleFormSubmissionEvent(event);
   }
   function didSubmitRemoteElement(event) {
-    if (event.target.tagName == "FORM") {
+    if (getProperty(event.target, "tagName") == "FORM") {
       handleFormSubmissionEvent(event);
     }
   }
   function handleFormSubmissionEvent(event) {
     const form = event.target;
-    if (form.hasAttribute(processingAttribute)) {
+    if (callMethod(form, "hasAttribute", processingAttribute)) {
       event.preventDefault();
       return;
     }
@@ -813,10 +822,10 @@
     const {inputs: inputs} = controller;
     if (inputs.length) {
       event.preventDefault();
-      form.setAttribute(processingAttribute, "");
+      callMethod(form, "setAttribute", processingAttribute, "");
       inputs.forEach(disable);
       controller.start((error => {
-        form.removeAttribute(processingAttribute);
+        callMethod(form, "removeAttribute", processingAttribute);
         if (error) {
           inputs.forEach(enable);
         } else {
@@ -834,12 +843,12 @@
       button.click();
       button.disabled = disabled;
     } else {
-      button = document.createElement("input");
+      button = callMethod(document, "createElement", "input");
       button.type = "submit";
       button.style.display = "none";
-      form.appendChild(button);
+      callMethod(form, "appendChild", button);
       button.click();
-      form.removeChild(button);
+      callMethod(form, "removeChild", button);
     }
     submitButtonsByForm.delete(form);
   }
