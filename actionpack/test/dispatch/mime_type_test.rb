@@ -119,6 +119,12 @@ class MimeTypeTest < ActiveSupport::TestCase
     assert_equal expect, Mime::Type.parse(accept)
   end
 
+  test "parse commas in an unterminated quoted parameter" do
+    accept = 'text/html;parameter="text/csv, text/plain\\'
+    expect = [Mime[:html]]
+    assert_equal expect, Mime::Type.parse(accept)
+  end
+
   test "parse wildcard with arbitrary media type parameters" do
     accept = '*/*; boundary="simple"'
     expect = ["*/*"]
