@@ -1842,7 +1842,7 @@ class PersistenceTest < ActiveRecord::TestCase
 
   def test_delete_uses_query_constraints_config
     clothing_item = clothing_items(:green_t_shirt)
-    sql = capture_sql { clothing_item.delete }.second
+    sql = capture_sql { clothing_item.delete }.first
     assert_match(/WHERE .*clothing_type/, sql)
     assert_match(/WHERE .*color/, sql)
   end
@@ -1863,14 +1863,14 @@ class PersistenceTest < ActiveRecord::TestCase
 
     sql = nil
     assert_difference -> { topic.reload.replies_count }, +1 do
-      sql = capture_sql { topic.increment!(:replies_count) }.second
+      sql = capture_sql { topic.increment!(:replies_count) }.first
     end
     assert_match(/WHERE .*author_name/, sql)
     assert_match(/WHERE .*id/, sql)
 
     sql = nil
     assert_difference -> { topic.reload.replies_count }, -1 do
-      sql = capture_sql { topic.decrement!(:replies_count) }.second
+      sql = capture_sql { topic.decrement!(:replies_count) }.first
     end
     assert_match(/WHERE .*author_name/, sql)
     assert_match(/WHERE .*id/, sql)

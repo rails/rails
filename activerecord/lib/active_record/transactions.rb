@@ -422,11 +422,11 @@ module ActiveRecord
     end
 
     def delete # :nodoc:
-      with_transaction_returning_status { super }
+      with_rollback_state_remembered { super }
     end
 
     def increment!(*, **) # :nodoc:
-      with_transaction_returning_status { super }
+      with_rollback_state_remembered { super }
     end
 
     def before_committed! # :nodoc:
@@ -501,6 +501,22 @@ module ActiveRecord
         @_last_transaction_return_status = nil
         @_committed_already_called = nil
         @_new_record_before_last_commit = nil
+      end
+
+      # `delete` and `increment!` are single statements that run no callbacks,
+      # so unlike `save`/`destroy`/`touch` they don't need an implicit
+      # transaction (and its savepoint) of their own. But when they run inside
+      # a surrounding transaction that later rolls back, the state they changed
+      # in memory (`destroyed?`, frozen, `lock_version`) must be restored, so
+      # remember it and enroll in that transaction like `save` does.
+      def with_rollback_state_remembered
+        self.class.with_connection do |connection|
+          if connection.transaction_open?
+            add_to_transaction(has_transactional_callbacks?)
+            remember_transaction_record_state
+          end
+          yield
+        end
       end
 
       # Save the new record state and id of a record so it can be restored later if a transaction fails.
