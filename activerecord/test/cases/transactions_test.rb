@@ -365,6 +365,21 @@ class TransactionTest < ActiveRecord::TestCase
     assert_equal topic.title, topic.reload.title
   end
 
+  def test_rolled_back_delete_restores_the_record
+    topic = topics(:fifth)
+
+    ActiveRecord::Base.transaction do
+      topic.delete
+      raise ActiveRecord::Rollback
+    end
+
+    assert Topic.exists?(topic.id)
+    assert_not_predicate topic, :destroyed?
+    assert_not_predicate topic, :frozen?
+    assert topic.update(title: "Ruby on Rails")
+    assert_equal "Ruby on Rails", topic.reload.title
+  end
+
   def test_rollback_dirty_changes_then_retry_save_on_new_record
     topic = Topic.new(title: "Ruby on Rails")
 
