@@ -339,6 +339,15 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_nothing_raised { Topic.order(:author_name, :id).distinct_on(:author_name).cache_key }
   end
 
+  def test_cache_version_with_distinct_on_and_select
+    Topic.with(collection_cache_versioning: true) do
+      relation = Topic.order(:author_name, :id).distinct_on(:author_name)
+
+      assert_equal relation.cache_version, relation.select(:id, :author_name).cache_version
+      assert_equal relation.limit(2).cache_version, relation.select(:id, :author_name).limit(2).cache_version
+    end
+  end
+
   def test_first_with_distinct_on_and_no_order
     posts = Post.distinct_on(:author_id).to_a.sort_by(&:id)
 

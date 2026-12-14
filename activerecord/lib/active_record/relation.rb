@@ -497,7 +497,9 @@ module ActiveRecord
         end
       else
         collection = if distinct_on_values.any?
-          distinct_on_subquery
+          # The timestamp column doesn't have to be in a custom select, and
+          # the select doesn't change which rows DISTINCT ON keeps.
+          except(:select).distinct_on_subquery
         elsif eager_loading?
           apply_join_dependency
         else
