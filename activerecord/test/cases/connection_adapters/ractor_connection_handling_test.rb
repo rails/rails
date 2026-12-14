@@ -286,6 +286,7 @@ module ActiveRecord
               assert_raises(ActiveRecord::TransactionIsolationError) do
                 pool.with_pool_transaction_isolation_level(:read_committed, true) { }
               end
+              assert_equal :serializable, pool.pool_transaction_isolation_level
             end
           end
         end
