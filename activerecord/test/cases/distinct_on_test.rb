@@ -108,6 +108,18 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal Post.distinct.pluck(:author_id).sort, Post.order(:author_id, :id).distinct_on(:author_id).pluck(:author_id)
   end
 
+  def test_pluck_and_pick_aggregates_with_distinct_on
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids
+
+    assert_equal [ids.size], relation.pluck(Arel.sql("COUNT(*)"))
+    assert_equal [[ids.size, ids.max]], relation.pluck(Arel.sql("COUNT(*)"), Arel.sql("MAX(posts.id)"))
+    assert_equal ids.max, relation.pick(Arel.sql("MAX(posts.id)"))
+    assert_equal ids.min, relation.pick(Post.arel_table[:id].minimum)
+    assert_equal relation.to_a.group_by(&:type).transform_values(&:size).sort,
+      relation.group(:type).pluck(:type, Arel.sql("COUNT(*)")).sort
+  end
+
   def test_count_with_distinct_on
     assert_equal Post.distinct.count(:author_id) + (Post.where(author_id: nil).exists? ? 1 : 0),
       Post.order(:author_id, :id).distinct_on(:author_id).count
