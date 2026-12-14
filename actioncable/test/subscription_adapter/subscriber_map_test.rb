@@ -70,6 +70,46 @@ class SubscriberMapTest < ActionCable::TestCase
     assert_empty received
   end
 
+  test "broadcast passes the payload String to subscribers other than fastlane subscribers" do
+    setup_subscription_map
+    payload = %({"foo":"bar"})
+    received = []
+    @subscription_map.add_subscriber("channel", ->(message) { received << message }, nil)
+    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new { |message| received << message.encoded_for("id") }, nil)
+
+    @subscription_map.broadcast("channel", payload)
+
+    assert_same payload, received.first
+    assert_equal({ "identifier" => "id", "message" => { "foo" => "bar" } }, ActiveSupport::JSON.decode(received.last))
+  end
+
+  test "fastlane subscriber called with a String encodes it" do
+    received = []
+    subscriber = ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new { |message| received << message.encoded_for("id") }
+
+    subscriber.call(%({"foo":"bar"}))
+
+    assert_equal({ "identifier" => "id", "message" => { "foo" => "bar" } }, ActiveSupport::JSON.decode(received.first))
+  end
+
+  test "broadcast encodes a message once per identifier" do
+    setup_subscription_map
+    received = []
+    received2 = []
+    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new { |message| received << message.encoded_for("id-1") }, nil)
+    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new { |message| received << message.encoded_for("id-1") }, nil)
+    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new { |message| received2 << message.encoded_for("id-2") }, nil)
+
+    @subscription_map.broadcast("channel", %({"foo":"bar"}))
+
+    assert_equal 2, received.size
+    assert_same received[0], received[1]
+    assert_equal 1, received2.size
+
+    assert_equal({ "identifier" => "id-1", "message" => { "foo" => "bar" } }, ActiveSupport::JSON.decode(received[0]))
+    assert_equal({ "identifier" => "id-2", "message" => { "foo" => "bar" } }, ActiveSupport::JSON.decode(received2[0]))
+  end
+
   private
     def setup_subscription_map
       @subscription_map = ActionCable::SubscriptionAdapter::SubscriberMap.new

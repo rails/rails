@@ -1,3 +1,8 @@
+*   Decode a broadcast once and encode it once per channel identifier, rather
+    than once per subscriber, for streams without a callback or coder.
+
+    *Vladimir Dementyev*
+
 *   Add a pub/sub channel again for its next subscriber when the adapter
     raised while adding it.
 

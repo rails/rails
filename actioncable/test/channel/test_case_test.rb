@@ -138,6 +138,13 @@ class StreamsTestChannelTest < ActionCable::Channel::TestCase
 
     assert_no_streams
   end
+
+  def test_stream_callback_transmits
+    subscribe
+    testserver.streams["test_0"].each { |callback| callback.call(%({"text":"hello"})) }
+
+    assert_equal [{ "text" => "hello" }], transmissions
+  end
 end
 
 class SymbolStreamsTestChannel < ActionCable::Channel::Base
