@@ -160,15 +160,11 @@ class TransactionIsolationTest < ActiveRecord::TestCase
     end
 
     test "with_transaction_isolation_level cannot be changed within the block" do
-      Tag.transaction do
-        assert_raises(ActiveRecord::TransactionIsolationError) do
-          ActiveRecord.with_transaction_isolation_level(:repeatable_read) do
-            Tag.transaction do
-              ActiveRecord.with_transaction_isolation_level(:serializable) do
-                assert_raises do
-                  Tag.create!(name: "some tag")
-                end
-              end
+      ActiveRecord.with_transaction_isolation_level(:repeatable_read) do
+        Tag.transaction do
+          ActiveRecord.with_transaction_isolation_level(:serializable) do
+            assert_raises(ActiveRecord::TransactionIsolationError) do
+              Tag.create!(name: "some tag")
             end
           end
         end
