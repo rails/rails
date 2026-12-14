@@ -386,7 +386,7 @@ if ActiveRecord::Base.lease_connection.supports_foreign_keys?
 
         def test_add_foreign_key_with_non_existent_to_table_raises
           e = assert_raises StatementInvalid do
-            @connection.add_foreign_key :missions, :rockets
+            @connection.add_foreign_key :astronauts, :missions, column: "rocket_id"
           end
           assert_match(/missions/, e.message)
         end
