@@ -244,7 +244,7 @@ module Arel # :nodoc: all
         # DISTINCT ON expressions: the rows kept for each group would depend on
         # the database.
         def check_distinct_on_order(partitions, orders)
-          orders = orders.flat_map { |order| String === order ? split_sql_order(order) : order }
+          orders = orders.flat_map { |order| String === order ? split_sql_list(order) : order }
           leading = orders.first(partitions.size).map { |order| distinct_on_expression(order) }
           expected = partitions.map { |partition| distinct_on_expression(partition) }
 
@@ -253,13 +253,16 @@ module Arel # :nodoc: all
           end
         end
 
-        # Splits an order given as SQL on the commas outside of parentheses and
-        # quoted strings.
-        def split_sql_order(sql)
-          depth, quoted = 0, false
+        # Splits an order or a list of columns given as SQL on the commas outside
+        # of parentheses and quotes.
+        def split_sql_list(sql)
+          depth, quoted = 0, nil
           sql.each_char.slice_when do |char, _|
-            quoted = !quoted if char == "'"
-            unless quoted
+            if quoted
+              quoted = nil if char == quoted
+            elsif char == "'" || char == '"' || char == "`"
+              quoted = char
+            else
               depth += 1 if char == "("
               depth -= 1 if char == ")"
             end
@@ -299,6 +302,11 @@ module Arel # :nodoc: all
               [[projection, column_alias(projection.name)]]
             end
           when String
+            columns = split_sql_list(projection)
+            if columns.many?
+              return columns.flat_map { |column| distinct_on_projections(Nodes::SqlLiteral.new(column.strip), core) }
+            end
+
             case projection
             when "*"
               unless Table === core.from && core.source.right.empty?

@@ -49,6 +49,26 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal ["id", "author_id"], Post.select(:id, :author_id).order(:author_id).distinct_on(:author_id).first.attributes.keys
   end
 
+  def test_distinct_on_with_several_columns_in_one_string
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    expected = relation.select(:id, :title).map(&:attributes)
+    quoted_columns = ["posts.id", "posts.title"].map { |column| Post.lease_connection.quote_table_name(column) }
+
+    assert_equal expected, relation.select("id, title").map(&:attributes)
+    assert_equal expected, relation.select("posts.id,posts.title").map(&:attributes)
+    assert_equal expected, relation.select(quoted_columns.join(", ")).map(&:attributes)
+    assert_equal expected.map(&:values), relation.pluck(Arel.sql("id, title"))
+  end
+
+  def test_distinct_on_with_several_expressions_in_one_string
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    quoted_alias = Post.lease_connection.quote_column_name("a,b")
+    post = relation.select("id, COALESCE(title, body) AS heading, 'c,d' AS #{quoted_alias}").first
+
+    assert_equal ["id", "heading", "a,b"], post.attributes.keys
+    assert_equal [relation.first.title, "c,d"], [post.heading, post["a,b"]]
+  end
+
   def test_distinct_on_with_aliased_select
     post = Post.select(:author_id, "title AS heading").order(:author_id, :id).distinct_on(:author_id).first
 
