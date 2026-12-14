@@ -170,7 +170,7 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
         def test_added_check_constraint_ensures_valid_values
           @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
 
-          assert_raises(ActiveRecord::StatementInvalid) do
+          assert_raises(ActiveRecord::CheckViolation) do
             Trade.create(quantity: -1)
           end
         end
@@ -181,7 +181,7 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
 
             @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", validate: false
 
-            assert_raises(ActiveRecord::StatementInvalid) do
+            assert_raises(ActiveRecord::CheckViolation) do
               Trade.create(quantity: -1)
             end
           end

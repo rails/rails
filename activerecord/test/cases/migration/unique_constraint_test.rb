@@ -142,7 +142,7 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
 
           section = Section.create!(position: 1)
 
-          assert_raises(ActiveRecord::StatementInvalid) do
+          assert_raises(ActiveRecord::RecordNotUnique) do
             Section.transaction(requires_new: true) do
               Section.create!(position: 1)
               section.update!(position: 2)
