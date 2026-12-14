@@ -401,6 +401,37 @@ class TransactionTest < ActiveRecord::TestCase
     assert_not_predicate movie, :persisted?
   end
 
+  def test_non_model_transaction_records_are_committed_alongside_models
+    hook = Class.new do
+      attr_reader :before_committed, :committed
+
+      def before_committed! = @before_committed = true
+      def committed!(*) = @committed = true
+      def rolledback!(*); end
+      def trigger_transactional_callbacks? = true
+    end
+
+    [true, false].each do |before_committed_on_all_records|
+      original = ActiveRecord.before_committed_on_all_records
+      ActiveRecord.before_committed_on_all_records = before_committed_on_all_records
+
+      first, second = hook.new, hook.new
+      Topic.transaction do
+        Topic.lease_connection.add_transaction_record(first)
+        topics(:first).touch
+        Topic.lease_connection.add_transaction_record(second)
+        topics(:second).touch
+      end
+
+      [first, second].each do |record|
+        assert record.before_committed
+        assert record.committed
+      end
+    ensure
+      ActiveRecord.before_committed_on_all_records = original
+    end
+  end
+
   def test_raise_after_destroy
     assert_not_predicate @first, :frozen?
 
