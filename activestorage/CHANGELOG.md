@@ -1,3 +1,15 @@
+*   Discard `ActiveStorage::AnalyzeJob` when the blob's file is missing.
+
+    Analysis of a blob whose file is no longer in the service can never
+    succeed, but the job retried it. `AnalyzeJob` now discards on
+    `ActiveStorage::FileNotFoundError`, as `MirrorJob` does.
+
+    `S3Service` now raises `ActiveStorage::FileNotFoundError` from a streaming
+    download whose object is deleted after the download starts, instead of
+    `Aws::S3::Errors::NoSuchKey` or `Aws::S3::Errors::NotFound`.
+
+    *Yaroslav Shmarov*
+
 *   Keep named elements on the page from breaking Active Storage direct uploads.
 
     A named element such as `<img name="head">` on the page, or an
