@@ -197,7 +197,7 @@ module ActionCable
           # Channels that override transmit get every broadcast through it, decoded
           # for each subscriber.
           if !coder && method(:transmit).owner == ActionCable::Channel::Base
-            return fastlane_stream_handler(broadcasting)
+            return broadcast_stream_handler(broadcasting)
           end
 
           coder ||= ActiveSupport::JSON
@@ -207,10 +207,10 @@ module ActionCable
         # Transmits like the default stream handler, with the same debug log and
         # `transmit.action_cable` event, but decodes a broadcast once and encodes it
         # once per channel identifier rather than once per subscriber.
-        def fastlane_stream_handler(broadcasting)
+        def broadcast_stream_handler(broadcasting)
           via = "streamed from #{broadcasting}"
 
-          SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new do |message|
+          SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new do |message|
             instrument_transmit(message.decoded, via) do
               connection.raw_transmit message.encoded_for(@identifier)
             end
