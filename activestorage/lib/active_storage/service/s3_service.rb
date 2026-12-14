@@ -224,6 +224,8 @@ module ActiveStorage
           yield object.get(range: "bytes=#{offset}-#{offset + chunk_size - 1}").body.string.force_encoding(Encoding::BINARY)
           offset += chunk_size
         end
+      rescue Aws::S3::Errors::NoSuchKey, Aws::S3::Errors::NotFound
+        raise ActiveStorage::FileNotFoundError
       end
 
       def custom_metadata_headers(metadata)
