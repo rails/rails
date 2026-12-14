@@ -428,6 +428,17 @@ module ActiveRecord
       with_transaction_returning_status { super }
     end
 
+    def delete # :nodoc:
+      # A single statement without callbacks doesn't need a transaction of its own.
+      self.class.with_connection do |connection|
+        if connection.transaction_open?
+          add_to_transaction(has_transactional_callbacks?)
+          remember_transaction_record_state
+        end
+        super
+      end
+    end
+
     def before_committed! # :nodoc:
       _run_before_commit_callbacks
     end
