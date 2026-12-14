@@ -92,6 +92,15 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal [relation.first.title, relation.first.body], [post.heading, post["a b"]]
   end
 
+  def test_distinct_on_with_expression_aliases_without_as
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    is_post = "CASE WHEN type = 'Post' THEN 1 ELSE 0 END"
+
+    assert_equal relation.select("id, LOWER(title) AS lt").map(&:attributes), relation.select("id, LOWER(title) lt").map(&:attributes)
+    assert_equal relation.select("id, #{is_post} AS is_post").map(&:attributes), relation.select("id, #{is_post} is_post").map(&:attributes)
+    assert_equal relation.select("id, #{is_post} AS is_post").map(&:attributes), relation.select("id, case when type = 'Post' then 1 else 0 end is_post").map(&:attributes)
+  end
+
   def test_distinct_on_with_table_star_select
     relation = Post.order(:author_id, :id).distinct_on(:author_id)
 

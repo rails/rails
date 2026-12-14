@@ -320,6 +320,9 @@ module Arel # :nodoc: all
               [[Nodes::SqlLiteral.new($1), Nodes::SqlLiteral.new($2)]]
             when /\A((?:["`]?\w+["`]?\.)?["`]?\w+["`]?)\s+(\w+)\z/
               [[Nodes::SqlLiteral.new($1), column_alias($2)]]
+            when /\A(.*(?:\)|\bEND))\s+(?!END\z)(\w+|"(?:[^"]|"")+"|`(?:[^`]|``)+`)\z/im
+              # An alias without AS after a function call or a CASE expression.
+              [[Nodes::SqlLiteral.new($1), Nodes::SqlLiteral.new($2)]]
             when /\A(?:\S+\.)?["`]?(\w+)["`]?\z/
               [[projection, column_alias($1)]]
             else
