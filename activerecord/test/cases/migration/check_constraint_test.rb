@@ -9,6 +9,8 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
       class CheckConstraintTest < ActiveRecord::TestCase
         include SchemaDumpingHelper
 
+        self.use_transactional_tests = false
+
         class Trade < ActiveRecord::Base
         end
 
