@@ -97,6 +97,10 @@ module ActionCable
         @transmissions << data.with_indifferent_access
       end
 
+      def raw_transmit(data)
+        transmit ActiveSupport::JSON.decode(data)
+      end
+
       def close
         @closed = true
       end

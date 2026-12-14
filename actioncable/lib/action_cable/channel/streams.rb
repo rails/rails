@@ -194,7 +194,9 @@ module ActionCable
         # May be overridden to change the default stream handling behavior which decodes
         # JSON and transmits to the client.
         def default_stream_handler(broadcasting, coder:)
-          if connection.config.fastlane_broadcasts_enabled && !coder
+          # Channels that override transmit get every broadcast through it, decoded
+          # for each subscriber.
+          if !coder && method(:transmit).owner == ActionCable::Channel::Base
             return fastlane_stream_handler(broadcasting)
           end
 
@@ -202,13 +204,16 @@ module ActionCable
           stream_transmitter stream_decoder(coder: coder), broadcasting: broadcasting
         end
 
-        # Optimized stream handler that simply retransmits the message without
-        # encoding/decoding or instrumenting.
-        #
-        # May be overridden to add instrumentation, logging, etc.
-        def fastlane_stream_handler(_broadcasting)
+        # Transmits like the default stream handler, with the same debug log and
+        # `transmit.action_cable` event, but decodes a broadcast once and encodes it
+        # once per channel identifier rather than once per subscriber.
+        def fastlane_stream_handler(broadcasting)
+          via = "streamed from #{broadcasting}"
+
           SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new do |message|
-            connection.raw_transmit message.encoded_for(@identifier)
+            instrument_transmit(message.decoded, via) do
+              connection.raw_transmit message.encoded_for(@identifier)
+            end
           end
         end
 

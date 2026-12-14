@@ -245,6 +245,12 @@ module ActionCable
         # wrapped in a JSON envelope with the proper channel identifier marked as the
         # recipient.
         def transmit(data, via: nil) # :doc:
+          instrument_transmit(data, via) do
+            connection.transmit identifier: @identifier, message: data
+          end
+        end
+
+        def instrument_transmit(data, via, &block) # :nodoc:
           logger.debug do
             status = "#{self.class.name} transmitting #{data.inspect.truncate(300)}"
             status += " (via #{via})" if via
@@ -252,9 +258,7 @@ module ActionCable
           end
 
           payload = { channel_class: self.class.name, data: data, via: via }
-          ActiveSupport::Notifications.instrument("transmit.action_cable", payload) do
-            connection.transmit identifier: @identifier, message: data
-          end
+          ActiveSupport::Notifications.instrument("transmit.action_cable", payload, &block)
         end
 
         def ensure_confirmation_sent # :doc:

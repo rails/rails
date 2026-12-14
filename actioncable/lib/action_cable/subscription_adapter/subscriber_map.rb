@@ -17,9 +17,14 @@ module ActionCable
           @encoded = Concurrent::Map.new
         end
 
+        def decoded
+          @decoded = ActiveSupport::JSON.decode(@payload) unless defined?(@decoded)
+          @decoded
+        end
+
         def encoded_for(identifier)
           @encoded.compute_if_absent(identifier) do
-            ActiveSupport::JSON.encode({ identifier: identifier, message: ActiveSupport::JSON.decode(@payload) })
+            ActiveSupport::JSON.encode({ identifier: identifier, message: decoded })
           end
         end
       end

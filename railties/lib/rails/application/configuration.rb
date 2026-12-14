@@ -409,10 +409,6 @@ module Rails
             active_support.message_serializer = :json
           end
 
-          if respond_to?(:action_cable)
-            action_cable.fastlane_broadcasts_enabled = true
-          end
-
           ActiveSupport.raise_on_invalid_time_zone_parse = true
         else
           raise "Unknown version #{target_version.to_s.inspect}"

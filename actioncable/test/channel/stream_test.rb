@@ -77,8 +77,8 @@ module ActionCable::StreamTests
       connection = Connection.new(server, socket)
       pubsub = Minitest::Mock.new server.pubsub
 
-      pubsub.expect(:subscribe, nil, ["channel", Proc, Proc])
-      pubsub.expect(:unsubscribe, nil, ["channel", Proc])
+      pubsub.expect(:subscribe, nil, ["channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber, Proc])
+      pubsub.expect(:unsubscribe, nil, ["channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber])
 
       server.stub(:pubsub, pubsub) do
         channel = SymbolChannel.new connection, ""
@@ -94,7 +94,7 @@ module ActionCable::StreamTests
       connection = Connection.new(server, socket)
       pubsub = Minitest::Mock.new server.pubsub
 
-      pubsub.expect(:subscribe, nil, ["action_cable:stream_tests:chat:Room#1-Campfire", Proc, Proc])
+      pubsub.expect(:subscribe, nil, ["action_cable:stream_tests:chat:Room#1-Campfire", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber, Proc])
 
       channel = ChatChannel.new connection, ""
       channel.subscribe_to_channel
@@ -110,7 +110,7 @@ module ActionCable::StreamTests
       connection = Connection.new(server, socket)
       pubsub = Minitest::Mock.new server.pubsub
 
-      pubsub.expect(:subscribe, nil, ["action_cable:stream_tests:chat:Room#1-Campfire", Proc, Proc])
+      pubsub.expect(:subscribe, nil, ["action_cable:stream_tests:chat:Room#1-Campfire", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber, Proc])
 
       channel = ChatChannel.new connection, ""
       channel.subscribe_to_channel
@@ -374,6 +374,17 @@ module ActionCable::StreamTests
     def self.decode(val) = ActiveSupport::JSON.decode(val).merge("test" => true)
   end
 
+  class TransmitOverrideChannel < ActionCable::Channel::Base
+    def subscribed
+      stream_from "main_room"
+    end
+
+    private
+      def transmit(data, via: nil)
+        super({ "wrapped" => data }, via: via)
+      end
+  end
+
   class WrappedStreamHandlerChannel < ActionCable::Channel::Base
     class << self
       def received = @@received ||= []
@@ -496,8 +507,7 @@ module ActionCable::StreamTests
       end
     end
 
-    test "stream_handler override receives the payload String with fastlane broadcasts" do
-      server.config.fastlane_broadcasts_enabled = true
+    test "stream_handler override receives the payload String" do
       WrappedStreamHandlerChannel.received.clear
 
       run_in_eventmachine do
@@ -556,9 +566,7 @@ module ActionCable::StreamTests
       end
     end
 
-    test "fastlane broadcasts deliver the pre-encoded message without going through transmit" do
-      server.config.fastlane_broadcasts_enabled = true
-
+    test "broadcasts to the default handler are encoded once per channel identifier" do
       run_in_eventmachine do
         open_connection
         receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
@@ -576,55 +584,80 @@ module ActionCable::StreamTests
       end
     end
 
-    test "fastlane broadcasts don't emit transmit.action_cable" do
-      server.config.fastlane_broadcasts_enabled = true
+    test "broadcasts to the default handler emit transmit.action_cable for each subscriber" do
+      run_in_eventmachine do
+        open_connection
+        receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
+        wait_for_async
+
+        notification = assert_notification("transmit.action_cable", channel_class: MultiChatChannel.name, data: { "foo" => "bar" }, via: "streamed from main_room") do
+          server.broadcast "main_room", { foo: "bar" }
+          wait_for_async
+        end
+        assert_not_nil notification
+      end
+    end
+
+    test "broadcasts to the default handler log the transmission" do
+      log = StringIO.new
+
+      run_in_eventmachine do
+        open_connection
+        socket.instance_variable_set(:@logger, ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new(log)))
+        @connection = Connection.new(@server, @socket)
+        receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
+        wait_for_async
+
+        server.broadcast "main_room", { foo: "bar" }
+        wait_for_async
+      end
+
+      assert_includes log.string, "#{MultiChatChannel.name} transmitting #{{ "foo" => "bar" }.inspect} (via streamed from main_room)"
+    end
+
+    test "transmit override receives broadcasts to the default handler" do
+      run_in_eventmachine do
+        open_connection
+        receive(command: "subscribe", channel: TransmitOverrideChannel.name, identifiers: {})
+        wait_for_async
+
+        server.broadcast "main_room", { foo: "bar" }
+        wait_for_async
+
+        assert_equal({ "wrapped" => { "foo" => "bar" } }, socket.last_transmission.fetch("message"))
+      end
+    end
+
+    test "user handler receives a plain String broadcast from an adapter without SubscriberMap" do
+      @server = TestServer.new(subscription_adapter: PlainStringAdapter)
+
+      run_in_eventmachine do
+        open_connection
+        receive(command: "subscribe", channel: UserHandlerChannel.name, identifiers: {})
+        wait_for_async
+
+        server.broadcast "test_handler", { foo: "bar" }
+        wait_for_async
+
+        assert_equal({ "msg" => %({"foo":"bar"}) }, socket.last_transmission.fetch("message"))
+      end
+    end
+
+    test "default handler transmits a plain String broadcast from an adapter without SubscriberMap" do
+      @server = TestServer.new(subscription_adapter: PlainStringAdapter)
 
       run_in_eventmachine do
         open_connection
         receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
         wait_for_async
 
-        assert_no_notifications("transmit.action_cable") do
-          server.broadcast "main_room", { foo: "bar" }
-          wait_for_async
-        end
-      end
-    end
+        server.broadcast "main_room", { foo: "bar" }
+        wait_for_async
 
-    [false, true].each do |fastlane|
-      test "user handler receives a plain String broadcast from an adapter without SubscriberMap with fastlane broadcasts #{fastlane ? "enabled" : "disabled"}" do
-        @server = TestServer.new(subscription_adapter: PlainStringAdapter)
-        server.config.fastlane_broadcasts_enabled = fastlane
-
-        run_in_eventmachine do
-          open_connection
-          receive(command: "subscribe", channel: UserHandlerChannel.name, identifiers: {})
-          wait_for_async
-
-          server.broadcast "test_handler", { foo: "bar" }
-          wait_for_async
-
-          assert_equal({ "msg" => %({"foo":"bar"}) }, socket.last_transmission.fetch("message"))
-        end
-      end
-
-      test "default handler transmits a plain String broadcast from an adapter without SubscriberMap with fastlane broadcasts #{fastlane ? "enabled" : "disabled"}" do
-        @server = TestServer.new(subscription_adapter: PlainStringAdapter)
-        server.config.fastlane_broadcasts_enabled = fastlane
-
-        run_in_eventmachine do
-          open_connection
-          receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
-          wait_for_async
-
-          server.broadcast "main_room", { foo: "bar" }
-          wait_for_async
-
-          assert_equal(
-            { "identifier" => { channel: MultiChatChannel.name }.to_json, "message" => { "foo" => "bar" } },
-            socket.last_transmission
-          )
-        end
+        assert_equal(
+          { "identifier" => { channel: MultiChatChannel.name }.to_json, "message" => { "foo" => "bar" } },
+          socket.last_transmission
+        )
       end
     end
 

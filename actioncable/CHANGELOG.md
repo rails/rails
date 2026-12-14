@@ -1,13 +1,8 @@
-*   Add `config.action_cable.fastlane_broadcasts_enabled` to encode a broadcast
-    once per channel identifier instead of once per subscriber.
-
-    Streams without a callback or coder send the broadcast payload without
-    decoding and re-encoding it for each subscriber, and don't emit the
-    `transmit.action_cable` notification.
-
-    Enabled by default with `config.load_defaults 8.2`.
+*   Decode a broadcast once and encode it once per channel identifier, rather
+    than once per subscriber, for streams without a callback or coder.
 
     *Vladimir Dementyev*
+
 *   Add a pub/sub channel again for its next subscriber when the adapter
     raised while adding it.
 
