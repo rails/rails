@@ -101,6 +101,21 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal relation.select("id, #{is_post} AS is_post").map(&:attributes), relation.select("id, case when type = 'Post' then 1 else 0 end is_post").map(&:attributes)
   end
 
+  def test_distinct_on_with_star_from_a_subquery_raises_error
+    relation = Post.from(Post.select(:id, :author_id), :posts).order(:author_id, :id).distinct_on(:author_id)
+
+    if Post.lease_connection.visitor.send(:emulate_distinct_on?, relation.arel.ast)
+      error = assert_raises(ArgumentError) { relation.to_a }
+      assert_match(/select the columns explicitly/, error.message)
+      assert_raises(ArgumentError) { relation.select("*").to_a }
+      assert_raises(ArgumentError) { relation.select("posts.*").to_a }
+    else
+      assert_equal relation.select(:id, :author_id).map(&:attributes), relation.map(&:attributes)
+    end
+
+    assert_equal relation.select(:id, :author_id).map(&:id), Post.order(:author_id, :id).distinct_on(:author_id).ids
+  end
+
   def test_distinct_on_with_table_star_select
     relation = Post.order(:author_id, :id).distinct_on(:author_id)
 

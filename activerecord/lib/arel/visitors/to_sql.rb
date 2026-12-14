@@ -298,6 +298,7 @@ module Arel # :nodoc: all
             [[projection.left, projection.right]]
           when Attributes::Attribute
             if projection.name == "*"
+              check_distinct_on_star_source(core, projection.relation.name)
               distinct_on_columns(projection.relation)
             else
               [[projection, column_alias(projection.name)]]
@@ -310,11 +311,13 @@ module Arel # :nodoc: all
 
             case projection
             when "*"
+              check_distinct_on_star_source(core, core.from.try(:name))
               unless Table === core.from && core.source.right.empty?
                 raise ArgumentError, "Cannot emulate DISTINCT ON with SELECT * over several tables, select the columns explicitly"
               end
               distinct_on_columns(core.from)
             when /\A(?:["`]?(\w+)["`]?\.)\*\z/
+              check_distinct_on_star_source(core, $1)
               distinct_on_columns(Table.new(name: $1))
             when /\A(.+)\s+AS\s+(\w+|"(?:[^"]|"")+"|`(?:[^`]|``)+`)\z/im
               [[Nodes::SqlLiteral.new($1), Nodes::SqlLiteral.new($2)]]
@@ -330,6 +333,15 @@ module Arel # :nodoc: all
             end
           else
             [[projection, column_alias(compile(projection))]]
+          end
+        end
+
+        # The columns of * come from the schema of the table it names, which a
+        # subquery in FROM with the same name doesn't have to select.
+        def check_distinct_on_star_source(core, name)
+          from = core.from
+          if Nodes::TableAlias === from && !(Table === from.relation) && from.name.to_s == name.to_s
+            raise ArgumentError, "Cannot emulate DISTINCT ON with SELECT * from a subquery, select the columns explicitly"
           end
         end
 
