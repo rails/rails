@@ -1,3 +1,17 @@
+*   Add load hooks for all Active Storage job classes.
+
+    Applications can now use the lazy load hook system to extend Active Storage
+    jobs without eager loading them, e.g. to register additional retry or
+    discard handlers:
+
+    ```ruby
+    ActiveSupport.on_load(:active_storage_create_variants_job) do
+      discard_on Vips::Error
+    end
+    ```
+
+    *Chedli Bourguiba*
+
 *   Return 404 from the representation controllers when the original file is missing.
 
     Generating a variant or preview downloads the original. When the file was
