@@ -50,9 +50,10 @@ module ActionDispatch
           req.path_parameters = tmp_params
           req.route_uri_pattern = route.path.spec.to_s
 
-          _, headers, _ = response = route.app.serve(req)
+          _, headers, body = response = route.app.serve(req)
 
           if "pass" == headers[Constants::X_CASCADE]
+            body.close if body.respond_to?(:close)
             req.script_name     = script_name
             req.path_info       = path_info
             req.path_parameters = set_params
