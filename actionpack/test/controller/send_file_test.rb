@@ -69,6 +69,12 @@ class SendFileController < ActionController::Base
     send_data "foo", options
   end
 
+  def test_send_file_headers_with_null_byte_filename
+    options = { filename: "invoice\u0000.pdf" }
+    options[:type] = :csv if params[:with_type]
+    send_data "foo", options
+  end
+
   def data
     send_data(file_data, options)
   end
@@ -185,6 +191,14 @@ class SendFileTest < ActionController::TestCase
       get __method__, params: { filename: filename }
       assert_equal expected_type, response.content_type
     end
+  end
+
+  def test_send_file_headers_with_null_byte_filename
+    without_type = assert_raise(ArgumentError) { get __method__ }
+    assert_equal %q(invalid :filename option: "invoice\u0000.pdf"), without_type.message
+
+    with_type = assert_raise(ArgumentError) { get __method__, params: { with_type: true } }
+    assert_equal %q(invalid :filename option: "invoice\u0000.pdf"), with_type.message
   end
 
   def test_send_file_with_default_content_disposition_header

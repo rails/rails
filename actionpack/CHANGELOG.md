@@ -1,3 +1,13 @@
+*   `send_data` and `send_file` raise an `ArgumentError` naming the invalid
+    `:filename` when it contains a null byte, whether or not `:type` is given.
+
+    Previously a null byte in `:filename` raised a low-level `path name
+    contains null byte` error while inferring the content type from the
+    filename extension, but only when `:type` was omitted; with `:type` the
+    same `:filename` was accepted.
+
+    *Gannon McGibbon*
+
 *   On Ruby 3.4 and 4.0, the debug exceptions page highlights the error
     location only when the prism gem in the bundle is the version shipped
     with Ruby.
