@@ -120,6 +120,7 @@ class Post < ActiveRecord::Base
   }, class_name: "VerySpecialComment"
   has_many :special_comments
   has_many :special_comments_except_sub, -> { where.not(type: "SubSpecialComment") }, class_name: "SpecialComment"
+  has_many :special_comments_unscoping_type, -> { unscope(where: :type) }, class_name: "SpecialComment"
   has_many :nonexistent_comments, -> { where "comments.id < 0" }, class_name: "Comment"
 
   has_many :special_comments_ratings, through: :special_comments, source: :ratings

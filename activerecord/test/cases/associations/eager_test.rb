@@ -642,6 +642,25 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal [ratings(:special_comment_rating)], assert_no_queries { post.special_comments_except_sub_ratings.to_a }
   end
 
+  def test_preloading_sti_keeps_unscoped_type_condition_of_association_scope
+    post = Post.create!(title: "TITLE", body: "BODY")
+    comments = [Comment.create!(post: post, body: "TEST"), SpecialComment.create!(post: post, body: "TEST")]
+    post_with_preload = Post.preload(:special_comments_unscoping_type).find(post.id)
+
+    assert_equal comments.map(&:id), post.special_comments_unscoping_type.map(&:id).sort
+    assert_equal comments.map(&:id), assert_no_queries { post_with_preload.special_comments_unscoping_type.map(&:id).sort }
+  end
+
+  def test_preloading_through_sti_keeps_type_condition_of_through_scope
+    author = authors(:david)
+    sub_sti_post = SubStiPost.create!(author: author, title: "TITLE", body: "BODY")
+    comment = SpecialComment.create!(post: sub_sti_post, body: "TEST")
+    author_with_preload = Author.preload(:sub_sti_post_special_comments).find(author.id)
+
+    assert_equal [comment], author.sub_sti_post_special_comments.to_a
+    assert_equal [comment], assert_no_queries { author_with_preload.sub_sti_post_special_comments.to_a }
+  end
+
   def test_preloading_with_has_one_through_an_sti_with_after_initialize
     author_a = Author.create!(name: "A")
     author_b = Author.create!(name: "B")
