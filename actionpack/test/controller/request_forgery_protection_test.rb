@@ -212,11 +212,58 @@ class SkipsInheritedProtectionController < ProtectedParentController
   skip_forgery_protection
 end
 
-# Controller using the deprecated skip_before_action :verify_authenticity_token
-class DeprecatedSkipVerifyAuthenticityTokenController < ActionController::Base
+ActionController.deprecator.silence do
+  class DeprecatedSkipVerifyAuthenticityTokenController < ActionController::Base
+    include RequestForgeryProtectionActions
+    protect_from_forgery with: :exception
+    skip_before_action :verify_authenticity_token
+  end
+
+  class ReenablesProtectionByDeprecatedNameController < SkipsInheritedProtectionController
+    before_action :verify_authenticity_token
+  end
+end
+
+class ReenablesProtectionAfterDeprecatedSkipController < DeprecatedSkipVerifyAuthenticityTokenController
+  before_action :verify_request_for_forgery_protection
+end
+
+class OverridesDeprecatedVerifyAuthenticityTokenController < ProtectedParentController
   include RequestForgeryProtectionActions
-  protect_from_forgery with: :exception
-  skip_before_action :verify_authenticity_token
+  class CustomRejection < StandardError; end
+
+  private
+    def verify_authenticity_token
+      super
+      raise CustomRejection if params[:reject]
+    end
+end
+
+class ExtendsDeprecatedVerifyAuthenticityTokenController < ProtectedParentController
+  include RequestForgeryProtectionActions
+  class CustomRejection < StandardError; end
+
+  module Policy
+    private
+      def verify_authenticity_token
+        super
+        raise CustomRejection if params[:reject]
+      end
+  end
+
+  def initialize(...)
+    super
+    extend Policy
+  end
+end
+
+class CallsDeprecatedVerifyAuthenticityTokenController < SkipsInheritedProtectionController
+  before_action :verify_by_deprecated_name
+
+  private
+    def verify_by_deprecated_name
+      verify_authenticity_token
+    end
 end
 
 class CookieCsrfTokenStorageStrategyController < ActionController::Base
@@ -881,21 +928,21 @@ class PrependProtectForgeryBaseControllerTest < ActionController::TestCase
   def test_forgery_protection_callbacks_are_prepended_in_correct_order
     @controller = PrependTrueController.new
     get :index
-    expected_callback_order = ["verify_authenticity_token", "verify_request_for_forgery_protection", "custom_action"]
+    expected_callback_order = ["verify_request_for_forgery_protection", "custom_action"]
     assert_equal(expected_callback_order, @controller.called_callbacks)
   end
 
   def test_forgery_protection_callbacks_are_not_prepended
     @controller = PrependFalseController.new
     get :index
-    expected_callback_order = ["custom_action", "verify_authenticity_token", "verify_request_for_forgery_protection"]
+    expected_callback_order = ["custom_action", "verify_request_for_forgery_protection"]
     assert_equal(expected_callback_order, @controller.called_callbacks)
   end
 
   def test_forgery_protection_callbacks_are_not_prepended_by_default
     @controller = PrependDefaultController.new
     get :index
-    expected_callback_order = ["custom_action", "verify_authenticity_token", "verify_request_for_forgery_protection"]
+    expected_callback_order = ["custom_action", "verify_request_for_forgery_protection"]
     assert_equal(expected_callback_order, @controller.called_callbacks)
   end
 end
@@ -1543,24 +1590,77 @@ class SkipsInheritedProtectionControllerTest < ActionController::TestCase
 end
 
 class DeprecatedSkipVerifyAuthenticityTokenControllerTest < ActionController::TestCase
-  def test_should_allow_post_without_token_with_deprecation_warning
-    assert_deprecated(ActiveSupport.deprecator) do
-      post :index
-    end
+  def test_should_allow_cross_site_post
+    @request.set_header "HTTP_SEC_FETCH_SITE", "cross-site"
+    assert_nothing_raised { post :index }
     assert_response :success
   end
 
-  def test_deprecation_message_suggests_skip_forgery_protection
-    assert_deprecated(/skip_forgery_protection/, ActiveSupport.deprecator) do
-      post :index
+  def test_skipping_by_deprecated_name_warns_when_declared
+    assert_deprecated(/skip_forgery_protection/, ActionController.deprecator) do
+      Class.new(ProtectedParentController) { skip_before_action :verify_authenticity_token }
     end
   end
 
-  def test_should_not_raise_exception_when_skipped
-    assert_deprecated(ActiveSupport.deprecator) do
-      assert_nothing_raised do
-        post :index
+  def test_adding_by_deprecated_name_warns_when_declared
+    assert_deprecated(/verify_request_for_forgery_protection/, ActionController.deprecator) do
+      Class.new(SkipsInheritedProtectionController) { before_action :verify_authenticity_token }
+    end
+  end
+
+  def test_skipping_both_old_and_new_names_does_not_raise
+    assert_deprecated(/verify_request_for_forgery_protection/, ActionController.deprecator) do
+      Class.new(ProtectedParentController) do
+        skip_before_action :verify_authenticity_token, :verify_request_for_forgery_protection
       end
+    end
+  end
+end
+
+class ReenablesProtectionByDeprecatedNameControllerTest < ActionController::TestCase
+  def test_should_block_cross_site_post
+    @request.set_header "HTTP_SEC_FETCH_SITE", "cross-site"
+    assert_raises(ActionController::InvalidCrossOriginRequest) { post :index }
+  end
+end
+
+class ReenablesProtectionAfterDeprecatedSkipControllerTest < ActionController::TestCase
+  def test_should_block_cross_site_post
+    @request.set_header "HTTP_SEC_FETCH_SITE", "cross-site"
+    assert_raises(ActionController::InvalidCrossOriginRequest) { post :index }
+  end
+end
+
+class OverridesDeprecatedVerifyAuthenticityTokenControllerTest < ActionController::TestCase
+  def test_override_runs_on_every_protected_request
+    @request.set_header "HTTP_SEC_FETCH_SITE", "same-origin"
+    assert_deprecated(/verify_request_for_forgery_protection/, ActionController.deprecator) do
+      assert_raises(OverridesDeprecatedVerifyAuthenticityTokenController::CustomRejection) { post :index, params: { reject: true } }
+    end
+  end
+
+  def test_override_still_verifies_the_request
+    @request.set_header "HTTP_SEC_FETCH_SITE", "cross-site"
+    assert_deprecated(ActionController.deprecator) do
+      assert_raises(ActionController::InvalidCrossOriginRequest) { post :index }
+    end
+  end
+end
+
+class ExtendsDeprecatedVerifyAuthenticityTokenControllerTest < ActionController::TestCase
+  def test_singleton_override_runs_on_every_protected_request
+    @request.set_header "HTTP_SEC_FETCH_SITE", "same-origin"
+    assert_deprecated(/verify_request_for_forgery_protection/, ActionController.deprecator) do
+      assert_raises(ExtendsDeprecatedVerifyAuthenticityTokenController::CustomRejection) { post :index, params: { reject: true } }
+    end
+  end
+end
+
+class CallsDeprecatedVerifyAuthenticityTokenControllerTest < ActionController::TestCase
+  def test_should_block_cross_site_post_with_deprecation_warning
+    @request.set_header "HTTP_SEC_FETCH_SITE", "cross-site"
+    assert_deprecated(/verify_request_for_forgery_protection/, ActionController.deprecator) do
+      assert_raises(ActionController::InvalidCrossOriginRequest) { post :index }
     end
   end
 end

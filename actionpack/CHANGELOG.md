@@ -1,3 +1,19 @@
+*   Map the deprecated `verify_authenticity_token` callback name to `verify_request_for_forgery_protection`.
+
+    `protect_from_forgery` registers only `verify_request_for_forgery_protection`.
+    Passing `verify_authenticity_token` to `before_action`, `prepend_before_action`
+    or `skip_before_action` now acts on `verify_request_for_forgery_protection` and
+    emits a deprecation warning when the callback is declared. Calling
+    `verify_authenticity_token` directly verifies the request and warns, and a
+    controller that overrides `verify_authenticity_token` still has its override
+    called.
+
+    Before, `verify_authenticity_token` only recorded that it had run, so a
+    controller that skipped forgery protection and turned it back on by the old
+    name had no protection and no warning.
+
+    *Mike Dalessio*
+
 *   On Ruby 3.4 and 4.0, the debug exceptions page highlights the error
     location only when the prism gem in the bundle is the version shipped
     with Ruby.

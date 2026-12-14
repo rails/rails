@@ -282,9 +282,8 @@ module ActionController # :nodoc:
 
         if options[:prepend]
           prepend_before_action :verify_request_for_forgery_protection, options
-          prepend_before_action :verify_authenticity_token, options
         else
-          before_action :verify_authenticity_token, :verify_request_for_forgery_protection, options
+          before_action :verify_request_for_forgery_protection, options
         end
         append_after_action :verify_same_origin_request
         append_after_action :append_sec_fetch_site_to_vary_header, options
@@ -300,6 +299,24 @@ module ActionController # :nodoc:
         options = options.reverse_merge(raise: false)
         skip_before_action :verify_request_for_forgery_protection, options
         skip_after_action :append_sec_fetch_site_to_vary_header, options
+      end
+
+      DEPRECATED_CALLBACK_NAME = :verify_authenticity_token
+      private_constant :DEPRECATED_CALLBACK_NAME
+
+      # `verify_authenticity_token` was renamed to `verify_request_for_forgery_protection`.
+      # A callback is registered and skipped by name, so a method alias is not enough:
+      # the deprecated name is mapped to the new one wherever a callback is added or skipped.
+      def _insert_callbacks(callbacks, block = nil, &)
+        if callbacks.include?(DEPRECATED_CALLBACK_NAME)
+          ActionController.deprecator.warn(<<~MSG.squish)
+            The `verify_authenticity_token` callback is deprecated and will be removed in Rails 9.0.
+            Use `verify_request_for_forgery_protection` instead, or call `protect_from_forgery`
+            and `skip_forgery_protection`.
+          MSG
+          callbacks = callbacks.map { |callback| callback == DEPRECATED_CALLBACK_NAME ? :verify_request_for_forgery_protection : callback }.uniq
+        end
+        super(callbacks, block, &)
       end
 
       private
@@ -474,7 +491,6 @@ module ActionController # :nodoc:
     def initialize(...)
       super
       @_marked_for_same_origin_verification = nil
-      @_verify_authenticity_token_ran = false
     end
 
     def reset_csrf_token(request) # :doc:
@@ -489,14 +505,16 @@ module ActionController # :nodoc:
 
     private
       def verify_authenticity_token # :nodoc:
-        # This method was renamed to verify_request_for_forgery_protection, to more accurately
-        # reflect its purpose now that an authenticity token is not necessarily verified.
-        # However, because many people rely on `skip_before_action :verify_authenticity_token`,
-        # to opt out of forgery protection, we need to keep this working and deprecate it.
-        # We simply mark it as run, as part of protect_from_forgery, and when verifying the
-        # request, we check if the method ran. If it didn't, it's because it was skipped
-        # on its own and not via skip_forgery_protection, so we can emit the deprecation warning
-        @_verify_authenticity_token_ran = true
+        ActionController.deprecator.warn(<<~MSG.squish)
+          `verify_authenticity_token` is deprecated and will be removed in Rails 9.0.
+          Use `verify_request_for_forgery_protection` instead.
+        MSG
+        check_request_for_forgery_protection
+      end
+
+      # An application that overrides the deprecated method still gets its override called.
+      def overrides_verify_authenticity_token?
+        method(:verify_authenticity_token).owner != RequestForgeryProtection
       end
 
       # The actual before_action that is used to verify the request to protect from forgery.
@@ -509,20 +527,20 @@ module ActionController # :nodoc:
       # responses are for XHR requests, ensuring they follow the browser's same-origin
       # policy.
       def verify_request_for_forgery_protection # :doc:
-        if @_verify_authenticity_token_ran
-          mark_for_same_origin_verification!
-
-          if !verified_request?
-            instrument_unverified_request
-
-            handle_unverified_request
-          end
+        if overrides_verify_authenticity_token?
+          verify_authenticity_token
         else
-          ActiveSupport.deprecator.warn(<<~MSG.squish)
-            `verify_authenticity_token` is deprecated and will be removed in a future Rails version.
-            To skip forgery protection, use `skip_forgery_protection` instead of skipping `verify_authenticity_token`
-            as this won't have any effect in a future Rails version.
-          MSG
+          check_request_for_forgery_protection
+        end
+      end
+
+      def check_request_for_forgery_protection
+        mark_for_same_origin_verification!
+
+        if !verified_request?
+          instrument_unverified_request
+
+          handle_unverified_request
         end
       end
 
