@@ -1,3 +1,12 @@
+*   Fix `save` and `destroy` returning a truthy value when a `before_commit`
+    callback rolls the transaction back with `ActiveRecord::Rollback`.
+
+    The rollback was swallowed after the persistence call had captured its
+    return status, so `save` returned `true` and `destroy!` did not raise
+    although nothing was committed.
+
+    *Andy Wang*
+
 *   Fix a deadlock in `ConnectionPool#checkout` when the pinned connection or
     its lock is replaced concurrently.
 
