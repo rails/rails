@@ -49,12 +49,15 @@ module ActiveRecord
     end
 
     unless in_memory_db?
+      uses_transaction :test_failed_query_raises_again
       def test_failed_query_raises_again
         deferred_posts = Post.where("no_such_column = 1").load_async
 
-        assert_raises(ActiveRecord::StatementInvalid) { deferred_posts.to_a }
+        assert_raises(ActiveRecord::StatementInvalid, match: /no_such_column/) { deferred_posts.to_a }
         assert_not_predicate deferred_posts, :loaded?
-        assert_raises(ActiveRecord::StatementInvalid) { deferred_posts.to_a }
+        assert_queries_count(1) do
+          assert_raises(ActiveRecord::StatementInvalid, match: /no_such_column/) { deferred_posts.to_a }
+        end
       end
     end
 
