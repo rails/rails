@@ -536,7 +536,7 @@ module ActionDispatch
 
       def []=(name, options)
         if options.is_a?(Hash)
-          options.symbolize_keys!
+          options = options.symbolize_keys
         else
           options = { value: options }
         end
