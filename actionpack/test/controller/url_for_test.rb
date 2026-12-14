@@ -439,6 +439,39 @@ module AbstractController
         end
       end
 
+      def test_url_generation_error_message_filters_params
+        with_routing do |set|
+          set.filter_parameters = [:token]
+          set.draw do
+            get "projects/:id" => "projects#show", as: :project
+            get "transfers/:token/:amount" => "transfers#show", as: :transfer
+            get "secrets/:secret_id" => "secrets#show", as: :secret
+          end
+
+          controller = Class.new { include set.url_helpers }.new
+
+          error = assert_raise(ActionController::UrlGenerationError) do
+            controller.project_path(token: "s3kr3t")
+          end
+          assert_match(/\[FILTERED\]/, error.message)
+          assert_no_match(/s3kr3t/, error.message)
+          assert_match(/missing required keys: \[:id\]/, error.message)
+
+          error = assert_raise(ActionController::UrlGenerationError) do
+            controller.transfer_path("s3kr3t", "")
+          end
+          assert_match(/\[FILTERED\]/, error.message)
+          assert_no_match(/s3kr3t/, error.message)
+          assert_match(/missing required keys: \[:amount\]/, error.message)
+
+          set.filter_parameters = [:token, ->(key, value) { value.reverse! if key.match?(/secret/i) }]
+          error = assert_raise(ActionController::UrlGenerationError) do
+            controller.secret_path(nil)
+          end
+          assert_match(/missing required keys: \[:secret_id\]/, error.message)
+        end
+      end
+
       def test_using_nil_script_name_properly_concats_with_original_script_name
         add_host!
         assert_equal("https://www.basecamphq.com/subdir/c/a/i",

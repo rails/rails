@@ -922,5 +922,25 @@ module ApplicationTests
       get "/photos"
       assert_equal "photos", last_response.body
     end
+
+    test "config.filter_parameters masks named parameters in UrlGenerationError messages" do
+      app_file "config/initializers/filter_parameters.rb", <<-RUBY
+        Rails.application.config.filter_parameters += [:token]
+      RUBY
+
+      add_to_config <<-RUBY
+        routes.append do
+          get "/projects/:id", to: "projects#show", as: :project
+        end
+      RUBY
+
+      app("development")
+
+      error = assert_raise(ActionController::UrlGenerationError) do
+        Rails.application.routes.url_helpers.project_path(token: "s3kr3t")
+      end
+      assert_match(/\[FILTERED\]/, error.message)
+      assert_no_match(/s3kr3t/, error.message)
+    end
   end
 end

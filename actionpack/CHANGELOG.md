@@ -1,3 +1,13 @@
+*   Filter sensitive parameters in `ActionController::UrlGenerationError` messages.
+
+    When URL generation failed, the error message included the supplied
+    parameter values, so values named by `config.filter_parameters` were shown
+    in clear in the logs even though the request's own log lines masked them.
+    Those values are now replaced with `[FILTERED]`, while route names, the
+    controller, the action, the missing keys, and all other values are kept.
+
+    *Gannon McGibbon*
+
 *   On Ruby 3.4 and 4.0, the debug exceptions page highlights the error
     location only when the prism gem in the bundle is the version shipped
     with Ruby.
