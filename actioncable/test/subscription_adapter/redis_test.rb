@@ -434,23 +434,37 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
     assert_match "Still trying to reconnect after 12 attempts, every 30s or so", log.string.lines.last
   end
 
-  test "the listener logs once when it reconnects" do
+  test "the listener resets reconnect backoff only after Redis acknowledges the internal subscription" do
     log = StringIO.new
     events = Queue.new
-    pubsub = RecordingPubSub.new(events)
+    delays = Queue.new
+    pubsub = IdlePubSub.new(events)
     listener = ActionCable::SubscriptionAdapter::Redis::Listener.new(
       FakeAdapter.new(FakeConnection.new(pubsub), logger: Logger.new(log)), { reconnect_attempts: 0 }, InlineExecutor.new
     )
 
-    listener.add_subscriber("channel", ->(_message) { }, nil)
-    2.times { pubsub.commands.pop(timeout: 2) }
+    listener.stub(:rand, 0.5) do
+      listener.stub(:wait_to_reconnect, ->(delay) { delays << delay }) do
+        listener.add_subscriber("channel", ->(_message) { }, nil)
+        assert pubsub.idle.pop(timeout: 2), "the listener did not reach the event loop"
 
-    events << :drop
-    2.times { pubsub.commands.pop(timeout: 3) }
+        [1, 2, 4].each do |expected_delay|
+          events << :drop
+          assert_equal expected_delay, delays.pop(timeout: 2)
+          assert pubsub.idle.pop(timeout: 2), "the listener did not reach the event loop after reconnect"
+        end
+        assert_no_match "Reconnected to Redis", log.string
 
-    assert_equal 1, log.string.scan("Reconnected to Redis after 1 attempts.").size
-  ensure
-    listener.instance_variable_get(:@thread)&.kill&.join
+        events << ["subscribe", INTERNAL_CHANNEL, 1]
+        assert pubsub.idle.pop(timeout: 2), "the listener did not process the internal subscription acknowledgement"
+        assert_equal 1, log.string.scan("Reconnected to Redis after 3 attempts.").size
+
+        events << :drop
+        assert_equal 1, delays.pop(timeout: 2)
+      ensure
+        listener.instance_variable_get(:@thread)&.kill&.join
+      end
+    end
   end
 
   test "shutdown wakes up a listener waiting to reconnect" do
