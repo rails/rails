@@ -129,10 +129,6 @@ module ActionCable
               @subscription_lock.synchronize do
                 return if @stopping
 
-                logger&.info "Reconnected to Redis after #{@reconnect_attempt} attempts." if @reconnect_attempt > 0
-                @reconnect_attempt = 0
-                @reconnect_delay = nil
-
                 pubsub_client.call("subscribe", INTERNAL_CHANNEL)
                 @subscribed_client = pubsub_client
 
@@ -150,6 +146,13 @@ module ActionCable
               when "subscribe", "psubscribe"
                 # `add_channel` appends to the same list under the lock.
                 callbacks = @subscription_lock.synchronize do
+                  # A successful write is not a subscription acknowledgement.
+                  if type == "subscribe" && chan == INTERNAL_CHANNEL
+                    logger&.info "Reconnected to Redis after #{@reconnect_attempt} attempts." if @reconnect_attempt > 0
+                    @reconnect_attempt = 0
+                    @reconnect_delay = nil
+                  end
+
                   if pending = @subscribe_callbacks[chan]
                     acknowledged = pending.shift
                     @subscribe_callbacks.delete(chan) if pending.empty?
