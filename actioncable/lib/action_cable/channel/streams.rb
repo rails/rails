@@ -173,7 +173,7 @@ module ActionCable
 
           if user_handler
             -> message do
-              connection.perform_work handler, :call, message.data
+              connection.perform_work handler, :call, message
             end
           else
             handler
@@ -207,7 +207,7 @@ module ActionCable
         #
         # May be overridden to add instrumentation, logging, etc.
         def fastlane_stream_handler(_broadcasting)
-          -> message do
+          SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new do |message|
             connection.raw_transmit message.encoded_for(@identifier)
           end
         end
@@ -215,7 +215,7 @@ module ActionCable
         def stream_decoder(handler = nil, coder:)
           if coder
             -> message do
-              message = coder.decode(String(message))
+              message = coder.decode(message)
 
               if handler
                 handler.(message)

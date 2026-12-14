@@ -107,6 +107,9 @@ Within the Ruby on Rails framework, there are a number of hooks provided for com
 | `:data`          | A hash of data            |
 | `:via`           | Via                       |
 
+NOTE: With [`config.action_cable.fastlane_broadcasts_enabled`](configuring.html#config-action-cable-fastlane-broadcasts-enabled),
+broadcasts to streams without a callback or coder are sent without emitting this event.
+
 #### `transmit_subscription_confirmation.action_cable`
 
 | Key              | Value                     |

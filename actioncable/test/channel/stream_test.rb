@@ -374,6 +374,25 @@ module ActionCable::StreamTests
     def self.decode(val) = ActiveSupport::JSON.decode(val).merge("test" => true)
   end
 
+  class WrappedStreamHandlerChannel < ActionCable::Channel::Base
+    class << self
+      def received = @@received ||= []
+    end
+
+    def subscribed
+      stream_from "main_room"
+    end
+
+    private
+      def stream_handler(...)
+        handler = super
+        -> message do
+          self.class.received << message
+          handler.(message)
+        end
+      end
+  end
+
   class CoderChannel < OverridenStreamHandlersChannel
     def subscribed
       stream_from "test_coder", coder: TestCoder
@@ -385,6 +404,28 @@ module ActionCable::StreamTests
       stream_from "test_handler_with_coder", coder: TestCoder do |message|
         transmit(message.invert)
       end
+    end
+  end
+
+  # Calls its subscribers with the broadcast payload String itself, like adapters
+  # that don't use SubscriberMap.
+  class PlainStringAdapter < ActionCable::SubscriptionAdapter::Base
+    def initialize(...)
+      super
+      @subscribers = Hash.new { |h, k| h[k] = [] }
+    end
+
+    def broadcast(channel, payload)
+      @subscribers[channel].each { |callback| callback.call(payload) }
+    end
+
+    def subscribe(channel, callback, success_callback = nil)
+      @subscribers[channel] << callback
+      success_callback&.call
+    end
+
+    def unsubscribe(channel, callback)
+      @subscribers[channel].delete(callback)
     end
   end
 
@@ -455,6 +496,27 @@ module ActionCable::StreamTests
       end
     end
 
+    test "stream_handler override receives the payload String with fastlane broadcasts" do
+      server.config.fastlane_broadcasts_enabled = true
+      WrappedStreamHandlerChannel.received.clear
+
+      run_in_eventmachine do
+        open_connection
+        receive(command: "subscribe", channel: WrappedStreamHandlerChannel.name, identifiers: {})
+        wait_for_async
+
+        server.broadcast "main_room", { foo: "bar" }
+        wait_for_async
+
+        assert_instance_of String, WrappedStreamHandlerChannel.received.last
+        assert_equal %({"foo":"bar"}), WrappedStreamHandlerChannel.received.last
+        assert_equal(
+          { "identifier" => { channel: WrappedStreamHandlerChannel.name }.to_json, "message" => { "foo" => "bar" } },
+          socket.last_transmission
+        )
+      end
+    end
+
     test "handler with a coder transmits the decoded payload" do
       run_in_eventmachine do
         open_connection
@@ -511,6 +573,58 @@ module ActionCable::StreamTests
           { "identifier" => { channel: MultiChatChannel.name }.to_json, "message" => { "foo" => "bar" } },
           socket.last_transmission
         )
+      end
+    end
+
+    test "fastlane broadcasts don't emit transmit.action_cable" do
+      server.config.fastlane_broadcasts_enabled = true
+
+      run_in_eventmachine do
+        open_connection
+        receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
+        wait_for_async
+
+        assert_no_notifications("transmit.action_cable") do
+          server.broadcast "main_room", { foo: "bar" }
+          wait_for_async
+        end
+      end
+    end
+
+    [false, true].each do |fastlane|
+      test "user handler receives a plain String broadcast from an adapter without SubscriberMap with fastlane broadcasts #{fastlane ? "enabled" : "disabled"}" do
+        @server = TestServer.new(subscription_adapter: PlainStringAdapter)
+        server.config.fastlane_broadcasts_enabled = fastlane
+
+        run_in_eventmachine do
+          open_connection
+          receive(command: "subscribe", channel: UserHandlerChannel.name, identifiers: {})
+          wait_for_async
+
+          server.broadcast "test_handler", { foo: "bar" }
+          wait_for_async
+
+          assert_equal({ "msg" => %({"foo":"bar"}) }, socket.last_transmission.fetch("message"))
+        end
+      end
+
+      test "default handler transmits a plain String broadcast from an adapter without SubscriberMap with fastlane broadcasts #{fastlane ? "enabled" : "disabled"}" do
+        @server = TestServer.new(subscription_adapter: PlainStringAdapter)
+        server.config.fastlane_broadcasts_enabled = fastlane
+
+        run_in_eventmachine do
+          open_connection
+          receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
+          wait_for_async
+
+          server.broadcast "main_room", { foo: "bar" }
+          wait_for_async
+
+          assert_equal(
+            { "identifier" => { channel: MultiChatChannel.name }.to_json, "message" => { "foo" => "bar" } },
+            socket.last_transmission
+          )
+        end
       end
     end
 

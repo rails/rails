@@ -1,34 +1,40 @@
 # frozen_string_literal: true
 
 require "concurrent/executor/serialized_execution"
-
 require "concurrent/map"
 
 module ActionCable
   module SubscriptionAdapter
     class SubscriberMap
-      # A broadcast payload shared by all subscribers of a channel. It caches the
-      # encoded cable message per channel identifier, so the payload is decoded and
-      # re-encoded once per identifier rather than once per subscriber.
-      #
-      class Message < Struct.new(:data) # :nodoc:
-        def initialize(...)
-          super
-          @cache = Concurrent::Map.new
+      # A broadcast payload shared by the fastlane subscribers of a channel. It caches
+      # the encoded cable message per channel identifier, so the payload is decoded
+      # and re-encoded once per identifier rather than once per subscriber. Only
+      # FastlaneSubscriber instances receive it; every other subscriber gets the
+      # payload String.
+      class Message # :nodoc:
+        def initialize(payload)
+          @payload = payload
+          @encoded = Concurrent::Map.new
         end
 
         def encoded_for(identifier)
-          @cache.compute_if_absent(identifier) do
-            ActiveSupport::JSON.encode({ identifier: identifier, message: ActiveSupport::JSON.decode(data) })
+          @encoded.compute_if_absent(identifier) do
+            ActiveSupport::JSON.encode({ identifier: identifier, message: ActiveSupport::JSON.decode(@payload) })
           end
         end
+      end
 
-        # Behave like the underlying payload string for subscribers that expect one.
-        def to_s = data
-        alias_method :to_str, :to_s
+      # A subscriber that takes a Message instead of the payload String. It still
+      # accepts a String, as adapters that don't use SubscriberMap call it with one.
+      class FastlaneSubscriber # :nodoc:
+        def initialize(&block)
+          @block = block
+        end
 
-        def ==(other) = data == other
-        def <=>(other) = data <=> other
+        def call(message)
+          message = Message.new(message) if message.is_a?(String)
+          @block.call(message)
+        end
       end
 
       def initialize
@@ -75,10 +81,14 @@ module ActionCable
           @subscribers[channel].dup
         end
 
-        message = Message.new(message)
+        fastlane_message = nil
 
         list.each do |subscriber|
-          invoke_callback(subscriber, message)
+          if subscriber.is_a?(FastlaneSubscriber)
+            invoke_callback(subscriber, fastlane_message ||= Message.new(message))
+          else
+            invoke_callback(subscriber, message)
+          end
         end
       end
 
