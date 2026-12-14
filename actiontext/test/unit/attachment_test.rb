@@ -60,6 +60,20 @@ class ActionText::AttachmentTest < ActiveSupport::TestCase
     assert_equal attachable.to_param, attachment.to_param
   end
 
+  test "cache_key_with_version differs for attachments of the same attachable with different content" do
+    one = ActionText::Attachment.from_attachable(attachable, caption: "One")
+    two = ActionText::Attachment.from_attachable(attachable, caption: "Two")
+
+    assert_not_equal one.cache_key_with_version, two.cache_key_with_version
+  end
+
+  test "cache_key_with_version includes the attachable's cache version" do
+    person = Person.create! name: "Javan"
+    attachment = ActionText::Attachment.from_attachable(person)
+
+    assert_equal "#{attachment.cache_key}-#{person.cache_version}", attachment.cache_key_with_version
+  end
+
   test "converts to TrixAttachment" do
     attachment = attachment_from_html(%Q(<action-text-attachment sgid="#{attachable.attachable_sgid}" caption="Captioned"></action-text-attachment>))
 
