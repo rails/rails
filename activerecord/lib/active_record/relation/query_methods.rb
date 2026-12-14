@@ -1802,6 +1802,20 @@ module ActiveRecord
     #   messages = Message.order(:user_id, created_at: :desc).distinct_on(:user_id)
     #   messages.find_by(read: false)  # The latest message of a user, if it is unread
     #   messages.where(read: false)    # The latest unread message of each user
+    #
+    # #reverse_order returns a relation over the records `distinct_on` keeps,
+    # so methods chained after it, like #where, apply to those records:
+    #
+    #   messages.reverse_order.where(read: false) # The latest messages that are unread
+    #
+    # Finders and calculations query the records `distinct_on` keeps from a
+    # subquery, so they can only use the columns it selects: not a column of a
+    # joined table, nor one a custom select leaves out.
+    #
+    #   messages.joins(:user).maximum("users.created_at") # Raises
+    #   messages.select(:id, :user_id).find_by(read: false) # Raises
+    #
+    # `distinct_on` can't be combined with #distinct or #lock.
     def distinct_on(*args)
       check_if_method_has_arguments!(:distinct_on, args)
       spawn.distinct_on!(*args)
