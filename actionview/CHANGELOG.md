@@ -1,3 +1,14 @@
+*   Anchor `URI_REGEXP` to the start of the whole string.
+
+    `ActionView::Helpers::AssetUrlHelper::URI_REGEXP`, used to detect absolute
+    URLs, was anchored by `^`, which matches the start of any line. A source
+    such as `"logo.png\nhttp://example.com"` was therefore returned unchanged
+    by `asset_path` instead of being resolved as a local path. It now uses
+    `\A`, so only a source that begins with a URI scheme is treated as
+    absolute.
+
+    *Gannon McGibbon*
+
 *   Introduce `label_text` form helper
 
     Generate the text-only label contents for a field:

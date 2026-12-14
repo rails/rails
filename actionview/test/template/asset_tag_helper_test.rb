@@ -489,6 +489,10 @@ class AssetTagHelperTest < ActionView::TestCase
     AssetPathToTag.each { |method, tag| assert_dom_equal(tag, eval(method)) }
   end
 
+  def test_asset_path_does_not_treat_a_url_after_a_newline_as_external
+    assert_equal "/style.css\nhttp://www.outside.com", asset_path("style.css\nhttp://www.outside.com")
+  end
+
   def test_asset_path_tag_raises_an_error_for_nil_source
     e = assert_raise(ArgumentError) { asset_path(nil) }
     assert_equal("nil is not a valid asset source", e.message)
