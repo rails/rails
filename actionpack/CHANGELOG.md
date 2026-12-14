@@ -1,3 +1,13 @@
+*   Reject cross-origin requests in `ActionDispatch::ActionableExceptions`.
+
+    In development, a page on another site could submit a form to
+    `/rails/actions` and dispatch an action of the error page, such as "Run
+    pending migrations". The middleware now responds with 403 Forbidden when
+    the `Sec-Fetch-Site` header isn't `same-origin` or, if the browser didn't
+    send it, when the `Origin` header doesn't match the request's base URL.
+
+    *Lasha Abulashvili*
+
 *   Build fewer routing states for routes with optional segments.
 
     Paths that met again after an optional segment, such as `scope "(:locale)"`,

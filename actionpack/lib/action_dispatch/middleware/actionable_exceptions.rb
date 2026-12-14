@@ -15,6 +15,10 @@ module ActionDispatch
       request = ActionDispatch::Request.new(env)
       return @app.call(env) unless actionable_request?(request)
 
+      unless same_origin_request?(request)
+        return [403, { Rack::CONTENT_TYPE => "text/plain; charset=utf-8" }, ["Cross-origin request forbidden"]]
+      end
+
       ActiveSupport::ActionableError.dispatch(request.params[:error].to_s.safe_constantize, request.params[:action])
 
       redirect_to request.params[:location]
@@ -23,6 +27,19 @@ module ActionDispatch
     private
       def actionable_request?(request)
         request.get_header("action_dispatch.show_detailed_exceptions") && request.post? && request.path == endpoint
+      end
+
+      # The error page only posts to its own origin.
+      def same_origin_request?(request)
+        case request.get_header("HTTP_SEC_FETCH_SITE")
+        when "same-origin"
+          true
+        when nil
+          # Browsers omit Sec-Fetch-Site on insecure origins; check Origin instead.
+          request.origin.nil? || request.origin == request.base_url
+        else
+          false
+        end
       end
 
       def redirect_to(location)
