@@ -123,6 +123,10 @@ module ActionController # :nodoc:
       end
 
       def send_file_headers!(options)
+        if (filename = options[:filename]) && filename.to_s.include?("\u0000")
+          raise ArgumentError, "invalid :filename option: #{filename.inspect}"
+        end
+
         type_provided = options.has_key?(:type)
 
         content_type = options.fetch(:type, DEFAULT_SEND_FILE_TYPE)
