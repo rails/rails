@@ -220,6 +220,63 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal ids, relation.in_batches(of: 2, load: true).flat_map { |batch| batch.map(&:id) }
   end
 
+  def test_in_batches_with_distinct_on_destroy_destroys_only_the_kept_rows
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids.sort
+    other_ids = Post.where.not(id: ids).ids.sort
+
+    assert_equal ids.size, relation.in_batches(of: 1).destroy_all
+    assert_equal other_ids, Post.ids.sort
+  end
+
+  def test_find_each_with_distinct_on_destroy_destroys_only_the_kept_rows
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids.sort
+    other_ids = Post.where.not(id: ids).ids.sort
+
+    assert_equal ids, relation.find_each(batch_size: 1).map(&:destroy).map(&:id)
+    assert_equal other_ids, Post.ids.sort
+  end
+
+  def test_find_each_with_distinct_on_and_writes_to_the_distinct_on_column
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids.sort
+
+    assert_equal ids, relation.find_each(batch_size: 1).map { |post| post.update_column(:author_id, 99) && post.id }
+    assert_equal ids, Post.where(author_id: 99).ids.sort
+  end
+
+  def test_find_each_with_distinct_on_and_writes_in_descending_order
+    relation = Post.order(:author_id, id: :desc).distinct_on(:author_id)
+    ids = relation.ids.sort
+
+    assert_equal ids.reverse, relation.find_each(batch_size: 1, order: :desc).map { |post| post.update_column(:author_id, 99) && post.id }
+    assert_equal ids, Post.where(author_id: 99).ids.sort
+  end
+
+  def test_find_each_with_distinct_on_and_moving_a_row_into_a_later_group
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids.sort
+    # Moving the first kept row into the group of a later one makes DISTINCT ON
+    # keep it there instead of that group's row, which is still to come.
+    later_group = Post.find(ids[2]).author_id
+
+    seen = relation.find_each(batch_size: 1).map do |post|
+      post.update_column(:author_id, later_group) if post.id == ids.first
+      post.id
+    end
+
+    assert_equal ids, seen
+  end
+
+  def test_in_batches_with_distinct_on_and_writes_with_a_custom_cursor
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    kept = relation.pluck(:author_id, :id).sort
+
+    assert_equal kept, relation.find_each(batch_size: 1, cursor: [:author_id, :id]).map { |post| post.destroy && [post.author_id, post.id] }
+    assert_empty Post.where(id: kept.map(&:last))
+  end
+
   def test_in_batches_with_loaded_distinct_on_update_all_and_delete_all
     relation = Post.order(:author_id, :id).distinct_on(:author_id).load
     ids = relation.map(&:id).sort
