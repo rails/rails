@@ -151,6 +151,13 @@ class DistinctOnTest < ActiveRecord::TestCase
       Post.order(:author_id, :id).merge(Post.distinct_on(:author_id)).to_a
   end
 
+  def test_merge_distinct_on_of_another_model
+    comments = Comment.joins(:post).merge(Post.order(:type).distinct_on(:type)).order(:id)
+    expected = Comment.joins(:post).order("posts.type", :id).to_a.uniq { |comment| comment.post.type }
+
+    assert_equal expected, comments.to_a
+  end
+
   def test_unscope_distinct_on
     assert_equal Post.count, Post.order(:author_id, :id).distinct_on(:author_id).unscope(:distinct_on).to_a.size
   end
