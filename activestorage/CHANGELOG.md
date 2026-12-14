@@ -1,3 +1,12 @@
+*   Return 404 from the representation controllers when the original file is missing.
+
+    Generating a variant or preview downloads the original. When the file was
+    gone from the service, the redirect and proxy controllers raised
+    `ActiveStorage::FileNotFoundError` and answered 500. They now answer 404 with
+    `Cache-Control: no-store`, as blob streaming already does.
+
+    *Yaroslav Shmarov*
+
 *   Discard `ActiveStorage::AnalyzeJob` when the blob's file is missing.
 
     Analysis of a blob whose file is no longer in the service can never
