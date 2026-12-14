@@ -14,6 +14,7 @@ class DistinctOnTest < ActiveRecord::TestCase
     self.table_name = "authors"
     has_many :first_post_of_each_type, -> { order(:type, :id).distinct_on(:type) }, class_name: "Post", foreign_key: :author_id
     has_many :post_of_each_type, -> { distinct_on(:type) }, class_name: "Post", foreign_key: :author_id
+    has_many :comments_on_first_posts, through: :first_post_of_each_type, source: :comments
   end
 
   def setup
@@ -393,6 +394,21 @@ class DistinctOnTest < ActiveRecord::TestCase
   def test_eager_load_association_scope_with_distinct_on_raises_error
     error = assert_raises(ArgumentError) { AuthorWithFirstPosts.eager_load(:first_post_of_each_type).to_a }
     assert_match(/distinct_on/, error.message)
+  end
+
+  def test_through_association_with_distinct_on_scope_raises_error
+    author = AuthorWithFirstPosts.find(authors(:david).id)
+
+    error = assert_raises(ArgumentError) { author.comments_on_first_posts.to_a }
+    assert_match(/distinct_on.*Use preload instead/, error.message)
+    assert_raises(ArgumentError) { AuthorWithFirstPosts.eager_load(:comments_on_first_posts).to_a }
+  end
+
+  def test_preload_through_association_with_distinct_on_scope
+    author = AuthorWithFirstPosts.preload(:comments_on_first_posts).find(authors(:david).id)
+    expected = author.first_post_of_each_type.flat_map(&:comments)
+
+    assert_equal expected.sort_by(&:id), author.comments_on_first_posts.sort_by(&:id)
   end
 
   private
