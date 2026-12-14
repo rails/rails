@@ -2856,6 +2856,42 @@ class WebNotificationsChannelTest < ActionCable::Channel::TestCase
 end
 ```
 
+To test what a channel does when a broadcast arrives on one of its streams, such
+as the block given to `stream_from`, deliver a broadcast to the subscription with
+`deliver_broadcast`. Here's a chat channel that doesn't relay messages from users
+the current user has blocked:
+
+```ruby
+# app/channels/chat_channel.rb
+class ChatChannel < ApplicationCable::Channel
+  def subscribed
+    stream_from "chat_#{params[:room]}", coder: ActiveSupport::JSON do |message|
+      transmit message unless current_user.blocked_user_ids.include?(message["user_id"])
+    end
+  end
+end
+```
+
+```ruby
+# test/channels/chat_channel_test.rb
+require "test_helper"
+
+class ChatChannelTest < ActionCable::Channel::TestCase
+  test "doesn't relay messages from blocked users" do
+    stub_connection current_user: users(:john)
+    subscribe room: "15"
+
+    deliver_broadcast "chat_15", { text: "Hi!", user_id: users(:jane).id }
+    deliver_broadcast "chat_15", { text: "Buy now!", user_id: users(:spammer).id }
+
+    assert_equal [{ "text" => "Hi!", "user_id" => users(:jane).id }], transmissions
+  end
+end
+```
+
+The message goes through the same handler as a real broadcast, but isn't
+broadcast, so assertions like `assert_broadcasts` don't see it.
+
 See the API documentation for
 [`ActionCable::Channel::TestCase`](https://api.rubyonrails.org/classes/ActionCable/Channel/TestCase.html)
 for more information.
