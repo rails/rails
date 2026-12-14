@@ -5,6 +5,7 @@ require "active_support/core_ext/object/to_query"
 require "active_support/core_ext/module/redefine_method"
 require "active_support/core_ext/module/remove_method"
 require "active_support/core_ext/array/extract_options"
+require "active_support/parameter_filter"
 require "action_controller/metal/exceptions"
 require "action_dispatch/routing/endpoint"
 
@@ -237,7 +238,7 @@ module ActionDispatch
                   # With options or default URL options, the general path handles a
                   # missing argument, as it does any argument that fails a requirement.
                   return super if inner_options || @requirements || default_url_options?(t)
-                  raise_generation_error(args)
+                  raise_generation_error(args, t)
                 end
                 merge_url_and_query_options!(options, inner_options) if inner_options && !sole_format?(inner_options)
                 path << "/" if options[:trailing_slash] && !format && !@format_required && !options[:format] && !path.end_with?("/")
@@ -325,12 +326,13 @@ module ActionDispatch
                 params
               end
 
-              def raise_generation_error(args)
+              def raise_generation_error(args, t)
                 missing_keys = []
                 params = parameterize_args(args) { |missing_key|
                   missing_keys << missing_key
                 }
                 constraints = Hash[@route.requirements.merge(params).sort_by { |k, v| k.to_s }]
+                constraints = t._routes.parameter_filter.filter(constraints)
                 message = +"No route matches #{constraints.inspect}"
                 message << ", missing required keys: #{missing_keys.sort.inspect}"
 
@@ -427,6 +429,7 @@ module ActionDispatch
       attr_accessor :disable_clear_and_finalize, :resources_path_names
       attr_accessor :default_url_options, :draw_paths
       attr_reader :env_key, :polymorphic_mappings
+      attr_writer :filter_parameters
 
       alias :routes :set
 
@@ -520,6 +523,11 @@ module ActionDispatch
 
       def default_scope=(new_default_scope)
         @config.default_scope = new_default_scope
+      end
+
+      def parameter_filter
+        key_filters = Array(@filter_parameters).reject { |filter| filter.respond_to?(:call) }
+        ActiveSupport::ParameterFilter.new(key_filters)
       end
 
       def request_class

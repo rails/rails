@@ -107,6 +107,14 @@ module ActionDispatch
       ActionDispatch.test_app = app
     end
 
+    initializer "action_dispatch.route_set_filter_parameters" do |app|
+      app.config.after_initialize do
+        app.routes_reloader.route_sets.each do |route_set|
+          route_set.filter_parameters = app.config.filter_parameters.dup
+        end
+      end
+    end
+
     initializer "action_dispatch.ractorize" do
       ActiveSupport.on_load(:before_ractorize) do
         ActiveSupport::Ractors.make_shareable(ActionDispatch::ExceptionWrapper.rescue_responses)
