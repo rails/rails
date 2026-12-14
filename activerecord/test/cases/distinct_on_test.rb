@@ -82,6 +82,22 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal Post.order(:author_id, :id).first.title, post.heading
   end
 
+  def test_distinct_on_with_select_aliases_and_expressions
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    quoted_alias = Post.lease_connection.quote_column_name("a b")
+    post = relation.select("title heading, CAST(id AS CHAR(10)), body AS #{quoted_alias}").first
+
+    assert_equal Post.select("title heading, CAST(id AS CHAR(10)), body AS #{quoted_alias}").first.attributes.keys, post.attributes.keys
+    assert_equal [relation.first.title, relation.first.body], [post.heading, post["a b"]]
+  end
+
+  def test_distinct_on_with_table_star_select
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+
+    assert_equal relation.map(&:attributes), relation.select("posts.*").map(&:attributes)
+    assert_equal Post.column_names + ["one"], relation.select("posts.*, 1 AS one").first.attributes.keys
+  end
+
   def test_distinct_on_with_limit_and_offset
     author_ids = Post.distinct.pluck(:author_id).sort
 

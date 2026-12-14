@@ -315,9 +315,11 @@ module Arel # :nodoc: all
               end
               distinct_on_columns(core.from)
             when /\A(?:["`]?(\w+)["`]?\.)\*\z/
-              distinct_on_columns(Table.new($1))
-            when /\A(.+)\s+AS\s+(\S+)\z/im
+              distinct_on_columns(Table.new(name: $1))
+            when /\A(.+)\s+AS\s+(\w+|"(?:[^"]|"")+"|`(?:[^`]|``)+`)\z/im
               [[Nodes::SqlLiteral.new($1), Nodes::SqlLiteral.new($2)]]
+            when /\A((?:["`]?\w+["`]?\.)?["`]?\w+["`]?)\s+(\w+)\z/
+              [[Nodes::SqlLiteral.new($1), column_alias($2)]]
             when /\A(?:\S+\.)?["`]?(\w+)["`]?\z/
               [[projection, column_alias($1)]]
             else
