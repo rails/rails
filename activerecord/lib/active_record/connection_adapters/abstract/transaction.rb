@@ -630,7 +630,7 @@ module ActiveRecord
       end
 
       def restorable?
-        @stack.none?(&:dirty?)
+        !@committing_dirty && @stack.none?(&:dirty?)
       end
 
       def materialize_transactions
@@ -662,12 +662,17 @@ module ActiveRecord
           dirty_current_transaction if transaction.dirty?
 
           begin
+            # A COMMIT of a transaction that sent queries must not reconnect:
+            # the new connection has nothing to commit.
+            @committing_dirty = transaction.dirty?
             transaction.commit
           rescue ActiveRecord::TransactionRollbackError
             # A failed COMMIT has already ended the transaction, so the caller
             # should skip the ROLLBACK it would otherwise issue.
             transaction.invalidate! unless transaction.state.completed?
             raise
+          ensure
+            @committing_dirty = false
           end
 
           transaction.commit_records
