@@ -180,6 +180,43 @@ class AttributeMethodsTest < ActiveModel::TestCase
     assert_equal "value of foo", klass.new.foo
   end
 
+  test "attribute method patterns added to a parent reach subclasses that added their own first" do
+    parent = Class.new(ModelWithAttributes) do
+      private
+        def attribute_upcased(name) = attribute(name).upcase
+        def attribute_reversed(name) = attribute(name).reverse
+        def first_attribute(name) = attribute(name).split.first
+        def wrapped_attribute_now(name) = "[#{attribute(name)}]"
+    end
+    child = Class.new(parent) { attribute_method_suffix "_upcased" }
+    parent.attribute_method_suffix "_reversed"
+    parent.attribute_method_prefix "first_"
+    parent.attribute_method_affix prefix: "wrapped_", suffix: "_now"
+    child.define_attribute_methods(:foo)
+
+    assert_equal "VALUE OF FOO", child.new.foo_upcased
+    assert_equal "oof fo eulav", child.new.foo_reversed
+    assert_equal "value", child.new.first_foo
+    assert_equal "[value of foo]", child.new.wrapped_foo_now
+  end
+
+  test "attribute method patterns added to a parent keep the methods a subclass already generated" do
+    parent = Class.new(ModelWithAttributes) do
+      private
+        def attribute_upcased(name) = attribute(name).upcase
+        def attribute_reversed(name) = attribute(name).reverse
+    end
+    child = Class.new(parent) { attribute_method_suffix "_upcased" }
+    child.define_attribute_methods(:foo)
+    parent.attribute_method_suffix "_reversed"
+
+    assert_equal "value of foo", child.new.foo
+    assert_equal "VALUE OF FOO", child.new.foo_upcased
+
+    child.define_attribute_methods(:foo)
+    assert_equal "oof fo eulav", child.new.foo_reversed
+  end
+
   test "#define_attribute_method generates attribute method with invalid identifier characters" do
     ModelWithWeirdNamesAttributes.define_attribute_method(:'a?b')
 

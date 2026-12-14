@@ -107,7 +107,7 @@ module ActiveModel
       # ```
       def attribute_method_prefix(*prefixes, parameters: nil)
         prefixes.map! { |prefix| AttributeMethodPattern.new(prefix: prefix, parameters: parameters) }
-        self.attribute_method_patterns = (attribute_method_patterns + prefixes).freeze
+        add_attribute_method_patterns(prefixes)
         undefine_attribute_methods
       end
 
@@ -148,7 +148,7 @@ module ActiveModel
       # ```
       def attribute_method_suffix(*suffixes, parameters: nil)
         suffixes.map! { |suffix| AttributeMethodPattern.new(suffix: suffix, parameters: parameters) }
-        self.attribute_method_patterns = (attribute_method_patterns + suffixes).freeze
+        add_attribute_method_patterns(suffixes)
         undefine_attribute_methods
       end
 
@@ -191,7 +191,7 @@ module ActiveModel
       # ```
       def attribute_method_affix(*affixes)
         affixes.map! { |affix| AttributeMethodPattern.new(**affix) }
-        self.attribute_method_patterns = (attribute_method_patterns + affixes).freeze
+        add_attribute_method_patterns(affixes)
         undefine_attribute_methods
       end
 
@@ -410,6 +410,10 @@ module ActiveModel
       end
 
       private
+        def add_attribute_method_patterns(patterns)
+          ActiveSupport::ClassAttribute.update(self, :attribute_method_patterns) { |set| set + patterns }
+        end
+
         def inherited(base) # :nodoc:
           super
           base.class_eval do
