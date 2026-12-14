@@ -38,7 +38,31 @@ class ActionText::RichTextEditorTest < ApplicationSystemTestCase
     assert_direct_upload_event events[2], "before-blob-request", xhr: "XMLHttpRequest"
     assert_direct_upload_event events[3], "before-storage-request", xhr: "XMLHttpRequest"
     assert_direct_upload_event events[4], "progress", progress: "Number"
-    assert_direct_upload_event events[5], "end"
+    assert_direct_upload_event events[5], "success", blob: "Object", hiddenInput: "HTMLInputElement"
+    assert_direct_upload_event events[6], "end"
+  end
+
+  test "dispatches direct-upload:success event after the hidden input stores the attachment" do
+    image_file = file_fixture("racecar.jpg")
+
+    visit new_message_url
+    execute_script <<~JS
+      addEventListener("direct-upload:success", ({ detail: { blob, hiddenInput } }) => {
+        window.successEvent = {
+          attachableSgid: blob.attachable_sgid,
+          hiddenInputId: hiddenInput.id,
+          hiddenInputValue: hiddenInput.value
+        }
+      }, { once: true })
+    JS
+    attach_file image_file do
+      click_button "Attach Files"
+    end
+    assert_selector :element, "img", src: %r{/rails/active_storage/blobs/redirect/.*/#{image_file.basename}\Z}
+
+    event = evaluate_script("window.successEvent")
+    assert_equal find(:rich_text_area)["input"], event["hiddenInputId"]
+    assert_includes event["hiddenInputValue"], event["attachableSgid"]
   end
 
   test "dispatches direct-upload:error event when uploading fails" do
@@ -72,6 +96,7 @@ class ActionText::RichTextEditorTest < ApplicationSystemTestCase
       direct-upload:before-blob-request
       direct-upload:before-storage-request
       direct-upload:progress
+      direct-upload:success
       direct-upload:error
       direct-upload:end
     ]

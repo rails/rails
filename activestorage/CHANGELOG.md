@@ -1,3 +1,11 @@
+*   Dispatch `direct-upload:success` with `blob` and `hiddenInput`
+
+    The `direct-upload:success` event is dispatched before `direct-upload:end`.
+    The `blob` is the response from `ActiveStorage::DirectUploadsController#create`.
+    The `hiddenInput` is the `<input type="hidden">` element created by the upload.
+
+    *Sean Doyle*
+
 *   Add load hooks for all Active Storage job classes.
 
     Applications can now use the lazy load hook system to extend Active Storage

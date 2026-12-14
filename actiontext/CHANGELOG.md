@@ -1,3 +1,13 @@
+*   Dispatch `direct-upload:success` with `blob` and `hiddenInput`
+
+    The `direct-upload:success` event is dispatched on the `<trix-editor>` before
+    `direct-upload:end`. The `blob` is the response from
+    `ActiveStorage::DirectUploadsController#create`. The `hiddenInput` is the
+    editor's `<input type="hidden">` element, whose value already includes the
+    uploaded attachment when the event is dispatched.
+
+    *Sean Doyle*
+
 *   Support rendering ActionText with locals
 
         <%= render @post.body, turbo_frame: :_top %>
