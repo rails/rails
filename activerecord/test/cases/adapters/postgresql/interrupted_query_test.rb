@@ -35,6 +35,30 @@ module ActiveRecord
       pool&.disconnect!
     end
 
+    def test_reap_closes_the_connection_of_a_dead_thread_that_was_running_a_query
+      pool = new_pool(reaping_frequency: nil)
+      backend_pid = Queue.new
+      thread = Thread.new do
+        connection = pool.checkout
+        backend_pid << connection.select_value("SELECT pg_backend_pid()")
+        connection.execute("SELECT pg_sleep(5)")
+      end
+      pid = backend_pid.pop
+      wait_for(message: "the query never started") { query_running?(pid, "pg_sleep(5)") }
+      thread.kill.join
+      connection = pool.connections.first
+
+      started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      pool.reap
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+
+      assert_operator elapsed, :<, 1, "reap waited for the abandoned query"
+      assert_not_includes pool.connections, connection
+      assert_not_predicate connection, :connected?
+    ensure
+      pool&.disconnect!
+    end
+
     def test_query_after_using_the_raw_connection_keeps_the_connection
       pool = new_pool(reaping_frequency: nil)
       pool.with_connection do |connection|
@@ -91,6 +115,19 @@ module ActiveRecord
     end
 
     private
+      def query_running?(pid, query = nil)
+        connection = ActiveRecord::Base.lease_connection
+        # pg_stat_activity is a snapshot taken once per transaction: clear it
+        # to see the current state from inside the test transaction.
+        connection.select_value("SELECT pg_stat_clear_snapshot()")
+        connection.select_value(<<~SQL) == 1
+          SELECT COUNT(*) FROM pg_stat_activity
+          WHERE pid = #{pid.to_i}
+            AND state = 'active'
+            #{"AND query LIKE #{connection.quote("%#{query}%")}" if query}
+        SQL
+      end
+
       def new_pool(**options)
         db_config = ActiveRecord::Base.connection_pool.db_config
         config = db_config.configuration_hash.merge(options)
@@ -116,14 +153,7 @@ module ActiveRecord
         end
 
         pid = backend_pid.pop
-        wait_for(message: "the query never started") do
-          ActiveRecord::Base.lease_connection.select_value(<<~SQL) == 1
-            SELECT COUNT(*) FROM pg_stat_activity
-            WHERE pid = #{pid.to_i}
-              AND state = 'active'
-              AND query LIKE '%pg_sleep(#{sleep_seconds.to_i})%'
-          SQL
-        end
+        wait_for(message: "the query never started") { query_running?(pid, sql) }
 
         thread.raise(interrupt)
         assert_equal :interrupted, thread.value
