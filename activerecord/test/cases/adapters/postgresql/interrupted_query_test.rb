@@ -35,6 +35,18 @@ module ActiveRecord
       pool&.disconnect!
     end
 
+    def test_query_after_using_the_raw_connection_keeps_the_connection
+      pool = new_pool(reaping_frequency: nil)
+      pool.with_connection do |connection|
+        pid = connection.select_value("SELECT pg_backend_pid()")
+        connection.raw_connection.send_query("SELECT pg_sleep(0.1)")
+
+        assert_equal pid, connection.select_value("SELECT pg_backend_pid()")
+      end
+    ensure
+      pool&.disconnect!
+    end
+
     def test_retryable_query_does_not_wait_for_a_query_abandoned_by_a_non_standard_error
       pool = new_pool(max_connections: 5, checkout_timeout: 2, reaping_frequency: nil)
       abandoned_pid = abandon_query(pool)
