@@ -191,7 +191,7 @@ module Rails
 
         assert_compose_file do |compose|
           expected_postgres_config = {
-            "image" => "postgres:18",
+            "image" => "postgres:19",
             "restart" => "unless-stopped",
             "networks" => ["default"],
             "volumes" => ["postgres-data:/var/lib/postgresql"],

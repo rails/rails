@@ -60,7 +60,7 @@ module Rails
               assert_includes compose_config["services"]["rails-app"]["depends_on"], "postgres"
 
               expected_postgres_config = {
-                "image" => "postgres:18",
+                "image" => "postgres:19",
                 "restart" => "unless-stopped",
                 "networks" => ["default"],
                 "volumes" => ["postgres-data:/var/lib/postgresql"],
