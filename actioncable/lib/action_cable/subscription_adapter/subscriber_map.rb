@@ -6,12 +6,11 @@ require "concurrent/map"
 module ActionCable
   module SubscriptionAdapter
     class SubscriberMap
-      # A broadcast payload shared by the fastlane subscribers of a channel. It caches
-      # the encoded cable message per channel identifier, so the payload is decoded
-      # and re-encoded once per identifier rather than once per subscriber. Only
-      # FastlaneSubscriber instances receive it; every other subscriber gets the
-      # payload String.
-      class Message # :nodoc:
+      # A broadcast payload shared by the BroadcastSubscriber instances of a channel.
+      # It caches the encoded cable message per channel identifier, so the payload is
+      # decoded and re-encoded once per identifier rather than once per subscriber.
+      # Every other subscriber gets the payload String.
+      class Broadcast # :nodoc:
         def initialize(payload)
           @payload = payload
           @encoded = Concurrent::Map.new
@@ -29,15 +28,15 @@ module ActionCable
         end
       end
 
-      # A subscriber that takes a Message instead of the payload String. It still
+      # A subscriber that takes a Broadcast instead of the payload String. It still
       # accepts a String, as adapters that don't use SubscriberMap call it with one.
-      class FastlaneSubscriber # :nodoc:
+      class BroadcastSubscriber # :nodoc:
         def initialize(&block)
           @block = block
         end
 
         def call(message)
-          message = Message.new(message) if message.is_a?(String)
+          message = Broadcast.new(message) if message.is_a?(String)
           @block.call(message)
         end
       end
@@ -86,11 +85,11 @@ module ActionCable
           @subscribers[channel].dup
         end
 
-        fastlane_message = nil
+        shared_broadcast = nil
 
         list.each do |subscriber|
-          if subscriber.is_a?(FastlaneSubscriber)
-            invoke_callback(subscriber, fastlane_message ||= Message.new(message))
+          if subscriber.is_a?(BroadcastSubscriber)
+            invoke_callback(subscriber, shared_broadcast ||= Broadcast.new(message))
           else
             invoke_callback(subscriber, message)
           end

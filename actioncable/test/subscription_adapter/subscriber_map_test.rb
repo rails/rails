@@ -70,12 +70,12 @@ class SubscriberMapTest < ActionCable::TestCase
     assert_empty received
   end
 
-  test "broadcast passes the payload String to subscribers other than fastlane subscribers" do
+  test "broadcast passes the payload String to subscribers other than broadcast subscribers" do
     setup_subscription_map
     payload = %({"foo":"bar"})
     received = []
     @subscription_map.add_subscriber("channel", ->(message) { received << message }, nil)
-    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new { |message| received << message.encoded_for("id") }, nil)
+    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new { |message| received << message.encoded_for("id") }, nil)
 
     @subscription_map.broadcast("channel", payload)
 
@@ -83,9 +83,9 @@ class SubscriberMapTest < ActionCable::TestCase
     assert_equal({ "identifier" => "id", "message" => { "foo" => "bar" } }, ActiveSupport::JSON.decode(received.last))
   end
 
-  test "fastlane subscriber called with a String encodes it" do
+  test "broadcast subscriber called with a String encodes it" do
     received = []
-    subscriber = ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new { |message| received << message.encoded_for("id") }
+    subscriber = ActionCable::SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new { |message| received << message.encoded_for("id") }
 
     subscriber.call(%({"foo":"bar"}))
 
@@ -96,9 +96,9 @@ class SubscriberMapTest < ActionCable::TestCase
     setup_subscription_map
     received = []
     received2 = []
-    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new { |message| received << message.encoded_for("id-1") }, nil)
-    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new { |message| received << message.encoded_for("id-1") }, nil)
-    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber.new { |message| received2 << message.encoded_for("id-2") }, nil)
+    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new { |message| received << message.encoded_for("id-1") }, nil)
+    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new { |message| received << message.encoded_for("id-1") }, nil)
+    @subscription_map.add_subscriber("channel", ActionCable::SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new { |message| received2 << message.encoded_for("id-2") }, nil)
 
     @subscription_map.broadcast("channel", %({"foo":"bar"}))
 

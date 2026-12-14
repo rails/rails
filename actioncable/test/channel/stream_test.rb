@@ -77,8 +77,8 @@ module ActionCable::StreamTests
       connection = Connection.new(server, socket)
       pubsub = Minitest::Mock.new server.pubsub
 
-      pubsub.expect(:subscribe, nil, ["channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber, Proc])
-      pubsub.expect(:unsubscribe, nil, ["channel", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber])
+      pubsub.expect(:subscribe, nil, ["channel", ActionCable::SubscriptionAdapter::SubscriberMap::BroadcastSubscriber, Proc])
+      pubsub.expect(:unsubscribe, nil, ["channel", ActionCable::SubscriptionAdapter::SubscriberMap::BroadcastSubscriber])
 
       server.stub(:pubsub, pubsub) do
         channel = SymbolChannel.new connection, ""
@@ -94,7 +94,7 @@ module ActionCable::StreamTests
       connection = Connection.new(server, socket)
       pubsub = Minitest::Mock.new server.pubsub
 
-      pubsub.expect(:subscribe, nil, ["action_cable:stream_tests:chat:Room#1-Campfire", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber, Proc])
+      pubsub.expect(:subscribe, nil, ["action_cable:stream_tests:chat:Room#1-Campfire", ActionCable::SubscriptionAdapter::SubscriberMap::BroadcastSubscriber, Proc])
 
       channel = ChatChannel.new connection, ""
       channel.subscribe_to_channel
@@ -110,7 +110,7 @@ module ActionCable::StreamTests
       connection = Connection.new(server, socket)
       pubsub = Minitest::Mock.new server.pubsub
 
-      pubsub.expect(:subscribe, nil, ["action_cable:stream_tests:chat:Room#1-Campfire", ActionCable::SubscriptionAdapter::SubscriberMap::FastlaneSubscriber, Proc])
+      pubsub.expect(:subscribe, nil, ["action_cable:stream_tests:chat:Room#1-Campfire", ActionCable::SubscriptionAdapter::SubscriberMap::BroadcastSubscriber, Proc])
 
       channel = ChatChannel.new connection, ""
       channel.subscribe_to_channel
