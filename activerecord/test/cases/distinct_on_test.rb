@@ -220,6 +220,20 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal ids, relation.in_batches(of: 2, load: true).flat_map { |batch| batch.map(&:id) }
   end
 
+  def test_in_batches_with_loaded_distinct_on_update_all_and_delete_all
+    relation = Post.order(:author_id, :id).distinct_on(:author_id).load
+    ids = relation.map(&:id).sort
+    other_ids = Post.where.not(id: ids).ids.sort
+
+    updated = relation.in_batches(of: 2).update_all(title: "Updated")
+    assert_equal ids.size, updated
+    assert_equal ids, Post.where(title: "Updated").ids.sort
+
+    deleted = relation.in_batches(of: 2).delete_all
+    assert_equal ids.size, deleted
+    assert_equal other_ids, Post.ids.sort
+  end
+
   def test_in_batches_with_distinct_on_uses_the_order
     relation = Post.order(:author_id, :id).distinct_on(:author_id)
 

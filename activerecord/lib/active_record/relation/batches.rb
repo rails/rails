@@ -444,7 +444,7 @@ module ActiveRecord
           compare_values_for_order(values1, values2, order)
         end
 
-        base_relation = relation.except(:limit, :offset, :order, :fallback_order)
+        base_relation = relation.except(:limit, :offset, :order, :fallback_order, :distinct_on)
 
         records.each_slice(batch_limit) do |subrecords|
           values = subrecords.pluck(*cursor)
