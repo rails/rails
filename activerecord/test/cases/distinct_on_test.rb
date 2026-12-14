@@ -69,6 +69,12 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal [relation.first.title, "c,d"], [post.heading, post["a,b"]]
   end
 
+  def test_distinct_on_with_several_columns_in_one_string_argument
+    relation = Post.order(:author_id, :type, :id)
+
+    assert_equal relation.distinct_on(:author_id, :type).ids, relation.distinct_on("author_id, type").ids
+  end
+
   def test_distinct_on_with_aliased_select
     post = Post.select(:author_id, "title AS heading").order(:author_id, :id).distinct_on(:author_id).first
 

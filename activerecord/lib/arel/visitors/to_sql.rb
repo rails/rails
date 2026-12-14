@@ -246,6 +246,7 @@ module Arel # :nodoc: all
         def check_distinct_on_order(partitions, orders)
           orders = orders.flat_map { |order| String === order ? split_sql_list(order) : order }
           leading = orders.first(partitions.size).map { |order| distinct_on_expression(order) }
+          partitions = partitions.flat_map { |partition| String === partition ? split_sql_list(partition) : partition }
           expected = partitions.map { |partition| distinct_on_expression(partition) }
 
           unless leading.all? { |order| expected.any? { |partition| same_distinct_on_expression?(order, partition) } }
