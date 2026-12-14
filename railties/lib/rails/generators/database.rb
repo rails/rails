@@ -43,7 +43,7 @@ module Rails
 
         def service
           {
-            "image" => "mariadb:10.5",
+            "image" => "mariadb:12.3",
             "restart" => "unless-stopped",
             "networks" => ["default"],
             "volumes" => ["mariadb-data:/var/lib/mysql"],

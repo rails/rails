@@ -1949,7 +1949,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_compose_file do |compose_config|
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "mariadb"
       expected_mariadb_config = {
-        "image" => "mariadb:10.5",
+        "image" => "mariadb:12.3",
         "restart" => "unless-stopped",
         "networks" => ["default"],
         "volumes" => ["mariadb-data:/var/lib/mysql"],
@@ -1977,7 +1977,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_compose_file do |compose_config|
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "mariadb"
       expected_mariadb_config = {
-        "image" => "mariadb:10.5",
+        "image" => "mariadb:12.3",
         "restart" => "unless-stopped",
         "networks" => ["default"],
         "volumes" => ["mariadb-data:/var/lib/mysql"],
