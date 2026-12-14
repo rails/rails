@@ -1,15 +1,58 @@
 # frozen_string_literal: true
 
 module ActionController # :nodoc:
+  # Information derived from a request that has exceeded a rate limit
+  class RateLimit
+    # The number of requests within the time frame
+    attr_reader :count
+
+    # The maximum number of requests allowed within the time frame
+    attr_reader :limit
+
+    # The time frame as a ActiveSupport::Duration instance
+    attr_reader :within
+
+    # The value returned by the identity function used to differentiate the source of the request
+    attr_reader :by
+
+    # The name of the rate limit
+    attr_reader :name
+
+    # The cache store used to count requests. Defaults to `config.action_controller.cache_store`.
+    attr_reader :scope
+
+    # The key used to count requests in the cache store
+    attr_reader :cache_key
+
+    def initialize(count:, limit:, within:, by:, name:, scope:, cache_key:) # :nodoc:
+      @count = count
+      @limit = limit
+      @within = within
+      @by = by
+      @name = name
+      @scope = scope
+      @cache_key = cache_key
+    end
+  end
+
   module RateLimiting
     extend ActiveSupport::Concern
+
+    included do
+      # Aligns rate limit windows to the clock rather than to the first request.
+      # Configured by `config.action_controller.rate_limit_clock_aligned_windows`.
+      class_attribute :rate_limit_clock_aligned_windows, instance_writer: false, default: false
+    end
 
     module ClassMethods
       # Applies a rate limit to all actions or those specified by the normal
       # `before_action` filters with `only:` and `except:`.
       #
       # The maximum number of requests allowed is specified by `to:` and constrained to
-      # the window of time given by `within:`.
+      # the window of time given by `within:`. By default, a window begins with the
+      # first request. When `config.action_controller.rate_limit_clock_aligned_windows`
+      # is `true`, windows are aligned to the clock instead. For example, with
+      # `within: 10.minutes`, the windows begin at `:00`, `:10`, `:20`, and so on.
       #
       # Both `to:` and `within:` can be static values, callables,
       # or method names (as symbols) that will be evaluated in the context of the
@@ -93,9 +136,21 @@ module ActionController # :nodoc:
         to = to.is_a?(Symbol) ? send(to) : (to.respond_to?(:call) ? instance_exec(&to) : to)
         within = within.is_a?(Symbol) ? send(within) : (within.respond_to?(:call) ? instance_exec(&within) : within)
 
-        cache_key = ["rate-limit", scope, name, by].compact.join(":")
+        window = Time.now.to_i / within.to_i if rate_limit_clock_aligned_windows
+        cache_key = ["rate-limit", scope, name, by, window].compact.join(":")
         count = store.increment(cache_key, 1, expires_in: within)
         if count && count > to
+          request.rate_limit = RateLimit.new(
+            limit: to,
+            count: count,
+            within: within,
+            by: by,
+            name: name,
+            scope: scope,
+            cache_key: cache_key
+          )
+          response.retry_after = window ? Time.at((window + 1) * within.to_i) : within.from_now
+
           ActiveSupport::Notifications.instrument("rate_limit.action_controller",
               request: request,
               count: count,

@@ -1,3 +1,18 @@
+*   Access rate limiting context from `ActionDispatch::Request` and `ActionDispatch::Response`
+
+    Add `ActionDispatch::Request#rate_limit` and `ActionDispatch::Response#retry_after`.
+
+    *Sean Doyle*
+
+*   Add `config.action_controller.rate_limit_clock_aligned_windows` to align rate limit windows to the clock
+
+    When `true`, rate limit windows declared by `rate_limit` begin at fixed
+    intervals of `within:` (for example, at `:00`, `:10`, `:20` for
+    `within: 10.minutes`) rather than at the first request. This makes it
+    possible to know when a window ends without reading a cache entry's expiry.
+
+    *Sean Doyle*
+
 *   Report errors raised by `config.exceptions_app` to `Rails.error`.
 
     Rails still returns the failsafe 500 response. Subscribers can now receive the
