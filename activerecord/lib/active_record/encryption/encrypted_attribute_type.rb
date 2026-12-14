@@ -58,8 +58,7 @@ module ActiveRecord
 
       #: (top, top) -> bool
       def changed_in_place?(raw_old_value, new_value)
-        old_value = raw_old_value.nil? ? nil : deserialize(raw_old_value)
-        old_value != new_value
+        deserialize(raw_old_value) != new_value
       end
 
       def previous_types # :nodoc:
