@@ -107,4 +107,40 @@ class TestRoutingMount < ActionDispatch::IntegrationTest
     get "/fakeengine"
     assert_equal "OK", response.body
   end
+
+  def test_mounting_closes_the_response_body_on_cascade_pass
+    closed = false
+    passing = lambda do |_env|
+      body = ["passed"]
+      body.define_singleton_method(:close) { closed = true }
+      [404, { ActionDispatch::Constants::X_CASCADE => "pass" }, body]
+    end
+
+    routes = ActionDispatch::Routing::RouteSet.new
+    routes.draw { mount passing, at: "/mounted", as: :passing }
+
+    routes.call(Rack::MockRequest.env_for("/mounted/missing"))
+
+    assert closed, "a mounted app's passed response body should be closed"
+  end
+
+  def test_closes_the_static_route_response_body_on_cascade_pass
+    closed = false
+    passing = lambda do |_env|
+      body = ["passed"]
+      body.define_singleton_method(:close) { closed = true }
+      [404, { ActionDispatch::Constants::X_CASCADE => "pass" }, body]
+    end
+
+    routes = ActionDispatch::Routing::RouteSet.new
+    routes.draw do
+      get "/declined", to: passing
+      get "/declined", to: ->(_env) { [200, {}, ["fallback"]] }
+    end
+
+    status, _, _ = routes.call(Rack::MockRequest.env_for("/declined"))
+
+    assert_equal 200, status
+    assert closed, "a static route's passed response body should be closed"
+  end
 end
