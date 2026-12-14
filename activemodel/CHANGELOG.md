@@ -1,3 +1,21 @@
+*   Fix `:time` attributes keeping submitted date parts from multiparameter assignment.
+
+    `ActiveModel::Type::Time` represents a time of day on the dummy date
+    `2000-01-01`, but multiparameter assignment kept the date parts a
+    `time_select` form submits in its hidden `(1i)` to `(3i)` fields, and an
+    hour of `24` rolled the value onto the next day. A `:time` column keeps
+    only the time of day and reloads it on `2000-01-01`, so the in-memory
+    value could differ from the stored one.
+
+    Multiparameter assignment now ignores the date parts and pins the result
+    to `2000-01-01`. `ActiveModel::Type::Date` and `ActiveModel::Type::DateTime`
+    already override multiparameter assignment for their own normalization. A
+    time-zone aware `:time` attribute now computes its stored value against
+    `2000-01-01` rather than the submitted date, so it no longer shifts by an
+    hour when the two fall in different daylight saving periods.
+
+    *Gannon McGibbon*
+
 *   Combine `except_on` given at both the `validates` level and inside a specific
     validator, like `on` already does.
 
