@@ -1,3 +1,8 @@
+*   Roll back a transaction interrupted right after its `BEGIN`, instead of
+    returning the connection to the pool inside that transaction.
+
+    *Rafael Mendonça França*
+
 *   Reconnect a PostgreSQL connection left busy by a query interrupted with
     `Timeout.timeout` or `Thread#raise`, instead of waiting for that query to
     finish.
