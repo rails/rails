@@ -190,6 +190,14 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_raises(ArgumentError) { Post.distinct.distinct_on(:author_id).to_a }
   end
 
+  def test_distinct_on_with_lock_raises_error
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+
+    assert_raises(ArgumentError, match: /Cannot combine lock with distinct_on/) { relation.lock.to_a }
+    assert_raises(ArgumentError, match: /Cannot combine lock with distinct_on/) { relation.lock(true).first }
+    assert_raises(ArgumentError, match: /Cannot combine lock with distinct_on/) { relation.reverse_order.lock.to_a }
+  end
+
   def test_distinct_on_with_delete_all_raises_error
     error = assert_raises(ActiveRecord::ActiveRecordError) do
       Post.order(:author_id, :id).distinct_on(:author_id).delete_all
