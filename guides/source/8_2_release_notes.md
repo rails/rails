@@ -213,6 +213,8 @@ Please refer to the [Changelog][active-job] for detailed changes.
 
     The adapter is available in the `sidekiq` gem.
 
+*   Raise when a custom Active Job serializer doesn't define a public `#klass`.
+
 ### Deprecations
 
 *   Deprecate built-in `queue_classic`, `resque`, `delayed_job`, `backburner`, and

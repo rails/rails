@@ -33,6 +33,13 @@ class SerializersTest < ActiveSupport::TestCase
 
   class TestSerializerWithoutKlass < ActiveJob::Serializers::ObjectSerializer; end
 
+  class TestSerializerWithPrivateKlass < ActiveJob::Serializers::ObjectSerializer
+    private
+      def klass
+        DummyValueObject
+      end
+  end
+
   setup do
     @value_object = DummyValueObject.new 123
     @original_serializers = ActiveJob::Serializers.serializers
@@ -112,12 +119,22 @@ class SerializersTest < ActiveSupport::TestCase
     end
   end
 
-  test "raises a deprecation warning if the klass method doesn't exist" do
-    expected_message = "TestSerializerWithoutKlass should implement a public #klass method. This will raise an error in Rails 8.2"
-
-    assert_deprecated(expected_message, ActiveJob.deprecator) do
+  test "raises if the klass method doesn't exist" do
+    error = assert_raises(NotImplementedError) do
       ActiveJob::Serializers.add_serializers TestSerializerWithoutKlass
     end
+
+    assert_equal "SerializersTest::TestSerializerWithoutKlass should implement a public #klass method", error.message
+    assert_not ActiveJob::Serializers.serializers.include?(TestSerializerWithoutKlass.instance)
+  end
+
+  test "raises if the klass method is private" do
+    error = assert_raises(NotImplementedError) do
+      ActiveJob::Serializers.add_serializers TestSerializerWithPrivateKlass
+    end
+
+    assert_equal "SerializersTest::TestSerializerWithPrivateKlass should implement a public #klass method", error.message
+    assert_not ActiveJob::Serializers.serializers.include?(TestSerializerWithPrivateKlass.instance)
   end
 
   class RactorTest < ActiveSupport::TestCase
