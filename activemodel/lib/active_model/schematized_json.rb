@@ -41,7 +41,14 @@ module ActiveModel
           ActiveModel::SchematizedJson::DataAccessor.new(schema, data: attribute(attr.to_s))
         end
 
-        define_method("#{attr}=") { |data| public_send(attr).assign_data_with_type_casting(data) }
+        define_method("#{attr}=") do |data|
+          if data.nil?
+            # Clear the attribute, so the schema defaults are set again when it is next read.
+            _write_attribute(attr.to_s, nil)
+          else
+            public_send(attr).assign_data_with_type_casting(data)
+          end
+        end
 
         # Ensure default values are set before saving by relying on DataAccessor instantiation to do it.
         before_save -> { send(attr) } if respond_to?(:before_save)
