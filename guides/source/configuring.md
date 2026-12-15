@@ -2402,13 +2402,11 @@ the top level, or on individual controllers.
 
 #### `config.action_controller.escape_json_responses`
 
-Configures the JSON renderer to escape HTML entities and Unicode characters that are invalid in JavaScript.
+This configuration has no effect: the JSON renderer no longer escapes HTML entities and Unicode characters that are
+invalid in JavaScript. Setting it to `true` is deprecated and the configuration will be removed in Rails 8.3.
 
-This is useful if you relied on the JSON response having those characters escaped to embed the JSON document in
-\<script> tags in HTML.
-
-This is mainly for compatibility when upgrading Rails applications, otherwise you can use the `:escape` option for
-`render json:` in specific controller actions.
+If you relied on the JSON response having those characters escaped to embed the JSON document in \<script> tags in
+HTML, use the `:escape` option for `render json:` in specific controller actions.
 
 | Starting with version | The default value is |
 | --------------------- | -------------------- |

@@ -1,3 +1,19 @@
+*   Remove the effect of `config.action_controller.escape_json_responses = true`.
+
+    JSON responses are no longer HTML-escaped. Setting the config to `true` is
+    deprecated and the config will be removed in Rails 8.3. Pass `escape: true`
+    to `render json:` to escape a response.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `ActionDispatch::QueryParser.strict_query_string_separator`.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `ActionDispatch::ParamBuilder.ignore_leading_brackets`.
+
+    *Rafael Mendonça França*
+
 *   Remove deprecated support for passing hash arguments to routing methods.
 
     `mount`, `match`, `get`, `post`, `patch`, `put`, `delete`, `options`,
