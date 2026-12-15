@@ -48,6 +48,9 @@ module ActiveRecord
     #   `SET client_min_messages TO <min_messages>` call on the connection.
     # * `:variables` - An optional hash of additional parameters that
     #   will be used in `SET SESSION key = val` calls on the connection.
+    #   Set `statement_timeout` here to bound a query that a `Timeout.timeout`
+    #   or `Thread#raise` interrupted: the connection reconnects without waiting
+    #   for it, and the server keeps running it until it finishes or times out.
     #
     # Any further options are used as connection parameters to libpq. See
     # https://www.postgresql.org/docs/current/static/libpq-connect.html for the
@@ -513,6 +516,12 @@ module ActiveRecord
       def clear_cache!(new_connection: false)
         super
         @schema_search_path = nil if new_connection
+      end
+
+      def query_in_progress? # :nodoc:
+        @raw_connection&.transaction_status == ::PG::PQTRANS_ACTIVE
+      rescue PG::Error
+        false
       end
 
       # Disconnects from the database if already connected. Otherwise, this
@@ -1264,12 +1273,6 @@ module ActiveRecord
           return false if reconnectable && query_in_progress?
 
           super
-        end
-
-        def query_in_progress?
-          @raw_connection&.transaction_status == ::PG::PQTRANS_ACTIVE
-        rescue PG::Error
-          false
         end
 
         # Canonical spellings for PostgreSQL GUC names that use non-lowercase

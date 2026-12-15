@@ -7,6 +7,10 @@
     `Timeout.timeout` or `Thread#raise`, instead of waiting for that query to
     finish.
 
+    The interrupted query keeps running on the server until it finishes or
+    reaches the server's `statement_timeout`, which can be set with the
+    `variables` option in `database.yml`.
+
     *Cestercian*
 
 *   Raise instead of returning from a transaction block whose connection was
