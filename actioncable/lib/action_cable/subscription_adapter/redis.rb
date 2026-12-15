@@ -15,7 +15,7 @@ module ActionCable
       # different Redis library than the redis gem. This is needed, for example, when
       # using Makara proxies for distributed Redis.
       cattr_accessor :redis_connector, default: ->(config) do
-        pool = config.fetch(:pool, {})
+        pool = { size: 5, timeout: 5 }.merge(config.fetch(:pool, {}))
         config = config.except(:adapter, :channel_prefix, :pool)
         config[:id] = "ActionCable-PID-#{$$}" unless config.key?(:id)
 

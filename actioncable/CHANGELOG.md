@@ -1,4 +1,7 @@
-*   Allow configuring the Redis adapter's connection pool.
+*   Allow configuring the Redis adapter's connection pool with the `pool` option.
+
+    By default, the pool holds up to 5 connections, and a broadcast waits up to
+    5 seconds for one of them.
 
     ```yaml
     production:
