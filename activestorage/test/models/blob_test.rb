@@ -137,6 +137,14 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     assert_nil blob.checksum
   end
 
+  test "compose uses the service of the given blobs" do
+    blobs = %w[123 456].map { |data| create_blob(data: data, filename: "numbers.txt", content_type: "text/plain", identify: false, service_name: "local_public") }
+    blob = ActiveStorage::Blob.compose(blobs, filename: "all_numbers.txt")
+
+    assert_equal "local_public", blob.reload.service_name
+    assert_equal "123456", blob.download
+  end
+
   test "compose with unpersisted blobs" do
     blobs = 3.times.map { create_blob(data: "123", filename: "numbers.txt", content_type: "text/plain", identify: false).dup }
 

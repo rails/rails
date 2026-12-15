@@ -1,3 +1,10 @@
+*   Store blobs composed with `ActiveStorage::Blob.compose` on the service of the given blobs.
+
+    `compose` looked for the files on the default service, so it raised for blobs
+    stored on another service and left a saved blob without a file.
+
+    *Andy Wang*
+
 *   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
 
     A subclass that had already declared an attachment of its own did not see
