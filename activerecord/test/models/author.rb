@@ -176,6 +176,8 @@ class Author < ActiveRecord::Base
 
   has_many :sti_posts, class_name: "StiPost"
   has_many :sti_post_comments, through: :sti_posts, source: :comments
+  has_many :sub_sti_posts, -> { where(type: "SubStiPost") }, class_name: "StiPost"
+  has_many :sub_sti_post_special_comments, through: :sub_sti_posts, source: :special_comments
 
   has_many :special_nonexistent_posts, -> { where("posts.body = 'nonexistent'") }, class_name: "SpecialPost"
   has_many :special_nonexistent_post_comments, -> { where("comments.post_id" => 0) }, through: :special_nonexistent_posts, source: :comments

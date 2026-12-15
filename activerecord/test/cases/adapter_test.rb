@@ -1379,6 +1379,53 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "a block that rescued a reconnect which failed in its restore can nest a transaction" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        count = "SELECT COUNT(*) FROM posts"
+        before = connection.select_value(count)
+
+        server_down = false
+        connection.singleton_class.define_method(:reconnect) do
+          raise ActiveRecord::ConnectionNotEstablished.new("server is down") if server_down
+          super()
+        end
+
+        connection.stub(:backoff, ->(_) { }) do
+          connection.transaction do
+            connection.materialize_transactions
+
+            # The query loses the connection, the reconnect loses the BEGIN of
+            # its restore, and the server is down for every retry after it.
+            drop_query_once(connection, "SELECT 1 AS lost")
+            dropped = false
+            connection.singleton_class.define_method(:begin_db_transaction) do
+              with_raw_connection(allow_retry: true, materialize_transactions: false) do
+                unless dropped
+                  dropped = server_down = true
+                  raise ActiveRecord::ConnectionFailed.new("connection dropped")
+                end
+              end
+              super()
+            end
+            assert_raises(ActiveRecord::ConnectionNotEstablished) do
+              connection.select_all("SELECT 1 AS lost", allow_retry: true)
+            end
+            server_down = false
+            assert_predicate connection, :transaction_open?
+
+            connection.transaction(requires_new: true) do
+              connection.insert("INSERT INTO posts (title, body) VALUES ('rescued', 'reconnect')")
+            end
+            assert raw_transaction_open?(connection)
+            raise ActiveRecord::Rollback
+          end
+        end
+
+        assert_equal before, connection.select_value(count)
+      ensure
+        connection&.disconnect!
+      end
+
       test "reconnect! restores the transaction stack when configure_connection loses the connection" do
         assert_reconnect_restores_transaction_stack { |connection| fail_configure_once(connection) }
       end

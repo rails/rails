@@ -178,7 +178,7 @@ module ActiveRecord
           end
 
           def through_scope
-            scope = through_reflection.klass.unscoped
+            scope = Relation.create(through_reflection.klass)
             options = reflection.options
 
             return scope if options[:disable_joins]

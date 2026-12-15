@@ -268,6 +268,10 @@ module ActiveRecord
         @materialized
       end
 
+      def restoring? # :nodoc:
+        @restoring
+      end
+
       def restore!
         if materialized?
           incomplete!
@@ -647,6 +651,11 @@ module ActiveRecord
 
         if @has_unmaterialized_transactions
           @connection.lock.synchronize do
+            # A reconnect that failed inside its restore left a transaction
+            # that is neither materialized nor restored. Its BEGIN belongs to
+            # the restore: reconnect first, or it would be sent twice.
+            @connection.verify! if @stack.any?(&:restoring?)
+
             begin
               @materializing_transactions = true
               @stack.each { |t| t.materialize! unless t.materialized? }
@@ -731,9 +740,18 @@ module ActiveRecord
             end
           end
         ensure
-          unless transaction&.state&.completed?
-            @connection.throw_away!
-            transaction&.incomplete!
+          # First thing, so that an interrupt cannot keep throw_away! from running.
+          Thread.handle_interrupt(Object => :never) do
+            unless transaction&.state&.completed?
+              @connection.throw_away!
+              transaction&.incomplete!
+
+              # An interrupt can leave the block before it popped its
+              # transaction: the block around it must not take it for its own.
+              if transaction && (index = @stack.index(transaction))
+                @stack.slice!(index..)
+              end
+            end
           end
         end
       end

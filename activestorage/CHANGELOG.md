@@ -1,3 +1,10 @@
+*   Store blobs composed with `ActiveStorage::Blob.compose` on the service of the given blobs.
+
+    `compose` looked for the files on the default service, so it raised for blobs
+    stored on another service and left a saved blob without a file.
+
+    *Andy Wang*
+
 *   Dispatch `direct-upload:success` with `blob` and `hiddenInput`
 
     The `direct-upload:success` event is dispatched before `direct-upload:end`.

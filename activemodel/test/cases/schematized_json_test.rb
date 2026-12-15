@@ -5,6 +5,7 @@ require "cases/helper"
 class Account
   extend ActiveModel::Callbacks
   include ActiveModel::Attributes
+  include ActiveModel::Serializers::JSON
   include ActiveModel::SchematizedJson
 
   define_model_callbacks :save
@@ -123,5 +124,14 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_raises(NoMethodError) { @account.flags = { "premium?" => "true" } }
     assert_raises(NoMethodError) { @account.flags = { "=premium" => "true" } }
     assert_raises(NoMethodError) { @account.flags = { "pre?mium" => "true" } }
+  end
+
+  test "serializes as the json data" do
+    @account.settings.max_invites = "15"
+
+    expected = { "restricts_access" => true, "max_invites" => 15, "greeting" => "Hello!", "beta" => nil }
+    assert_equal expected, @account.settings.as_json
+    assert_equal expected, @account.as_json["settings"]
+    assert_equal expected, JSON.parse(@account.to_json)["settings"]
   end
 end
