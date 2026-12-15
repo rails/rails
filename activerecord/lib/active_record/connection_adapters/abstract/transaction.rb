@@ -672,8 +672,10 @@ module ActiveRecord
 
           begin
             # A COMMIT of a transaction that sent queries must not reconnect:
-            # the new connection has nothing to commit.
-            @committing_dirty = transaction.dirty?
+            # the new connection has nothing to commit. An interrupt can
+            # abandon a query before the transaction is marked dirty.
+            @committing_dirty = transaction.dirty? ||
+              (transaction.materialized? && @connection.query_in_progress?)
             transaction.commit
           rescue ActiveRecord::TransactionRollbackError
             # A failed COMMIT has already ended the transaction, so the caller
