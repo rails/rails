@@ -1,3 +1,11 @@
+*   Stop a channel's streams and periodic timers even when its `unsubscribed`
+    callback raises.
+
+    When the connection closes, such an exception no longer keeps its other
+    channels from unsubscribing or `disconnect` from being called.
+
+    *Samer Masry*
+
 *   Add a pub/sub channel again for its next subscriber when the adapter
     raised while adding it.
 

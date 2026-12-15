@@ -55,6 +55,12 @@ class ActionCable::Connection::BaseTest < ActionCable::TestCase
     end
   end
 
+  class FailingUnsubscribeChannel < ActionCable::Channel::Base
+    def unsubscribed
+      raise "Could not clean up"
+    end
+  end
+
   test "on connection open" do
     run_in_eventmachine do
       connection = open_connection
@@ -86,6 +92,23 @@ class ActionCable::Connection::BaseTest < ActionCable::TestCase
 
       assert_not connection.connected
       assert_equal [], @server.connections
+    end
+  end
+
+  test "on connection close when unsubscribed raises" do
+    run_in_eventmachine do
+      connection = open_connection
+      connection.process
+      connection.send :handle_open
+
+      identifier = ActiveSupport::JSON.encode(channel: FailingUnsubscribeChannel.name)
+      connection.handle_channel_command("command" => "subscribe", "identifier" => identifier)
+      assert_equal [ identifier ], connection.subscriptions.identifiers
+
+      connection.send :handle_close
+
+      assert_empty connection.subscriptions.identifiers
+      assert_not connection.connected
     end
   end
 
