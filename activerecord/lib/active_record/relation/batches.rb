@@ -271,6 +271,8 @@ module ActiveRecord
       batch_limit = of
 
       if limit_value
+        return if limit_value == 0
+
         remaining   = limit_value
         batch_limit = remaining if remaining < batch_limit
       end
