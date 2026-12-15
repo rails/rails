@@ -66,6 +66,8 @@ Please refer to the [Changelog][action-pack] for detailed changes.
 
 ### Removals
 
+*   Remove deprecated support for passing a Hash to routing mapper methods.
+
 ### Deprecations
 
 *   Deprecate calling `protect_from_forgery` without specifying a strategy.

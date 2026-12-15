@@ -1,3 +1,20 @@
+*   Remove deprecated support for passing hash arguments to routing methods.
+
+    `mount`, `match`, `get`, `post`, `patch`, `put`, `delete`, `options`,
+    `connect`, `scope`, `namespace`, `resource` and `resources` now raise
+    `ArgumentError` when given a positional hash. Pass the options as
+    keyword arguments instead:
+
+    ```ruby
+    # Before
+    get "/posts", { to: "posts#index" }
+
+    # After
+    get "/posts", to: "posts#index"
+    ```
+
+    *Rafael Mendonça França*
+
 *   On Ruby 3.4 and 4.0, the debug exceptions page highlights the error
     location only when the prism gem in the bundle is the version shipped
     with Ruby.
