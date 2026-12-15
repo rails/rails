@@ -199,6 +199,22 @@ module ActiveRecord
       assert_equal [2], ids
     end
 
+    def test_block_around_an_interrupted_savepoint_block_does_not_return_as_if_committed
+      # The interrupt arrives once the inner block returned, before its
+      # commit_transaction, and the application rescues it around that block.
+      interrupt_at([:c_call, :status], raises: ActiveRecord::ConnectionNotEstablished) do |connection, trace|
+        connection.transaction do
+          connection.execute("INSERT INTO interrupted_rows VALUES (1)")
+          begin
+            connection.transaction(requires_new: true) { trace.enable(target_thread: Thread.current) }
+          rescue Interrupted
+          end
+        end
+      end
+
+      assert_empty ids
+    end
+
     private
       def pool(**options)
         @pool ||= begin
@@ -223,8 +239,9 @@ module ActiveRecord
 
       # Raises Interrupted in the thread that runs the block, with Thread#raise
       # as Timeout does, at each of +points+ in turn: a TracePoint event and
-      # method, once the block enables the trace.
-      def interrupt_at(*points)
+      # method, once the block enables the trace. The thread must end with
+      # +raises+.
+      def interrupt_at(*points, raises: Interrupted)
         trace = TracePoint.new(:call, :return, :c_call) do |tp|
           if points.first == [tp.event, tp.method_id] && (tp.event != :c_call || Thread === tp.self)
             points.shift
@@ -242,7 +259,7 @@ module ActiveRecord
           end
         end
 
-        assert_raises(Interrupted) { thread.join }
+        assert_raises(raises) { thread.join }
         assert_empty points, "an interrupt never arrived"
       end
 
