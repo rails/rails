@@ -537,6 +537,39 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_predicate reply, :marked_for_destruction?
   end
 
+  def test_becomes_preserves_readonly
+    topic = topics(:first)
+    topic.readonly!
+
+    reply = topic.becomes(Reply)
+    assert_predicate reply, :readonly?
+    assert_raises(ActiveRecord::ReadOnlyRecord) { reply.save }
+  end
+
+  def test_becomes_preserves_strict_loading
+    developer = Developer.find(developers(:david).id)
+    developer.strict_loading!
+
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub, :strict_loading?
+    assert_predicate sub, :strict_loading_all?
+
+    developer.strict_loading!(true, mode: :n_plus_one_only)
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub, :strict_loading?
+    assert_predicate sub, :strict_loading_n_plus_one_only?
+
+    previous_strict_loading_by_default = SubDeveloper.strict_loading_by_default
+    begin
+      SubDeveloper.strict_loading_by_default = true
+      developer.strict_loading!(false)
+      sub = developer.becomes(SubDeveloper)
+      assert_not_predicate sub, :strict_loading?
+    ensure
+      SubDeveloper.strict_loading_by_default = previous_strict_loading_by_default
+    end
+  end
+
   def test_becomes_initializes_missing_attributes
     company = Company.new(name: "GrowingCompany")
 

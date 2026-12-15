@@ -1,3 +1,12 @@
+*   Keep `readonly` and strict loading when `becomes` returns another class.
+
+    `becomes` with a different class dropped the record's readonly flag and
+    its strict loading setting, so a readonly record could be saved through
+    the returned instance. Calling `becomes` with the same class already kept
+    them.
+
+    *Islam Gagiev*
+
 *   Stop reconnecting a connection thrown away by a failed transaction
     rollback, which leaked it and its database session outside the pool.
 
