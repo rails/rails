@@ -353,6 +353,12 @@ author.books # => only the books in the database; "Draft" is gone
 
 Save those records before the bulk call, or keep a reference to them.
 
+### Removed Active Record deprecations
+
+* `update_all` on a relation with `distinct`, `with` or `with_recursive` raises
+  `ActiveRecord::ActiveRecordError`, like `delete_all`. These were never part of the
+  generated query; remove them from the relation.
+
 Upgrading from Rails 8.0 to Rails 8.1
 -------------------------------------
 

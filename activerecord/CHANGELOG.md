@@ -1,3 +1,8 @@
+*   Raise `ActiveRecord::ActiveRecordError` when calling `update_all` on a relation
+    with `distinct`, `with` or `with_recursive`, like `delete_all` does.
+
+    *Rafael Mendonça França*
+
 *   Reset a collection association after `insert`, `insert_all`, `insert!`,
     `insert_all!`, `upsert` and `upsert_all`, dropping the unpersisted records
     it holds.

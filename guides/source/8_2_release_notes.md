@@ -123,6 +123,8 @@ Please refer to the [Changelog][active-record] for detailed changes.
 
 *   Reset the association after `insert_all`/`upsert_all`, dropping unpersisted records.
 
+*   Raise `ActiveRecordError` when calling `update_all` with `distinct`, `with` or `with_recursive`.
+
 ### Deprecations
 
 *   Deprecate passing a schema-qualified extension name to `enable_extension`

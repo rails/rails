@@ -616,20 +616,13 @@ module ActiveRecord
 
       return 0 if @none
 
-      if distinct_on_values.any? || from_distinct_on?
-        raise ActiveRecordError.new("update_all doesn't support distinct_on")
-      end
-
       invalid_methods = INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL.select do |method|
         value = @values[method]
         Array === value ? value.any? : value
       end
+      invalid_methods |= [:distinct_on] if from_distinct_on?
       if invalid_methods.any?
-        ActiveRecord.deprecator.warn <<~MESSAGE
-          `#{invalid_methods.join(', ')}` is not supported by `update_all` and was never included in the generated query.
-
-          Calling `#{invalid_methods.join(', ')}` with `update_all` will raise an error in Rails 8.2.
-        MESSAGE
+        raise ActiveRecordError.new("update_all doesn't support #{invalid_methods.join(', ')}")
       end
 
       if updates.is_a?(Hash)
