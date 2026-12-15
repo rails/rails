@@ -507,6 +507,9 @@ module ActiveRecord
         becoming.instance_variable_set(:@previously_new_record, previously_new_record?)
         becoming.instance_variable_set(:@destroyed, destroyed?)
         becoming.instance_variable_set(:@marked_for_destruction, marked_for_destruction?)
+        becoming.instance_variable_set(:@readonly, readonly?)
+        becoming.instance_variable_set(:@strict_loading, strict_loading?)
+        becoming.instance_variable_set(:@strict_loading_mode, strict_loading_mode)
         becoming.errors.copy!(errors)
       end
 

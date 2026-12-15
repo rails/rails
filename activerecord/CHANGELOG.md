@@ -1,3 +1,12 @@
+*   Keep `readonly` and strict loading when `becomes` returns another class.
+
+    `becomes` with a different class dropped the record's readonly flag and
+    its strict loading setting, so a readonly record could be saved through
+    the returned instance. Calling `becomes` with the same class already kept
+    them.
+
+    *Islam Gagiev*
+
 *   Fix `where.associated` and `where.missing` to match records, not rows.
 
     Both matched the association by joining it, and a join returns one row per
