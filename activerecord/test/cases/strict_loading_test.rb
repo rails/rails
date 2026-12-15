@@ -114,6 +114,39 @@ class StrictLoadingTest < ActiveRecord::TestCase
     end
   end
 
+  def test_strict_loading_n_plus_one_only_mode_does_not_apply_when_turned_off
+    developer = Developer.first
+    firm = Firm.create!(name: "NASA")
+    project = Project.create!(name: "Apollo", firm: firm)
+    developer.projects << project
+
+    developer.reload
+    developer.strict_loading!(false, mode: :n_plus_one_only)
+    assert_not_predicate developer, :strict_loading?
+    assert_predicate developer, :strict_loading_n_plus_one_only?
+
+    assert developer.projects.none?(&:strict_loading?)
+    loaded = developer.projects.detect { |record| record.id == project.id }
+    assert_equal firm, loaded.firm
+  end
+
+  def test_strict_loading_n_plus_one_only_mode_does_not_apply_when_set_on_the_model
+    developer = Developer.first
+    firm = Firm.create!(name: "NASA")
+    project = Project.create!(name: "Apollo", firm: firm)
+    developer.projects << project
+
+    Developer.with(strict_loading_mode: :n_plus_one_only) do
+      developer = Developer.find(developer.id)
+      assert_not_predicate developer, :strict_loading?
+      assert_predicate developer, :strict_loading_n_plus_one_only?
+
+      assert developer.projects.none?(&:strict_loading?)
+      loaded = developer.projects.detect { |record| record.id == project.id }
+      assert_equal firm, loaded.firm
+    end
+  end
+
   def test_strict_loading_n_plus_one_only_mode_does_not_eager_load_child_associations
     developer = Developer.first
     developer.strict_loading!(mode: :n_plus_one_only)
