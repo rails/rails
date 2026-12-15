@@ -4733,6 +4733,33 @@ class TestOptimizedNamedRoutes < ActionDispatch::IntegrationTest
     end
   end
 
+  test "options with indifferent access generate the same URL as the general path" do
+    [
+      { format: "json" },
+      { format: "" },
+      { format: nil },
+      { format: "json", page: 2 },
+      { format: "", page: 2 },
+      { format: "json", trailing_slash: true },
+      { format: "json", host: "example.org", anchor: "x" },
+      { page: 2 },
+      { id: 2 },
+    ].product([:article_url, :article_path, :report_url, :report_path]).each do |options, helper|
+      [options.with_indifferent_access, ActionController::Parameters.new(options).permit!].each do |argument|
+        expected = Routes.stub(:optimize_routes_generation?, false) { public_send(helper, 1, argument) }
+        assert_equal expected, public_send(helper, 1, argument), "#{helper}(1, #{argument.inspect})"
+      end
+    end
+  end
+
+  test "a format in permitted params is only added to the query string" do
+    params = ActionController::Parameters.new(format: "json", page: "2", other: "x")
+
+    assert_equal "/articles/1?format=json", article_path(1, params.permit(:format))
+    assert_equal "/articles/1?format=json&page=2", article_path(1, params.permit(:format, :page))
+    assert_equal "/articles/1?format=json&page=2", article_path(1, params.permit(:format, :page).to_h)
+  end
+
   test "a format option on a route with another optional segment fills it from the request as the general path" do
     stub(:url_options, { _recall: { slug: "hello-world" } }) do
       [{ format: :json }, { format: :json, anchor: "x" }].each do |options|
