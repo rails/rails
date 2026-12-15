@@ -770,7 +770,15 @@ module ActiveRecord
           # that are "stuck" there are helpless. They have no way of creating
           # new connections and are completely reliant on us feeding available
           # connections into the Queue.
-          needs_new_connection = @available.num_waiting > upcoming_maintenance(@checkout_timeout, Process.clock_gettime(Process::CLOCK_MONOTONIC)).size
+          upcoming = upcoming_maintenance(@checkout_timeout, Process.clock_gettime(Process::CLOCK_MONOTONIC))
+          needs_new_connection = @available.num_waiting > upcoming.size
+
+          # The threads left to that maintenance may be waiting for room in a
+          # full pool, and the maintenance may stall: tell them there is room now.
+          # As in +try_to_checkout_new_connection+, not while a group action blocks
+          # new connections: there is no room then, and waking the threads up would
+          # let them get ahead of it.
+          @available.wake_all if upcoming.any? && can_establish_new_connection?
         end
 
         # This is intentionally done outside of the synchronized section as we

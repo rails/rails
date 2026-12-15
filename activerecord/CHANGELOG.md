@@ -1,3 +1,11 @@
+*   Wake a checkout waiting on a full pool when `remove` makes room while a
+    connection is under background maintenance.
+
+    Such a checkout could wait out its whole `checkout_timeout` if that
+    maintenance stalled, although the pool had room for a new connection.
+
+    *Rafael Mendonça França*
+
 *   Open a new connection instead of waiting for one whose background maintenance stalled.
 
     A checkout no longer waits for a reaper preconnect or keepalive that has
