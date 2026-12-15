@@ -1594,6 +1594,51 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "a block that rescued a failed reconnect releases its savepoint on a connection that has it" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        statements = nil
+
+        connection.stub(:backoff, ->(_) { }) do
+          connection.transaction(joinable: false) do
+            connection.transaction(requires_new: true) do
+              connection.materialize_transactions
+              fail_to_reconnect(connection)
+              statements = capture_transaction_statements(connection)
+            end
+          end
+        end
+
+        assert_match(/\ABEGIN/i, statements[0])
+        assert_equal ["SAVEPOINT active_record_1", "RELEASE SAVEPOINT active_record_1"], statements[1, 2]
+        assert_match(/\ACOMMIT/i, statements[3])
+        assert_equal 4, statements.size
+        assert_not raw_transaction_open?(connection)
+      ensure
+        ActiveSupport::Notifications.unsubscribe(@subscriber) if @subscriber
+        connection&.disconnect!
+      end
+
+      test "a block that rescued a failed reconnect commits on a connection that has its transaction" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        statements = nil
+
+        connection.stub(:backoff, ->(_) { }) do
+          connection.transaction do
+            connection.materialize_transactions
+            fail_to_reconnect(connection)
+            statements = capture_transaction_statements(connection)
+          end
+        end
+
+        assert_match(/\ABEGIN/i, statements[0])
+        assert_match(/\ACOMMIT/i, statements[1])
+        assert_equal 2, statements.size
+        assert_not raw_transaction_open?(connection)
+      ensure
+        ActiveSupport::Notifications.unsubscribe(@subscriber) if @subscriber
+        connection&.disconnect!
+      end
+
       test "rollback after configure_connection lost the connection does not commit" do
         assert_rollback_after_reconnect_does_not_commit { |connection| fail_configure_once(connection) }
       end
@@ -1711,6 +1756,42 @@ module ActiveRecord
           end
           super(raw_connection, intent)
         end
+      end
+
+      # A retryable query loses the connection and no reconnect succeeds; the
+      # block rescues the error and goes on in its clean transactions.
+      def fail_to_reconnect(connection)
+        drop_query = true
+        server_down = false
+        connection.singleton_class.define_method(:perform_query) do |raw_connection, intent|
+          if drop_query
+            drop_query = false
+            server_down = true
+            raise ActiveRecord::ConnectionFailed.new("connection dropped")
+          end
+          super(raw_connection, intent)
+        end
+        connection.singleton_class.define_method(:reconnect) do
+          raise ActiveRecord::ConnectionNotEstablished.new("server is down") if server_down
+          super()
+        end
+
+        assert_raises(ActiveRecord::ConnectionNotEstablished) do
+          connection.execute("SELECT 1", allow_retry: true)
+        end
+        assert_not_predicate connection.current_transaction, :dirty?
+        server_down = false
+      end
+
+      # Collects the transaction statements the connection sends from now on.
+      def capture_transaction_statements(connection)
+        statements = []
+        @subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+          if payload[:connection].equal?(connection) && payload[:sql].match?(/\A(BEGIN|SAVEPOINT|RELEASE|COMMIT|ROLLBACK)/i)
+            statements << payload[:sql]
+          end
+        end
+        statements
       end
 
       def drop_begin_once(connection)

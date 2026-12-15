@@ -1,3 +1,15 @@
+*   Don't send the `COMMIT` or `RELEASE SAVEPOINT` of a transaction block that
+    rescued a failed reconnect to a connection without its transaction.
+
+    When a retryable query lost the connection inside a clean transaction and
+    no reconnect succeeded, a block that rescued the error and returned sent
+    its `COMMIT` or `RELEASE SAVEPOINT` to a new connection that never got the
+    matching `BEGIN` or `SAVEPOINT`, and raised `ActiveRecord::StatementInvalid`.
+    The connection is now reconnected, and its transactions restored, before
+    the transaction is committed.
+
+    *Rafael Mendonça França*
+
 *   Raise instead of returning from a `transaction` block whose nested
     `requires_new: true` block was interrupted after it returned, when the
     application rescued the interrupt. The outer block took the savepoint for

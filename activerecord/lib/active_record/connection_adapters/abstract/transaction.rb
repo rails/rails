@@ -672,6 +672,16 @@ module ActiveRecord
           transaction = @stack.last
 
           begin
+            # Once the transaction is popped, a reconnect restores the stack
+            # without it, and its COMMIT or RELEASE SAVEPOINT would go to a
+            # connection that never got its BEGIN or SAVEPOINT. Reconnect, if
+            # needed, while it can still be restored. Not while a query is in
+            # flight: that COMMIT has to wait for it. A transaction that
+            # restarts its parent sends nothing.
+            if transaction.materialized? && !transaction.is_a?(RestartParentTransaction) && !@connection.query_in_progress?
+              @connection.verify
+            end
+
             transaction.before_commit_records
           ensure
             @stack.pop
