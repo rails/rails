@@ -139,6 +139,10 @@ module ActiveRecord
 
               if scope_chain_item == chain_head.scope
                 scope.merge! item.except(:where, :includes, :unscope, :order)
+              elsif item.distinct_on_values.any?
+                # The scope of a middle association is joined in, where
+                # DISTINCT ON would pick from the joined rows.
+                raise ArgumentError, "Cannot load the association '#{chain_head.name}' through '#{reflection.name}', its scope uses distinct_on. Use preload instead."
               elsif !item.references_values.empty?
                 item.joins_values = item.joins_values.reject { |join| redundant_join?(item, chain, join) }
                 scope.merge! item.only(:joins, :left_outer_joins)

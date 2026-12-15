@@ -1802,6 +1802,20 @@ module ActiveRecord
     #   messages = Message.order(:user_id, created_at: :desc).distinct_on(:user_id)
     #   messages.find_by(read: false)  # The latest message of a user, if it is unread
     #   messages.where(read: false)    # The latest unread message of each user
+    #
+    # #reverse_order returns a relation over the records `distinct_on` keeps,
+    # so methods chained after it, like #where, apply to those records:
+    #
+    #   messages.reverse_order.where(read: false) # The latest messages that are unread
+    #
+    # Finders and calculations query the records `distinct_on` keeps from a
+    # subquery, so they can only use the columns it selects: not a column of a
+    # joined table, nor one a custom select leaves out.
+    #
+    #   messages.joins(:user).maximum("users.created_at") # Raises
+    #   messages.select(:id, :user_id).find_by(read: false) # Raises
+    #
+    # `distinct_on` can't be combined with #distinct or #lock.
     def distinct_on(*args)
       check_if_method_has_arguments!(:distinct_on, args)
       spawn.distinct_on!(*args)
@@ -2186,11 +2200,20 @@ module ActiveRecord
           arel.distinct(distinct_value)
         elsif distinct_value
           raise ArgumentError, "Cannot combine distinct with distinct_on"
+        elsif lock_value
+          # PostgreSQL refuses FOR UPDATE with DISTINCT ON, as the rows it
+          # keeps don't belong to one row of the table. Refuse it on every
+          # database rather than lock every row the emulation picks from.
+          raise ArgumentError, "Cannot combine lock with distinct_on"
         else
           arel.distinct_on(*arel_columns(distinct_on_values))
         end
         arel.from(build_from) unless from_clause.empty?
-        arel.lock(lock_value) if lock_value
+        if lock_value
+          # Like a lock on the distinct_on relation itself.
+          raise ArgumentError, "Cannot combine lock with distinct_on" if from_distinct_on?
+          arel.lock(lock_value)
+        end
 
         arel
       end

@@ -14,6 +14,7 @@ class DistinctOnTest < ActiveRecord::TestCase
     self.table_name = "authors"
     has_many :first_post_of_each_type, -> { order(:type, :id).distinct_on(:type) }, class_name: "Post", foreign_key: :author_id
     has_many :post_of_each_type, -> { distinct_on(:type) }, class_name: "Post", foreign_key: :author_id
+    has_many :comments_on_first_posts, through: :first_post_of_each_type, source: :comments
   end
 
   def setup
@@ -91,6 +92,30 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal [relation.first.title, relation.first.body], [post.heading, post["a b"]]
   end
 
+  def test_distinct_on_with_expression_aliases_without_as
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    is_post = "CASE WHEN type = 'Post' THEN 1 ELSE 0 END"
+
+    assert_equal relation.select("id, LOWER(title) AS lt").map(&:attributes), relation.select("id, LOWER(title) lt").map(&:attributes)
+    assert_equal relation.select("id, #{is_post} AS is_post").map(&:attributes), relation.select("id, #{is_post} is_post").map(&:attributes)
+    assert_equal relation.select("id, #{is_post} AS is_post").map(&:attributes), relation.select("id, case when type = 'Post' then 1 else 0 end is_post").map(&:attributes)
+  end
+
+  def test_distinct_on_with_star_from_a_subquery_raises_error
+    relation = Post.from(Post.select(:id, :author_id), :posts).order(:author_id, :id).distinct_on(:author_id)
+
+    if Post.lease_connection.visitor.send(:emulate_distinct_on?, relation.arel.ast)
+      error = assert_raises(ArgumentError) { relation.to_a }
+      assert_match(/select the columns explicitly/, error.message)
+      assert_raises(ArgumentError) { relation.select("*").to_a }
+      assert_raises(ArgumentError) { relation.select("posts.*").to_a }
+    else
+      assert_equal relation.select(:id, :author_id).map(&:attributes), relation.map(&:attributes)
+    end
+
+    assert_equal relation.select(:id, :author_id).map(&:id), Post.order(:author_id, :id).distinct_on(:author_id).ids
+  end
+
   def test_distinct_on_with_table_star_select
     relation = Post.order(:author_id, :id).distinct_on(:author_id)
 
@@ -106,6 +131,18 @@ class DistinctOnTest < ActiveRecord::TestCase
 
   def test_pluck_with_distinct_on
     assert_equal Post.distinct.pluck(:author_id).sort, Post.order(:author_id, :id).distinct_on(:author_id).pluck(:author_id)
+  end
+
+  def test_pluck_and_pick_aggregates_with_distinct_on
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids
+
+    assert_equal [ids.size], relation.pluck(Arel.sql("COUNT(*)"))
+    assert_equal [[ids.size, ids.max]], relation.pluck(Arel.sql("COUNT(*)"), Arel.sql("MAX(posts.id)"))
+    assert_equal ids.max, relation.pick(Arel.sql("MAX(posts.id)"))
+    assert_equal ids.min, relation.pick(Post.arel_table[:id].minimum)
+    assert_equal relation.to_a.group_by(&:type).transform_values(&:size).sort,
+      relation.group(:type).pluck(:type, Arel.sql("COUNT(*)")).sort
   end
 
   def test_count_with_distinct_on
@@ -138,12 +175,27 @@ class DistinctOnTest < ActiveRecord::TestCase
       Post.order(:author_id, :id).merge(Post.distinct_on(:author_id)).to_a
   end
 
+  def test_merge_distinct_on_of_another_model
+    comments = Comment.joins(:post).merge(Post.order(:type).distinct_on(:type)).order(:id)
+    expected = Comment.joins(:post).order("posts.type", :id).to_a.uniq { |comment| comment.post.type }
+
+    assert_equal expected, comments.to_a
+  end
+
   def test_unscope_distinct_on
     assert_equal Post.count, Post.order(:author_id, :id).distinct_on(:author_id).unscope(:distinct_on).to_a.size
   end
 
   def test_distinct_on_cannot_be_combined_with_distinct
     assert_raises(ArgumentError) { Post.distinct.distinct_on(:author_id).to_a }
+  end
+
+  def test_distinct_on_with_lock_raises_error
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+
+    assert_raises(ArgumentError, match: /Cannot combine lock with distinct_on/) { relation.lock.to_a }
+    assert_raises(ArgumentError, match: /Cannot combine lock with distinct_on/) { relation.lock(true).first }
+    assert_raises(ArgumentError, match: /Cannot combine lock with distinct_on/) { relation.reverse_order.lock.to_a }
   end
 
   def test_distinct_on_with_delete_all_raises_error
@@ -352,6 +404,15 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_nothing_raised { Topic.order(:author_name, :id).distinct_on(:author_name).cache_key }
   end
 
+  def test_cache_version_with_distinct_on_and_select
+    Topic.with(collection_cache_versioning: true) do
+      relation = Topic.order(:author_name, :id).distinct_on(:author_name)
+
+      assert_equal relation.cache_version, relation.select(:id, :author_name).cache_version
+      assert_equal relation.limit(2).cache_version, relation.select(:id, :author_name).limit(2).cache_version
+    end
+  end
+
   def test_first_with_distinct_on_and_no_order
     posts = Post.distinct_on(:author_id).to_a.sort_by(&:id)
 
@@ -438,6 +499,21 @@ class DistinctOnTest < ActiveRecord::TestCase
   def test_eager_load_association_scope_with_distinct_on_raises_error
     error = assert_raises(ArgumentError) { AuthorWithFirstPosts.eager_load(:first_post_of_each_type).to_a }
     assert_match(/distinct_on/, error.message)
+  end
+
+  def test_through_association_with_distinct_on_scope_raises_error
+    author = AuthorWithFirstPosts.find(authors(:david).id)
+
+    error = assert_raises(ArgumentError) { author.comments_on_first_posts.to_a }
+    assert_match(/distinct_on.*Use preload instead/, error.message)
+    assert_raises(ArgumentError) { AuthorWithFirstPosts.eager_load(:comments_on_first_posts).to_a }
+  end
+
+  def test_preload_through_association_with_distinct_on_scope
+    author = AuthorWithFirstPosts.preload(:comments_on_first_posts).find(authors(:david).id)
+    expected = author.first_post_of_each_type.flat_map(&:comments)
+
+    assert_equal expected.sort_by(&:id), author.comments_on_first_posts.sort_by(&:id)
   end
 
   private
