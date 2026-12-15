@@ -1,3 +1,11 @@
+*   Raise instead of returning from a `transaction` block when a nested
+    `requires_new: true` block, an inner block that sent no query, was
+    interrupted after it returned and the application rescued the interrupt.
+    The outer block took the savepoint for its own transaction, sent no
+    `COMMIT`, and returned with nothing committed.
+
+    *Rafael Mendonça França*
+
 *   Fix writing and querying `bytea[]` columns on PostgreSQL.
 
     A binary value inside an array was sent as a bind parameter hash instead of
