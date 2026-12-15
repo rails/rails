@@ -55,6 +55,34 @@ module ActiveRecord
       assert_equal [1], ids
     end
 
+    def test_transaction_that_returns_after_two_interrupts_is_committed
+      interrupted = Class.new(Exception)
+
+      pool.with_connection do |connection|
+        # A second interrupt arrives while the first one is being handled,
+        # before the abandoned query marks the transaction dirty.
+        armed = true
+        connection.singleton_class.prepend(Module.new do
+          define_method(:dirty_current_transaction) do
+            if armed && query_in_progress?
+              armed = false
+              raise interrupted
+            end
+            super()
+          end
+        end)
+
+        connection.transaction do
+          Timeout.timeout(0.5) { connection.execute("INSERT INTO interrupted_rows SELECT 1 FROM pg_sleep(1.5)") }
+        rescue interrupted
+        end
+
+        assert_not armed, "the second interrupt never arrived"
+      end
+
+      assert_equal [1], ids
+    end
+
     def test_transaction_whose_connection_was_lost_does_not_return_as_if_committed
       reached_commit = false
 

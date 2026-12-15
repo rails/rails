@@ -797,6 +797,12 @@ module ActiveRecord
         end
       end
 
+      # Whether the server may still be running a query this connection sent
+      # and gave up on.
+      def query_in_progress? # :nodoc:
+        false
+      end
+
       # Removes the connection from the pool and disconnect it.
       def throw_away!
         pool.remove self
