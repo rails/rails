@@ -1,3 +1,16 @@
+*   Fix writing and querying `bytea[]` columns on PostgreSQL.
+
+    A binary value inside an array was sent as a bind parameter hash instead of
+    text, so saving a record raised `PG::InvalidTextRepresentation`:
+
+    ```ruby
+    # t.binary :chunks, array: true
+    Upload.create!(chunks: ["\x00\xFF".b])
+    # => ActiveRecord::StatementInvalid before, saved now
+    ```
+
+    *Esteve Castells*
+
 *   Throw away a connection whose transaction was interrupted again while it
     was being cleaned up, instead of returning it to the pool inside that
     transaction, where the next request's writes are never committed.
