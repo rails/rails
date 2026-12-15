@@ -1,3 +1,7 @@
+*   Fix subclasses missing `attribute_method_prefix`, `attribute_method_suffix` and `attribute_method_affix` patterns added to their parent class later.
+
+    *Carlos Daniel Pohlod*
+
 *   Combine `except_on` given at both the `validates` level and inside a specific
     validator, like `on` already does.
 
