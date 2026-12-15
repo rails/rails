@@ -354,10 +354,6 @@ module Rails
             action_controller.action_on_path_relative_redirect = :raise
           end
 
-          if respond_to?(:active_record)
-            active_record.raise_on_missing_required_finder_order_columns = true
-          end
-
           if respond_to?(:active_support)
             active_support.escape_js_separators_in_json = false
           end

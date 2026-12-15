@@ -131,6 +131,18 @@ Please refer to the [Changelog][active-record] for detailed changes.
 
 ### Removals
 
+*   Reset the association after `insert_all`/`upsert_all`, dropping unpersisted records.
+
+*   Raise `ActiveRecordError` when calling `update_all` with `distinct`, `with` or `with_recursive`.
+
+*   Always raise `MissingRequiredOrderError` when calling an order dependent finder method
+    without `order` on a model with no order columns; remove
+    `config.active_record.raise_on_missing_required_finder_order_columns`.
+
+*   Remove deprecated `ActiveRecord::Base.signed_id_verifier_secret`.
+
+*   Remove deprecated `ActiveRecord::DatabaseConfigurations::HashConfig#pool`.
+
 ### Deprecations
 
 *   Deprecate passing a schema-qualified extension name to `enable_extension`

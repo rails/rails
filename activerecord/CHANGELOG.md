@@ -1,3 +1,34 @@
+*   Remove deprecated `ActiveRecord::DatabaseConfigurations::HashConfig#pool`.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `ActiveRecord::Base.signed_id_verifier_secret`.
+
+    *Rafael Mendonça França*
+
+*   Always raise `ActiveRecord::MissingRequiredOrderError` when an order dependent
+    finder method (e.g. `#first`, `#last`) is called without `order` values on a
+    model with no order columns to fall back on.
+
+    Remove deprecated `config.active_record.raise_on_missing_required_finder_order_columns`.
+
+    *Rafael Mendonça França*
+
+*   Raise `ActiveRecord::ActiveRecordError` when calling `update_all` on a relation
+    with `distinct`, `with` or `with_recursive`, like `delete_all` does.
+
+    *Rafael Mendonça França*
+
+*   Reset a collection association after `insert`, `insert_all`, `insert!`,
+    `insert_all!`, `upsert` and `upsert_all`, dropping the unpersisted records
+    it holds.
+
+    Calling them with unpersisted records in the association was deprecated
+    in Rails 8.1. Save those records first, or keep a reference to them before
+    calling the bulk method.
+
+    *Rafael Mendonça França*
+
 *   Stop reconnecting a connection thrown away by a failed transaction
     rollback, which leaked it and its database session outside the pool.
 

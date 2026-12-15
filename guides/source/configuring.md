@@ -82,7 +82,6 @@ Below are the default values associated with each target version. In cases of co
 - [`config.action_controller.escape_json_responses`](#config-action-controller-escape-json-responses): `false`
 - [`config.action_view.remove_hidden_field_autocomplete`](#config-action-view-remove-hidden-field-autocomplete): `true`
 - [`config.action_view.render_tracker`](#config-action-view-render-tracker): `:ruby`
-- [`config.active_record.raise_on_missing_required_finder_order_columns`](#config-active-record-raise-on-missing-required-finder-order-columns): `true`
 - [`config.active_support.escape_js_separators_in_json`](#config-active-support-escape-js-separators-in-json): `false`
 - [`config.yjit`](#config-yjit): `!Rails.env.local?`
 
@@ -2097,19 +2096,6 @@ payload with an array of clean `Thread::Backtrace::Location` objects. Exceptions
 always have a clean stack trace.
 
 Clean backtraces are computed using the Active Record backtrace cleaner.
-
-#### `config.active_record.raise_on_missing_required_finder_order_columns`
-
-Raises an error when order dependent finder methods (e.g. `#first`, `#second`) are called without `order` values
-on the relation, and the model does not have any order columns (`implicit_order_column`, `query_constraints`, or
-`primary_key`) to fall back on.
-
-The default value depends on the `config.load_defaults` target version:
-
-| Starting with version | The default value is |
-| --------------------- | -------------------- |
-| (original)            | `false`              |
-| 8.1                   | `true`               |
 
 #### `config.active_record.shuffle_unordered_selects`
 

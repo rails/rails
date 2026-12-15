@@ -175,32 +175,6 @@ class SignedIdTest < ActiveRecord::TestCase
     end
   end
 
-  test "deprecation warning for setting signed_id_verifier_secret" do
-    assert_deprecated(ActiveRecord.deprecator) do
-      ActiveRecord::Base.signed_id_verifier_secret = "new secret"
-    end
-  ensure
-    ActiveRecord.deprecator.silence do
-      ActiveRecord::Base.signed_id_verifier_secret = nil
-    end
-  end
-
-  test "fail to work when signed_id_verifier_secret lambda is nil" do
-    @original_secret = ActiveRecord::Base.signed_id_verifier_secret
-
-    ActiveRecord.deprecator.silence do
-      ActiveRecord::Base.signed_id_verifier_secret = -> { nil }
-    end
-
-    assert_raises(ArgumentError) do
-      model.signed_id
-    end
-  ensure
-    ActiveRecord.deprecator.silence do
-      ActiveRecord::Base.signed_id_verifier_secret = @original_secret
-    end
-  end
-
   test "signed_id_verifier is ActiveRecord.message_verifiers['active_record/signed_id'] by default" do
     assert_same ActiveRecord.message_verifiers["active_record/signed_id"], model_class.signed_id_verifier
   end
@@ -226,27 +200,6 @@ class SignedIdTest < ActiveRecord::TestCase
 
     assert_not_same ActiveRecord::Base.signed_id_verifier, model_class.signed_id_verifier
     assert_same model_class.signed_id_verifier, model_subclass.signed_id_verifier
-  end
-
-  test "when signed_id_verifier_secret is set, signed_id_verifier behaves as singleton instance variable" do
-    ActiveRecord.deprecator.silence do
-      model_class.signed_id_verifier_secret = "secret"
-    end
-
-    assert_no_changes -> { [ActiveRecord::Base.signed_id_verifier, model_subclass.signed_id_verifier] } do
-      model_class.signed_id_verifier = ActiveSupport::MessageVerifier.new("secret")
-    end
-  end
-
-  test "when signed_id_verifier_secret is set, signed_id_verifier uses legacy options by default" do
-    ActiveRecord.deprecator.silence do
-      model_class.signed_id_verifier_secret = "secret"
-    end
-
-    legacy_verifier = ActiveSupport::MessageVerifier.new("secret", digest: "SHA256", serializer: JSON, url_safe: true)
-
-    assert_equal "message", legacy_verifier.verify(model_class.signed_id_verifier.generate("message"))
-    assert_equal "message", model_class.signed_id_verifier.verify(legacy_verifier.generate("message"))
   end
 
   test "on_rotation callback using custom verifier" do

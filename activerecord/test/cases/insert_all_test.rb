@@ -1024,141 +1024,74 @@ class InsertAllTest < ActiveRecord::TestCase
     end
   end
 
-  def test_insert_all_with_unpersisted_records_triggers_deprecation
+  def test_insert_all_on_association_drops_unpersisted_records
     skip unless supports_insert_on_duplicate_skip?
 
     author = Author.create!(name: "Rafael")
     author.books.build(title: "Unpersisted Book")
 
-    assert_deprecated(/Using insert_all on association books/, ActiveRecord.deprecator) do
-      author.books.insert_all([{ title: "New Book" }])
-    end
+    author.books.insert_all([{ title: "New Book" }])
 
-    author.books.load
-    assert_includes author.books.pluck(:title), "Unpersisted Book"
+    assert_not author.books.loaded?
+    assert_equal ["New Book"], author.books.map(&:title)
   end
 
-  def test_insert_all_without_unpersisted_records_has_no_deprecation
-    skip unless supports_insert_on_duplicate_skip?
-
-    author = Author.create!(name: "Rafael")
-
-    assert_not_deprecated(ActiveRecord.deprecator) do
-      author.books.insert_all([{ title: "New Book" }])
-    end
-  end
-
-  def test_insert_with_unpersisted_records_triggers_deprecation
+  def test_insert_on_association_drops_unpersisted_records
     skip unless supports_insert_on_duplicate_skip?
 
     author = Author.create!(name: "Rafael")
     author.books.build(title: "Unpersisted Book")
 
-    assert_deprecated(/Using insert on association books/, ActiveRecord.deprecator) do
-      author.books.insert({ title: "New Book" })
-    end
+    author.books.insert({ title: "New Book" })
 
-    author.books.load
-    assert_includes author.books.pluck(:title), "Unpersisted Book"
+    assert_not author.books.loaded?
+    assert_equal ["New Book"], author.books.map(&:title)
   end
 
-  def test_insert_without_unpersisted_records_has_no_deprecation
-    skip unless supports_insert_on_duplicate_skip?
-
-    author = Author.create!(name: "Rafael")
-
-    assert_not_deprecated(ActiveRecord.deprecator) do
-      author.books.insert({ title: "New Book" })
-    end
-  end
-
-  def test_insert_all_bang_with_unpersisted_record_triggers_deprecation
+  def test_insert_all_bang_on_association_drops_unpersisted_records
     author = Author.create!(name: "Rafael")
     author.books.build(title: "Unpersisted Book")
 
-    assert_deprecated(/Using insert_all! on association books/, ActiveRecord.deprecator) do
-      author.books.insert_all!([{ title: "New Book" }])
-    end
+    author.books.insert_all!([{ title: "New Book" }])
 
-    author.books.load
-    assert_includes author.books.pluck(:title), "Unpersisted Book"
+    assert_not author.books.loaded?
+    assert_equal ["New Book"], author.books.map(&:title)
   end
 
-  def test_insert_all_bang_without_unpersisted_records_has_no_deprecation
-    author = Author.create!(name: "Rafael")
-
-    assert_not_deprecated(ActiveRecord.deprecator) do
-      author.books.insert_all!([{ title: "New Book" }])
-    end
-  end
-
-  def test_insert_bang_with_unpersisted_record_triggers_deprecation
+  def test_insert_bang_on_association_drops_unpersisted_records
     author = Author.create!(name: "Rafael")
     author.books.build(title: "Unpersisted Book")
 
-    assert_deprecated(/Using insert! on association books/, ActiveRecord.deprecator) do
-      author.books.insert!({ title: "New Book" })
-    end
+    author.books.insert!({ title: "New Book" })
 
-    author.books.load
-    assert_includes author.books.pluck(:title), "Unpersisted Book"
+    assert_not author.books.loaded?
+    assert_equal ["New Book"], author.books.map(&:title)
   end
 
-  def test_insert_bang_without_unpersisted_records_has_no_deprecation
-    author = Author.create!(name: "Rafael")
-
-    assert_not_deprecated(ActiveRecord.deprecator) do
-      author.books.insert!({ title: "New Book" })
-    end
-  end
-
-  def test_upsert_all_with_unpersisted_record_triggers_deprecation
+  def test_upsert_all_on_association_drops_unpersisted_records
     skip unless supports_insert_on_duplicate_update?
 
     author = Author.create!(name: "Rafael")
     author.books.build(title: "Unpersisted Book")
 
-    assert_deprecated(/Using upsert_all on association books/, ActiveRecord.deprecator) do
-      author.books.upsert_all([{ title: "New Book" }])
-    end
+    author.books.upsert_all([{ title: "New Book" }])
 
-    author.books.load
-    assert_includes author.books.pluck(:title), "Unpersisted Book"
+    assert_not author.books.loaded?
+    assert_equal ["New Book"], author.books.map(&:title)
   end
 
-  def test_upsert_all_without_unpersisted_records_has_no_deprecation
-    skip unless supports_insert_on_duplicate_update?
-
-    author = Author.create!(name: "Rafael")
-
-    assert_not_deprecated(ActiveRecord.deprecator) do
-      author.books.upsert_all([{ title: "New Book" }])
-    end
-  end
-
-  def test_upsert_with_unpersisted_record_triggers_deprecation
+  def test_upsert_on_association_drops_unpersisted_records
     skip unless supports_insert_on_duplicate_update?
 
     author = Author.create!(name: "Rafael")
     author.books.build(title: "Unpersisted Book")
 
-    assert_deprecated(/Using upsert on association books/, ActiveRecord.deprecator) do
-      author.books.upsert({ title: "New Book" })
-    end
+    author.books.upsert({ title: "New Book" })
 
-    author.books.load
-    assert_includes author.books.pluck(:title), "Unpersisted Book"
+    assert_not author.books.loaded?
+    assert_equal ["New Book"], author.books.map(&:title)
   end
 
-  def test_upsert_without_unpersisted_records_has_no_deprecation
-    skip unless supports_insert_on_duplicate_update?
-
-    author = Author.create!(name: "Rafael")
-
-    assert_not_deprecated(ActiveRecord.deprecator) do
-      author.books.upsert({ title: "New Book" })
-    end
-  end
   class ReverseCoder
     def self.dump(value)
       return nil if value.nil?
