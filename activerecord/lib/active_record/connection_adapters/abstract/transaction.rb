@@ -463,7 +463,7 @@ module ActiveRecord
 
       def rollback
         unless @state.invalidated?
-          connection.rollback_to_savepoint(savepoint_name) if materialized? && connection.active?
+          connection.rollback_savepoint_transaction(savepoint_name) if materialized?
         end
         @state.rollback!
         @instrumenter.finish(:rollback) if materialized?
@@ -614,7 +614,7 @@ module ActiveRecord
       end
 
       def restorable?
-        @stack.none?(&:dirty?)
+        !@committing_dirty && @stack.none?(&:dirty?)
       end
 
       def materialize_transactions
@@ -645,7 +645,15 @@ module ActiveRecord
 
           dirty_current_transaction if transaction.dirty?
 
-          transaction.commit
+          begin
+            # A COMMIT of a transaction that sent queries must not reconnect:
+            # the new connection has nothing to commit.
+            @committing_dirty = transaction.dirty?
+            transaction.commit
+          ensure
+            @committing_dirty = false
+          end
+
           transaction.commit_records
         end
       end

@@ -493,6 +493,10 @@ module ActiveRecord
         exec_rollback_to_savepoint(name)
       end
 
+      def rollback_savepoint_transaction(name) # :nodoc:
+        rollback_to_savepoint(name) if active?
+      end
+
       def begin_savepoint_transaction(name) # :nodoc:
         # A transaction's own SAVEPOINT is transaction control: it must not dirty the
         # transaction, or reconnect! could not restore it again if the SAVEPOINT is lost.

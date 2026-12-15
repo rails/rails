@@ -65,6 +65,14 @@ module ActiveRecord
           internal_execute("ROLLBACK", "TRANSACTION", allow_retry: false, materialize_transactions: true)
         end
 
+        def rollback_savepoint_transaction(name) # :nodoc:
+          # An interrupted query may still be running, and active? would then
+          # skip the ROLLBACK TO SAVEPOINT. Cancel it first.
+          cancel_any_running_query
+          @raw_connection&.discard_results rescue nil
+          super
+        end
+
         def exec_restart_db_transaction # :nodoc:
           cancel_any_running_query
           internal_execute("ROLLBACK AND CHAIN", "TRANSACTION", allow_retry: false, materialize_transactions: true)

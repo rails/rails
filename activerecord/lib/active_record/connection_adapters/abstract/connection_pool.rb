@@ -728,6 +728,12 @@ module ActiveRecord
             checkin conn
           else
             remove conn
+
+            # A connection with a query in progress is not active but still
+            # connected: close it.
+            ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+              conn.disconnect!
+            end
           end
         end
       end
