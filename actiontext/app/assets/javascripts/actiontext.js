@@ -931,7 +931,9 @@
           sgid: blob.attachable_sgid,
           url: this.createBlobUrl(blob.signed_id, blob.filename)
         };
-        this.attachment.setAttributes(attributes);
+        if (this.attachment && typeof this.attachment.setAttributes === "function") {
+          this.attachment.setAttributes(attributes);
+        }
         this.dispatch("success", {
           blob: blob,
           hiddenInput: this.hiddenInput

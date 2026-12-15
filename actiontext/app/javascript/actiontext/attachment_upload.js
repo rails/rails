@@ -86,7 +86,10 @@ export class AttachmentUpload {
         url: this.createBlobUrl(blob.signed_id, blob.filename)
       }
 
-      this.attachment.setAttributes(attributes)
+      if (this.attachment && typeof this.attachment.setAttributes === "function") {
+        this.attachment.setAttributes(attributes)
+      }
+
       this.dispatch("success", { blob, hiddenInput: this.hiddenInput })
       this.dispatch("end")
       resolve(attributes)
