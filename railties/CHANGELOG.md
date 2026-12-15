@@ -1,3 +1,7 @@
+*   Fix `bin/rails test FILE:LINE` failing when the suite includes tests defined by `eval` or tests without a Ruby source location.
+
+    *Andy Wang*
+
 *   Match partial or complete route paths literally when searching the routes page.
 
     *Andy Wang*
