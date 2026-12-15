@@ -1,3 +1,7 @@
+*   Remove deprecated `rails/tasks/statistics.rake`.
+
+    *Rafael Mendonça França*
+
 *   Skip Solid installers whose gem is not in the `Gemfile` of a new application.
 
     A template that removed `solid_cache` from the `Gemfile` made `rails new`

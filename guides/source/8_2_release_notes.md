@@ -33,6 +33,8 @@ Please refer to the [Changelog][railties] for detailed changes.
 
 ### Removals
 
+*   Remove deprecated `rails/tasks/statistics.rake` file.
+
 ### Deprecations
 
 ### Notable changes
@@ -212,6 +214,8 @@ Please refer to the [Changelog][active-job] for detailed changes.
 *   Remove deprecated `sidekiq` Active Job adapter.
 
     The adapter is available in the `sidekiq` gem.
+
+*   Raise when a custom Active Job serializer doesn't define a public `#klass`.
 
 ### Deprecations
 

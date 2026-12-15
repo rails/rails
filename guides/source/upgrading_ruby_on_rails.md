@@ -322,6 +322,23 @@ Sidekiq must be required before Rails initializes, normally through Bundler.
 If its Gemfile entry uses `require: false`, require `"sidekiq"` in
 `config/application.rb` before initialization.
 
+### Custom Active Job serializers must define a public `klass` method
+
+Adding a custom Active Job serializer whose `klass` method is private or missing
+now raises `NotImplementedError` instead of printing a deprecation warning. The
+Rails 8.0 guide defined `klass` as a private method, so serializers written from
+it need to make the method public:
+
+```ruby
+class MoneySerializer < ActiveJob::Serializers::ObjectSerializer
+  # ...
+
+  def klass
+    Money
+  end
+end
+```
+
 Upgrading from Rails 8.0 to Rails 8.1
 -------------------------------------
 

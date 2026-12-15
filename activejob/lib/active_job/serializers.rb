@@ -80,31 +80,15 @@ module ActiveJob
             end
           end
 
-          @serializers += new_serializers
-          index_serializers(new_serializers)
-          @serializers
-        end
-
-        def index_serializers(new_serializers)
           new_serializers.each do |s|
-            if s.respond_to?(:klass)
-              @serializers_index[s.klass] = s
-            elsif s.respond_to?(:klass, true)
-              klass = s.send(:klass)
-              ActiveJob.deprecator.warn(<<~MSG.squish)
-                #{s.class.name}#klass method should be public.
-                This will raise an error in Rails 8.2.
-              MSG
-              @serializers_index[klass] = s
-            else
-              ActiveJob.deprecator.warn(
-                <<~MSG.squish
-                  #{s.class.name} should implement a public #klass method.
-                  This will raise an error in Rails 8.2.
-                MSG
-              )
+            unless s.respond_to?(:klass)
+              raise NotImplementedError, "#{s.class.name} should implement a public #klass method"
             end
           end
+
+          @serializers += new_serializers
+          new_serializers.each { |s| @serializers_index[s.klass] = s }
+          @serializers
         end
     end
 

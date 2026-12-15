@@ -1,3 +1,10 @@
+*   Raise `NotImplementedError` when adding a custom serializer without a public `#klass` method.
+
+    A serializer whose `#klass` method is private or missing was deprecated in
+    Rails 8.1.
+
+    *Rafael Mendonça França*
+
 *   Locate an Array of records passed to a job with one query per model.
 
     `MyJob.perform_later(users)` used to run one query per record when the
