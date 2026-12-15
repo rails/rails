@@ -1,3 +1,13 @@
+*   Omit nil-valued session variables from `PGOPTIONS` in PostgreSQL `dbconsole`.
+
+    Previously, a variable configured with a `nil` value (for example,
+    `variables: { statement_timeout: nil }`) was passed to `psql` as an empty
+    startup option (`-c statement_timeout=`), which connection poolers such as
+    PgBouncer can reject. Nil-valued variables are now skipped, matching how
+    regular connections handle them in `configure_connection`.
+
+    *Azmi Muwahid*
+
 *   Don't send the `COMMIT` or `RELEASE SAVEPOINT` of a transaction block that
     rescued a failed reconnect to a connection without its transaction.
 
