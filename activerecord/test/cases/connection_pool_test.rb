@@ -1887,6 +1887,156 @@ module ActiveRecord
         @pool.unpin_connection! if pinned
       end
 
+      # A late unpin: the pinning thread unpins after a disconnect in another
+      # thread acquired every connection, and before it works on them. Without
+      # the monitor, the disconnect's checkin of the connection waits for the
+      # lock of the pin, which unpin_connection! holds while it waits for the
+      # monitor.
+      def test_unpin_during_a_disconnect_does_not_deadlock
+        steps, pinner, connection = start_pinner_for_late_unpin
+        connection.define_singleton_method(:steal!) do
+          if Thread.current.equal?(pinner)
+            steps[:finish_unpin].pop(timeout: 5) || raise("the unpin was not let go")
+          end
+          super()
+        end
+        disconnecter = start_disconnect_for_late_unpin(steps)
+
+        steps[:unpin] << true
+        wait_until("the unpin did not wait") { steps[:unpin].empty? && pinner.status == "sleep" }
+        steps[:work] << true
+        wait_until("disconnect did not wait") { steps[:work].empty? && disconnecter.status == "sleep" }
+        steps[:finish_unpin] << true
+
+        assert disconnecter.join(5), "disconnect deadlocked with unpin_connection!"
+        assert pinner.join(5), "unpin_connection! deadlocked with disconnect"
+        assert_nil disconnecter.value
+        assert_nil pinner.value
+      ensure
+        disconnecter&.kill&.join(5)
+        pinner&.kill&.join(5)
+      end
+
+      # Without the monitor, the disconnect takes the connection the unpin is
+      # about to check in, and the checkin finds it not leased.
+      def test_unpin_during_a_disconnect_does_not_raise
+        steps, pinner, _ = start_pinner_for_late_unpin
+        @pool.define_singleton_method(:checkin) do |conn|
+          if Thread.current.equal?(pinner)
+            steps[:finish_unpin].pop(timeout: 5) || raise("the unpin was not let go")
+          end
+          super(conn)
+        end
+        disconnecter = start_disconnect_for_late_unpin(steps)
+
+        steps[:unpin] << true
+        wait_until("the unpin did not wait") { steps[:unpin].empty? && pinner.status == "sleep" }
+        steps[:work] << true
+        wait_until("disconnect neither finished nor waited") { steps[:work].empty? && disconnecter.status != "run" }
+        steps[:finish_unpin] << true
+
+        assert disconnecter.join(5), "disconnect did not finish"
+        assert pinner.join(5), "unpin_connection! did not finish"
+        assert_nil disconnecter.value
+        assert_nil pinner.value, "unpin_connection! raised"
+      ensure
+        disconnecter&.kill&.join(5)
+        pinner&.kill&.join(5)
+      end
+
+      # The disconnect reads the pinned connection under the monitor, and
+      # disconnects it once it released the pool's locks. A connection unpinned
+      # and checked out by another thread in between stays connected.
+      def test_disconnect_does_not_close_the_connection_it_saw_pinned_once_another_thread_checked_it_out
+        steps, pinner, connection = start_pinner_for_late_unpin
+        disconnecter = nil
+        @pool.define_singleton_method(:disconnect_pinned_connection) do |conn|
+          if Thread.current.equal?(disconnecter)
+            steps[:locks_released] << true
+            steps[:disconnect_pinned].pop(timeout: 5) || raise("the disconnect was not let go")
+          end
+          super(conn)
+        end
+        disconnecter = start_disconnect_for_late_unpin(steps)
+
+        steps[:work] << true
+        assert steps[:locks_released].pop(timeout: 5), "disconnect did not release its locks"
+        steps[:unpin] << true
+        assert pinner.join(5), "unpin_connection! did not finish"
+        assert_nil pinner.value, "unpin_connection! raised"
+        assert_same connection, @pool.checkout
+        connection.execute("SELECT 1")
+
+        steps[:disconnect_pinned] << true
+        assert disconnecter.join(5), "disconnect did not finish"
+        assert_nil disconnecter.value
+        assert_same Thread.current, connection.owner
+        assert_predicate connection, :connected?, "disconnect closed a connection another thread uses"
+      ensure
+        steps&.[](:disconnect_pinned)&.push(true)
+        disconnecter&.kill&.join(5)
+        pinner&.kill&.join(5)
+      end
+
+      def test_disconnect_waiting_for_a_connection_whose_thread_pins_and_unpins_it_disconnects_it
+        leased, go = Concurrent::Event.new, Concurrent::Event.new
+        connection = nil
+        holder = Thread.new do
+          connection = @pool.lease_connection
+          connection.connect!
+          leased.set
+          raise "the holder was not let go" unless go.wait(5)
+          @pool.pin_connection!(true)
+          @pool.unpin_connection!
+        end
+        assert leased.wait(5), "the holder did not lease a connection"
+
+        disconnecter = Thread.new { @pool.disconnect }
+        wait_until("disconnect did not wait for the connection") { @pool.num_waiting_in_queue == 1 }
+        go.set
+
+        assert holder.join(5), "the pin and unpin did not finish"
+        assert disconnecter.join(5), "disconnect did not finish"
+        assert_not_predicate connection, :connected?
+      ensure
+        go&.set
+        holder&.kill&.join(5)
+        disconnecter&.kill&.join(5)
+      end
+
+      # A pin without a lock, as a test parallelized with threads makes, has no
+      # lock to hold the unpin back: the monitor does.
+      def test_unpin_of_a_pin_without_a_lock_waits_for_the_disconnect_of_the_pinned_connection
+        @pool.pin_connection!(false)
+        pinned = true
+        connection = @pool.checkout
+        raw_connection = connection.instance_variable_get(:@raw_connection)
+        assert raw_connection, "the pinned connection is not connected"
+
+        closing, resume = Concurrent::Event.new, Concurrent::Event.new
+        raw_connection.define_singleton_method(:close) do
+          closing.set
+          raise "the close was not resumed" unless resume.wait(5)
+        ensure
+          super()
+        end
+        disconnecter = Thread.new { @pool.disconnect }
+        assert closing.wait(5), "disconnect did not close the pinned connection"
+
+        pinned = false
+        unpinner = thread_blocked_on(@pool, "the unpin did not wait for the disconnect") { @pool.unpin_connection! }
+
+        resume.set
+        assert disconnecter.join(5), "disconnect did not finish"
+        assert unpinner.join(5), "unpin_connection! did not finish"
+        assert_not_predicate connection, :connected?
+      ensure
+        resume&.set
+        disconnecter&.kill&.join(5)
+        unpinner&.kill&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
       # As between two transactional tests while another thread, such as an
       # Action Cable worker, checks out: the checkout reads the pinned
       # connection's lock, the pin ends and a new pin installs a lock of its own.
@@ -2595,6 +2745,66 @@ module ActiveRecord
       end
 
       private
+        # Starts a thread that leases a connection, and pins it once a disconnect
+        # has started. It unpins it when told to.
+        def start_pinner_for_late_unpin
+          steps = Hash.new { |hash, key| hash[key] = Queue.new }
+          pinner = Thread.new do
+            connection = @pool.lease_connection
+            connection.connect!
+            steps[:leased] << connection
+            steps[:pin].pop(timeout: 5) || raise("the pin was not let go")
+            @pool.pin_connection!(true)
+            steps[:pinned] << true
+            steps[:unpin].pop(timeout: 5) || raise("the unpin was not let go")
+            @pool.unpin_connection!
+            nil
+          rescue ActiveRecord::ActiveRecordError => error
+            error
+          end
+          connection = steps[:leased].pop(timeout: 5)
+          assert connection, "the pinner did not lease a connection"
+          [steps, pinner, connection]
+        end
+
+        # Starts a disconnect, lets the pinner pin before it acquires every
+        # connection, and stops it once it did, before it works on them.
+        def start_disconnect_for_late_unpin(steps)
+          disconnecter = nil
+          started = false
+          @pool.define_singleton_method(:reap) do
+            if Thread.current.equal?(disconnecter) && !started
+              started = true
+              steps[:started] << true
+              steps[:collect].pop(timeout: 5) || raise("the disconnect was not let go")
+            end
+            super()
+          end
+          @pool.define_singleton_method(:attempt_to_checkout_all_existing_connections) do |*args|
+            super(*args)
+            if Thread.current.equal?(disconnecter)
+              steps[:collected] << true
+              steps[:work].pop(timeout: 5) || raise("the disconnect was not let go")
+            end
+          end
+          ready = Queue.new
+          disconnecter = Thread.new do
+            ready.pop
+            @pool.disconnect
+            nil
+          rescue ActiveRecord::ActiveRecordError => error
+            error
+          end
+          ready << true
+
+          assert steps[:started].pop(timeout: 5), "disconnect did not start"
+          steps[:pin] << true
+          assert steps[:pinned].pop(timeout: 5), "the pinner did not pin"
+          steps[:collect] << true
+          assert steps[:collected].pop(timeout: 5), "disconnect did not acquire the connections"
+          disconnecter
+        end
+
         # Starts a thread and waits until it sleeps in +lock+: no concurrent-ruby
         # primitive can observe a thread blocked inside a Monitor.
         def thread_blocked_on(lock, message, &block)

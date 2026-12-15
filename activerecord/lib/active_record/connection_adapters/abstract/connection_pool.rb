@@ -445,16 +445,20 @@ module ActiveRecord
       def unpin_connection! # :nodoc:
         raise "There isn't a pinned connection #{object_id}" unless @pinned_connection
 
+        # Unpin under the monitor as well: a group action reads the pinned
+        # connection more than once while it holds the monitor.
         @pinned_connection.lock.synchronize do
-          @pinned_connections_depth -= 1
-          connection = @pinned_connection
-          @pinned_connection = nil if @pinned_connections_depth.zero?
+          synchronize do
+            @pinned_connections_depth -= 1
+            connection = @pinned_connection
+            @pinned_connection = nil if @pinned_connections_depth.zero?
 
-          if @pinned_connection.nil?
-            connection.pinned = false
-            connection.steal!
-            connection.lock_thread = nil
-            checkin(connection)
+            if @pinned_connection.nil?
+              connection.pinned = false
+              connection.steal!
+              connection.lock_thread = nil
+              checkin(connection)
+            end
           end
         end
       end
@@ -1170,11 +1174,20 @@ module ActiveRecord
         # released both of the pool's locks, as the connection's lock is taken
         # before either of them:
         #
-        # - #checkout takes it before the monitor.
+        # - #checkout and #unpin_connection! take it before the monitor.
         # - A thread inside a transaction on the pinned connection holds it, and
         #   may call a group action from there, which takes <tt>@reaper_lock</tt>.
+        #
+        # The connection may have been unpinned since the action read it, and
+        # checked out by another thread: it is only disconnected while it is
+        # still pinned, under the lock of the same pin.
         def disconnect_pinned_connection(connection)
-          connection.lock.synchronize { connection.disconnect! }
+          lock = connection.lock
+          lock.synchronize do
+            synchronize do
+              connection.disconnect! if @pinned_connection.equal?(connection) && connection.lock.equal?(lock)
+            end
+          end
         end
 
         # Take control of all existing connections so a "group" action such as
@@ -1184,34 +1197,36 @@ module ActiveRecord
         def with_exclusively_acquired_all_connections(raise_on_acquisition_timeout = true)
           @reaper_lock.synchronize do
             with_new_connections_blocked do
-              attempt_to_checkout_all_existing_connections(raise_on_acquisition_timeout)
-              yield
+              # Hold the monitor until the action is done, so that the connections
+              # it acquired, and the pinned one, stay as it found them; it is only
+              # released while waiting for a connection.
+              synchronize do
+                attempt_to_checkout_all_existing_connections(raise_on_acquisition_timeout)
+                yield
+              end
             end
           end
         end
 
         def attempt_to_checkout_all_existing_connections(raise_on_acquisition_timeout = true)
-          collected_conns = synchronize do
+          synchronize do
             reap # No need to wait for dead owners
-
-            # account for our own connections, and for the pinned one, which
-            # every checkout would return again
-            @connections.select { |conn| conn.owner == ActiveSupport::IsolatedExecutionState.context || conn.equal?(@pinned_connection) }
           end
 
           newly_checked_out = []
           timeout_time      = Process.clock_gettime(Process::CLOCK_MONOTONIC) + (@checkout_timeout * 2)
+          context           = ActiveSupport::IsolatedExecutionState.context
 
-          @available.with_a_bias_for(ActiveSupport::IsolatedExecutionState.context) do
+          @available.with_a_bias_for(context) do
             loop do
               synchronize do
-                return if collected_conns.size == @connections.size && @now_connecting == 0
+                # Done once every connection is ours, or the pinned one, which
+                # every checkout would return again.
+                return if @now_connecting == 0 && @connections.all? { |conn| conn.owner == context || conn.equal?(@pinned_connection) }
 
                 remaining_timeout = timeout_time - Process.clock_gettime(Process::CLOCK_MONOTONIC)
                 remaining_timeout = 0 if remaining_timeout < 0
-                conn = checkout_for_exclusive_access(remaining_timeout)
-                collected_conns   << conn
-                newly_checked_out << conn
+                newly_checked_out << checkout_for_exclusive_access(remaining_timeout)
               end
             end
           end

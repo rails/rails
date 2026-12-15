@@ -1,3 +1,15 @@
+*   Fix a deadlock, or a raise, when a connection is unpinned while another
+    thread disconnects or clears the pool.
+
+    When `unpin_connection!` (as at the end of a transactional test) ran while
+    `disconnect`, `disconnect!`, `clear_reloadable_connections` or
+    `clear_reloadable_connections!` held the pool in another thread, the two
+    threads could wait for each other with no timeout, or the unpin raised
+    "Cannot expire connection, it is not currently leased". A group action now
+    holds the pool's lock until it is done, and the unpin waits for it.
+
+    *Rafael Mendonça França*
+
 *   Wake a checkout waiting on a full pool when `remove` makes room while a
     connection is under background maintenance.
 
