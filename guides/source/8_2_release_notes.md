@@ -33,6 +33,8 @@ Please refer to the [Changelog][railties] for detailed changes.
 
 ### Removals
 
+*   Remove deprecated `rails/tasks/statistics.rake` file.
+
 ### Deprecations
 
 ### Notable changes
