@@ -1,3 +1,7 @@
+*   Fix `normalizes` added to a parent class later not being re-applied on in-place changes in subclasses that declared their own.
+
+    *Carlos Daniel Pohlod*
+
 *   Fix subclasses missing `attribute_method_prefix`, `attribute_method_suffix` and `attribute_method_affix` patterns added to their parent class later.
 
     *Carlos Daniel Pohlod*
