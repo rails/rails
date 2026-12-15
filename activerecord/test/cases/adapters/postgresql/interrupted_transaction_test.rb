@@ -151,6 +151,28 @@ module ActiveRecord
       assert_empty ids
     end
 
+    def test_connection_thrown_away_by_an_interrupted_savepoint_rollback_is_not_connected_again
+      connection = nil
+
+      assert_raises(Interrupted) do
+        pool.with_connection do |conn|
+          connection = conn
+          conn.transaction do
+            conn.execute("INSERT INTO interrupted_rows VALUES (1)")
+            conn.transaction(requires_new: true) do
+              conn.execute("INSERT INTO interrupted_rows VALUES (2)")
+              conn.define_singleton_method(:exec_rollback_to_savepoint) { |*| raise Interrupted }
+              raise "the block fails"
+            end
+          end
+        end
+      end
+
+      assert_not_includes pool.connections, connection
+      assert_not_predicate connection, :connected?, "the pool no longer has the connection, but it is connected"
+      assert_empty ids
+    end
+
     private
       def pool(**options)
         @pool ||= begin
