@@ -1,3 +1,7 @@
+*   Remove deprecated `ActionDispatch::ParamBuilder.ignore_leading_brackets`.
+
+    *Rafael Mendonça França*
+
 *   Remove deprecated support for passing hash arguments to routing methods.
 
     `mount`, `match`, `get`, `post`, `patch`, `put`, `delete`, `options`,

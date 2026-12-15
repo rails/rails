@@ -68,6 +68,8 @@ Please refer to the [Changelog][action-pack] for detailed changes.
 
 *   Remove deprecated support for passing a Hash to routing mapper methods.
 
+*   Remove deprecated `ActionDispatch::ParamBuilder.ignore_leading_brackets`.
+
 ### Deprecations
 
 *   Deprecate calling `protect_from_forgery` without specifying a strategy.
