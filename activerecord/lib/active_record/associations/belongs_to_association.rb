@@ -8,7 +8,9 @@ module ActiveRecord
       attr_reader :foreign_key, :foreign_type
 
       # The foreign key and type are physical names for the owner's class, for
-      # use with the non-resolving attribute APIs and dirty tracking.
+      # use with the non-resolving attribute APIs and dirty tracking. Query
+      # constraints scope reads and fill on assignment, but only the foreign key
+      # identifies the target, so changing a constraint column does not retarget.
       def initialize(owner, reflection)
         super
         @foreign_key = reflection.association_route(origin_class: owner.class)._reference_origin_key
@@ -149,6 +151,7 @@ module ActiveRecord
         def replace(record)
           if record
             raise_on_type_mismatch!(record)
+            validate_query_constraints!(record)
             set_inverse_instance(record)
             @updated = true
           elsif target
