@@ -171,6 +171,12 @@ class RespondToController < ActionController::Base
     end
   end
 
+  def handle_only_any
+    respond_to do |type|
+      type.any { render json: { foo: "bar" } }
+    end
+  end
+
   def handle_any_with_template
     respond_to do |type|
       type.any { render "test/hello_world" }
@@ -564,6 +570,12 @@ class RespondToControllerTest < ActionController::TestCase
     assert_equal "application/json", @response.media_type
   end
 
+  def test_handle_any_doesnt_set_wildcard_content_type
+    @request.accept = "*/*"
+    get :handle_only_any
+    assert_equal "application/json", @response.media_type
+  end
+
   def test_handle_any_any
     @request.accept = "*/*"
     get :handle_any_any
@@ -622,6 +634,7 @@ class RespondToControllerTest < ActionController::TestCase
 
     get :handle_any_with_template
     assert_equal "Hello world!", @response.body
+    assert_equal "text/html", @response.media_type
   end
 
   def test_html_type_with_layout

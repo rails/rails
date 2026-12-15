@@ -276,7 +276,7 @@ module ActionController # :nodoc:
       end
 
       def any_response?
-        !@responses.fetch(format, false) && @responses[Mime::ALL]
+        format.all? || (!@responses.fetch(format, false) && @responses[Mime::ALL])
       end
 
       def response

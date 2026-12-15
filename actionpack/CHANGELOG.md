@@ -1,3 +1,18 @@
+*   Don't send `Content-Type: */*` for a `format.any` response.
+
+    When a request accepted any type, as with `Accept: */*`, and `format.any`
+    was the first or only response in `respond_to`, the `Content-Type` was
+    `*/*`. It is now set by what the block renders, as it already is for
+    other requests.
+
+    ```ruby
+    respond_to do |format|
+      format.any { render json: { foo: "bar" } }
+    end
+    ```
+
+    *Samer Masry*
+
 *   Remove the effect of `config.action_controller.escape_json_responses = true`.
 
     JSON responses are no longer HTML-escaped. Setting the config to `true` is
