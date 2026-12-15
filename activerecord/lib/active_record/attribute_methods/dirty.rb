@@ -267,7 +267,11 @@ module ActiveRecord
 
         def attribute_names_for_partial_inserts
           if partial_inserts?
-            changed_attribute_names_to_save
+            names = changed_attribute_names_to_save
+            self.class.mapped_table.nullable_default_function_columns.each do |name|
+              names << name if user_provided_nil?(name) && !names.include?(name)
+            end
+            names
           else
             attribute_names.reject do |attr_name|
               if column_for_attribute(attr_name).auto_populated_on_insert? ||
