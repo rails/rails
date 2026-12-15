@@ -255,6 +255,10 @@ module ActiveRecord
         @materialized
       end
 
+      def restoring? # :nodoc:
+        @restoring
+      end
+
       def restore!
         if materialized?
           incomplete!
@@ -631,6 +635,11 @@ module ActiveRecord
 
         if @has_unmaterialized_transactions
           @connection.lock.synchronize do
+            # A reconnect that failed inside its restore left a transaction
+            # that is neither materialized nor restored. Its BEGIN belongs to
+            # the restore: reconnect first, or it would be sent twice.
+            @connection.verify! if @stack.any?(&:restoring?)
+
             begin
               @materializing_transactions = true
               @stack.each { |t| t.materialize! unless t.materialized? }
