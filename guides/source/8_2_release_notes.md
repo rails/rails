@@ -194,6 +194,9 @@ Please refer to the [Changelog][active-support] for detailed changes.
 
 *   Remove deprecated `config.active_support.to_time_preserves_timezone`.
 
+*   Remove deprecated `ActiveSupport::Multibyte::Chars`, `String#mb_chars` and
+    `ActiveSupport::Multibyte.proxy_class=`.
+
 ### Deprecations
 
 ### Notable changes
