@@ -231,9 +231,14 @@ module ActiveRecord
 
         # Add the STI type condition after merging the association scope, so
         # that it is not removed by a condition on the inheritance column in
-        # the scope, the same as loading the association.
+        # the scope, the same as loading the association. As there, the
+        # scope's own `unscope` still removes it.
         if klass.finder_needs_type_condition?
-          klass_scope._where!(klass.send(:type_condition, table))
+          type_scope = Relation.create(klass, table: table, predicate_builder: predicate_builder)
+          type_scope._where!(klass.send(:type_condition, table))
+          unscope_values = scope_chain_items.flat_map(&:unscope_values)
+          type_scope.unscope!(*unscope_values) unless unscope_values.empty?
+          klass_scope.where_clause += type_scope.where_clause
         end
 
         route.each_match do |origin_column, destination_column|

@@ -201,6 +201,16 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     assert_equal expected, Post.eager_load(:special_comments_except_sub).find(post.id).special_comments_except_sub.map(&:id).sort
   end
 
+  def test_find_with_sti_join_drops_type_condition_unscoped_by_association_scope
+    post = Post.create!(title: "TITLE", body: "BODY")
+    comments = [Comment.create!(post: post, body: "TEST"), SpecialComment.create!(post: post, body: "TEST")]
+    expected = comments.map(&:id).sort
+
+    assert_equal expected, post.special_comments_unscoping_type.map(&:id).sort
+    assert_equal expected, Post.joins(:special_comments_unscoping_type).where(id: post.id).pluck("comments.id").sort
+    assert_equal expected, Post.eager_load(:special_comments_unscoping_type).find(post.id).special_comments_unscoping_type.map(&:id).sort
+  end
+
   def test_join_polymorphic_has_one_declared_on_an_abstract_class
     item = items(:dvd)
     tagging = taggings(:godfather)

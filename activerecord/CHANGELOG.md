@@ -1,3 +1,20 @@
+*   Fix `joins` and `eager_load` keeping the STI type condition that an
+    association scope removes with `unscope(where: :type)`.
+
+    Loading and preloading such an association returned records of every type,
+    but joining or eager loading it still filtered on the subclass's types.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :all_comments, -> { unscope(where: :type) }, class_name: "SpecialComment"
+    end
+
+    Post.eager_load(:all_comments).find(id).all_comments
+    # => now includes `Comment` records, as `post.all_comments` does
+    ```
+
+    *Kuldeep Aggarwal*
+
 *   Fix a deadlock, or a raise, when a connection is unpinned while another
     thread disconnects or clears the pool.
 
