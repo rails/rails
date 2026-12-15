@@ -75,6 +75,9 @@ Please refer to the [Changelog][action-pack] for detailed changes.
 *   Remove the effect of `config.action_controller.escape_json_responses = true`.
     JSON responses are no longer HTML-escaped.
 
+*   Remove support for dynamic `:controller` and `:action` route segments.
+    ([Pull Request](https://github.com/rails/rails/pull/58893))
+
 ### Deprecations
 
 *   Deprecate calling `protect_from_forgery` without specifying a strategy.
