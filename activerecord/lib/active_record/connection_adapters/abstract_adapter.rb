@@ -220,6 +220,7 @@ module ActiveRecord
         @raw_connection = nil
         @unconfigured_connection = nil
         @connected_since = nil
+        @thrown_away = false
 
         if config_or_deprecated_connection.is_a?(Hash)
           @config = config_or_deprecated_connection.symbolize_keys
@@ -858,6 +859,12 @@ module ActiveRecord
         budget = build_retry_budget(allow_retry: true, reconnectable: false)
 
         @lock.synchronize do
+          if @thrown_away
+            # The pool no longer has this connection, so nothing would ever
+            # close a new one.
+            raise ConnectionNotEstablished.new("Cannot reconnect a connection that was thrown away", connection_pool: @pool)
+          end
+
           if restore_transactions && !transaction_manager.restorable?
             # The open transaction already sent queries, so a new connection
             # cannot bring it back, and returning without it would let the
@@ -951,8 +958,15 @@ module ActiveRecord
 
       # Removes the connection from the pool and disconnect it.
       def throw_away!
-        pool.remove self
-        disconnect!
+        # An interrupt between these steps would leave a connection no pool
+        # has, connected, or one the pool has that refuses to reconnect.
+        Thread.handle_interrupt(Object => :never) do
+          pool.remove self
+          # The pool keeps its pinned connection, and a connection without a
+          # pool belongs to its caller: both connect again.
+          @thrown_away = true unless pinned || pool.is_a?(NullPool)
+          disconnect!
+        end
       end
 
       # Clear any caching the database adapter may be doing.

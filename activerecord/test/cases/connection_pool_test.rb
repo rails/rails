@@ -847,6 +847,30 @@ module ActiveRecord
         conn.close if conn
       end
 
+      def test_connection_thrown_away_by_an_inner_transaction_is_not_connected_again
+        connection = nil
+        assert_raises(ActiveRecord::ConnectionNotEstablished) do
+          @pool.with_connection do |conn|
+            connection = conn
+            conn.transaction do
+              conn.select_value("SELECT 1")
+              conn.transaction(requires_new: true) do
+                conn.select_value("SELECT 2")
+                # The inner block's rollback fails, so the transaction throws
+                # the connection away. The outer rollback must not reconnect it.
+                def conn.exec_rollback_to_savepoint(*)
+                  raise ActiveRecord::ConnectionNotEstablished
+                end
+                raise "the block fails"
+              end
+            end
+          end
+        end
+
+        assert_not_includes @pool.connections, connection
+        assert_not_predicate connection, :connected?, "the pool no longer has the connection, but it is connected"
+      end
+
       def test_active_connection?
         assert_not_predicate @pool, :active_connection?
         assert @pool.lease_connection
