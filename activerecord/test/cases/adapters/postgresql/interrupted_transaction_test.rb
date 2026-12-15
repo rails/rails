@@ -7,6 +7,9 @@ module ActiveRecord
   class PostgreSQLInterruptedTransactionTest < ActiveRecord::PostgreSQLTestCase
     include ActiveRecord::TestCase::WaitForTestHelper
 
+    # Stands in for Timeout::ExitException, or a fiber scheduler's cancel.
+    class Interrupted < Exception; end
+
     self.use_transactional_tests = false
 
     setup do
@@ -104,15 +107,70 @@ module ActiveRecord
       assert_empty ids
     end
 
+    def test_block_that_rescues_a_failed_connect_stays_in_its_transaction
+      failures = 1
+      pool(connection_retries: 0).with_connection do |connection|
+        fail_configure_connection(connection) do
+          (failures -= 1; raise ActiveRecord::ConnectionFailed, "the server closed the connection") if failures > 0
+        end
+
+        connection.transaction do
+          begin
+            connection.execute("INSERT INTO interrupted_rows VALUES (1)")
+          rescue ActiveRecord::ConnectionFailed
+          end
+          connection.execute("INSERT INTO interrupted_rows VALUES (2)")
+          raise ActiveRecord::Rollback
+        end
+      rescue ActiveRecord::ActiveRecordError
+      end
+
+      assert_equal 0, failures
+      assert_empty ids
+    end
+
+    def test_block_that_rescues_an_interrupted_connect_stays_in_its_transaction
+      interrupt = true
+      pool.with_connection do |connection|
+        fail_configure_connection(connection) do
+          (interrupt = false; raise Interrupted) if interrupt
+        end
+
+        connection.transaction do
+          begin
+            connection.execute("INSERT INTO interrupted_rows VALUES (1)")
+          rescue Interrupted
+          end
+          connection.execute("INSERT INTO interrupted_rows VALUES (2)")
+          raise ActiveRecord::Rollback
+        end
+      rescue ActiveRecord::ActiveRecordError
+      end
+
+      assert_not interrupt
+      assert_empty ids
+    end
+
     private
-      def pool
+      def pool(**options)
         @pool ||= begin
           db_config = ActiveRecord::Base.connection_pool.db_config
-          config = db_config.configuration_hash.merge(max_connections: 1, checkout_timeout: 2, reaping_frequency: nil)
+          config = db_config.configuration_hash.merge(max_connections: 1, checkout_timeout: 2, reaping_frequency: nil, **options)
           hash_config = ActiveRecord::DatabaseConfigurations::HashConfig.new(db_config.env_name, db_config.name, config)
           pool_config = ActiveRecord::ConnectionAdapters::PoolConfig.new(ActiveRecord::Base, hash_config, :writing, :default)
           ActiveRecord::ConnectionAdapters::ConnectionPool.new(pool_config)
         end
+      end
+
+      # Runs the block after each configure_connection of +connection+, as if
+      # the new connection failed at its end.
+      def fail_configure_connection(connection, &block)
+        connection.singleton_class.prepend(Module.new do
+          define_method(:configure_connection) do
+            super()
+            block.call
+          end
+        end)
       end
 
       def ids

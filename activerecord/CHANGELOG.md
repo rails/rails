@@ -1,3 +1,9 @@
+*   Keep a transaction block in its transaction when a reconnect for its first
+    query fails while configuring the new connection, instead of running the
+    block's next statements outside any transaction.
+
+    *Rafael Mendonça França*
+
 *   Roll back a transaction interrupted right after its `BEGIN`, instead of
     returning the connection to the pool inside that transaction.
 
