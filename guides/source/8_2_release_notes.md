@@ -131,6 +131,8 @@ Please refer to the [Changelog][active-record] for detailed changes.
 
 *   Remove deprecated `ActiveRecord::Base.signed_id_verifier_secret`.
 
+*   Remove deprecated `ActiveRecord::DatabaseConfigurations::HashConfig#pool`.
+
 ### Deprecations
 
 *   Deprecate passing a schema-qualified extension name to `enable_extension`

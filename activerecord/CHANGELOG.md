@@ -1,3 +1,7 @@
+*   Remove deprecated `ActiveRecord::DatabaseConfigurations::HashConfig#pool`.
+
+    *Rafael Mendonça França*
+
 *   Remove deprecated `ActiveRecord::Base.signed_id_verifier_secret`.
 
     *Rafael Mendonça França*
