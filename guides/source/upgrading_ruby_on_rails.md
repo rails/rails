@@ -97,6 +97,18 @@ Rails.application.config.action_view.erb_implementation = :erubi
 
 Applications with a custom ERB implementation should set it through `config.action_view.erb_implementation`, since the framework default replaces an `ActionView::Base.erb_implementation` assignment made in an initializer.
 
+### JSON responses are no longer HTML-escaped
+
+`render json:` no longer escapes HTML entities and the Unicode characters `U+2028` and `U+2029` in the JSON document,
+which was the behavior for applications that did not load the Rails 8.1 framework defaults.
+`config.action_controller.escape_json_responses` has no effect, and setting it to `true` is deprecated.
+
+If you embed a JSON response in a `<script>` tag in HTML, pass the `:escape` option where needed:
+
+```ruby
+render json: @post, escape: true
+```
+
 ### `:controller` and `:action` may no longer be used as dynamic route segments
 
 Routes such as the "default route" that older applications still carry in

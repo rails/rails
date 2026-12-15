@@ -72,6 +72,9 @@ Please refer to the [Changelog][action-pack] for detailed changes.
 
 *   Remove deprecated `ActionDispatch::QueryParser.strict_query_string_separator`.
 
+*   Remove the effect of `config.action_controller.escape_json_responses = true`.
+    JSON responses are no longer HTML-escaped.
+
 ### Deprecations
 
 *   Deprecate calling `protect_from_forgery` without specifying a strategy.
