@@ -1,3 +1,9 @@
+*   Throw away a connection whose transaction was interrupted again while it
+    was being cleaned up, instead of returning it to the pool inside that
+    transaction, where the next request's writes are never committed.
+
+    *Rafael Mendonça França*
+
 *   Keep `readonly` and strict loading when `becomes` returns another class.
 
     `becomes` with a different class dropped the record's readonly flag and
