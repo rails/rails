@@ -1,3 +1,25 @@
+*   Yield attributes to block when calling `ActiveModel::Serialization::JSON#from_json`
+
+    ```ruby
+    class Person
+      include ActiveModel::AttributeAssignment
+      include ActiveModel::Serializers::JSON
+
+      attr_accessor :name, :born_on
+    end
+
+    payload <<~JSON
+      { "name": "Alice", "bornOn": "2024-03-08" }
+    JSON
+
+    person = Person.new
+    person.from_json(payload) { |attributes| attributes.deep_transform_keys!(&:underscore) }
+    person.name # => "Alice"
+    person.born_on # => "2024-03-08"
+    ```
+
+    *Sean Doyle*
+
 *   Fix subclasses missing `attribute_method_prefix`, `attribute_method_suffix` and `attribute_method_affix` patterns added to their parent class later.
 
     *Carlos Daniel Pohlod*
