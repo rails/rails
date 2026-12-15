@@ -41,6 +41,9 @@ module ActiveRecord
     #   <tt>SET client_min_messages TO <min_messages></tt> call on the connection.
     # * <tt>:variables</tt> - An optional hash of additional parameters that
     #   will be used in <tt>SET SESSION key = val</tt> calls on the connection.
+    #   Set <tt>statement_timeout</tt> here to bound a query that a <tt>Timeout.timeout</tt>
+    #   or <tt>Thread#raise</tt> interrupted: the connection reconnects without waiting
+    #   for it, and the server keeps running it until it finishes or times out.
     # * <tt>:insert_returning</tt> - An optional boolean to control the use of <tt>RETURNING</tt> for <tt>INSERT</tt> statements
     #   defaults to true.
     #
@@ -403,6 +406,12 @@ module ActiveRecord
       def clear_cache!(new_connection: false)
         super
         @schema_search_path = nil if new_connection
+      end
+
+      def query_in_progress? # :nodoc:
+        @raw_connection&.transaction_status == ::PG::PQTRANS_ACTIVE
+      rescue PG::Error
+        false
       end
 
       # Disconnects from the database if already connected. Otherwise, this
@@ -985,12 +994,6 @@ module ActiveRecord
 
             super
           end
-        end
-
-        def query_in_progress?
-          @raw_connection&.transaction_status == ::PG::PQTRANS_ACTIVE
-        rescue PG::Error
-          false
         end
 
         # Configures the encoding, verbosity, schema search path, and time zone of the connection.
