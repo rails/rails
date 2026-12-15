@@ -136,21 +136,6 @@ module ActiveSupport
     Cache.format_version = value
   end
 
-  def self.to_time_preserves_timezone
-    ActiveSupport.deprecator.warn(
-      "`config.active_support.to_time_preserves_timezone` is deprecated and will be removed in Rails 8.2"
-    )
-    @to_time_preserves_timezone
-  end
-
-  def self.to_time_preserves_timezone=(value)
-    ActiveSupport.deprecator.warn(
-      "`config.active_support.to_time_preserves_timezone` is deprecated and will be removed in Rails 8.2"
-    )
-
-    @to_time_preserves_timezone = value
-  end
-
   # Change the output of `ActiveSupport::TimeZone.utc_to_local`.
   #
   # When `true`, it returns local times with a UTC offset, with `false` local

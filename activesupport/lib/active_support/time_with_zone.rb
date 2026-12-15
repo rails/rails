@@ -580,9 +580,7 @@ module ActiveSupport
       @to_datetime ||= utc.to_datetime.new_offset(Rational(utc_offset, 86_400))
     end
 
-    # Returns an instance of `Time`, either with the same timezone as `self`,
-    # with the same UTC offset as `self` or in the local system timezone
-    # depending on the setting of `ActiveSupport.to_time_preserves_timezone`.
+    # Returns an instance of `Time` with the same timezone as `self`.
     def to_time
       @to_time_with_timezone ||= getlocal(time_zone)
     end

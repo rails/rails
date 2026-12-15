@@ -190,6 +190,8 @@ Please refer to the [Changelog][active-support] for detailed changes.
 
 ### Removals
 
+*   Remove deprecated `config.active_support.to_time_preserves_timezone`.
+
 ### Deprecations
 
 ### Notable changes
