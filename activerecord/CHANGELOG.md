@@ -1,3 +1,10 @@
+*   Open a new connection instead of waiting for one whose background maintenance stalled.
+
+    A checkout no longer waits for a reaper preconnect or keepalive that has
+    run longer than `checkout_timeout` when the pool has room for another connection.
+
+    *Matheus Dutra Lima*
+
 *   Omit nil-valued session variables from `PGOPTIONS` in PostgreSQL `dbconsole`.
 
     Previously, a variable configured with a `nil` value (for example,
