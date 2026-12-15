@@ -463,7 +463,7 @@ module ActiveRecord
         # DISTINCT ON picks its rows again in every query, so writes in one
         # batch would change the rows it keeps in the next. Pick them once.
         batch_directions = build_batch_directions(cursor, order)
-        kept = distinct_on_rows.reorder(cursor.zip(batch_directions).to_h)
+        kept = distinct_on_rows.except(:includes).reorder(cursor.zip(batch_directions).to_h)
         kept = apply_limits(kept, start, finish, batch_directions, build_batch_predicate(cursor, batch_directions))
 
         kept.pluck(*cursor).each_slice(batch_limit) do |values|
