@@ -2530,6 +2530,49 @@ module ActiveRecord
         end
       end
 
+      def test_remove_wakes_a_checkout_waiting_on_a_full_pool_behind_maintenance
+        pool = new_pool_with_options(max_connections: 2, checkout_timeout: 5, reaping_frequency: nil, async: false)
+
+        conn1 = pool.checkout
+        conn2 = pool.checkout
+
+        # Hold the checkout between finding the pool full and starting to wait
+        checkout_waiting = Concurrent::Event.new
+        checkout_continuing = Concurrent::Event.new
+        subscriber = ActiveSupport::Notifications.subscribe("checkout_wait.active_record", Class.new {
+          define_method(:start) { |*| checkout_waiting.set; checkout_continuing.wait(5) }
+          define_method(:finish) { |*| }
+        }.new)
+
+        checkout_thread = new_thread do
+          pool.checkout
+          pool.release_connection
+        end
+        checkout_waiting.wait(5)
+
+        # conn1 goes straight from checkin to maintenance that never returns,
+        # such as a preconnect to a server that doesn't answer
+        pool.synchronize do
+          pool.checkin(conn1)
+          pool.send(:checkout_for_maintenance, conn1)
+        end
+        checkout_continuing.set
+        wait_for(message: "checkout did not wait on the full pool") { pool.num_waiting_in_queue == 1 }
+
+        # The pool has room now. remove leaves the waiting thread to the
+        # maintenance, so it must wake it to establish a connection itself
+        # instead of waiting out its checkout_timeout.
+        pool.remove(conn2)
+
+        assert checkout_thread.join(2.5), "the checkout waited for its timeout in a pool with room"
+        assert_equal 2, pool.connections.size
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+        checkout_continuing&.set
+        pool&.send(:return_from_maintenance, conn1) if conn1
+        conn2&.disconnect!
+      end
+
       def test_disconnect_and_clear_reloadable_connections_attempt_to_wait_for_threads_to_return_their_conns
         @pool.checkout_timeout = 1.0 # allow extra time for our thread to get stuck
         [:disconnect, :disconnect!, :clear_reloadable_connections, :clear_reloadable_connections!].each do |group_action_method|
