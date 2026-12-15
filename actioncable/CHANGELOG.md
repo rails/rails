@@ -1,3 +1,18 @@
+*   Allow replacing the WebSocket server and the executor of Action Cable.
+
+    `config.action_cable.websocket_server` and `config.action_cable.executor`
+    take a callable that receives `ActionCable.server` and returns the object to use:
+
+    ```ruby
+    config.action_cable.websocket_server = ->(server) { MyWebSocketServer.new(server) }
+    config.action_cable.executor = ->(server) { MyExecutor.new(server) }
+    ```
+
+    `ActionCable.server.worker_pool` and `ActionCable.server.event_loop` are deprecated
+    in favor of `ActionCable.server.websocket_server.worker_pool` and `.event_loop`.
+
+    *Vladimir Dementyev*
+
 *   Allow configuring the Redis adapter's connection pool with the `pool` option.
 
     By default, the pool holds up to 5 connections, and a broadcast waits up to

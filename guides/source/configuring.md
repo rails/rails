@@ -3682,6 +3682,21 @@ only the configured origins.
 Determines the request origins which will be accepted by the cable server.
 The default value is `/https?:\/\/localhost:\d+/` in the `development` environment.
 
+#### `config.action_cable.websocket_server`
+
+Accepts a callable that receives `ActionCable.server` and returns the WebSocket
+server handling the requests to the mounted Action Cable endpoint. It must
+respond to `call(env)` and send a heartbeat to its connections. Defaults to
+`ActionCable::Server::WebSocketServer`, which uses Rack hijack and a pool of
+`config.action_cable.worker_pool_size` threads.
+
+#### `config.action_cable.executor`
+
+Accepts a callable that receives `ActionCable.server` and returns the executor
+Action Cable uses for timers and asynchronous work, like pub/sub callbacks. It
+must respond to `post`, `timer(interval)` and `shutdown`. Defaults to a pool of
+`config.action_cable.executor_pool_size` threads.
+
 ### Configuring Active Storage
 
 `config.active_storage` provides the following configuration options:

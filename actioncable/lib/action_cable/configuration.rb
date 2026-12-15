@@ -17,6 +17,7 @@ module ActionCable
     attr_accessor :precompile_assets
     attr_accessor :health_check_path, :health_check_application
     attr_writer :pubsub_adapter
+    attr_accessor :executor, :websocket_server
 
     def initialize
       @log_tags = []
@@ -24,6 +25,9 @@ module ActionCable
       @connection_class = -> { ActionCable::Connection::Base }
       @worker_pool_size = 4
       @executor_pool_size = 10
+
+      @executor = ->(server) { ActionCable::Server::ThreadedExecutor.new(max_size: server.config.executor_pool_size, name: "streamer") }
+      @websocket_server = ->(server) { ActionCable::Server::WebSocketServer.new(server) }
 
       @disable_request_forgery_protection = false
       @allow_same_origin_as_host = true
