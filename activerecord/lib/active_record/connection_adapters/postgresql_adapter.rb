@@ -362,6 +362,11 @@ module ActiveRecord
       def active?
         @lock.synchronize do
           return false unless @raw_connection
+
+          # A query abandoned by an interrupt is still running: query(";")
+          # would wait for it to finish, so report the connection inactive.
+          return false if query_in_progress?
+
           @raw_connection.query ";"
           verified!
         end
@@ -970,6 +975,22 @@ module ActiveRecord
           end
 
           connect unless @raw_connection
+        end
+
+        def with_raw_connection(allow_retry: false, materialize_transactions: true)
+          @lock.synchronize do
+            # A retryable query would wait in discard_results for an abandoned
+            # query, so verify and reconnect instead.
+            verify! if reconnect_can_restore_state? && query_in_progress?
+
+            super
+          end
+        end
+
+        def query_in_progress?
+          @raw_connection&.transaction_status == ::PG::PQTRANS_ACTIVE
+        rescue PG::Error
+          false
         end
 
         # Configures the encoding, verbosity, schema search path, and time zone of the connection.
