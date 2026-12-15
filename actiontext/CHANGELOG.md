@@ -1,3 +1,10 @@
+*   Separate `<pre>` blocks from the text that follows them in `to_plain_text`.
+
+    Previously, `<pre>bin/dev</pre><p>Then visit the app.</p>` was converted to
+    `"bin/devThen visit the app."`.
+
+    *Chris Oliver*
+
 *   Dispatch `direct-upload:success` with `blob` and `hiddenInput`
 
     The `direct-upload:success` event is dispatched on the `<trix-editor>` before
