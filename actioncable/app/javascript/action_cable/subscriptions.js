@@ -2,6 +2,8 @@ import logger from "./logger"
 import Subscription from "./subscription"
 import SubscriptionGuarantor from "./subscription_guarantor"
 
+const state = Symbol("state")
+
 // Collection class for creating (and internally managing) channel subscriptions.
 // The only method intended to be triggered by the user is ActionCable.Subscriptions#create,
 // and it should be called through the consumer like so:
@@ -15,7 +17,7 @@ import SubscriptionGuarantor from "./subscription_guarantor"
 export default class Subscriptions {
   constructor(consumer) {
     this.consumer = consumer
-    this.guarantor = new SubscriptionGuarantor(this)
+    this.guarantor = new SubscriptionGuarantor(consumer)
     this.subscriptions = []
 
     this.pendingUnsubscribes = {}
@@ -32,6 +34,7 @@ export default class Subscriptions {
   // Private
 
   add(subscription) {
+    subscription[state] = "idle"
     this.subscriptions.push(subscription)
     this.consumer.ensureActiveConnection()
     this.notify(subscription, "initialized")
@@ -48,6 +51,7 @@ export default class Subscriptions {
   }
 
   reject(identifier) {
+    this.guarantor.forget(identifier)
     return this.findAll(identifier).map((subscription) => {
       this.forget(subscription)
       this.notify(subscription, "rejected")
@@ -56,13 +60,20 @@ export default class Subscriptions {
   }
 
   forget(subscription) {
-    this.guarantor.forget(subscription)
-    this.subscriptions = (this.subscriptions.filter((s) => s !== subscription))
+    subscription[state] = "idle"
+    this.subscriptions = this.subscriptions.filter((s) => s !== subscription)
     return subscription
   }
 
   findAll(identifier) {
-    return this.subscriptions.filter((s) => s.identifier === identifier)
+    return this.subscriptions.filter((subscription) => subscription.identifier === identifier)
+  }
+
+  reset() {
+    this.guarantor.reset()
+    this.subscriptions.forEach((subscription) => {
+      subscription[state] = "idle"
+    })
   }
 
   reload() {
@@ -88,7 +99,10 @@ export default class Subscriptions {
   }
 
   subscribe(subscription) {
-    const {identifier} = subscription
+    if (subscription[state] === "subscribed") return
+
+    const { identifier } = subscription
+
     if (this.pendingUnsubscribes[identifier]) {
       // An unsubscribe for this identifier has been issued recently.
       // Postpone sending the subscribe command to avoid race conditions at the server
@@ -97,17 +111,37 @@ export default class Subscriptions {
 
       this.postponedSubscribes[identifier] = setTimeout(() => {
         delete this.postponedSubscribes[identifier]
-        this.findAll(identifier).forEach((s) => this.subscribe(s))
+        this.findAll(identifier).forEach((subscription) => this.subscribe(subscription))
       }, this.constructor.subscribeCooldownInterval)
       return
     }
+
+    const other = this.findAll(identifier).filter((s) => s !== subscription)
+
+    if (other.some((sub) => sub[state] === "subscribed")) {
+      subscription[state] = "subscribed"
+      // Invoke callback asynchronously like in real subscription
+      setTimeout(() => {
+        if (subscription[state] !== "subscribed") return
+        this.notify(subscription, "connected", { reconnected: false })
+      }, 0)
+      return
+    }
+
+    if (other.some((sub) => sub[state] === "pending")) {
+      subscription[state] = "pending"
+      return
+    }
+
     if (this.sendCommand(subscription, "subscribe")) {
-      this.guarantor.guarantee(subscription)
+      subscription[state] = "pending"
+      this.guarantor.guarantee(identifier)
     }
   }
 
   unsubscribe(subscription) {
     const {identifier} = subscription
+    this.guarantor.forget(identifier)
     this.sendCommand(subscription, "unsubscribe")
     this.resetUnsubscribeCooldownLater(identifier)
   }
@@ -120,9 +154,12 @@ export default class Subscriptions {
       this.unsubscribe({ identifier })
       return []
     }
-    // Select only subscriptions waiting for confirmation (ignore double-confirmed subscriptions)
-    const confirmed = subscriptions.filter((subscription) => this.guarantor.isPending(subscription))
-    confirmed.forEach((subscription) => this.guarantor.forget(subscription))
+    this.guarantor.forget(identifier)
+    // A postponed subscribe hasn't been sent yet, so ignore stale confirmations for it.
+    const confirmed = subscriptions.filter((subscription) => subscription[state] === "pending")
+    confirmed.forEach((subscription) => {
+      subscription[state] = "subscribed"
+    })
     return confirmed
   }
 

@@ -4,7 +4,7 @@ import * as ActionCable from "../../../../app/javascript/action_cable/index"
 const {module} = QUnit
 
 // These tests ensure the client prevents race conditions in subscription management caused by the fact that the server process commands concurrently.
-// We use the same scenario: rapid subscribe-unsubscribe-subscribe command sequence. Depending on the order of server-side completeness and confirmation message delivery, various state corruptions might occur.
+// The first two tests use the same scenario: rapid subscribe-unsubscribe-subscribe command sequence. Depending on the order of server-side completeness and confirmation message delivery, various state corruptions might occur.
 module("ActionCable.Subscriptions race conditions", (hooks) => {
   const originalCooldownInterval = ActionCable.Subscriptions.subscribeCooldownInterval
   hooks.beforeEach(() => ActionCable.Subscriptions.subscribeCooldownInterval = 60)
@@ -21,20 +21,20 @@ module("ActionCable.Subscriptions race conditions", (hooks) => {
     let serverSubscriptions = {}
 
     server.on("message", (message) => {
-      const data = JSON.parse(message)
-      if (data.command === "subscribe") {
-        if (serverSubscriptions[data.identifier]) return
+      const { command, identifier } = JSON.parse(message)
+      if (command === "subscribe") {
+        if (serverSubscriptions[identifier]) return
 
-        serverSubscriptions[data.identifier] = true
+        serverSubscriptions[identifier] = true
         setTimeout(() => {
-          server.send(JSON.stringify({ identifier: data.identifier, type: ActionCable.INTERNAL.message_types["confirmation"] }))
+          server.send(JSON.stringify({ identifier: identifier, type: ActionCable.INTERNAL.message_types["confirmation"] }))
         }, 20)
-      } else if (data.command === "unsubscribe") {
-        if (!serverSubscriptions[data.identifier]) return
+      } else if (command === "unsubscribe") {
+        if (!serverSubscriptions[identifier]) return
 
         // Emulate slow unsubscribed callback
         setTimeout(() => {
-          delete serverSubscriptions[data.identifier]
+          delete serverSubscriptions[identifier]
         }, 50)
       }
     })
@@ -50,7 +50,7 @@ module("ActionCable.Subscriptions race conditions", (hooks) => {
     setTimeout(() => {
       assert.ok(connectedCalled, "client received a confirmation and believes it is subscribed")
       assert.ok(serverSubscriptions[second.identifier], "server agrees the channel is subscribed")
-      assert.equal(consumer.subscriptions.guarantor.pendingSubscriptions.length, 0, "no pending subscriptions")
+      assert.equal(consumer.subscriptions.guarantor.pendingIdentifiers.size, 0, "no pending identifiers")
       done()
     }, 100)
   })
@@ -68,19 +68,19 @@ module("ActionCable.Subscriptions race conditions", (hooks) => {
     let serverSubscriptions = {}
 
     server.on("message", (message) => {
-      const data = JSON.parse(message)
-      if (data.command === "subscribe") {
+      const { command, identifier } = JSON.parse(message)
+      if (command === "subscribe") {
         // Emulate slow subscribed callback
         setTimeout(() => {
-          if (serverSubscriptions[data.identifier]) return
+          if (serverSubscriptions[identifier]) return
 
-          serverSubscriptions[data.identifier] = true
-          server.send(JSON.stringify({ identifier: data.identifier, type: ActionCable.INTERNAL.message_types["confirmation"] }))
+          serverSubscriptions[identifier] = true
+          server.send(JSON.stringify({ identifier, type: ActionCable.INTERNAL.message_types["confirmation"] }))
         }, 30)
-      } else if (data.command === "unsubscribe") {
+      } else if (command === "unsubscribe") {
         // Fast unsubscribed callback
         setTimeout(() => {
-          delete serverSubscriptions[data.identifier]
+          delete serverSubscriptions[identifier]
         }, 5)
       }
     })
@@ -99,9 +99,69 @@ module("ActionCable.Subscriptions race conditions", (hooks) => {
       setTimeout(() => {
         assert.ok(connectedCalled, "client received a confirmation and believes it is subscribed")
         assert.ok(serverSubscriptions[second.identifier], "server agrees the channel is subscribed")
-        assert.equal(consumer.subscriptions.guarantor.pendingSubscriptions.length, 0, "no pending subscriptions")
+        assert.equal(consumer.subscriptions.guarantor.pendingIdentifiers.size, 0, "no pending identifiers")
         done()
       }, 150)
     }, 50)
+  })
+
+  // The server confirms each identifier only once (hotwired/turbo-rails#777).
+  consumerTest("a second subscription to a confirmed identifier connects without resubscribing", ({ consumer, server, assert, done }) => {
+    let subscribeCount = 0
+    let secondConnection
+
+    server.on("message", (message) => {
+      const { command, identifier } = JSON.parse(message)
+      if (command !== "subscribe") return
+
+      subscribeCount++
+      if (subscribeCount === 1) {
+        setTimeout(() => {
+          server.send(JSON.stringify({ identifier, type: ActionCable.INTERNAL.message_types["confirmation"] }))
+        }, 0)
+      }
+    })
+
+    consumer.subscriptions.create("notifications", {
+      connected() {
+        consumer.subscriptions.create("notifications", {
+          connected(info) { secondConnection = info }
+        })
+
+        setTimeout(() => {
+          assert.deepEqual(secondConnection, { reconnected: false }, "the second subscription connected locally")
+          assert.equal(subscribeCount, 1, "the client sent only one subscribe command")
+          assert.equal(consumer.subscriptions.guarantor.pendingIdentifiers.size, 0, "no pending identifiers")
+          done()
+        }, 50)
+      }
+    })
+  })
+
+  consumerTest("reload sends a fresh subscribe for a shared identifier", ({ consumer, server, assert, done }) => {
+    let subscribeCount = 0
+    let connectedCount = 0
+    const callbacks = { connected() { connectedCount++ } }
+
+    server.on("message", (message) => {
+      if (JSON.parse(message).command === "subscribe") subscribeCount++
+    })
+
+    const first = consumer.subscriptions.create("notifications", callbacks)
+    consumer.subscriptions.create("notifications", callbacks)
+    server.broadcastTo(first, { message_type: "confirmation" }, () => {
+      assert.equal(connectedCount, 2)
+      consumer.subscriptions.reset()
+      consumer.subscriptions.reload()
+
+      setTimeout(() => {
+        assert.equal(subscribeCount, 2, "one subscribe per connection")
+        assert.equal(connectedCount, 2, "both subscriptions wait for a new confirmation")
+        server.broadcastTo(first, { message_type: "confirmation" }, () => {
+          assert.equal(connectedCount, 4, "both subscriptions connected again")
+          done()
+        })
+      }, 20)
+    })
   })
 })

@@ -160,6 +160,9 @@ class Connection {
       logger.log(`Opening WebSocket, current state is ${this.getState()}, subprotocols: ${socketProtocols}`);
       if (this.webSocket) {
         this.uninstallEventHandlers();
+        if (!this.disconnected) {
+          this.subscriptions.reset();
+        }
       }
       this.webSocket = new adapters.WebSocket(this.consumer.url, socketProtocols);
       this.installEventHandlers();
@@ -300,9 +303,13 @@ Connection.prototype.events = {
     }
     this.disconnected = true;
     this.monitor.recordDisconnect();
-    return this.subscriptions.notifyAll("disconnected", {
-      willAttemptReconnect: this.monitor.isRunning()
-    });
+    try {
+      return this.subscriptions.notifyAll("disconnected", {
+        willAttemptReconnect: this.monitor.isRunning()
+      });
+    } finally {
+      this.subscriptions.reset();
+    }
   },
   error() {
     logger.log("WebSocket onerror event");
@@ -342,49 +349,48 @@ class Subscription {
 }
 
 class SubscriptionGuarantor {
-  constructor(subscriptions) {
-    this.subscriptions = subscriptions;
-    this.pendingSubscriptions = [];
+  constructor(consumer) {
+    this.consumer = consumer;
+    this.pendingIdentifiers = new Set;
   }
-  guarantee(subscription) {
-    if (this.pendingSubscriptions.indexOf(subscription) == -1) {
-      logger.log(`SubscriptionGuarantor guaranteeing ${subscription.identifier}`);
-      this.pendingSubscriptions.push(subscription);
-    } else {
-      logger.log(`SubscriptionGuarantor already guaranteeing ${subscription.identifier}`);
-    }
+  guarantee(identifier) {
+    if (this.pendingIdentifiers.has(identifier)) return;
+    logger.log(`SubscriptionGuarantor guaranteeing ${identifier}`);
+    this.pendingIdentifiers.add(identifier);
     this.startGuaranteeing();
   }
-  forget(subscription) {
-    logger.log(`SubscriptionGuarantor forgetting ${subscription.identifier}`);
-    this.pendingSubscriptions = this.pendingSubscriptions.filter((s => s !== subscription));
+  forget(identifier) {
+    logger.log(`SubscriptionGuarantor forgetting ${identifier}`);
+    this.pendingIdentifiers.delete(identifier);
+    if (this.pendingIdentifiers.size === 0) this.stopGuaranteeing();
   }
-  isPending(subscription) {
-    return this.pendingSubscriptions.indexOf(subscription) !== -1;
+  reset() {
+    this.stopGuaranteeing();
+    this.pendingIdentifiers.clear();
   }
   startGuaranteeing() {
     this.stopGuaranteeing();
-    this.retrySubscribing();
-  }
-  stopGuaranteeing() {
-    clearTimeout(this.retryTimeout);
-  }
-  retrySubscribing() {
-    this.retryTimeout = setTimeout((() => {
-      if (this.subscriptions && typeof this.subscriptions.subscribe === "function") {
-        this.pendingSubscriptions.map((subscription => {
-          logger.log(`SubscriptionGuarantor resubscribing ${subscription.identifier}`);
-          this.subscriptions.subscribe(subscription);
-        }));
-      }
+    this.retryTimer = setInterval((() => {
+      this.pendingIdentifiers.forEach((identifier => {
+        logger.log(`SubscriptionGuarantor resubscribing ${identifier}`);
+        this.consumer.send({
+          command: "subscribe",
+          identifier: identifier
+        });
+      }));
     }), 500);
   }
+  stopGuaranteeing() {
+    clearInterval(this.retryTimer);
+  }
 }
+
+const state = Symbol("state");
 
 class Subscriptions {
   constructor(consumer) {
     this.consumer = consumer;
-    this.guarantor = new SubscriptionGuarantor(this);
+    this.guarantor = new SubscriptionGuarantor(consumer);
     this.subscriptions = [];
     this.pendingUnsubscribes = {};
     this.postponedSubscribes = {};
@@ -398,6 +404,7 @@ class Subscriptions {
     return this.add(subscription);
   }
   add(subscription) {
+    subscription[state] = "idle";
     this.subscriptions.push(subscription);
     this.consumer.ensureActiveConnection();
     this.notify(subscription, "initialized");
@@ -412,6 +419,7 @@ class Subscriptions {
     return subscription;
   }
   reject(identifier) {
+    this.guarantor.forget(identifier);
     return this.findAll(identifier).map((subscription => {
       this.forget(subscription);
       this.notify(subscription, "rejected");
@@ -419,12 +427,18 @@ class Subscriptions {
     }));
   }
   forget(subscription) {
-    this.guarantor.forget(subscription);
+    subscription[state] = "idle";
     this.subscriptions = this.subscriptions.filter((s => s !== subscription));
     return subscription;
   }
   findAll(identifier) {
-    return this.subscriptions.filter((s => s.identifier === identifier));
+    return this.subscriptions.filter((subscription => subscription.identifier === identifier));
+  }
+  reset() {
+    this.guarantor.reset();
+    this.subscriptions.forEach((subscription => {
+      subscription[state] = "idle";
+    }));
   }
   reload() {
     return this.subscriptions.map((subscription => this.subscribe(subscription)));
@@ -442,21 +456,39 @@ class Subscriptions {
     return subscriptions.map((subscription => typeof subscription[callbackName] === "function" ? subscription[callbackName](...args) : undefined));
   }
   subscribe(subscription) {
+    if (subscription[state] === "subscribed") return;
     const {identifier: identifier} = subscription;
     if (this.pendingUnsubscribes[identifier]) {
       if (this.postponedSubscribes[identifier]) return;
       this.postponedSubscribes[identifier] = setTimeout((() => {
         delete this.postponedSubscribes[identifier];
-        this.findAll(identifier).forEach((s => this.subscribe(s)));
+        this.findAll(identifier).forEach((subscription => this.subscribe(subscription)));
       }), this.constructor.subscribeCooldownInterval);
       return;
     }
+    const other = this.findAll(identifier).filter((s => s !== subscription));
+    if (other.some((sub => sub[state] === "subscribed"))) {
+      subscription[state] = "subscribed";
+      setTimeout((() => {
+        if (subscription[state] !== "subscribed") return;
+        this.notify(subscription, "connected", {
+          reconnected: false
+        });
+      }), 0);
+      return;
+    }
+    if (other.some((sub => sub[state] === "pending"))) {
+      subscription[state] = "pending";
+      return;
+    }
     if (this.sendCommand(subscription, "subscribe")) {
-      this.guarantor.guarantee(subscription);
+      subscription[state] = "pending";
+      this.guarantor.guarantee(identifier);
     }
   }
   unsubscribe(subscription) {
     const {identifier: identifier} = subscription;
+    this.guarantor.forget(identifier);
     this.sendCommand(subscription, "unsubscribe");
     this.resetUnsubscribeCooldownLater(identifier);
   }
@@ -469,8 +501,11 @@ class Subscriptions {
       });
       return [];
     }
-    const confirmed = subscriptions.filter((subscription => this.guarantor.isPending(subscription)));
-    confirmed.forEach((subscription => this.guarantor.forget(subscription)));
+    this.guarantor.forget(identifier);
+    const confirmed = subscriptions.filter((subscription => subscription[state] === "pending"));
+    confirmed.forEach((subscription => {
+      subscription[state] = "subscribed";
+    }));
     return confirmed;
   }
   resetUnsubscribeCooldownLater(identifier) {
