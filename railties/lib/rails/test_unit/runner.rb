@@ -196,12 +196,12 @@ module Rails
       def ===(method)
         return unless @runnable.method_defined?(method)
 
-        if @line_range
-          test_file, test_range = definition_for(@runnable.instance_method(method))
-          test_file == @file && @line_range.overlaps?(test_range)
-        else
-          @runnable.instance_method(method).source_location.first == @file
-        end
+        method = @runnable.instance_method(method)
+        return false unless method.source_location&.first == @file
+        return true unless @line_range
+
+        _, test_range = definition_for(method)
+        test_range && @line_range.overlaps?(test_range)
       end
 
       private
