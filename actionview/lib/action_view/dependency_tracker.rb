@@ -62,7 +62,7 @@ module ActionView
         ActionView.deprecator.warn(<<~MSG)
           Registering a dependency tracker after application initialization is deprecated.
           Register trackers from a Railtie or an initializer instead.
-          This will raise a FrozenError in Rails 9.0.
+          This will raise a FrozenError in Rails 8.3.
         MSG
         @trackers = @trackers.merge(handler => callable).freeze
       else

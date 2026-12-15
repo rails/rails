@@ -395,7 +395,7 @@ module ActiveRecord
 
   def self.raise_on_assign_to_attr_readonly=(value)
     deprecator.warn(<<~MSG)
-     `config.active_record.raise_on_assign_to_attr_readonly` is deprecated and will be removed in Rails 9.0.
+     `config.active_record.raise_on_assign_to_attr_readonly` is deprecated and will be removed in Rails 8.3.
     MSG
     @_raise_on_assign_to_attr_readonly = value
   end

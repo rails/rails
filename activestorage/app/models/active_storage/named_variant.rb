@@ -10,7 +10,7 @@ class ActiveStorage::NamedVariant # :nodoc:
 
     if options.key?(:preprocessed)
       ActiveStorage.deprecator.warn(<<~MSG.squish)
-        The :preprocessed option is deprecated and will be removed in Rails 9.0.
+        The :preprocessed option is deprecated and will be removed in Rails 8.3.
         Use the :process option instead. Replace `preprocessed: true` with `process: :later`
         and `preprocessed: false` with `process: :lazily`.
       MSG

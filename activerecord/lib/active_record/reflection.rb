@@ -276,7 +276,7 @@ module ActiveRecord
         ActiveRecord.deprecator.warn(<<~MSG.squish)
           An association scope removes or replaces the conditions tying the records
           to the owner on #{columns.join(", ")} of the `#{active_record.name}##{name}` association.
-          This behavior is deprecated and in Rails 9.0 these conditions will always be applied.
+          This behavior is deprecated and in Rails 8.3 these conditions will always be applied.
           To opt in to the new behavior now, set
           `config.active_record.association_scope_keeps_owner_conditions = true`.
           #{hints.join(" ")}

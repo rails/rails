@@ -626,7 +626,7 @@
 
 *   Deprecate `require_dependency`.
 
-    `require_dependency` is deprecated without replacement and will be removed in Rails 9.
+    `require_dependency` is deprecated without replacement and will be removed in Rails 8.3.
 
     - Recommendations for applications:
 

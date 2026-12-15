@@ -40,7 +40,7 @@ module ActiveRecord
           if @primary_key != "id"
             ActiveRecord.deprecator.warn(<<-MSG.squish)
               Using write_attribute(:id, value) to write the primary key value is deprecated
-              and will be removed in Rails 9.0. Use #id= instead.
+              and will be removed in Rails 8.3. Use #id= instead.
             MSG
           end
           @attributes.write_from_user(@primary_key, value)

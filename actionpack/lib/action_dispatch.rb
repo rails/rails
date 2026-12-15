@@ -170,7 +170,7 @@ ActiveSupport.on_load(:action_view) do
 
   unless ActionView::Base.default_formats
     ActionView::Base.default_formats = previous_symbols = Mime.symbols
-    # TODO: remove in Rails 9, when late Mime::Type registration raises
+    # TODO: remove in Rails 8.3, when late Mime::Type registration raises
     Mime::Type.on_change do
       if !previous_symbols.equal?(Mime.symbols) && ActionView::Base.default_formats.equal?(previous_symbols)
         ActionView::Base.default_formats = previous_symbols = Mime.symbols
