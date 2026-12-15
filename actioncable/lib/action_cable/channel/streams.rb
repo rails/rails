@@ -77,10 +77,6 @@ module ActionCable
     module Streams
       extend ActiveSupport::Concern
 
-      included do
-        on_unsubscribe :stop_all_streams
-      end
-
       # Start streaming from the named `broadcasting` pubsub queue. Optionally, you
       # can pass a `callback` that'll be used instead of the default of just
       # transmitting the updates straight to the subscriber. Pass `coder:
