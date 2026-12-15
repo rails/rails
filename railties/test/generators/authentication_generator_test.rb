@@ -71,6 +71,21 @@ class AuthenticationGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_sessions_controller_discards_session_when_password_changes_while_authenticating
+    generator([destination_root])
+
+    run_generator_instance
+
+    assert_file "app/controllers/sessions_controller.rb" do |content|
+      create_definition = content[/^  def create$.*?^  end$/m]
+
+      assert_match(
+        /start_new_session_for user.*\bif user\.password_digest == .*redirect_to after_authentication_url.*else.*terminate_session/m,
+        create_definition
+      )
+    end
+  end
+
   def test_authentication_generator_without_bcrypt_in_gemfile
     File.write("#{destination_root}/Gemfile", File.read("#{destination_root}/Gemfile").sub(/# gem "bcrypt".*\n/, ""))
 

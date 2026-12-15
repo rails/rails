@@ -1,3 +1,17 @@
+*   Discard a new session in the generated authentication `SessionsController`
+    when the password changes while the login is authenticating.
+
+    `SessionsController#create` authenticates against the password digest loaded
+    at the start of the request, so a login that overlaps a password reset could
+    insert its session after `PasswordsController#update` had already run
+    `sessions.destroy_all`, leaving a session created with the old password
+    active after the reset. `create` now re-reads `password_digest` after
+    creating the session and terminates the session when it has changed. This
+    relies on the session insert committing before the re-read, so an
+    application that wraps the action in a transaction would defeat it.
+
+    *Gannon McGibbon*
+
 *   Skip Solid installers whose gem is not in the `Gemfile` of a new application.
 
     A template that removed `solid_cache` from the `Gemfile` made `rails new`
