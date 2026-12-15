@@ -1,3 +1,12 @@
+*   Stop reconnecting a connection thrown away by a failed transaction
+    rollback, which leaked it and its database session outside the pool.
+
+    When the rollback of a nested transaction failed, the connection was
+    removed from the pool and disconnected, but the outer transaction's
+    rollback connected it again, and nothing ever closed it.
+
+    *Rafael Mendonça França*
+
 *   Keep a transaction block in its transaction when a reconnect for its first
     query fails while configuring the new connection, instead of running the
     block's next statements outside any transaction.
