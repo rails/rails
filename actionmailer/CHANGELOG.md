@@ -1,3 +1,16 @@
+*   Add `:capybara` support for `config.action_mailer.dom_testing_assertions`
+
+    Setting `:capybara` integrates with `Capybara::Minitest::Assertions`
+
+    *Sean Doyle*
+
+*   Introduce `config.action_mailer.dom_testing_assertions`
+
+    Adds support for `:rails_dom_testing` to support `Rails::Dom::Testing::Assertions` and `:none`.
+    Defaults to with `:rails_dom_testing`.
+
+    *Sean Doyle*
+
 *   Fix `ActionMailer::TestCase` and synchronous email assertions in apps that
     do not use Active Job.
 

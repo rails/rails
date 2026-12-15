@@ -33,7 +33,7 @@ module ActionDispatch
     config.action_dispatch.log_rescued_responses = true
     config.action_dispatch.debug_exception_log_level = :fatal
     config.action_dispatch.strict_freshness = false
-
+    config.action_dispatch.dom_testing_assertions = :rails_dom_testing
     config.action_dispatch.verbose_redirect_logs = false
 
     config.action_dispatch.default_headers = {
@@ -107,6 +107,21 @@ module ActionDispatch
 
         ActiveSupport.on_load(:action_dispatch_request) do
           parameter_parsers.freeze
+        end
+      end
+    end
+
+    initializer "action_dispatch.integration_test" do |app|
+      dom_testing_assertions = app.config.action_dispatch.delete(:dom_testing_assertions)
+
+      ActiveSupport.on_load(:action_dispatch_integration_test) do
+        case dom_testing_assertions
+        when :rails_dom_testing
+          include ActionView::RailsDomTestingAssertions
+        when :none
+          # do nothing
+        else
+          raise ArgumentError.new("unrecognized value #{assertions.inspect} for config.action_dispatch.dom_testing_assertions")
         end
       end
     end
