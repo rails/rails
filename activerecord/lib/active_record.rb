@@ -437,6 +437,23 @@ module ActiveRecord
   singleton_class.attr_accessor :shuffle_unordered_selects
   self.shuffle_unordered_selects = false
 
+  ##
+  # :singleton-method: where_association_uses_subquery
+  # Matches the association in <tt>where.associated</tt> and <tt>where.missing</tt>
+  # with a subquery, rather than by joining it.
+  #
+  # A join returns one row per associated record, so <tt>where.associated</tt>
+  # returned a record once per associated record it has, and
+  # <tt>where.missing</tt> matched a record as soon as one of its rows had no
+  # match, rather than none of them.
+  #
+  # The associated table is not joined with this enabled, so conditions on it
+  # have to be combined with an explicit join:
+  #
+  #   Post.joins(:comments).where.associated(:comments).merge(Comment.where(approved: true))
+  singleton_class.attr_accessor :where_association_uses_subquery
+  self.where_association_uses_subquery = false
+
   singleton_class.attr_accessor :application_record_class
   self.application_record_class = nil
 

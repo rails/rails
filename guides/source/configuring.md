@@ -72,6 +72,7 @@ Below are the default values associated with each target version. In cases of co
 - [`config.active_record.postgresql_adapter_decode_bytea`](#config-active-record-postgresql-adapter-decode-bytea): `true`
 - [`config.active_record.postgresql_adapter_decode_money`](#config-active-record-postgresql-adapter-decode-money): `true`
 - [`config.active_record.postgresql_adapter_unqualified_extension_names`](#config-active-record-postgresql-adapter-unqualified-extension-names): `true`
+- [`config.active_record.where_association_uses_subquery`](#config-active-record-where-association-uses-subquery): `true`
 - [`config.active_storage.analyze`](#config-active-storage-analyze): `:immediately`
 - [`config.active_storage.s3_public_uploads_via_acl`](#config-active-storage-s3-public-uploads-via-acl): `false`
 - [`config.active_support.message_serializer`](#config-active-support-message-serializer): `:json`
@@ -2096,6 +2097,34 @@ payload with an array of clean `Thread::Backtrace::Location` objects. Exceptions
 always have a clean stack trace.
 
 Clean backtraces are computed using the Active Record backtrace cleaner.
+
+#### `config.active_record.where_association_uses_subquery`
+
+Matches the association in `where.associated` and `where.missing` with a subquery, rather than by joining it.
+
+A join returns one row per associated record, so `where.associated` returned a record once per associated
+record it has, and `where.missing` matched a record as soon as one of its rows had no match, rather than
+none of them.
+
+```ruby
+Post.where.associated(:comments).pluck(:id)
+# false: [1, 1, 1, 2]
+# true:  [1, 2]
+```
+
+The associated table is not joined with this enabled, so conditions on it have to be combined with an
+explicit join:
+
+```ruby
+Post.joins(:comments).where.associated(:comments).merge(Comment.where(approved: true))
+```
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
 
 #### `config.active_record.shuffle_unordered_selects`
 
