@@ -213,7 +213,62 @@ class AsynchronousQueriesTest < ActiveRecord::TestCase
     end
   end
 
+  def test_async_query_result_is_cast_before_its_connection_is_released
+    skip unless @connection.async_enabled?
+
+    with_cast_result_spy do |casts|
+      future_result = @connection.select_all "SELECT 1 AS value", async: true
+      wait_for_async_query(@connection)
+
+      assert_equal [[1]], future_result.result.rows
+      assert_not_empty casts
+      assert casts.all?, "the result was cast on a connection the casting thread didn't hold"
+    end
+  end
+
+  def test_async_query_foreground_fallback_casts_before_its_connection_is_released
+    skip unless @connection.async_enabled?
+
+    @connection.pool.stub(:schedule_query, proc { }) do
+      @connection.pool.release_connection
+      future_result = ActiveRecord::Base.with_connection do |connection|
+        connection.select_all "SELECT 1 AS value", async: true
+      end
+
+      with_cast_result_spy do |casts|
+        assert_equal [[1]], future_result.result.rows
+        assert_not_empty casts
+        assert casts.all?, "the result was cast on a connection the casting thread didn't hold"
+      end
+    end
+  end
+
   private
+    # Yields an array that records, for each cast_result, whether the
+    # casting thread held the connection doing the cast.
+    def with_cast_result_spy
+      adapter_class = @connection.class
+      original_cast_result = adapter_class.instance_method(:cast_result)
+      casts = Concurrent::Array.new
+
+      adapter_class.silence_redefinition_of_method(:cast_result)
+      adapter_class.send(:define_method, :cast_result) do |raw_result|
+        casts << owner.equal?(ActiveSupport::IsolatedExecutionState.context)
+        original_cast_result.bind_call(self, raw_result)
+      end
+      adapter_class.send(:private, :cast_result)
+
+      yield casts
+    ensure
+      if original_cast_result.owner == adapter_class
+        adapter_class.silence_redefinition_of_method(:cast_result)
+        adapter_class.send(:define_method, :cast_result, original_cast_result)
+        adapter_class.send(:private, :cast_result)
+      else
+        adapter_class.send(:remove_method, :cast_result)
+      end
+    end
+
     def with_async_query_failures(failures, matching:, repeat_last: false)
       # Under the Ractor proxy, queries are performed and retried by the
       # main-side connection, so that's where we inject failures.
