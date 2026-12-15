@@ -4,8 +4,18 @@ require "monitor"
 
 module ActionCable
   module Server
-    # A default WebSocket server implementation with Rack interface and
-    # a thread-pool executor to process user commands and broadcasting callbacks
+    # # Action Cable WebSocket Server
+    #
+    # The default WebSocket server: it takes over the connection with Rack hijack,
+    # watches the sockets with an event loop, and runs connection callbacks and
+    # channel actions on a pool of threads.
+    #
+    # Replace it with `config.action_cable.websocket_server`, a callable that
+    # receives the ActionCable::Server::Base instance and returns the WebSocket
+    # server. A WebSocket server must respond to `call(env)`, which
+    # ActionCable::Server::Base#call delegates the mounted endpoint's requests to,
+    # and send a heartbeat to its connections. It may respond to `restart`, called
+    # by ActionCable::Server::Base#restart.
     class WebSocketServer
       attr_reader :server
       delegate :config, :executor, to: :server
@@ -16,9 +26,7 @@ module ActionCable
         @event_loop = @worker_pool = @heartbeat_timer = nil
       end
 
-      # Called by Rack to set up the server.
       def call(env)
-        return config.health_check_application.call(env) if env["PATH_INFO"] == config.health_check_path
         setup_heartbeat_timer
         Socket.new(self, env).process
       end
@@ -41,7 +49,7 @@ module ActionCable
       # second heartbeat runs on all connections. If the beat fails, we automatically
       # disconnect.
       def setup_heartbeat_timer
-        @heartbeat_timer ||= executor.timer(config.beat_interval) do
+        @heartbeat_timer ||= executor.timer(Connections::BEAT_INTERVAL) do
           executor.post { server.each_connection(&:beat) }
         end
       end

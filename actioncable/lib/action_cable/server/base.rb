@@ -24,14 +24,18 @@ module ActionCable
       def self.logger; config.logger; end
       delegate :logger, to: :config
 
-      delegate :call, to: :websocket_server
-
       attr_reader :mutex
 
       def initialize(config: self.class.config)
         @config = config
         @mutex = Monitor.new
         @remote_connections = @websocket_server = @executor = @pubsub = nil
+      end
+
+      # Called by Rack to set up the server.
+      def call(env)
+        return config.health_check_application.call(env) if env["PATH_INFO"] == config.health_check_path
+        websocket_server.call(env)
       end
 
       # Disconnect all the connections identified by `identifiers` on this server or
@@ -50,7 +54,7 @@ module ActionCable
           # worker pool, which we halt below, so the entries would otherwise leak.
           connections_map.clear
 
-          @websocket_server&.try(:restart)
+          @websocket_server.try(:restart)
 
           # Shutdown the pub/sub adapter before the executor: its listener posts
           # broadcasts and confirmations to the executor until it ends, and a
@@ -70,9 +74,27 @@ module ActionCable
         @remote_connections || @mutex.synchronize { @remote_connections ||= RemoteConnections.new(self) }
       end
 
-      # An actual implementation of a Rack-compatible WebSocket server
+      # The WebSocket server handles the WebSocket connections of the mounted Rack
+      # endpoint. See WebSocketServer for the default implementation, and
+      # `config.action_cable.websocket_server` to replace it.
       def websocket_server
         @websocket_server || @mutex.synchronize { @websocket_server ||= config.websocket_server.call(self) }
+      end
+
+      def event_loop
+        ActionCable.deprecator.warn(<<~MSG.squish)
+          `ActionCable.server.event_loop` is deprecated and will be removed in Rails 8.3.
+          Use `ActionCable.server.websocket_server.event_loop` instead.
+        MSG
+        websocket_server.event_loop
+      end
+
+      def worker_pool
+        ActionCable.deprecator.warn(<<~MSG.squish)
+          `ActionCable.server.worker_pool` is deprecated and will be removed in Rails 8.3.
+          Use `ActionCable.server.websocket_server.worker_pool` instead.
+        MSG
+        websocket_server.worker_pool
       end
 
       # Executor is used by various actions within Action Cable (e.g., pub/sub operations) to run code asynchronously.

@@ -61,7 +61,7 @@ class BaseTest < ActionCable::TestCase
     end
   end
 
-  test "#restart restarts websocker_server" do
+  test "#restart restarts the WebSocket server" do
     assert_called(@server.websocket_server, :restart) do
       @server.restart
     end
@@ -102,6 +102,28 @@ class BaseTest < ActionCable::TestCase
 
     assert_instance_of ws_class, @server.websocket_server
     assert_same @server.websocket_server.server, @server
-    assert_equal 418, @server.call({})[0]
+    assert_equal 418, @server.call("PATH_INFO" => "/cable")[0]
+  end
+
+  test "answers the health check before the configured websocket server" do
+    config = ActionCable::Configuration.new
+    config.health_check_path = "/up"
+    config.health_check_application = ->(env) { [200, {}, ["up"]] }
+    config.websocket_server = ->(server) { ->(env) { [418, {}, []] } }
+
+    @server = ActionCable::Server::Base.new(config:)
+
+    assert_equal 200, @server.call("PATH_INFO" => "/up")[0]
+    assert_equal 418, @server.call("PATH_INFO" => "/cable")[0]
+  end
+
+  test "#worker_pool is deprecated and delegates to the websocket server" do
+    worker_pool = assert_deprecated(ActionCable.deprecator) { @server.worker_pool }
+    assert_same @server.websocket_server.worker_pool, worker_pool
+  end
+
+  test "#event_loop is deprecated and delegates to the websocket server" do
+    event_loop = assert_deprecated(ActionCable.deprecator) { @server.event_loop }
+    assert_same @server.websocket_server.event_loop, event_loop
   end
 end

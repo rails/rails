@@ -1,17 +1,15 @@
-*   Make executor and WebSocket server configurable.
+*   Allow replacing the WebSocket server and the executor of Action Cable.
 
-    You can provide a custom implementation of an executor (timers and async callbacks) or a WebSocket server (low-level WebSocket connections handling):
+    `config.action_cable.websocket_server` and `config.action_cable.executor`
+    take a callable that receives `ActionCable.server` and returns the object to use:
 
     ```ruby
-    config.action_cable.executor = -> (server) { MyCustomNonThreadedExecutor.new(server, foo: "bar") }
-    config.action_cable.websocket_server = -> (server) { MyCustomWebSocketHandler.new(server) }
+    config.action_cable.websocket_server = ->(server) { MyWebSocketServer.new(server) }
+    config.action_cable.executor = ->(server) { MyExecutor.new(server) }
     ```
 
-    The `server` parameter provides a current `ActionCable::Server::Base` instance (which acts as an Action Cable application container).
-
-    *Vladimir Dementyev*
-
-*   Make heartbeat (ping) interval configurable via `config.action_cable.beat_interval`
+    `ActionCable.server.worker_pool` and `ActionCable.server.event_loop` are deprecated
+    in favor of `ActionCable.server.websocket_server.worker_pool` and `.event_loop`.
 
     *Vladimir Dementyev*
 

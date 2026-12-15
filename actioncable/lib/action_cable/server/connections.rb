@@ -9,6 +9,8 @@ module ActionCable
     # you can't use this collection as a full list of all of the connections
     # established against your application. Instead, use RemoteConnections for that.
     module Connections # :nodoc:
+      BEAT_INTERVAL = 3
+
       def connections = connections_map.values
 
       def each_connection(...)
