@@ -725,35 +725,37 @@ module ActiveRecord
         deadline = retry_deadline && Process.clock_gettime(Process::CLOCK_MONOTONIC) + retry_deadline
 
         @lock.synchronize do
-          attempt_configure_connection do
-            @allow_preconnect = false
+          keep_transactions_on_failure(restore_transactions) do
+            attempt_configure_connection do
+              @allow_preconnect = false
 
-            reconnect
+              reconnect
 
-            enable_lazy_transactions!
-            @raw_connection_dirty = false
-            @last_activity = @connected_since = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            @verified = true
-            @allow_preconnect = true
+              enable_lazy_transactions!
+              @raw_connection_dirty = false
+              @last_activity = @connected_since = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              @verified = true
+              @allow_preconnect = true
 
-            reset_transaction(restore: restore_transactions) do
-              clear_cache!(new_connection: true)
-              configure_connection
-            end
-          rescue => original_exception
-            translated_exception = translate_exception_class(original_exception, nil, nil)
-            retry_deadline_exceeded = deadline && deadline < Process.clock_gettime(Process::CLOCK_MONOTONIC)
-
-            if !retry_deadline_exceeded && retries_available > 0
-              retries_available -= 1
-
-              if retryable_connection_error?(translated_exception)
-                backoff(connection_retries - retries_available)
-                retry
+              reset_transaction(restore: restore_transactions) do
+                clear_cache!(new_connection: true)
+                configure_connection
               end
-            end
+            rescue => original_exception
+              translated_exception = translate_exception_class(original_exception, nil, nil)
+              retry_deadline_exceeded = deadline && deadline < Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
-            raise translated_exception
+              if !retry_deadline_exceeded && retries_available > 0
+                retries_available -= 1
+
+                if retryable_connection_error?(translated_exception)
+                  backoff(connection_retries - retries_available)
+                  retry
+                end
+              end
+
+              raise translated_exception
+            end
           end
         end
       end
@@ -1319,6 +1321,25 @@ module ActiveRecord
           raise
         ensure
           @configuring_connection = already_configuring
+        end
+
+        # A failed reconnect disconnects, which drops the transactions. The
+        # block they belong to is still running, and what it does next would
+        # run outside any transaction: put them back, so its next query
+        # reconnects and restores them, or raises.
+        #
+        # As ThreadMonitor#synchronize does, the failure is only interruptible
+        # inside the block, so no interrupt lands before they are back.
+        def keep_transactions_on_failure(restore_transactions, &block)
+          return yield unless restore_transactions && @transaction_manager.restorable?
+
+          transactions = @transaction_manager
+          Thread.handle_interrupt(Object => :never) do
+            Thread.handle_interrupt(Object => :immediate, &block)
+          rescue Exception
+            @transaction_manager = transactions
+            raise
+          end
         end
 
         def default_prepared_statements
