@@ -1,3 +1,7 @@
+*   Remove deprecated `ActiveRecord::Base.signed_id_verifier_secret`.
+
+    *Rafael Mendonça França*
+
 *   Always raise `ActiveRecord::MissingRequiredOrderError` when an order dependent
     finder method (e.g. `#first`, `#last`) is called without `order` values on a
     model with no order columns to fall back on.

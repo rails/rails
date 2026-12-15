@@ -129,6 +129,8 @@ Please refer to the [Changelog][active-record] for detailed changes.
     without `order` on a model with no order columns; remove
     `config.active_record.raise_on_missing_required_finder_order_columns`.
 
+*   Remove deprecated `ActiveRecord::Base.signed_id_verifier_secret`.
+
 ### Deprecations
 
 *   Deprecate passing a schema-qualified extension name to `enable_extension`

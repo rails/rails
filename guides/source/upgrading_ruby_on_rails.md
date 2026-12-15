@@ -363,6 +363,9 @@ Save those records before the bulk call, or keep a reference to them.
   model with no `implicit_order_column`, `query_constraints` or `primary_key` always
   raise `ActiveRecord::MissingRequiredOrderError`. Remove the setting from your
   configuration.
+* `ActiveRecord::Base.signed_id_verifier_secret` is removed. Configure
+  `Rails.application.message_verifiers` (or `ActiveRecord.message_verifiers`) with the
+  secret, or set `Model.signed_id_verifier` for a model-specific one.
 
 Upgrading from Rails 8.0 to Rails 8.1
 -------------------------------------
