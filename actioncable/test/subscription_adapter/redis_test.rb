@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "minitest/mock"
 require_relative "common"
 require_relative "channel_prefix"
 
@@ -141,6 +142,21 @@ class RedisAdapterTest::ConnectorDefaultID < ActionCable::TestCase
     cable_config.merge(id: connection_id)
   end
 
+  def expected_pool
+    { size: 5, timeout: 5 }
+  end
+
+  test "configures the connection pool" do
+    pool = nil
+    new_pool = ConnectionPool.method(:new)
+
+    ConnectionPool.stub(:new, ->(**options, &block) { pool = options; new_pool.call(**options, &block) }) do
+      @adapter.send(:redis_connection)
+    end
+
+    assert_equal expected_pool, pool
+  end
+
   test "sets connection id for connection" do
     client = @adapter.send(:redis_connection)
     if connection_id.nil?
@@ -178,6 +194,40 @@ class RedisAdapterTest::ConnectorWithExcluded < RedisAdapterTest::ConnectorDefau
 
   def expected_connection
     super.except(:adapter, :channel_prefix)
+  end
+end
+
+class RedisAdapterTest::ConnectorPool < RedisAdapterTest::ConnectorDefaultID
+  def cable_config
+    super.merge(pool: { size: 1, timeout: 0.1 })
+  end
+
+  def expected_pool
+    { size: 1, timeout: 0.1 }
+  end
+
+  test "waits for a connection as long as the configured timeout" do
+    pool = @adapter.send(:redis_connection)
+
+    pool.with do
+      error = assert_raises(RedisClient::CheckoutTimeoutError) do
+        Thread.new do
+          Thread.current.report_on_exception = false
+          pool.with { }
+        end.value
+      end
+      assert_match "Waited 0.1 sec", error.message
+    end
+  end
+end
+
+class RedisAdapterTest::ConnectorPartialPool < RedisAdapterTest::ConnectorDefaultID
+  def cable_config
+    super.merge(pool: { size: 10 })
+  end
+
+  def expected_pool
+    { size: 10, timeout: 5 }
   end
 end
 

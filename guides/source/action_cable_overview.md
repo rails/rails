@@ -1047,6 +1047,22 @@ production:
 You can optionally define a `channel_prefix` to avoid channel name collisions
 when using the same Redis server for multiple applications.
 
+Broadcasts go through a pool of Redis connections. By default it holds up to 5
+connections, and a broadcast waits up to 5 seconds for one to be free before it
+raises. Set its `size` and `timeout` with the `pool` option, for example when
+more threads than that broadcast at once, as in a job worker:
+
+```yaml#6-8
+# config/cable.yml
+
+production:
+  adapter: redis
+  url: redis://redis.infra.local:6379/1
+  pool:
+    size: 10
+    timeout: 5
+```
+
 The Redis adapter supports SSL/TLS connections:
 
 ```yaml#5,7,8

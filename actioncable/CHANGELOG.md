@@ -1,3 +1,19 @@
+*   Allow configuring the Redis adapter's connection pool with the `pool` option.
+
+    By default, the pool holds up to 5 connections, and a broadcast waits up to
+    5 seconds for one of them.
+
+    ```yaml
+    production:
+      adapter: redis
+      url: <%= ENV["REDIS_URL"] %>
+      pool:
+        size: 10
+        timeout: 5
+    ```
+
+    *Chris Oliver*
+
 *   Stop a channel's streams and periodic timers even when its `unsubscribed`
     callback raises.
 
