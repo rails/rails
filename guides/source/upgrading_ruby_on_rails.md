@@ -339,6 +339,20 @@ class MoneySerializer < ActiveJob::Serializers::ObjectSerializer
 end
 ```
 
+### Bulk inserts on an association drop its unpersisted records
+
+`insert`, `insert_all`, `insert!`, `insert_all!`, `upsert` and `upsert_all` called on a
+collection association now always reset the association, as Rails 8.1 warned. Records
+built on the association but not saved yet are lost:
+
+```ruby
+author.books.build(title: "Draft")
+author.books.insert_all([{ title: "Published" }])
+author.books # => only the books in the database; "Draft" is gone
+```
+
+Save those records before the bulk call, or keep a reference to them.
+
 Upgrading from Rails 8.0 to Rails 8.1
 -------------------------------------
 

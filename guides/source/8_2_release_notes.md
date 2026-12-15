@@ -121,6 +121,8 @@ Please refer to the [Changelog][active-record] for detailed changes.
 
 ### Removals
 
+*   Reset the association after `insert_all`/`upsert_all`, dropping unpersisted records.
+
 ### Deprecations
 
 *   Deprecate passing a schema-qualified extension name to `enable_extension`

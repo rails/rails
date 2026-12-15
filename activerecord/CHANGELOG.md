@@ -1,3 +1,13 @@
+*   Reset a collection association after `insert`, `insert_all`, `insert!`,
+    `insert_all!`, `upsert` and `upsert_all`, dropping the unpersisted records
+    it holds.
+
+    Calling them with unpersisted records in the association was deprecated
+    in Rails 8.1. Save those records first, or keep a reference to them before
+    calling the bulk method.
+
+    *Rafael Mendonça França*
+
 *   Stop reconnecting a connection thrown away by a failed transaction
     rollback, which leaked it and its database session outside the pool.
 
