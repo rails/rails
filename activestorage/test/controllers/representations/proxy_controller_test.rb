@@ -86,6 +86,15 @@ class ActiveStorage::Representations::ProxyControllerWithVariantsTest < ActionDi
     assert request.session_options[:skip],
       "Expected request.session_options[:skip] to be true"
   end
+
+  test "HTTP caching" do
+    get rails_blob_representation_proxy_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(@transformations))
+    assert_response :ok
+    assert_equal "max-age=3155695200, public, immutable", response.headers["Cache-Control"]
+  end
 end
 
 class ActiveStorage::Representations::ProxyControllerWithVariantsWithStrictLoadingTest < ActionDispatch::IntegrationTest
@@ -208,5 +217,27 @@ class ActiveStorage::Representations::ProxyControllerWithPreviewsWithStrictLoadi
     assert_response :ok
     assert_match(/^inline/, response.headers["Content-Disposition"])
     assert_equal @blob.preview(@transformations).download, response.body
+  end
+end
+
+class ActiveStorage::Representations::ExpiringProxyControllerTest < ActionDispatch::IntegrationTest
+  setup do
+    @blob = create_file_blob filename: "racecar.jpg"
+    @transformations = { resize_to_limit: [100, 100] }
+    @old_urls_expire_in = ActiveStorage.urls_expire_in
+    ActiveStorage.urls_expire_in = 1.minutes
+  end
+
+  teardown do
+    ActiveStorage.urls_expire_in = @old_urls_expire_in
+  end
+
+  test "signed ID within expiration date" do
+    get rails_blob_representation_proxy_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(@transformations))
+    assert_response :ok
+    assert_equal "max-age=60, public, immutable", response.headers["Cache-Control"]
   end
 end
