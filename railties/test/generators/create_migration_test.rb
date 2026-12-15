@@ -41,6 +41,13 @@ class CreateMigrationTest < Rails::Generators::TestCase
     capture(:stdout) { @migration.invoke! }
   end
 
+  def in_destination_with_glob_characters(&block)
+    self.class.with(destination_root: File.join(destination_root, "app[1]")) do
+      prepare_destination
+      yield
+    end
+  end
+
   def revoke!
     capture(:stdout) { @migration.revoke! }
   end
@@ -65,6 +72,30 @@ class CreateMigrationTest < Rails::Generators::TestCase
     create_migration
 
     assert_equal @existing_migration.destination, @migration.existing_migration
+  end
+
+  def test_invoke_when_exists_in_directory_with_glob_characters
+    in_destination_with_glob_characters do
+      existing = File.join(destination_root, "db/migrate/5_create_articles.rb")
+      mkdir_p(File.dirname(existing))
+      File.write(existing, "contents")
+      create_migration
+
+      assert_equal existing, @migration.existing_migration
+      assert_match(/identical  db\/migrate\/5_create_articles\.rb\n/, invoke!)
+      assert_no_file "db/migrate/6_create_articles.rb"
+    end
+  end
+
+  def test_migration_number_in_directory_with_glob_characters
+    in_destination_with_glob_characters do
+      migration_exists!
+      create_migration("db/migrate/create_books.rb")
+      invoke!
+
+      assert_file "db/migrate/2_create_books.rb"
+      assert_migration "db/migrate/create_books.rb"
+    end
   end
 
   def test_invoke_when_exists_identical

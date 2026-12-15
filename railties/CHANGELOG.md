@@ -1,3 +1,7 @@
+*   Find existing migrations when the application path contains glob characters.
+
+    *Bastin*
+
 *   Skip Solid installers whose gem is not in the `Gemfile` of a new application.
 
     A template that removed `solid_cache` from the `Gemfile` made `rails new`
