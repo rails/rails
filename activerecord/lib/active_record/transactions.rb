@@ -243,10 +243,13 @@ module ActiveRecord
         end
 
         old_level = connection_pool.pool_transaction_isolation_level
-        connection_pool.pool_transaction_isolation_level = isolation_level
-        yield
-      ensure
-        connection_pool.pool_transaction_isolation_level = old_level
+
+        begin
+          connection_pool.pool_transaction_isolation_level = isolation_level
+          yield
+        ensure
+          connection_pool.pool_transaction_isolation_level = old_level
+        end
       end
 
       # Returns the default isolation level for the connection pool, set earlier by #with_pool_transaction_isolation_level.
