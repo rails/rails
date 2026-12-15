@@ -143,11 +143,11 @@ module ActionCable
             until @stopping
               type, chan, message = pubsub_client.next_event(60)
               case type
-              when "subscribe", "psubscribe"
+              when "subscribe"
                 # `add_channel` appends to the same list under the lock.
                 callbacks = @subscription_lock.synchronize do
                   # A successful write is not a subscription acknowledgement.
-                  if type == "subscribe" && chan == INTERNAL_CHANNEL
+                  if chan == INTERNAL_CHANNEL
                     logger&.info "Reconnected to Redis after #{@reconnect_attempt} attempts." if @reconnect_attempt > 0
                     @reconnect_attempt = 0
                     @reconnect_delay = nil
@@ -160,9 +160,9 @@ module ActionCable
                   end
                 end
                 Array(callbacks).each { |callback| @executor.post(&callback) }
-              when "message", "pmessage"
+              when "message"
                 broadcast(chan, message)
-              when "unsubscribe", "punsubscribe"
+              when "unsubscribe"
                 if message == 0
                   @subscription_lock.synchronize do
                     @subscribed_client = nil
