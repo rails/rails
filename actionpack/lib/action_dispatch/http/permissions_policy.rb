@@ -40,7 +40,9 @@ module ActionDispatch # :nodoc:
         request = ActionDispatch::Request.new(env)
 
         if policy = request.permissions_policy
-          headers[ActionDispatch::Constants::FEATURE_POLICY] = policy.build(request.controller_instance)
+          # Redirect routes and mounted Rack applications have no controller.
+          context = request.controller_instance || request
+          headers[ActionDispatch::Constants::FEATURE_POLICY] = policy.build(context)
         end
 
         if policy_empty?(policy)

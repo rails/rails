@@ -201,6 +201,80 @@ class PermissionsPolicyIntegrationTest < ActionDispatch::IntegrationTest
     end
 end
 
+class PermissionsPolicyWithDynamicSourcesIntegrationTest < ActionDispatch::IntegrationTest
+  class PolicyController < ActionController::Base
+    def index
+      head :ok
+    end
+  end
+
+  ROUTES = ActionDispatch::Routing::RouteSet.new
+  ROUTES.draw do
+    scope module: "permissions_policy_with_dynamic_sources_integration_test" do
+      get "/", to: "policy#index"
+      get "/redirect", to: redirect("/")
+      get "/rack", to: ->(env) { [200, { Rack::CONTENT_TYPE => "text/plain" }, []] }
+    end
+  end
+
+  POLICY = ActionDispatch::PermissionsPolicy.new do |p|
+    p.gyroscope -> { :self }
+  end
+
+  class PolicyConfigMiddleware
+    def initialize(app)
+      @app = app
+    end
+
+    def call(env)
+      env["action_dispatch.permissions_policy"] = POLICY
+      env["action_dispatch.show_exceptions"] = :none
+
+      @app.call(env)
+    end
+  end
+
+  APP = build_app(ROUTES) do |middleware|
+    middleware.use PolicyConfigMiddleware
+    middleware.use Rack::Lint
+    middleware.use ActionDispatch::PermissionsPolicy::Middleware
+    middleware.use Rack::Lint
+  end
+
+  def app
+    APP
+  end
+
+  def test_controller_works_with_dynamic_sources
+    get "/"
+    assert_response :success
+    assert_policy "gyroscope 'self'"
+  end
+
+  def test_redirect_works_with_dynamic_sources
+    get "/redirect"
+    assert_response :redirect
+    assert_policy "gyroscope 'self'"
+  end
+
+  def test_rack_endpoint_works_with_dynamic_sources
+    get "/rack"
+    assert_response :success
+    assert_policy "gyroscope 'self'"
+  end
+
+  def test_unmatched_route_raises_routing_error_with_dynamic_sources
+    assert_raises(ActionController::RoutingError) do
+      get "/missing"
+    end
+  end
+
+  private
+    def assert_policy(expected)
+      assert_equal expected, response.headers[ActionDispatch::Constants::FEATURE_POLICY]
+    end
+end
+
 class PermissionsPolicyWithHelpersIntegrationTest < ActionDispatch::IntegrationTest
   module ApplicationHelper
     def pigs_can_fly?
