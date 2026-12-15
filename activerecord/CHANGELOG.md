@@ -1,3 +1,15 @@
+*   Reconnect a PostgreSQL connection left busy by a query interrupted with
+    `Timeout.timeout` or `Thread#raise`, instead of waiting for that query to
+    finish.
+
+    *Cestercian*
+
+*   Raise instead of returning from a transaction block whose connection was
+    lost, when the `COMMIT` would otherwise reconnect and succeed on a
+    connection with nothing to commit.
+
+    *Rafael Mendonça França*
+
 *   Fix `save` and `destroy` returning a truthy value when a `before_commit`
     callback rolls the transaction back with `ActiveRecord::Rollback`.
 
