@@ -872,31 +872,33 @@ module ActiveRecord
             )
           end
 
-          attempt_configure_connection do
-            @allow_preconnect = false
+          keep_transactions_on_failure(restore_transactions) do
+            attempt_configure_connection do
+              @allow_preconnect = false
 
-            reconnect
-            @needs_reconnect = false
+              reconnect
+              @needs_reconnect = false
 
-            enable_lazy_transactions!
-            @raw_connection_dirty = false
-            @last_activity = @connected_since = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            @verified = true
-            @allow_preconnect = true
+              enable_lazy_transactions!
+              @raw_connection_dirty = false
+              @last_activity = @connected_since = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              @verified = true
+              @allow_preconnect = true
 
-            reset_transaction(restore: restore_transactions) do
-              clear_cache!(new_connection: true)
-              configure_connection
+              reset_transaction(restore: restore_transactions) do
+                clear_cache!(new_connection: true)
+                configure_connection
+              end
+            rescue => original_exception
+              translated_exception = translate_exception_class(original_exception, nil, nil)
+
+              if retryable_connection_error?(translated_exception) && budget.consume
+                backoff(budget.attempts_used)
+                retry
+              end
+
+              raise translated_exception
             end
-          rescue => original_exception
-            translated_exception = translate_exception_class(original_exception, nil, nil)
-
-            if retryable_connection_error?(translated_exception) && budget.consume
-              backoff(budget.attempts_used)
-              retry
-            end
-
-            raise translated_exception
           end
         end
       end
@@ -1515,6 +1517,26 @@ module ActiveRecord
           raise
         ensure
           @configuring_connection = already_configuring
+        end
+
+        # A failed reconnect disconnects, which drops the transactions. The
+        # block they belong to is still running, and what it does next would
+        # run outside any transaction: put them back, so its next query
+        # reconnects and restores them, or raises.
+        #
+        # As ThreadMonitor#synchronize does, the failure is only interruptible
+        # inside the block, so no interrupt lands before they are back.
+        def keep_transactions_on_failure(restore_transactions, &block)
+          return yield unless restore_transactions
+
+          transactions = @transaction_manager
+          Thread.handle_interrupt(Object => :never) do
+            Thread.handle_interrupt(Object => :immediate, &block)
+          rescue Exception
+            @transaction_manager = transactions
+            @needs_reconnect = true
+            raise
+          end
         end
 
         def default_prepared_statements
