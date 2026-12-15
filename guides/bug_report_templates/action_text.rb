@@ -9,7 +9,8 @@ gemfile(true) do
   # If you want to test against edge Rails replace the previous line with this:
   # gem "rails", github: "rails/rails", branch: "main"
 
-  gem "capybara"
+  # Capybara 3.40.0 fails on Chrome 158+; use a release that includes this fix once one is out.
+  gem "capybara", github: "teamcapybara/capybara", ref: "0a1a87bbcee0b1380e3aa547cabc062e35946fdb"
   gem "propshaft"
   gem "selenium-webdriver"
   gem "sqlite3"
