@@ -125,6 +125,10 @@ Please refer to the [Changelog][active-record] for detailed changes.
 
 *   Raise `ActiveRecordError` when calling `update_all` with `distinct`, `with` or `with_recursive`.
 
+*   Always raise `MissingRequiredOrderError` when calling an order dependent finder method
+    without `order` on a model with no order columns; remove
+    `config.active_record.raise_on_missing_required_finder_order_columns`.
+
 ### Deprecations
 
 *   Deprecate passing a schema-qualified extension name to `enable_extension`

@@ -409,9 +409,6 @@ module ActiveRecord
   singleton_class.attr_accessor :run_after_transaction_callbacks_in_order_defined
   self.run_after_transaction_callbacks_in_order_defined = false
 
-  singleton_class.attr_accessor :raise_on_missing_required_finder_order_columns
-  self.raise_on_missing_required_finder_order_columns = false
-
   ##
   # :singleton-method: association_scope_keeps_owner_conditions
   # Specifies whether an association always applies the conditions tying the

@@ -358,6 +358,11 @@ Save those records before the bulk call, or keep a reference to them.
 * `update_all` on a relation with `distinct`, `with` or `with_recursive` raises
   `ActiveRecord::ActiveRecordError`, like `delete_all`. These were never part of the
   generated query; remove them from the relation.
+* `config.active_record.raise_on_missing_required_finder_order_columns` is removed:
+  order dependent finder methods (e.g. `#first`, `#last`) called without `order` on a
+  model with no `implicit_order_column`, `query_constraints` or `primary_key` always
+  raise `ActiveRecord::MissingRequiredOrderError`. Remove the setting from your
+  configuration.
 
 Upgrading from Rails 8.0 to Rails 8.1
 -------------------------------------

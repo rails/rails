@@ -1,3 +1,11 @@
+*   Always raise `ActiveRecord::MissingRequiredOrderError` when an order dependent
+    finder method (e.g. `#first`, `#last`) is called without `order` values on a
+    model with no order columns to fall back on.
+
+    Remove deprecated `config.active_record.raise_on_missing_required_finder_order_columns`.
+
+    *Rafael Mendonça França*
+
 *   Raise `ActiveRecord::ActiveRecordError` when calling `update_all` on a relation
     with `distinct`, `with` or `with_recursive`, like `delete_all` does.
 
