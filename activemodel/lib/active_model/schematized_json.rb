@@ -83,6 +83,10 @@ module ActiveModel
         sanitize_for_mass_assignment(new_data).each { |k, v| public_send "#{k}=", v }
       end
 
+      def as_json(options = nil)
+        @data.as_json(options)
+      end
+
       private
         def method_missing(method_name, *args, **kwargs)
           key = method_name.name.remove(/[?=]\z/)
