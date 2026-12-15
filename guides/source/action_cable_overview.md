@@ -749,6 +749,10 @@ consumer.subscriptions.create(
 )
 ```
 
+NOTE: `perform` sets the `action` property of the data object to the first
+argument (`"speak"` in this example). This overwrites any existing value for
+that key. Use a different key, such as `user_action`, for your own data.
+
 #### Handling Exceptions
 
 As with `ApplicationCable::Connection`, use [`rescue_from`][] in a channel to
