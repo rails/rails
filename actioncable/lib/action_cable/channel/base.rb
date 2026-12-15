@@ -221,6 +221,12 @@ module ActionCable
         run_callbacks :unsubscribe do
           unsubscribed
         end
+      ensure
+        # Done here rather than in callbacks, so the timers and streams are stopped
+        # even when #unsubscribed or a callback raises. Nothing else stops them
+        # once the subscription is gone.
+        stop_periodic_timers
+        stop_all_streams
       end
 
       def unsubscribed? # :nodoc:

@@ -47,6 +47,16 @@ module ActionCable::StreamTests
     end
   end
 
+  class FailingUnsubscribeChannel < ActionCable::Channel::Base
+    def subscribed
+      stream_from "test_room"
+    end
+
+    def unsubscribed
+      raise "Could not clean up"
+    end
+  end
+
   class StreamTest < ActionCable::TestCase
     setup do
       @server = TestServer.new(subscription_adapter: SuccessAdapter)
@@ -157,6 +167,20 @@ module ActionCable::StreamTests
       assert_equal expected, socket.last_transmission, "Did not receive subscription confirmation"
 
       assert_equal 1, socket.transmissions.size
+    end
+
+    test "streams are stopped when unsubscribed raises" do
+      connection = Connection.new(server, socket)
+
+      channel = FailingUnsubscribeChannel.new connection, "{id: 3}"
+      channel.subscribe_to_channel
+
+      assert_equal 1, subscribers_of(connection).size
+
+      error = assert_raises(RuntimeError) { channel.unsubscribe_from_channel }
+
+      assert_equal "Could not clean up", error.message
+      assert_empty subscribers_of(connection)
     end
 
     test "stop_all_streams" do
