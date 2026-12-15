@@ -1,3 +1,7 @@
+*   Remove deprecated `ActionDispatch::QueryParser.strict_query_string_separator`.
+
+    *Rafael Mendonça França*
+
 *   Remove deprecated `ActionDispatch::ParamBuilder.ignore_leading_brackets`.
 
     *Rafael Mendonça França*

@@ -70,6 +70,8 @@ Please refer to the [Changelog][action-pack] for detailed changes.
 
 *   Remove deprecated `ActionDispatch::ParamBuilder.ignore_leading_brackets`.
 
+*   Remove deprecated `ActionDispatch::QueryParser.strict_query_string_separator`.
+
 ### Deprecations
 
 *   Deprecate calling `protect_from_forgery` without specifying a strategy.
