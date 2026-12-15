@@ -1,3 +1,12 @@
+*   Avoid running destroy callbacks multiple times during a cascading destroy.
+
+    When destroying a record with preloaded associations that reach the same
+    dependent record through multiple paths (for example via `includes`),
+    subsequent paths now recognize that the record was already destroyed in the
+    same cascade instead of running destroy callbacks and `DELETE` queries again.
+
+    *Jayesh*
+
 *   Keep `readonly` and strict loading when `becomes` returns another class.
 
     `becomes` with a different class dropped the record's readonly flag and
