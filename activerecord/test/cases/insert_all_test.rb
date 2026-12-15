@@ -17,7 +17,7 @@ class ReadonlyNameBook < Book
 end
 
 class InsertAllTest < ActiveRecord::TestCase
-  fixtures :books
+  fixtures :books, :authors, :author_addresses
 
   skip_under_ractor_proxy
 
