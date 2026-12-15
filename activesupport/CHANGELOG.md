@@ -1,3 +1,7 @@
+*   Remove deprecated `ActiveSupport::Configurable`.
+
+    *Rafael Mendonça França*
+
 *   Remove deprecated `config.active_support.to_time_preserves_timezone`.
 
     *Rafael Mendonça França*

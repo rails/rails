@@ -190,6 +190,8 @@ Please refer to the [Changelog][active-support] for detailed changes.
 
 ### Removals
 
+*   Remove deprecated `ActiveSupport::Configurable`.
+
 *   Remove deprecated `config.active_support.to_time_preserves_timezone`.
 
 ### Deprecations
