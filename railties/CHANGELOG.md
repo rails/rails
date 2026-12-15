@@ -1,3 +1,18 @@
+*   Apply the application's `Content-Security-Policy` and `Permissions-Policy` to error pages
+    rendered by a custom `config.exceptions_app`.
+
+    The `ContentSecurityPolicy` and `PermissionsPolicy` middleware sit below
+    `ActionDispatch::ShowExceptions` in the middleware stack, so error responses rendered by a
+    custom `exceptions_app` (such as the application's routes) previously carried neither header.
+    The custom `exceptions_app` is now wrapped with these middleware so its error responses
+    receive the application's configured policies. The controller that renders the error page
+    can set its own policies; those of the controller that raised are not carried over.
+
+    This is controlled by the new `config.action_dispatch.apply_policy_headers_to_exceptions_app`
+    setting. It defaults to `false` and is enabled by `config.load_defaults 8.2`.
+
+    *Gannon McGibbon*
+
 *   Skip Solid installers whose gem is not in the `Gemfile` of a new application.
 
     A template that removed `solid_cache` from the `Gemfile` made `rails new`

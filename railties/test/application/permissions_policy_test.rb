@@ -184,6 +184,49 @@ module ApplicationTests
       assert_policy "payment 'none'"
     end
 
+    test "permissions policy is added to custom exceptions_app error responses when apply_policy_headers_to_exceptions_app is enabled" do
+      controller :pages, <<-RUBY
+        class PagesController < ApplicationController
+          def boom
+            raise "boom"
+          end
+        end
+      RUBY
+
+      controller :errors, <<-RUBY
+        class ErrorsController < ApplicationController
+          def show
+            render html: "<h1>Error</h1>", status: 500
+          end
+        end
+      RUBY
+
+      app_file "config/initializers/permissions_policy.rb", <<-RUBY
+        Rails.application.config.permissions_policy do |p|
+          p.geolocation :none
+        end
+      RUBY
+
+      app_file "config/routes.rb", <<-RUBY
+        Rails.application.routes.draw do
+          get "/boom" => "pages#boom"
+          match "/500" => "errors#show", via: :all
+        end
+      RUBY
+
+      add_to_config "config.exceptions_app = self.routes"
+      add_to_config "config.action_dispatch.show_exceptions = :all"
+      add_to_env_config "development", "config.consider_all_requests_local = false"
+      add_to_config "config.action_dispatch.apply_policy_headers_to_exceptions_app = true"
+
+      app("development")
+
+      quietly { get "/boom" }
+
+      assert_equal 500, last_response.status
+      assert_equal "geolocation 'none'", last_response.headers[POLICY]
+    end
+
     private
       def assert_policy(expected)
         assert_equal 200, last_response.status

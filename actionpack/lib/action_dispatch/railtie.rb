@@ -37,6 +37,7 @@ module ActionDispatch
     config.action_dispatch.ignore_leading_brackets = nil
     config.action_dispatch.strict_query_string_separator = nil
     config.action_dispatch.verbose_redirect_logs = false
+    config.action_dispatch.apply_policy_headers_to_exceptions_app = false
 
     config.action_dispatch.default_headers = {
       "X-Frame-Options" => "SAMEORIGIN",
