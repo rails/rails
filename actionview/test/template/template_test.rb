@@ -101,10 +101,20 @@ class TestERBTemplate < ActiveSupport::TestCase
 
   def test_method_name_predicate_matches_every_method_name
     identifiers = ["hello template", "/app/views/Foo-Bar/\u00FCber.html.erb", "virtual/template", "1/2.erb"]
-    identifiers << (1..).lazy.map { |i| "template #{i}" }.find { |identifier| identifier.hash.negative? }
 
     identifiers.each do |identifier|
       method_name = ActionView::Template.new("", identifier, ERBHandler, format: :html, locals: []).method_name
+      assert ActionView::Template.method_name?(method_name), "expected #{method_name.inspect} to be a template method name"
+    end
+  end
+
+  def test_method_name_predicate_matches_method_name_for_either_sign_of_the_identifier_hash
+    [[42, "template__42_"], [-42, "template___42_"]].each do |hash, expected|
+      identifier = +"hello template"
+      identifier.define_singleton_method(:hash) { hash }
+
+      method_name = ActionView::Template.new("", identifier, ERBHandler, format: :html, locals: []).method_name
+      assert_includes method_name, expected
       assert ActionView::Template.method_name?(method_name), "expected #{method_name.inspect} to be a template method name"
     end
   end
