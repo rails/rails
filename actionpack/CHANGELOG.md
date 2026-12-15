@@ -1,3 +1,12 @@
+*   Resolve dynamic permissions policy sources when there is no controller.
+
+    A lambda in the global `permissions_policy` raised a `RuntimeError` for
+    redirect routes, mounted Rack applications and unmatched routes, because
+    they have no controller. The request is now the context for these, as it
+    already is for the content security policy.
+
+    *Samer Masry*
+
 *   Remove the effect of `config.action_controller.escape_json_responses = true`.
 
     JSON responses are no longer HTML-escaped. Setting the config to `true` is
