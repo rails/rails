@@ -710,9 +710,12 @@ module ActiveRecord
             end
           end
         ensure
-          unless transaction&.state&.completed?
-            @connection.throw_away!
-            transaction&.incomplete!
+          # First thing, so that an interrupt cannot keep throw_away! from running.
+          Thread.handle_interrupt(Object => :never) do
+            unless transaction&.state&.completed?
+              @connection.throw_away!
+              transaction&.incomplete!
+            end
           end
         end
       end
