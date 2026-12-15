@@ -39,7 +39,6 @@ module ActiveSupport
   autoload :Concern
   autoload :CodeGenerator
   autoload :ActionableError
-  autoload :Configurable
   autoload :ConnectionPool
   autoload :ConfigurationFile
   autoload :ContinuousIntegration
@@ -134,21 +133,6 @@ module ActiveSupport
 
   def self.cache_format_version=(value)
     Cache.format_version = value
-  end
-
-  def self.to_time_preserves_timezone
-    ActiveSupport.deprecator.warn(
-      "`config.active_support.to_time_preserves_timezone` is deprecated and will be removed in Rails 8.2"
-    )
-    @to_time_preserves_timezone
-  end
-
-  def self.to_time_preserves_timezone=(value)
-    ActiveSupport.deprecator.warn(
-      "`config.active_support.to_time_preserves_timezone` is deprecated and will be removed in Rails 8.2"
-    )
-
-    @to_time_preserves_timezone = value
   end
 
   # Change the output of `ActiveSupport::TimeZone.utc_to_local`.

@@ -1,3 +1,11 @@
+*   Remove deprecated `ActiveSupport::Configurable`.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `config.active_support.to_time_preserves_timezone`.
+
+    *Rafael Mendonça França*
+
 *   Fix `ActiveSupport::CurrentAttributes` subclasses missing attribute defaults added to their parent class later.
 
     *Carlos Daniel Pohlod*
