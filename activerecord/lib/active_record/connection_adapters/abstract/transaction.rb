@@ -481,14 +481,23 @@ module ActiveRecord
     # = Active Record Real \Transaction
     class RealTransaction < Transaction
       def materialize!
-        if joinable?
-          if isolation_level
-            connection.begin_isolated_db_transaction(isolation_level)
+        # An interrupt can arrive after the server got the BEGIN and before
+        # we mark the transaction materialized: roll it back all the same.
+        @begin_sent = true
+        begin
+          if joinable?
+            if isolation_level
+              connection.begin_isolated_db_transaction(isolation_level)
+            else
+              connection.begin_db_transaction
+            end
           else
-            connection.begin_db_transaction
+            connection.begin_deferred_transaction(isolation_level)
           end
-        else
-          connection.begin_deferred_transaction(isolation_level)
+        rescue
+          # The BEGIN failed, so the server has no transaction.
+          @begin_sent = false
+          raise
         end
 
         super
@@ -509,18 +518,18 @@ module ActiveRecord
       end
 
       def rollback
-        if materialized?
+        if materialized? || @begin_sent
           connection.rollback_db_transaction
-          connection.reset_isolation_level if isolation_level
+          connection.reset_isolation_level if isolation_level && materialized?
         end
         @state.full_rollback!
         @instrumenter.finish(:rollback) if materialized?
       end
 
       def commit
-        if materialized?
+        if materialized? || @begin_sent
           connection.commit_db_transaction
-          connection.reset_isolation_level if isolation_level
+          connection.reset_isolation_level if isolation_level && materialized?
         end
         @state.full_commit!
         @instrumenter.finish(:commit) if materialized?
