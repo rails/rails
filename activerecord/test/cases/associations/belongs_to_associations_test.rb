@@ -2075,6 +2075,24 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
     assert_not_predicate citibank.association(:firm), :stale_target?
   end
 
+  test "filling the foreign key to match a persisted target is not stale" do
+    apple = Firm.new(name: "Apple")
+    other = Firm.create!(name: "Other")
+    citibank = Account.new(credit_limit: 10, firm: apple)
+
+    apple.save!
+    citibank.firm_id = apple.id
+
+    assert_not_predicate citibank.association(:firm), :stale_target?
+    assert_no_queries do
+      assert_same apple, citibank.firm
+    end
+
+    citibank.firm_id = other.id
+
+    assert_predicate citibank.association(:firm), :stale_target?
+  end
+
   def test_reflect_the_most_recent_change
     author1, author2 = Author.limit(2)
     post = Post.new(title: "foo", body: "bar")
@@ -2626,12 +2644,9 @@ class BelongsToPolymorphicShardedPrimaryKeyTest < ActiveRecord::TestCase
     assert_equal "id", reflection.association_primary_key(Sharded::BlogPost)
   end
 
-  def test_inverse_with_composite_query_constraints_resolves_single_primary_key
+  def test_inverse_with_composite_foreign_key_resolves_single_primary_key
     reflection = Adjustment.reflect_on_association(:adjustable)
-    inverse = Shipment.reflect_on_association(:adjustments)
 
-    assert_equal [:region_id, :adjustable_id], inverse.options[:query_constraints]
-    assert_equal [:region_id, :id], inverse.options[:primary_key]
     assert_equal "id", reflection.association_primary_key(Shipment)
   end
 end

@@ -8,7 +8,9 @@ module ActiveRecord
       attr_reader :foreign_key, :foreign_type
 
       # The foreign key and type are physical names for the owner's class, for
-      # use with the non-resolving attribute APIs and dirty tracking.
+      # use with the non-resolving attribute APIs and dirty tracking. Query
+      # constraints scope reads and fill on assignment, but only the foreign key
+      # identifies the target, so changing a constraint column does not retarget.
       def initialize(owner, reflection)
         super
         @foreign_key = reflection.association_route(origin_class: owner.class)._reference_origin_key
@@ -100,6 +102,10 @@ module ActiveRecord
         end
       end
 
+      def stale_target?
+        super && !target_matches_owner?
+      end
+
       def target_changed?
         foreign_key.any? { |fk| owner.attribute_changed?(fk) } || (!foreign_key_present? && target&.new_record?)
       end
@@ -149,6 +155,7 @@ module ActiveRecord
         def replace(record)
           if record
             raise_on_type_mismatch!(record)
+            assign_query_constraints(record)
             set_inverse_instance(record)
             @updated = true
           elsif target
@@ -211,6 +218,20 @@ module ActiveRecord
         def invertible_for?(record)
           inverse = inverse_reflection_for(record)
           inverse && (inverse.has_one? || inverse.klass.has_many_inversing)
+        end
+
+        # A persisted target whose key and polymorphic type already equal the owner's,
+        # as when the owner's foreign key is filled after the target was assigned unsaved,
+        # is the record a reload would return.
+        def target_matches_owner?
+          return false unless target&.persisted?
+
+          route = reflection.association_route(origin_class: owner.class, destination_class: target.class)
+          return false if route.reference_needs_update?(owner, target)
+
+          route.each_match.all? do |owner_column, target_column|
+            owner._read_attribute(owner_column) == target._read_attribute(target_column)
+          end
         end
 
         def stale_state
