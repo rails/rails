@@ -173,6 +173,32 @@ module ActiveRecord
       assert_empty ids
     end
 
+    def test_two_interrupts_after_the_block_leave_no_transaction_open
+      # The first arrives once the block returned, before commit_transaction,
+      # and the second as the ensure calls throw_away!.
+      interrupt_at([:c_call, :status], [:call, :throw_away!]) do |connection, trace|
+        connection.transaction do
+          connection.execute("INSERT INTO interrupted_rows VALUES (1)")
+          trace.enable(target_thread: Thread.current)
+        end
+      end
+
+      pool.with_connection { |connection| connection.execute("INSERT INTO interrupted_rows VALUES (2)") }
+      assert_equal [2], ids
+    end
+
+    def test_three_interrupts_leave_no_transaction_open
+      # The first arrives once the server has the BEGIN, the second in the
+      # rollback, and the third as the ensure calls throw_away!.
+      interrupt_at([:return, :begin_db_transaction], [:call, :rollback_db_transaction], [:call, :throw_away!]) do |connection, trace|
+        trace.enable(target_thread: Thread.current)
+        connection.transaction { connection.execute("INSERT INTO interrupted_rows VALUES (1)") }
+      end
+
+      pool.with_connection { |connection| connection.execute("INSERT INTO interrupted_rows VALUES (2)") }
+      assert_equal [2], ids
+    end
+
     private
       def pool(**options)
         @pool ||= begin
@@ -193,6 +219,31 @@ module ActiveRecord
             block.call
           end
         end)
+      end
+
+      # Raises Interrupted in the thread that runs the block, with Thread#raise
+      # as Timeout does, at each of +points+ in turn: a TracePoint event and
+      # method, once the block enables the trace.
+      def interrupt_at(*points)
+        trace = TracePoint.new(:call, :return, :c_call) do |tp|
+          if points.first == [tp.event, tp.method_id] && (tp.event != :c_call || Thread === tp.self)
+            points.shift
+            Thread.current.raise(Interrupted)
+          end
+        end
+
+        thread = Thread.new do
+          Thread.current.report_on_exception = false
+          pool.with_connection do |connection|
+            connection.select_value("SELECT 1")
+            yield connection, trace
+          ensure
+            trace.disable
+          end
+        end
+
+        assert_raises(Interrupted) { thread.join }
+        assert_empty points, "an interrupt never arrived"
       end
 
       def ids
