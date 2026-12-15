@@ -83,7 +83,7 @@ module ActiveRecord
           ENV["PGSSLROOTCERT"]  = pg_config[:sslrootcert].to_s if pg_config[:sslrootcert]
           if pg_config[:variables]
             ENV["PGOPTIONS"] = pg_config[:variables].filter_map do |name, value|
-              "-c #{name}=#{value.to_s.gsub(/[ \\]/, '\\\\\0')}" unless value == ":default" || value == :default
+              "-c #{name}=#{value.to_s.gsub(/[ \\]/, '\\\\\0')}" unless value.nil? || value == ":default" || value == :default
             end.join(" ")
           end
           find_cmd_and_exec(ActiveRecord.database_cli[:postgresql], config.database)
