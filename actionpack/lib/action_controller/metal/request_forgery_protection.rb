@@ -11,7 +11,7 @@ module ActionController # :nodoc:
   include ActiveSupport::Deprecation::DeprecatedConstantAccessor
   deprecate_constant "InvalidAuthenticityToken", "ActionController::InvalidCrossOriginRequest",
     deprecator: ActionController.deprecator,
-    message: "ActionController::InvalidAuthenticityToken has been deprecated and will be removed in Rails 9.0. Use ActionController::InvalidCrossOriginRequest instead."
+    message: "ActionController::InvalidAuthenticityToken has been deprecated and will be removed in Rails 8.3. Use ActionController::InvalidCrossOriginRequest instead."
 
   # # Action Controller Request Forgery Protection
   #

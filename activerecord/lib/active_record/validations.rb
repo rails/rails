@@ -48,7 +48,7 @@ module ActiveRecord
 
     deprecate_constant :NumericalityValidator, "ActiveModel::Validations::NumericalityValidator",
       deprecator: ActiveRecord.deprecator,
-      message: "ActiveRecord::Validations::NumericalityValidator is deprecated and will be removed in Rails 9.0. " \
+      message: "ActiveRecord::Validations::NumericalityValidator is deprecated and will be removed in Rails 8.3. " \
         "Use ActiveModel::Validations::NumericalityValidator instead."
 
     # The validation process on save can be skipped by passing `validate: false`.

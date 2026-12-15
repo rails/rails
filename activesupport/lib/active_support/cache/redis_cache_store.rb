@@ -55,7 +55,7 @@ module ActiveSupport
           read_timeout: 1,
           write_timeout: 1,
         }.freeze,
-        "ActiveSupport::Cache::RedisCacheStore::DEFAULT_REDIS_OPTIONS is deprecated and will be removed in Rails 9.0. Pass timeout options to RedisCacheStore or a configured RedisClient instead.",
+        "ActiveSupport::Cache::RedisCacheStore::DEFAULT_REDIS_OPTIONS is deprecated and will be removed in Rails 8.3. Pass timeout options to RedisCacheStore or a configured RedisClient instead.",
         ActiveSupport.deprecator,
       )
 
@@ -81,7 +81,7 @@ module ActiveSupport
         if options[:redis]
           ActiveSupport.deprecator.warn(<<~MSG.squish)
             Passing a Redis or ConnectionPool instance via the `:redis` configuration to ActiveSupport::Cache::RedisCacheStore
-            is deprecated and will be removed in Rails 9.0.
+            is deprecated and will be removed in Rails 8.3.
 
             RedisCacheStore no longer depends on the `redis` gem, but use the simpler `redis-client`.
 

@@ -1986,7 +1986,7 @@ module ActiveRecord
     def uniq!(name) # :nodoc:
       ActiveRecord.deprecator.warn(<<~MSG.squish)
         `ActiveRecord::Relation#uniq!` is deprecated and will be removed in
-        Rails 9.0. It was added in Rails 6.1 as part of the migration path
+        Rails 8.3. It was added in Rails 6.1 as part of the migration path
         toward Rails 7.0's default deduplication of multi-value query
         methods, which is no longer necessary now that deduplication is
         applied automatically.
@@ -2689,7 +2689,7 @@ module ActiveRecord
         ActiveRecord.deprecator.warn(<<~MSG.squish)
           Unscoping an unqualified column with `unscope(where: ...)` also removes
           conditions on other tables (#{columns.join(", ")}).
-          This behavior is deprecated and in Rails 9.0 `unscope(where: ...)` will
+          This behavior is deprecated and in Rails 8.3 `unscope(where: ...)` will
           only remove conditions on the `#{table.name}` table for unqualified columns.
           To remove conditions on other tables, qualify the column with the table name
           (e.g. `unscope(where: "#{example}")`).

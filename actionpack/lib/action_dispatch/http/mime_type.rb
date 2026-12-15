@@ -113,7 +113,7 @@ module Mime
         ActionDispatch.deprecator.warn(<<~DEPRECATION.squish)
           Registering or unregistering a MIME type after the application has been initialized is deprecated.
           Register custom MIME types from an initializer instead (e.g. config/initializers/mime_types.rb).
-          This will raise a FrozenError in Rails 9.0.
+          This will raise a FrozenError in Rails 8.3.
         DEPRECATION
         registry, string_lookup, extension_lookup = @registry.dup, @lookup_by_string.dup, @lookup_by_extension.dup
         yield registry, string_lookup, extension_lookup

@@ -1535,7 +1535,7 @@ database.
 | (original)            | `false`              |
 | 7.1                   | `true`               |
 
-Note: This configuration has been deprecated in Rails 8.2 and will be removed in 9.0.
+Note: This configuration has been deprecated in Rails 8.2 and will be removed in Rails 8.3.
 
 #### `config.active_record.run_commit_callbacks_on_first_saved_instances_in_transaction`
 

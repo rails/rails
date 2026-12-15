@@ -548,7 +548,7 @@
 
     When enabled (the default for new applications), these conditions are
     always applied. Otherwise the old behavior is kept with a deprecation
-    warning, and in Rails 9.0 they will always be applied.
+    warning, and in Rails 8.3 they will always be applied.
 
     ```ruby
     class Car < ActiveRecord::Base
@@ -702,7 +702,7 @@
 
     An unqualified column passed to `unscope(where: ...)` currently removes
     conditions on every table that has a column of that name, including
-    joined and eager loaded tables. In Rails 9.0 it will only remove
+    joined and eager loaded tables. In Rails 8.3 it will only remove
     conditions on the relation's own table.
 
     ```ruby
@@ -1265,7 +1265,7 @@
 
     It has been a framework default since version 7.1, and keeping it as
     a configuration flag is preventing further optimization of attribute
-    accessors. It will be removed in 9.0.
+    accessors. It will be removed in Rails 8.3.
 
     *Jean Boussier*
 
@@ -1772,7 +1772,7 @@
     The method was added in Rails 6.1 (#39358) as part of the migration path
     toward Rails 7.0's default deduplication of multi-value query methods.
     Deduplication has been applied automatically since Rails 7.0, so
-    `uniq!` no longer has a purpose and will be removed in Rails 9.0.
+    `uniq!` no longer has a purpose and will be removed in Rails 8.3.
 
     *Ryuta Kamizono*
 
@@ -2706,13 +2706,13 @@
 *   Deprecate the `schema_order` option in PostgreSQL database configurations.
 
     Use `schema_search_path` instead. The `schema_order` alias will be
-    removed in Rails 9.0.
+    removed in Rails 8.3.
 
     *Eileen M. Alayce*
 
 *   Deprecate the `strict` option in MySQL database configurations.
 
-    The `strict` option for MySQL will be removed in Rails 9.0 because it is the default behavior.
+    The `strict` option for MySQL will be removed in Rails 8.3 because it is the default behavior.
 
     To change the default behavior of `strict`, use `variables: { sql_mode: "..." }` to configure `sql_mode` directly.
 
