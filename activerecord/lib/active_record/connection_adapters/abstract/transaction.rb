@@ -745,6 +745,12 @@ module ActiveRecord
             unless transaction&.state&.completed?
               @connection.throw_away!
               transaction&.incomplete!
+
+              # An interrupt can leave the block before it popped its
+              # transaction: the block around it must not take it for its own.
+              if transaction && (index = @stack.index(transaction))
+                @stack.slice!(index..)
+              end
             end
           end
         end
