@@ -136,6 +136,19 @@ module ActionDispatch
         assert_equal "/café/menü/1", route.format(id: 1)
       end
 
+      def test_required_defaults
+        path = path_from_string "/page/:id(.:format)"
+        route = Route.new name: "name", path: path, required_defaults: [:controller, :action],
+                          defaults: { controller: "pages", action: "show" }
+        assert_equal({ controller: "pages", action: "show" }, route.required_defaults)
+        assert_same route.defaults, route.required_defaults
+
+        route = Route.new name: "name", path: path, required_defaults: [:controller, :action],
+                          defaults: { controller: "pages", action: "show", id: "1", locale: "en" }
+        assert_equal({ controller: "pages", action: "show" }, route.required_defaults)
+        assert_equal({ controller: "pages", action: "show", id: "1", locale: "en" }, route.defaults)
+      end
+
       def test_score
         defaults = { controller: "pages", action: "show" }
 

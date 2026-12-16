@@ -11,17 +11,26 @@ module ActionDispatch
         def escape(value); escaper.call value; end
       end
 
+      PATH_PARAMETERS = {} # rubocop:disable Style/MutableConstant
+      SEGMENT_PARAMETERS = {} # rubocop:disable Style/MutableConstant
+
       def self.required_path(symbol)
-        Parameter.new symbol, ESCAPE_PATH
+        PATH_PARAMETERS[symbol] ||= Parameter.new(symbol, ESCAPE_PATH).freeze
       end
 
       def self.required_segment(symbol)
-        Parameter.new symbol, ESCAPE_SEGMENT
+        SEGMENT_PARAMETERS[symbol] ||= Parameter.new(symbol, ESCAPE_SEGMENT).freeze
+      end
+
+      GROUPS = {} # rubocop:disable Style/MutableConstant
+
+      def self.group(parts)
+        GROUPS[parts.freeze] ||= new(parts).freeze
       end
 
       def initialize(parts)
-        @parts      = join_adjacent_literals(parts)
-        @parameters = @parts.grep(Parameter)
+        @parts      = Journey.dedup_array(join_adjacent_literals(parts))
+        @parameters = Journey.dedup_array(@parts.grep(Parameter))
       end
 
       def evaluate(hash)
@@ -152,7 +161,7 @@ module ActionDispatch
           visit(node.left) + visit(node.right)
         end
 
-        def visit_GROUP(n); [Journey::Format.new(unary(n))]; end
+        def visit_GROUP(n); [Journey::Format.group(unary(n))]; end
 
         def visit_STAR(n)
           [Journey::Format.required_path(n.left.to_sym)]

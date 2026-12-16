@@ -91,7 +91,7 @@ module ActionDispatch
             constraints: scope[:constraints] || {},
             defaults: (scope[:defaults] || {}).dup,
             module: scope[:module],
-            options: scope[:options] || {}
+            options: scope[:options] || Journey::EMPTY_HASH
           }
 
           new set: set, ast: ast, controller: controller, default_action: default_action,
@@ -163,6 +163,7 @@ module ActionDispatch
           formats = normalize_format(formatted)
 
           @requirements = formats[:requirements].merge Hash[requirements]
+          @requirements = Journey::EMPTY_HASH if @requirements.empty?
           @conditions = Hash[conditions]
           @defaults = formats[:defaults].merge(@defaults).merge(normalize_defaults(options))
 
@@ -190,11 +191,11 @@ module ActionDispatch
         end
 
         def build_conditions(current_conditions, request_class)
-          conditions = current_conditions.dup
-
-          conditions.keep_if do |k, _|
+          conditions = current_conditions.select do |k, _|
             request_class.public_method_defined?(k)
           end
+
+          conditions.empty? ? Journey::EMPTY_HASH : conditions
         end
         private :build_conditions
 
@@ -370,7 +371,7 @@ module ActionDispatch
           end
 
           def dispatcher
-            Routing::RouteSet::Dispatcher.new
+            Routing::RouteSet::DISPATCHER
           end
 
           def route_source_location

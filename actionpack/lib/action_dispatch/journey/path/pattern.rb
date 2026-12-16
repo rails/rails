@@ -21,7 +21,7 @@ module ActionDispatch
           @separators   = separators
           @anchored     = anchored
 
-          @names          = ast.names
+          @names          = Journey.dedup_array(ast.names)
           @optional_names = nil
           @required_names = nil
           @re             = nil
@@ -71,13 +71,13 @@ module ActionDispatch
         end
 
         def required_names
-          @required_names ||= names - optional_names
+          @required_names ||= Journey.dedup_array(names - optional_names)
         end
 
         def optional_names
-          @optional_names ||= spec.find_all(&:group?).flat_map { |group|
+          @optional_names ||= Journey.dedup_array(spec.find_all(&:group?).flat_map { |group|
             group.find_all(&:symbol?)
-          }.map(&:name).uniq
+          }.map(&:name).uniq)
         end
 
         class AnchoredRegexp < Journey::Visitors::Visitor # :nodoc:
@@ -186,8 +186,12 @@ module ActionDispatch
         end
 
         def requirements_for_missing_keys_check
-          @requirements_for_missing_keys_check ||= requirements.transform_values do |regex|
-            Pattern.dedup_regexp(/\A#{regex}\Z/)
+          @requirements_for_missing_keys_check ||= if requirements.empty?
+            EMPTY_HASH
+          else
+            requirements.transform_values do |regex|
+              Pattern.dedup_regexp(/\A#{regex}\Z/)
+            end
           end
         end
 
@@ -211,7 +215,7 @@ module ActionDispatch
                 end
               end
 
-              offsets
+              Journey.dedup_array(offsets)
             end
           end
       end
