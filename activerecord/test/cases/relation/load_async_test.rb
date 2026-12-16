@@ -176,9 +176,14 @@ module ActiveRecord
           if intent.ran_async
             latch1.count_down
             latch2.wait
+            old_start_intent_log.call(intent)
+          else
+            # The executor holds the pinned connection's lock, so Post.count
+            # can't run its query until the executor is done: release it once
+            # this thread has started its log.
+            old_start_intent_log.call(intent)
+            latch2.count_down
           end
-
-          old_start_intent_log.call(intent)
         end
 
         Post.async_count
@@ -191,6 +196,41 @@ module ActiveRecord
         latch2.count_down
         connection.singleton_class.undef_method(:start_intent_log)
         connection.singleton_class.define_method(:start_intent_log, old_start_intent_log)
+      end
+    end
+
+    def test_reading_a_scheduled_query_inside_a_transaction_block_does_not_deadlock
+      skip unless ActiveRecord::Base.connection.async_enabled?
+
+      begin
+        connection = ActiveRecord::Base.connection
+        old_start_intent_log = connection.method(:start_intent_log)
+        at_query = Concurrent::Event.new
+        in_transaction = Concurrent::Event.new
+
+        # Parks the executor just before it starts the query, until this thread
+        # holds the connection's lock in a transaction block.
+        connection.singleton_class.define_method(:start_intent_log) do |intent|
+          if intent.ran_async
+            at_query.set
+            in_transaction.wait(1)
+          end
+
+          old_start_intent_log.call(intent)
+        end
+
+        posts = Post.where(author_id: 1).load_async
+        assert at_query.wait(5), "the executor did not get to the query"
+
+        Post.transaction(requires_new: true) do
+          in_transaction.set
+          Timeout.timeout(5) { posts.to_a }
+        end
+
+        assert_equal Post.where(author_id: 1).to_a, posts.to_a
+      ensure
+        in_transaction.set
+        connection.singleton_class.remove_method(:start_intent_log)
       end
     end
 
