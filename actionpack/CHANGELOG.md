@@ -1,3 +1,16 @@
+*   On Ruby 3.4 and 4.0, the debug exceptions page highlights the error
+    location only when the prism gem in the bundle is the version shipped
+    with Ruby.
+
+    With another prism version, the page shows the source lines without a
+    highlight. Another version can number syntax tree nodes differently, so
+    the highlight could be missing or on a wrong line, as with prism 2.2.0
+    and later. To keep the highlight, use the prism version shipped with
+    Ruby, such as `gem "prism", "1.8.2"` in the Gemfile on Ruby 4.0.10.
+    Ruby 4.1 is not affected.
+
+    *Yasuo Honda*
+
 *   Close the response body when the router passes a cascaded response.
 
     When a route's application answered with an `X-Cascade: "pass"` header,
