@@ -30,14 +30,15 @@ module ActiveStorage
       @upload_options[:acl] = "public-read" if public? && ActiveStorage.s3_public_uploads_via_acl
     end
 
-    def upload(key, io, checksum: nil, filename: nil, content_type: nil, disposition: nil, custom_metadata: {}, **)
+    def upload(key, io, checksum: nil, filename: nil, content_type: nil, disposition: nil, custom_metadata: {}, headers: {}, **)
       instrument :upload, key: key, checksum: checksum do
+        validate_headers!(headers)
         content_disposition = content_disposition_with(filename: filename, type: disposition) if disposition && filename
 
         if io.size < multipart_upload_threshold
-          upload_with_single_part key, io, checksum: checksum, content_type: content_type, content_disposition: content_disposition, custom_metadata: custom_metadata
+          upload_with_single_part key, io, checksum: checksum, content_type: content_type, content_disposition: content_disposition, custom_metadata: custom_metadata, headers: headers
         else
-          upload_with_multipart key, io, content_type: content_type, content_disposition: content_disposition, custom_metadata: custom_metadata
+          upload_with_multipart key, io, content_type: content_type, content_disposition: content_disposition, custom_metadata: custom_metadata, headers: headers
         end
       end
     end
@@ -102,13 +103,15 @@ module ActiveStorage
       { "Content-Type" => content_type, **s3_http_headers_for_direct_upload(checksum), "Content-Disposition" => content_disposition, **custom_metadata_headers(custom_metadata) }
     end
 
-    def compose(source_keys, destination_key, filename: nil, content_type: nil, disposition: nil, custom_metadata: {})
+    def compose(source_keys, destination_key, filename: nil, content_type: nil, disposition: nil, custom_metadata: {}, headers: {})
+      validate_headers!(headers)
       content_disposition = content_disposition_with(type: disposition, filename: filename) if disposition && filename
 
       upload_stream(
         key: destination_key,
         content_type: content_type,
         content_disposition: content_disposition,
+        **headers,
         part_size: MINIMUM_UPLOAD_PART_SIZE,
         metadata: custom_metadata,
         **upload_options
@@ -186,19 +189,20 @@ module ActiveStorage
       MAXIMUM_UPLOAD_PARTS_COUNT = 10000
       MINIMUM_UPLOAD_PART_SIZE   = 5.megabytes
 
-      def upload_with_single_part(key, io, checksum: nil, content_type: nil, content_disposition: nil, custom_metadata: {})
-        object_for(key).put(body: io, **s3_sdk_upload_params(checksum), content_type: content_type, content_disposition: content_disposition, metadata: custom_metadata, **upload_options)
+      def upload_with_single_part(key, io, checksum: nil, content_type: nil, content_disposition: nil, custom_metadata: {}, headers: {})
+        object_for(key).put(body: io, **s3_sdk_upload_params(checksum), content_type: content_type, content_disposition: content_disposition, **headers, metadata: custom_metadata, **upload_options)
       rescue Aws::S3::Errors::BadDigest
         raise ActiveStorage::IntegrityError
       end
 
-      def upload_with_multipart(key, io, content_type: nil, content_disposition: nil, custom_metadata: {})
+      def upload_with_multipart(key, io, content_type: nil, content_disposition: nil, custom_metadata: {}, headers: {})
         part_size = [ io.size.fdiv(MAXIMUM_UPLOAD_PARTS_COUNT).ceil, MINIMUM_UPLOAD_PART_SIZE ].max
 
         upload_stream(
           key: key,
           content_type: content_type,
           content_disposition: content_disposition,
+          **headers,
           part_size: part_size,
           metadata: custom_metadata,
           **upload_options

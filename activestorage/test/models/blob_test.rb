@@ -552,6 +552,31 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     assert_equal ["is invalid"], blob.errors[:service_name]
   end
 
+  test "service_metadata includes content_encoding from the blob metadata" do
+    blob = ActiveStorage::Blob.new(filename: "data.csv.gz", content_type: "text/csv", metadata: { content_encoding: "gzip" })
+
+    assert_equal "gzip", blob.content_encoding
+    assert_equal({ content_encoding: "gzip" }, blob.service_metadata[:headers])
+  end
+
+  test "service_metadata does not include content_encoding when the blob metadata does not set it" do
+    blob = ActiveStorage::Blob.new(filename: "data.csv", content_type: "text/csv")
+
+    assert_nil blob.content_encoding
+    assert_not_includes blob.service_metadata, :headers
+  end
+
+  test "upload a blob with content_encoding to a service that ignores per-file headers" do
+    data = ActiveSupport::Gzip.compress("Hello world!")
+    blob = ActiveStorage::Blob.create_and_upload!(
+      io: StringIO.new(data), filename: "hello.txt", content_type: "text/plain",
+      metadata: { content_encoding: "gzip" }, identify: false
+    )
+
+    assert_equal "gzip", blob.content_encoding
+    assert_equal data, blob.download
+  end
+
   test "sync_metadata uploads metadata to service" do
     blob = directly_upload_file_blob(filename: "racecar.jpg")
 

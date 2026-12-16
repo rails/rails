@@ -213,6 +213,48 @@ if SERVICE_CONFIGURATIONS[:gcs]
       @service.delete key
     end
 
+    test "upload ignores per-file headers" do
+      key  = SecureRandom.base58(24)
+      data = "Something else entirely!"
+
+      @service.upload(key, StringIO.new(data), checksum: Digest::MD5.base64digest(data), content_type: "text/plain", headers: { content_encoding: "gzip" })
+
+      assert_nil @service.bucket.find_file(key).content_encoding
+      assert_equal data, @service.download(key)
+    ensure
+      @service.delete key
+    end
+
+    test "update metadata ignores per-file headers" do
+      key  = SecureRandom.base58(24)
+      data = "Something else entirely!"
+      @service.upload(key, StringIO.new(data), checksum: Digest::MD5.base64digest(data), content_type: "text/html")
+
+      @service.update_metadata(key, content_type: "text/plain", headers: { content_encoding: "gzip" })
+
+      file = @service.bucket.find_file(key)
+      assert_equal "text/plain", file.content_type
+      assert_nil file.content_encoding
+    ensure
+      @service.delete key
+    end
+
+    test "compose ignores per-file headers" do
+      keys = 3.times.map { SecureRandom.base58(24) }
+      data = %w(To get her)
+      keys.zip(data).each do |key, data|
+        @service.upload(key, StringIO.new(data), checksum: Digest::MD5.base64digest(data), content_type: "text/plain")
+      end
+      destination_key = SecureRandom.base58(24)
+
+      @service.compose(keys, destination_key, content_type: "text/plain", headers: { content_encoding: "gzip" })
+
+      assert_nil @service.bucket.find_file(destination_key).content_encoding
+      assert_equal "Together", @service.download(destination_key)
+    ensure
+      (keys + [destination_key]).each { |key| @service.delete key }
+    end
+
     test "signed URL generation" do
       assert_match(/storage\.googleapis\.com\/.*response-content-disposition=inline.*test\.txt.*response-content-type=text%2Fplain/,
         @service.url(@key, expires_in: 2.minutes, disposition: :inline, filename: ActiveStorage::Filename.new("test.txt"), content_type: "text/plain"))

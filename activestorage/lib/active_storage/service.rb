@@ -52,6 +52,11 @@ module ActiveStorage
     autoload :Configurator
     attr_accessor :name
 
+    # Headers that can be set per file on upload through the `headers` option.
+    # Only the S3 service sends them to the storage provider for now. The other
+    # services accept the option and ignore it.
+    SUPPORTED_HEADERS = %i[ content_encoding ].freeze
+
     class << self
       # Configure an Active Storage service by name from a set of configurations,
       # typically loaded from a YAML file. The Active Storage engine uses this
@@ -101,7 +106,7 @@ module ActiveStorage
     end
 
     # Concatenate multiple files into a single "composed" file.
-    def compose(source_keys, destination_key, filename: nil, content_type: nil, disposition: nil, custom_metadata: {})
+    def compose(source_keys, destination_key, filename: nil, content_type: nil, disposition: nil, custom_metadata: {}, headers: {})
       raise NotImplementedError
     end
 
@@ -184,6 +189,11 @@ module ActiveStorage
     private
       def default_chunk_size
         5.megabytes
+      end
+
+      def validate_headers!(headers)
+        unsupported = headers.keys.map(&:to_sym) - SUPPORTED_HEADERS
+        raise ArgumentError, "Unsupported header option(s): #{unsupported.join(", ")}. Supported headers: #{SUPPORTED_HEADERS.join(", ")}" if unsupported.any?
       end
 
       def private_url(key, expires_in:, filename:, disposition:, content_type:, **)

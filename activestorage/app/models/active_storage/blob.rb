@@ -250,6 +250,22 @@ class ActiveStorage::Blob < ActiveStorage::Record
     self[:metadata] = self[:metadata].merge(custom: metadata)
   end
 
+  # Returns the content encoding set for this blob, if any. The S3 service
+  # stores the file with a matching `Content-Encoding` header, so clients decode
+  # it on download. Other services ignore it, and so do direct uploads.
+  #
+  # Set it through the blob's metadata:
+  #
+  # ```
+  # ActiveStorage::Blob.create_and_upload!(
+  #   io: gzipped_io, filename: "data.csv", content_type: "text/csv",
+  #   metadata: { content_encoding: "gzip" }
+  # )
+  # ```
+  def content_encoding
+    self[:metadata][:content_encoding]
+  end
+
   # Returns true if the content_type of this blob is in the image range, like image/png.
   def image?
     content_type&.start_with?("image")
@@ -330,13 +346,24 @@ class ActiveStorage::Blob < ActiveStorage::Record
   end
 
   def service_metadata # :nodoc:
-    if forcibly_serve_as_binary?
+    options = if forcibly_serve_as_binary?
       { content_type: ActiveStorage.binary_content_type, disposition: :attachment, filename: filename, custom_metadata: custom_metadata }
     elsif !allowed_inline?
       { content_type: content_type, disposition: :attachment, filename: filename, custom_metadata: custom_metadata }
     else
       { content_type: content_type, custom_metadata: custom_metadata }
     end
+
+    headers = service_headers
+    options[:headers] = headers if headers.any?
+    options
+  end
+
+  # Returns the per-file headers to send to the service on upload, built from
+  # the blob metadata. Only headers listed in
+  # `ActiveStorage::Service::SUPPORTED_HEADERS` are included.
+  def service_headers # :nodoc:
+    ActiveStorage::Service::SUPPORTED_HEADERS.index_with { |header| self[:metadata][header] }.compact
   end
 
   # Downloads the file associated with this blob. If no block is given, the entire file is read into memory and returned.
