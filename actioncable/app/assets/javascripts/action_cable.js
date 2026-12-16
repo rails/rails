@@ -405,8 +405,9 @@
       return subscription;
     }
     reject(identifier) {
+      const rejected = this.findAll(identifier).filter((subscription => subscription[state] !== "idle"));
+      if (rejected.length === 0) return [];
       this.guarantor.forget(identifier);
-      const rejected = this.findAll(identifier);
       rejected.forEach((subscription => {
         this.forget(subscription);
         subscription[state] = "rejected";
@@ -493,7 +494,7 @@
     confirmSubscription(identifier) {
       logger.log(`Subscription confirmed ${identifier}`);
       const subscriptions = this.findAll(identifier);
-      if (subscriptions.length === 0) {
+      if (subscriptions.every((subscription => subscription[state] === "idle"))) {
         this.unsubscribe({
           identifier: identifier
         });
@@ -511,10 +512,26 @@
         clearTimeout(this.pendingUnsubscribes[identifier]);
         delete this.pendingUnsubscribes[identifier];
       }
-      if (!this.constructor.subscribeCooldownInterval) return;
+      const hadPostponed = Boolean(this.postponedSubscribes[identifier]);
+      if (hadPostponed) {
+        clearTimeout(this.postponedSubscribes[identifier]);
+        delete this.postponedSubscribes[identifier];
+      }
+      if (!this.constructor.subscribeCooldownInterval) {
+        if (hadPostponed) {
+          this.findAll(identifier).forEach((subscription => this.subscribe(subscription)));
+        }
+        return;
+      }
       this.pendingUnsubscribes[identifier] = setTimeout((() => {
         delete this.pendingUnsubscribes[identifier];
       }), this.constructor.subscribeCooldownInterval);
+      if (hadPostponed && this.findAll(identifier).length > 0) {
+        this.postponedSubscribes[identifier] = setTimeout((() => {
+          delete this.postponedSubscribes[identifier];
+          this.findAll(identifier).forEach((subscription => this.subscribe(subscription)));
+        }), this.constructor.subscribeCooldownInterval);
+      }
     }
     sendCommand(subscription, command) {
       const {identifier: identifier} = subscription;
