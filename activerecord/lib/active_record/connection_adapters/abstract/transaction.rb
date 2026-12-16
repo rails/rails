@@ -64,7 +64,7 @@ module ActiveRecord
       end
 
       def invalidate!
-        @children&.each { |c| c.invalidate! }
+        @children&.each { |c| c.invalidate! unless c.rolledback? }
         @state = :invalidated
       end
 
@@ -95,15 +95,19 @@ module ActiveRecord
       class InstrumentationNotStartedError < ActiveRecordError; end
       class InstrumentationAlreadyStartedError < ActiveRecordError; end
 
+      def started?
+        @started
+      end
+
       def start
         raise InstrumentationAlreadyStartedError.new("Called start on an already started transaction") if @started
-        @started = true
 
         ActiveSupport::Notifications.instrument("start_transaction.active_record", @base_payload)
 
         @payload = @base_payload.dup # We dup because the payload for a given event is mutated later to add the outcome.
         @handle = ActiveSupport::Notifications.instrumenter.build_handle("transaction.active_record", @payload)
         @handle.start
+        @started = true
       end
 
       def finish(outcome)
@@ -116,6 +120,7 @@ module ActiveRecord
     end
 
     module NullTransactionInstrumenter # :nodoc:
+      def self.started?; false; end
       def self.start; end
       def self.finish(_outcome); end
     end
@@ -270,7 +275,10 @@ module ActiveRecord
       end
 
       def incomplete!
-        @instrumenter.finish(:incomplete) if materialized?
+        @instrumenter.finish(:incomplete) if materialized? && @instrumenter.started?
+      end
+
+      def finish_rollback
       end
 
       def materialize!
@@ -437,15 +445,23 @@ module ActiveRecord
         @parent.state.add_child(@state)
       end
 
-      delegate :materialize!, :materialized?, :restart, :isolation, to: :@parent
+      delegate :materialize!, :materialized?, :restart, :finish_restart, :isolation, to: :@parent
 
       def restore!
         # It has no BEGIN of its own to restore: its parent restores it.
       end
 
+      def incomplete!
+        # It shares its parent's instrumentation.
+      end
+
       def rollback
         @state.rollback!
-        @parent.restart unless @parent.invalidated?
+        @restarted_parent = !@parent.invalidated? && @parent.restart
+      end
+
+      def finish_rollback
+        @parent.finish_restart if @restarted_parent
       end
 
       def commit
@@ -499,7 +515,7 @@ module ActiveRecord
           connection.rollback_savepoint_transaction(savepoint_name) if materialized?
         end
         @state.rollback!
-        @instrumenter.finish(:rollback) if materialized?
+        @instrumenter.finish(:rollback) if materialized? && @instrumenter.started?
       end
 
       def commit
@@ -515,43 +531,38 @@ module ActiveRecord
     # ===============================
     class RealTransaction < Transaction
       def materialize!
-        # An interrupt can arrive after the server got the BEGIN and before
-        # we mark the transaction materialized: roll it back all the same.
-        @begin_sent = true
-        begin
-          if joinable?
-            if isolation_level
-              connection.begin_isolated_db_transaction(isolation_level)
-            else
-              connection.begin_db_transaction
-            end
-          else
-            connection.begin_deferred_transaction(isolation_level)
-          end
-        rescue
-          # The BEGIN failed, so the server has no transaction.
-          @begin_sent = false
-          raise
-        end
-
+        begin_transaction_on_connection
         super
       end
 
       def restart
-        return unless materialized?
+        return false unless materialized?
 
         if connection.supports_restart_db_transaction?
-          # Finish the event after the ROLLBACK AND CHAIN, so that a query from a
-          # subscriber runs in the new transaction. Before it, the database may
-          # already have rolled the transaction back, and the query would autocommit.
           connection.restart_db_transaction
-          @instrumenter.finish(:restart)
-          @instrumenter.start
         else
-          @instrumenter.finish(:restart)
           connection.rollback_db_transaction
-          materialize!
+          @materialized = false
+          begin
+            begin_transaction_on_connection
+          rescue Exception => error
+            invalidate!(error)
+            @instrumenter.finish(:incomplete) if @instrumenter.started?
+            raise
+          end
+          @materialized = true
         end
+
+        true
+      end
+
+      def finish_restart
+        # Finish the event after the restart and after the RestartParentTransaction
+        # is off the stack, so queries from subscribers run against the restarted
+        # parent transaction.
+        @instrumenter.finish(:restart)
+      ensure
+        @instrumenter.start
       end
 
       def rollback
@@ -560,7 +571,7 @@ module ActiveRecord
           connection.reset_isolation_level if isolation_level && materialized?
         end
         @state.full_rollback!
-        @instrumenter.finish(:rollback) if materialized?
+        @instrumenter.finish(:rollback) if materialized? && @instrumenter.started?
       end
 
       def commit
@@ -571,6 +582,28 @@ module ActiveRecord
         @state.full_commit!
         @instrumenter.finish(:commit) if materialized?
       end
+
+      private
+        def begin_transaction_on_connection
+          # An interrupt can arrive after the server got the BEGIN and before
+          # we mark the transaction materialized: roll it back all the same.
+          @begin_sent = true
+          begin
+            if joinable?
+              if isolation_level
+                connection.begin_isolated_db_transaction(isolation_level)
+              else
+                connection.begin_db_transaction
+              end
+            else
+              connection.begin_deferred_transaction(isolation_level)
+            end
+          rescue
+            # The BEGIN failed, so the server has no transaction.
+            @begin_sent = false
+            raise
+          end
+        end
     end
 
     class TransactionManager # :nodoc:
@@ -615,11 +648,30 @@ module ActiveRecord
           unless transaction.materialized?
             if @connection.supports_lazy_transactions? && lazy_transactions_enabled? && _lazy
               @has_unmaterialized_transactions = true
+              @stack.push(transaction)
             else
-              transaction.materialize!
+              materialize_transactions
+              @stack.push(transaction)
+              unless transaction.materialized?
+                begin
+                  @materializing_transactions = true
+                  transaction.materialize!
+                rescue Exception
+                  @materializing_transactions = false
+                  if transaction.materialized?
+                    rollback_transaction(transaction)
+                  else
+                    @stack.pop if @stack.last == transaction
+                  end
+                  raise
+                ensure
+                  @materializing_transactions = false
+                end
+              end
             end
+          else
+            @stack.push(transaction)
           end
-          @stack.push(transaction)
           transaction
         end
       end
@@ -655,6 +707,10 @@ module ActiveRecord
         ensure
           @materializing_transactions = materializing
         end
+
+        # A start_transaction.active_record subscriber can rescue an error
+        # that rolled the transaction back.
+        raise_if_aborted
 
         true
       end
@@ -760,6 +816,7 @@ module ActiveRecord
           ensure
             @stack.pop if @stack.last == transaction
           end
+          transaction.finish_rollback
           transaction.rollback_records
         end
       end

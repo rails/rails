@@ -427,4 +427,271 @@ class TransactionInstrumentationTest < ActiveRecord::TestCase
   ensure
     ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
   end
+
+  def test_restart_notification_runs_with_parent_as_current_transaction
+    connection = Topic.lease_connection
+    events = []
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      after_commit { events << :commit }
+      after_rollback { events << :rollback }
+    end
+
+    created = nil
+    second_nested_class = nil
+    restarted_once = false
+
+    subscriber = ActiveSupport::Notifications.subscribe("transaction.active_record") do |event|
+      if !restarted_once && event.payload[:connection].equal?(connection) && event.payload[:outcome] == :restart
+        restarted_once = true
+        created = model.create!(title: "from_restart")
+      end
+    end
+
+    with_restart_parent_support(connection) do
+      connection.transaction do
+        connection.materialize_transactions
+
+        connection.transaction(requires_new: true) do
+          assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+          raise ActiveRecord::Rollback
+        end
+
+        connection.transaction(requires_new: true) do
+          second_nested_class = connection.current_transaction.class
+          raise ActiveRecord::Rollback
+        end
+      end
+    end
+
+    assert_equal ActiveRecord::ConnectionAdapters::SavepointTransaction, second_nested_class
+    assert_predicate created, :persisted?
+    assert model.exists?(created.id)
+    assert_equal [:commit], events
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+    created&.destroy
+  end
+
+  def test_restart_notification_stays_inside_restarted_transaction_without_rollback_and_chain
+    connection = Topic.lease_connection
+    created = nil
+    restarted_once = false
+
+    subscriber = ActiveSupport::Notifications.subscribe("transaction.active_record") do |event|
+      if !restarted_once && event.payload[:connection].equal?(connection) && event.payload[:outcome] == :restart
+        restarted_once = true
+        created = Topic.create!(title: "from_fallback_restart")
+      end
+    end
+
+    connection.stub(:restart_parent_transactions?, true) do
+      connection.stub(:supports_restart_db_transaction?, false) do
+        connection.transaction do
+          connection.materialize_transactions
+
+          connection.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+            raise ActiveRecord::Rollback
+          end
+
+          raise ActiveRecord::Rollback
+        end
+      end
+    end
+
+    assert_not_nil created
+    assert_not Topic.exists?(created.id)
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+    Topic.where(title: "from_fallback_restart").delete_all
+  end
+
+  def test_failed_fallback_restart_begin_finishes_instrumentation_and_invalidates_parent
+    connection = Topic.lease_connection
+    committed = false
+    outcomes = []
+
+    subscriber = ActiveSupport::Notifications.subscribe("transaction.active_record") do |event|
+      outcomes << event.payload[:outcome] if event.payload[:connection].equal?(connection)
+    end
+
+    error = nil
+    connection.stub(:restart_parent_transactions?, true) do
+      connection.stub(:supports_restart_db_transaction?, false) do
+        error = assert_raises(ActiveRecord::TransactionAborted) do
+          connection.transaction do |tx|
+            tx.after_commit { committed = true }
+            connection.materialize_transactions
+
+            connection.stub(:begin_db_transaction, -> { raise RuntimeError, "begin failed" }) do
+              connection.transaction(requires_new: true) do
+                raise ActiveRecord::Rollback
+              end
+            rescue RuntimeError => begin_error
+              assert_equal "begin failed", begin_error.message
+            end
+          end
+        end
+      end
+    end
+
+    assert_equal "begin failed", error.cause&.message
+    assert_not committed
+    assert_equal [:incomplete], outcomes
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+  end
+
+  def test_eager_nested_restart_parent_does_not_begin_parent_twice
+    connection = Topic.lease_connection
+    begin_count = 0
+
+    original_begin = connection.method(:begin_db_transaction)
+    connection.stub(:restart_parent_transactions?, true) do
+      connection.stub(:begin_db_transaction, -> { begin_count += 1; original_begin.call }) do
+        parent = connection.begin_transaction
+        child = connection.begin_transaction(_lazy: false)
+
+        assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, child
+        assert_equal 1, begin_count
+      ensure
+        connection.rollback_transaction if child
+        connection.rollback_transaction if parent
+      end
+    end
+  end
+
+  def test_failed_eager_start_transaction_subscriber_rolls_back_enrolled_records
+    connection = Topic.lease_connection
+    connection.disable_lazy_transactions!
+
+    callbacks = []
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      after_rollback { callbacks << :rollback }
+    end
+
+    created = nil
+    subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+      if event.payload[:connection].equal?(connection)
+        created = model.create!(title: "from_failing_start")
+        raise RuntimeError, "subscriber boom"
+      end
+    end
+
+    error = assert_raises(RuntimeError) do
+      connection.begin_transaction(_lazy: false)
+    end
+
+    assert_equal "subscriber boom", error.message
+    assert_not_nil created
+    assert_not_predicate created, :persisted?
+    assert_equal [:rollback], callbacks
+    assert_not model.exists?(created.id)
+    assert_equal 0, connection.open_transactions
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+    connection&.enable_lazy_transactions!
+  end
+
+  def test_abort_in_restart_notification_invalidates_parent_without_crashing
+    connection = Topic.lease_connection
+    aborted_once = false
+
+    subscriber = ActiveSupport::Notifications.subscribe("transaction.active_record") do |event|
+      if !aborted_once && event.payload[:connection].equal?(connection) && event.payload[:outcome] == :restart
+        aborted_once = true
+        connection.rollback_db_transaction
+        connection.transaction_manager.abort!(ActiveRecord::Deadlocked.new("made-up deadlock"))
+      end
+    end
+
+    error = nil
+    with_restart_parent_support(connection) do
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.materialize_transactions
+
+          connection.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+            raise ActiveRecord::Rollback
+          end
+
+          connection.select_value("SELECT 1")
+        end
+      end
+    end
+
+    assert_instance_of ActiveRecord::Deadlocked, error.cause
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+  end
+
+  def test_abort_in_non_lazy_start_transaction_notification_raises_transaction_aborted
+    connection = Topic.lease_connection
+    connection.disable_lazy_transactions!
+
+    subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+      if event.payload[:connection].equal?(connection)
+        connection.rollback_db_transaction
+        connection.transaction_manager.abort!(ActiveRecord::Deadlocked.new("made-up deadlock"))
+      end
+    end
+
+    error = assert_raises(ActiveRecord::TransactionAborted) do
+      connection.transaction do
+        connection.select_value("SELECT 1")
+      end
+    end
+
+    assert_instance_of ActiveRecord::Deadlocked, error.cause
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+    connection&.enable_lazy_transactions!
+  end
+
+  unless in_memory_db?
+    skip_under_ractor_proxy :test_abort_in_restore_transactions_start_notification_raises_transaction_aborted
+
+    def test_abort_in_restore_transactions_start_notification_raises_transaction_aborted
+      connection = Topic.lease_connection
+      subscriber = nil
+      aborted_once = false
+
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.materialize_transactions
+
+          subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+            unless aborted_once
+              aborted_once = true
+              event_connection = event.payload[:connection]
+              event_connection.rollback_db_transaction
+              event_connection.transaction_manager.abort!(ActiveRecord::Deadlocked.new("made-up deadlock"))
+            end
+          end
+
+          connection.reconnect!(restore_transactions: true)
+        end
+      end
+
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+    end
+  end
+
+  private
+    def with_restart_parent_support(connection, &block)
+      if connection.restart_parent_transactions? && connection.supports_restart_db_transaction?
+        yield
+      else
+        connection.stub(:restart_parent_transactions?, true) do
+          connection.stub(:supports_restart_db_transaction?, true) do
+            connection.stub(:restart_db_transaction, -> { connection.rollback_db_transaction; connection.begin_db_transaction }, &block)
+          end
+        end
+      end
+    end
 end
