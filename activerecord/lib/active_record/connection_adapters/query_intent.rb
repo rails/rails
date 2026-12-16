@@ -194,7 +194,18 @@ module ActiveRecord
 
       def cancel
         return unless pending?
-        @error = FutureResult::Canceled.new
+        # Whoever holds the mutex is running the query: too late to cancel it.
+        return unless @mutex.try_lock
+
+        begin
+          if pending?
+            @error = FutureResult::Canceled.new
+            @finalized = true
+            @raw_result_available = true
+          end
+        ensure
+          @mutex.unlock
+        end
       end
 
       # Returns raw SQL, compiling from arel if needed, memoized

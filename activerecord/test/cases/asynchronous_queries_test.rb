@@ -213,6 +213,55 @@ class AsynchronousQueriesTest < ActiveRecord::TestCase
     end
   end
 
+  def test_canceled_async_query_is_not_sent
+    skip unless @connection.async_enabled?
+
+    matching = ->(intent) { intent.name == "Async Cancel" }
+
+    with_async_query_failures([], matching: matching) do |attempts|
+      future_result = @connection.pool.stub(:schedule_query, proc { }) do
+        @connection.select_all "SELECT 1 AS value", "Async Cancel", async: true
+      end
+
+      future_result.cancel
+      assert_not_predicate future_result, :pending?
+
+      # What the executor does when it gets to the query.
+      intent = future_result.instance_variable_get(:@intent)
+      Thread.new { intent.execute_or_skip }.join
+
+      assert_equal 0, attempts.value
+      assert_raises(ActiveRecord::FutureResult::Canceled) { future_result.result }
+      assert_raises(ActiveRecord::FutureResult::Canceled) { future_result.result }
+    end
+  end
+
+  def test_cancel_does_not_wait_for_or_cancel_a_running_async_query
+    skip unless @connection.async_enabled?
+
+    running = Concurrent::Event.new
+    canceled = Concurrent::Event.new
+    matching = ->(intent) do
+      next false unless intent.name == "Async Cancel Running"
+
+      running.set
+      canceled.wait(5)
+      true
+    end
+
+    with_async_query_failures([], matching: matching) do |attempts|
+      future_result = @connection.select_all "SELECT 1 AS value", "Async Cancel Running", async: true
+      assert running.wait(5), "the executor did not run the query"
+
+      future_result.cancel
+      assert_not_predicate future_result.instance_variable_get(:@intent), :raw_result_available?
+      canceled.set
+
+      assert_equal [[1]], future_result.result.rows
+      assert_equal 1, attempts.value
+    end
+  end
+
   def test_async_query_result_is_cast_before_its_connection_is_released
     skip unless @connection.async_enabled?
 
