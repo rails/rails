@@ -1,3 +1,11 @@
+*   Keep `private` in a `Cache-Control: private, no-cache` header.
+
+    The header was reduced to `no-cache`, which lets shared caches such as CDNs
+    store the response as long as they revalidate it. `private, no-store` and
+    `public, no-cache` were already kept.
+
+    *Samer Masry*
+
 *   Respond with `400 Bad Request` to requests that fail the IP spoofing check.
 
     `Rails::Rack::Logger` usually raised `ActionDispatch::RemoteIp::IpSpoofAttackError`

@@ -81,6 +81,12 @@ module ActionController
         assert_equal "private, no-store", @response.headers["Cache-Control"]
       end
 
+      def test_cache_control_no_cache_private
+        @response.set_header("Cache-Control", "private, no-cache")
+        @response.stream.write "omg"
+        assert_equal "private, no-cache", @response.headers["Cache-Control"]
+      end
+
       def test_content_length_is_removed
         @response.headers["Content-Length"] = "1234"
         @response.stream.write "omg"
