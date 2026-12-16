@@ -1370,6 +1370,129 @@ class TransactionTest < ActiveRecord::TestCase
     assert_predicate topic, :persisted?, "persisted"
   end
 
+  def test_rollback_past_the_deadline_restores_records_and_preserves_the_original_error
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    deadline = ActiveSupport::Deadline.new(60)
+    topic = nil
+    rollback_callback_called = false
+
+    ActiveSupport.stub(:deadline, deadline) do
+      error = assert_raises(RuntimeError) do
+        Topic.transaction do
+          Topic.current_transaction.after_rollback { rollback_callback_called = true }
+          topic = Topic.create!(title: "past the deadline")
+          deadline.close
+          raise "original error"
+        end
+      end
+      assert_equal "original error", error.message
+    end
+
+    assert rollback_callback_called
+    assert_predicate topic, :new_record?
+    assert_not Topic.exists?(title: "past the deadline")
+  end
+
+  def test_commit_past_the_deadline_rolls_back_and_restores_records
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    deadline = ActiveSupport::Deadline.new(60)
+    topic = nil
+    rollback_callback_called = false
+
+    ActiveSupport.stub(:deadline, deadline) do
+      assert_raises(ActiveRecord::DeadlineExceededError) do
+        Topic.transaction do
+          Topic.current_transaction.after_rollback { rollback_callback_called = true }
+          topic = Topic.create!(title: "committed past the deadline")
+          deadline.close
+        end
+      end
+    end
+
+    assert rollback_callback_called
+    assert_predicate topic, :new_record?
+    assert_not Topic.exists?(title: "committed past the deadline")
+  end
+
+  def test_savepoint_rollback_past_the_deadline_restores_records_and_preserves_the_original_error
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    deadline = ActiveSupport::Deadline.new(60)
+    inner_topic = nil
+
+    ActiveSupport.stub(:deadline, deadline) do
+      # The Ractor proxy notices the connection was reset before attempting the commit.
+      assert_raises(ActiveRecord::DeadlineExceededError, ActiveRecord::ConnectionNotEstablished) do
+        Topic.transaction do
+          Topic.create!(title: "outer past the deadline")
+
+          error = assert_raises(RuntimeError) do
+            Topic.transaction(requires_new: true) do
+              inner_topic = Topic.create!(title: "inner past the deadline")
+              deadline.close
+              raise "original error"
+            end
+          end
+          assert_equal "original error", error.message
+        end
+      end
+    end
+
+    assert_predicate inner_topic, :new_record?
+    assert_not Topic.exists?(title: ["outer past the deadline", "inner past the deadline"])
+  end
+
+  def test_writes_after_a_rescued_deadline_error_do_not_escape_the_transaction
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    deadline = ActiveSupport::Deadline.new(60)
+
+    assert_raises(ActiveRecord::DeadlineExceededError) do
+      Topic.transaction do
+        Topic.create!(title: "before the deadline")
+
+        ActiveSupport.stub(:deadline, deadline) do
+          deadline.close
+          assert_raises(ActiveRecord::DeadlineExceededError) { Topic.create!(title: "past the deadline") }
+        end
+
+        Topic.create!(title: "after a rescued deadline error")
+      end
+    end
+
+    assert_not Topic.exists?(title: ["before the deadline", "after a rescued deadline error"])
+  end
+
+  def test_restarted_parent_rollback_past_the_deadline_restores_records_and_preserves_the_original_error
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+    skip("Nested transactions use savepoints") unless Topic.lease_connection.restart_parent_transactions?
+
+    deadline = ActiveSupport::Deadline.new(60)
+    topic = nil
+    rollback_callback_called = false
+
+    ActiveSupport.stub(:deadline, deadline) do
+      error = assert_raises(RuntimeError) do
+        Topic.transaction do
+          Topic.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, Topic.lease_connection.current_transaction
+            Topic.current_transaction.after_rollback { rollback_callback_called = true }
+            topic = Topic.create!(title: "restarted past the deadline")
+            deadline.close
+            raise "original error"
+          end
+        end
+      end
+      assert_equal "original error", error.message
+    end
+
+    assert rollback_callback_called
+    assert_predicate topic, :new_record?
+    assert_not Topic.exists?(title: "restarted past the deadline")
+  end
+
   if current_adapter?(:SQLite3Adapter)
     def test_sqlite_add_column_in_transaction
       # Test first if column creation/deletion works correctly when no

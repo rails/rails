@@ -789,6 +789,111 @@ module ActiveRecord
         end
       end
 
+      test "an unverified connection is discarded rather than verified past the deadline" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        connection.connect!
+        connection.instance_variable_set(:@verified, false)
+        connection.instance_variable_set(:@last_activity, nil)
+
+        connection.stub(:active?, -> { flunk "active? was called past the deadline" }) do
+          ActiveSupport.stub(:deadline, ActiveSupport::Deadline.new(-1)) do
+            assert_raises(ActiveRecord::DeadlineExceededError) do
+              connection.execute("SELECT 1")
+            end
+          end
+        end
+        assert_not_predicate connection, :connected?
+      ensure
+        connection&.disconnect!
+      end
+
+      test "a deadline exceeded while restoring referential integrity discards the connection" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        connection.connect!
+        deadline = ActiveSupport::Deadline.new(60)
+
+        ActiveSupport.with_deadline(deadline) do
+          connection.disable_referential_integrity do
+            # As after a failed statement: the cleanup has to verify the connection first.
+            connection.instance_variable_set(:@verified, false)
+            connection.instance_variable_set(:@last_activity, nil)
+            deadline.close
+          end
+        rescue ActiveRecord::DeadlineExceededError
+          # MySQL skips its cleanup on an inactive connection instead.
+        end
+
+        if current_adapter?(:PostgreSQLAdapter) && !connection.supports_enforced_foreign_keys?
+          # Its trigger path ignores the deadline.
+          assert_predicate connection, :connected?
+        else
+          assert_not_predicate connection, :connected?
+        end
+      ensure
+        connection&.disconnect!
+      end
+
+      test "a retry backoff past a nested deadline abandons the transaction" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        deadline = ActiveSupport::Deadline.new(60)
+        connection.define_singleton_method(:perform_query) do |raw_connection, intent|
+          if intent.processed_sql == "SELECT 42"
+            deadline.close
+            raise ActiveRecord::LockWaitTimeout, "lock wait timeout"
+          end
+          super(raw_connection, intent)
+        end
+
+        # The outer transaction has no deadline: only the nested one is exceeded.
+        assert_raises(ActiveRecord::DeadlineExceededError) do
+          connection.transaction do
+            connection.materialize_transactions
+            ActiveSupport.with_deadline(deadline) do
+              connection.execute("SELECT 42", allow_retry: true)
+            rescue ActiveRecord::DeadlineExceededError
+            end
+          end
+        end
+        assert_not_predicate connection, :connected?
+      ensure
+        connection&.disconnect!
+      end
+
+      test "a deadline exceeded by a start notification of the restore does not leave verify! with no connection" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        connection.define_singleton_method(:perform_query) do |raw_connection, intent|
+          raise ActiveRecord::DeadlineExceededError, "deadline" if intent.processed_sql == "SELECT 42"
+          super(raw_connection, intent)
+        end
+
+        assert_raises(ActiveRecord::DeadlineExceededError) do
+          connection.transaction do
+            connection.materialize_transactions
+            starts = 0
+            subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+              if event.payload[:connection].equal?(connection)
+                starts += 1
+                connection.execute("SELECT 42") if starts == 1
+              end
+            rescue ActiveRecord::DeadlineExceededError
+            end
+
+            connection.instance_variable_set(:@needs_reconnect, true)
+            begin
+              assert_raises(ActiveRecord::DeadlineExceededError) do
+                connection.send(:with_raw_connection, materialize_transactions: false) { |raw| flunk "yielded #{raw.inspect}" }
+              end
+            ensure
+              ActiveSupport::Notifications.unsubscribe(subscriber)
+            end
+            assert_equal 1, starts
+            assert_not_predicate connection, :verified?
+          end
+        end
+      ensure
+        connection&.disconnect!
+      end
+
       test "querying a connection marked for reconnect replaces it first" do
         previous_connection_id = connection_id_from_server(@connection)
         @connection.instance_variable_set(:@needs_reconnect, true)
@@ -1285,6 +1390,44 @@ module ActiveRecord
         assert_empty slow
       ensure
         connection&.disconnect!
+      end
+
+      test "backoff sleeps the delay while the executor deadline leaves time to retry" do
+        slept = nil
+        budget = ActiveRecord::ConnectionAdapters::RetryBudget.new(
+          retries: 5, deadline: nil, reconnectable: false, executor_deadline: ActiveSupport::Deadline.new(60),
+        )
+        3.times { budget.consume }
+
+        @connection.stub(:sleep, ->(duration) { slept = duration }) do
+          @connection.send(:backoff, budget)
+        end
+
+        assert_in_delta 0.3, slept
+      end
+
+      test "backoff raises rather than sleeping until the executor deadline" do
+        budget = ActiveRecord::ConnectionAdapters::RetryBudget.new(
+          retries: 5, deadline: nil, reconnectable: false, executor_deadline: ActiveSupport::Deadline.new(0.05),
+        )
+        3.times { budget.consume }
+
+        @connection.stub(:sleep, ->(_) { flunk "slept past the deadline" }) do
+          assert_raises(ActiveRecord::DeadlineExceededError) do
+            @connection.send(:backoff, budget)
+          end
+        end
+      end
+
+      test "backoff raises once the executor deadline is exceeded" do
+        budget = ActiveRecord::ConnectionAdapters::RetryBudget.new(
+          retries: 5, deadline: nil, reconnectable: false, executor_deadline: ActiveSupport::Deadline.new(-1),
+        )
+        budget.consume
+
+        assert_raises(ActiveRecord::DeadlineExceededError) do
+          @connection.send(:backoff, budget)
+        end
       end
 
       # A pooler can accept login and then drop the first real query. configure_connection

@@ -6,6 +6,7 @@ require "active_record/connection_adapters/abstract/schema_creation"
 require "active_support/concurrency/null_lock"
 require "active_support/concurrency/load_interlock_aware_monitor"
 require "active_support/concurrency/thread_monitor"
+require "active_support/deadline"
 require "arel/collectors/bind"
 require "arel/collectors/composite"
 require "arel/collectors/sql_string"
@@ -1035,7 +1036,7 @@ module ActiveRecord
               restorable = !restore_transactions || transaction_manager.restorable?
 
               if restorable && retryable_connection_error?(translated_exception) && budget.consume
-                backoff(budget.attempts_used)
+                backoff(budget)
                 retry
               end
 
@@ -1159,6 +1160,12 @@ module ActiveRecord
             # unverified, so the next commit reconnects while its transaction
             # is still on the stack.
             return if @needs_reconnect
+
+            # One that exceeds the deadline discards the connection instead.
+            unless connected?
+              transaction_manager.raise_if_aborted
+              raise ConnectionNotEstablished.new("The connection was discarded while restoring transactions", connection_pool: @pool)
+            end
           end
         end
 
@@ -1357,7 +1364,7 @@ module ActiveRecord
         return false unless retryable_failure?(exception, budget) && budget.consume
 
         if retryable_query_error?(exception)
-          backoff(budget.attempts_used)
+          backoff(budget)
         else
           budget.reconnect_consumed!
         end
@@ -1365,8 +1372,22 @@ module ActiveRecord
         true
       end
 
+      def abandon_connection(error) # :nodoc:
+        @lock.synchronize do
+          # A deadline is like a timeout, we can't reasonably ensure the
+          # connection was left in a clean state, so we disconnect!
+          transaction_manager.abandon!(error)
+          transactions = @transaction_manager
+          disconnect!
+          # Keep the abandoned transactions so their next query raises rather than autocommits.
+          @transaction_manager = transactions
+        end
+      end
+
       def downgrade_connection_after_error(exception) # :nodoc:
-        unless retryable_query_error?(exception)
+        if exception.is_a?(ActiveRecord::DeadlineExceededError)
+          abandon_connection(exception)
+        elsif !retryable_query_error?(exception)
           # Barring a known-retryable error inside the query (regardless of
           # whether we were in a _position_ to retry it), we should infer that
           # there's likely a real problem with the connection.
@@ -1489,11 +1510,12 @@ module ActiveRecord
             exception.is_a?(LockWaitTimeout)
         end
 
-        def build_retry_budget(allow_retry:, reconnectable:)
+        def build_retry_budget(allow_retry:, reconnectable:, deadline: nil)
           RetryBudget.new(
             retries: allow_retry ? connection_retries : 0,
             deadline: retry_deadline && Process.clock_gettime(Process::CLOCK_MONOTONIC) + retry_deadline,
-            reconnectable: reconnectable
+            reconnectable: reconnectable,
+            executor_deadline: deadline || ActiveSupport.deadline,
           )
         end
 
@@ -1507,6 +1529,7 @@ module ActiveRecord
               # A reconnect failed inside a transaction that cannot be
               # restored, and kept it: a new connection would be outside it.
               # A closed connection is left to the adapter, which raises on it.
+              transaction_manager.raise_if_aborted
               raise ConnectionNotEstablished.new(
                 "The connection was lost inside a transaction that cannot be restored",
                 connection_pool: @pool
@@ -1516,7 +1539,10 @@ module ActiveRecord
           self.materialize_transactions if materialize_transactions
 
           reconnectable = reconnect_can_restore_state?
-          verify! unless skip_verification?(allow_retry:, reconnectable:)
+          unless skip_verification?(allow_retry:, reconnectable:)
+            check_deadline!
+            verify!
+          end
           reconnectable
         end
 
@@ -1539,8 +1565,11 @@ module ActiveRecord
           end
         end
 
-        def backoff(counter)
-          sleep 0.1 * counter
+        def backoff(budget)
+          delay = 0.1 * budget.attempts_used
+          # The retry would be past the deadline by the time the delay is over.
+          deadline_exceeded! if budget.executor_deadline.exceeded?(minimum: delay)
+          sleep delay
         end
 
         def reconnect

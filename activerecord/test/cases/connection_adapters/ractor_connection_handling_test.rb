@@ -345,6 +345,13 @@ module ActiveRecord
             assert_equal real.high_precision_current_timestamp, conn.high_precision_current_timestamp
           end
 
+          def test_main_operations_do_not_freeze_the_deadline_of_the_caller
+            deadline = ActiveSupport::Deadline.new(60)
+            ActiveSupport.with_deadline(deadline) { RactorConnectionHandler::Proxy.main_operation { } }
+
+            assert_not_predicate deadline, :frozen?
+          end
+
           def test_caches_capability_lookups
             conn = proxy_connection
             calls = 0
@@ -822,6 +829,66 @@ module ActiveRecord
         end
 
         class WorkerRactorTest < RactorConnectionHandlingTest
+          # Executors can't run on a worker Ractor yet, so this stands in for one
+          # whose deadline only the worker sees, like a request it is serving.
+          WorkerOnlyExecutor = Data.define(:ends_at) do
+            def deadline
+              return ActiveSupport::Deadline::Null if Ractor.main?
+
+              ActiveSupport::Deadline.new(ends_at - Process.clock_gettime(Process::CLOCK_MONOTONIC))
+            end
+          end
+
+          def test_connection_checkout_respects_the_worker_deadline
+            outcome = with_worker_deadline(-1) do
+              on_ractor do
+                pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
+                pool.with_connection { "checked out" }
+              rescue => e
+                e.class.name
+              end
+            end
+
+            assert_equal "ActiveRecord::DeadlineExceededError", outcome
+          end
+
+          def test_query_past_the_worker_deadline_raises
+            outcome = with_worker_deadline(1) do
+              on_ractor do
+                pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
+                pool.with_connection do |conn|
+                  sleep ActiveSupport.deadline.remaining + 0.01
+                  conn.select_value("SELECT 1")
+                rescue => e
+                  e.class.name
+                end
+              end
+            end
+
+            assert_equal "ActiveRecord::DeadlineExceededError", outcome
+          end
+
+          def test_commit_past_the_worker_deadline_is_rolled_back
+            table = widgets_table
+            outcome = with_worker_deadline(1) do
+              on_ractor(table) do |widgets|
+                pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
+                pool.with_connection do |conn|
+                  conn.transaction do
+                    conn.insert(Arel.sql("INSERT INTO #{widgets} (name, price) VALUES ('late', 1)"))
+                    sleep ActiveSupport.deadline.remaining + 0.01
+                  end
+                  "committed"
+                rescue => e
+                  e.class.name
+                end
+              end
+            end
+
+            assert_equal "ActiveRecord::DeadlineExceededError", outcome
+            assert_equal 0, ActiveRecord::Base.lease_connection.select_value("SELECT COUNT(*) FROM #{widgets_table} WHERE name = 'late'")
+          end
+
           class WorkerRactorOnlyModel < ActiveRecord::Base
             self.table_name = "topics"
           end
@@ -1145,6 +1212,11 @@ module ActiveRecord
                 main_pool.with_connection { |connection| connection.select_value("SELECT * FROM nonexistent_ractor_table") }
               end
               error.cause.class.name.split("::").first
+            end
+
+            def with_worker_deadline(timeout, &block)
+              executor = WorkerOnlyExecutor.new(Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout)
+              ActiveSupport.with(executor: ActiveSupport::Ractors.make_shareable(executor), &block)
             end
         end
       end
