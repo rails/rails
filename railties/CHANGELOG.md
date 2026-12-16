@@ -1,3 +1,10 @@
+*   Run the tests in directories and globs passed to `bin/rails test` along with a test line.
+
+    `bin/rails test test/models/post_test.rb:5 test/controllers` loaded the tests in
+    `test/controllers` but didn't run them.
+
+    *Andy Wang*
+
 *   Fix `bin/rails test FILE:LINE` failing when the suite includes tests defined by `eval` or tests without a Ruby source location.
 
     *Andy Wang*
