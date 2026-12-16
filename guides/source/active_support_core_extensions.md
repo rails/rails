@@ -4180,7 +4180,7 @@ of years and returns the same date those many years ago:
 
 ```ruby
 date = Date.new(2026, 5, 5)
-date.years_ago(10) # => Sun, 05 May 2016
+date.years_ago(10) # => Thu, 05 May 2016
 ```
 
 The method [`years_since`][DateAndTime::Calculations#years_since] moves forward
@@ -4188,14 +4188,14 @@ in time:
 
 ```ruby
 date = Date.new(2026, 5, 5)
-date.years_since(10) # => Fri, 05 May 2036
+date.years_since(10) # => Mon, 05 May 2036
 ```
 
 If such a day does not exist, the last day of the corresponding month is
 returned:
 
 ```ruby
-Date.new(2024, 2, 29).years_ago(1)   # => Wed, 28 Feb 2023
+Date.new(2024, 2, 29).years_ago(1)   # => Tue, 28 Feb 2023
 Date.new(2024, 2, 29).years_since(2) # => Sat, 28 Feb 2026
 ```
 
@@ -4218,8 +4218,8 @@ The methods [`months_ago`][DateAndTime::Calculations#months_ago] and
 months:
 
 ```ruby
-Date.new(2026, 5, 5).months_ago(2)   # => Sun, 05 Mar 2026
-Date.new(2026, 5, 5).months_since(2) # => Sat, 05 Jul 2026
+Date.new(2026, 5, 5).months_ago(2)   # => Thu, 05 Mar 2026
+Date.new(2026, 5, 5).months_since(2) # => Sun, 05 Jul 2026
 ```
 
 If such a day does not exist, the last day of the corresponding month is
@@ -4311,7 +4311,7 @@ On `Date`, `advance` accepts `:years`, `:months`, `:weeks`, and `:days`:
 ```ruby
 d = Date.new(2026, 5, 5)
 d.advance(years: 1, weeks: 2)  # => Wed, 19 May 2027
-d.advance(months: 2, days: -2) # => Mon, 06 Jul 2026
+d.advance(months: 2, days: -2) # => Fri, 03 Jul 2026
 ```
 
 On `DateTime` and `Time`, `advance` accepts `:hours`, `:minutes`, and `:seconds`
@@ -4496,7 +4496,7 @@ returned:
 Time.local(2026, 7, 31).prev_quarter  # => 2026-04-30 00:00:00 +0000
 Time.local(2026, 5, 31).prev_quarter  # => 2026-02-28 00:00:00 +0000
 Time.local(2026, 10, 31).prev_quarter # => 2026-07-31 00:00:00 +0000
-Time.local(2026, 11, 30).next_quarter # => 2027-03-01 00:00:00 +0000
+Time.local(2026, 11, 30).next_quarter # => 2027-02-28 00:00:00 +0000
 ```
 
 `prev_quarter` is aliased to
