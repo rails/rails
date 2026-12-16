@@ -3,14 +3,6 @@
 module ActionDispatch
   # :stopdoc:
   module Journey
-    EMPTY_HASH = {}.freeze
-
-    ARRAY_CACHE = {} # rubocop:disable Style/MutableConstant
-
-    def self.dedup_array(array)
-      ARRAY_CACHE[array] ||= array.freeze
-    end
-
     class Route
       attr_reader :app, :path, :defaults, :name, :precedence, :constraints,
                   :internal, :scope_options, :ast, :source_location
@@ -136,7 +128,7 @@ module ActionDispatch
         @constraints = constraints
         @defaults    = defaults
         @required_defaults = nil
-        @_required_defaults = Journey.dedup_array(required_defaults)
+        @_required_defaults = required_defaults
         @required_parts    = nil
         @parts             = nil
         @precedence        = precedence
@@ -190,7 +182,7 @@ module ActionDispatch
       end
 
       def parts
-        @parts ||= Journey.dedup_array(segments.map(&:to_sym))
+        @parts ||= segments.map(&:to_sym)
       end
       alias :segment_keys :parts
 
@@ -199,7 +191,10 @@ module ActionDispatch
       end
 
       def required_parts
-        @required_parts ||= Journey.dedup_array(path.required_names.map(&:to_sym))
+        @required_parts ||= begin
+          required_parts = path.required_names.map(&:to_sym)
+          required_parts.empty? ? EMPTY_ARRAY : required_parts
+        end
       end
 
       def required_default?(key)

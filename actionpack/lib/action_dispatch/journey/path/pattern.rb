@@ -21,8 +21,7 @@ module ActionDispatch
           @separators   = separators
           @anchored     = anchored
 
-          @names          = Journey.dedup_array(ast.names)
-          @optional_names = nil
+          @names          = ast.names
           @required_names = nil
           @re             = nil
           @offsets        = nil
@@ -34,7 +33,6 @@ module ActionDispatch
 
         def eager_load!
           required_names
-          optional_names
           requirements_for_missing_keys_check
           offsets
           to_regexp
@@ -71,13 +69,16 @@ module ActionDispatch
         end
 
         def required_names
-          @required_names ||= Journey.dedup_array(names - optional_names)
+          @required_names ||= begin
+            optional_names = self.optional_names
+            optional_names.empty? ? names : names - optional_names
+          end
         end
 
         def optional_names
-          @optional_names ||= Journey.dedup_array(spec.find_all(&:group?).flat_map { |group|
+          spec.find_all(&:group?).flat_map { |group|
             group.find_all(&:symbol?)
-          }.map(&:name).uniq)
+          }.map(&:name).uniq
         end
 
         class AnchoredRegexp < Journey::Visitors::Visitor # :nodoc:
@@ -150,12 +151,12 @@ module ActionDispatch
           end
 
           def [](x)
-            idx = @offsets[x - 1] + x
+            idx = @offsets ? @offsets[x - 1] + x : x
             @match[idx]
           end
 
           def length
-            @offsets.length
+            @offsets ? @offsets.length : @names.length + 1
           end
 
           def post_match
@@ -201,6 +202,8 @@ module ActionDispatch
           end
 
           def offsets
+            return if @requirements.empty?
+
             @offsets ||= begin
               offsets = [0]
 
@@ -215,7 +218,7 @@ module ActionDispatch
                 end
               end
 
-              Journey.dedup_array(offsets)
+              offsets
             end
           end
       end
