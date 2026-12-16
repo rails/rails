@@ -51,6 +51,44 @@ module ApplicationTests
       assert_match "1 runs, 1 assertions, 0 failures", run_test_command("#{path}:3")
     end
 
+    def test_directory_mixed_with_a_line_filter
+      create_test_file :models, "foo"
+      create_test_file :controllers, "bar"
+      create_test_file "controllers/admin", "baz"
+
+      output = run_test_command("test/models/foo_test.rb:4 test/controllers")
+      assert_match "3 runs, 3 assertions, 0 failures", output
+    end
+
+    def test_glob_mixed_with_a_line_filter
+      create_test_file :models, "foo"
+      create_test_file :controllers, "bar"
+      create_test_file "controllers/admin", "baz"
+
+      output = run_test_command("test/{controllers,helpers}/*_test.rb test/models/foo_test.rb:4")
+      assert_match "2 runs, 2 assertions, 0 failures", output
+    end
+
+    def test_literal_paths_with_brackets_mixed_with_a_line_filter
+      create_test_file :models, "foo"
+      create_test_file "models/[ab]", "bar"
+      create_test_file "controllers/[cd]", "baz"
+
+      output = run_test_command("test/models/foo_test.rb:4 test/models/[ab]/bar_test.rb test/controllers/[cd]")
+      assert_match "3 runs, 3 assertions, 0 failures", output
+    end
+
+    def test_directory_mixed_with_a_line_filter_in_an_application_path_with_brackets
+      create_test_file :models, "foo"
+      create_test_file :controllers, "bar"
+      FileUtils.cp_r app_path, "#{app_path}[1]"
+
+      output = Dir.chdir("#{app_path}[1]") { `bin/rails test test/models/foo_test.rb:4 test/controllers` }
+      assert_match "2 runs, 2 assertions, 0 failures", output
+    ensure
+      FileUtils.rm_rf "#{app_path}[1]"
+    end
+
     def test_run_literal_directory_and_glob_with_brackets
       create_test_file "models/[ab]/nested", "literal"
       create_test_file "models/a/nested", "other"
