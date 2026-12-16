@@ -1016,7 +1016,7 @@ module ActionController
     # values. This includes the values from the root hash and from all nested
     # hashes and arrays. The keys are unchanged.
     def deep_transform_values!(&block)
-      @parameters = _deep_transform_values_in_object!(@parameters, &block)
+      @parameters = _deep_transform_values_in_object(@parameters, &block)
       self
     end
 
@@ -1329,23 +1329,6 @@ module ActionController
           end
         when Array
           object.map { |e| _deep_transform_values_in_object(e, &block) }
-        else
-          yield(object)
-        end
-      end
-
-      def _deep_transform_values_in_object!(object, &block)
-        case object
-        when Hash
-          object.transform_values! { |value| _deep_transform_values_in_object!(value, &block) }
-        when Parameters
-          if object.permitted?
-            object.to_h.deep_transform_values!(&block)
-          else
-            object.to_unsafe_h.deep_transform_values!(&block)
-          end
-        when Array
-          object.map! { |e| _deep_transform_values_in_object!(e, &block) }
         else
           yield(object)
         end

@@ -210,6 +210,24 @@ class ParametersMutatorsTest < ActiveSupport::TestCase
     assert_equal expected_hash, @params.to_hash
   end
 
+  test "deep_transform_values! doesn't change the hash the parameters were created from" do
+    request_parameters = { person: { name: "david" }, list: [{ name: "x" }] }.with_indifferent_access
+    params = ActionController::Parameters.new(request_parameters)
+    params.deep_transform_values!(&:upcase)
+
+    assert_equal({ "person" => { "name" => "DAVID" }, "list" => [{ "name" => "X" }] }, params.to_unsafe_h)
+    assert_equal({ "person" => { "name" => "david" }, "list" => [{ "name" => "x" }] }, request_parameters)
+  end
+
+  test "deep_transform_values! doesn't change a copy of the parameters" do
+    params = ActionController::Parameters.new(person: { name: "david" }, list: [{ name: "x" }])
+    copy = params.dup
+    params.deep_transform_values!(&:upcase)
+
+    assert_equal({ "person" => { "name" => "DAVID" }, "list" => [{ "name" => "X" }] }, params.to_unsafe_h)
+    assert_equal({ "person" => { "name" => "david" }, "list" => [{ "name" => "x" }] }, copy.to_unsafe_h)
+  end
+
   test "deep_transform_values transforms nested values" do
     original_hash = @params.to_unsafe_h
     @params.permit!
