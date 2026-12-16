@@ -1,3 +1,20 @@
+*   Raise `ActiveRecord::ActiveRecordError` when a thread or fiber uses a
+    connection while the thread or fiber that has it checked out is using it.
+
+    A connection must only be used by its owner, but nothing enforced it:
+    another thread could send queries into the owner's transaction, or
+    reconnect the connection under it, and the failures surfaced later as
+    unrelated errors (a `nil` type map, `IOError`, a rolled-back row that
+    stayed committed). The error names both threads; its backtrace points at
+    the code still holding a connection it doesn't own, for example a
+    reference kept after `clear_active_connections!` or `release_connection`.
+
+    Connections pinned by transactional tests are unaffected: with
+    `lock_threads` they still wait for each other, and without it they are
+    shared as before.
+
+    *Rafael Mendonça França*
+
 *   On MySQL, raise `ActiveRecord::TransactionAborted` for statements, nested
     transactions and commits in a transaction the database already rolled
     back, for example after a rescued deadlock. Before, they ran outside the

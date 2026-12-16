@@ -430,9 +430,14 @@ module ActiveRecord
         end
 
         # A nested pin keeps the lock an outer one installed: another thread
-        # may hold it mid-statement.
-        if lock_thread && connection.lock.equal?(ActiveSupport::Concurrency::NullLock)
+        # may hold it mid-statement. A pin without a lock shares the
+        # connection on purpose, so it turns the check for concurrent use off.
+        unlocked = connection.lock.equal?(ActiveSupport::Concurrency::NullLock) ||
+          connection.lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
+        if lock_thread && unlocked
           connection.lock_thread = ActiveSupport::IsolatedExecutionState.context
+        elsif !lock_thread && connection.lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
+          connection.lock_thread = false
         end
         connection.pinned = true
 
@@ -635,6 +640,9 @@ module ActiveRecord
             return if self.discarded?
             Reaper.discard_pool(self)
             @connections.each do |conn|
+              # In a forked child, a fiber of the parent that was inside the
+              # connection is still alive, and the check would raise.
+              conn.lock_thread = false if conn.lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
               conn.discard!
             end
             @connections = @available = @leases = nil

@@ -150,7 +150,11 @@ module ActiveRecord
             state.pinned_depth += 1
 
             connection = state.pinned_connection
-            connection.lock_thread = ActiveSupport::IsolatedExecutionState.context if lock_thread
+            if lock_thread
+              connection.lock_thread = ActiveSupport::IsolatedExecutionState.context
+            elsif connection.lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
+              connection.lock_thread = false
+            end
             connection.pinned = true
           rescue Exception
             unpin_main_connection!
