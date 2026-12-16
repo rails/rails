@@ -1809,6 +1809,44 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_predicate subclass, :attribute_methods_generated?
   end
 
+  test "STI subclasses use their superclass's attribute methods once they no longer differ" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+    end
+    subclass = Class.new(superclass) do
+      attr_readonly :body
+    end
+    subclass.define_attribute_methods
+    assert_includes subclass.send(:generated_attribute_methods).instance_methods(false), :body=
+
+    superclass.attr_readonly :body
+    comment = subclass.create!(post_id: 1, body: "Text")
+
+    assert_not_includes subclass.send(:generated_attribute_methods).instance_methods(false), :body=
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { comment.body = "Changed" }
+    assert_equal "Text", comment.body
+  end
+
+  test "STI subclasses call the attribute methods their superclass overrides" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+
+      def body
+        super.upcase
+      end
+    end
+    subclass = Class.new(superclass) do
+      def post_id
+        super + 1
+      end
+    end
+
+    comment = subclass.build(body: "Text", post_id: 1)
+    assert_equal "TEXT", comment.body
+    assert_equal 2, comment.post_id
+    assert_equal 1, superclass.build(post_id: 1).post_id
+  end
+
   test "STI subclasses that add attribute method patterns define their own attribute methods" do
     superclass = Class.new(ActiveRecord::Base) do
       self.table_name = "comments"

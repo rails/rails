@@ -224,13 +224,19 @@ module ActiveRecord
 
       def undefine_attribute_methods # :nodoc:
         GeneratedAttributeMethods::LOCK.synchronize do
-          super if @attribute_methods_generated
+          if @attribute_methods_generated
+            # Removed rather than undefined, so the methods an STI subclass
+            # doesn't generate again fall through to its parent's.
+            @generated_attribute_methods.module_eval do
+              remove_method(*instance_methods(false))
+            end
+          end
           @attribute_methods_generated = false
           @alias_attributes_mass_generated = false
-        end
 
-        subclasses.each do |subclass|
-          subclass.undefine_attribute_methods unless subclass.base_class?
+          subclasses.each do |subclass|
+            subclass.undefine_attribute_methods unless subclass.base_class?
+          end
         end
       end
 
