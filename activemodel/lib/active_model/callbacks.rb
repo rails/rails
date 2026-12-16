@@ -76,6 +76,9 @@ module ActiveModel
   # NOTE: Defining the same callback multiple times will overwrite previous callback definitions.
   #
   module Callbacks
+    AFTER_CALLBACK_CONDITION = ActiveSupport::Callbacks::Conditionals::Value.new { |v| v != false }
+    private_constant :AFTER_CALLBACK_CONDITION
+
     def self.extended(base) # :nodoc:
       base.class_eval do
         include ActiveSupport::Callbacks
@@ -163,10 +166,7 @@ module ActiveModel
         klass.define_singleton_method("after_#{callback}") do |*args, **options, &block|
           options.assert_valid_keys(:if, :unless, :prepend)
           options[:prepend] = true
-          conditional = ActiveSupport::Callbacks::Conditionals::Value.new { |v|
-            v != false
-          }
-          options[:if] = Array(options[:if]) + [conditional]
+          options[:if] = Array(options[:if]) + [AFTER_CALLBACK_CONDITION]
           set_callback(:"#{callback}", :after, *args, options, &block)
         end
       end
