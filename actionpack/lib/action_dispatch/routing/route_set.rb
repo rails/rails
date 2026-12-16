@@ -5,6 +5,7 @@ require "active_support/core_ext/object/to_query"
 require "active_support/core_ext/module/redefine_method"
 require "active_support/core_ext/module/remove_method"
 require "active_support/core_ext/array/extract_options"
+require "active_support/hash_with_indifferent_access"
 require "action_controller/metal/exceptions"
 require "action_dispatch/routing/endpoint"
 
@@ -262,6 +263,9 @@ module ActionDispatch
               def optimizable_options?(inner_options)
                 return true if inner_options.nil?
                 return false unless @options_optimizable
+                # The general path adds a format with a string key to the query string.
+                # Indifferent access, as in permitted params, would also find it here.
+                return false if inner_options.is_a?(ActiveSupport::HashWithIndifferentAccess) && inner_options.key?(:format)
                 return @format_optimizable && inner_options[:format] if sole_format?(inner_options)
 
                 !inner_options.any? do |key, value|
