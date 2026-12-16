@@ -157,33 +157,38 @@ module ActiveRecord
           return unless pending?
 
           @pool.with_connection do |connection|
-            return unless @mutex.try_lock
-            previous_instrumenter = ActiveSupport::IsolatedExecutionState[:active_record_instrumenter]
-            begin
-              if pending?
-                if connection.sql_notifications?
-                  @event_buffer = EventBuffer.new(self, ActiveSupport::Notifications.instrumenter)
-                  ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = @event_buffer
-                end
+            # The lock of a pinned connection is a real one, and a thread that holds
+            # it may be waiting for the mutex: take it first, and never wait for the
+            # mutex while holding it.
+            connection.lock.synchronize do
+              return unless @mutex.try_lock
+              previous_instrumenter = ActiveSupport::IsolatedExecutionState[:active_record_instrumenter]
+              begin
+                if pending?
+                  if connection.sql_notifications?
+                    @event_buffer = EventBuffer.new(self, ActiveSupport::Notifications.instrumenter)
+                    ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = @event_buffer
+                  end
 
-                @adapter = connection
-                @ran_async = true
-                run_query!
-                pump_retries
-                cast_before_release
-                # Finish the log of a failure here, with the mutex and on the thread
-                # that holds the connection, rather than in its checkin.
-                finish_log(exception: @error) if @error
+                  @adapter = connection
+                  @ran_async = true
+                  run_query!
+                  pump_retries
+                  cast_before_release
+                  # Finish the log of a failure here, with the mutex and on the thread
+                  # that holds the connection, rather than in its checkin.
+                  finish_log(exception: @error) if @error
+                end
+              rescue => error
+                # execute_intent may have finalized the intent already: nobody can
+                # deliver to it any more, so nobody may run it again.
+                @error = error
+                @raw_result_available = true
+                finish_log(exception: error) if @adapter
+              ensure
+                ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = previous_instrumenter
+                @mutex.unlock
               end
-            rescue => error
-              # execute_intent may have finalized the intent already: nobody can
-              # deliver to it any more, so nobody may run it again.
-              @error = error
-              @raw_result_available = true
-              finish_log(exception: error) if @adapter
-            ensure
-              ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = previous_instrumenter
-              @mutex.unlock
             end
           end
         end

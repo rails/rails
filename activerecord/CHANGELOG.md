@@ -1,3 +1,11 @@
+*   Fix a deadlock in transactional tests when an asynchronous query is read
+    inside a `transaction` block while the async executor is starting it.
+
+    The executor now takes the connection's lock before the query's own lock,
+    the same order the reading thread uses.
+
+    *Rafael Mendonça França*
+
 *   Fix a pinned connection staying connected when an interrupt such as
     `Timeout.timeout` or `Thread#raise` lands while it is thrown away.
 
