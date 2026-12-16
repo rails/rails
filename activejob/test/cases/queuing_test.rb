@@ -4,6 +4,7 @@ require "helper"
 require "jobs/hello_job"
 require "jobs/enqueue_error_job"
 require "jobs/multiple_kwargs_job"
+require "active_support/core_ext/integer/time"
 require "active_support/core_ext/numeric/time"
 require "minitest/mock"
 
@@ -39,6 +40,29 @@ class QueuingTest < ActiveSupport::TestCase
     assert_equal Time.utc(2014, 1, 1), job.scheduled_at
   rescue NotImplementedError
     pass
+  end
+
+  test "set with a calendar duration wait schedules the job by the calendar" do
+    travel_to Time.utc(2026, 1, 15, 12) do
+      assert_equal Time.utc(2026, 2, 15, 12), HelloJob.new.set(wait: 1.month).scheduled_at
+      assert_equal Time.utc(2027, 1, 15, 12), HelloJob.new.set(wait: 1.year).scheduled_at
+    end
+  end
+
+  test "set with a day wait schedules the job by the calendar across a DST change" do
+    Time.use_zone("America/New_York") do
+      travel_to Time.zone.local(2026, 3, 7, 12) do
+        assert_equal Time.zone.local(2026, 3, 8, 12), HelloJob.new.set(wait: 1.day).scheduled_at
+      end
+    end
+  end
+
+  test "set with a numeric wait schedules the job that many seconds later" do
+    travel_to Time.utc(2026, 1, 15, 12) do
+      assert_equal Time.utc(2026, 1, 15, 12, 0, 10), HelloJob.new.set(wait: 10).scheduled_at
+      assert_equal Time.utc(2026, 1, 15, 12, 0, 2.5), HelloJob.new.set(wait: 2.5).scheduled_at
+      assert_equal Time.utc(2026, 1, 15, 12, 5), HelloJob.new.set(wait: 5.minutes).scheduled_at
+    end
   end
 
   test "job is yielded to block after enqueue with successfully_enqueued property set" do
