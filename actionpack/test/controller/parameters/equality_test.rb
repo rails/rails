@@ -48,14 +48,14 @@ class ParametersAccessorsTest < ActiveSupport::TestCase
 
   test "has_value? converts hashes to parameters" do
     params = ActionController::Parameters.new(foo: { bar: "baz" })
-    assert params.has_value?("bar" => "baz")
+    assert_true params.has_value?("bar" => "baz")
     params[:foo] # converts value to AC::Params
-    assert params.has_value?("bar" => "baz")
+    assert_true params.has_value?("bar" => "baz")
   end
 
   test "has_value? works with parameters" do
     params = ActionController::Parameters.new(foo: { bar: "baz" })
-    assert params.has_value?(ActionController::Parameters.new("bar" => "baz"))
+    assert_true params.has_value?(ActionController::Parameters.new("bar" => "baz"))
   end
 
   test "deconstruct_keys works with parameters" do

@@ -7,18 +7,22 @@ require "uri"
 module ActionMailbox
   class Relayer
     class Result < Struct.new(:status_code, :message)
+      #: () -> bool
       def success?
         !failure?
       end
 
+      #: () -> bool
       def failure?
         transient_failure? || permanent_failure?
       end
 
+      #: () -> bool
       def transient_failure?
         status_code.start_with?("4.")
       end
 
+      #: () -> bool
       def permanent_failure?
         status_code.start_with?("5.")
       end

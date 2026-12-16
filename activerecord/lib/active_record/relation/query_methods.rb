@@ -1492,6 +1492,7 @@ module ActiveRecord
     # # => true
     # ```
     #
+    #: (ActiveRecord::Relation) -> bool
     def structurally_compatible?(other)
       structurally_incompatible_values_for(other).empty?
     end

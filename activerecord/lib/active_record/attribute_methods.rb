@@ -330,7 +330,7 @@ module ActiveRecord
         end.freeze
       end
 
-      # Returns true if the given attribute exists, otherwise false.
+      # Returns `true` if the given attribute exists, otherwise `false`.
       #
       # ```
       # class Person < ActiveRecord::Base
@@ -342,6 +342,8 @@ module ActiveRecord
       # Person.has_attribute?(:age)       # => true
       # Person.has_attribute?(:nothing)   # => false
       # ```
+      #
+      #: (Symbol | String) -> bool
       def has_attribute?(attr_name)
         attr_name = attr_name.to_s
         attr_name = attribute_aliases[attr_name] || attr_name
@@ -426,6 +428,8 @@ module ActiveRecord
     # person.has_attribute?('age')     # => true
     # person.has_attribute?(:nothing)  # => false
     # ```
+    #
+    #: (Symbol | String) -> bool
     def has_attribute?(attr_name)
       attr_name = resolve_alias(attr_name.to_s)
       @attributes.key?(attr_name)
@@ -504,6 +508,8 @@ module ActiveRecord
     # task.attribute_present?(:title)   # => true
     # task.attribute_present?(:is_done) # => true
     # ```
+    #
+    #: (Symbol | String) -> bool
     def attribute_present?(attr_name)
       value = read_attribute(attr_name)
       !value.nil? && !(value.respond_to?(:empty?) && value.empty?)

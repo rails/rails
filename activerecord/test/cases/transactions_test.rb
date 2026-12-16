@@ -1419,13 +1419,13 @@ class TransactionTest < ActiveRecord::TestCase
     transaction = ActiveRecord::ConnectionAdapters::TransactionManager.new(connection).begin_transaction
 
     assert_predicate transaction, :open?
-    assert_not_predicate transaction.state, :rolledback?
-    assert_not_predicate transaction.state, :committed?
+    assert_false transaction.state.rolledback?
+    assert_false transaction.state.committed?
 
     transaction.rollback
 
-    assert_predicate transaction.state, :rolledback?
-    assert_not_predicate transaction.state, :committed?
+    assert_true transaction.state.rolledback?
+    assert_false transaction.state.committed?
   end
 
   def test_transactions_state_from_commit
@@ -1433,13 +1433,13 @@ class TransactionTest < ActiveRecord::TestCase
     transaction = ActiveRecord::ConnectionAdapters::TransactionManager.new(connection).begin_transaction
 
     assert_predicate transaction, :open?
-    assert_not_predicate transaction.state, :rolledback?
-    assert_not_predicate transaction.state, :committed?
+    assert_false transaction.state.rolledback?
+    assert_false transaction.state.committed?
 
     transaction.commit
 
-    assert_not_predicate transaction.state, :rolledback?
-    assert_predicate transaction.state, :committed?
+    assert_false transaction.state.rolledback?
+    assert_true transaction.state.committed?
   end
 
   def test_mark_transaction_state_as_committed
@@ -1476,7 +1476,7 @@ class TransactionTest < ActiveRecord::TestCase
 
     state.full_commit!
     assert_deprecated(/fully_committed\?/, ActiveRecord.deprecator) do
-      assert_predicate state, :fully_committed?
+      assert_true state.fully_committed?
     end
     assert_deprecated(/completed\?/, ActiveRecord.deprecator) do
       assert_predicate state, :fully_completed?
@@ -1484,7 +1484,7 @@ class TransactionTest < ActiveRecord::TestCase
 
     state.full_rollback!
     assert_deprecated(/fully_rolledback\?/, ActiveRecord.deprecator) do
-      assert_predicate state, :fully_rolledback?
+      assert_true state.fully_rolledback?
     end
   end
 

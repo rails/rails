@@ -257,7 +257,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       @user.highlights.attach old_blobs
 
       @user.highlights = []
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
 
       perform_enqueued_jobs do
         @user.highlights.attach create_blob(filename: "whenever.jpg"), create_blob(filename: "wherever.jpg")
@@ -276,7 +276,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     @user.vlogs.attach create_blob(filename: "funky.mp4"), create_blob(filename: "town.mp4")
 
     @user.vlogs = []
-    assert_not @user.vlogs.attached?
+    assert_false @user.vlogs.attached?
 
     assert_no_enqueued_jobs only: ActiveStorage::PurgeJob do
       @user.vlogs.attach create_blob(filename: "whenever.mp4"), create_blob(filename: "wherever.mp4")
@@ -389,7 +389,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
         end
       end
 
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
     end
   end
 
@@ -401,7 +401,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
         @user.update! vlogs: []
       end
 
-      assert_not @user.vlogs.attached?
+      assert_false @user.vlogs.attached?
     end
   end
 
@@ -537,13 +537,13 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
   test "detaching" do
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       @user.highlights.attach blobs
-      assert_predicate @user.highlights, :attached?
+      assert_true @user.highlights.attached?
 
       perform_enqueued_jobs do
         @user.highlights.detach
       end
 
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
       assert ActiveStorage::Blob.exists?(blobs.first.id)
       assert ActiveStorage::Blob.exists?(blobs.second.id)
       assert ActiveStorage::Blob.service.exist?(blobs.first.key)
@@ -555,13 +555,13 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       user = User.new
       user.highlights.attach blobs
-      assert_predicate user.highlights, :attached?
+      assert_true user.highlights.attached?
 
       perform_enqueued_jobs do
         user.highlights.detach
       end
 
-      assert_not user.highlights.attached?
+      assert_false user.highlights.attached?
       assert ActiveStorage::Blob.exists?(blobs.first.id)
       assert ActiveStorage::Blob.exists?(blobs.second.id)
       assert ActiveStorage::Blob.service.exist?(blobs.first.key)
@@ -572,12 +572,12 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
   test "purging" do
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       @user.highlights.attach blobs
-      assert_predicate @user.highlights, :attached?
+      assert_true @user.highlights.attached?
 
       assert_changes -> { @user.updated_at } do
         @user.highlights.purge
       end
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert_not ActiveStorage::Blob.exists?(blobs.second.id)
       assert_not ActiveStorage::Blob.service.exist?(blobs.first.key)
@@ -592,15 +592,15 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       create_blob(filename: "worm.jpg")
     ].tap do |blobs|
       @user.highlights.attach blobs
-      assert_predicate @user.highlights, :attached?
+      assert_true @user.highlights.attached?
 
       another_user = User.create!(name: "John")
       shared_blobs = [blobs.second, blobs.third]
       another_user.highlights.attach shared_blobs
-      assert_predicate another_user.highlights, :attached?
+      assert_true another_user.highlights.attached?
 
       @user.highlights.purge
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
 
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert ActiveStorage::Blob.exists?(blobs.second.id)
@@ -616,12 +616,12 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       user = User.new
       user.highlights.attach blobs
-      assert_predicate user.highlights, :attached?
+      assert_true user.highlights.attached?
 
       attachments = user.highlights.attachments
       user.highlights.purge
 
-      assert_not user.highlights.attached?
+      assert_false user.highlights.attached?
       assert attachments.all?(&:destroyed?)
       blobs.each do |blob|
         assert_not ActiveStorage::Blob.exists?(blob.id)
@@ -655,7 +655,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
   test "purging later" do
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       @user.highlights.attach blobs
-      assert_predicate @user.highlights, :attached?
+      assert_true @user.highlights.attached?
 
       perform_enqueued_jobs do
         assert_changes -> { @user.updated_at } do
@@ -663,7 +663,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
         end
       end
 
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert_not ActiveStorage::Blob.exists?(blobs.second.id)
       assert_not ActiveStorage::Blob.service.exist?(blobs.first.key)
@@ -678,18 +678,18 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       create_blob(filename: "worm.jpg")
     ].tap do |blobs|
       @user.highlights.attach blobs
-      assert_predicate @user.highlights, :attached?
+      assert_true @user.highlights.attached?
 
       another_user = User.create!(name: "John")
       shared_blobs = [blobs.second, blobs.third]
       another_user.highlights.attach shared_blobs
-      assert_predicate another_user.highlights, :attached?
+      assert_true another_user.highlights.attached?
 
       perform_enqueued_jobs do
         @user.highlights.purge_later
       end
 
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert ActiveStorage::Blob.exists?(blobs.second.id)
       assert ActiveStorage::Blob.exists?(blobs.third.id)
@@ -704,13 +704,13 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       user = User.new
       user.highlights.attach blobs
-      assert_predicate user.highlights, :attached?
+      assert_true user.highlights.attached?
 
       perform_enqueued_jobs do
         user.highlights.purge_later
       end
 
-      assert_not user.highlights.attached?
+      assert_false user.highlights.attached?
       blobs.each do |blob|
         assert_not ActiveStorage::Blob.exists?(blob.id)
         assert_not ActiveStorage::Blob.service.exist?(blob.key)
@@ -759,10 +759,10 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
 
   test "clearing change on reload" do
     @user.highlights = [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ]
-    assert_predicate @user.highlights, :attached?
+    assert_true @user.highlights.attached?
 
     @user.reload
-    assert_not @user.highlights.attached?
+    assert_false @user.highlights.attached?
   end
 
   test "overriding attached reader" do
@@ -981,7 +981,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       highlights_attachments_attributes: [{ id: attachment_id, _destroy: true }]
     )
 
-    assert_predicate @user.reload.highlights, :attached?
+    assert_true @user.reload.highlights.attached?
     assert_equal 1, @user.highlights.count
     assert_equal "racecar.jpg", @user.highlights.blobs.first.filename.to_s
   end
@@ -1018,6 +1018,6 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
   test "preserves attachment changes when using STI" do
     user = User.new(name: "John", highlights: [create_blob(filename: "funky.jpg")])
     special_user = user.becomes(SpecialUser)
-    assert_predicate special_user.highlights, :attached?
+    assert_true special_user.highlights.attached?
   end
 end

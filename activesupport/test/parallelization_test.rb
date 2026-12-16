@@ -107,7 +107,7 @@ class ParallelizationTest < ActiveSupport::TestCase
 
     sleep 0.5
 
-    assert server.active_workers?
+    assert_true server.active_workers?
 
     worker_pids = parallelization.instance_variable_get(:@worker_pool)
     Process.kill("KILL", worker_pids.first)
@@ -118,7 +118,7 @@ class ParallelizationTest < ActiveSupport::TestCase
       assert_raises(RuntimeError) { parallelization.shutdown }
     end
     assert_includes error.message, "worker exited unexpectedly"
-    assert_not server.active_workers?
+    assert_false server.active_workers?
   end
 
   test "shutdown handles workers that die during server shutdown" do
@@ -144,7 +144,7 @@ class ParallelizationTest < ActiveSupport::TestCase
     parallelization.instance_variable_set(:@worker_pool, [worker_pid])
 
     sleep 0.25
-    assert server.active_workers?
+    assert_true server.active_workers?
 
     # Schedule the kill AFTER shutdown begins, so the initial WNOHANG sweep
     # in Parallelization#shutdown finds the worker still alive
@@ -157,7 +157,7 @@ class ParallelizationTest < ActiveSupport::TestCase
       assert_raises(RuntimeError) { parallelization.shutdown }
     end
     assert_includes error.message, "SIGKILL"
-    assert_not server.active_workers?
+    assert_false server.active_workers?
   end
 
   test "shutdown handles workers that die with tests left in their queue" do

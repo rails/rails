@@ -90,7 +90,7 @@ class ActiveStorage::Representations::RedirectControllerWithPreviewsTest < Actio
       signed_blob_id: @blob.signed_id,
       variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
 
-    assert_predicate @blob.preview_image, :attached?
+    assert_true @blob.preview_image.attached?
     assert_redirected_to(/report\.png/)
     follow_redirect!
     assert_match(/^inline/, response.headers["Content-Disposition"])
@@ -169,7 +169,7 @@ class ActiveStorage::Representations::RedirectControllerWithPreviewsWithStrictLo
         variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
     end
 
-    assert_predicate @blob.preview_image, :attached?
+    assert_true @blob.preview_image.attached?
     assert_redirected_to(/report\.png/)
     follow_redirect!
     assert_match(/^inline/, response.headers["Content-Disposition"])

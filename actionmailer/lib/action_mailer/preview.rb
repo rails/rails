@@ -102,6 +102,8 @@ module ActionMailer
       end
 
       # Returns `true` if the email exists.
+      #
+      #: (String) -> bool
       def email_exists?(email)
         emails.include?(email)
       end

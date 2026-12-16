@@ -141,6 +141,8 @@ module ActiveRecord
 
       # Returns whether the class is a base class.
       # See #base_class for more information.
+      #
+      #: () -> bool
       def base_class?
         base_class == self
       end
@@ -193,6 +195,8 @@ module ActiveRecord
       attr_accessor :abstract_class
 
       # Returns whether this class is an abstract class or not.
+      #
+      #: () -> bool
       def abstract_class?
         @abstract_class == true
       end

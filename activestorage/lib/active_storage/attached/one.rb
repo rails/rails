@@ -95,6 +95,8 @@ module ActiveStorage
     #
     # User.new.avatar.attached? # => false
     # ```
+    #
+    #: () -> bool
     def attached?
       attachment.present?
     end

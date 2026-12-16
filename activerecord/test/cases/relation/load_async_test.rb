@@ -16,36 +16,36 @@ module ActiveRecord
     def test_scheduled?
       deferred_posts = Post.where(author_id: 1).load_async
       if in_memory_db?
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
       else
-        assert_predicate deferred_posts, :scheduled?
+        assert_true deferred_posts.scheduled?
       end
       assert_predicate deferred_posts, :loaded?
       deferred_posts.to_a
-      assert_not_predicate deferred_posts, :scheduled?
+      assert_false deferred_posts.scheduled?
     end
 
     def test_null_scheduled?
       deferred_null_posts = Post.none.load_async
       if in_memory_db?
-        assert_not_predicate deferred_null_posts, :scheduled?
+        assert_false deferred_null_posts.scheduled?
       else
-        assert_predicate deferred_null_posts, :scheduled?
+        assert_true deferred_null_posts.scheduled?
       end
       assert_predicate deferred_null_posts, :loaded?
       deferred_null_posts.to_a
-      assert_not_predicate deferred_null_posts, :scheduled?
+      assert_false deferred_null_posts.scheduled?
     end
 
     def test_reset
       deferred_posts = Post.where(author_id: 1).load_async
       if in_memory_db?
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
       else
-        assert_predicate deferred_posts, :scheduled?
+        assert_true deferred_posts.scheduled?
       end
       deferred_posts.reset
-      assert_not_predicate deferred_posts, :scheduled?
+      assert_false deferred_posts.scheduled?
     end
 
     unless in_memory_db?
@@ -66,7 +66,7 @@ module ActiveRecord
         post = Post.first
 
         deferred_comments = post.comments.load_async
-        assert_predicate deferred_comments, :scheduled?
+        assert_true deferred_comments.scheduled?
 
         wait_for_async_query
         events = capture_notifications("sql.active_record") do
@@ -81,7 +81,7 @@ module ActiveRecord
         post = Post.first
 
         deferred_categories = post.scategories.load_async
-        assert_predicate deferred_categories, :scheduled?
+        assert_true deferred_categories.scheduled?
 
         wait_for_async_query
         events = capture_notifications("sql.active_record") do
@@ -149,9 +149,9 @@ module ActiveRecord
         Post.where(author_id: 1).update_all(title: "In Transaction")
         posts = Post.where(author_id: 1).load_async
         if in_memory_db?
-          assert_not_predicate posts, :scheduled?
+          assert_false posts.scheduled?
         else
-          assert_predicate posts, :scheduled?
+          assert_true posts.scheduled?
         end
         assert_predicate posts, :loaded?
         raise ActiveRecord::Rollback
@@ -239,9 +239,9 @@ module ActiveRecord
       wait_for_async_query
 
       if in_memory_db?
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
       else
-        assert_predicate deferred_posts, :scheduled?
+        assert_true deferred_posts.scheduled?
       end
 
       assert_equal expected_records, deferred_posts.to_a
@@ -317,17 +317,17 @@ module ActiveRecord
 
       def test_scheduled?
         deferred_posts = Post.where(author_id: 1).load_async
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
         assert_predicate deferred_posts, :loaded?
         deferred_posts.to_a
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
       end
 
       def test_reset
         deferred_posts = Post.where(author_id: 1).load_async
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
         deferred_posts.reset
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
       end
 
       def test_simple_query
@@ -354,7 +354,7 @@ module ActiveRecord
         Post.transaction do
           Post.where(author_id: 1).update_all(title: "In Transaction")
           posts = Post.where(author_id: 1).load_async
-          assert_not_predicate posts, :scheduled?
+          assert_false posts.scheduled?
           assert_predicate posts, :loaded?
           raise ActiveRecord::Rollback
         end
@@ -376,7 +376,7 @@ module ActiveRecord
 
         deferred_posts = Post.where(author_id: 1).eager_load(:comments).load_async
 
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
 
         assert_equal expected_records, deferred_posts.to_a
         assert_queries_count(0) do
@@ -459,17 +459,17 @@ module ActiveRecord
 
       def test_scheduled?
         deferred_posts = Post.where(author_id: 1).load_async
-        assert_predicate deferred_posts, :scheduled?
+        assert_true deferred_posts.scheduled?
         assert_predicate deferred_posts, :loaded?
         deferred_posts.to_a
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
       end
 
       def test_reset
         deferred_posts = Post.where(author_id: 1).load_async
-        assert_predicate deferred_posts, :scheduled?
+        assert_true deferred_posts.scheduled?
         deferred_posts.reset
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
       end
 
       def test_simple_query
@@ -497,7 +497,7 @@ module ActiveRecord
         Post.transaction do
           Post.where(author_id: 1).update_all(title: "In Transaction")
           posts = Post.where(author_id: 1).load_async
-          assert_predicate posts, :scheduled?
+          assert_true posts.scheduled?
           assert_predicate posts, :loaded?
           raise ActiveRecord::Rollback
         end
@@ -562,7 +562,7 @@ module ActiveRecord
         deferred_posts = Post.where(author_id: 1).eager_load(:comments).load_async
         wait_for_async_query
 
-        assert_predicate deferred_posts, :scheduled?
+        assert_true deferred_posts.scheduled?
 
         assert_equal expected_records, deferred_posts.to_a
         assert_queries_count(0) do
@@ -640,13 +640,13 @@ module ActiveRecord
 
       def test_scheduled?
         deferred_posts = Post.where(author_id: 1).load_async
-        assert_predicate deferred_posts, :scheduled?
+        assert_true deferred_posts.scheduled?
         assert_predicate deferred_posts, :loaded?
         deferred_posts.to_a
-        assert_not_predicate deferred_posts, :scheduled?
+        assert_false deferred_posts.scheduled?
 
         deferred_dogs = OtherDog.where(id: 1).load_async
-        assert_not_predicate deferred_dogs, :scheduled?
+        assert_false deferred_dogs.scheduled?
         assert_predicate deferred_dogs, :loaded?
       end
 

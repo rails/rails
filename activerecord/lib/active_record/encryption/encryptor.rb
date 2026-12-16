@@ -76,6 +76,8 @@ module ActiveRecord
       end
 
       # Returns whether the text is encrypted or not.
+      #
+      #: (untyped) -> bool
       def encrypted?(text)
         deserialize_message(text)
         true

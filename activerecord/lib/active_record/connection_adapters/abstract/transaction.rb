@@ -21,18 +21,22 @@ module ActiveRecord
         @state
       end
 
+      #: () -> bool
       def committed?
         @state == :committed || @state == :fully_committed
       end
 
+      #: () -> bool
       def fully_committed?
         @state == :fully_committed
       end
 
+      #: () -> bool
       def rolledback?
         @state == :rolledback || @state == :fully_rolledback
       end
 
+      #: () -> bool
       def fully_rolledback?
         @state == :fully_rolledback
       end

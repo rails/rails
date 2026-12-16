@@ -55,6 +55,7 @@ module ActiveSupport
           @queue.clear
         end
 
+        #: () -> bool
         def pending?
           !@queue.empty?
         end

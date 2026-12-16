@@ -22,7 +22,7 @@ class ActiveStorage::VideoTagTest < ActionView::TestCase
   test "error when attachment's empty" do
     @user = User.create!(name: "DHH")
 
-    assert_not_predicate @user.intro_video, :attached?
+    assert_false @user.intro_video.attached?
     assert_raises(ArgumentError) { video_tag(@user.intro_video) }
   end
 

@@ -1232,8 +1232,10 @@ module ActiveRecord
       end
     end
 
-    # Returns <tt>true</tt> if the relation was scheduled on the background
+    # Returns `true` if the relation was scheduled on the background
     # thread pool.
+    #
+    #: () -> bool
     def scheduled?
       !!@future_result
     end

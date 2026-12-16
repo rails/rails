@@ -438,6 +438,7 @@ module ActiveRecord
       connection_class_for_self.instance_variable_get(:@shard_keys) || []
     end
 
+    #: () -> bool
     def sharded?
       shard_keys.any?
     end

@@ -64,21 +64,21 @@ class CaptureHelperTest < ActionView::TestCase
   end
 
   def test_content_for_with_multiple_calls
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     content_for :title, "foo"
     content_for :title, :bar
     assert_equal "foobar", content_for(:title)
   end
 
   def test_content_for_with_multiple_calls_and_flush
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     content_for :title, "foo"
     content_for :title, :bar, flush: true
     assert_equal "bar", content_for(:title)
   end
 
   def test_content_for_with_block
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     content_for :title do
       output_buffer << "foo"
       output_buffer << "bar"
@@ -88,7 +88,7 @@ class CaptureHelperTest < ActionView::TestCase
   end
 
   def test_content_for_with_block_and_multiple_calls_with_flush
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     content_for :title do
       "foo"
     end
@@ -99,7 +99,7 @@ class CaptureHelperTest < ActionView::TestCase
   end
 
   def test_content_for_with_block_and_multiple_calls_with_flush_nil_content
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     content_for :title do
       "foo"
     end
@@ -110,7 +110,7 @@ class CaptureHelperTest < ActionView::TestCase
   end
 
   def test_content_for_with_block_and_multiple_calls_without_flush
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     content_for :title do
       "foo"
     end
@@ -121,7 +121,7 @@ class CaptureHelperTest < ActionView::TestCase
   end
 
   def test_content_for_with_whitespace_block
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     content_for :title, "foo"
     content_for :title do
       output_buffer << "  \n  "
@@ -132,7 +132,7 @@ class CaptureHelperTest < ActionView::TestCase
   end
 
   def test_content_for_with_whitespace_block_and_flush
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     content_for :title, "foo"
     content_for :title, flush: true do
       output_buffer << "  \n  "
@@ -143,7 +143,7 @@ class CaptureHelperTest < ActionView::TestCase
   end
 
   def test_content_for_returns_nil_when_writing
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     assert_nil content_for(:title, "foo")
     assert_nil content_for(:title) { output_buffer << "bar"; nil }
     assert_nil content_for(:title) { output_buffer << "  \n  "; nil }
@@ -159,14 +159,14 @@ class CaptureHelperTest < ActionView::TestCase
   end
 
   def test_content_for_question_mark
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     content_for :title, "title"
-    assert content_for?(:title)
-    assert_not content_for?(:something_else)
+    assert_true content_for?(:title)
+    assert_false content_for?(:something_else)
   end
 
   def test_content_for_should_be_html_safe_after_flush_empty
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     content_for :title do
       content_tag(:p, "title")
     end
@@ -179,9 +179,9 @@ class CaptureHelperTest < ActionView::TestCase
   end
 
   def test_provide
-    assert_not content_for?(:title)
+    assert_false content_for?(:title)
     provide :title, "hi"
-    assert content_for?(:title)
+    assert_true content_for?(:title)
     assert_equal "hi", content_for(:title)
     provide :title, "<p>title</p>"
     assert_equal "hi&lt;p&gt;title&lt;/p&gt;", content_for(:title)

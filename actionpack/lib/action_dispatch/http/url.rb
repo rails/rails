@@ -397,6 +397,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'HTTP_HOST' => 'example.com:8080'
       #     req.standard_port? # => false
+      #
+      #: () -> bool
       def standard_port?
         port == standard_port
       end
