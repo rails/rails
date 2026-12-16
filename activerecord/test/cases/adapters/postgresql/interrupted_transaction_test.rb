@@ -270,7 +270,7 @@ module ActiveRecord
       def terminate(pid)
         @connection.execute("SELECT pg_terminate_backend(#{pid.to_i})")
         wait_for(message: "the backend never ended") do
-          @connection.select_value("SELECT pg_stat_clear_snapshot()")
+          @connection.execute("SELECT pg_stat_clear_snapshot()")
           @connection.select_value("SELECT COUNT(*) FROM pg_stat_activity WHERE pid = #{pid.to_i}") == 0
         end
       end

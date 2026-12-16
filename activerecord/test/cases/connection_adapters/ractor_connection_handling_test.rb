@@ -839,6 +839,18 @@ module ActiveRecord
             assert_equal 42, result
           end
 
+          if supports_explain_generic_plan?
+            def test_explain_generic_plan_leaves_parameters_in_the_plan
+              plan = on_ractor do
+                ActiveRecord::Base.with_connection do |conn|
+                  conn.explain("SELECT * FROM topics WHERE id = $1", [1], [:generic_plan])
+                end
+              end
+
+              assert_includes plan, "(id = $1)"
+            end
+          end
+
           def test_all_open_transactions_sees_a_worker_side_transaction
             outside, inside = on_ractor do
               [

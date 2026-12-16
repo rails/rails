@@ -1,3 +1,21 @@
+*   Respond with `400 Bad Request` to requests that fail the IP spoofing check.
+
+    `Rails::Rack::Logger` usually raised `ActionDispatch::RemoteIp::IpSpoofAttackError`
+    above `ActionDispatch::ShowExceptions`, so any client could cause a 500 with
+    conflicting `Client-Ip` and `X-Forwarded-For` headers.
+
+    The error is now mapped to `:bad_request` in `config.action_dispatch.rescue_responses`,
+    and `ShowExceptions` is now above `Rails::Rack::Logger`, so it also renders
+    exceptions raised by the logger and its log tags. Lines logged by a custom
+    `config.exceptions_app` no longer have the tags from `config.log_tags`, and
+    middleware inserted after `ShowExceptions` now runs before the logger.
+    Like other errors in `rescue_responses`, `IpSpoofAttackError` is no longer
+    reported to `Rails.error`.
+
+    Fixes #46003.
+
+    *Yaroslav Shmarov*
+
 *   Remove the effect of `config.action_controller.escape_json_responses = true`.
 
     JSON responses are no longer HTML-escaped. Setting the config to `true` is

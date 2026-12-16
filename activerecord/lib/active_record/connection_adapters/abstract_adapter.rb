@@ -292,8 +292,53 @@ module ActiveRecord
           ActiveSupport::Concurrency::ThreadMonitor.new
         when Fiber
           ::Monitor.new
-        else
+        when false
           ActiveSupport::Concurrency::NullLock
+        else
+          ConcurrentUseCheck.new(self)
+        end
+      end
+
+      # The lock of a connection that is not pinned with a lock. It does not
+      # lock: a connection must only be used by the thread or fiber that has it
+      # checked out. It raises when another one uses the connection while its
+      # owner is using it, instead of letting their queries and transaction
+      # state interleave.
+      #
+      # Only the owner is tracked: a thread that just checked the connection
+      # in may still be inside while the next owner uses it.
+      class ConcurrentUseCheck # :nodoc:
+        EXCEPTION_NEVER = { Exception => :never }.freeze
+        EXCEPTION_IMMEDIATE = { Exception => :immediate }.freeze
+        private_constant :EXCEPTION_NEVER, :EXCEPTION_IMMEDIATE
+
+        def initialize(connection)
+          @connection = connection
+          @inside = nil
+        end
+
+        def synchronize(&block)
+          context = ActiveSupport::IsolatedExecutionState.context
+          owner = @connection.owner
+
+          if owner.equal?(context)
+            return yield if @inside.equal?(context)
+
+            # Masked as in ThreadMonitor, so an interrupt cannot leave the
+            # owner marked as inside.
+            Thread.handle_interrupt(EXCEPTION_NEVER) do
+              @inside = context
+              Thread.handle_interrupt(EXCEPTION_IMMEDIATE, &block)
+            ensure
+              @inside = nil if @inside.equal?(context)
+            end
+          elsif owner && @inside.equal?(owner) && owner.alive?
+            raise ActiveRecordError, "#{context.inspect} used #{@connection.inspect} while #{owner.inspect}, " \
+              "which has it checked out, was using it. A connection must only be used by the thread or fiber " \
+              "that checked it out: look for a reference to it kept after it was checked in."
+          else
+            yield
+          end
         end
       end
 
@@ -1334,7 +1379,7 @@ module ActiveRecord
           return unless exception.is_a?(TransactionRollbackError)
           return unless savepoint_errors_invalidate_transactions?
 
-          current_transaction.invalidate!
+          transaction_manager.abort!(exception)
         end
 
         def retryable_query_error?(exception)

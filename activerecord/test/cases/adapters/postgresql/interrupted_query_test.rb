@@ -119,7 +119,7 @@ module ActiveRecord
         connection = ActiveRecord::Base.lease_connection
         # pg_stat_activity is a snapshot taken once per transaction: clear it
         # to see the current state from inside the test transaction.
-        connection.select_value("SELECT pg_stat_clear_snapshot()")
+        connection.execute("SELECT pg_stat_clear_snapshot()")
         connection.select_value(<<~SQL) == 1
           SELECT COUNT(*) FROM pg_stat_activity
           WHERE pid = #{pid.to_i}

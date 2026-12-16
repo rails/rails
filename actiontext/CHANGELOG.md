@@ -1,3 +1,7 @@
+*   Focus the rich-text area after filling it in with `fill_in_rich_textarea`.
+
+    *Sean Doyle*
+
 *   Separate `<pre>` blocks from the text that follows them in `to_plain_text`.
 
     Previously, `<pre>bin/dev</pre><p>Then visit the app.</p>` was converted to

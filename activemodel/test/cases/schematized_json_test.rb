@@ -3,12 +3,10 @@
 require "cases/helper"
 
 class Account
-  extend ActiveModel::Callbacks
   include ActiveModel::Attributes
+  include ActiveModel::Dirty
   include ActiveModel::Serializers::JSON
   include ActiveModel::SchematizedJson
-
-  define_model_callbacks :save
 
   attribute :settings
   has_json :settings, restricts_access: true, max_invites: 10, greeting: "Hello!", beta: :boolean
@@ -19,8 +17,8 @@ class Account
   attribute :flags_with_defaults, default: { "staff" => false, "early_adopter" => true }
   has_json :flags_with_defaults, staff: true, early_adopter: false
 
-  attribute :broken
-  has_json :broken, creation: :datetime, nesting: {}
+  attribute :mutable_defaults
+  has_json :mutable_defaults, greeting: +"Hello!"
 end
 
 class SchematizedJsonTest < ActiveModel::TestCase
@@ -65,6 +63,14 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert @account.premium?
   end
 
+  test "delegated keys stay out of the attributes" do
+    @account.premium = true
+
+    assert_equal({ "premium" => true }, @account.attributes["flags"])
+    assert_not_includes @account.attributes, "premium"
+    assert_not_includes @account.attribute_names, "premium"
+  end
+
   test "mass assignment" do
     @account.settings = { "restricts_access" => "false", "max_invites" => "5", "greeting" => "goodbye" }
     assert_not @account.settings.restricts_access?
@@ -72,18 +78,61 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_equal "goodbye", @account.settings.greeting
   end
 
+  test "assigning nil resets to the schema defaults" do
+    @account.settings.max_invites = 5
+    @account.settings.beta = true
+
+    @account.settings = nil
+
+    assert_equal 10, @account.settings.max_invites
+    assert_nil @account.settings.beta
+    assert_equal({ "restricts_access" => true, "max_invites" => 10, "greeting" => "Hello!", "beta" => nil }, @account.attributes["settings"])
+  end
+
+  test "assigning nil to a delegated json attribute resets to the schema defaults" do
+    @account.premium = true
+
+    @account.flags = nil
+
+    assert_not @account.premium?
+  end
+
   test "schema defaults will not overwrite attribute defaults" do
     assert_not @account.flags_with_defaults.staff?
     assert @account.flags_with_defaults.early_adopter?
   end
 
-  test "only standard json types are acceptable schema types" do
-    assert_raises(ArgumentError) do
-      @account.broken.creation = DateTime.now
-    end
+  test "defaults are not shared between records" do
+    @account.mutable_defaults.greeting << "!"
+    assert_equal "Hello!", Account.new.mutable_defaults.greeting
+  end
 
-    assert_raises(ArgumentError) do
-      @account.broken.nesting = { not: :valid }
+  test "reads are not a change" do
+    @account.settings.max_invites
+    assert_not_predicate @account, :changed?
+  end
+
+  test "writes are a change" do
+    @account.settings.max_invites = 5
+    assert_predicate @account, :settings_changed?
+  end
+
+  test "defaults are stored in the attribute" do
+    @account.settings.max_invites
+    assert_equal({ "restricts_access" => true, "max_invites" => 10, "greeting" => "Hello!", "beta" => nil }, @account.attributes["settings"])
+  end
+
+  test "mass assignment of an unknown key raises" do
+    assert_raises(NoMethodError) do
+      @account.settings = { "max_invites" => "5", "unknown" => "value" }
+    end
+  end
+
+  test "invalid schema types are rejected when declared" do
+    [{ creation: :datetime }, { nesting: {} }, { time: Time.now }].each do |schema|
+      assert_raises(ArgumentError, "expected #{schema} to be rejected") do
+        Class.new(Account) { attribute :broken; has_json :broken, **schema }
+      end
     end
   end
 
@@ -133,5 +182,94 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_equal expected, @account.settings.as_json
     assert_equal expected, @account.as_json["settings"]
     assert_equal expected, JSON.parse(@account.to_json)["settings"]
+  end
+
+  test "to_h returns the underlying hash" do
+    assert_equal({ "restricts_access" => true, "max_invites" => 10, "greeting" => "Hello!", "beta" => nil }, @account.settings.to_h)
+  end
+
+  test "to_h does not compact nil values" do
+    hash = @account.settings.to_h
+
+    assert_includes hash, "beta"
+    assert_nil hash["beta"]
+  end
+
+  test "to_h reflects changes made to the data" do
+    @account.settings.max_invites = 20
+    @account.settings.greeting = "Hi there!"
+
+    hash = @account.settings.to_h
+
+    assert_equal 20, hash["max_invites"]
+    assert_equal "Hi there!", hash["greeting"]
+  end
+
+  test "to_h returns a copy" do
+    @account.settings.to_h["max_invites"] = "lots"
+
+    assert_equal 10, @account.settings.max_invites
+    assert_not @account.changed?
+  end
+
+  test "to_h works with has_delegated_json" do
+    assert_equal({ "premium" => false }, @account.flags.to_h)
+  end
+
+  test "to_h works with has_delegated_json after direct assignment" do
+    @account.flags = { "premium" => "true" }
+
+    assert_equal({ "premium" => true }, @account.flags.to_h)
+  end
+end
+
+class AccountWithNormalization
+  include ActiveModel::Model
+  include ActiveModel::Attributes
+  include ActiveModel::Attributes::Normalization
+  include ActiveModel::SchematizedJson
+
+  attribute :flags
+  has_delegated_json :flags, nickname: :string, invites: 0
+  normalizes :nickname, with: -> nickname { nickname.strip }
+  normalizes :invites, with: -> invites { invites * 2 }
+end
+
+class SchematizedJsonNormalizationTest < ActiveModel::TestCase
+  setup do
+    @account = AccountWithNormalization.new
+  end
+
+  test "normalizes delegated keys on assignment" do
+    @account.nickname = "  Bob  "
+    assert_equal "Bob", @account.nickname
+    assert_equal "Bob", @account.flags.nickname
+  end
+
+  test "normalizes delegated keys assigned through the json attribute" do
+    @account.flags.nickname = "  Bob  "
+    assert_equal "Bob", @account.nickname
+
+    @account.flags = { "nickname" => "  Alice  " }
+    assert_equal "Alice", @account.nickname
+  end
+
+  test "normalizes delegated keys after casting to the schema type" do
+    @account.invites = "3"
+    assert_equal 6, @account.invites
+
+    @account.nickname = 5
+    assert_equal "5", @account.nickname
+  end
+
+  test "round trips the attributes" do
+    @account.nickname = "Bob"
+
+    assert_equal "Bob", AccountWithNormalization.new(@account.attributes).nickname
+  end
+
+  test "normalize_value_for delegated keys" do
+    assert_equal "Bob", AccountWithNormalization.normalize_value_for(:nickname, "  Bob  ")
+    assert_equal 6, AccountWithNormalization.normalize_value_for(:invites, "3")
   end
 end

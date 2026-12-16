@@ -366,6 +366,14 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_no_queries { posts.each(&:author) }
   end
 
+  def test_find_each_with_distinct_on_and_includes
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    posts = relation.includes(:comments).find_each(batch_size: 1).to_a
+
+    assert_equal relation.ids.sort, posts.map(&:id)
+    assert_no_queries { posts.each { |post| post.comments.to_a } }
+  end
+
   def test_find_with_distinct_on
     relation = Post.order(:author_id, :id).distinct_on(:author_id)
 

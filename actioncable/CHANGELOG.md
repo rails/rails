@@ -1,3 +1,16 @@
+*   Fix subscriptions in the Action Cable JS client getting stuck or lost when
+    a channel is unsubscribed and subscribed again quickly.
+
+    A second subscription to an identifier that is already confirmed now connects
+    without sending another `subscribe`, and a confirmation that arrives after an
+    unsubscribe no longer leaves the next subscription pending forever.
+
+    For servers that may run a connection's commands out of order, set
+    `ActionCable.Subscriptions.subscribeCooldownInterval` (in milliseconds) to hold
+    back a `subscribe` after an `unsubscribe` of the same identifier.
+
+    *Vladimir Dementyev*
+
 *   Allow replacing the WebSocket server and the executor of Action Cable.
 
     `config.action_cable.websocket_server` and `config.action_cable.executor`

@@ -7,6 +7,102 @@
 
     *Jayesh*
 
+*   Fix `explain(:generic_plan)` returning a custom plan on PostgreSQL 16+.
+
+    With prepared statements enabled, `explain(:generic_plan)` now
+    returns a generic plan that is independent of the supplied bind
+    values.
+
+    *Esteve Castells*
+
+*   Raise `ActiveRecord::ActiveRecordError` when a thread or fiber uses a
+    connection while the thread or fiber that has it checked out is using it.
+
+    A connection must only be used by its owner, but nothing enforced it:
+    another thread could send queries into the owner's transaction, or
+    reconnect the connection under it, and the failures surfaced later as
+    unrelated errors (a `nil` type map, `IOError`, a rolled-back row that
+    stayed committed). The error names both threads; its backtrace points at
+    the code still holding a connection it doesn't own, for example a
+    reference kept after `clear_active_connections!` or `release_connection`.
+
+    Connections pinned by transactional tests are unaffected: with
+    `lock_threads` they still wait for each other, and without it they are
+    shared as before.
+
+    *Rafael Mendonça França*
+
+*   On MySQL, raise `ActiveRecord::TransactionAborted` for statements, nested
+    transactions and commits in a transaction the database already rolled
+    back, for example after a rescued deadlock. Before, they ran outside the
+    transaction and were committed.
+
+    `TransactionAborted` is a `TransactionRollbackError`. Retry code that
+    matches only `Deadlocked` should match `TransactionRollbackError`.
+
+    Releasing a MySQL advisory lock in such a transaction now raises and
+    leaves the lock held, so release it outside the transaction block.
+    `ActiveRecord.after_all_transactions_commit` drops its block in such a
+    transaction instead of running it at once, so a job enqueued there with
+    `enqueue_after_transaction_commit` isn't enqueued.
+
+    The statement that began a transaction also raises when a
+    `start_transaction.active_record` subscriber rescued such an error, and
+    the `transaction.active_record` event of a nested transaction that
+    restarts its parent finishes after the restart, so that a query from its
+    subscriber runs in the new transaction.
+
+    *Pete Kinnecom*, *Rafael Mendonça França*
+
+*   Fix a deadlock, or a raise, when a connection is unpinned while another
+    thread disconnects or clears the pool.
+
+    When `unpin_connection!` (as at the end of a transactional test) ran while
+    `disconnect`, `disconnect!`, `clear_reloadable_connections` or
+    `clear_reloadable_connections!` held the pool in another thread, the two
+    threads could wait for each other with no timeout, or the unpin raised
+    "Cannot expire connection, it is not currently leased". A group action now
+    holds the pool's lock until it is done, and the unpin waits for it.
+
+    *Rafael Mendonça França*
+
+*   Wake a checkout waiting on a full pool when `remove` makes room while a
+    connection is under background maintenance.
+
+    Such a checkout could wait out its whole `checkout_timeout` if that
+    maintenance stalled, although the pool had room for a new connection.
+
+    *Rafael Mendonça França*
+
+*   Open a new connection instead of waiting for one whose background maintenance stalled.
+
+    A checkout no longer waits for a reaper preconnect or keepalive that has
+    run longer than `checkout_timeout` when the pool has room for another connection.
+
+    *Matheus Dutra Lima*
+
+*   Omit nil-valued session variables from `PGOPTIONS` in PostgreSQL `dbconsole`.
+
+    Previously, a variable configured with a `nil` value (for example,
+    `variables: { statement_timeout: nil }`) was passed to `psql` as an empty
+    startup option (`-c statement_timeout=`), which connection poolers such as
+    PgBouncer can reject. Nil-valued variables are now skipped, matching how
+    regular connections handle them in `configure_connection`.
+
+    *Azmi Muwahid*
+
+*   Don't send the `COMMIT` or `RELEASE SAVEPOINT` of a transaction block that
+    rescued a failed reconnect to a connection without its transaction.
+
+    When a retryable query lost the connection inside a clean transaction and
+    no reconnect succeeded, a block that rescued the error and returned sent
+    its `COMMIT` or `RELEASE SAVEPOINT` to a new connection that never got the
+    matching `BEGIN` or `SAVEPOINT`, and raised `ActiveRecord::StatementInvalid`.
+    The connection is now reconnected, and its transactions restored, before
+    the transaction is committed.
+
+    *Rafael Mendonça França*
+
 *   Raise instead of returning from a `transaction` block whose nested
     `requires_new: true` block was interrupted after it returned, when the
     application rescued the interrupt. The outer block took the savepoint for
@@ -459,7 +555,7 @@
 
     *Darron Schall*
 
-*   Fix explicit `nil` values being ignored for nullable columns with default functions when `partial_inserts = false`.
+*   Fix explicit `nil` values being ignored for nullable columns with default functions.
 
     Previously, explicitly setting a nullable column to `nil` would be ignored and the
     database default function would be used instead.
@@ -468,17 +564,16 @@
     # Schema: nullable column with default function
     t.timestamp :perform_at, default: -> { "CURRENT_TIMESTAMP" }
 
-    class Model < ApplicationRecord
-      self.partial_inserts = false
-    end
-
     # Before
     Model.create!(perform_at: nil).perform_at # => CURRENT_TIMESTAMP
     # After
     Model.create!(perform_at: nil).perform_at # => nil
     ```
 
-    *Max Romaniv*
+    This applies with and without partial inserts. Columns that are not
+    assigned still get their database default.
+
+    *Max Romaniv*, *Andy Wang*
 
 *   Fix duplicate `after_commit` callback registration for `dependent: :destroy_async` in class inheritance.
 

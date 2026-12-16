@@ -127,6 +127,7 @@ module ActiveRecord
       def dirty?; false; end
       def dirty!; end
       def invalidated?; false; end
+      def aborted?; false; end
       def invalidate!; end
       def materialized?; false; end
       def before_commit; yield; end
@@ -156,9 +157,14 @@ module ActiveRecord
         end
       end
 
-      attr_reader :connection, :state, :savepoint_name, :isolation_level, :user_transaction
+      attr_reader :connection, :state, :savepoint_name, :isolation_level, :user_transaction, :invalidated_by
 
-      delegate :invalidate!, :invalidated?, to: :@state
+      delegate :invalidated?, to: :@state
+
+      def invalidate!(error = nil)
+        @invalidated_by = error
+        @state.invalidate!
+      end
 
       # Returns the isolation level if it was explicitly set, nil otherwise
       def isolation
@@ -201,6 +207,10 @@ module ActiveRecord
 
       def open?
         !closed?
+      end
+
+      def aborted?
+        @connection.transaction_manager.aborted?
       end
 
       def closed?
@@ -431,7 +441,7 @@ module ActiveRecord
 
       def rollback
         @state.rollback!
-        @parent.restart
+        @parent.restart unless @parent.invalidated?
       end
 
       def commit
@@ -526,12 +536,15 @@ module ActiveRecord
       def restart
         return unless materialized?
 
-        @instrumenter.finish(:restart)
-
         if connection.supports_restart_db_transaction?
-          @instrumenter.start
+          # Finish the event after the ROLLBACK AND CHAIN, so that a query from a
+          # subscriber runs in the new transaction. Before it, the database may
+          # already have rolled the transaction back, and the query would autocommit.
           connection.restart_db_transaction
+          @instrumenter.finish(:restart)
+          @instrumenter.start
         else
+          @instrumenter.finish(:restart)
           connection.rollback_db_transaction
           materialize!
         end
@@ -643,10 +656,30 @@ module ActiveRecord
       end
 
       def restorable?
-        !@committing_dirty && @stack.none?(&:dirty?)
+        # The database already rolled back an aborted transaction: a restore
+        # would send a BEGIN that nothing commits or rolls back.
+        !@committing_dirty && !aborted? && @stack.none?(&:dirty?)
+      end
+
+      def abort!(error)
+        # When only RestartParentTransactions sit below the first transaction
+        # that ran queries, rolling it back restarts the database transaction,
+        # so nothing outside it is lost.
+        index = @stack.index(&:dirty?) || @stack.size - 1
+
+        if index > 0 && @stack[1..index].all?(RestartParentTransaction)
+          @stack[index].invalidate!(error)
+        else
+          @stack.first&.invalidate!(error)
+        end
+      end
+
+      def aborted?
+        @stack.any?(&:invalidated?)
       end
 
       def materialize_transactions
+        raise_if_aborted
         return if @materializing_transactions
 
         if @has_unmaterialized_transactions
@@ -663,15 +696,31 @@ module ActiveRecord
               @materializing_transactions = false
             end
             @has_unmaterialized_transactions = false
+
+            # A start_transaction.active_record subscriber can rescue an error
+            # that rolled the transaction back.
+            raise_if_aborted
           end
         end
       end
 
       def commit_transaction
+        raise_if_aborted
+
         @connection.lock.synchronize do
           transaction = @stack.last
 
           begin
+            # Once the transaction is popped, a reconnect restores the stack
+            # without it, and its COMMIT or RELEASE SAVEPOINT would go to a
+            # connection that never got its BEGIN or SAVEPOINT. Reconnect, if
+            # needed, while it can still be restored. Not while a query is in
+            # flight: that COMMIT has to wait for it. A transaction that
+            # restarts its parent sends nothing.
+            if transaction.materialized? && !transaction.is_a?(RestartParentTransaction) && !@connection.query_in_progress?
+              @connection.verify
+            end
+
             transaction.before_commit_records
           ensure
             @stack.pop
@@ -712,6 +761,8 @@ module ActiveRecord
       end
 
       def within_new_transaction(isolation: nil, joinable: true)
+        raise_if_aborted
+
         isolation ||= @connection.pool.pool_transaction_isolation_level
         @connection.lock.synchronize do
           transaction = begin_transaction(isolation: isolation, joinable: joinable)
@@ -766,6 +817,14 @@ module ActiveRecord
 
       private
         NULL_TRANSACTION = NullTransaction.new.freeze
+
+        def raise_if_aborted
+          return unless aborted?
+
+          raise ActiveRecord::TransactionAborted.new(
+            "The database already rolled back this transaction", connection_pool: @connection.pool
+          ), cause: @stack.find(&:invalidated?).invalidated_by
+        end
 
         # Deallocate invalidated prepared statements outside of the transaction
         def after_failure_actions(transaction, error)
