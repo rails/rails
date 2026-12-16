@@ -227,7 +227,11 @@ module ActionDispatch
             options << PRIVATE if control[:private]
             options << NO_STORE
           elsif control[:no_cache]
-            options << PUBLIC if control[:public]
+            if control[:public]
+              options << PUBLIC
+            elsif control[:private]
+              options << PRIVATE
+            end
             options << NO_CACHE
             options.concat(control[:extras]) if control[:extras]
           else

@@ -1,3 +1,14 @@
+*   Keep `private` in a `Cache-Control: private, no-cache` header.
+
+    The header was reduced to `no-cache`, which lets shared caches such as CDNs
+    store the response as long as they revalidate it. `private, no-store` and
+    `public, no-cache` were already kept.
+
+    If `config.action_dispatch.default_headers` sets a `Cache-Control` with
+    `private`, `expires_now` now sends `private, no-cache`.
+
+    *Samer Masry*
+
 *   On Ruby 3.4 and 4.0, the debug exceptions page highlights the error
     location only when the prism gem in the bundle is the version shipped
     with Ruby.
