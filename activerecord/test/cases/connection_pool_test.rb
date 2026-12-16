@@ -1905,6 +1905,65 @@ module ActiveRecord
         owner&.join(5)
       end
 
+      def test_throw_away_completes_disconnect_when_interrupted
+        removing, sent = Concurrent::Event.new, Concurrent::Event.new
+        connection = nil
+        caught = nil
+
+        @pool.define_singleton_method(:remove) do |conn|
+          super(conn)
+          removing.set
+          sent.wait(5)
+        end
+
+        worker = Thread.new do
+          connection = @pool.checkout
+          connection.connect!
+          assert_predicate connection, :connected?
+          connection.throw_away!
+        rescue RuntimeError => error
+          caught = error
+        end
+
+        assert removing.wait(5)
+        worker.raise(RuntimeError, "interrupt")
+        sent.set
+        assert worker.join(5)
+
+        assert_equal "interrupt", caught&.message
+        assert_not_predicate connection, :connected?
+      ensure
+        sent&.set
+        worker&.join(5)
+        connection&.disconnect!
+      end
+
+      def test_concurrent_use_check_clears_inside_when_interrupted_during_cleanup
+        connection = @pool.checkout
+        interrupted = false
+        trace = TracePoint.new(:c_call) do |tp|
+          if !interrupted && tp.method_id == :equal? && tp.self.equal?(connection.owner)
+            interrupted = true
+            tp.disable
+            Thread.current.raise(RuntimeError, "cleanup interrupt")
+          end
+        end
+
+        error = assert_raises(RuntimeError) do
+          connection.lock.synchronize do
+            trace.enable
+            :ok
+          end
+        end
+
+        assert_equal "cleanup interrupt", error.message
+        assert interrupted
+        assert_equal 1, Thread.new { connection.select_value("SELECT 1") }.value
+      ensure
+        trace&.disable
+        @pool.checkin(connection) if connection
+      end
+
       def test_lock_thread_allow_fiber_reentrency
         connection = @pool.checkout
         connection.lock_thread = ActiveSupport::IsolatedExecutionState.context
