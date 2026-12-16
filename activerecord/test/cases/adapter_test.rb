@@ -2049,6 +2049,66 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
       connection&.drop_table(:invalidated_rows, if_exists: true)
     end
 
+    def test_write_from_a_restart_notification_after_a_rollback_error_stays_in_the_restarted_transaction
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+      subscriber = ActiveSupport::Notifications.subscribe("transaction.active_record") do |event|
+        if event.payload[:connection].equal?(connection) && event.payload[:outcome] == :restart
+          connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+        end
+      end
+
+      connection.transaction do
+        connection.materialize_transactions
+
+        begin
+          connection.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+            connection.send(:with_raw_connection) do |raw_connection|
+              raw_connection.query("ROLLBACK")
+              raise ActiveRecord::Deadlocked, "made-up deadlock"
+            end
+          end
+        rescue ActiveRecord::Deadlocked
+        end
+
+        raise ActiveRecord::Rollback
+      end
+
+      assert_empty connection.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_statement_after_a_rollback_error_in_a_start_notification_raises_transaction_aborted
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+      subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+        if event.payload[:connection].equal?(connection)
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+        end
+      rescue ActiveRecord::Deadlocked
+      end
+
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+        end
+      end
+
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+      subscriber = nil
+      assert_empty connection.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
     def test_reconnect_after_a_rollback_error_in_a_savepoint_does_not_restore_the_aborted_transaction
       connection = ActiveRecord::Base.lease_connection
       connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
