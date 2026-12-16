@@ -2151,6 +2151,115 @@ module ActiveRecord
         pinner&.kill&.join(5)
       end
 
+      # A checkout reads the pinned connection, and the connection is unpinned
+      # and used by another thread before the checkout reads its lock: that
+      # lock is the concurrent use check again, which must not judge the pool.
+      def test_checkout_does_not_raise_when_the_connection_it_saw_pinned_is_unpinned_and_used
+        @pool.pin_connection!(true)
+        pinned = true
+        connection = @pool.lease_connection
+        reader = nil
+        read, go = Queue.new, Queue.new
+        connection.define_singleton_method(:lock) do
+          if Thread.current.equal?(reader) && read.empty? && !go.closed?
+            read << true
+            go.pop(timeout: 5) || raise("the checkout was not let go")
+            go.close
+          end
+          super()
+        end
+
+        ready = Queue.new
+        reader = Thread.new do
+          ready.pop
+          checked_out = @pool.checkout
+          @pool.checkin(checked_out)
+          checked_out
+        rescue ActiveRecord::ActiveRecordError => error
+          error
+        end
+        ready << true
+        assert read.pop(timeout: 5), "the checkout did not read the pinned connection"
+
+        @pool.unpin_connection!
+        pinned = false
+        inside, release = Concurrent::Event.new, Concurrent::Event.new
+        user = Thread.new do
+          @pool.with_connection do |conn|
+            conn.lock.synchronize do
+              inside.set
+              release.wait(5)
+            end
+            conn
+          end
+        end
+        assert inside.wait(5), "another thread did not use the connection"
+        go << true
+
+        assert reader.join(5), "the checkout did not finish"
+        assert_kind_of AbstractAdapter, reader.value
+        assert_not_same connection, reader.value
+        release.set
+        assert_same connection, user.value
+      ensure
+        go&.close
+        release&.set
+        reader&.kill&.join(5)
+        user&.kill&.join(5)
+        @pool.unpin_connection! if pinned
+      end
+
+      # A disconnect reads the pinned connection, and the connection is unpinned
+      # and used by another thread before the disconnect gets to it: its lock is
+      # the concurrent use check again, which must not judge the pool.
+      def test_disconnect_does_not_raise_for_the_connection_it_saw_pinned_while_another_thread_uses_it
+        steps, pinner, connection = start_pinner_for_late_unpin
+        disconnecter = nil
+        @pool.define_singleton_method(:disconnect_pinned_connection) do |conn|
+          if Thread.current.equal?(disconnecter)
+            steps[:locks_released] << true
+            steps[:disconnect_pinned].pop(timeout: 5) || raise("the disconnect was not let go")
+          end
+          super(conn)
+        rescue ActiveRecord::ActiveRecordError => error
+          steps[:error] << error
+          raise
+        end
+        disconnecter = start_disconnect_for_late_unpin(steps)
+
+        steps[:work] << true
+        assert steps[:locks_released].pop(timeout: 5), "disconnect did not release its locks"
+        steps[:unpin] << true
+        assert pinner.join(5), "unpin_connection! did not finish"
+        assert_nil pinner.value, "unpin_connection! raised"
+
+        inside, release = Concurrent::Event.new, Concurrent::Event.new
+        user = Thread.new do
+          @pool.with_connection do |conn|
+            conn.lock.synchronize do
+              inside.set
+              release.wait(5)
+            end
+            conn
+          end
+        end
+        assert inside.wait(5), "another thread did not use the connection"
+
+        steps[:disconnect_pinned] << true
+        assert disconnecter.join(5), "disconnect did not finish"
+        assert_nil disconnecter.value
+        assert_empty steps[:error], "disconnect raised for the connection another thread uses"
+        release.set
+        assert_same connection, user.value
+        assert_predicate connection, :connected?, "disconnect closed a connection another thread uses"
+      ensure
+        release&.set
+        steps&.[](:disconnect_pinned)&.push(true)
+        user&.kill&.join(5)
+        disconnecter&.kill&.join(5)
+        pinner&.kill&.join(5)
+      end
+
       def test_disconnect_waiting_for_a_connection_whose_thread_pins_and_unpins_it_disconnects_it
         leased, go = Concurrent::Event.new, Concurrent::Event.new
         connection = nil

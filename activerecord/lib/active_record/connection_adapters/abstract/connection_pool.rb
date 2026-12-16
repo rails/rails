@@ -725,6 +725,10 @@ module ActiveRecord
 
         while (connection = @pinned_connection)
           lock = connection.lock
+          # Only a connection no one pins has the check for concurrent use: it
+          # was unpinned since it was read, and another thread may use it.
+          next if lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
+
           lock.synchronize do
             synchronize do
               if @pinned_connection.equal?(connection) && connection.lock.equal?(lock)
@@ -1191,6 +1195,9 @@ module ActiveRecord
         # still pinned, under the lock of the same pin.
         def disconnect_pinned_connection(connection)
           lock = connection.lock
+          # Only a connection no one pins has the check for concurrent use.
+          return if lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
+
           lock.synchronize do
             synchronize do
               connection.disconnect! if @pinned_connection.equal?(connection) && connection.lock.equal?(lock)
