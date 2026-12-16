@@ -423,6 +423,10 @@
     }
     reset() {
       this.guarantor.reset();
+      Object.values(this.pendingUnsubscribes).forEach(clearTimeout);
+      Object.values(this.postponedSubscribes).forEach(clearTimeout);
+      this.pendingUnsubscribes = {};
+      this.postponedSubscribes = {};
       this.subscriptions.forEach((subscription => {
         subscription[state] = "idle";
       }));
@@ -498,7 +502,9 @@
     resetUnsubscribeCooldownLater(identifier) {
       if (this.pendingUnsubscribes[identifier]) {
         clearTimeout(this.pendingUnsubscribes[identifier]);
+        delete this.pendingUnsubscribes[identifier];
       }
+      if (!this.constructor.subscribeCooldownInterval) return;
       this.pendingUnsubscribes[identifier] = setTimeout((() => {
         delete this.pendingUnsubscribes[identifier];
       }), this.constructor.subscribeCooldownInterval);
@@ -511,7 +517,7 @@
       });
     }
   }
-  Subscriptions.subscribeCooldownInterval = 250;
+  Subscriptions.subscribeCooldownInterval = 0;
   class Consumer {
     constructor(url) {
       this._url = url;

@@ -71,6 +71,10 @@ export default class Subscriptions {
 
   reset() {
     this.guarantor.reset()
+    Object.values(this.pendingUnsubscribes).forEach(clearTimeout)
+    Object.values(this.postponedSubscribes).forEach(clearTimeout)
+    this.pendingUnsubscribes = {}
+    this.postponedSubscribes = {}
     this.subscriptions.forEach((subscription) => {
       subscription[state] = "idle"
     })
@@ -166,7 +170,10 @@ export default class Subscriptions {
   resetUnsubscribeCooldownLater(identifier) {
     if (this.pendingUnsubscribes[identifier]) {
       clearTimeout(this.pendingUnsubscribes[identifier])
+      delete this.pendingUnsubscribes[identifier]
     }
+    if (!this.constructor.subscribeCooldownInterval) return
+
     this.pendingUnsubscribes[identifier] = setTimeout(() => {
       delete this.pendingUnsubscribes[identifier]
     }, this.constructor.subscribeCooldownInterval)
@@ -179,5 +186,7 @@ export default class Subscriptions {
 }
 
 // How long (ms) to hold back a subscribe command after an unsubscribe has been issued
-// for the same identifier (to prevent subscribe-unsubscribe race conditions).
-Subscriptions.subscribeCooldownInterval = 250
+// for the same identifier. Action Cable's server handles a connection's commands in order,
+// so it's off by default; set it for a server that may run an unsubscribe after a later
+// subscribe.
+Subscriptions.subscribeCooldownInterval = 0

@@ -105,6 +105,43 @@ module("ActionCable.Subscriptions race conditions", (hooks) => {
     }, 50)
   })
 
+  consumerTest("re-subscribe is sent right away without a cooldown", ({ consumer, server, assert, done }) => {
+    ActionCable.Subscriptions.subscribeCooldownInterval = 0
+    const commands = []
+
+    server.on("message", (message) => {
+      commands.push(JSON.parse(message).command)
+    })
+
+    const first = consumer.subscriptions.create("notifications")
+    first.unsubscribe()
+    consumer.subscriptions.create("notifications")
+
+    assert.deepEqual(consumer.subscriptions.postponedSubscribes, {}, "the subscribe was not postponed")
+    setTimeout(() => {
+      assert.deepEqual(commands, ["subscribe", "unsubscribe", "subscribe"])
+      done()
+    }, 0)
+  })
+
+  consumerTest("a postponed subscribe is dropped on reset", ({ consumer, server, assert, done }) => {
+    let subscribeCount = 0
+
+    server.on("message", (message) => {
+      if (JSON.parse(message).command === "subscribe") subscribeCount++
+    })
+
+    const first = consumer.subscriptions.create("notifications")
+    first.unsubscribe()
+    consumer.subscriptions.create("notifications")
+    consumer.subscriptions.reset()
+
+    setTimeout(() => {
+      assert.equal(subscribeCount, 1, "the postponed subscribe was not sent")
+      done()
+    }, 100)
+  })
+
   // The server confirms each identifier only once (hotwired/turbo-rails#777).
   consumerTest("a second subscription to a confirmed identifier connects without resubscribing", ({ consumer, server, assert, done }) => {
     let subscribeCount = 0
