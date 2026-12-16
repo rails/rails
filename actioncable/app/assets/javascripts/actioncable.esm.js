@@ -462,7 +462,7 @@ class Subscriptions {
   subscribe(subscription) {
     if (subscription[state] === "subscribed") return;
     const {identifier: identifier} = subscription;
-    if (this.pendingUnsubscribes[identifier]) {
+    if (this.pendingUnsubscribes[identifier] || this.postponedSubscribes[identifier]) {
       if (this.postponedSubscribes[identifier]) return;
       this.postponedSubscribes[identifier] = setTimeout((() => {
         delete this.postponedSubscribes[identifier];

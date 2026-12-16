@@ -124,6 +124,54 @@ module("ActionCable.Subscriptions race conditions", (hooks) => {
     }, 0)
   })
 
+  // A subscription created after the cooldown ends, while an earlier subscribe is still postponed, joins it.
+  // Before, it sent its own subscribe and got confirmed. When it unsubscribed, the postponed subscription still
+  // held the identifier, so no unsubscribe was sent, and the postponed subscribe then went to a server that
+  // already had the identifier: it was never confirmed, and the guarantor retried forever.
+  consumerTest("a subscribe joins a postponed one after the cooldown ends", ({ consumer, server, assert, done }) => {
+    ActionCable.Subscriptions.subscribeCooldownInterval = 100
+    const serverSubscriptions = {}
+
+    // An in-order server: a subscribe to an identifier it already has is not confirmed again.
+    server.on("message", (message) => {
+      const { command, identifier } = JSON.parse(message)
+      if (command === "subscribe") {
+        if (serverSubscriptions[identifier]) return
+
+        serverSubscriptions[identifier] = true
+        setTimeout(() => {
+          server.send(JSON.stringify({ identifier, type: ActionCable.INTERNAL.message_types["confirmation"] }))
+        }, 0)
+      } else if (command === "unsubscribe") {
+        delete serverSubscriptions[identifier]
+      }
+    })
+
+    let connectedCount = 0
+
+    const first = consumer.subscriptions.create("notifications")
+    first.unsubscribe()
+
+    // Created during the cooldown, so its subscribe is postponed until 150ms.
+    setTimeout(() => {
+      consumer.subscriptions.create("notifications", {
+        connected() { connectedCount++ }
+      })
+    }, 50)
+
+    // Created after the cooldown ends, and unsubscribed before the postponed subscribe is sent.
+    setTimeout(() => {
+      const third = consumer.subscriptions.create("notifications")
+      setTimeout(() => third.unsubscribe(), 10)
+    }, 125)
+
+    setTimeout(() => {
+      assert.equal(connectedCount, 1, "the postponed subscription connected once")
+      assert.equal(consumer.subscriptions.guarantor.pendingIdentifiers.size, 0, "no pending identifiers")
+      done()
+    }, 250)
+  })
+
   consumerTest("a postponed subscribe is dropped on reset", ({ consumer, server, assert, done }) => {
     let subscribeCount = 0
 
