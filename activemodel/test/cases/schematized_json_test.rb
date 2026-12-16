@@ -72,6 +72,25 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_equal "goodbye", @account.settings.greeting
   end
 
+  test "assigning nil resets to the schema defaults" do
+    @account.settings.max_invites = 5
+    @account.settings.beta = true
+
+    @account.settings = nil
+
+    assert_equal 10, @account.settings.max_invites
+    assert_nil @account.settings.beta
+    assert_equal({ "restricts_access" => true, "max_invites" => 10, "greeting" => "Hello!", "beta" => nil }, @account.attributes["settings"])
+  end
+
+  test "assigning nil to a delegated json attribute resets to the schema defaults" do
+    @account.premium = true
+
+    @account.flags = nil
+
+    assert_not @account.premium?
+  end
+
   test "schema defaults will not overwrite attribute defaults" do
     assert_not @account.flags_with_defaults.staff?
     assert @account.flags_with_defaults.early_adopter?
