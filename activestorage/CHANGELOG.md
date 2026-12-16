@@ -1,13 +1,13 @@
-*   Fix variants being re-processed on every request when a `format` is given as a Symbol.
+*   Fix variants being re-processed on every request when a transformation is given as a Symbol.
 
     A variation's digest is derived from `Marshal.dump`, which encodes `format: :webp` (as kept
     in memory for named variants) differently from the `"webp"` the JSON message serializer
     returns when decoding a signed variation key. The variant was stored under one digest and
-    looked up under another, so it was re-processed on every request. The `format` is now
-    normalized to a UTF-8 String and both forms resolve to the same variant.
+    looked up under another, so it was re-processed on every request. The digest is now taken
+    from the transformations as JSON decodes them, so both forms resolve to the same variant.
 
     Applications still using the Marshal message serializer (`load_defaults` below 7.1) will
-    reprocess variants with an explicit `format:` once.
+    reprocess variants with Symbol values in their transformations once.
 
     Fixes #57302.
 
