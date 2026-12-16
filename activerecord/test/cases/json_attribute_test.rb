@@ -81,10 +81,15 @@ class JsonAttributeTest < ActiveRecord::TestCase
     assert_equal true, model.settings.beta
   end
 
-  def test_has_json_persists_defaults_on_save
-    model = JsonDataTypeWithSchema.create!
+  def test_has_json_persists_defaults_on_insert
+    [true, false].each do |partial_inserts|
+      JsonDataTypeWithSchema.with(partial_inserts: partial_inserts) do
+        model = JsonDataTypeWithSchema.create!
+        stored = @connection.select_value("SELECT settings FROM #{JsonDataTypeWithSchema.table_name} WHERE id = #{model.id}")
 
-    assert_equal({ "max_invites" => 10, "beta" => nil }, model.reload[:settings])
+        assert_equal({ "max_invites" => 10, "beta" => nil }, JSON.parse(stored || "null"), "with partial_inserts = #{partial_inserts}")
+      end
+    end
   end
 
   def test_has_json_leaves_non_object_json_alone

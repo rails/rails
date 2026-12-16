@@ -39,7 +39,7 @@ module ActiveModel
         # Types declared by symbol have no default, so they're nulled out.
         defaults = schema.to_h { |key, declaration| [ key.to_s, (declaration unless declaration.is_a?(Symbol)) ] }
 
-        decorate_attributes([ attr ]) do |_name, cast_type|
+        decorate_attributes([attr]) do |_name, cast_type|
           ActiveModel::SchematizedJson::SchemaDefaultsType.new(cast_type, defaults)
         end
 
@@ -60,6 +60,9 @@ module ActiveModel
             public_send(attr).assign_data_with_type_casting(data)
           end
         end
+
+        # Defaults alone are not a change, so force the attribute into the insert to persist them.
+        before_create -> { attribute_will_change!(attr_name) } if respond_to?(:before_create)
       end
 
       # Like `has_json` but each schema key also becomes its own set of accessor methods.
