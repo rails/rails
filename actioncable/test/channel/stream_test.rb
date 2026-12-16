@@ -474,6 +474,29 @@ module ActionCable::StreamTests
     end
   end
 
+  module FailingCoder
+    extend self
+    def encode(val) = ActiveSupport::JSON.encode(val)
+    def decode(*) = raise(ArgumentError, "Could not decode")
+  end
+
+  class FailingCoderChannel < ActionCable::Channel::Base
+    def subscribed
+      stream_from "failing_coder", coder: FailingCoder
+    end
+  end
+
+  class FailingTransmitChannel < ActionCable::Channel::Base
+    def subscribed
+      stream_from "failing_transmit"
+    end
+
+    private
+      def transmit(data, via: nil)
+        raise "Could not transmit"
+      end
+  end
+
   # Calls its subscribers with the broadcast payload String itself, like adapters
   # that don't use SubscriberMap.
   class PlainStringAdapter < ActionCable::SubscriptionAdapter::Base
@@ -684,6 +707,57 @@ module ActionCable::StreamTests
       end
     end
 
+    test "a broadcast the default handler cannot decode is logged" do
+      log = log_of_connection do
+        receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
+        wait_for_async
+
+        server.pubsub.broadcast "main_room", "{not json"
+        wait_for_async
+      end
+
+      assert_match(/There was an exception - JSON::ParserError/, log)
+    end
+
+    test "an exception raised by the coder of a default handler is logged" do
+      log = log_of_connection do
+        receive(command: "subscribe", channel: FailingCoderChannel.name, identifiers: {})
+        wait_for_async
+
+        server.broadcast "failing_coder", { foo: "bar" }
+        wait_for_async
+      end
+
+      assert_includes log, "There was an exception - ArgumentError(Could not decode)"
+      assert_includes log, __FILE__
+    end
+
+    test "an exception raised by a transmit override is logged for broadcasts to the default handler" do
+      log = log_of_connection do
+        receive(command: "subscribe", channel: FailingTransmitChannel.name, identifiers: {})
+        wait_for_async
+
+        server.broadcast "failing_transmit", { foo: "bar" }
+        wait_for_async
+      end
+
+      assert_includes log, "There was an exception - RuntimeError(Could not transmit)"
+    end
+
+    test "a default handler that raised keeps receiving broadcasts" do
+      log_of_connection do
+        receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
+        wait_for_async
+
+        server.pubsub.broadcast "main_room", "{not json"
+        wait_for_async
+        server.broadcast "main_room", { foo: "bar" }
+        wait_for_async
+      end
+
+      assert_equal({ "foo" => "bar" }, socket.last_transmission.fetch("message"))
+    end
+
     test "user handler receives a plain String broadcast from an adapter without SubscriberMap" do
       @server = TestServer.new(subscription_adapter: PlainStringAdapter)
 
@@ -738,6 +812,19 @@ module ActionCable::StreamTests
       def open_connection
         @socket = TestSocket.new
         @connection = Connection.new(@server, @socket)
+      end
+
+      def log_of_connection
+        log = StringIO.new
+
+        run_in_eventmachine do
+          open_connection
+          socket.instance_variable_set(:@logger, ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new(log)))
+          @connection = Connection.new(@server, @socket)
+          yield
+        end
+
+        log.string
       end
 
       def receive(command:, identifiers:, channel: "ActionCable::StreamTests::ChatChannel", connection: @connection)
