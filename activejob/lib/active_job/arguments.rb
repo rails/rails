@@ -46,6 +46,27 @@ module ActiveJob
   class SerializationError < ArgumentError; end
 
   module Arguments
+    module GlobalID # :nodoc:
+      extend self
+
+      GLOBALID_KEY = "_aj_globalid"
+
+      def serialized?(argument)
+        Hash === argument && argument.size == 1 && argument.include?(GLOBALID_KEY)
+      end
+
+      def serialize(argument)
+        { GLOBALID_KEY => argument.to_global_id.to_s }
+      rescue URI::GID::MissingModelIdError
+        raise SerializationError, "Unable to serialize #{argument.class} " \
+          "without an id. (Maybe you forgot to call save?)"
+      end
+
+      def deserialize(hash)
+        ::GlobalID.parse(hash[GLOBALID_KEY])
+      end
+    end
+
     extend self
     # Serializes a set of arguments. Intrinsic types that can safely be
     # serialized without mutation are returned as-is. Arrays/Hashes are
@@ -71,7 +92,7 @@ module ActiveJob
         end
       when Symbol
         { Serializers::OBJECT_SERIALIZER_KEY => "ActiveJob::Serializers::SymbolSerializer", "value" => argument.name }
-      when GlobalID::Identification
+      when ::GlobalID::Identification
         convert_to_global_id_hash(argument)
       when Array
         argument.map { |arg| serialize_argument(arg) }
@@ -103,7 +124,7 @@ module ActiveJob
       arguments.map { |argument| deserialize_argument(argument) }
     rescue DeserializationError
       raise
-    rescue GlobalID::Locator::RecordNotFound
+    rescue ::GlobalID::Locator::RecordNotFound
       raise DeserializationError::RecordNotFound
     rescue
       raise DeserializationError
@@ -111,7 +132,7 @@ module ActiveJob
 
     private
       # :nodoc:
-      GLOBALID_KEY = "_aj_globalid"
+      GLOBALID_KEY = Arguments::GlobalID::GLOBALID_KEY
       # :nodoc:
       SYMBOL_KEYS_KEY = "_aj_symbol_keys"
       # :nodoc:
@@ -132,7 +153,7 @@ module ActiveJob
 
       def deserialize_argument(argument)
         case argument
-        when nil, true, false, String, Integer, Float
+        when nil, true, false, String, Integer, Float, ::GlobalID::Identification
           argument
         when Array
           if all_global_ids?(argument)
@@ -157,34 +178,34 @@ module ActiveJob
         argument.size > 1 && argument.all? { |arg| serialized_global_id?(arg) }
       end
 
-      def serialized_global_id?(argument)
-        Hash === argument && argument.size == 1 && argument.include?(GLOBALID_KEY)
+      def serialized_global_id?(hash)
+        Arguments::GlobalID.serialized?(hash)
       end
 
       def deserialize_global_id(hash)
-        GlobalID::Locator.fetch hash[GLOBALID_KEY]
+        Arguments::GlobalID.deserialize(hash).find
       end
 
       def deserialize_global_ids(hashes)
-        gids = hashes.map { |hash| GlobalID.parse(hash[GLOBALID_KEY]) }
+        gids = hashes.map { |hash| ::GlobalID.parse(hash[GLOBALID_KEY]) }
 
         if locatable_together?(gids)
           records = locate_global_ids(gids)
 
           if records.size != gids.size || records.include?(nil)
-            raise GlobalID::Locator::RecordNotFound, "Couldn't find all records for #{gids.join(", ")}"
+            raise ::GlobalID::Locator::RecordNotFound, "Couldn't find all records for #{gids.join(", ")}"
           end
 
           records
         else
-          gids.map { |gid| gid && GlobalID::Locator.fetch(gid) }
+          gids.map { |gid| gid && ::GlobalID::Locator.fetch(gid) }
         end
       end
 
       def locate_global_ids(gids)
-        GlobalID::Locator.locate_many(gids, ignore_missing: true)
+        ::GlobalID::Locator.locate_many(gids, ignore_missing: true)
       rescue => error
-        raise GlobalID::Locator::RecordUnavailable, "Couldn't fetch records for #{gids.join(", ")}: #{error.message}"
+        raise ::GlobalID::Locator::RecordUnavailable, "Couldn't fetch records for #{gids.join(", ")}: #{error.message}"
       end
 
       def locatable_together?(gids)
@@ -249,10 +270,7 @@ module ActiveJob
       end
 
       def convert_to_global_id_hash(argument)
-        { GLOBALID_KEY => argument.to_global_id.to_s }
-      rescue URI::GID::MissingModelIdError
-        raise SerializationError, "Unable to serialize #{argument.class} " \
-          "without an id. (Maybe you forgot to call save?)"
+        Arguments::GlobalID.serialize(argument)
       end
   end
 
