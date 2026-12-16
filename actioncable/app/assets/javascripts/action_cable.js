@@ -136,6 +136,7 @@
       this.subscriptions = this.consumer.subscriptions;
       this.monitor = new ConnectionMonitor(this);
       this.disconnected = true;
+      this.reconnectAttempted = false;
     }
     send(data) {
       if (this.isOpen()) {
