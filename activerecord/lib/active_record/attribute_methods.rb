@@ -151,7 +151,7 @@ module ActiveRecord
               end
             end
 
-            super(attribute_names)
+            super(attribute_names - attribute_names_with_inherited_methods)
             define_id_value if _has_attribute?("id") && !_has_attribute?("id_value")
           end
 
@@ -224,10 +224,25 @@ module ActiveRecord
 
       def undefine_attribute_methods # :nodoc:
         GeneratedAttributeMethods::LOCK.synchronize do
-          super if @attribute_methods_generated
+          if @attribute_methods_generated
+            # Removed rather than undefined, so the methods an STI subclass
+            # doesn't generate again fall through to its parent's.
+            @generated_attribute_methods.module_eval do
+              remove_method(*instance_methods(false))
+            end
+          end
           @attribute_methods_generated = false
           @alias_attributes_mass_generated = false
+
+          subclasses.each do |subclass|
+            subclass.undefine_attribute_methods unless subclass.base_class?
+          end
         end
+      end
+
+      #: () -> (Hash[String, Integer] | false | nil)
+      def attribute_reader_layout # :nodoc:
+        @attribute_reader_layout
       end
 
       # Raises an ActiveRecord::DangerousAttributeError exception when an
@@ -380,6 +395,30 @@ module ActiveRecord
               send(:"define_method_attribute=", "id", owner: owner, as: "id_value")
             end
             self.attribute_aliases = attribute_aliases.merge("id_value" => "id").freeze unless target
+          end
+        end
+
+        #: () -> Array[String]
+        def attribute_names_with_inherited_methods
+          return [] if base_class?
+
+          parent = superclass
+          return [] if parent.abstract_class? || !parent.attribute_methods_generated?
+          return [] unless parent.attribute_method_patterns.equal?(attribute_method_patterns)
+
+          attribute_names.select { |name| same_attribute_methods_as?(parent, name) }
+        end
+
+        #: (singleton(ActiveRecord::Base), String) -> bool
+        def same_attribute_methods_as?(parent, name)
+          layout = @attribute_reader_layout
+          parent_layout = parent.attribute_reader_layout
+
+          if layout && parent_layout
+            slot = layout[name]
+            !slot.nil? && parent_layout[name] == slot
+          else
+            layout == false && parent_layout == false && parent._has_attribute?(name)
           end
         end
     end
