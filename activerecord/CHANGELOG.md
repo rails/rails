@@ -1,3 +1,17 @@
+*   Keep a transaction block in its transaction when a
+    `start_transaction.active_record` subscriber runs a statement while a
+    reconnect restores the transaction.
+
+    If the subscriber wrote and the restore then lost the connection again,
+    the retried reconnect returned with no transaction open, and the rest of
+    the block was committed statement by statement. The reconnect now raises
+    and keeps the transactions, as in any transaction that already sent
+    queries. On MySQL, if the subscriber rescued an error that rolled the
+    transaction back, the statement that reconnected was still sent and
+    committed by itself; it now raises `ActiveRecord::TransactionAborted`.
+
+    *Rafael Mendonça França*
+
 *   Fix a deadlock in transactional tests when an asynchronous query is read
     inside a `transaction` block while the async executor is starting it.
 

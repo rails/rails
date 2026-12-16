@@ -1490,6 +1490,46 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "reconnect! keeps the transactions when a start notification of the restore writes before its SAVEPOINT loses the connection" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        count = "SELECT COUNT(*) FROM posts"
+        before = connection.select_value(count)
+        armed = false
+        subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+          if armed && event.payload[:connection].equal?(connection)
+            armed = false
+            connection.insert("INSERT INTO posts (title, body) VALUES ('subscriber', 'restore')")
+          end
+        end
+
+        connection.stub(:backoff, ->(_) { }) do
+          error = assert_raises(ActiveRecord::ConnectionNotEstablished) do
+            connection.transaction(joinable: false) do
+              connection.transaction(requires_new: true) do
+                assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
+                connection.materialize_transactions
+
+                drop_savepoint_once(connection)
+                armed = true
+                # The retry would find the transactions dirty and return without them.
+                assert_raises(ActiveRecord::ConnectionFailed) do
+                  connection.reconnect!(restore_transactions: true)
+                end
+                assert_equal 2, connection.open_transactions
+
+                connection.insert("INSERT INTO posts (title, body) VALUES ('block', 'restore')")
+              end
+            end
+          end
+          assert_match(/cannot be restored/, error.message)
+        end
+
+        assert_equal before, connection.select_value(count)
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+        connection&.disconnect!
+      end
+
       test "rollback after a restored savepoint lost its SAVEPOINT does not commit" do
         connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
         count = "SELECT COUNT(*) FROM posts"
@@ -2107,6 +2147,71 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
     ensure
       ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
       connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_statement_after_a_rollback_error_in_a_start_notification_of_a_restore_raises_transaction_aborted
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+      armed = false
+      subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+        if armed && event.payload[:connection].equal?(connection)
+          armed = false
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+        end
+      rescue ActiveRecord::Deadlocked
+      end
+
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.materialize_transactions
+
+          # The connection is lost in a clean transaction: the next statement reconnects and restores it.
+          connection.instance_variable_set(:@needs_reconnect, true)
+          armed = true
+          connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+        end
+      end
+
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+      assert_empty connection.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_commit_after_a_rollback_error_in_a_start_notification_of_a_restore_raises_transaction_aborted
+      connection = ActiveRecord::Base.lease_connection
+      armed = false
+      subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+        if armed && event.payload[:connection].equal?(connection)
+          armed = false
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+        end
+      rescue ActiveRecord::Deadlocked
+      end
+
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.materialize_transactions
+
+          # The connection is lost in a clean transaction: the commit reconnects and restores it.
+          connection.instance_variable_set(:@verified, false)
+          connection.instance_variable_set(:@last_activity, nil)
+          connection.instance_variable_set(:@needs_reconnect, true)
+          armed = true
+        end
+      end
+
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+      assert_equal 0, connection.open_transactions
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
     end
 
     def test_reconnect_after_a_rollback_error_in_a_savepoint_does_not_restore_the_aborted_transaction
