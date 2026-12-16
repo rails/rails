@@ -24,6 +24,15 @@ class JsonAttributeTest < ActiveRecord::TestCase
     has_json :settings, max_invites: 10, beta: :boolean
   end
 
+  class JsonDataTypeWithDelegatedSchema < ActiveRecord::Base
+    self.table_name = "json_data_type"
+
+    attribute :settings, :json
+
+    has_delegated_json :settings, nickname: :string
+    normalizes :nickname, with: -> nickname { nickname.strip }
+  end
+
   def setup
     super
     @connection.drop_table("json_data_type", if_exists: true)
@@ -90,6 +99,32 @@ class JsonAttributeTest < ActiveRecord::TestCase
         assert_equal({ "max_invites" => 10, "beta" => nil }, JSON.parse(stored || "null"), "with partial_inserts = #{partial_inserts}")
       end
     end
+  end
+
+  def test_has_delegated_json_persists_normalized_values
+    model = JsonDataTypeWithDelegatedSchema.create!(nickname: "  Bob  ")
+    stored = @connection.select_value("SELECT settings FROM #{JsonDataTypeWithDelegatedSchema.table_name} WHERE id = #{model.id}")
+
+    assert_equal({ "nickname" => "Bob" }, JSON.parse(stored))
+    assert_equal "Bob", model.reload.nickname
+  end
+
+  def test_has_delegated_json_normalized_assignment_of_same_value_is_not_a_change
+    model = JsonDataTypeWithDelegatedSchema.create!(nickname: "Bob")
+
+    model.nickname = "  Bob  "
+    assert_not_predicate model, :changed?
+
+    model.nickname = "  Alice  "
+    assert_equal({ "settings" => [{ "nickname" => "Bob" }, { "nickname" => "Alice" }] }, model.changes)
+  end
+
+  def test_has_delegated_json_keys_stay_out_of_the_attributes
+    model = JsonDataTypeWithDelegatedSchema.create!(nickname: "Bob")
+
+    assert_not_includes model.attributes, "nickname"
+    assert_not_includes model.inspect, "nickname: nil"
+    assert_equal "Bob", JsonDataTypeWithDelegatedSchema.new(model.attributes.except("id")).nickname
   end
 
   def test_has_json_leaves_non_object_json_alone

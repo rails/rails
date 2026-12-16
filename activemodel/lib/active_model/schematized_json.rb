@@ -35,58 +35,80 @@ module ActiveModel
       # a.flags.to_h # => { "beta" => false, "staff" => nil }
       # ```
       def has_json(attr, **schema)
-        attr_name = attr.to_s
         types = schema.to_h { |key, declaration| [ key.to_s, SchematizedJson.type_for(declaration) ] }
-        # Types declared by symbol have no default, so they're nulled out.
-        defaults = schema.to_h { |key, declaration| [ key.to_s, (declaration unless declaration.is_a?(Symbol)) ] }
 
-        decorate_attributes([attr]) do |_name, cast_type|
-          ActiveModel::SchematizedJson::SchemaDefaultsType.new(cast_type, defaults)
-        end
-
-        define_method(attr) do
-          # Plain Active Model attributes without a default start as nil and skip casting, so load them as if
-          # nothing was stored to pick up the defaults without counting as a change.
-          @attributes.write_from_database(attr_name, nil) if attribute(attr_name).nil?
-
-          # No memoization used in order to stay compatible with #reload (and because it's such a thin accessor).
-          ActiveModel::SchematizedJson::DataAccessor.new(types, data: attribute(attr_name))
-        end
-
-        define_method("#{attr}=") do |data|
-          if data.nil?
-            # Reset the attribute to the schema defaults.
-            _write_attribute(attr_name, nil)
-          else
-            public_send(attr).assign_data_with_type_casting(data)
-          end
-        end
-
-        # Defaults alone are not a change, so force the attribute into the insert to persist them.
-        before_create -> { attribute_will_change!(attr_name) } if respond_to?(:before_create)
+        define_json_attribute(attr, schema) { types }
       end
 
       # Like `has_json` but each schema key also becomes its own set of accessor methods.
       #
+      # Each key is declared as an attribute with the schema's type, so `normalizes` applies to it however
+      # the key is assigned.
+      #
       # ```
       # class Account < ApplicationRecord
-      #   has_delegated_json :flags, beta: false, staff: :boolean
+      #   has_delegated_json :flags, beta: false, staff: :boolean, nickname: :string
+      #   normalizes :nickname, with: -> nickname { nickname.strip }
       # end
       #
       # a = Account.new
       # a.beta? # => false
       # a.beta = true
       # a.beta # => true
+      # a.flags = { nickname: " Bob " }
+      # a.nickname # => "Bob"
       # ```
       def has_delegated_json(attr, **schema)
-        has_json attr, **schema
+        keys = schema.keys.map(&:to_s)
+        schema.each { |key, declaration| attribute key, SchematizedJson.type_for(declaration) }
 
-        schema.each_key do |schema_key|
-          define_method(schema_key)       { public_send(attr).public_send(schema_key) }
-          define_method("#{schema_key}?") { public_send(attr).public_send("#{schema_key}?") }
-          define_method("#{schema_key}=") { |value| send(attr).public_send("#{schema_key}=", value) }
+        # The values live in the JSON attribute, so the keys stay out of the record's own attributes.
+        include(Module.new do
+          define_method(:attributes)      { super().except(*keys) }
+          define_method(:attribute_names) { super() - keys }
+        end)
+
+        # Looked up on read to pick up decorations declared later, like normalizes.
+        define_json_attribute(attr, schema) { self.class.attribute_types.slice(*keys) }
+
+        keys.each do |key|
+          define_method(key)       { public_send(attr).public_send(key) }
+          define_method("#{key}?") { public_send(attr).public_send("#{key}?") }
+          define_method("#{key}=") { |value| public_send(attr).public_send("#{key}=", value) }
         end
       end
+
+      private
+        def define_json_attribute(attr, schema, &types)
+          attr_name = attr.to_s
+          # Types declared by symbol have no default, so they're nulled out.
+          defaults = schema.to_h { |key, declaration| [ key.to_s, (declaration unless declaration.is_a?(Symbol)) ] }
+
+          decorate_attributes([attr]) do |_name, cast_type|
+            ActiveModel::SchematizedJson::SchemaDefaultsType.new(cast_type, defaults)
+          end
+
+          define_method(attr) do
+            # Plain Active Model attributes without a default start as nil and skip casting, so load them as if
+            # nothing was stored to pick up the defaults without counting as a change.
+            @attributes.write_from_database(attr_name, nil) if attribute(attr_name).nil?
+
+            # No memoization used in order to stay compatible with #reload (and because it's such a thin accessor).
+            ActiveModel::SchematizedJson::DataAccessor.new(instance_exec(&types), data: attribute(attr_name))
+          end
+
+          define_method("#{attr}=") do |data|
+            if data.nil?
+              # Reset the attribute to the schema defaults.
+              _write_attribute(attr_name, nil)
+            else
+              public_send(attr).assign_data_with_type_casting(data)
+            end
+          end
+
+          # Defaults alone are not a change, so force the attribute into the insert to persist them.
+          before_create -> { attribute_will_change!(attr_name) } if respond_to?(:before_create)
+        end
     end
 
     # Types are declared by symbol, like :boolean, or by a default value of that type, like true.
