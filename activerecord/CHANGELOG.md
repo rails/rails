@@ -1,3 +1,10 @@
+*   Open a new connection instead of waiting for one whose background maintenance stalled.
+
+    A checkout no longer waits for a reaper preconnect or keepalive that has
+    run longer than `checkout_timeout` when the pool has room for another connection.
+
+    *Matheus Dutra Lima*
+
 *   Raise instead of returning from a `transaction` block when a nested
     `requires_new: true` block, an inner block that sent no query, was
     interrupted after it returned and the application rescued the interrupt.

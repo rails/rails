@@ -2078,7 +2078,8 @@ module ActiveRecord
       end
 
       def test_checkout_queues_behind_maintenance_connections
-        pool = new_pool_with_options(max_connections: 3, reaping_frequency: nil, async: false)
+        # Long enough that the maintenance never counts as stalled
+        pool = new_pool_with_options(max_connections: 3, checkout_timeout: 5, reaping_frequency: nil, async: false)
 
         # Set up pool with 2 connections: one available, one checked out
         conn1 = pool.checkout
@@ -2137,7 +2138,8 @@ module ActiveRecord
 
       def test_checkout_queued_behind_maintenance_respects_checkout_timeout
         Thread.report_on_exception, original_report_on_exception = false, Thread.report_on_exception
-        pool = new_pool_with_options(max_connections: 3, checkout_timeout: 0.1, reaping_frequency: nil, async: false)
+        # Full pool, so checkout can't fall back to opening a new connection
+        pool = new_pool_with_options(max_connections: 2, checkout_timeout: 0.1, reaping_frequency: nil, async: false)
 
         conn1 = pool.checkout
         conn2 = pool.checkout
@@ -2167,6 +2169,88 @@ module ActiveRecord
         maintenance_thread&.join(2)
         pool.checkin(conn2)
         Thread.report_on_exception = original_report_on_exception
+      end
+
+      def test_checkout_behind_maintenance_that_stalls_raises_within_checkout_timeout
+        pool = new_pool_with_options(max_connections: 2, checkout_timeout: 1, reaping_frequency: nil, async: false)
+
+        conn1 = pool.checkout
+        conn2 = pool.checkout
+        pool.checkin(conn1)
+
+        maintenance_started = Concurrent::Event.new
+        maintenance_continuing = Concurrent::Event.new
+
+        maintenance_thread = new_thread do
+          pool.send(:sequential_maintenance, proc { true }) do |_|
+            maintenance_started.set
+            maintenance_continuing.wait
+          end
+        end
+
+        maintenance_started.wait
+
+        # The wait behind the maintenance and the final wait for a checkin share
+        # one checkout_timeout, where each used to get a whole one
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        assert_raises(ActiveRecord::ConnectionTimeoutError) { pool.checkout }
+        assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1.5
+      ensure
+        maintenance_continuing.set
+        maintenance_thread&.join(2)
+        pool.checkin(conn2)
+      end
+
+      def test_checkout_does_not_queue_behind_stalled_maintenance
+        pool = new_pool_with_options(max_connections: 3, checkout_timeout: 0.1, reaping_frequency: nil, async: false)
+
+        conn1 = pool.checkout
+        conn2 = pool.checkout
+        pool.checkin(conn1)
+
+        maintenance_started = Concurrent::Event.new
+        maintenance_continuing = Concurrent::Event.new
+
+        maintenance_thread = new_thread do
+          pool.send(:sequential_maintenance, proc { true }) do |_|
+            maintenance_started.set
+            maintenance_continuing.wait
+          end
+        end
+
+        maintenance_started.wait
+
+        # Checkout waits on the maintenance at first, then, once it has run longer
+        # than checkout_timeout, opens a new connection instead of timing out
+        conn3 = pool.checkout
+        assert_equal 3, pool.connections.size
+
+        pool.checkin(conn3)
+      ensure
+        maintenance_continuing.set
+        maintenance_thread&.join(2)
+        pool.checkin(conn2)
+      end
+
+      def test_checkin_wakes_a_waiting_checkout_after_a_biased_wait_timed_out
+        pool = new_pool_with_options(max_connections: 1, reaping_frequency: nil, async: false)
+        conn = pool.checkout
+        queue = pool.instance_variable_get(:@available)
+
+        # As in a disconnect: its wait behind maintenance that stalls times out,
+        # and it goes on inside the bias
+        queue.with_a_bias_for(ActiveSupport::IsolatedExecutionState.context) do
+          assert_raises(ActiveRecord::ConnectionTimeoutError) { queue.poll(0.01) }
+
+          checkout_thread = new_thread { pool.checkout(5).tap { pool.release_connection } }
+          wait_for(message: "checkout did not wait on the full pool") { pool.num_waiting_in_queue == 1 }
+
+          pool.checkin(conn)
+
+          assert checkout_thread.join(1), "a connection sat in the queue while a checkout waited for one"
+        ensure
+          checkout_thread&.join(5)
+        end
       end
 
       def test_disconnect_and_clear_reloadable_connections_attempt_to_wait_for_threads_to_return_their_conns
