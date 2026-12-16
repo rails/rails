@@ -314,28 +314,32 @@ module ActiveRecord
       # in may still be inside while the next owner uses it.
       class ConcurrentUseCheck # :nodoc:
         EXCEPTION_NEVER = { Exception => :never }.freeze
-        EXCEPTION_IMMEDIATE = { Exception => :immediate }.freeze
-        private_constant :EXCEPTION_NEVER, :EXCEPTION_IMMEDIATE
+        private_constant :EXCEPTION_NEVER
 
         def initialize(connection)
           @connection = connection
           @inside = nil
         end
 
-        def synchronize(&block)
+        def synchronize
           context = ActiveSupport::IsolatedExecutionState.context
           owner = @connection.owner
 
           if owner.equal?(context)
             return yield if @inside.equal?(context)
 
-            # Masked as in ThreadMonitor, so an interrupt cannot leave the
-            # owner marked as inside.
-            Thread.handle_interrupt(EXCEPTION_NEVER) do
+            begin
               @inside = context
-              Thread.handle_interrupt(EXCEPTION_IMMEDIATE, &block)
+              yield
             ensure
-              @inside = nil if @inside.equal?(context)
+              begin
+                @inside = nil if @inside.equal?(context)
+              rescue Exception
+                Thread.handle_interrupt(EXCEPTION_NEVER) do
+                  @inside = nil if @inside.equal?(context)
+                end
+                raise
+              end
             end
           elsif owner && @inside.equal?(owner) && owner.alive?
             raise ActiveRecordError, "#{context.inspect} used #{@connection.inspect} while #{owner.inspect}, " \
