@@ -63,6 +63,14 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert @account.premium?
   end
 
+  test "delegated keys stay out of the attributes" do
+    @account.premium = true
+
+    assert_equal({ "premium" => true }, @account.attributes["flags"])
+    assert_not_includes @account.attributes, "premium"
+    assert_not_includes @account.attribute_names, "premium"
+  end
+
   test "mass assignment" do
     @account.settings = { "restricts_access" => "false", "max_invites" => "5", "greeting" => "goodbye" }
     assert_not @account.settings.restricts_access?
@@ -216,14 +224,15 @@ class SchematizedJsonTest < ActiveModel::TestCase
 end
 
 class AccountWithNormalization
-  extend ActiveModel::Callbacks
+  include ActiveModel::Model
   include ActiveModel::Attributes
   include ActiveModel::Attributes::Normalization
   include ActiveModel::SchematizedJson
 
   attribute :flags
-  has_delegated_json :flags, name: :string, score: 0
-  normalizes :name, with: -> name { name.strip }
+  has_delegated_json :flags, nickname: :string, invites: 0
+  normalizes :nickname, with: -> nickname { nickname.strip }
+  normalizes :invites, with: -> invites { invites * 2 }
 end
 
 class SchematizedJsonNormalizationTest < ActiveModel::TestCase
@@ -231,13 +240,36 @@ class SchematizedJsonNormalizationTest < ActiveModel::TestCase
     @account = AccountWithNormalization.new
   end
 
-  test "normalizes delegated json attribute on assignment" do
-    @account.name = "  hello  "
-    assert_equal "hello", @account.name
+  test "normalizes delegated keys on assignment" do
+    @account.nickname = "  Bob  "
+    assert_equal "Bob", @account.nickname
+    assert_equal "Bob", @account.flags.nickname
   end
 
-  test "does not normalize delegated json attributes without a declared normalization" do
-    @account.score = 42
-    assert_equal 42, @account.score
+  test "normalizes delegated keys assigned through the json attribute" do
+    @account.flags.nickname = "  Bob  "
+    assert_equal "Bob", @account.nickname
+
+    @account.flags = { "nickname" => "  Alice  " }
+    assert_equal "Alice", @account.nickname
+  end
+
+  test "normalizes delegated keys after casting to the schema type" do
+    @account.invites = "3"
+    assert_equal 6, @account.invites
+
+    @account.nickname = 5
+    assert_equal "5", @account.nickname
+  end
+
+  test "round trips the attributes" do
+    @account.nickname = "Bob"
+
+    assert_equal "Bob", AccountWithNormalization.new(@account.attributes).nickname
+  end
+
+  test "normalize_value_for delegated keys" do
+    assert_equal "Bob", AccountWithNormalization.normalize_value_for(:nickname, "  Bob  ")
+    assert_equal 6, AccountWithNormalization.normalize_value_for(:invites, "3")
   end
 end
