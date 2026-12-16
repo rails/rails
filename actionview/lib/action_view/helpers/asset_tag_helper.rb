@@ -78,7 +78,7 @@ module ActionView
       #   be executed after the document has been parsed. Additionally, prevents
       #   sending the Preload Links header.
       # * `:nopush`  - Specify if the use of server push is not desired
-      #   for the script. Defaults to `true`.
+      #   for the script. Defaults to `false`.
       #
       # Any other specified options will be treated as HTML attributes for the
       # `script` tag.
@@ -126,7 +126,7 @@ module ActionView
         path_options = options.extract!("protocol", "extname", "host", "skip_pipeline").symbolize_keys
         preload_links = []
         use_preload_links_header = options["preload_links_header"].nil? ? preload_links_header : options.delete("preload_links_header")
-        nopush = options["nopush"].nil? || options.delete("nopush")
+        nopush = options.delete("nopush")
         crossorigin = options.delete("crossorigin")
         crossorigin = "anonymous" if crossorigin == true
         integrity = options["integrity"]
@@ -185,7 +185,7 @@ module ActionView
       # * `:nonce`  - When set to true, adds an automatic nonce value if
       #   you have Content Security Policy enabled.
       # * `:nopush`  - Specify if the use of server push is not desired
-      #   for the stylesheet. Defaults to `true`.
+      #   for the stylesheet. Defaults to `false`.
       #
       # #### Examples
       #
@@ -222,7 +222,7 @@ module ActionView
         preload_links = []
         crossorigin = options.delete("crossorigin")
         crossorigin = "anonymous" if crossorigin == true
-        nopush = options["nopush"].nil? || options.delete("nopush")
+        nopush = options.delete("nopush")
         integrity = options["integrity"]
 
         sources_tags = sources.uniq.map! { |source|
