@@ -118,6 +118,24 @@ module ActionDispatch
         assert_equal "/search.:format", fakeset.asts.first.to_s
       end
 
+      def test_options_helper
+        fakeset = FakeSet.new
+        mapper = Mapper.new fakeset
+        mapper.options "/cors", to: "cors#preflight"
+        assert_equal("OPTIONS", fakeset.routes.first.verb)
+        assert_equal "/cors(.:format)", fakeset.asts.first.to_s
+        assert fakeset.routes.first.path.anchored
+      end
+
+      def test_connect_helper
+        fakeset = FakeSet.new
+        mapper = Mapper.new fakeset
+        mapper.connect "/live", to: "live#index"
+        assert_equal("GET|CONNECT", fakeset.routes.first.verb)
+        assert_equal "/live(.:format)", fakeset.asts.first.to_s
+        assert fakeset.routes.first.path.anchored
+      end
+
       def test_to_scope
         fakeset = FakeSet.new
         mapper = Mapper.new fakeset
