@@ -106,8 +106,16 @@ module ActiveModel
             end
           end
 
-          # Defaults alone are not a change, so force the attribute into the insert to persist them.
-          before_create -> { attribute_will_change!(attr_name) } if respond_to?(:before_create)
+          # Defaults alone are not a change, so include the attribute in partial inserts to persist them.
+          if private_method_defined?(:attribute_names_for_partial_inserts)
+            include(Module.new do
+              private
+                define_method(:attribute_names_for_partial_inserts) do
+                  names = super()
+                  names.include?(attr_name) ? names : [ *names, attr_name ]
+                end
+            end)
+          end
         end
     end
 

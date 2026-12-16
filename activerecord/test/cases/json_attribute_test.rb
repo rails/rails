@@ -97,6 +97,7 @@ class JsonAttributeTest < ActiveRecord::TestCase
         stored = @connection.select_value("SELECT settings FROM #{JsonDataTypeWithSchema.table_name} WHERE id = #{model.id}")
 
         assert_equal({ "max_invites" => 10, "beta" => nil }, JSON.parse(stored || "null"), "with partial_inserts = #{partial_inserts}")
+        assert_not model.saved_change_to_settings?, "with partial_inserts = #{partial_inserts}"
       end
     end
   end

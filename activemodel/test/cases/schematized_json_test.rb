@@ -221,6 +221,24 @@ class SchematizedJsonTest < ActiveModel::TestCase
 
     assert_equal({ "premium" => true }, @account.flags.to_h)
   end
+
+  test "works with before_create without ActiveModel::Dirty" do
+    klass = Class.new do
+      include ActiveModel::Attributes
+      include ActiveModel::SchematizedJson
+      extend ActiveModel::Callbacks
+      define_model_callbacks :create
+
+      attribute :settings
+      has_json :settings, max_invites: 10
+
+      def create
+        run_callbacks(:create) { :created }
+      end
+    end
+
+    assert_equal :created, klass.new.create
+  end
 end
 
 class AccountWithNormalization
