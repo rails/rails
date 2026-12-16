@@ -1444,14 +1444,28 @@ class AttributeMethodsTest < ActiveRecord::TestCase
   end
 
   test "attribute_method?" do
-    assert @target.attribute_method?(:title)
-    assert @target.attribute_method?(:title=)
-    assert_not @target.attribute_method?(:wibble)
+    assert_true @target.attribute_method?(:title)
+    assert_true @target.attribute_method?("title")
+    assert_true @target.attribute_method?(:title=)
+    assert_true @target.attribute_method?("title=")
+    assert_false @target.attribute_method?(:wibble)
+    assert_false @target.attribute_method?("wibble")
   end
 
   test "attribute_method? returns false if the table does not exist" do
     @target.table_name = "wibble"
-    assert_not @target.attribute_method?(:title)
+    assert_false @target.attribute_method?(:title)
+  end
+
+  test "attribute_method? returns false on abstract classes" do
+    abstract_class = Class.new(ActiveRecord::Base) { self.abstract_class = true }
+    assert_false abstract_class.attribute_method?(:title)
+  end
+
+  test "attribute_method? returns false if the table is ignored" do
+    ActiveRecord.with(schema_ignored_tables: [@target.table_name]) do
+      assert_false @target.attribute_method?(:title)
+    end
   end
 
   test "attribute_names on a new record" do

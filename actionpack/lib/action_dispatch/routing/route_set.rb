@@ -84,7 +84,7 @@ module ActionDispatch
           @path_helpers_module = Module.new
         end
 
-        #: (Symbol) -> bool
+        #: (Symbol | String) -> bool
         def route_defined?(name)
           key = name.to_sym
           @path_helpers.include?(key) || @url_helpers.include?(key)
