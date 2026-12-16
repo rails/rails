@@ -1,3 +1,11 @@
+*   Fix `explain(:generic_plan)` returning a custom plan on PostgreSQL 16+.
+
+    With prepared statements enabled, `explain(:generic_plan)` now
+    returns a generic plan that is independent of the supplied bind
+    values.
+
+    *Esteve Castells*
+
 *   Omit nil-valued session variables from `PGOPTIONS` in PostgreSQL `dbconsole`.
 
     Previously, a variable configured with a `nil` value (for example,
