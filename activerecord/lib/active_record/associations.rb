@@ -111,6 +111,18 @@ module ActiveRecord
         Deprecation.report(reflection, context: context)
       end
 
+      def method_missing(name, ...)
+        if mixin = self.class.define_lazy_association_methods(name)
+          mixin.instance_method(name).bind_call(self, ...)
+        else
+          super
+        end
+      end
+
+      def respond_to_missing?(name, include_private = false)
+        !self.class.define_lazy_association_methods(name).nil? || super
+      end
+
       # = Active Record \Associations
       #
       # \Associations are a set of macro-like class methods for tying objects together through
@@ -2055,6 +2067,40 @@ module ActiveRecord
           has_many name, scope, **hm_options, &extension
           _reflections[name].parent_reflection = habtm_reflection
         end
+
+        def define_lazy_association_methods(method_name) # :nodoc:
+          return if private_method_defined?(method_name) || protected_method_defined?(method_name)
+
+          method_name = method_name.to_s
+          reflection = singular_reflection(method_name[/\A(?:build|create|reload|reset)_(.+?)!?\z/, 1]) ||
+            singular_reflection(method_name[/\A(.+)_(?:previously_)?changed\?\z/, 1])
+          return unless reflection
+
+          model = reflection.active_record
+          mixin = model.generated_association_methods
+          defined = :"reset_#{reflection.name}"
+
+          unless mixin.method_defined?(defined, false)
+            ActiveSupport::Ractors.on_main(model) do
+              AttributeMethods::GeneratedAttributeMethods::LOCK.synchronize do
+                next if mixin.method_defined?(defined, false)
+
+                builder = reflection.belongs_to? ? Builder::BelongsTo : Builder::HasOne
+                ActiveSupport::CodeGenerator.batch(mixin, __FILE__, __LINE__) do |batch|
+                  builder.define_helpers(model, reflection, batch)
+                end
+              end
+            end
+          end
+
+          mixin if mixin.method_defined?(method_name, false)
+        end
+
+        private
+          def singular_reflection(name)
+            reflection = name && _reflect_on_association(name)
+            reflection unless reflection.nil? || reflection.collection?
+          end
       end
   end
 end

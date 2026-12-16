@@ -35,7 +35,6 @@ module ActiveRecord::Associations::Builder # :nodoc:
       reflection = create_reflection(model, name, scope, options, &block)
       ActiveSupport::CodeGenerator.batch(model.generated_association_methods, __FILE__, __LINE__) do |mixin|
         define_accessors(model, reflection, mixin)
-        define_change_tracking_methods(model, reflection, mixin)
       end
       define_callbacks(model, reflection)
       define_validations(model, reflection)

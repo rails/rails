@@ -1773,6 +1773,50 @@ class GeneratedMethodsTest < ActiveRecord::TestCase
   def test_included_module_overwrites_association_methods
     assert_equal :none, MyArticle.new.comments
   end
+
+  class HelperComment < ActiveRecord::Base
+    self.table_name = "comments"
+    belongs_to :post, inverse_of: false
+  end
+
+  class SpecialHelperComment < HelperComment
+    def build_post(**attributes)
+      super(title: "Built", body: "Body", **attributes)
+    end
+  end
+
+  def test_singular_association_helpers_are_generated_on_first_use
+    klass = Class.new(ActiveRecord::Base) do
+      def self.name = "Comment"
+      self.table_name = "comments"
+      belongs_to :post, inverse_of: false
+    end
+    comment = klass.new
+
+    assert_not klass.method_defined?(:build_post)
+    assert_respond_to comment, :create_post!
+    assert klass.method_defined?(:build_post)
+    assert_not comment.post_changed?
+    assert_nil comment.method(:reload_post).call
+  end
+
+  def test_overrides_of_association_helpers_can_call_super
+    comment = SpecialHelperComment.new
+
+    assert_equal "Built", comment.build_post.title
+    assert_predicate comment, :post_changed?
+    assert_not SpecialHelperComment.generated_association_methods.method_defined?(:build_post, false)
+  end
+
+  def test_polymorphic_belongs_to_has_no_constructors
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "taggings"
+      belongs_to :taggable, polymorphic: true
+    end
+
+    assert_not_respond_to klass.new, :build_taggable
+    assert_respond_to klass.new, :reset_taggable
+  end
 end
 
 class WithAnnotationsTest < ActiveRecord::TestCase

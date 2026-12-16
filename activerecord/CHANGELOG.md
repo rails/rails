@@ -1,3 +1,10 @@
+*   Generate the `build_`, `create_`, `reload_`, `reset_` and change tracking
+    methods of `belongs_to` and `has_one` associations on first use.
+
+    They are now defined when they are first called or looked up with
+    `respond_to?`, so `method_defined?` returns `false` for them until then.
+
+    *Richard Desmarais*
 *   Fix a deadlock in transactional tests when an asynchronous query is read
     inside a `transaction` block while the async executor is starting it.
 

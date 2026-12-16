@@ -8,8 +8,7 @@ module ActiveRecord::Associations::Builder # :nodoc:
       super + [:required, :touch]
     end
 
-    def self.define_accessors(model, reflection, mixin)
-      super
+    def self.define_helpers(model, reflection, mixin) # :nodoc:
       name = reflection.name
 
       define_constructors(mixin, name) unless reflection.polymorphic?
@@ -33,6 +32,8 @@ module ActiveRecord::Associations::Builder # :nodoc:
           end
         RUBY
       end
+
+      define_change_tracking_methods(model, reflection, mixin)
     end
 
     # Defines the (build|create)\_association methods for belongs_to or has_one association
@@ -86,6 +87,6 @@ module ActiveRecord::Associations::Builder # :nodoc:
       end
     end
 
-    private_class_method :valid_options, :define_accessors, :define_constructors
+    private_class_method :valid_options, :define_constructors
   end
 end
