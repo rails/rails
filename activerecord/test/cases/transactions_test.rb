@@ -394,6 +394,9 @@ class TransactionTest < ActiveRecord::TestCase
 
     author.save!
     assert_equal author, book.reload.author
+  ensure
+    book.destroy
+    author.destroy
   end
 
   def test_persisted_in_a_model_with_custom_primary_key_after_failed_save
