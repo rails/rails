@@ -80,6 +80,11 @@ class ActiveStorage::Variation
   end
 
   def digest
-    OpenSSL::Digest::SHA1.base64digest Marshal.dump(transformations)
+    # A variation decoded from its signed key went through the JSON message serializer,
+    # which turns Symbol values like `format: :webp` into Strings, and Marshal encodes
+    # those differently. Digest that same form, so a variation built in memory and one
+    # decoded from its key resolve to the same variant.
+    normalized = ActiveSupport::JSON.decode(ActiveSupport::JSON.encode(transformations)).deep_symbolize_keys
+    OpenSSL::Digest::SHA1.base64digest Marshal.dump(normalized)
   end
 end
