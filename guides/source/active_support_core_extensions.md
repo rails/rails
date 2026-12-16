@@ -249,18 +249,23 @@ shorthand to inspect whether a given object is duplicable. For example:
 "".dup              # => ""
 Rational(1).dup     # => (1/1)
 Complex(0).dup      # => (0+0i)
-1.method(:+).dup    # => TypeError (allocator undefined for Method)
+
+class Config
+  include Singleton
+end
+
+Config.instance.dup # => TypeError (can't dup instance of singleton Config)
 ```
 
-Active Support's `duplicable` returns `false` (instead of raising an error) for
-the method `+`, as methods are not duplicable in Ruby:
+Active Support's `duplicable?` returns `false` (instead of raising an error) for
+singleton instances, as they are not duplicable:
 
 ```ruby
 "foo".duplicable?           # => true
 "".duplicable?              # => true
 Rational(1).duplicable?     # => true
 Complex(1).duplicable?      # => true
-1.method(:+).duplicable?    # => false
+Config.instance.duplicable? # => false
 ```
 
 Without `duplicable?`, the caller of `dup` would need to `rescue` from the error
