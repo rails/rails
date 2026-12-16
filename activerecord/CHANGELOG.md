@@ -12,7 +12,13 @@
     transaction instead of running it at once, so a job enqueued there with
     `enqueue_after_transaction_commit` isn't enqueued.
 
-    *Pete Kinnecom*
+    The statement that began a transaction also raises when a
+    `start_transaction.active_record` subscriber rescued such an error, and
+    the `transaction.active_record` event of a nested transaction that
+    restarts its parent finishes after the restart, so that a query from its
+    subscriber runs in the new transaction.
+
+    *Pete Kinnecom*, *Rafael Mendonça França*
 
 *   Fix a deadlock, or a raise, when a connection is unpinned while another
     thread disconnects or clears the pool.

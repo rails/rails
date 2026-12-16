@@ -536,12 +536,15 @@ module ActiveRecord
       def restart
         return unless materialized?
 
-        @instrumenter.finish(:restart)
-
         if connection.supports_restart_db_transaction?
-          @instrumenter.start
+          # Finish the event after the ROLLBACK AND CHAIN, so that a query from a
+          # subscriber runs in the new transaction. Before it, the database may
+          # already have rolled the transaction back, and the query would autocommit.
           connection.restart_db_transaction
+          @instrumenter.finish(:restart)
+          @instrumenter.start
         else
+          @instrumenter.finish(:restart)
           connection.rollback_db_transaction
           materialize!
         end
@@ -693,6 +696,10 @@ module ActiveRecord
               @materializing_transactions = false
             end
             @has_unmaterialized_transactions = false
+
+            # A start_transaction.active_record subscriber can rescue an error
+            # that rolled the transaction back.
+            raise_if_aborted
           end
         end
       end
