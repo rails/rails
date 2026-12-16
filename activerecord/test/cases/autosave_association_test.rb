@@ -191,6 +191,35 @@ class TestAutosaveAssociationsInGeneral < ActiveRecord::TestCase
     assert_equal 1, ship.errors[:name].length
   end
 
+  def test_autosave_associations_with_the_same_name_and_different_macros
+    reference = Class.new(ActiveRecord::Base) do
+      self.table_name = "references"
+      def self.name; "Reference"; end
+    end
+
+    person_with_many = Class.new(ActiveRecord::Base) do
+      self.table_name = "people"
+      def self.name; "Person"; end
+      has_many :references, autosave: true, anonymous_class: reference
+    end
+
+    person_with_one = Class.new(ActiveRecord::Base) do
+      self.table_name = "people"
+      def self.name; "Person"; end
+      has_one :references, autosave: true, anonymous_class: reference
+    end
+
+    person = person_with_many.new(first_name: "many")
+    person.references.build
+    person.save!
+    assert_equal 1, reference.where(person_id: person.id).count
+
+    person = person_with_one.new(first_name: "one")
+    person.build_references
+    person.save!
+    assert_equal 1, reference.where(person_id: person.id).count
+  end
+
   private
     def assert_no_difference_when_adding_callbacks_twice_for(model, association_name)
       reflection = model.reflect_on_association(association_name)
