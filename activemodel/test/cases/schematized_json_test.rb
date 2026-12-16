@@ -112,6 +112,11 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_not_predicate @account, :changed?
   end
 
+  test "reads work on a frozen model" do
+    frozen_account = Account.new.freeze
+    assert_equal 10, frozen_account.settings.max_invites
+  end
+
   test "writes are a change" do
     @account.settings.max_invites = 5
     assert_predicate @account, :settings_changed?
@@ -238,6 +243,30 @@ class SchematizedJsonTest < ActiveModel::TestCase
     end
 
     assert_equal :created, klass.new.create
+  end
+
+  test "subclass picks up later parent schema default updates" do
+    parent = Class.new do
+      include ActiveModel::Attributes
+      include ActiveModel::SchematizedJson
+
+      attribute :settings
+      has_json :settings, max_invites: 10
+    end
+
+    child = Class.new(parent) do
+      attribute :flags
+      has_json :flags, beta: false
+    end
+
+    assert_equal({ "max_invites" => 10 }, child.new.settings.to_h)
+
+    silence_warnings do
+      parent.has_json :settings, max_invites: 10, greeting: "Hello!"
+    end
+
+    assert_equal({ "max_invites" => 10, "greeting" => "Hello!" }, child.new.settings.to_h)
+    assert_equal({ "beta" => false }, child.new.flags.to_h)
   end
 end
 

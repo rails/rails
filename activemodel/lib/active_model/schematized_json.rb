@@ -7,6 +7,7 @@ require "active_support/core_ext/symbol/starts_ends_with"
 module ActiveModel
   module SchematizedJson
     extend ActiveSupport::Concern
+    include ActiveModel::AttributeRegistration
 
     included do
       class_attribute :schematized_json_attributes, instance_accessor: false, default: [].freeze # :nodoc:
@@ -82,23 +83,59 @@ module ActiveModel
         end
       end
 
+      def apply_pending_attribute_modifications(attributes) # :nodoc:
+        if superclass.respond_to?(:apply_pending_attribute_modifications, true)
+          superclass.send(:apply_pending_attribute_modifications, attributes)
+        end
+
+        wrapped_defaults = nil
+        attributes.each do |name, attribute|
+          if attribute.type.is_a?(ActiveModel::SchematizedJson::SchemaDefaultsType)
+            (wrapped_defaults ||= {})[name] = attribute.type.defaults
+            attributes[name] = attribute.with_type(attribute.type.__getobj__)
+          end
+        end
+
+        pending_attribute_modifications.each do |modification|
+          modification.apply_to(attributes)
+        end
+
+        if defined?(@schematized_json_defaults)
+          wrapped_defaults = wrapped_defaults ? wrapped_defaults.merge(@schematized_json_defaults) : @schematized_json_defaults
+        end
+
+        wrapped_defaults&.each do |name, defaults|
+          attribute = attributes[name] || ActiveModel::Attribute.null(name)
+          attributes[name] = attribute.with_type(ActiveModel::SchematizedJson::SchemaDefaultsType.new(attribute.type, defaults))
+        end
+
+        attributes
+      end
+
       private
         def define_json_attribute(attr, schema, &types)
           attr_name = attr.to_s
           # Types declared by symbol have no default, so they're nulled out.
-          defaults = schema.to_h { |key, declaration| [ key.to_s, (declaration unless declaration.is_a?(Symbol)) ] }
+          defaults = schema.to_h { |key, declaration| [ key.to_s, (declaration.dup.freeze unless declaration.is_a?(Symbol)) ] }.freeze
 
-          decorate_attributes([attr]) do |_name, cast_type|
-            ActiveModel::SchematizedJson::SchemaDefaultsType.new(cast_type, defaults)
-          end
+          @schematized_json_defaults = (defined?(@schematized_json_defaults) ? @schematized_json_defaults : {}).merge(attr_name => defaults).freeze
+          reset_default_attributes
 
           define_method(attr) do
-            # Plain Active Model attributes without a default start as nil and skip casting, so load them as if
-            # nothing was stored to pick up the defaults without counting as a change.
-            @attributes.write_from_database(attr_name, nil) if attribute(attr_name).nil?
+            data = respond_to?(:_read_attribute!, true) ? _read_attribute!(attr_name) : attribute(attr_name)
+            if data.nil?
+              if frozen?
+                data = @attributes[attr_name].type.deserialize(nil)
+              else
+                # Plain Active Model attributes without a default start as nil and skip casting, so load them as if
+                # nothing was stored to pick up the defaults without counting as a change.
+                @attributes.write_from_database(attr_name, nil)
+                data = attribute(attr_name)
+              end
+            end
 
             # No memoization used in order to stay compatible with #reload (and because it's such a thin accessor).
-            ActiveModel::SchematizedJson::DataAccessor.new(instance_exec(&types), data: attribute(attr_name))
+            ActiveModel::SchematizedJson::DataAccessor.new(instance_exec(&types), data: data)
           end
 
           define_method("#{attr}=") do |data|
@@ -178,6 +215,8 @@ module ActiveModel
 
     # :nodoc:
     class SchemaDefaultsType < ActiveSupport::Delegation::DelegateClass(ActiveModel::Type::Value)
+      attr_reader :defaults
+
       def initialize(cast_type, defaults)
         super(cast_type)
         @defaults = defaults
