@@ -79,6 +79,11 @@ class AsynchronousQueriesTest < ActiveRecord::TestCase
 
   def setup
     @connection = ActiveRecord::Base.lease_connection
+    @restore_adapter_methods = []
+  end
+
+  def teardown
+    @restore_adapter_methods.reverse_each(&:call)
   end
 
   def test_async_select_all
@@ -292,7 +297,152 @@ class AsynchronousQueriesTest < ActiveRecord::TestCase
     end
   end
 
+  def test_async_query_whose_connection_is_not_ready_raises_the_connection_error
+    skip unless @connection.async_enabled?
+
+    main = Thread.current
+    wrap_adapter_method(:ensure_connection_ready) do |original, **options|
+      raise ActiveRecord::ConnectionFailed, "server is down" unless Thread.current == main
+      original.call(**options)
+    end
+    sent = record_sent_queries("Async Not Ready")
+
+    future_result = @connection.select_all "SELECT 1 AS value", "Async Not Ready", async: true
+    wait_for_async_query(@connection)
+
+    assert_not_predicate future_result, :pending?
+    assert_raises(ActiveRecord::ConnectionFailed) { future_result.result }
+    assert_empty sent, "the query was sent after its connection failed"
+  end
+
+  def test_async_query_foreground_fallback_failure_is_not_sent_by_the_executor
+    skip unless @connection.async_enabled?
+
+    main = Thread.current
+    wrap_adapter_method(:ensure_connection_ready) do |original, **options|
+      raise ActiveRecord::ConnectionFailed, "server is down" if Thread.current == main
+      original.call(**options)
+    end
+    sent = record_sent_queries("Async Fallback Failure")
+
+    future_result, intent = schedule_held_back("SELECT 1 AS value", "Async Fallback Failure")
+    @connection.pool.release_connection
+    # The executor gets to the intent after the fallback failed, before the
+    # reader settles the failure.
+    run_executor_before_pump_retries(intent) { intent.finalized? }
+
+    assert_raises(ActiveRecord::ConnectionFailed) { future_result.result }
+    assert_empty sent, "the executor sent the query of a failed fallback"
+    assert_nil intent.log_handle
+  end
+
+  def test_async_query_foreground_fallback_failing_before_the_query_is_not_sent_by_the_executor
+    skip unless @connection.async_enabled?
+
+    main = Thread.current
+    wrap_adapter_method(:materialize_transactions) do |original|
+      raise ActiveRecord::StatementInvalid, "raised before the query" if Thread.current == main
+      original.call
+    end
+    sent = record_sent_queries("Async Early Failure")
+
+    future_result, intent = schedule_held_back("SELECT 1 AS value", "Async Early Failure")
+    run_executor_before_pump_retries(intent) { intent.error }
+
+    error = assert_raises(ActiveRecord::StatementInvalid) { future_result.result }
+    assert_equal "raised before the query", error.message
+    assert_empty sent, "the executor sent the query of a failed fallback"
+  end
+
+  def test_async_select_failure_read_while_the_executor_finishes_its_log_reports_one_event
+    skip unless @connection.async_enabled?
+
+    main = Thread.current
+    finishing = Concurrent::Event.new
+    wrap_adapter_method(:finish_intent_log) do |original, intent, exception: nil|
+      if Thread.current != main && intent.processed_sql.include?("does_not_exists")
+        finishing.set
+        # Give the reader time to get to the result.
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.5
+        sleep 0.001 until main.status == "sleep" || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      end
+      original.call(intent, exception: exception)
+    end
+
+    events = capture_notifications("sql.active_record") do
+      future_result = @connection.select_all "SELECT * FROM does_not_exists", async: true
+      assert finishing.wait(5), "the executor did not finish the query's log"
+
+      assert_raises(ActiveRecord::StatementInvalid) { future_result.result }
+      wait_for_async_query(@connection)
+      assert_raises(ActiveRecord::StatementInvalid) { future_result.result }
+    end
+
+    events = events.select { _1.payload[:sql] == "SELECT * FROM does_not_exists" }
+    assert_equal 1, events.size
+    assert_equal "ActiveRecord::StatementInvalid", events.first.payload[:exception].first
+  end
+
   private
+    # Replaces the adapter's +name+ until the end of the test. The block gets
+    # the original method, bound to the connection, then the arguments.
+    def wrap_adapter_method(name, &block)
+      adapter_class = @connection.class
+      original = adapter_class.instance_method(name)
+      visibility = adapter_class.private_method_defined?(name) ? :private : :public
+      defined_here = original.owner == adapter_class
+
+      adapter_class.silence_redefinition_of_method(name)
+      adapter_class.send(:define_method, name) do |*args, **options|
+        instance_exec(original.bind(self), *args, **options, &block)
+      end
+      adapter_class.send(visibility, name)
+
+      @restore_adapter_methods << -> do
+        adapter_class.silence_redefinition_of_method(name)
+        if defined_here
+          adapter_class.send(:define_method, name, original)
+          adapter_class.send(visibility, name)
+        else
+          adapter_class.send(:remove_method, name)
+        end
+      end
+    end
+
+    # Records, for each query named +name+ that is sent, whether the test's
+    # thread sent it (:reader) or the executor did.
+    def record_sent_queries(name)
+      main = Thread.current
+      sent = Concurrent::Array.new
+      wrap_adapter_method(:perform_query) do |original, raw_connection, intent|
+        sent << (Thread.current == main ? :reader : :executor) if intent.name == name
+        original.call(raw_connection, intent)
+      end
+      sent
+    end
+
+    # Schedules a query without handing it to the executor, as when all of its
+    # threads are busy.
+    def schedule_held_back(sql, name)
+      future_result = @connection.pool.stub(:schedule_query, proc { }) do
+        @connection.select_all sql, name, async: true
+      end
+      [future_result, future_result.instance_variable_get(:@intent)]
+    end
+
+    # Runs the executor's job for +intent+ when the reader's fallback gets to
+    # pump_retries with the block true.
+    def run_executor_before_pump_retries(intent, &condition)
+      main = Thread.current
+      intent.define_singleton_method(:pump_retries) do
+        if Thread.current == main && condition.call
+          singleton_class.send(:remove_method, :pump_retries)
+          Thread.new { execute_or_skip }.join(5)
+        end
+        super()
+      end
+    end
+
     # Yields an array that records, for each cast_result, whether the
     # casting thread held the connection doing the cast.
     def with_cast_result_spy
