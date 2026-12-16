@@ -124,8 +124,42 @@ class JsonAttributeTest < ActiveRecord::TestCase
     model = JsonDataTypeWithDelegatedSchema.create!(nickname: "Bob")
 
     assert_not_includes model.attributes, "nickname"
+    assert_not_includes model.attributes_before_type_cast, "nickname"
+    assert_not_includes JsonDataTypeWithDelegatedSchema.attribute_names, "nickname"
+    assert_not JsonDataTypeWithDelegatedSchema.has_attribute?(:nickname)
+    assert_not model.has_attribute?(:nickname)
+    assert_not_respond_to model, :nickname_changed?
+    assert_not_includes JsonDataTypeWithDelegatedSchema.inspect, "nickname:"
     assert_not_includes model.inspect, "nickname: nil"
     assert_equal "Bob", JsonDataTypeWithDelegatedSchema.new(model.attributes.except("id")).nickname
+  end
+
+  def test_has_delegated_json_type_key_does_not_activate_sti
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      has_delegated_json :settings, type: :string
+    end
+
+    model = klass.create!(type: "custom")
+    assert_equal "custom", model.reload.type
+  end
+
+  def test_has_delegated_json_updated_at_key_does_not_break_cache_version
+    klass = Class.new(ActiveRecord::Base) do
+      def self.name
+        "JsonDataType"
+      end
+
+      self.table_name = "json_data_type"
+      self.cache_versioning = true
+      attribute :settings, :json
+      has_delegated_json :settings, updated_at: :string
+    end
+
+    model = klass.create!(updated_at: "2026-01-01")
+    assert_nil model.cache_version
+    assert_equal "json_data_types/#{model.id}", model.cache_key_with_version
   end
 
   def test_has_json_leaves_non_object_json_alone
@@ -196,6 +230,121 @@ class JsonAttributeTest < ActiveRecord::TestCase
     assert_raises(ActiveModel::MissingAttributeError) do
       partial.settings
     end
+  end
+
+  def test_has_delegated_json_after_normalizes_leaves_no_attribute_slot
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      normalizes :nickname, with: -> nickname { nickname.strip }
+      has_delegated_json :settings, nickname: :string
+    end
+
+    assert_not_includes klass.attribute_names, "nickname"
+
+    model = klass.create!(nickname: "  Bob  ")
+    assert_equal "Bob", model.nickname
+    assert_not_includes model.attributes.keys, "nickname"
+    assert_equal "Bob", klass.find(model.id).nickname
+  end
+
+  def test_has_delegated_json_preserves_existing_database_column
+    normalizes_first = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      normalizes :payload, with: -> payload { payload.strip }
+      has_delegated_json :settings, payload: :string
+    end
+
+    delegated_first = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      has_delegated_json :settings, payload: :string
+      normalizes :payload, with: -> payload { payload.strip }
+    end
+
+    [normalizes_first, delegated_first].each do |model_class|
+      assert_includes model_class.attribute_names, "payload"
+      assert model_class.has_attribute?(:payload)
+
+      model = model_class.create!(payload: "  from_json  ")
+      assert_equal "from_json", model.payload
+      model.write_attribute(:payload, "  from_column  ")
+      model.save!
+      assert_equal "from_column", model_class.find(model.id).read_attribute(:payload)
+    end
+  end
+
+  def test_normalize_value_for_with_database_backed_enum_and_delegated_json
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      enum :payload, { draft: "draft", published: "published" }
+      has_delegated_json :settings, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
+    end
+
+    assert_equal "Bob", klass.normalize_value_for(:nickname, "  Bob  ")
+    assert_equal "draft", klass.normalize_value_for(:payload, :draft)
+  end
+
+  def test_has_delegated_json_lock_version_key_does_not_apply_locking_type
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      has_delegated_json :settings, lock_version: :integer
+    end
+
+    assert_not_kind_of ActiveRecord::Locking::LockingType, klass.type_for_delegated_attribute(:lock_version)
+  end
+
+  def test_has_delegated_json_before_outermost_decorator_does_not_activate_sti
+    klass = Class.new(ActiveRecord::Base) do
+      def self.name
+        "JsonDataType"
+      end
+
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      has_delegated_json :settings, type: :string
+      decorate_attributes([:type], outermost: true) { |_name, type| type }
+    end
+
+    model = klass.create!(type: "custom")
+    assert_equal "custom", model.type
+    assert_not klass.attribute_types.key?("type")
+  end
+
+  def test_has_delegated_json_does_not_replay_column_serializer_onto_json_key
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      serialize :payload, coder: JSON, type: Array
+      has_delegated_json :settings, payload: :string
+    end
+
+    model = klass.create!(settings: { payload: "value" })
+    assert_equal "value", model.settings.payload
+    assert_equal "value", model.payload
+
+    model.write_attribute(:payload, [1, 2])
+    model.save!
+    assert_equal [1, 2], klass.find(model.id).read_attribute(:payload)
+  end
+
+  def test_default_only_attribute_after_delegated_json_keeps_preceding_normalizer
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      has_delegated_json :settings, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
+      attribute :nickname, default: " Default "
+    end
+
+    model = klass.new
+    assert_equal "Default", model[:nickname]
+    model[:nickname] = " Manual "
+    assert_equal "Manual", model[:nickname]
   end
 
   private

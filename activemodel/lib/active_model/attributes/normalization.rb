@@ -114,7 +114,7 @@ module ActiveModel
         # User.normalize_value_for(:phone, "+1 (555) 867-5309") # => "5558675309"
         # ```
         def normalizes(*names, with:, apply_to_nil: false)
-          decorate_attributes(names) do |name, cast_type|
+          decorate_attributes(names, delegated: true) do |name, cast_type|
             NormalizedValueType.new(cast_type: cast_type, normalizer: with, normalize_nil: apply_to_nil)
           end
 
@@ -142,7 +142,8 @@ module ActiveModel
         # # => "cruise-control@example.com"
         # ```
         def normalize_value_for(name, value)
-          type_for_attribute(name).cast(value)
+          type = type_for_delegated_attribute(name) || type_for_attribute(name)
+          type.cast(value)
         end
       end
 
