@@ -915,6 +915,28 @@ class LiveStreamRouterTest < ActionDispatch::IntegrationTest
     end
   end
 
+  class ThreadedController < ActionController::Base
+    include ActionController::Live
+
+    def export
+      send_stream(filename: "export.csv") do |stream|
+        stream.write "first\n"
+        sleep 0.1 # The response is returned before the next write.
+        stream.write "second\n"
+      end
+    end
+
+    private
+      # Tests run the action in the same thread by default.
+      def new_controller_thread(&block)
+        original_new_controller_thread(&block)
+      end
+
+      def clean_up_thread_locals(...)
+        original_clean_up_thread_locals(...)
+      end
+  end
+
   def self.call(env)
     routes.call(env)
   end
@@ -925,6 +947,7 @@ class LiveStreamRouterTest < ActionDispatch::IntegrationTest
 
   routes.draw do
     get "/test" => "live_stream_router_test/test#index"
+    get "/export" => "live_stream_router_test/threaded#export"
   end
 
   def app
@@ -937,5 +960,14 @@ class LiveStreamRouterTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_match(/data: {"name":"John"}/, response.body)
     assert_match(/data: {"name":"Ryan"}/, response.body)
+  end
+
+  ["HTTP/1.0", "HTTP/1.1"].each do |protocol|
+    test "streams the whole response to #{protocol} clients" do
+      get "/export", env: { "SERVER_PROTOCOL" => protocol }
+
+      assert_response :ok
+      assert_equal "first\nsecond\n", response.body
+    end
   end
 end

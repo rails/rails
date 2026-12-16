@@ -225,7 +225,7 @@ class ActiveStorage::Blobs::ProxyControllerTest < ActionDispatch::IntegrationTes
       assert_equal "max-age=3155695200, public, immutable", response.headers["Cache-Control"]
       assert_equal "first chunk", response.body
       assert live_buffers.all?(&:closed?), "Expected each Live::Buffer to be closed"
-      assert_equal (protocol == "HTTP/1.1" ? 1 : 0), live_buffers.size
+      assert_equal 1, live_buffers.size
     end
 
     def with_streaming_chunk_max_size(size)
