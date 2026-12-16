@@ -31,9 +31,34 @@ class JobCheckpointTest < ActiveSupport::TestCase
     end
   end
 
+  class CheckpointAfterRollbackErrorJob < ActiveJob::Base
+    include ActiveJob::Continuable
+    include ActiveRecord::Railties::JobCheckpoints
+
+    def perform(*)
+      step :checkpoint_after_rollback_error do |step|
+        ActiveRecord::Base.transaction do
+          ActiveRecord::Base.lease_connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+        rescue ActiveRecord::Deadlocked
+          step.checkpoint!
+        end
+      end
+    end
+  end
+
   test "checkpoints in transactions raise" do
     exception = assert_raises { CheckpointInTransactionJob.perform_now }
     assert_equal "Cannot checkpoint job with open transactions", exception.message
+  end
+
+  if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
+    test "checkpoints in a transaction the database rolled back raise" do
+      exception = assert_raises(ActiveJob::Continuation::CheckpointError) { CheckpointAfterRollbackErrorJob.perform_now }
+      assert_equal "Cannot checkpoint job with open transactions", exception.message
+    end
   end
 
   test "checkpoints outside transactions complete" do
