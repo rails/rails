@@ -10,14 +10,17 @@ module ActionCable
       def initialize(connection)
         @connection = connection
         @buffered_messages = []
+        @lock = Mutex.new
       end
 
       def append(message)
         if valid? message
-          if processing?
-            receive message
-          else
-            buffer message
+          @lock.synchronize do
+            if processing?
+              receive message
+            else
+              buffer message
+            end
           end
         else
           connection.logger.error "Couldn't handle non-string message: #{message.class}"
@@ -29,8 +32,10 @@ module ActionCable
       end
 
       def process!
-        @processing = true
-        receive_buffered_messages
+        @lock.synchronize do
+          @processing = true
+          receive_buffered_messages
+        end
       end
 
       private

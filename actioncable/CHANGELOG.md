@@ -1,3 +1,10 @@
+*   Fix a race when a connection opens that could lose a client's command.
+
+    A command that arrived just as the commands buffered before the connection
+    opened started being processed could be left in the buffer and never run.
+
+    *Rafael Mendonça França*
+
 *   Stop a channel's streams and periodic timers even when its `unsubscribed`
     callback raises.
 
