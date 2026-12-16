@@ -1,3 +1,12 @@
+*   Avoid running destroy callbacks multiple times during a cascading destroy.
+
+    When destroying a record with preloaded associations that reach the same
+    dependent record through multiple paths (for example via `includes`),
+    subsequent paths now recognize that the record was already destroyed in the
+    same cascade instead of running destroy callbacks and `DELETE` queries again.
+
+    *Jayesh*
+
 *   Fix `explain(:generic_plan)` returning a custom plan on PostgreSQL 16+.
 
     With prepared statements enabled, `explain(:generic_plan)` now

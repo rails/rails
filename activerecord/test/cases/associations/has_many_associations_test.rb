@@ -3739,3 +3739,102 @@ class HasManyOwnerConditionsSerializationTest < ActiveRecord::TestCase
     assert_empty parent.eager_load(:children).where.not(children: { id: nil })
   end
 end
+
+class DependentDestroyWithPreloadedAssociationsTest < ActiveRecord::TestCase
+  test "destroying a record with preloaded diamond dependent associations runs destroy callbacks once per record" do
+    before_destroy_ids = []
+    after_destroy_ids = []
+
+    comment_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+      before_destroy { before_destroy_ids << id }
+      after_destroy { after_destroy_ids << id }
+    end
+    comment_class.has_many :subcomments, anonymous_class: comment_class, foreign_key: :parent_id, dependent: :destroy
+
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      has_many :comments, anonymous_class: comment_class, foreign_key: :post_id, dependent: :destroy
+    end
+
+    author_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+      has_many :posts, anonymous_class: post_class, foreign_key: :author_id, dependent: :destroy
+      has_many :comments, anonymous_class: comment_class, foreign_key: :origin_id, dependent: :destroy
+    end
+
+    author = author_class.create!(name: "Author")
+    post = post_class.create!(author_id: author.id, title: "Title", body: "Body")
+    comment = comment_class.create!(post_id: post.id, origin_id: author.id, body: "Comment")
+    subcomment = comment_class.create!(post_id: post.id, parent_id: comment.id, body: "Subcomment")
+
+    loaded_author = author_class.includes(posts: { comments: :subcomments }, comments: :subcomments).find(author.id)
+    preloaded_comment = loaded_author.comments.first
+    preloaded_subcomment = preloaded_comment.subcomments.first
+
+    loaded_author.destroy!
+
+    assert_equal [comment.id, subcomment.id].sort, before_destroy_ids.sort
+    assert_equal [comment.id, subcomment.id].sort, after_destroy_ids.sort
+    assert_predicate preloaded_comment, :destroyed?
+    assert_predicate preloaded_comment, :frozen?
+    assert_predicate preloaded_subcomment, :destroyed?
+    assert_predicate preloaded_subcomment, :frozen?
+  end
+
+  if supports_savepoints?
+    test "destroying a record after a savepoint rollback in a destroy callback still destroys it" do
+      before_destroy_ids = []
+
+      comment_class = Class.new(ActiveRecord::Base) do
+        self.table_name = "comments"
+        before_destroy { before_destroy_ids << id }
+      end
+
+      post_class = Class.new(ActiveRecord::Base) do
+        self.table_name = "posts"
+        has_many :comments, anonymous_class: comment_class, foreign_key: :post_id, dependent: :destroy
+
+        before_destroy(prepend: true) do
+          ActiveRecord::Base.transaction(requires_new: true) do
+            comment_class.find(comments.first.id).destroy!
+            raise ActiveRecord::Rollback
+          end
+        end
+      end
+
+      post = post_class.create!(title: "Title", body: "Body")
+      comment = comment_class.create!(post_id: post.id, body: "Comment")
+
+      loaded_post = post_class.includes(:comments).find(post.id)
+      loaded_post.destroy!
+
+      assert_equal [comment.id, comment.id], before_destroy_ids
+      assert_nil comment_class.find_by(id: comment.id)
+    end
+  end
+
+  test "destroying separate instances sequentially invokes callbacks on each" do
+    before_destroy_ids = []
+
+    comment_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+      before_destroy { before_destroy_ids << id }
+    end
+
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+    end
+
+    post = post_class.create!(title: "Title", body: "Body")
+    comment = comment_class.create!(post_id: post.id, body: "Comment")
+
+    c1 = comment_class.find(comment.id)
+    c2 = comment_class.find(comment.id)
+
+    c1.destroy!
+    c2.destroy!
+
+    assert_equal [comment.id, comment.id], before_destroy_ids
+  end
+end

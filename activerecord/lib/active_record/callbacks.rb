@@ -457,12 +457,34 @@ module ActiveRecord
       @_destroy_callback_already_called ||= false
       return true if @_destroy_callback_already_called
       @_destroy_callback_already_called = true
-      _run_destroy_callbacks { super }
+
+      destroyed_in_cascade = ActiveSupport::IsolatedExecutionState[:active_record_destroyed_in_cascade]
+      if destroyed_in_cascade
+        outermost = false
+      else
+        destroyed_in_cascade = {}
+        ActiveSupport::IsolatedExecutionState[:active_record_destroyed_in_cascade] = destroyed_in_cascade
+        outermost = true
+      end
+
+      key = [self.class.base_class, id] if persisted? && primary_key_values_present?
+      if key && !readonly? && destroyed_in_cascade[key]&.destroyed?
+        @destroyed = true
+        @previously_new_record = false
+        return freeze
+      end
+
+      _run_destroy_callbacks do
+        super.tap do
+          destroyed_in_cascade[key] = self if key && destroyed?
+        end
+      end
     rescue RecordNotDestroyed => e
       @_association_destroy_exception = e
       false
     ensure
       @_destroy_callback_already_called = false
+      ActiveSupport::IsolatedExecutionState[:active_record_destroyed_in_cascade] = nil if outermost
     end
 
     def touch(*, **) # :nodoc:
