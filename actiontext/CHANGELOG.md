@@ -1,3 +1,13 @@
+*   Fix `ActionText::Content#to_markdown` generating malformed Markdown tables
+    when a table cell contains a `<br>` or a row has no cells.
+
+    A `<br>` inside a `<td>` or `<th>` previously leaked a literal newline into
+    the Markdown table row, breaking the table. Cell content is now flattened
+    to a single line. Empty `<tr>` elements are skipped, matching how empty
+    `<li>` elements are handled.
+
+    *Azmi Muwahid*
+
 *   Focus the rich-text area after filling it in with `fill_in_rich_textarea`.
 
     *Sean Doyle*
