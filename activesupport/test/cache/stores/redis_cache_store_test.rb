@@ -21,6 +21,20 @@ module ActiveSupport::Cache::RedisCacheStoreTests
     $stderr.puts "Skipping redis tests. Start redis and try again."
   end
 
+
+  class FakeConnection
+    attr_reader :commands
+
+    def initialize
+      @commands = []
+    end
+
+    def call(*args)
+      @commands << args
+      "OK-#{@commands.size}"
+    end
+  end
+
   class LookupTest < ActiveSupport::TestCase
     test "may be looked up as :redis_cache_store" do
       assert_kind_of ActiveSupport::Cache::RedisCacheStore,
@@ -77,30 +91,37 @@ module ActiveSupport::Cache::RedisCacheStoreTests
 
     test "clear without a namespace issues FLUSHDB on each HashRing node" do
       @cache = build url: REDIS_URLS
-      flushed = []
 
-      @cache.redis.nodes.each do |node|
-        node.define_singleton_method(:call) do |command, *|
-          flushed << command
-          "OK"
+      fake_connection = FakeConnection.new
+
+      nodes = @cache.redis.nodes
+      @cache.define_singleton_method(:with_connection_for_each_node) do |&block|
+        nodes.each do
+          block.call(fake_connection)
         end
+        nil
       end
 
       @cache.clear
-
-      assert_equal ["flushdb"] * REDIS_URLS.size, flushed
+      assert_equal [["flushdb"]] * REDIS_URLS.size, fake_connection.commands
     end
 
     test "stats collects INFO from each HashRing node" do
       @cache = build url: REDIS_URLS
 
-      @cache.redis.nodes.each_with_index do |node, index|
-        node.define_singleton_method(:call) do |command, *|
-          "info-#{index}" if command == "info"
+      fake_connection = FakeConnection.new
+
+      nodes = @cache.redis.nodes
+      @cache.define_singleton_method(:with_connection_for_each_node) do |&block|
+        nodes.each do
+          block.call(fake_connection)
         end
+        nil
       end
 
-      assert_equal ["info-0", "info-1"], @cache.stats
+      result = @cache.stats
+      assert_equal [["info"], ["info"]], fake_connection.commands
+      assert_equal ["OK-1", "OK-2"], result
     end
 
     test "one :client Config" do
@@ -240,6 +261,7 @@ module ActiveSupport::Cache::RedisCacheStoreTests
     include CacheInstrumentationBehavior
     include CacheLoggingBehavior
     include EncodedKeyCacheBehavior
+    include CacheStoreDeadlineBehavior
 
     def test_fetch_multi_uses_redis_mget
       commands = capture_redis_commands do
@@ -556,6 +578,104 @@ module ActiveSupport::Cache::RedisCacheStoreTests
           namespace: @namespace,
           middlewares: [OutOfMemoryRedisMiddleware],
         )
+      end
+  end
+
+  module DeadlineExpiringRedisMiddleware
+    def call(...)
+      ActiveSupport.deadline.close
+      raise ::RedisClient::ReadTimeoutError, "Waited 0.1 seconds"
+    end
+
+    def call_pipelined(...)
+      ActiveSupport.deadline.close
+      raise ::RedisClient::ReadTimeoutError, "Waited 0.1 seconds"
+    end
+  end
+
+  class NilTimeoutTest < StoreTest
+    test "unlimited timeouts work without a deadline" do
+      assert_round_trip(ActiveSupport::Deadline::Null)
+    end
+
+    test "unlimited timeouts are clamped to the deadline" do
+      assert_round_trip(ActiveSupport::Deadline.new(60))
+    end
+
+    private
+      def assert_round_trip(deadline)
+        cache = ActiveSupport::Cache::RedisCacheStore.new(url: REDIS_URL, namespace: @namespace, timeout: nil)
+        ActiveSupport.stub(:deadline, deadline) do
+          assert cache.write("foo", "bar")
+          assert_equal "bar", cache.read("foo")
+        end
+      end
+  end
+
+  module RedisClientDeadlineExceededMiddleware
+    def call(...)
+      raise ::RedisClient::DeadlineExceededError, "Deadline exceeded"
+    end
+
+    def call_pipelined(...)
+      raise ::RedisClient::DeadlineExceededError, "Deadline exceeded"
+    end
+  end
+
+  class DeadlineExpiryTest < StoreTest
+    test "single key operations raise when the deadline expires during the call" do
+      assert_deadline_exceeded_mid_call { |cache| cache.read("foo") }
+      assert_deadline_exceeded_mid_call { |cache| cache.write("foo", "bar") }
+      assert_deadline_exceeded_mid_call { |cache| cache.delete("foo") }
+      assert_deadline_exceeded_mid_call { |cache| cache.increment("foo") }
+    end
+
+    test "multi key operations raise when the deadline expires during the call" do
+      assert_deadline_exceeded_mid_call { |cache| cache.read_multi("foo", "bar") }
+      assert_deadline_exceeded_mid_call { |cache| cache.write_multi("foo" => 1, "bar" => 2) }
+      assert_deadline_exceeded_mid_call { |cache| cache.delete_multi(["foo", "bar"]) }
+    end
+
+    test "#fetch doesn't run the block when the deadline expires during the call" do
+      assert_deadline_exceeded_mid_call do |cache|
+        cache.fetch("foo") { flunk "fetch block shouldn't run past the deadline" }
+      end
+    end
+
+    if defined?(::RedisClient::DeadlineExceededError) # redis-client >= 0.32
+      test "redis-client deadline errors are raised as Deadline::Exceeded" do
+        with_failing_cache(RedisClientDeadlineExceededMiddleware) do |cache|
+          assert_raises(ActiveSupport::Deadline::Exceeded) { cache.read("foo") }
+          assert_raises(ActiveSupport::Deadline::Exceeded) { cache.read_multi("foo", "bar") }
+          assert_raises(ActiveSupport::Deadline::Exceeded) { cache.fetch("foo") { flunk } }
+        end
+      end
+    end
+
+    test "errors are still swallowed while the deadline isn't exceeded" do
+      with_failing_cache(OutOfMemoryRedisMiddleware) do |cache|
+        assert_nil cache.read("foo")
+        assert_equal({}, cache.read_multi("foo", "bar"))
+        assert_equal "computed", cache.fetch("foo") { "computed" }
+      end
+    end
+
+    private
+      def assert_deadline_exceeded_mid_call(&block)
+        with_failing_cache(DeadlineExpiringRedisMiddleware) do |cache|
+          assert_raises(ActiveSupport::Deadline::Exceeded) { block.call(cache) }
+        end
+      end
+
+      def with_failing_cache(middleware)
+        cache = ActiveSupport::Cache::RedisCacheStore.new(
+          url: REDIS_URL,
+          namespace: @namespace,
+          middlewares: [middleware],
+        )
+        ActiveSupport.stub(:deadline, ActiveSupport::Deadline.new(60)) do
+          yield cache
+        end
       end
   end
 
