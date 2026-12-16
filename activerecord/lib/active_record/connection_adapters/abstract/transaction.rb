@@ -653,7 +653,9 @@ module ActiveRecord
       end
 
       def restorable?
-        !@committing_dirty && @stack.none?(&:dirty?)
+        # The database already rolled back an aborted transaction: a restore
+        # would send a BEGIN that nothing commits or rolls back.
+        !@committing_dirty && !aborted? && @stack.none?(&:dirty?)
       end
 
       def abort!(error)

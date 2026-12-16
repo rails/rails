@@ -1890,7 +1890,8 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
 
       assert_raises(ActiveRecord::TransactionAborted) do
         connection.transaction do
-          connection.send(:with_raw_connection) do
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
             raise ActiveRecord::Deadlocked, "made-up deadlock"
           end
 
@@ -1912,8 +1913,9 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
 
       assert_raises(ActiveRecord::TransactionAborted) do
         connection.transaction do
-          connection.send(:with_raw_connection, allow_retry: true) do
+          connection.send(:with_raw_connection, allow_retry: true) do |raw_connection|
             @attempts += 1
+            raw_connection.query("ROLLBACK")
             raise ActiveRecord::SerializationFailure, "made-up serialization failure"
           end
 
@@ -2047,6 +2049,40 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
       connection&.drop_table(:invalidated_rows, if_exists: true)
     end
 
+    def test_reconnect_after_a_rollback_error_in_a_savepoint_does_not_restore_the_aborted_transaction
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+
+      queries = capture_sql do
+        assert_raises(ActiveRecord::TransactionAborted) do
+          connection.transaction(joinable: false) do
+            connection.transaction(requires_new: true) do
+              assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
+              connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+              connection.send(:with_raw_connection) do |raw_connection|
+                raw_connection.query("ROLLBACK")
+                raise ActiveRecord::Deadlocked, "made-up deadlock"
+              end
+            end
+          rescue ActiveRecord::Deadlocked
+            # The savepoint's rollback leaves the outer transaction clean, so a reconnect could restore it.
+            connection.instance_variable_set(:@needs_reconnect, true)
+            connection.send(:with_raw_connection, materialize_transactions: false) { }
+          end
+        end
+      end
+
+      assert_equal 1, queries.count("BEGIN")
+
+      # A BEGIN restored onto the new connection would keep this write from other connections.
+      connection.insert("INSERT INTO invalidated_rows (value) VALUES (200)")
+      other = ActiveRecord::Base.connection_pool.checkout
+      assert_equal [200], other.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      ActiveRecord::Base.connection_pool.checkin(other) if other
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
     def test_nested_transaction_rescue_still_sees_deadlocked_when_parent_is_a_restartable_savepoint
       connection = ActiveRecord::Base.lease_connection
       rescued = nil
@@ -2060,7 +2096,8 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
 
             connection.transaction(requires_new: true) do
               assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
-              connection.send(:with_raw_connection) do
+              connection.send(:with_raw_connection) do |raw_connection|
+                raw_connection.query("ROLLBACK")
                 raise ActiveRecord::Deadlocked, "made-up deadlock"
               end
             end
@@ -2078,7 +2115,8 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
 
       error = assert_raises(ActiveRecord::TransactionAborted) do
         connection.transaction do
-          connection.send(:with_raw_connection) do
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
             raise ActiveRecord::Deadlocked, "made-up deadlock"
           end
         ensure
@@ -2105,7 +2143,8 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
           connection.transaction(requires_new: true) do
             assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
             model.create!(value: 1)
-            connection.send(:with_raw_connection) do
+            connection.send(:with_raw_connection) do |raw_connection|
+              raw_connection.query("ROLLBACK")
               raise ActiveRecord::Deadlocked, "made-up deadlock"
             end
           end
@@ -2123,7 +2162,8 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
 
       assert_raises(ActiveRecord::TransactionAborted) do
         connection.transaction do
-          connection.send(:with_raw_connection) do
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
             raise ActiveRecord::Deadlocked, "made-up deadlock"
           end
         rescue ActiveRecord::Deadlocked
@@ -2143,7 +2183,8 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
       ARUnit2Model.transaction do
         assert_raises(ActiveRecord::TransactionAborted) do
           connection.transaction do
-            connection.send(:with_raw_connection) do
+            connection.send(:with_raw_connection) do |raw_connection|
+              raw_connection.query("ROLLBACK")
               raise ActiveRecord::Deadlocked, "made-up deadlock"
             end
           rescue ActiveRecord::Deadlocked
@@ -2164,7 +2205,8 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
       error = assert_raises(ActiveRecord::TransactionAborted) do
         connection.transaction do
           connection.get_advisory_lock(lock_name)
-          connection.send(:with_raw_connection) do
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
             raise ActiveRecord::Deadlocked, "made-up deadlock"
           end
         ensure

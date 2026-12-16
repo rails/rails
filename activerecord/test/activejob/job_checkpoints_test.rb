@@ -38,7 +38,8 @@ class JobCheckpointTest < ActiveSupport::TestCase
     def perform(*)
       step :checkpoint_after_rollback_error do |step|
         ActiveRecord::Base.transaction do
-          ActiveRecord::Base.lease_connection.send(:with_raw_connection) do
+          ActiveRecord::Base.lease_connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
             raise ActiveRecord::Deadlocked, "made-up deadlock"
           end
         rescue ActiveRecord::Deadlocked
