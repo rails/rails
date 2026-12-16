@@ -52,11 +52,12 @@ export default class Subscriptions {
 
   reject(identifier) {
     this.guarantor.forget(identifier)
-    return this.findAll(identifier).map((subscription) => {
-      this.forget(subscription)
-      this.notify(subscription, "rejected")
-      return subscription
-    })
+    // Forget every subscription before notifying any, so that one created
+    // by a rejected callback doesn't wait for a sibling.
+    const rejected = this.findAll(identifier)
+    rejected.forEach((subscription) => this.forget(subscription))
+    rejected.forEach((subscription) => this.notify(subscription, "rejected"))
+    return rejected
   }
 
   forget(subscription) {
