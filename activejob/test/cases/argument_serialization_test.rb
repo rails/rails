@@ -203,6 +203,22 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
     assert_equal 2.years, duration + 1.year
   end
 
+  test "should maintain a functional duration with a BigDecimal value through JSON" do
+    [BigDecimal("1.5").seconds, BigDecimal("2").days].each do |duration|
+      serialized = ActiveJob::Arguments.serialize([duration])
+      deserialized = ActiveJob::Arguments.deserialize(JSON.load(JSON.dump(serialized))).first
+
+      assert_equal duration, deserialized
+      assert_instance_of BigDecimal, deserialized.value
+      assert_equal duration + 1.second, deserialized + 1.second
+    end
+  end
+
+  test "should serialize the value of integer and float durations as is" do
+    assert_equal 86400, ActiveJob::Arguments.serialize([1.day]).first["value"]
+    assert_equal 1.5, ActiveJob::Arguments.serialize([1.5.seconds]).first["value"]
+  end
+
   test "should disallow non-string/symbol hash keys" do
     assert_raises ActiveJob::SerializationError do
       ActiveJob::Arguments.serialize [ { 1 => 2 } ]

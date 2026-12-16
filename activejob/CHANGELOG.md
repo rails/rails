@@ -1,3 +1,12 @@
+*   Serialize the value of durations passed as job arguments.
+
+    A duration with a `BigDecimal` value, such as `BigDecimal("1.5").days`,
+    was stored as is and came back from JSON with a String value, so it no
+    longer equaled the original and arithmetic on it raised. Sidekiq refused
+    to enqueue such a job by default.
+
+    *Andy Wang*
+
 *   Add `config.active_job.execution_timeout` to set a cooperative deadline for each job.
 
     See `ActiveSupport.deadline`.
