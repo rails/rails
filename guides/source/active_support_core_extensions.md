@@ -300,7 +300,7 @@ duplicate.first.gsub!("string", "foo")
 
 # the string element was not duplicated, so it will change in both arrays
 array     # => ["foo"]
-duplicate # => ["foo, "another-string"]
+duplicate # => ["foo", "another-string"]
 ```
 
 As you can see, after duplicating the `Array` instance, we are able to add to
@@ -5076,7 +5076,7 @@ point representation rather than scientific notation:
 
 ```ruby
 BigDecimal(5.00, 6).to_s      # => "5.0"
-BigDecimal(5.00, 6).to_s("e") # => "0.5E1" ("e" for scientific notation)
+BigDecimal(5.00, 6).to_s("e") # => "0.5e1" ("e" for scientific notation)
 ```
 
 ### `Digest::UUID`
