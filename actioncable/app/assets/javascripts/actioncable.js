@@ -136,6 +136,7 @@
       this.subscriptions = this.consumer.subscriptions;
       this.monitor = new ConnectionMonitor(this);
       this.disconnected = true;
+      this.reconnectAttempted = false;
     }
     send(data) {
       if (this.isOpen()) {
@@ -407,11 +408,10 @@
     }
     reject(identifier) {
       this.guarantor.forget(identifier);
-      return this.findAll(identifier).map((subscription => {
-        this.forget(subscription);
-        this.notify(subscription, "rejected");
-        return subscription;
-      }));
+      const rejected = this.findAll(identifier);
+      rejected.forEach((subscription => this.forget(subscription)));
+      rejected.forEach((subscription => this.notify(subscription, "rejected")));
+      return rejected;
     }
     forget(subscription) {
       subscription[state] = "idle";

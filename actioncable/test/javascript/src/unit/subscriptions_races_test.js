@@ -249,4 +249,36 @@ module("ActionCable.Subscriptions race conditions", (hooks) => {
       }, 20)
     })
   })
+
+  consumerTest("subscribing again from a rejected callback should send a new subscribe", ({ consumer, server, assert, done }) => {
+    let subscribeCommands = 0
+
+    server.on("message", (message) => {
+      const { command, identifier } = JSON.parse(message)
+      if (command !== "subscribe") return
+
+      subscribeCommands++
+      const type = subscribeCommands === 1 ? "rejection" : "confirmation"
+      setTimeout(() => {
+        server.send(JSON.stringify({ identifier, type: ActionCable.INTERNAL.message_types[type] }))
+      }, 5)
+    })
+
+    let retryConnected = false
+
+    consumer.subscriptions.create("rejected_notifications", {
+      rejected() {
+        consumer.subscriptions.create("rejected_notifications", {
+          connected() { retryConnected = true }
+        })
+      }
+    })
+    consumer.subscriptions.create("rejected_notifications")
+
+    setTimeout(() => {
+      assert.equal(subscribeCommands, 2, "the retry sent its own subscribe")
+      assert.ok(retryConnected, "the retry is connected")
+      done()
+    }, 100)
+  })
 })
