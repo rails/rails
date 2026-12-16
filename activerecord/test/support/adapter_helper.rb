@@ -40,6 +40,10 @@ module AdapterHelper
     end
   end
 
+  def supports_explain_generic_plan?
+    current_adapter?(:PostgreSQLAdapter) && ActiveRecord::Base.lease_connection.database_version >= 16_00_00
+  end
+
   def supports_non_unique_constraint_name?
     if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
       conn = ActiveRecord::Base.lease_connection

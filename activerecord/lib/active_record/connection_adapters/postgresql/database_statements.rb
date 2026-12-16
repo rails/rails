@@ -5,7 +5,10 @@ module ActiveRecord
     module PostgreSQL
       module DatabaseStatements
         def explain(arel, binds = [], options = [])
-          sql    = build_explain_clause(options) + " " + to_sql(arel, binds)
+          clause = build_explain_clause(options)
+          sql    = clause + " " + to_sql(arel, binds)
+          # PostgreSQL generates a custom plan when bind values are supplied.
+          binds  = [] if generic_plan_option?(clause) && database_version >= 16_00_00
           result = internal_exec_query(sql, "EXPLAIN", binds)
           PostgreSQL::ExplainPrettyPrinter.new.pp(result)
         end
@@ -114,6 +117,16 @@ module ActiveRecord
         end
 
         private
+          def generic_plan_option?(clause)
+            clause.split(/[(),]/).reverse_each do |option|
+              name, value = option.split
+              next unless name == "GENERIC_PLAN"
+
+              return value.nil? || %w[TRUE ON 1].include?(value.delete(%q['"]))
+            end
+            false
+          end
+
           IDLE_TRANSACTION_STATUSES = [PG::PQTRANS_IDLE, PG::PQTRANS_INTRANS, PG::PQTRANS_INERROR]
           private_constant :IDLE_TRANSACTION_STATUSES
 
