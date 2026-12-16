@@ -1938,6 +1938,40 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      def test_throw_away_of_pinned_connection_completes_disconnect_when_interrupted
+        removing, sent = Concurrent::Event.new, Concurrent::Event.new
+        connection = nil
+        caught = nil
+
+        @pool.define_singleton_method(:remove) do |conn|
+          super(conn)
+          removing.set
+          sent.wait(5)
+        end
+
+        worker = Thread.new do
+          connection = @pool.checkout
+          connection.lock_thread = Thread.current
+          connection.connect!
+          assert_predicate connection, :connected?
+          connection.throw_away!
+        rescue RuntimeError => error
+          caught = error
+        end
+
+        assert removing.wait(5)
+        worker.raise(RuntimeError, "interrupt")
+        sent.set
+        assert worker.join(5)
+
+        assert_equal "interrupt", caught&.message
+        assert_not_predicate connection, :connected?
+      ensure
+        sent&.set
+        worker&.join(5)
+        connection&.disconnect!
+      end
+
       def test_concurrent_use_check_clears_inside_when_interrupted_during_cleanup
         connection = @pool.checkout
         interrupted = false

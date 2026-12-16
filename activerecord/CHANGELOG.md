@@ -1,3 +1,13 @@
+*   Fix a pinned connection staying connected when an interrupt such as
+    `Timeout.timeout` or `Thread#raise` lands while it is thrown away.
+
+    A connection pinned to a thread, as in transactional tests, is locked with
+    a monitor that let an interrupt into its block even when the caller had
+    masked interrupts. `throw_away!` could then remove the connection from the
+    pool and be interrupted before closing it, leaving it open.
+
+    *Rafael Mendonça França*
+
 *   Use `mariadb-dump` and `mariadb` for MySQL structure dumps and loads when
     they are on the `PATH`, falling back to `mysqldump` and `mysql`.
 
