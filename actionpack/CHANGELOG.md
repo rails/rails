@@ -1,3 +1,12 @@
+*   Fix `options` and `connect` routes matching paths below their own.
+
+    Since Rails 8.1, `options "cors"` also matched `/cors/other`, and
+    `connect "live"` also matched `/live/other`, as a mounted application
+    would. Both are anchored again and take an optional format, like routes
+    defined with `get`.
+
+    *Samer Masry*
+
 *   Respond with `400 Bad Request` to requests that fail the IP spoofing check.
 
     `Rails::Rack::Logger` usually raised `ActionDispatch::RemoteIp::IpSpoofAttackError`

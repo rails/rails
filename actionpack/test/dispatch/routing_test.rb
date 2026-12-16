@@ -459,6 +459,34 @@ class TestRoutingMapper < ActionDispatch::IntegrationTest
     assert_equal "chat#live", @response.body
   end
 
+  def test_websocket_does_not_match_paths_below_the_route
+    draw do
+      connect "chat/live", to: "chat#live"
+      get "chat/live/history", to: "chat#history"
+    end
+
+    get "/chat/live/history"
+    assert_equal "chat#history", @response.body
+
+    get "/chat/live/other"
+    assert_equal 404, @response.status
+  end
+
+  def test_options
+    draw do
+      options "cors", to: "cors#preflight"
+    end
+
+    options "/cors"
+    assert_equal "cors#preflight", @response.body
+
+    options "/cors/other"
+    assert_equal 404, @response.status
+
+    get "/cors"
+    assert_equal 404, @response.status
+  end
+
   def test_bookmarks
     draw do
       scope "bookmark", controller: "bookmarks", as: :bookmark do
