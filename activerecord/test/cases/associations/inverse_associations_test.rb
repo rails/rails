@@ -1105,7 +1105,7 @@ class InversePolymorphicBelongsToTests < ActiveRecord::TestCase
 
     face = human.polymorphic_face_with_partial_select
 
-    assert_not face.has_attribute?(:polymorphic_human_type)
+    assert_false face.has_attribute?(:polymorphic_human_type)
     assert_no_queries { assert_same human, face.polymorphic_human }
   end
 
@@ -1113,7 +1113,7 @@ class InversePolymorphicBelongsToTests < ActiveRecord::TestCase
     human = Human.where(id: humans(:gordon).id).preload(:polymorphic_face_with_partial_select).first
     face = human.polymorphic_face_with_partial_select
 
-    assert_not face.has_attribute?(:description)
+    assert_false face.has_attribute?(:description)
     assert_equal Human.polymorphic_name, face.polymorphic_human_type
     assert_no_queries { assert_same human, face.polymorphic_human }
   end

@@ -237,7 +237,7 @@ class HasOneAssociationsTest < ActiveRecord::TestCase
 
     new_order = Cpk::Order.new(shop_id: 1)
     assert_predicate new_order, :new_record?
-    assert_not new_order.attribute_present?(:id)
+    assert_false new_order.attribute_present?(:id)
 
     assert_nil new_order.book
   end

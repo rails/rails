@@ -241,6 +241,8 @@ module ActiveRecord
   self.schema_ignored_tables = []
 
   # ActiveRecord.schema_ignored_table?(:developers)
+  #
+  #: (Symbol | String) -> bool
   def self.schema_ignored_table?(table_name)
     schema_ignored_tables.any? { |ignored| ignored === table_name }
   end

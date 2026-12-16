@@ -22,7 +22,7 @@ class ActiveStorage::AudioTagTest < ActionView::TestCase
   test "error when attachment's empty" do
     @user = User.create!(name: "DHH")
 
-    assert_not_predicate @user.name_pronunciation_audio, :attached?
+    assert_false @user.name_pronunciation_audio.attached?
     assert_raises(ArgumentError) { audio_tag(@user.name_pronunciation_audio) }
   end
 

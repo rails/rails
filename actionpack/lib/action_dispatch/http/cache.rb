@@ -125,12 +125,16 @@ module ActionDispatch
           # When max-stale is not present, returns nil.
           attr_reader :max_stale
 
-          # Returns true if max-stale directive is present (with or without a value)
+          # Returns `true` if max-stale directive is present (with or without a value)
+          #
+          #: () -> bool
           def max_stale?
             !@max_stale.nil?
           end
 
-          # Returns true if max-stale directive is present without a value (unlimited staleness)
+          # Returns `true` if max-stale directive is present without a value (unlimited staleness)
+          #
+          #: () -> bool
           def max_stale_unlimited?
             @max_stale == true
           end

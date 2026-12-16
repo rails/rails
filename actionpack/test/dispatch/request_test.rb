@@ -606,19 +606,19 @@ class RequestPort < BaseRequestTest
   test "standard_port?" do
     request = stub_request
     assert_not_predicate request, :ssl?
-    assert_predicate request, :standard_port?
+    assert_true request.standard_port?
 
     request = stub_request "HTTPS" => "on"
     assert_predicate request, :ssl?
-    assert_predicate request, :standard_port?
+    assert_true request.standard_port?
 
     request = stub_request "HTTP_HOST" => "www.example.org:8080"
     assert_not_predicate request, :ssl?
-    assert_not_predicate request, :standard_port?
+    assert_false request.standard_port?
 
     request = stub_request "HTTP_HOST" => "www.example.org:8443", "HTTPS" => "on"
     assert_predicate request, :ssl?
-    assert_not_predicate request, :standard_port?
+    assert_false request.standard_port?
   end
 
   test "optional port" do
@@ -1075,15 +1075,15 @@ class RequestProtocol < BaseRequestTest
   test "xml http request" do
     request = stub_request
 
-    assert_not_predicate request, :xml_http_request?
+    assert_false request.xml_http_request?
     assert_not_predicate request, :xhr?
 
     request = stub_request "HTTP_X_REQUESTED_WITH" => "DefinitelyNotAjax1.0"
-    assert_not_predicate request, :xml_http_request?
+    assert_false request.xml_http_request?
     assert_not_predicate request, :xhr?
 
     request = stub_request "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"
-    assert_predicate request, :xml_http_request?
+    assert_true request.xml_http_request?
     assert_predicate request, :xhr?
   end
 
@@ -1225,7 +1225,7 @@ class RequestMethod < BaseRequestTest
 
     assert_equal "QUERY", request.request_method
     assert_equal :query, request.request_method_symbol
-    assert_predicate request, :query?
+    assert_true request.query?
     assert_not_predicate request, :get?
     assert_not_predicate request, :post?
   end
@@ -1233,7 +1233,7 @@ class RequestMethod < BaseRequestTest
   test "query? returns false when the request is not a QUERY" do
     request = stub_request("REQUEST_METHOD" => "GET")
 
-    assert_not_predicate request, :query?
+    assert_false request.query?
   end
 
   test "post masquerading as query" do
@@ -1245,7 +1245,7 @@ class RequestMethod < BaseRequestTest
     assert_equal "POST", request.method
     assert_equal :post, request.method_symbol
     assert_equal "QUERY", request.request_method
-    assert_predicate request, :query?
+    assert_true request.query?
   end
 end
 
@@ -1254,7 +1254,7 @@ class RequestSafety < BaseRequestTest
     test "#{method} is a safe method" do
       request = stub_request("REQUEST_METHOD" => method)
       assert_predicate request, :safe_method?
-      assert_not_predicate request, :unsafe_method?
+      assert_false request.unsafe_method?
     end
   end
 
@@ -1262,7 +1262,7 @@ class RequestSafety < BaseRequestTest
     test "#{method} is an unsafe method" do
       request = stub_request("REQUEST_METHOD" => method)
       assert_not_predicate request, :safe_method?
-      assert_predicate request, :unsafe_method?
+      assert_true request.unsafe_method?
     end
   end
 end
@@ -1956,13 +1956,13 @@ end
 
 class RequestFormData < BaseRequestTest
   test "media_type is from the FORM_DATA_MEDIA_TYPES array" do
-    assert_predicate stub_request("CONTENT_TYPE" => "application/x-www-form-urlencoded"), :form_data?
-    assert_predicate stub_request("CONTENT_TYPE" => "multipart/form-data"), :form_data?
+    assert_true stub_request("CONTENT_TYPE" => "application/x-www-form-urlencoded").form_data?
+    assert_true stub_request("CONTENT_TYPE" => "multipart/form-data").form_data?
   end
 
   test "media_type is not from the FORM_DATA_MEDIA_TYPES array" do
-    assert_not_predicate stub_request("CONTENT_TYPE" => "application/xml"), :form_data?
-    assert_not_predicate stub_request("CONTENT_TYPE" => "multipart/related"), :form_data?
+    assert_false stub_request("CONTENT_TYPE" => "application/xml").form_data?
+    assert_false stub_request("CONTENT_TYPE" => "multipart/related").form_data?
   end
 
   test "no Content-Type header is provided and the request_method is POST" do
@@ -1970,7 +1970,7 @@ class RequestFormData < BaseRequestTest
 
     assert_nil request.media_type
     assert_equal "POST", request.request_method
-    assert_not_predicate request, :form_data?
+    assert_false request.form_data?
   end
 end
 
@@ -2136,26 +2136,26 @@ class RequestCacheControlDirectives < BaseRequestTest
 
   test "max_stale? returns true when max-stale is present with or without a value" do
     request = stub_request("HTTP_CACHE_CONTROL" => "max-stale=300")
-    assert_predicate request.cache_control_directives, :max_stale?
+    assert_true request.cache_control_directives.max_stale?
 
     request = stub_request("HTTP_CACHE_CONTROL" => "max-stale")
-    assert_predicate request.cache_control_directives, :max_stale?
+    assert_true request.cache_control_directives.max_stale?
   end
 
   test "max_stale? returns false when max-stale is not present" do
     request = stub_request
-    assert_not_predicate request.cache_control_directives, :max_stale?
+    assert_false request.cache_control_directives.max_stale?
   end
 
   test "max_stale_unlimited? returns true only when max-stale is present without a value" do
     request = stub_request("HTTP_CACHE_CONTROL" => "max-stale")
-    assert_predicate request.cache_control_directives, :max_stale_unlimited?
+    assert_true request.cache_control_directives.max_stale_unlimited?
 
     request = stub_request("HTTP_CACHE_CONTROL" => "max-stale=300")
-    assert_not_predicate request.cache_control_directives, :max_stale_unlimited?
+    assert_false request.cache_control_directives.max_stale_unlimited?
 
     request = stub_request
-    assert_not_predicate request.cache_control_directives, :max_stale_unlimited?
+    assert_false request.cache_control_directives.max_stale_unlimited?
   end
 
   test "min_fresh properly returns the min-fresh directive value" do

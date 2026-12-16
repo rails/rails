@@ -23,7 +23,7 @@ class ActiveStorage::FixtureSetTest < ActiveSupport::TestCase
     avatar = user.avatar
 
     assert_not_predicate avatar, :blank?
-    assert_predicate avatar, :attached?
+    assert_true avatar.attached?
     assert_predicate avatar.attachment, :present?
   end
 

@@ -2245,7 +2245,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
 
     new_book = Cpk::Book.new(author_id: 1)
     assert_predicate new_book, :new_record?
-    assert_not new_book.attribute_present?(:id)
+    assert_false new_book.attribute_present?(:id)
 
     assert_empty new_book.chapters
   end

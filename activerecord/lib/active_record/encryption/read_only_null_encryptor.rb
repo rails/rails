@@ -16,6 +16,7 @@ module ActiveRecord
         encrypted_text
       end
 
+      #: (untyped) -> bool
       def encrypted?(text)
         false
       end

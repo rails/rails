@@ -76,8 +76,8 @@ class ActiveRecord::Encryption::EncryptorTest < ActiveRecord::EncryptionTestCase
   end
 
   test "encrypted? returns whether the passed text is encrypted" do
-    assert @encryptor.encrypted?(@encryptor.encrypt("clean text"))
-    assert_not @encryptor.encrypted?("clean text")
+    assert_true @encryptor.encrypted?(@encryptor.encrypt("clean text"))
+    assert_false @encryptor.encrypted?("clean text")
   end
 
   test "decrypt respects encoding even when compression is used" do

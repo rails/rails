@@ -320,6 +320,8 @@ module ActiveModel
       # Person.attribute_method?(:name) # => true
       # Person.attribute_method?(:age)  # => false
       # ```
+      #
+      #: (Symbol | String) -> bool
       def attribute_method?(attribute)
         method_defined?(attribute)
       end

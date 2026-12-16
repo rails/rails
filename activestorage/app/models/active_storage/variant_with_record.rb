@@ -36,7 +36,9 @@ class ActiveStorage::VariantWithRecord
 
   delegate :key, :url, :download, to: :image, allow_nil: true
 
-  # Returns true if the variant has already been processed and stored.
+  # Returns `true` if the variant has already been processed and stored.
+  #
+  #: () -> bool
   def processed?
     record.present?
   end

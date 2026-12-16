@@ -1085,7 +1085,9 @@ module ActionController
       reject! { |_k, v| v.blank? }
     end
 
-    # Returns true if the given value is present for some key in the parameters.
+    # Returns `true` if the given value is present for some key in the parameters.
+    #
+    #: (untyped) -> bool
     def has_value?(value)
       each_value.include?(convert_value_to_parameters(value))
     end

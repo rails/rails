@@ -258,6 +258,8 @@ module ActiveModel
       end
 
       # Is `new_name` an alias?
+      #
+      #: (Symbol | String) -> bool
       def attribute_alias?(new_name)
         attribute_aliases.key?(new_name.to_s)
       end

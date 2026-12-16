@@ -132,6 +132,7 @@ module ActiveSupport
           end
         end
 
+        #: () -> bool
         def active_workers?
           @worker_pids.size > 0
         end

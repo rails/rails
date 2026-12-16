@@ -61,10 +61,12 @@ module ActionDispatch
       @backtrace = nil
     end
 
+    #: () -> bool
     def routing_error?
       @exception.is_a?(ActionController::RoutingError)
     end
 
+    #: () -> bool
     def template_error?
       @exception.is_a?(ActionView::Template::Error)
     end
@@ -81,6 +83,7 @@ module ActionDispatch
       @exception.failures
     end
 
+    #: () -> bool
     def has_corrections?
       @exception.respond_to?(:original_message) && @exception.respond_to?(:corrections)
     end
@@ -199,6 +202,7 @@ module ActionDispatch
       end
     end
 
+    #: () -> bool
     def rescue_response?
       self.class.rescue_responses.key?(exception.class.name)
     end

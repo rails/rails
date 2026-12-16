@@ -189,33 +189,33 @@ class InheritanceTest < ActiveRecord::TestCase
   end
 
   def test_abstract_class
-    assert_not_predicate ActiveRecord::Base, :abstract_class?
-    assert_predicate LoosePerson, :abstract_class?
-    assert_not_predicate LooseDescendant, :abstract_class?
+    assert_false ActiveRecord::Base.abstract_class?
+    assert_true LoosePerson.abstract_class?
+    assert_false LooseDescendant.abstract_class?
   end
 
   def test_inheritance_base_class
     assert_equal Post, Post.base_class
-    assert_predicate Post, :base_class?
+    assert_true Post.base_class?
     assert_equal Post, SpecialPost.base_class
-    assert_not_predicate SpecialPost, :base_class?
+    assert_false SpecialPost.base_class?
     assert_equal Post, StiPost.base_class
-    assert_not_predicate StiPost, :base_class?
+    assert_false StiPost.base_class?
     assert_equal Post, SubStiPost.base_class
-    assert_not_predicate SubStiPost, :base_class?
+    assert_false SubStiPost.base_class?
     assert_equal SubAbstractStiPost, SubAbstractStiPost.base_class
-    assert_predicate SubAbstractStiPost, :base_class?
+    assert_true SubAbstractStiPost.base_class?
   end
 
   def test_abstract_inheritance_base_class
     assert_equal LoosePerson, LoosePerson.base_class
-    assert_predicate LoosePerson, :base_class?
+    assert_true LoosePerson.base_class?
     assert_equal LooseDescendant, LooseDescendant.base_class
-    assert_predicate LooseDescendant, :base_class?
+    assert_true LooseDescendant.base_class?
     assert_equal TightPerson, TightPerson.base_class
-    assert_predicate TightPerson, :base_class?
+    assert_true TightPerson.base_class?
     assert_equal TightPerson, TightDescendant.base_class
-    assert_not_predicate TightDescendant, :base_class?
+    assert_false TightDescendant.base_class?
   end
 
   def test_base_class_activerecord_error
