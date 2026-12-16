@@ -117,6 +117,22 @@ class ReloaderTest < ActiveSupport::TestCase
     assert on_ractor(reloader) { |r| r.run!.equal?(ActiveSupport::ExecutionWrapper::Null) }
   end
 
+  def test_wrap_passes_the_timeout_to_the_executor
+    reloader.wrap(timeout: 10) do
+      assert_operator reloader.executor.deadline.remaining, :<=, 10
+    end
+  end
+
+  def test_nested_wrap_can_shorten_the_deadline
+    ActiveSupport.with(executor: reloader.executor) do
+      reloader.wrap do
+        reloader.wrap(timeout: 10) do
+          assert_operator ActiveSupport.deadline.remaining, :<=, 10
+        end
+      end
+    end
+  end
+
   private
     def new_reloader(&check)
       Class.new(ActiveSupport::Reloader).tap do |r|

@@ -33,6 +33,7 @@ module ActionDispatch
     config.action_dispatch.log_rescued_responses = true
     config.action_dispatch.debug_exception_log_level = :fatal
     config.action_dispatch.strict_freshness = false
+    config.action_dispatch.request_timeout = nil
 
     config.action_dispatch.verbose_redirect_logs = false
 

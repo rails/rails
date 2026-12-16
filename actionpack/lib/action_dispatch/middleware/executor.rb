@@ -4,12 +4,12 @@ require "rack/body_proxy"
 
 module ActionDispatch
   class Executor
-    def initialize(app, executor)
-      @app, @executor = app, executor
+    def initialize(app, executor, timeout: nil)
+      @app, @executor, @timeout = app, executor, timeout
     end
 
     def call(env)
-      state = @executor.run!(reset: true)
+      state = @executor.run!(reset: true, timeout: @timeout)
 
       completed = false
       finalize = -> {

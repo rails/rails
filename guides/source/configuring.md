@@ -2825,6 +2825,26 @@ If set to `false`, when both headers are present, both headers are checked and b
 | (original)            | `false`               |
 | 8.0                   | `true`                |
 
+#### `config.action_dispatch.request_timeout`
+
+Sets the maximum amount of time in seconds that a request is given to complete.
+Defaults to `nil`, no limit.
+
+This timeout is purely cooperative: only code that is aware of `ActiveSupport.deadline` and does the necessary work to respect it
+will be timed out.
+
+Clients can use `ActiveSupport.deadline` to shorten their own timeouts:
+
+```ruby
+http = Net::HTTP.new(host, port)
+http.read_timeout = ActiveSupport.deadline.clamp(5)
+http.request(request)
+```
+
+Errors raised when the deadline is exceeded include `ActiveSupport::Deadline::Error`. `ActiveSupport::Deadline::Exceeded` and `ActiveRecord::DeadlineExceededError` are rendered as `503 Service Unavailable` by default, other errors must be added to [`config.action_dispatch.rescue_responses`](#config-action-dispatch-rescue-responses).
+
+It should be set a few seconds lower than any preceding timeout (web server, reverse proxy, etc).
+
 #### `config.action_dispatch.always_write_cookie`
 
 Cookies will be written at the end of a request if they are marked as insecure, if the request is made over SSL, or if the request is made to an onion service.
@@ -3694,6 +3714,13 @@ Controls if the arguments of a job are logged. Defaults to `true`.
 #### `config.active_job.verbose_enqueue_logs`
 
 Specifies if source locations of methods that enqueue background jobs should be logged below relevant enqueue log lines. By default, the flag is `true` in development and `false` in all other environments.
+
+#### `config.active_job.execution_timeout`
+
+Sets the maximum amount of time in seconds that a job is given to complete, exposed through `ActiveSupport.deadline`.
+Defaults to `nil`, no limit.
+
+Like [`config.action_dispatch.request_timeout`](#config-action-dispatch-request-timeout), this timeout is purely cooperative.
 
 #### `config.active_job.retry_jitter`
 

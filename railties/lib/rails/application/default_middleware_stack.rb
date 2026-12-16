@@ -51,7 +51,7 @@ module Rails
             middleware.use ::Rack::Lock
           end
 
-          middleware.use ::ActionDispatch::Executor, app.executor
+          middleware.use ::ActionDispatch::Executor, app.executor, timeout: config.action_dispatch.request_timeout
 
           middleware.use ::ActionDispatch::ServerTiming if config.server_timing
           middleware.use ::Rack::Runtime
