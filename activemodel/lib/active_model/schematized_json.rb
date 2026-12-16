@@ -32,6 +32,7 @@ module ActiveModel
       # a.settings.greeting # => "goodbye"
       # a.flags.staff # => nil
       # a.flags.staff? # => false
+      # a.flags.to_h # => { "beta" => false, "staff" => nil }
       # ```
       def has_json(attr, **schema)
         attr_name = attr.to_s
@@ -123,7 +124,7 @@ module ActiveModel
       end
 
       def to_h
-        @data
+        @data.dup
       end
 
       private

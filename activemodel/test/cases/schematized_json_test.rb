@@ -197,6 +197,13 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_equal "Hi there!", hash["greeting"]
   end
 
+  test "to_h returns a copy" do
+    @account.settings.to_h["max_invites"] = "lots"
+
+    assert_equal 10, @account.settings.max_invites
+    assert_not @account.changed?
+  end
+
   test "to_h works with has_delegated_json" do
     assert_equal({ "premium" => false }, @account.flags.to_h)
   end
