@@ -1,3 +1,13 @@
+*   Schedule jobs by the calendar when `wait:` is a calendar duration.
+
+    `MyJob.set(wait: 1.month).perform_later` converted the wait to the length
+    of an average month in seconds, so the job was scheduled hours or days away
+    from the same day next month. `1.year` waits drifted the same way, and
+    `1.day` waits were off by an hour across a DST change. Durations are now
+    applied like `1.month.from_now`.
+
+    *Andy Wang*
+
 *   Raise `NotImplementedError` when adding a custom serializer without a public `#klass` method.
 
     A serializer whose `#klass` method is private or missing was deprecated in

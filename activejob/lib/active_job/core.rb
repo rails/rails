@@ -179,7 +179,10 @@ module ActiveJob
 
     # Configures the job with the given options.
     def set(options = {}) # :nodoc:
-      self.scheduled_at = options[:wait].seconds.from_now if options[:wait]
+      if options[:wait]
+        wait = options[:wait].is_a?(ActiveSupport::Duration) ? options[:wait] : options[:wait].seconds
+        self.scheduled_at = wait.from_now
+      end
       self.scheduled_at = options[:wait_until] if options[:wait_until]
       self.queue_name   = self.class.queue_name_from_part(options[:queue]) if options[:queue]
       self.priority     = options[:priority].to_i if options[:priority]
