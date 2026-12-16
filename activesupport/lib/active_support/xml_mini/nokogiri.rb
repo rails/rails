@@ -59,7 +59,7 @@ module ActiveSupport
           children.each do |c|
             if c.element?
               c.to_hash(node_hash)
-            elsif c.text? || c.cdata?
+            elsif c.text? || c.cdata? || c.type == Nokogiri::XML::Node::ENTITY_REF_NODE
               node_hash[CONTENT_ROOT] ||= +""
               node_hash[CONTENT_ROOT] << c.content
             end
