@@ -1883,6 +1883,55 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_includes subclass.send(:generated_attribute_methods).instance_methods(false), :body
   end
 
+  test "affixed attribute methods are generated on first use" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+    end
+    topic = klass.create!(title: "Budget")
+    topic.title = "Changed"
+
+    assert_not klass.method_defined?(:title_was)
+    assert_equal "Budget", topic.title_was
+    assert klass.method_defined?(:title_was)
+    assert_equal "Budget", topic.method(:title_in_database).call
+    assert_respond_to klass.select(:id).first, :title_before_last_save
+  end
+
+  test "overrides of affixed attribute methods can call super" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+
+      def title_was
+        "was #{super}"
+      end
+
+      private
+        def title_in_database
+          "stored #{super}"
+        end
+    end
+    topic = klass.create!(title: "Budget")
+    topic.title = "Changed"
+
+    assert_equal "was Budget", topic.title_was
+    assert_equal "stored Budget", topic.send(:title_in_database)
+    assert_not_respond_to topic, :title_in_database
+    assert_raises(NoMethodError) { topic.title_in_database }
+  end
+
+  test "STI subclasses generate the affixed methods of inherited attributes in their superclass" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+    end
+    subclass = Class.new(superclass)
+    comment = subclass.create!(post_id: 1, body: "Text")
+    comment.body = "Changed"
+
+    assert_equal "Text", comment.body_was
+    assert_includes superclass.send(:generated_attribute_methods).instance_methods(false), :body_was
+    assert_not_includes subclass.send(:generated_attribute_methods).instance_methods(false), :body_was
+  end
+
   test "#alias_attribute with a manually defined method raises an error" do
     class_with_aliased_manually_defined_method = Class.new(ActiveRecord::Base) do
       def self.name

@@ -1,3 +1,11 @@
+*   Generate attribute methods other than readers and writers on first use.
+
+    The query, dirty tracking, `_before_type_cast`, `_for_database` and
+    `_came_from_user?` methods of each attribute are now defined when they are
+    first called or looked up with `respond_to?`, so `method_defined?` returns
+    `false` for them until then.
+
+    *Richard Desmarais*
 *   Fix a deadlock in transactional tests when an asynchronous query is read
     inside a `transaction` block while the async executor is starting it.
 

@@ -319,7 +319,7 @@ module ActiveRecord
 
       assert klass.method_defined?(:foo)
       assert klass.method_defined?(:foo=)
-      assert klass.method_defined?(:foo_changed?)
+      assert_respond_to klass.new, :foo_changed?
     end
 
     test "attributes added after subclasses load define methods on the subclass" do

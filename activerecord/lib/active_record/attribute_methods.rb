@@ -126,6 +126,51 @@ module ActiveRecord
         @attribute_methods_generated
       end
 
+      def define_attribute_method_pattern(pattern, attr_name, owner:, as:, override: false, lazy: !override) # :nodoc:
+        method_name = pattern.method_name(as)
+
+        if lazy && lazy_attribute_method?(pattern, method_name)
+          instance_method_already_implemented?(method_name)
+        else
+          super(pattern, attr_name, owner: owner, as: as, override: override)
+        end
+      end
+
+      def define_lazy_attribute_method(method_name) # :nodoc:
+        method_name = method_name.is_a?(Symbol) ? method_name.name : -method_name.to_s
+
+        attribute_method_patterns.matching(method_name)&.each do |pattern|
+          attr_name = pattern.matched_attribute_name(method_name)
+          next unless attr_name && _has_attribute?(attr_name) && lazy_attribute_method?(pattern, method_name)
+
+          return generate_lazy_attribute_method(pattern, -attr_name, method_name)
+        end
+
+        nil
+      end
+
+      def generate_lazy_attribute_method(pattern, attr_name, method_name) # :nodoc:
+        mod = generated_attribute_methods
+
+        if !base_class? && !mod.method_defined?(attr_name, false) && superclass.attribute_method_patterns.equal?(attribute_method_patterns)
+          return superclass.generate_lazy_attribute_method(pattern, attr_name, method_name)
+        end
+
+        unless mod.method_defined?(method_name, false)
+          ActiveSupport::Ractors.on_main(self) do
+            GeneratedAttributeMethods::LOCK.synchronize do
+              next if mod.method_defined?(method_name, false)
+
+              ActiveSupport::CodeGenerator.batch(mod, __FILE__, __LINE__) do |owner|
+                define_attribute_method_pattern(pattern, attr_name, owner: owner, as: attr_name, lazy: false)
+              end
+            end
+          end
+        end
+
+        mod if mod.method_defined?(method_name, false)
+      end
+
       # Generates all the attribute related methods for columns in the database
       # accessors, mutators and query methods.
       def define_attribute_methods # :nodoc:
@@ -370,6 +415,11 @@ module ActiveRecord
       end
 
       private
+        def lazy_attribute_method?(pattern, method_name)
+          !respond_to?(pattern.define_method_proxy_target, true) &&
+            !private_method_defined?(method_name) && !protected_method_defined?(method_name)
+        end
+
         def inherited(child_class)
           super
           child_class.initialize_generated_modules
@@ -635,6 +685,18 @@ module ActiveRecord
     end
 
     private
+      def method_missing(name, ...)
+        if owner = self.class.define_lazy_attribute_method(name)
+          owner.instance_method(name).bind_call(self, ...)
+        else
+          super
+        end
+      end
+
+      def respond_to_missing?(name, include_private = false)
+        !self.class.define_lazy_attribute_method(name).nil? || super
+      end
+
       def attribute_method?(attr_name)
         @attributes&.key?(attr_name)
       end

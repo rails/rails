@@ -1820,7 +1820,7 @@ class PersistenceTest < ActiveRecord::TestCase
     child_class.new
 
     assert child_class.instance_methods.include?(:foo)
-    assert child_class.instance_methods.include?(:foo_changed?)
+    assert_respond_to child_class.new, :foo_changed?
     assert_equal "bar", child_class.new(foo: :bar).foo
   ensure
     ActiveRecord::Base.lease_connection.remove_column(:topics, :foo)
