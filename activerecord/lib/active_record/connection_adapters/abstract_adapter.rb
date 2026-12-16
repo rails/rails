@@ -181,30 +181,35 @@ module ActiveRecord
         /\A(?:[(\s]|#{COMMENT_REGEX})*#{Regexp.union(*parts)}/
       end
 
-      def self.find_cmd_and_exec(commands, *args) # :doc:
+      def self.find_cmd(commands) # :nodoc:
         commands = Array(commands)
 
-        dirs_on_path = ENV["PATH"].to_s.split(File::PATH_SEPARATOR)
+        # Keep trailing empty PATH entries, which refer to the current directory on Unix.
+        dirs_on_path = ENV["PATH"].to_s.split(File::PATH_SEPARATOR, -1)
         unless (ext = RbConfig::CONFIG["EXEEXT"]).empty?
           commands = commands.map { |cmd| "#{cmd}#{ext}" }
         end
 
-        full_path_command = nil
-        found = commands.detect do |cmd|
-          dirs_on_path.detect do |path|
-            full_path_command = File.join(path, cmd)
+        commands.each do |cmd|
+          dirs_on_path.each do |path|
+            full_path_command = File.join(path.empty? ? "." : path, cmd)
             begin
               stat = File.stat(full_path_command)
             rescue SystemCallError
             else
-              stat.file? && stat.executable?
+              return full_path_command if stat.file? && stat.executable?
             end
           end
         end
 
-        if found
+        nil
+      end
+
+      def self.find_cmd_and_exec(commands, *args) # :doc:
+        if full_path_command = find_cmd(commands)
           exec full_path_command, *args
         else
+          commands = Array(commands).map { |cmd| "#{cmd}#{RbConfig::CONFIG["EXEEXT"]}" }
           abort("Couldn't find database client: #{commands.join(', ')}. Check your $PATH and try again.")
         end
       end
