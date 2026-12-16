@@ -20,4 +20,16 @@ class ActiveStorage::PreviewImageJobTest < ActiveJob::TestCase
       ActiveStorage::PreviewImageJob.perform_now @blob, [ @transformation ]
     end
   end
+
+  test "ignores blob whose file is missing" do
+    @blob.service.delete(@blob.key)
+
+    perform_enqueued_jobs do
+      assert_nothing_raised do
+        ActiveStorage::PreviewImageJob.perform_later @blob, [ @transformation ]
+      end
+    end
+
+    assert_not @blob.reload.preview_image.attached?
+  end
 end

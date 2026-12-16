@@ -1,3 +1,13 @@
+*   Discard `ActiveStorage::TransformJob` and `ActiveStorage::PreviewImageJob`
+    when the blob's file is missing.
+
+    Generating a variant or preview of a blob whose file is no longer in the
+    service can never succeed, but the jobs failed and were retried. They now
+    discard on `ActiveStorage::FileNotFoundError`, as `AnalyzeJob` and
+    `MirrorJob` do.
+
+    *Andy Wang*
+
 *   Return 404 from the representation controllers when the original file is missing.
 
     Generating a variant or preview downloads the original. When the file was
