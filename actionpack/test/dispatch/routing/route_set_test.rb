@@ -32,6 +32,25 @@ module ActionDispatch
         assert_not_empty @set
       end
 
+      test "routes share their empty hashes, optional format and dispatcher" do
+        draw do
+          get "foo/:id", to: "foo#show"
+          get "bar/:id", to: "bar#show"
+        end
+        @set.eager_load!
+
+        foo, bar = @set.routes.to_a
+        assert_same foo.app, bar.app
+        assert_same foo.constraints, bar.constraints
+        assert_same foo.scope_options, bar.scope_options
+        assert_same foo.path.requirements, bar.path.requirements
+        assert_same foo.path.requirements_for_missing_keys_check, bar.path.requirements_for_missing_keys_check
+        assert_same foo.required_defaults, foo.defaults
+
+        assert_equal "/foo/1", @set.path_for(controller: "foo", action: "show", id: 1)
+        assert_equal "/bar/2.json", @set.path_for(controller: "bar", action: "show", id: 2, format: :json)
+      end
+
       class FooController < ActionController::Base
       end
 

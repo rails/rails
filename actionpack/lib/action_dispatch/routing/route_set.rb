@@ -55,6 +55,8 @@ module ActionDispatch
           end
       end
 
+      DISPATCHER = Dispatcher.new.freeze # :nodoc:
+
       class StaticDispatcher < Dispatcher
         def initialize(controller_class)
           @controller_class = controller_class
