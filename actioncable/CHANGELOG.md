@@ -1,3 +1,14 @@
+*   Fix a race when a connection opens that could lose a client's command or run
+    it before the commands it sent earlier.
+
+    A command that arrived while the commands buffered before the connection opened
+    were being processed could run ahead of them, so an `unsubscribe` followed by a
+    `subscribe` for the same identifier left the client confirmed with no
+    subscription on the server. A command that arrived just as processing started
+    could be left in the buffer and never run.
+
+    *Rafael Mendonça França*
+
 *   Fix subscriptions in the Action Cable JS client getting stuck or lost when
     a channel is unsubscribed and subscribed again quickly.
 
