@@ -69,6 +69,10 @@ module ActiveModel
       # `:if`, `:unless`, `:on`, `:except_on`, `:allow_nil`, `:allow_blank`, and `:strict` .
       # See ActiveModel::Validations::ClassMethods#validates for more information.
       #
+      # A `nil` or blank value fails the validation with the \_"can't be blank"\_
+      # error message. Pass `allow_nil: true` or `allow_blank: true` to skip the
+      # comparison when the value is missing.
+      #
       # The validator requires at least one of the following checks to be supplied.
       # Each will accept a proc, value, or a symbol which corresponds to a method:
       #
