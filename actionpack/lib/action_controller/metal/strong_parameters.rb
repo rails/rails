@@ -306,6 +306,7 @@ module ActionController
       end
     end
 
+    #: (top) -> bool
     def eql?(other)
       self.class == other.class &&
         permitted? == other.permitted? &&

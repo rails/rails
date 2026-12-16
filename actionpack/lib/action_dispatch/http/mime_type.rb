@@ -408,16 +408,19 @@ module Mime
       @synonyms.any? { |synonym| synonym.to_s =~ regexp } || @string =~ regexp
     end
 
+    #: ((String | Symbol)?) -> bool
     def match?(mime_type)
       return false unless mime_type
       regexp = Regexp.new(Regexp.quote(mime_type.to_s))
       @synonyms.any? { |synonym| synonym.to_s.match?(regexp) } || @string.match?(regexp)
     end
 
+    #: () -> bool
     def html?
       (symbol == :html) || @string.include?("html")
     end
 
+    #: () -> bool
     def all?; false; end
 
     protected
@@ -447,7 +450,9 @@ module Mime
       super "*/*", nil
     end
 
+    #: () -> bool
     def all?; true; end
+    #: () -> bool
     def html?; true; end
   end
 
@@ -459,6 +464,7 @@ module Mime
   class NullType
     include Singleton
 
+    #: () -> bool
     def nil?
       true
     end

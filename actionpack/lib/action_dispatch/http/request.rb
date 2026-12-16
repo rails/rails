@@ -598,8 +598,10 @@ module ActionDispatch
       authorization.to_s[/\ABearer (.+)\z/i, 1]
     end
 
-    # True if the request method is safe per RFC 9110 §9.2.1 (GET, HEAD,
+    # Returns `true` if the request method is safe per RFC 9110 §9.2.1 (GET, HEAD,
     # OPTIONS, or TRACE) or RFC 10008 (QUERY).
+    #
+    #: () -> bool
     def safe_method?
       get? || head? || query? || options? || trace?
     end

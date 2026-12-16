@@ -90,7 +90,9 @@ module ActiveRecord
       end
     end
 
-    # Returns true if there are no records, otherwise false.
+    # Returns `true` if there are no records, otherwise `false`.
+    #
+    #: () -> bool
     def empty?
       rows.empty?
     end

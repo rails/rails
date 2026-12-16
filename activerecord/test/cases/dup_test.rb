@@ -13,7 +13,7 @@ module ActiveRecord
     fixtures :topics, :cars
 
     def test_dup
-      assert_not_predicate Topic.new.freeze.dup, :frozen?
+      assert_false Topic.new.freeze.dup.frozen?
     end
 
     def test_not_readonly

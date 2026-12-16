@@ -27,23 +27,23 @@ class ParametersAccessorsTest < ActiveSupport::TestCase
   test "not eql? to equivalent hash" do
     @hash = {}
     @params = ActionController::Parameters.new(@hash)
-    assert_not @params.eql?(@hash)
+    assert_false @params.eql?(@hash)
   end
 
   test "not eql? to equivalent nested hash" do
     @params1 = ActionController::Parameters.new({ foo: {} })
     @params2 = ActionController::Parameters.new({ foo: ActionController::Parameters.new({}) })
-    assert_not @params1.eql?(@params2)
+    assert_false @params1.eql?(@params2)
   end
 
   test "not eql? when permitted is different" do
     permitted = @params.permit(:person)
-    assert_not @params.eql?(permitted)
+    assert_false @params.eql?(permitted)
   end
 
   test "eql? when equivalent" do
     permitted = @params.permit(:person)
-    assert @params.permit(:person).eql?(permitted)
+    assert_true @params.permit(:person).eql?(permitted)
   end
 
   test "has_value? converts hashes to parameters" do

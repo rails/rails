@@ -154,6 +154,8 @@ module ActiveRecord
     end
 
     # Checks if the application's configurations are empty.
+    #
+    #: () -> bool
     def empty?
       configurations.empty?
     end

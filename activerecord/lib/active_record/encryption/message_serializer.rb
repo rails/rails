@@ -35,6 +35,7 @@ module ActiveRecord
         JSON.dump message_to_json(message)
       end
 
+      #: () -> bool
       def binary?
         false
       end

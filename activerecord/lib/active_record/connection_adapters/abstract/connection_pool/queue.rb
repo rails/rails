@@ -19,6 +19,8 @@ module ActiveRecord
         end
 
         # Test if any threads are currently waiting on the queue.
+        #
+        #: () -> bool
         def any_waiting?
           synchronize do
             @num_waiting > 0

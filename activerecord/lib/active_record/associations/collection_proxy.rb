@@ -891,6 +891,8 @@ module ActiveRecord
       # person.pets.count  # => 0
       # person.pets.empty? # => true
       # ```
+      #
+      #: () -> bool
       def empty?
         @association.empty?
       end

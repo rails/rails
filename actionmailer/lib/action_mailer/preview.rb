@@ -109,6 +109,8 @@ module ActionMailer
       end
 
       # Returns `true` if the preview exists.
+      #
+      #: (String) -> bool
       def exists?(preview)
         all.any? { |p| p.preview_name == preview }
       end

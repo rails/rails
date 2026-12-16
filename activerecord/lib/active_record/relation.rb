@@ -373,7 +373,9 @@ module ActiveRecord
       end
     end
 
-    # Returns true if there are no records.
+    # Returns `true` if there are no records.
+    #
+    #: () -> bool
     def empty?
       return true if @none
 

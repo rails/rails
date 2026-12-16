@@ -127,33 +127,33 @@ class InheritanceTest < ActiveRecord::TestCase
   end
 
   def test_descends_from_active_record
-    assert_not_predicate ActiveRecord::Base, :descends_from_active_record?
+    assert_false ActiveRecord::Base.descends_from_active_record?
 
     # Abstract subclass of AR::Base.
-    assert_predicate LoosePerson, :descends_from_active_record?
+    assert_true LoosePerson.descends_from_active_record?
 
     # Concrete subclass of an abstract class.
-    assert_predicate LooseDescendant, :descends_from_active_record?
+    assert_true LooseDescendant.descends_from_active_record?
 
     # Concrete subclass of AR::Base.
-    assert_predicate TightPerson, :descends_from_active_record?
+    assert_true TightPerson.descends_from_active_record?
 
     # Concrete subclass of a concrete class but has no type column.
-    assert_predicate TightDescendant, :descends_from_active_record?
+    assert_true TightDescendant.descends_from_active_record?
 
     # Concrete subclass of AR::Base.
-    assert_predicate Post, :descends_from_active_record?
+    assert_true Post.descends_from_active_record?
 
     # Concrete subclasses of a concrete class which has a type column.
-    assert_not_predicate StiPost, :descends_from_active_record?
-    assert_not_predicate SubStiPost, :descends_from_active_record?
+    assert_false StiPost.descends_from_active_record?
+    assert_false SubStiPost.descends_from_active_record?
 
     # Abstract subclass of a concrete class which has a type column.
     # This is pathological, as you'll never have Sub < Abstract < Concrete.
-    assert_not_predicate AbstractStiPost, :descends_from_active_record?
+    assert_false AbstractStiPost.descends_from_active_record?
 
     # Concrete subclass of an abstract class which has a type column.
-    assert_not_predicate SubAbstractStiPost, :descends_from_active_record?
+    assert_false SubAbstractStiPost.descends_from_active_record?
   end
 
   def test_finder_needs_type_condition_below_abstract_classes
@@ -182,10 +182,10 @@ class InheritanceTest < ActiveRecord::TestCase
   end
 
   def test_company_descends_from_active_record
-    assert_not_predicate ActiveRecord::Base, :descends_from_active_record?
-    assert_predicate AbstractCompany, :descends_from_active_record?, "AbstractCompany should descend from ActiveRecord::Base"
-    assert_predicate Company, :descends_from_active_record?, "Company should descend from ActiveRecord::Base"
-    assert_not Class.new(Company).descends_from_active_record?, "Company subclass should not descend from ActiveRecord::Base"
+    assert_false ActiveRecord::Base.descends_from_active_record?
+    assert_true AbstractCompany.descends_from_active_record?, "AbstractCompany should descend from ActiveRecord::Base"
+    assert_true Company.descends_from_active_record?, "Company should descend from ActiveRecord::Base"
+    assert_false Class.new(Company).descends_from_active_record?, "Company subclass should not descend from ActiveRecord::Base"
   end
 
   def test_abstract_class

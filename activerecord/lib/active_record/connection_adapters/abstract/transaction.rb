@@ -41,14 +41,17 @@ module ActiveRecord
         @state == :fully_rolledback
       end
 
+      #: () -> bool
       def invalidated?
         @state == :invalidated
       end
 
+      #: () -> bool
       def fully_completed?
         completed?
       end
 
+      #: () -> bool
       def completed?
         committed? || rolledback?
       end

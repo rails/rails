@@ -295,7 +295,7 @@ module ActiveRecord
       connected_to(role: current_role, prevent_writes: enabled, &block)
     end
 
-    # Returns true if `role` is the current connected role and if `shard` is the
+    # Returns `true` if `role` is the current connected role and if `shard` is the
     # current connected shard. If no shard is passed, the default will be used.
     #
     # ```
@@ -310,6 +310,8 @@ module ActiveRecord
     #   ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one) #=> false
     # end
     # ```
+    #
+    #: (role: Symbol, ?shard: Symbol | Integer) -> bool
     def connected_to?(role:, shard: ActiveRecord::Base.default_shard)
       shard = shard.to_sym unless shard.is_a? Integer
       current_role == role.to_sym && current_shard == shard
