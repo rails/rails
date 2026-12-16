@@ -107,10 +107,11 @@ export default class Subscriptions {
 
     const { identifier } = subscription
 
-    if (this.pendingUnsubscribes[identifier]) {
+    if (this.pendingUnsubscribes[identifier] || this.postponedSubscribes[identifier]) {
       // An unsubscribe for this identifier has been issued recently.
       // Postpone sending the subscribe command to avoid race conditions at the server
       // (the server MAY process commands concurrently, not in order).
+      // A subscribe made after the cooldown, while one is still postponed, joins it.
       if (this.postponedSubscribes[identifier]) return
 
       this.postponedSubscribes[identifier] = setTimeout(() => {
