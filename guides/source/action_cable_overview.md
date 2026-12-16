@@ -1282,6 +1282,24 @@ ActionCable.logger.enabled = true
 
 You can use this logger in your own client-side channels as well.
 
+### Client-side Subscribe Cooldown
+
+Action Cable's server handles each connection's commands in the order they
+arrive. A server that may handle them out of order could run an `unsubscribe`
+after a later `subscribe` to the same channel, leaving the client connected to
+a subscription the server dropped. For such a server, the JavaScript library can
+hold back a `subscribe` for a while after an `unsubscribe` of the same channel:
+
+```js
+// app/javascript/application.js
+
+import * as ActionCable from '@rails/actioncable'
+
+ActionCable.Subscriptions.subscribeCooldownInterval = 250 // milliseconds
+```
+
+The default is `0`, which sends the `subscribe` right away.
+
 ### Log Tags
 
 On the server, you can add tags to Action Cable logs to make them easier to
