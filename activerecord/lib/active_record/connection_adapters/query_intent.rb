@@ -171,9 +171,16 @@ module ActiveRecord
                 run_query!
                 pump_retries
                 cast_before_release
+                # Finish the log of a failure here, with the mutex and on the thread
+                # that holds the connection, rather than in its checkin.
+                finish_log(exception: @error) if @error
               end
             rescue => error
+              # execute_intent may have finalized the intent already: nobody can
+              # deliver to it any more, so nobody may run it again.
               @error = error
+              @raw_result_available = true
+              finish_log(exception: error) if @adapter
             ensure
               ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = previous_instrumenter
               @mutex.unlock
@@ -510,10 +517,8 @@ module ActiveRecord
             end
           rescue => error
             @error = error
-            unless @adapter
-              @raw_result_available = true
-              @finalized = true
-            end
+            @raw_result_available = true
+            @finalized = true unless @adapter
           end
         end
 
