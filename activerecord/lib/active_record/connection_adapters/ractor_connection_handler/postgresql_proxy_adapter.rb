@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
 require "active_record/connection_adapters/ractor_connection_handler/abstract_proxy_adapter"
+require "active_record/connection_adapters/postgresql/explain"
 require "active_record/connection_adapters/postgresql/referential_integrity"
 
 module ActiveRecord
   module ConnectionAdapters
     class RactorConnectionHandler # :nodoc:
       class PostgreSQLProxyAdapter < AbstractProxyAdapter # :nodoc:
+        include PostgreSQL::Explain
         include PostgreSQL::ReferentialIntegrity
 
         # CAPABILITIES ============================================
@@ -203,13 +205,6 @@ module ActiveRecord
 
         # DATABASE STATEMENTS =====================================
 
-        def explain(arel_or_sql, binds = [], options = [])
-          sql, binds = to_sql_and_binds(arel_or_sql, binds)
-          sql = pure_remote_dispatch(:build_explain_clause, options) + " " + sql
-          result = select_all(sql, "EXPLAIN", binds)
-          PostgreSQL::ExplainPrettyPrinter.new.pp(result)
-        end
-
         def high_precision_current_timestamp
           remote_dispatch(:high_precision_current_timestamp)
         end
@@ -348,6 +343,10 @@ module ActiveRecord
 
         def create_enum(...)
           remote_dispatch(:create_enum, ...)
+        end
+
+        def database_version
+          pure_remote_dispatch(:database_version)
         end
 
         def default_index_type?(...)

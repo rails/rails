@@ -1,3 +1,11 @@
+*   Fix `explain(:generic_plan)` returning a custom plan on PostgreSQL 16+.
+
+    With prepared statements enabled, `explain(:generic_plan)` now
+    returns a generic plan that is independent of the supplied bind
+    values.
+
+    *Esteve Castells*
+
 *   Raise `ActiveRecord::ActiveRecordError` when a thread or fiber uses a
     connection while the thread or fiber that has it checked out is using it.
 

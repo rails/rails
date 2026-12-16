@@ -4,13 +4,6 @@ module ActiveRecord
   module ConnectionAdapters
     module PostgreSQL
       module DatabaseStatements
-        def explain(arel_or_sql, binds = [], options = [])
-          sql, binds = to_sql_and_binds(arel_or_sql, binds)
-          sql = build_explain_clause(options) + " " + sql
-          result = select_all(sql, "EXPLAIN", binds)
-          PostgreSQL::ExplainPrettyPrinter.new.pp(result)
-        end
-
         # Queries the database and returns the results in an Array-like object
         def query_rows(sql, name = "SCHEMA", allow_retry: true, materialize_transactions: false) # :nodoc:
           intent = internal_build_intent(sql, name, allow_retry:, materialize_transactions:)
@@ -90,16 +83,6 @@ module ActiveRecord
 
         def high_precision_current_timestamp
           HIGH_PRECISION_CURRENT_TIMESTAMP
-        end
-
-        def build_explain_clause(options = [])
-          return "EXPLAIN" if options.empty?
-
-          options = options.flat_map do |option|
-            option.is_a?(Hash) ? option.to_a.map { |nested| nested.join(" ") } : option
-          end
-
-          "EXPLAIN (#{options.join(", ").upcase})"
         end
 
         # Set when constraints will be checked for the current transaction.
