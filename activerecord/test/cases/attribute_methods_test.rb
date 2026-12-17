@@ -1866,6 +1866,47 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_not_respond_to superclass.build(body: "Text"), :body_shouted
   end
 
+  test "a superclass's overridden attribute methods use the right attribute for a subclass with a different layout" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+
+      def title
+        super
+      end
+
+      def title=(value)
+        super
+      end
+
+      def title_was
+        super
+      end
+    end
+    subclass = Class.new(superclass) { self.table_name = "topics" }
+    assert_not_equal superclass.columns_hash["title"].slot, subclass.columns_hash["title"].slot
+
+    topic = subclass.new
+    topic.title = "old"
+    topic.changes_applied
+    topic.title = "new"
+
+    assert_equal "new", topic.title
+    assert_equal "new", topic.read_attribute(:title)
+    assert_equal "old", topic.title_was
+    assert_equal false, superclass.attribute_reader_layout
+  end
+
+  test "a superclass keeps reading by slot for subclasses that only add attributes" do
+    superclass = Class.new(ActiveRecord::Base) { self.table_name = "comments" }
+    subclass = Class.new(superclass) { attribute :extra, :string }
+
+    comment = subclass.new(body: "Text", extra: "More")
+
+    assert_equal "Text", comment.body
+    assert_equal "More", comment.extra
+    assert_kind_of Hash, superclass.attribute_reader_layout
+  end
+
   test "STI subclasses define their own readers when their superclass reads attributes by name" do
     superclass = Class.new(ActiveRecord::Base) do
       self.table_name = "comments"

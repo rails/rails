@@ -151,6 +151,8 @@ module ActiveRecord
               end
             end
 
+            generate_ancestors_by_name_unless_laid_out_like(attributes_builder.indexes) unless base_class?
+
             super(attribute_names - attribute_names_with_inherited_methods)
             define_id_value if _has_attribute?("id") && !_has_attribute?("id_value")
           end
@@ -243,6 +245,16 @@ module ActiveRecord
       #: () -> (Hash[String, Integer] | false | nil)
       def attribute_reader_layout # :nodoc:
         @attribute_reader_layout
+      end
+
+      def generate_attribute_methods_by_name # :nodoc:
+        GeneratedAttributeMethods::LOCK.synchronize do
+          @attribute_reader_layout = false
+          if @attribute_methods_generated
+            undefine_attribute_methods
+            define_attribute_methods
+          end
+        end
       end
 
       # Raises an ActiveRecord::DangerousAttributeError exception when an
@@ -397,6 +409,17 @@ module ActiveRecord
               send(:"define_method_attribute=", "id", owner: owner, as: "id_value")
             end
             self.attribute_aliases = attribute_aliases.merge("id_value" => "id").freeze unless target
+          end
+        end
+
+        def generate_ancestors_by_name_unless_laid_out_like(indexes)
+          ancestor = superclass
+          while ancestor < Base
+            layout = ancestor.attribute_reader_layout
+            if layout && !layout.all? { |name, slot| indexes[name] == slot }
+              ancestor.generate_attribute_methods_by_name
+            end
+            ancestor = ancestor.superclass
           end
         end
 
