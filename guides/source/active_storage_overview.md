@@ -1000,7 +1000,9 @@ end
 
 Variants are identified by their transformations, so when a `Proc` returns a
 different value, a new variant is generated instead of reusing the previous one.
-Any other value, including a symbol such as `format: :png`, is used as is.
+Any other value, including a symbol such as `format: :png`, is used as is. Only
+the top-level values are called, so return the whole value from the `Proc`, as
+in `saver: ->(user) { { quality: user.image_quality } }`.
 
 WARNING: It should be considered unsafe to provide arbitrary user supplied
 transformations or parameters to variant processors. This can potentially enable

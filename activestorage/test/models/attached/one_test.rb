@@ -879,9 +879,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     @user = @user.becomes(extra_attached)
     @user.thumb_size = [100, 100]
 
-    assert_no_enqueued_jobs only: ActiveStorage::TransformJob do
-      @user.avatar_with_dynamic.attach fixture_file_upload("racecar.jpg")
-    end
+    @user.avatar_with_dynamic.attach fixture_file_upload("racecar.jpg")
 
     small_variation = @user.avatar_with_dynamic.variant(:thumb).variation
     @user.thumb_size = [200, 200]

@@ -934,9 +934,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     @user = @user.becomes(extra_attached)
     @user.thumb_size = [100, 100]
 
-    assert_no_enqueued_jobs only: ActiveStorage::TransformJob do
-      @user.highlights_with_dynamic.attach fixture_file_upload("racecar.jpg")
-    end
+    @user.highlights_with_dynamic.attach fixture_file_upload("racecar.jpg")
 
     highlight = @user.highlights_with_dynamic.first
 

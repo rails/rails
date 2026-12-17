@@ -177,6 +177,18 @@ module ActiveStorage
       # end
       # ```
       #
+      # A transformation given as a proc is called with the record each time the variant is
+      # requested or processed, so a variant can depend on the record. Only the top-level
+      # values of the transformations are called; other values, symbols included, are used as is:
+      #
+      # ```
+      # class User < ApplicationRecord
+      #   has_one_attached :avatar do |attachable|
+      #     attachable.variant :cropped, crop: ->(user) { user.crop_area }, format: :webp
+      #   end
+      # end
+      # ```
+      #
       # Note: Active Storage relies on polymorphic associations, which in turn store class names in the database.
       # When renaming classes that use `has_one_attached`, make sure to also update the class names in the
       # `active_storage_attachments.record_type` polymorphic type column of

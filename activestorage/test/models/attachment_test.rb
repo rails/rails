@@ -297,6 +297,33 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
     end
   end
 
+  test "enqueues create variants job with the transformations evaluated for the record" do
+    blob = create_file_blob
+    user = @user.becomes(dynamic_variants_user_class(process: :later))
+    user.thumb_size = [3, 3]
+
+    assert_create_variants_job blob:, variants: [{ resize_to_limit: [3, 3] }] do
+      user.avatar_with_dynamic_variants.attach blob
+    end
+  end
+
+  test "processes immediate variants with the transformations evaluated for the record" do
+    user_class = dynamic_variants_user_class(process: :immediately)
+
+    uploader = @user.becomes(user_class)
+    uploader.thumb_size = [3, 3]
+    uploader.avatar_with_dynamic_variants.attach fixture_file_upload("racecar.jpg")
+
+    attacher = User.create!(name: "Jason").becomes(user_class)
+    attacher.thumb_size = [4, 4]
+    attacher.avatar_with_dynamic_variants.attach create_file_blob(filename: "racecar.jpg")
+
+    assert uploader.avatar_with_dynamic_variants.variant(:thumb).processed?
+    assert attacher.avatar_with_dynamic_variants.variant(:thumb).processed?
+    assert_equal 1, uploader.avatar_with_dynamic_variants.blob.variant_records.count
+    assert_equal 1, attacher.avatar_with_dynamic_variants.blob.variant_records.count
+  end
+
   test "avoids enqueuing create variants job when a conditional process is lazy for the record" do
     blob = create_file_blob
 
@@ -611,6 +638,18 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
       ExtensionRecordingTransformer.source_paths.map { |path| File.extname(path) }
     ensure
       ActiveStorage.variant_transformer = previous_transformer
+    end
+
+    def dynamic_variants_user_class(process:)
+      Class.new(User) do
+        def self.name; superclass.name; end
+
+        attr_accessor :thumb_size
+
+        has_one_attached :avatar_with_dynamic_variants do |attachable|
+          attachable.variant :thumb, resize_to_limit: ->(user) { user.thumb_size }, process: process
+        end
+      end
     end
 
     def assert_create_variants_job(blob:, variants:, &block)
