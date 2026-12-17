@@ -786,7 +786,7 @@ class SchemaForeignKeyTest < ActiveRecord::PostgreSQLTestCase
       t.integer :train_id
     end
     @connection.add_foreign_key "my_schema.wagons", "my_schema.trains"
-    assert @connection.foreign_key_exists?("my_schema.wagons", "my_schema.trains")
+    assert_true @connection.foreign_key_exists?("my_schema.wagons", "my_schema.trains")
   end
 
   def test_create_foreign_key_different_schemas
@@ -796,7 +796,7 @@ class SchemaForeignKeyTest < ActiveRecord::PostgreSQLTestCase
       t.integer :train_id
     end
     @connection.add_foreign_key "my_other_schema.wagons", "my_schema.trains"
-    assert @connection.foreign_key_exists?("my_other_schema.wagons", "my_schema.trains")
+    assert_true @connection.foreign_key_exists?("my_other_schema.wagons", "my_schema.trains")
   ensure
     @connection.drop_schema "my_other_schema", if_exists: true
   end

@@ -987,11 +987,11 @@ class MigrationTest < ActiveRecord::TestCase
         t.column :name, :string
         t.column :foo, :bar
       end
-      assert Person.lease_connection.column_exists?(:something, :foo)
+      assert_true Person.lease_connection.column_exists?(:something, :foo)
       assert_nothing_raised { Person.lease_connection.remove_column :something, :foo, :bar }
-      assert_not Person.lease_connection.column_exists?(:something, :foo)
-      assert Person.lease_connection.column_exists?(:something, :name)
-      assert Person.lease_connection.column_exists?(:something, :number)
+      assert_false Person.lease_connection.column_exists?(:something, :foo)
+      assert_true Person.lease_connection.column_exists?(:something, :name)
+      assert_true Person.lease_connection.column_exists?(:something, :number)
     ensure
       Person.lease_connection.drop_table :something, if_exists: true
     end
@@ -1308,10 +1308,10 @@ class IndexForTableWithSchemaMigrationTest < ActiveRecord::TestCase
       end
 
       connection.add_index("my_schema.values", :value)
-      assert connection.index_exists?("my_schema.values", :value)
+      assert_true connection.index_exists?("my_schema.values", :value)
 
       connection.remove_index("my_schema.values", :value)
-      assert_not connection.index_exists?("my_schema.values", :value)
+      assert_false connection.index_exists?("my_schema.values", :value)
     ensure
       connection.drop_schema("my_schema")
     end
@@ -1787,10 +1787,10 @@ if ActiveRecord::Base.lease_connection.supports_bulk_alter?
       }.new
 
       migration.migrate(:up)
-      assert @connection.column_exists?(:prefix_testings, :foo)
+      assert_true @connection.column_exists?(:prefix_testings, :foo)
 
       migration.migrate(:down)
-      assert_not @connection.column_exists?(:prefix_testings, :foo)
+      assert_false @connection.column_exists?(:prefix_testings, :foo)
     ensure
       @connection.drop_table :prefix_testings, if_exists: true
       ActiveRecord::Base.table_name_prefix = ""

@@ -887,9 +887,9 @@ module ActiveRecord
           assert_match(/could not create unique index/, error.message)
           assert_equal @connection.pool, error.connection_pool
 
-          assert @connection.index_exists?(:ex, :number, name: :invalid_index)
-          assert_not @connection.index_exists?(:ex, :number, name: :invalid_index, valid: true)
-          assert @connection.index_exists?(:ex, :number, name: :invalid_index, valid: false)
+          assert_true @connection.index_exists?(:ex, :number, name: :invalid_index)
+          assert_false @connection.index_exists?(:ex, :number, name: :invalid_index, valid: true)
+          assert_true @connection.index_exists?(:ex, :number, name: :invalid_index, valid: false)
         end
       end
 
