@@ -2019,6 +2019,25 @@ whether a foreign key's name should be dumped to db/schema.rb or not. By
 default, foreign key names starting with `fk_rails_` are not exported to the
 database schema dump. Defaults to `/^fk_rails_[0-9a-f]{10}$/`.
 
+#### `ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client`
+
+Controls which command-line client `bin/rails db:schema:dump` and
+`bin/rails db:schema:load` run for a MySQL or MariaDB database when the schema
+format is `:sql`. By default the dump runs `mariadb-dump` when it is on the
+`PATH` and `mysqldump` otherwise, and the load runs `mariadb` when it is on the
+`PATH` and `mysql` otherwise. Set it to `:mysql` to always run `mysqldump` and
+`mysql`, or to `:mariadb` to always run `mariadb-dump` and `mariadb`:
+
+```ruby
+ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client = :mysql
+```
+
+The setting chooses the command names. On a machine where `mysqldump` and
+`mysql` are links to MariaDB's clients, `:mysql` runs MariaDB's clients.
+
+It does not affect `bin/rails dbconsole`, which uses
+[`config.active_record.database_cli`](#config-active-record-database-cli).
+
 #### `config.active_record.encryption.support_unencrypted_data`
 
 When `true`, unencrypted data can be read normally. When `false`, it will raise errors. Default: `false`.

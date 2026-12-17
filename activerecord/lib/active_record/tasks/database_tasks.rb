@@ -61,6 +61,21 @@ module ActiveRecord
       # It can be used as a string/array (the typical case) or a hash (when you use multiple adapters)
       mattr_accessor :structure_load_flags, instance_accessor: false
 
+      ##
+      # :singleton-method:
+      # The command-line client that db:schema:dump and db:schema:load run for a MySQL or
+      # MariaDB database when the schema format is `:sql`.
+      #
+      # By default the dump runs `mariadb-dump` when it is on the `PATH` and `mysqldump`
+      # otherwise, and the load runs `mariadb` when it is on the `PATH` and `mysql` otherwise.
+      # Set it to `:mysql` to always run `mysqldump` and `mysql`, or to `:mariadb` to always
+      # run `mariadb-dump` and `mariadb`.
+      #
+      # ```
+      # ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client = :mysql
+      # ```
+      mattr_accessor :mysql_structure_client, instance_accessor: false
+
       extend self
 
       attr_writer :db_dir, :migrations_paths, :fixtures_path, :root, :env, :seed_loader

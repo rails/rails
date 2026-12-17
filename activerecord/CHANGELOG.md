@@ -1,3 +1,13 @@
+*   Add `ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client` to choose the
+    command-line client for MySQL structure dumps and loads: `:mysql` runs
+    `mysqldump` and `mysql`, `:mariadb` runs `mariadb-dump` and `mariadb`.
+
+    ```ruby
+    ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client = :mysql
+    ```
+
+    *Yasuo Honda*
+
 *   Add `config.active_record.association_scope_keeps_sti_type_condition` to
     always apply the STI type conditions of associations, and deprecate
     removing them in the association scope.
