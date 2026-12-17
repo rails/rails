@@ -544,7 +544,12 @@ module ActiveRecord
 
       def clear_cache!(new_connection: false)
         super
-        @schema_search_path = nil if new_connection
+        if new_connection
+          @schema_search_path = nil
+          # The new raw connection has none of the old one's decoders.
+          @mapped_default_timezone = nil
+          @timestamp_decoder = nil
+        end
       end
 
       def query_in_progress? # :nodoc:
