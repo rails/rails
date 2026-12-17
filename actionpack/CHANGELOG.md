@@ -1,3 +1,12 @@
+*   Make `expires_in` override an earlier `expires_now`.
+
+    `expires_in` already replaced an earlier `no_store`, but it kept the
+    `no-cache` directive set by `expires_now`. The header then stayed
+    `no-cache` and dropped `max-age` and the other directives passed to
+    `expires_in`.
+
+    *Andy Wang*
+
 *   Keep `private` in a `Cache-Control: private, no-cache` header.
 
     The header was reduced to `no-cache`, which lets shared caches such as CDNs
