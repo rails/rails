@@ -19,7 +19,7 @@ module ActiveStorage
       @config = config
     end
 
-    def upload(key, io, checksum: nil, content_type: nil, disposition: nil, filename: nil, custom_metadata: {})
+    def upload(key, io, checksum: nil, content_type: nil, disposition: nil, filename: nil, custom_metadata: {}, headers: {})
       instrument :upload, key: key, checksum: checksum do
         # GCS's signed URLs don't include params such as response-content-type response-content_disposition
         # in the signature, which means an attacker can modify them and bypass our effort to force these to
@@ -116,7 +116,7 @@ module ActiveStorage
       headers
     end
 
-    def compose(source_keys, destination_key, filename: nil, content_type: nil, disposition: nil, custom_metadata: {})
+    def compose(source_keys, destination_key, filename: nil, content_type: nil, disposition: nil, custom_metadata: {}, headers: {})
       bucket.compose(source_keys, destination_key).update do |file|
         file.content_type = content_type
         file.content_disposition = content_disposition_with(type: disposition, filename: filename) if disposition && filename
@@ -175,7 +175,7 @@ module ActiveStorage
         bucket.file(key, skip_lookup: skip_lookup)
       end
 
-      def update_metadata_for(key, content_type:, disposition: nil, filename: nil, custom_metadata: {})
+      def update_metadata_for(key, content_type:, disposition: nil, filename: nil, custom_metadata: {}, headers: {})
         file_for(key).update do |file|
           file.content_type = content_type
           file.content_disposition = content_disposition_with(type: disposition, filename: filename) if disposition && filename

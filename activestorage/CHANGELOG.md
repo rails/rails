@@ -1,3 +1,18 @@
+*   Add per-file `Content-Encoding` support to the S3 service.
+
+    A blob with `content_encoding` in its metadata is stored on S3 with a matching
+    `Content-Encoding` header, so clients decode the file on download. Other
+    services ignore it, and so do direct uploads.
+
+    ```ruby
+    ActiveStorage::Blob.create_and_upload!(
+      io: gzipped_io, filename: "data.csv", content_type: "text/csv",
+      metadata: { content_encoding: "gzip" }
+    )
+    ```
+
+    *Rub21*
+
 *   Fix variants being re-processed on every request when a transformation is given as a Symbol.
 
     A variation's digest is derived from `Marshal.dump`, which encodes `format: :webp` (as kept
