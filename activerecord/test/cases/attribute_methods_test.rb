@@ -1920,6 +1920,53 @@ class AttributeMethodsTest < ActiveRecord::TestCase
       post_class.instance_method(:"#{post_name}_change").original_name
   end
 
+  test "writers for different attributes at the same slot share their code" do
+    topic_class = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    post_class = Class.new(ActiveRecord::Base) { self.table_name = "posts" }
+    slot = topic_class.columns_hash["title"].slot
+    post_name = post_class.columns.find { |column| column.slot == slot }.name
+    assert_not_equal "title", post_name
+
+    topic = topic_class.new
+    topic.title = "a topic"
+    post = post_class.new
+    post.title = "a post"
+
+    assert_equal "a topic", topic.title
+    assert_equal "a post", post.title
+    assert_not post.public_send(:"#{post_name}_changed?")
+    assert_equal topic_class.instance_method(:title=).original_name,
+      post_class.instance_method(:"#{post_name}=").original_name
+  end
+
+  test "an alias of a generated writer writes the same attribute" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      define_attribute_methods
+      alias_method :original_title=, :title=
+    end
+
+    topic = klass.new
+    topic.original_title = "new"
+
+    assert_equal "new", topic.title
+  end
+
+  test "writers write the right attribute after the attribute layout changes" do
+    klass = Class.new(ActiveRecord::Base) { self.table_name = "comments" }
+    klass.define_attribute_methods
+    klass.attribute :extra, :string
+    klass.define_attribute_methods
+    assert_equal false, klass.attribute_method_layout
+
+    comment = klass.new
+    comment.body = "Text"
+    comment.extra = "More"
+
+    assert_equal "Text", comment.body
+    assert_equal "More", comment.extra
+  end
+
   test "an alias of a generated attribute method reads the same attribute" do
     klass = Class.new(ActiveRecord::Base) do
       self.table_name = "topics"
@@ -2090,6 +2137,25 @@ class AttributeMethodsWithDifferentTablesTest < ActiveRecord::TestCase
     child.restore_title!
     assert_equal "old", child.title
     assert_equal "Changed", child.extra
+  end
+
+  test "a superclass's writers switch to writing by name in place for a subclass with a different layout" do
+    superclass = Class.new(ActiveRecord::Base) { self.table_name = "parents" }
+    superclass.define_attribute_methods
+    writer = superclass.instance_method(:title=)
+    assert_match(/\A_slot_\d+=\z/, writer.original_name.to_s)
+
+    subclass = Class.new(superclass) { self.table_name = "children" }
+    subclass.define_attribute_methods
+    assert_equal false, superclass.attribute_method_layout
+
+    child = subclass.new
+    superclass.instance_method(:title=).bind_call(child, "Title")
+    child.extra = "Extra"
+
+    assert_equal "Title", child.title
+    assert_equal "Extra", child.extra
+    assert_no_match(/\A_slot_\d+=\z/, superclass.instance_method(:title=).original_name.to_s)
   end
 
   test "a superclass's overridden reader uses the right attribute for a subclass below an abstract class" do

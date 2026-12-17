@@ -495,10 +495,20 @@ module ActiveRecord
                     define_attribute_reader_by_name(name, owner: owner, as: method_name)
                   end
                 elsif name = names[slot_called_by(pattern, method_name)]
-                  define_attribute_method_proxy(pattern, name, owner: owner, as: method_name)
+                  define_attribute_method_by_name(pattern, name, owner: owner, as: method_name)
                 end
               end
             end
+          end
+        end
+
+        def define_attribute_method_by_name(pattern, name, owner:, as:)
+          generate_method = pattern.define_method_proxy_target
+
+          if respond_to?(generate_method, true)
+            send(generate_method, name, owner: owner, as: as)
+          else
+            define_attribute_method_proxy(pattern, name, owner: owner, as: as)
           end
         end
 
