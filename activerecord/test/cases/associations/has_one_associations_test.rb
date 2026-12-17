@@ -650,7 +650,7 @@ class HasOneAssociationsTest < ActiveRecord::TestCase
     assert_not_equal ships(:black_pearl), new_ship
     assert_equal new_ship, pirate.ship
     assert_predicate new_ship, :new_record?
-    assert_predicate new_ship, :invalid?
+    assert_true new_ship.invalid?
     assert_nil orig_ship.pirate_id
     assert_not orig_ship.changed? # check it was saved
   end
@@ -661,7 +661,7 @@ class HasOneAssociationsTest < ActiveRecord::TestCase
 
     new_ship = pirate.create_dependent_ship
     assert_predicate new_ship, :new_record?
-    assert_predicate new_ship, :invalid?
+    assert_true new_ship.invalid?
     assert_predicate orig_ship, :destroyed?
   end
 

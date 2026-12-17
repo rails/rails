@@ -17,12 +17,12 @@ class AbsenceValidationTest < ActiveModel::TestCase
     t = Topic.new
     t.title = "foo"
     t.content = "bar"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["must be blank"], t.errors[:title]
     assert_equal ["must be blank"], t.errors[:content]
     t.title = ""
     t.content = "something"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["must be blank"], t.errors[:content]
     assert_equal [], t.errors[:title]
     t.content = ""
@@ -34,7 +34,7 @@ class AbsenceValidationTest < ActiveModel::TestCase
     t = Topic.new
     t.title = "foo"
     t.content = "bar"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["must be blank"], t.errors[:title]
     assert_equal ["must be blank"], t.errors[:content]
   end
@@ -43,7 +43,7 @@ class AbsenceValidationTest < ActiveModel::TestCase
     Person.validates_absence_of :karma, message: "This string contains 'single' and \"double\" quotes"
     p = Person.new
     p.karma = "good"
-    assert_predicate p, :invalid?
+    assert_true p.invalid?
     assert_equal "This string contains 'single' and \"double\" quotes", p.errors[:karma].last
   end
 
@@ -51,7 +51,7 @@ class AbsenceValidationTest < ActiveModel::TestCase
     Person.validates_absence_of :karma
     p = Person.new
     p.karma = "good"
-    assert_predicate p, :invalid?
+    assert_true p.invalid?
     assert_equal ["must be blank"], p.errors[:karma]
     p.karma = nil
     assert_predicate p, :valid?
@@ -61,7 +61,7 @@ class AbsenceValidationTest < ActiveModel::TestCase
     CustomReader.validates_absence_of :karma
     p = CustomReader.new
     p[:karma] = "excellent"
-    assert_predicate p, :invalid?
+    assert_true p.invalid?
     assert_equal ["must be blank"], p.errors[:karma]
     p[:karma] = ""
     assert_predicate p, :valid?

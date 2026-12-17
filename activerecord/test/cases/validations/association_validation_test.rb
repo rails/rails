@@ -42,7 +42,7 @@ class AssociationValidationTest < ActiveRecord::TestCase
     Reply.validates_presence_of(:content)
     t = Topic.new
     t.replies << Reply.new
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     t.replies.first.mark_for_destruction
     assert_predicate t, :valid?
   end

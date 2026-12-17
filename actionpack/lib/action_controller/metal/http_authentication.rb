@@ -127,6 +127,7 @@ module ActionController
         end
       end
 
+      #: (ActionDispatch::Request) -> bool
       def has_basic_credentials?(request)
         request.authorization.present? && (auth_scheme(request).downcase == "basic")
       end

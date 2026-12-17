@@ -199,7 +199,7 @@ module ActiveRecord
       end
 
       assert_not_includes pool.connections, connection
-      assert_not_predicate connection, :connected?, "the pool no longer has the connection, but it is connected"
+      assert_false connection.connected?, "the pool no longer has the connection, but it is connected"
       assert_empty ids
     end
 

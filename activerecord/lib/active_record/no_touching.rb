@@ -56,6 +56,7 @@ module ActiveRecord
     # end
     # ```
     #
+    #: () -> bool
     def no_touching?
       NoTouching.applied_to?(self.class)
     end

@@ -61,55 +61,55 @@ class ErrorTest < ActiveModel::TestCase
 
   test "match? handles mixed condition" do
     subject = ActiveModel::Error.new(Person.new, :mineral, :not_enough, count: 2)
-    assert_not subject.match?(:mineral, :too_coarse)
-    assert subject.match?(:mineral, :not_enough)
-    assert subject.match?(:mineral, :not_enough, count: 2)
-    assert_not subject.match?(:mineral, :not_enough, count: 1)
+    assert_false subject.match?(:mineral, :too_coarse)
+    assert_true subject.match?(:mineral, :not_enough)
+    assert_true subject.match?(:mineral, :not_enough, count: 2)
+    assert_false subject.match?(:mineral, :not_enough, count: 1)
   end
 
   test "match? handles attribute match" do
     subject = ActiveModel::Error.new(Person.new, :mineral, :not_enough, count: 2)
-    assert_not subject.match?(:foo)
-    assert subject.match?(:mineral)
+    assert_false subject.match?(:foo)
+    assert_true subject.match?(:mineral)
   end
 
   test "match? handles error type match" do
     subject = ActiveModel::Error.new(Person.new, :mineral, :not_enough, count: 2)
-    assert_not subject.match?(:mineral, :too_coarse)
-    assert subject.match?(:mineral, :not_enough)
+    assert_false subject.match?(:mineral, :too_coarse)
+    assert_true subject.match?(:mineral, :not_enough)
   end
 
   test "match? handles extra options match" do
     subject = ActiveModel::Error.new(Person.new, :mineral, :not_enough, count: 2)
-    assert_not subject.match?(:mineral, :not_enough, count: 1)
-    assert subject.match?(:mineral, :not_enough, count: 2)
+    assert_false subject.match?(:mineral, :not_enough, count: 1)
+    assert_true subject.match?(:mineral, :not_enough, count: 2)
   end
 
   # strict_match?
 
   test "strict_match? returns true when attribute, type, and options all match" do
     error = ActiveModel::Error.new(Person.new, :name, :too_short, count: 5)
-    assert error.strict_match?(:name, :too_short, count: 5)
+    assert_true error.strict_match?(:name, :too_short, count: 5)
   end
 
   test "strict_match? returns false when attribute does not match" do
     error = ActiveModel::Error.new(Person.new, :name, :too_short, count: 5)
-    assert_not error.strict_match?(:age, :too_short, count: 5)
+    assert_false error.strict_match?(:age, :too_short, count: 5)
   end
 
   test "strict_match? returns false when type does not match" do
     error = ActiveModel::Error.new(Person.new, :name, :too_short, count: 5)
-    assert_not error.strict_match?(:name, :too_long, count: 5)
+    assert_false error.strict_match?(:name, :too_long, count: 5)
   end
 
   test "strict_match? returns false when option values differ" do
     error = ActiveModel::Error.new(Person.new, :name, :too_short, count: 5)
-    assert_not error.strict_match?(:name, :too_short, count: 10)
+    assert_false error.strict_match?(:name, :too_short, count: 10)
   end
 
   test "strict_match? returns false when options are missing from check" do
     error = ActiveModel::Error.new(Person.new, :name, :too_short, count: 5)
-    assert_not error.strict_match?(:name, :too_short)
+    assert_false error.strict_match?(:name, :too_short)
   end
 
   test "strict_match? ignores callback and message options" do
@@ -127,7 +127,7 @@ class ErrorTest < ActiveModel::TestCase
       strict: true,
       message: "custom"
     )
-    assert error.strict_match?(:name, :too_short, count: 5)
+    assert_true error.strict_match?(:name, :too_short, count: 5)
   end
 
   # message

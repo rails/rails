@@ -1271,19 +1271,19 @@ module ActiveRecord
       def test_pin_connection_connected?
         skip("Can't test with in-memory dbs") if in_memory_db?
 
-        assert_not_predicate @pool, :connected?
+        assert_false @pool.connected?
         @pool.pin_connection!(true)
         # Pinning only fixes the connection identity; nothing connects until
         # the pinned connection is actually checked out and verified.
-        assert_not_predicate @pool, :connected?
+        assert_false @pool.connected?
 
         pin_connection = @pool.checkout
-        assert_predicate @pool, :connected?
+        assert_true @pool.connected?
 
         @pool.disconnect
-        assert_not_predicate @pool, :connected?
+        assert_false @pool.connected?
         assert_same pin_connection, @pool.checkout
-        assert_predicate @pool, :connected?
+        assert_true @pool.connected?
       end
 
       def test_pin_connection_synchronize_the_connection

@@ -69,7 +69,7 @@ class AbsenceValidationTest < ActiveRecord::TestCase
 
       interest.token = "tl"
 
-      assert_predicate interest, :invalid?
+      assert_true interest.invalid?
     end
   end
 end

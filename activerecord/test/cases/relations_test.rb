@@ -1761,7 +1761,7 @@ class RelationTest < ActiveRecord::TestCase
   def test_create_or_find_by_should_not_raise_due_to_validation_errors
     assert_nothing_raised do
       bird = Bird.create_or_find_by(color: "green")
-      assert_predicate bird, :invalid?
+      assert_true bird.invalid?
     end
   end
 

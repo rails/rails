@@ -13,7 +13,7 @@ module ActiveRecord
       connection.raw_connection.send_query("SELECT pg_sleep(5)")
 
       started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      assert_not_predicate connection, :active?
+      assert_false connection.active?
       elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
 
       assert_operator elapsed, :<, 1, "active? waited for the in-flight query"
@@ -54,7 +54,7 @@ module ActiveRecord
 
       assert_operator elapsed, :<, 1, "reap waited for the abandoned query"
       assert_not_includes pool.connections, connection
-      assert_not_predicate connection, :connected?
+      assert_false connection.connected?
     ensure
       pool&.disconnect!
     end

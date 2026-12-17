@@ -178,11 +178,11 @@ module ActiveRecord
 
         duped = topic.dup
         duped.title = nil
-        assert_predicate duped, :invalid?
+        assert_true duped.invalid?
 
         topic.title = nil
         duped.title = "Mathematics"
-        assert_predicate topic, :invalid?
+        assert_true topic.invalid?
         assert_predicate duped, :valid?
       end
     end
