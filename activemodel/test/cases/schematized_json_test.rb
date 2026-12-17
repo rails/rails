@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "active_support/core_ext/kernel/reporting"
 
 class Account
   include ActiveModel::Attributes
@@ -115,6 +116,7 @@ class SchematizedJsonTest < ActiveModel::TestCase
   test "reads work on a frozen model" do
     frozen_account = Account.new.freeze
     assert_equal 10, frozen_account.settings.max_invites
+    assert_raises(FrozenError) { frozen_account.settings.max_invites = 5 }
   end
 
   test "writes are a change" do

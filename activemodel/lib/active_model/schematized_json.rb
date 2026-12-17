@@ -7,7 +7,6 @@ require "active_support/core_ext/symbol/starts_ends_with"
 module ActiveModel
   module SchematizedJson
     extend ActiveSupport::Concern
-    include ActiveModel::AttributeRegistration
 
     included do
       class_attribute :schematized_json_attributes, instance_accessor: false, default: [].freeze # :nodoc:
@@ -83,54 +82,31 @@ module ActiveModel
         end
       end
 
-      def apply_pending_attribute_modifications(attributes) # :nodoc:
-        if superclass.respond_to?(:apply_pending_attribute_modifications, true)
-          superclass.send(:apply_pending_attribute_modifications, attributes)
-        end
-
-        wrapped_defaults = nil
-        attributes.each do |name, attribute|
-          if attribute.type.is_a?(ActiveModel::SchematizedJson::SchemaDefaultsType)
-            (wrapped_defaults ||= {})[name] = attribute.type.defaults
-            attributes[name] = attribute.with_type(attribute.type.__getobj__)
-          end
-        end
-
-        pending_attribute_modifications.each do |modification|
-          modification.apply_to(attributes)
-        end
-
-        if defined?(@schematized_json_defaults)
-          wrapped_defaults = wrapped_defaults ? wrapped_defaults.merge(@schematized_json_defaults) : @schematized_json_defaults
-        end
-
-        wrapped_defaults&.each do |name, defaults|
-          attribute = attributes[name] || ActiveModel::Attribute.null(name)
-          attributes[name] = attribute.with_type(ActiveModel::SchematizedJson::SchemaDefaultsType.new(attribute.type, defaults))
-        end
-
-        attributes
-      end
-
       private
         def define_json_attribute(attr, schema, &types)
           attr_name = attr.to_s
           # Types declared by symbol have no default, so they're nulled out.
-          defaults = schema.to_h { |key, declaration| [ key.to_s, (declaration.dup.freeze unless declaration.is_a?(Symbol)) ] }.freeze
+          defaults = schema.to_h { |key, declaration| [ key.to_s, (declaration unless declaration.is_a?(Symbol)) ] }
 
-          @schematized_json_defaults = (defined?(@schematized_json_defaults) ? @schematized_json_defaults : {}).merge(attr_name => defaults).freeze
-          reset_default_attributes
+          # Outermost, so the defaults apply to the value a serializer declared after has_json decodes.
+          decorate_attributes([attr], outermost: true) do |_name, cast_type|
+            cast_type = cast_type.cast_type if ActiveModel::SchematizedJson::SchemaDefaultsType === cast_type
+            ActiveModel::SchematizedJson::SchemaDefaultsType.new(cast_type, defaults)
+          end
 
           define_method(attr) do
-            data = respond_to?(:_read_attribute!, true) ? _read_attribute!(attr_name) : attribute(attr_name)
+            # The attribute's own reader, so an unselected column raises MissingAttributeError.
+            data = super()
+
             if data.nil?
+              # Plain Active Model attributes without a default start as nil and skip casting, so load them as if
+              # nothing was stored to pick up the defaults without counting as a change. A frozen model can't keep
+              # them, so it reads them frozen.
               if frozen?
-                data = @attributes[attr_name].type.deserialize(nil)
+                data = self.class.type_for_attribute(attr_name).deserialize(nil).freeze
               else
-                # Plain Active Model attributes without a default start as nil and skip casting, so load them as if
-                # nothing was stored to pick up the defaults without counting as a change.
                 @attributes.write_from_database(attr_name, nil)
-                data = attribute(attr_name)
+                data = super()
               end
             end
 
@@ -215,11 +191,15 @@ module ActiveModel
 
     # :nodoc:
     class SchemaDefaultsType < ActiveSupport::Delegation::DelegateClass(ActiveModel::Type::Value)
-      attr_reader :defaults
+      alias :cast_type :__getobj__
 
       def initialize(cast_type, defaults)
         super(cast_type)
         @defaults = defaults
+      end
+
+      def with_cast_type(cast_type)
+        self.class.new(cast_type, @defaults)
       end
 
       def cast(value)
