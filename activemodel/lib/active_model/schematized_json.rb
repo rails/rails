@@ -8,6 +8,10 @@ module ActiveModel
   module SchematizedJson
     extend ActiveSupport::Concern
 
+    included do
+      class_attribute :schematized_json_attributes, instance_accessor: false, default: [].freeze # :nodoc:
+    end
+
     module ClassMethods
       # Provides a schema-enforced access object for a JSON attribute. This allows you to assign values
       # directly from the UI as strings, and still have them set with the correct JSON type in the database.
@@ -106,15 +110,8 @@ module ActiveModel
             end
           end
 
-          # Defaults alone are not a change, so include the attribute in partial inserts to persist them.
-          if private_method_defined?(:attribute_names_for_partial_inserts)
-            include(Module.new do
-              private
-                define_method(:attribute_names_for_partial_inserts) do
-                  names = super()
-                  names.include?(attr_name) ? names : [ *names, attr_name ]
-                end
-            end)
+          ActiveSupport::ClassAttribute.update(self, :schematized_json_attributes) do |attributes|
+            (attributes | [attr_name]).freeze
           end
         end
     end
@@ -209,5 +206,11 @@ module ActiveModel
           end
         end
     end
+
+    private
+      def attribute_names_to_always_insert
+        # Defaults alone are not a change, so the has_json attributes are always inserted to persist them.
+        self.class.schematized_json_attributes
+      end
   end
 end
