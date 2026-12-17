@@ -1,3 +1,13 @@
+*   Fix the Action Cable JS client calling `connected`, `rejected`, `received` or
+    `disconnected` on a subscription that an earlier callback in the same pass
+    unsubscribed.
+
+    When one message notified several subscriptions and a callback unsubscribed a
+    sibling, the sibling was still notified, so its `connected` callback could
+    `perform` for a subscription the page had already unsubscribed.
+
+    *Rafael Mendonça França*
+
 *   Fix a race when a connection opens that could lose a client's command or run
     it before the commands it sent earlier.
 

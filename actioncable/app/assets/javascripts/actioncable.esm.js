@@ -275,9 +275,7 @@ Connection.prototype.events = {
         if (reconnected) {
           this.reconnectAttempted = false;
         }
-        return confirmed.forEach((subscription => this.subscriptions.notify(subscription, "connected", {
-          reconnected: reconnected
-        })));
+        return confirmed.forEach((subscription => this.subscriptions.notifyConnected(subscription, reconnected)));
       }
 
      case message_types.rejection:
@@ -422,8 +420,13 @@ class Subscriptions {
   reject(identifier) {
     this.guarantor.forget(identifier);
     const rejected = this.findAll(identifier);
-    rejected.forEach((subscription => this.forget(subscription)));
-    rejected.forEach((subscription => this.notify(subscription, "rejected")));
+    rejected.forEach((subscription => {
+      this.forget(subscription);
+      subscription[state] = "rejected";
+    }));
+    rejected.forEach((subscription => {
+      if (subscription[state] === "rejected") this.invoke(subscription, "rejected");
+    }));
     return rejected;
   }
   forget(subscription) {
@@ -457,7 +460,16 @@ class Subscriptions {
     } else {
       subscriptions = [ subscription ];
     }
-    return subscriptions.map((subscription => typeof subscription[callbackName] === "function" ? subscription[callbackName](...args) : undefined));
+    return subscriptions.map((subscription => this.subscriptions.includes(subscription) ? this.invoke(subscription, callbackName, ...args) : undefined));
+  }
+  notifyConnected(subscription, reconnected) {
+    if (subscription[state] !== "subscribed") return;
+    return this.notify(subscription, "connected", {
+      reconnected: reconnected
+    });
+  }
+  invoke(subscription, callbackName, ...args) {
+    return typeof subscription[callbackName] === "function" ? subscription[callbackName](...args) : undefined;
   }
   subscribe(subscription) {
     if (subscription[state] === "subscribed") return;
@@ -473,12 +485,7 @@ class Subscriptions {
     const other = this.findAll(identifier).filter((s => s !== subscription));
     if (other.some((sub => sub[state] === "subscribed"))) {
       subscription[state] = "subscribed";
-      setTimeout((() => {
-        if (subscription[state] !== "subscribed") return;
-        this.notify(subscription, "connected", {
-          reconnected: false
-        });
-      }), 0);
+      setTimeout((() => this.notifyConnected(subscription, false)), 0);
       return;
     }
     if (other.some((sub => sub[state] === "pending"))) {
