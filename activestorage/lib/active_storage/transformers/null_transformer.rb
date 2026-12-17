@@ -3,10 +3,9 @@
 module ActiveStorage
   module Transformers
     class NullTransformer < Transformer # :nodoc:
-      private
-        def process(file, format:)
-          file
-        end
+      def transform(file, format:)
+        yield file
+      end
     end
   end
 end
