@@ -151,6 +151,36 @@ module ActiveRecord
       assert_empty ids
     end
 
+    def test_restoring_reconnect_keeps_the_callers_interrupt_mask
+      connection = pool.checkout
+      connection.define_singleton_method(:reconnect) do
+        target = Thread.current
+        Thread.new { target.raise(Interrupted) }.join
+        super()
+      end
+      manager = connection.transaction_manager
+
+      assert_mask_preserved { connection.reconnect!(restore_transactions: true) }
+      assert_same manager, connection.transaction_manager
+      assert_not_predicate connection, :needs_reconnect?
+    end
+
+    def test_interrupted_restoring_reconnect_puts_the_transactions_back
+      connection = pool.checkout
+      manager = connection.transaction_manager
+      configured = false
+      connection.define_singleton_method(:configure_connection) do
+        target = Thread.current
+        Thread.new { target.raise(Interrupted) }.join
+        configured = true
+      end
+
+      assert_raises(Interrupted) { connection.reconnect!(restore_transactions: true) }
+      assert_not configured, "configure_connection was not interrupted"
+      assert_same manager, connection.transaction_manager
+      assert_predicate connection, :needs_reconnect?
+    end
+
     def test_connection_thrown_away_by_an_interrupted_savepoint_rollback_is_not_connected_again
       connection = nil
 
@@ -261,6 +291,17 @@ module ActiveRecord
 
         assert_raises(raises) { thread.join }
         assert_empty points, "an interrupt never arrived"
+      end
+
+      def assert_mask_preserved
+        returned = false
+        assert_raises(Interrupted) do
+          Thread.handle_interrupt(Object => :never) do
+            yield
+            returned = true
+          end
+        end
+        assert returned, "interrupted before leaving the caller's mask"
       end
 
       def ids

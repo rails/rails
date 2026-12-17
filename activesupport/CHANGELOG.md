@@ -1,3 +1,12 @@
+*   Keep the caller's interrupt mask during a `MemCacheStore` call.
+
+    A cache call made inside `Thread.handle_interrupt(Object => :never)`
+    could be interrupted before it returned, because the store's connection
+    pool ran the call with interrupts enabled. Now the pool defers
+    interrupts only while it checks a connection out and back in.
+
+    *Rafael Mendonça França*
+
 *   Remove deprecated `ActiveSupport::Configurable`.
 
     *Rafael Mendonça França*
