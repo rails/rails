@@ -405,8 +405,9 @@
       return subscription;
     }
     reject(identifier) {
+      const rejected = this.findAll(identifier).filter((subscription => subscription[state] !== "idle"));
+      if (rejected.length === 0) return [];
       this.guarantor.forget(identifier);
-      const rejected = this.findAll(identifier);
       rejected.forEach((subscription => {
         this.forget(subscription);
         subscription[state] = "rejected";
@@ -461,12 +462,9 @@
     subscribe(subscription) {
       if (subscription[state] === "subscribed") return;
       const {identifier: identifier} = subscription;
-      if (this.pendingUnsubscribes[identifier] || this.postponedSubscribes[identifier]) {
-        if (this.postponedSubscribes[identifier]) return;
-        this.postponedSubscribes[identifier] = setTimeout((() => {
-          delete this.postponedSubscribes[identifier];
-          this.findAll(identifier).forEach((subscription => this.subscribe(subscription)));
-        }), this.constructor.subscribeCooldownInterval);
+      if (this.postponedSubscribes[identifier]) return;
+      if (this.pendingUnsubscribes[identifier]) {
+        this.postponeSubscribes(identifier);
         return;
       }
       const other = this.findAll(identifier).filter((s => s !== subscription));
@@ -493,7 +491,7 @@
     confirmSubscription(identifier) {
       logger.log(`Subscription confirmed ${identifier}`);
       const subscriptions = this.findAll(identifier);
-      if (subscriptions.length === 0) {
+      if (subscriptions.every((subscription => subscription[state] === "idle"))) {
         this.unsubscribe({
           identifier: identifier
         });
@@ -507,14 +505,34 @@
       return confirmed;
     }
     resetUnsubscribeCooldownLater(identifier) {
-      if (this.pendingUnsubscribes[identifier]) {
-        clearTimeout(this.pendingUnsubscribes[identifier]);
-        delete this.pendingUnsubscribes[identifier];
+      this.clearTimer(this.pendingUnsubscribes, identifier);
+      const hadPostponed = this.clearTimer(this.postponedSubscribes, identifier);
+      if (!this.constructor.subscribeCooldownInterval) {
+        if (hadPostponed) this.subscribeAll(identifier);
+        return;
       }
-      if (!this.constructor.subscribeCooldownInterval) return;
       this.pendingUnsubscribes[identifier] = setTimeout((() => {
         delete this.pendingUnsubscribes[identifier];
       }), this.constructor.subscribeCooldownInterval);
+      if (hadPostponed && this.findAll(identifier).length > 0) {
+        this.postponeSubscribes(identifier);
+      }
+    }
+    postponeSubscribes(identifier) {
+      this.postponedSubscribes[identifier] = setTimeout((() => {
+        delete this.postponedSubscribes[identifier];
+        this.subscribeAll(identifier);
+      }), this.constructor.subscribeCooldownInterval);
+    }
+    subscribeAll(identifier) {
+      this.findAll(identifier).forEach((subscription => this.subscribe(subscription)));
+    }
+    clearTimer(timers, identifier) {
+      const timer = timers[identifier];
+      if (!timer) return false;
+      clearTimeout(timer);
+      delete timers[identifier];
+      return true;
     }
     sendCommand(subscription, command) {
       const {identifier: identifier} = subscription;

@@ -52,7 +52,7 @@ module("ActionCable.Subscriptions race conditions", (hooks) => {
       assert.ok(serverSubscriptions[second.identifier], "server agrees the channel is subscribed")
       assert.equal(consumer.subscriptions.guarantor.pendingIdentifiers.size, 0, "no pending identifiers")
       done()
-    }, 100)
+    }, 150)
   })
 
   // Slower subscribe, fast unsubscribe: the unsubscribe completes before the first subscribe and no-op, the confirmation arrives in-between unsubscribe and the second subscribe.
@@ -103,6 +103,111 @@ module("ActionCable.Subscriptions race conditions", (hooks) => {
         done()
       }, 150)
     }, 50)
+  })
+
+  consumerTest("stale confirmation during a postponed subscribe does not stall re-subscribe", ({ consumer, server, assert, done }) => {
+    let serverSubscriptions = {}
+
+    server.on("message", (message) => {
+      const { command, identifier } = JSON.parse(message)
+      if (command === "subscribe") {
+        setTimeout(() => {
+          if (serverSubscriptions[identifier]) return
+
+          serverSubscriptions[identifier] = true
+          server.send(JSON.stringify({ identifier, type: ActionCable.INTERNAL.message_types["confirmation"] }))
+        }, 30)
+      } else if (command === "unsubscribe") {
+        setTimeout(() => {
+          delete serverSubscriptions[identifier]
+        }, 5)
+      }
+    })
+
+    let connectedCalled = false
+
+    const first = consumer.subscriptions.create("slow_notifications")
+    first.unsubscribe()
+    const second = consumer.subscriptions.create("slow_notifications", {
+      connected() { connectedCalled = true }
+    })
+
+    setTimeout(() => {
+      assert.ok(connectedCalled, "client received a confirmation and believes it is subscribed")
+      assert.ok(serverSubscriptions[second.identifier], "server agrees the channel is subscribed")
+      assert.equal(consumer.subscriptions.guarantor.pendingIdentifiers.size, 0, "no pending identifiers")
+      done()
+    }, 180)
+  })
+
+  consumerTest("stale rejection during a postponed subscribe does not reject the new subscription", ({ consumer, server, assert, done }) => {
+    let subscribeCount = 0
+
+    server.on("message", (message) => {
+      const { command, identifier } = JSON.parse(message)
+      if (command === "subscribe") {
+        subscribeCount++
+        const type = subscribeCount === 1
+          ? ActionCable.INTERNAL.message_types["rejection"]
+          : ActionCable.INTERNAL.message_types["confirmation"]
+        setTimeout(() => {
+          server.send(JSON.stringify({ identifier, type }))
+        }, 20)
+      }
+    })
+
+    let connectedCalled = false
+    let rejectedCalled = false
+
+    const first = consumer.subscriptions.create("notifications")
+    first.unsubscribe()
+    consumer.subscriptions.create("notifications", {
+      connected() { connectedCalled = true },
+      rejected() { rejectedCalled = true }
+    })
+
+    setTimeout(() => {
+      assert.notOk(rejectedCalled, "stale rejection was ignored")
+      assert.ok(connectedCalled, "postponed subscription connected")
+      assert.equal(consumer.subscriptions.guarantor.pendingIdentifiers.size, 0, "no pending identifiers")
+      done()
+    }, 150)
+  })
+
+  consumerTest("stale confirmation flushes a postponed subscribe if cooldown is lowered to zero", ({ consumer, server, assert, done }) => {
+    let serverSubscriptions = {}
+
+    server.on("message", (message) => {
+      const { command, identifier } = JSON.parse(message)
+      if (command === "subscribe") {
+        setTimeout(() => {
+          if (serverSubscriptions[identifier]) return
+
+          serverSubscriptions[identifier] = true
+          server.send(JSON.stringify({ identifier, type: ActionCable.INTERNAL.message_types["confirmation"] }))
+        }, 30)
+      } else if (command === "unsubscribe") {
+        setTimeout(() => {
+          delete serverSubscriptions[identifier]
+        }, 5)
+      }
+    })
+
+    let connectedCalled = false
+
+    const first = consumer.subscriptions.create("slow_notifications")
+    first.unsubscribe()
+    const second = consumer.subscriptions.create("slow_notifications", {
+      connected() { connectedCalled = true }
+    })
+    ActionCable.Subscriptions.subscribeCooldownInterval = 0
+
+    setTimeout(() => {
+      assert.ok(connectedCalled, "queued subscription was flushed after cooldown dropped to zero")
+      assert.ok(serverSubscriptions[second.identifier], "server agrees the channel is subscribed")
+      assert.equal(consumer.subscriptions.guarantor.pendingIdentifiers.size, 0, "no pending identifiers")
+      done()
+    }, 120)
   })
 
   consumerTest("re-subscribe is sent right away without a cooldown", ({ consumer, server, assert, done }) => {

@@ -51,10 +51,13 @@ export default class Subscriptions {
   }
 
   reject(identifier) {
+    // A postponed subscribe hasn't been sent yet, so ignore stale rejections for it.
+    const rejected = this.findAll(identifier).filter((subscription) => subscription[state] !== "idle")
+    if (rejected.length === 0) return []
+
     this.guarantor.forget(identifier)
     // Forget every subscription before notifying any, so that one created
     // by a rejected callback doesn't wait for a sibling.
-    const rejected = this.findAll(identifier)
     rejected.forEach((subscription) => {
       this.forget(subscription)
       subscription[state] = "rejected"
@@ -125,17 +128,14 @@ export default class Subscriptions {
 
     const { identifier } = subscription
 
-    if (this.pendingUnsubscribes[identifier] || this.postponedSubscribes[identifier]) {
+    // A subscribe made after the cooldown, while one is still postponed, joins it.
+    if (this.postponedSubscribes[identifier]) return
+
+    if (this.pendingUnsubscribes[identifier]) {
       // An unsubscribe for this identifier has been issued recently.
       // Postpone sending the subscribe command to avoid race conditions at the server
       // (the server MAY process commands concurrently, not in order).
-      // A subscribe made after the cooldown, while one is still postponed, joins it.
-      if (this.postponedSubscribes[identifier]) return
-
-      this.postponedSubscribes[identifier] = setTimeout(() => {
-        delete this.postponedSubscribes[identifier]
-        this.findAll(identifier).forEach((subscription) => this.subscribe(subscription))
-      }, this.constructor.subscribeCooldownInterval)
+      this.postponeSubscribes(identifier)
       return
     }
 
@@ -169,8 +169,9 @@ export default class Subscriptions {
   confirmSubscription(identifier) {
     logger.log(`Subscription confirmed ${identifier}`)
     const subscriptions = this.findAll(identifier)
-    if (subscriptions.length === 0) {
-      // Unsubscribed before confirmation arrived -> ensure unsubscribed server-side
+    if (subscriptions.every((subscription) => subscription[state] === "idle")) {
+      // Unsubscribed before confirmation arrived (or only a postponed subscribe is waiting) ->
+      // ensure unsubscribed server-side so a postponed subscribe will be confirmed.
       this.unsubscribe({ identifier })
       return []
     }
@@ -184,15 +185,40 @@ export default class Subscriptions {
   }
 
   resetUnsubscribeCooldownLater(identifier) {
-    if (this.pendingUnsubscribes[identifier]) {
-      clearTimeout(this.pendingUnsubscribes[identifier])
-      delete this.pendingUnsubscribes[identifier]
+    this.clearTimer(this.pendingUnsubscribes, identifier)
+    const hadPostponed = this.clearTimer(this.postponedSubscribes, identifier)
+    if (!this.constructor.subscribeCooldownInterval) {
+      if (hadPostponed) this.subscribeAll(identifier)
+      return
     }
-    if (!this.constructor.subscribeCooldownInterval) return
 
     this.pendingUnsubscribes[identifier] = setTimeout(() => {
       delete this.pendingUnsubscribes[identifier]
     }, this.constructor.subscribeCooldownInterval)
+
+    if (hadPostponed && this.findAll(identifier).length > 0) {
+      this.postponeSubscribes(identifier)
+    }
+  }
+
+  postponeSubscribes(identifier) {
+    this.postponedSubscribes[identifier] = setTimeout(() => {
+      delete this.postponedSubscribes[identifier]
+      this.subscribeAll(identifier)
+    }, this.constructor.subscribeCooldownInterval)
+  }
+
+  subscribeAll(identifier) {
+    this.findAll(identifier).forEach((subscription) => this.subscribe(subscription))
+  }
+
+  // Clears and forgets the timer for identifier, returning whether there was one.
+  clearTimer(timers, identifier) {
+    const timer = timers[identifier]
+    if (!timer) return false
+    clearTimeout(timer)
+    delete timers[identifier]
+    return true
   }
 
   sendCommand(subscription, command) {
