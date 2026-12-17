@@ -757,6 +757,9 @@ module ActiveRecord
               allow_retry: intent.allow_retry,
               materialize_transactions: false
             )
+            # A reconnect restores the transactions, and a start_transaction.active_record
+            # subscriber can rescue an error that rolled them back.
+            transaction_manager.raise_if_aborted if intent.materialize_transactions
 
             if intent.retry_budget&.expired? && retryable_connection_error?(intent.retry_error)
               # The reconnect has its own budget, so it can run past this

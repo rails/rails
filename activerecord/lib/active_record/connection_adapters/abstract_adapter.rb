@@ -953,7 +953,12 @@ module ActiveRecord
             rescue => original_exception
               translated_exception = translate_exception_class(original_exception, nil, nil)
 
-              if retryable_connection_error?(translated_exception) && budget.consume
+              # A start_transaction.active_record subscriber of the restore
+              # can write before it fails: a retry would return without the
+              # transactions, so raise and keep them.
+              restorable = !restore_transactions || transaction_manager.restorable?
+
+              if restorable && retryable_connection_error?(translated_exception) && budget.consume
                 backoff(budget.attempts_used)
                 retry
               end
@@ -1337,6 +1342,7 @@ module ActiveRecord
         def with_raw_connection(allow_retry: false, materialize_transactions: true)
           @lock.synchronize do
             reconnectable = ensure_connection_ready(allow_retry:, materialize_transactions:)
+            transaction_manager.raise_if_aborted if materialize_transactions
 
             budget = build_retry_budget(allow_retry:, reconnectable:)
 
@@ -1350,6 +1356,7 @@ module ActiveRecord
               if attempt_retry(translated_exception, budget)
                 if retryable_connection_error?(translated_exception)
                   ensure_connection_ready(allow_retry:, materialize_transactions: false)
+                  transaction_manager.raise_if_aborted if materialize_transactions
                   # The reconnect has its own budget, so it can run past this
                   # query's deadline: never re-send the query once it has.
                   raise translated_exception if budget.expired?
@@ -1410,7 +1417,19 @@ module ActiveRecord
         # Ensure the connection is ready to execute a query.
         # Returns whether reconnect-and-restore is available for retry decisions.
         def ensure_connection_ready(allow_retry:, materialize_transactions:)
-          connect! if !connected? && reconnect_can_restore_state?
+          unless connected?
+            if reconnect_can_restore_state?
+              connect!
+            elsif @raw_connection.nil?
+              # A reconnect failed inside a transaction that cannot be
+              # restored, and kept it: a new connection would be outside it.
+              # A closed connection is left to the adapter, which raises on it.
+              raise ConnectionNotEstablished.new(
+                "The connection was lost inside a transaction that cannot be restored",
+                connection_pool: @pool
+              )
+            end
+          end
           self.materialize_transactions if materialize_transactions
 
           reconnectable = reconnect_can_restore_state?

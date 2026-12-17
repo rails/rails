@@ -723,6 +723,9 @@ module ActiveRecord
             # restarts its parent sends nothing.
             if transaction.materialized? && !transaction.is_a?(RestartParentTransaction) && !@connection.query_in_progress?
               @connection.verify
+              # A start_transaction.active_record subscriber of the restore
+              # can rescue an error that rolled the transaction back.
+              raise_if_aborted
             end
 
             transaction.before_commit_records
@@ -819,16 +822,16 @@ module ActiveRecord
         @stack.last || NULL_TRANSACTION
       end
 
+      def raise_if_aborted # :nodoc:
+        return unless aborted?
+
+        raise ActiveRecord::TransactionAborted.new(
+          "The database already rolled back this transaction", connection_pool: @connection.pool
+        ), cause: @stack.find(&:invalidated?).invalidated_by
+      end
+
       private
         NULL_TRANSACTION = NullTransaction.new.freeze
-
-        def raise_if_aborted
-          return unless aborted?
-
-          raise ActiveRecord::TransactionAborted.new(
-            "The database already rolled back this transaction", connection_pool: @connection.pool
-          ), cause: @stack.find(&:invalidated?).invalidated_by
-        end
 
         # Deallocate invalidated prepared statements outside of the transaction
         def after_failure_actions(transaction, error)
