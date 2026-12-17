@@ -20,13 +20,19 @@ module ActiveRecord
               raise ArgumentError, "#{self.name} has no attribute `#{canonical_name}` to define a reader for"
             end
 
-            if @attribute_reader_layout == false
+            # By name when the layout the readers were generated with doesn't
+            # have the attribute at this slot, as when a column was ignored
+            # then.
+            if @attribute_reader_layout == false || (@attribute_reader_layout && @attribute_reader_layout[canonical_name] != slot)
               define_proxy_call(owner, canonical_name, "_read_attribute!", nil, canonical_name, namespace: :active_record, as: as)
             else
               define_proxy_call(
                 owner, "_read_attribute_#{slot}", "_read_attribute_at!", nil, slot,
                 namespace: :active_record_slot, as: as
               )
+              # So they can be redefined to read by name (see
+              # AttributeMethods::ClassMethods#generate_attribute_methods_by_name)
+              (@slot_readers ||= Set.new) << as
             end
           end
       end
