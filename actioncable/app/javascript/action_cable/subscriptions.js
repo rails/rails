@@ -55,8 +55,14 @@ export default class Subscriptions {
     // Forget every subscription before notifying any, so that one created
     // by a rejected callback doesn't wait for a sibling.
     const rejected = this.findAll(identifier)
-    rejected.forEach((subscription) => this.forget(subscription))
-    rejected.forEach((subscription) => this.notify(subscription, "rejected"))
+    rejected.forEach((subscription) => {
+      this.forget(subscription)
+      subscription[state] = "rejected"
+    })
+    // A callback may unsubscribe a sibling, which then isn't notified.
+    rejected.forEach((subscription) => {
+      if (subscription[state] === "rejected") this.invoke(subscription, "rejected")
+    })
     return rejected
   }
 
@@ -91,6 +97,8 @@ export default class Subscriptions {
       this.notify(subscription, callbackName, ...args))
   }
 
+  // Only notifies a subscription that is still registered when its turn comes,
+  // since an earlier callback may have unsubscribed it.
   notify(subscription, callbackName, ...args) {
     let subscriptions
     if (typeof subscription === "string") {
@@ -100,7 +108,16 @@ export default class Subscriptions {
     }
 
     return subscriptions.map((subscription) =>
-      (typeof subscription[callbackName] === "function" ? subscription[callbackName](...args) : undefined))
+      (this.subscriptions.includes(subscription) ? this.invoke(subscription, callbackName, ...args) : undefined))
+  }
+
+  notifyConnected(subscription, reconnected) {
+    if (subscription[state] !== "subscribed") return
+    return this.notify(subscription, "connected", {reconnected})
+  }
+
+  invoke(subscription, callbackName, ...args) {
+    return (typeof subscription[callbackName] === "function" ? subscription[callbackName](...args) : undefined)
   }
 
   subscribe(subscription) {
@@ -127,10 +144,7 @@ export default class Subscriptions {
     if (other.some((sub) => sub[state] === "subscribed")) {
       subscription[state] = "subscribed"
       // Invoke callback asynchronously like in real subscription
-      setTimeout(() => {
-        if (subscription[state] !== "subscribed") return
-        this.notify(subscription, "connected", { reconnected: false })
-      }, 0)
+      setTimeout(() => this.notifyConnected(subscription, false), 0)
       return
     }
 

@@ -152,7 +152,7 @@ Connection.prototype.events = {
         const reconnected = this.reconnectAttempted
         if (reconnected) { this.reconnectAttempted = false }
         return confirmed.forEach((subscription) =>
-          this.subscriptions.notify(subscription, "connected", {reconnected}))
+          this.subscriptions.notifyConnected(subscription, reconnected))
       }
       case message_types.rejection:
         return this.subscriptions.reject(identifier)
