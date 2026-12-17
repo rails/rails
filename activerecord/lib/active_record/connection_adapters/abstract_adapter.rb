@@ -1076,6 +1076,11 @@ module ActiveRecord
             end
 
             reconnect!(restore_transactions: true)
+            # A start_transaction.active_record subscriber of the restore can
+            # lose the connection and rescue the error. Leave the connection
+            # unverified, so the next commit reconnects while its transaction
+            # is still on the stack.
+            return if @needs_reconnect
           end
         end
 

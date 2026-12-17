@@ -1530,6 +1530,44 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "verify! leaves the connection unverified when a start notification of the restore loses the connection" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        connection.define_singleton_method(:perform_query) do |raw_connection, intent|
+          raise ActiveRecord::ConnectionFailed, "lost" if intent.processed_sql == "SELECT 42"
+          super(raw_connection, intent)
+        end
+
+        connection.transaction(joinable: false) do
+          connection.transaction(joinable: false, requires_new: true) do
+            connection.materialize_transactions
+            connection.transaction(requires_new: true) do
+              starts = 0
+              subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+                if event.payload[:connection].equal?(connection)
+                  starts += 1
+                  # The restored savepoint's start loses the connection, and the subscriber rescues it.
+                  connection.execute("SELECT 42") if starts == 2
+                end
+              rescue ActiveRecord::ConnectionFailed
+              end
+
+              connection.instance_variable_set(:@needs_reconnect, true)
+              connection.verify!
+              assert_equal 2, starts
+              assert_not_predicate connection, :verified?
+              raise ActiveRecord::Rollback
+            ensure
+              ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+            end
+            # The commit reconnects and restores the savepoint before it releases it.
+          end
+        end
+
+        assert_equal 0, connection.open_transactions
+      ensure
+        connection&.disconnect!
+      end
+
       test "rollback after a restored savepoint lost its SAVEPOINT does not commit" do
         connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
         count = "SELECT COUNT(*) FROM posts"
