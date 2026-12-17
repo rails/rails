@@ -1226,8 +1226,8 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
   end
 
   def test_through_association_readonly_should_be_false
-    assert_not_predicate people(:michael).posts.first, :readonly?
-    assert_not_predicate people(:michael).posts.to_a.first, :readonly?
+    assert_false people(:michael).posts.first.readonly?
+    assert_false people(:michael).posts.to_a.first.readonly?
   end
 
   def test_can_update_through_association

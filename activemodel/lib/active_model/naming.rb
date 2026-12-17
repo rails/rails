@@ -225,6 +225,7 @@ module ActiveModel
       translation
     end
 
+    #: () -> bool
     def uncountable?
       @uncountable
     end

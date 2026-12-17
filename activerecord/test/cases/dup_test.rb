@@ -20,7 +20,7 @@ module ActiveRecord
       topic = Topic.first
 
       duped = topic.dup
-      assert_not duped.readonly?, "should not be readonly"
+      assert_false duped.readonly?, "should not be readonly"
     end
 
     def test_is_readonly
@@ -28,7 +28,7 @@ module ActiveRecord
       topic.readonly!
 
       duped = topic.dup
-      assert_predicate duped, :readonly?, "should be readonly"
+      assert_true duped.readonly?, "should be readonly"
     end
 
     def test_dup_not_persisted
@@ -59,7 +59,7 @@ module ActiveRecord
       topic.mark_for_destruction
 
       duped = topic.dup
-      assert_not_predicate duped, :marked_for_destruction?
+      assert_false duped.marked_for_destruction?
     end
 
     def test_dup_of_a_record_marked_for_destruction_is_saved_through_autosave

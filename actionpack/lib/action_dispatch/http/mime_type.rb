@@ -395,6 +395,7 @@ module Mime
       @symbol == mime_symbol || @synonyms.any? { |synonym| synonym.to_sym == mime_symbol }
     end
 
+    #: (top) -> bool
     def eql?(other)
       super || (self.class == other.class &&
                 @string    == other.string &&

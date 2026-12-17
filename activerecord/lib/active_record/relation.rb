@@ -1310,7 +1310,9 @@ module ActiveRecord
       hash
     end
 
-    # Returns true if relation needs eager loading.
+    # Returns `true` if relation needs eager loading.
+    #
+    #: () -> bool
     def eager_loading?
       @should_eager_load ||=
         eager_load_values.any? ||

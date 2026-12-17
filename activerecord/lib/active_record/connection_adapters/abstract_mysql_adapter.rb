@@ -240,6 +240,7 @@ module ActiveRecord
         true
       end
 
+      #: () -> bool
       def supports_insert_returning?
         mariadb? && database_version >= "10.5.0"
       end

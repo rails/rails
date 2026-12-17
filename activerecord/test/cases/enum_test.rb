@@ -254,15 +254,15 @@ class EnumTest < ActiveRecord::TestCase
   test "enum attribute changed" do
     @book.status = :proposed
     @book.language = :french
-    assert @book.attribute_changed?(:status)
-    assert @book.attribute_changed?(:language)
+    assert_true @book.attribute_changed?(:status)
+    assert_true @book.attribute_changed?(:language)
   end
 
   test "enum attribute changed to" do
     @book.status = :proposed
     @book.language = :french
-    assert @book.attribute_changed?(:status, to: "proposed")
-    assert @book.attribute_changed?(:language, to: "french")
+    assert_true @book.attribute_changed?(:status, to: "proposed")
+    assert_true @book.attribute_changed?(:language, to: "french")
   end
 
   test "enum attribute changed from" do
@@ -270,8 +270,8 @@ class EnumTest < ActiveRecord::TestCase
     old_language = @book.language
     @book.status = :proposed
     @book.language = :french
-    assert @book.attribute_changed?(:status, from: old_status)
-    assert @book.attribute_changed?(:language, from: old_language)
+    assert_true @book.attribute_changed?(:status, from: old_status)
+    assert_true @book.attribute_changed?(:language, from: old_language)
   end
 
   test "enum attribute changed from old status to new status" do
@@ -279,39 +279,39 @@ class EnumTest < ActiveRecord::TestCase
     old_language = @book.language
     @book.status = :proposed
     @book.language = :french
-    assert @book.attribute_changed?(:status, from: old_status, to: "proposed")
-    assert @book.attribute_changed?(:language, from: old_language, to: "french")
+    assert_true @book.attribute_changed?(:status, from: old_status, to: "proposed")
+    assert_true @book.attribute_changed?(:language, from: old_language, to: "french")
   end
 
   test "enum didn't change" do
     old_status = @book.status
     @book.status = old_status
-    assert_not @book.attribute_changed?(:status)
+    assert_false @book.attribute_changed?(:status)
   end
 
   test "persist changes that are dirty" do
     @book.status = :proposed
-    assert @book.attribute_changed?(:status)
+    assert_true @book.attribute_changed?(:status)
     @book.status = :written
-    assert @book.attribute_changed?(:status)
+    assert_true @book.attribute_changed?(:status)
   end
 
   test "reverted changes that are not dirty" do
     old_status = @book.status
     @book.status = :proposed
-    assert @book.attribute_changed?(:status)
+    assert_true @book.attribute_changed?(:status)
     @book.status = old_status
-    assert_not @book.attribute_changed?(:status)
+    assert_false @book.attribute_changed?(:status)
   end
 
   test "reverted changes are not dirty going from nil to value and back" do
     book = Book.create!(nullable_status: nil)
 
     book.nullable_status = :married
-    assert book.attribute_changed?(:nullable_status)
+    assert_true book.attribute_changed?(:nullable_status)
 
     book.nullable_status = nil
-    assert_not book.attribute_changed?(:nullable_status)
+    assert_false book.attribute_changed?(:nullable_status)
   end
 
   test "assign non existing value raises an error" do

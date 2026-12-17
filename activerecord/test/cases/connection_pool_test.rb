@@ -1482,7 +1482,7 @@ module ActiveRecord
         @pool.reap
 
         assert_same owner, connection.owner
-        assert_predicate connection, :transaction_open?
+        assert_true connection.transaction_open?
         assert_same connection, @pool.checkout
       ensure
         child&.terminate

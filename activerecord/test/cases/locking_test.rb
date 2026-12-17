@@ -1245,7 +1245,7 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
     # trigger StaleObjectError on the next save without an explicit reload.
     assert_equal 0, Person.find(@person.id).lock_version
     assert_equal 0, p.lock_version
-    assert_not p.will_save_change_to_attribute?(:lock_version)
+    assert_false p.will_save_change_to_attribute?(:lock_version)
     assert_nothing_raised do
       p.update!(first_name: "after-rollback")
     end
@@ -1269,7 +1269,7 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
       # doesn't raise `StaleObjectError` against a row the savepoint just reverted.
       assert_equal 0, Person.find(@person.id).lock_version
       assert_equal 0, p.lock_version
-      assert_not p.will_save_change_to_attribute?(:lock_version)
+      assert_false p.will_save_change_to_attribute?(:lock_version)
       assert_nothing_raised do
         p.update!(first_name: "after-savepoint-rollback")
       end
@@ -1298,7 +1298,7 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
     # doesn't raise `StaleObjectError`.
     assert_equal 0, Person.find(@person.id).lock_version
     assert_equal 0, p.lock_version
-    assert_not p.will_save_change_to_attribute?(:lock_version)
+    assert_false p.will_save_change_to_attribute?(:lock_version)
     assert_nothing_raised do
       p.update!(first_name: "after-tx")
     end

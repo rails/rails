@@ -177,6 +177,7 @@ module ActionDispatch
         @flashes.keys
       end
 
+      #: (String | Symbol) -> bool
       def key?(name)
         @flashes.key? name.to_s
       end

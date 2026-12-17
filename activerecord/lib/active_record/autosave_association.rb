@@ -271,6 +271,8 @@ module ActiveRecord
     # Returns whether or not this record will be destroyed as part of the parent's save transaction.
     #
     # Only useful if the `:autosave` option on the parent is enabled for this associated model.
+    #
+    #: () -> bool
     def marked_for_destruction?
       @marked_for_destruction
     end
@@ -290,6 +292,8 @@ module ActiveRecord
 
     # Returns whether or not this record has been changed in any way (including whether
     # any of its nested autosave associations are likewise changed)
+    #
+    #: () -> bool
     def changed_for_autosave?
       new_record? || has_changes_to_save? || marked_for_destruction? || nested_records_changed_for_autosave?
     end

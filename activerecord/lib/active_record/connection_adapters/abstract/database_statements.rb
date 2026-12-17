@@ -554,6 +554,7 @@ module ActiveRecord
                :disable_lazy_transactions!, :enable_lazy_transactions!, :dirty_current_transaction,
                to: :transaction_manager
 
+      #: () -> bool
       def transaction_open?
         current_transaction.open?
       end

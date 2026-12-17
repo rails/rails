@@ -593,10 +593,10 @@ class PersistenceTest < ActiveRecord::TestCase
   def test_becomes_preserve_mark_for_destruction
     topic = topics(:first)
     topic.mark_for_destruction
-    assert_predicate topic, :marked_for_destruction?
+    assert_true topic.marked_for_destruction?
 
     reply = topic.becomes(Reply)
-    assert_predicate reply, :marked_for_destruction?
+    assert_true reply.marked_for_destruction?
   end
 
   def test_becomes_preserves_readonly
@@ -604,7 +604,7 @@ class PersistenceTest < ActiveRecord::TestCase
     topic.readonly!
 
     reply = topic.becomes(Reply)
-    assert_predicate reply, :readonly?
+    assert_true reply.readonly?
     assert_raises(ActiveRecord::ReadOnlyRecord) { reply.save }
   end
 
