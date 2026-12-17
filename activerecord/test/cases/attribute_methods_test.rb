@@ -1883,7 +1883,7 @@ class AttributeMethodsTest < ActiveRecord::TestCase
 
     assert_equal "Text", comment.body
     assert_equal "More", comment.extra
-    assert_kind_of Hash, superclass.attribute_reader_layout
+    assert_kind_of Hash, superclass.attribute_method_layout
   end
 
   test "STI subclasses define their own readers when their superclass reads attributes by name" do
@@ -1893,7 +1893,7 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     superclass.define_attribute_methods
     superclass.attribute :extra, :string
     superclass.define_attribute_methods
-    assert_equal false, superclass.attribute_reader_layout
+    assert_equal false, superclass.attribute_method_layout
 
     subclass = Class.new(superclass)
     comment = subclass.build(body: "Text", extra: "More")
@@ -1934,12 +1934,28 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_equal "old", topic.original_title_was
   end
 
+  test "attribute methods with the same pattern and different parameters at the same slot" do
+    without_value = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      attribute_method_affix prefix: "check_", suffix: "!", parameters: false
+      def check_attribute!(name) = [name]
+    end
+    with_value = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      attribute_method_affix prefix: "check_", suffix: "!", parameters: "value"
+      def check_attribute!(name, value) = [name, value]
+    end
+
+    assert_equal ["title"], without_value.new.check_title!
+    assert_equal ["title", 1], with_value.new.check_title!(1)
+  end
+
   test "attribute methods read the right attribute after the attribute layout changes" do
     klass = Class.new(ActiveRecord::Base) { self.table_name = "comments" }
     klass.define_attribute_methods
     klass.attribute :extra, :string
     klass.define_attribute_methods
-    assert_equal false, klass.attribute_reader_layout
+    assert_equal false, klass.attribute_method_layout
 
     comment = klass.new(body: "Text", extra: "More")
 
@@ -2036,6 +2052,22 @@ class AttributeMethodsWithDifferentTablesTest < ActiveRecord::TestCase
       def title_was
         super
       end
+
+      def title_changed?(**)
+        super
+      end
+
+      def title?
+        super
+      end
+
+      def title_before_type_cast
+        super
+      end
+
+      def restore_title!
+        super
+      end
     end
     subclass = Class.new(superclass) { self.table_name = "children" }
 
@@ -2046,8 +2078,18 @@ class AttributeMethodsWithDifferentTablesTest < ActiveRecord::TestCase
     assert_equal "new", child.title
     assert_equal "new", child.headline
     assert_equal "old", child.title_was
+    assert_equal "old", child.headline_was
+    assert_predicate child, :title_changed?
+    assert_predicate child, :headline_changed?
+    assert_predicate child, :title?
+    assert_equal "new", child.title_before_type_cast
     assert_equal "Extra", child.extra
     assert_equal "Title", superclass.new(title: "Title").title
+
+    child.extra = "Changed"
+    child.restore_title!
+    assert_equal "old", child.title
+    assert_equal "Changed", child.extra
   end
 
   test "a superclass's overridden reader uses the right attribute for a subclass below an abstract class" do
@@ -2087,6 +2129,44 @@ class AttributeMethodsWithDifferentTablesTest < ActiveRecord::TestCase
     child = subclass.new(title: "Title", extra: "Extra")
     assert_equal "Title", child.title
     assert_equal "Title", child.headline
+    assert_equal [nil, "Title"], child.headline_change
+  end
+
+  test "a superclass's attribute methods generated one by one use the right attribute for a subclass after they were undefined" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      define_attribute_method :title
+      undefine_attribute_methods
+
+      def title_was
+        super
+      end
+    end
+    subclass = Class.new(superclass) { self.table_name = "children" }
+
+    child = subclass.new(title: "Title", extra: "Extra")
+    child.changes_applied
+    assert_equal "Title", child.title
+    assert_equal "Title", child.title_was
+  end
+
+  test "a superclass's attribute methods use the right attribute for a subclass whose columns changed" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+
+      def title_was
+        super
+      end
+    end
+    subclass = Class.new(superclass) { self.ignored_columns = [:title] }
+    subclass.new
+    subclass.ignored_columns = []
+    subclass.reset_column_information
+
+    record = subclass.new(title: "old")
+    record.changes_applied
+    record.title = "new"
+    assert_equal "old", record.title_was
   end
 
   test "a superclass's alias of a column it exposed after generating its methods uses the right attribute for a subclass" do

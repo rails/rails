@@ -1,3 +1,18 @@
+*   Share the compiled code of generated attribute methods across models by
+    the attribute's position in the model.
+
+    Readers, dirty tracking methods such as `title_was`, `title?`,
+    `title_before_type_cast` and the other generated attribute methods, except
+    writers, are compiled once per position instead of once per attribute name,
+    which saves memory in applications with many distinct column names.
+
+    Backtraces and profiles name these methods after their position:
+    `Post::GeneratedAttributeMethods#_slot_2_was` instead of `body_was`, and
+    `_read_attribute_2` instead of `body` for readers. `Method#original_name`
+    returns that name too.
+
+    *Richard Desmarais*
+
 *   Keep encryption on an attribute whose type is declared after `encrypts`.
 
     `attribute :name, :string` after `encrypts :name` replaced the encrypted

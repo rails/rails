@@ -360,13 +360,7 @@ module ActiveModel
         if respond_to?(generate_method, true)
           send(generate_method, attr_name.to_s, owner: owner, as: as)
         else
-          canonical_method_name = if as == attr_name
-            public_method_name
-          else
-            pattern.method_name(attr_name)
-          end
-
-          define_attribute_method_proxy(pattern, attr_name.to_s, canonical_method_name, owner: owner, as: public_method_name)
+          define_attribute_method_proxy(pattern, attr_name.to_s, owner: owner, as: as)
         end
       end
 
@@ -428,15 +422,15 @@ module ActiveModel
           @generated_attribute_methods&.method_defined?(method_name)
         end
 
-        def define_attribute_method_proxy(pattern, attr_name, canonical_name, owner:, as:)
+        def define_attribute_method_proxy(pattern, attr_name, owner:, as:)
           define_proxy_call(
             owner,
-            canonical_name,
+            pattern.method_name(attr_name),
             pattern.proxy_target,
             pattern.parameters,
             attr_name,
             namespace: :active_model_proxy,
-            as: as
+            as: pattern.method_name(as)
           )
         end
 
@@ -450,7 +444,9 @@ module ActiveModel
           # if someone defines an attribute that look like an attribute method we could clash, e.g.
           #   attribute :title_was
           #   attribute :title
-          namespace = :"#{namespace}_#{proxy_target}"
+          # And for every parameter list, since models can declare the same
+          # pattern with different parameters.
+          namespace = [namespace, proxy_target, parameters].freeze
 
           define_call(code_generator, proxy_target, mangled_name, parameters, call_args, namespace: namespace, as: as)
         end

@@ -20,16 +20,11 @@ module ActiveRecord
               raise ArgumentError, "#{self.name} has no attribute `#{canonical_name}` to define a reader for"
             end
 
-            if in_reader_layout?(canonical_name, slot)
+            if in_attribute_method_layout?(canonical_name, slot)
               define_attribute_reader_by_slot(slot, owner: owner, as: as)
             else
               define_attribute_reader_by_name(canonical_name, owner: owner, as: as)
             end
-          end
-
-          #: (String, Integer) -> bool
-          def in_reader_layout?(name, slot)
-            @attribute_reader_layout.nil? || (@attribute_reader_layout && @attribute_reader_layout[name] == slot)
           end
 
           #: (Integer, owner: ActiveSupport::CodeGenerator, as: String) -> void
@@ -38,12 +33,7 @@ module ActiveRecord
               owner, "_read_attribute_#{slot}", "_read_attribute_at!", nil, slot,
               namespace: :active_record_slot, as: as
             )
-            remember_slot_reader_to_switch_to_read_by_name_later(as)
-          end
-
-          #: (String) -> void
-          def remember_slot_reader_to_switch_to_read_by_name_later(method_name)
-            (@slot_readers ||= Set.new) << method_name
+            remember_slot_methods_to_switch_to_read_by_name_later(as)
           end
 
           #: (String, owner: ActiveSupport::CodeGenerator, as: String) -> void
