@@ -20,10 +20,10 @@ module ActiveModel
         reset_default_attributes
       end
 
-      def decorate_attributes(names = nil, &decorator) # :nodoc:
+      def decorate_attributes(names = nil, preserve_on_type_change: false, &decorator) # :nodoc:
         names = names&.map { |name| resolve_attribute_name(name) }
 
-        pending_attribute_modifications << PendingDecorator.new(names, decorator)
+        pending_attribute_modifications << PendingDecorator.new(names, decorator, preserve_on_type_change)
 
         reset_default_attributes
       end
@@ -52,24 +52,31 @@ module ActiveModel
 
       private
         PendingType = Struct.new(:name, :type) do # :nodoc:
-          def apply_to(attribute_set)
+          def apply_to(attribute_set, preserved_decorators)
             attribute = attribute_set[name]
-            attribute_set[name] = attribute.with_type(type || attribute.type)
+            new_type = type || attribute.type
+            # An explicit type drops earlier decorations except those marked for reapplication.
+            if type && (decorators = preserved_decorators[name])
+              decorators.each { |decorator| new_type = decorator.call(name, new_type) || new_type }
+            end
+            attribute_set[name] = attribute.with_type(new_type)
           end
         end
 
         PendingDefault = Struct.new(:name, :default) do # :nodoc:
-          def apply_to(attribute_set)
+          def apply_to(attribute_set, _preserved_decorators)
             attribute_set[name] = attribute_set[name].with_user_default(default)
           end
         end
 
-        PendingDecorator = Struct.new(:names, :decorator) do # :nodoc:
-          def apply_to(attribute_set)
+        PendingDecorator = Struct.new(:names, :decorator, :preserve_on_type_change) do # :nodoc:
+          def apply_to(attribute_set, preserved_decorators)
             (names || attribute_set.keys).each do |name|
               attribute = attribute_set[name]
-              type = decorator.call(name, attribute.type)
-              attribute_set[name] = attribute.with_type(type) if type
+              if type = decorator.call(name, attribute.type)
+                attribute_set[name] = attribute.with_type(type)
+                (preserved_decorators[name] ||= []) << decorator if preserve_on_type_change
+              end
             end
           end
         end
@@ -78,13 +85,13 @@ module ActiveModel
           @pending_attribute_modifications ||= []
         end
 
-        def apply_pending_attribute_modifications(attribute_set)
+        def apply_pending_attribute_modifications(attribute_set, preserved_decorators = {})
           if superclass.respond_to?(:apply_pending_attribute_modifications, true)
-            superclass.send(:apply_pending_attribute_modifications, attribute_set)
+            superclass.send(:apply_pending_attribute_modifications, attribute_set, preserved_decorators)
           end
 
           pending_attribute_modifications.each do |modification|
-            modification.apply_to(attribute_set)
+            modification.apply_to(attribute_set, preserved_decorators)
           end
         end
 

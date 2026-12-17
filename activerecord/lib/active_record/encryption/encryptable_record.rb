@@ -85,7 +85,7 @@ module ActiveRecord
             # Assign a new set, so that a subclass doesn't add to the set of its parent
             self.encrypted_attributes += [name.to_sym]
 
-            decorate_attributes([name]) do |name, cast_type|
+            decorate_attributes([name], preserve_on_type_change: true) do |name, cast_type|
               scheme = scheme_for key_provider: key_provider, key: key, deterministic: deterministic, support_unencrypted_data: support_unencrypted_data, \
                 downcase: downcase, ignore_case: ignore_case, previous: previous, compress: compress, compressor: compressor, **context_properties
 

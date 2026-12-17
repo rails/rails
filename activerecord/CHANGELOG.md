@@ -1,3 +1,11 @@
+*   Keep encryption on an attribute whose type is declared after `encrypts`.
+
+    `attribute :name, :string` after `encrypts :name` replaced the encrypted
+    type, so the attribute was stored in plaintext. The new type now goes
+    under the encryption.
+
+    *Rafael Mendonça França*
+
 *   Fix a pinned connection staying connected when an interrupt such as
     `Timeout.timeout` or `Thread#raise` lands while it is thrown away.
 
