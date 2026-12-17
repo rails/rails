@@ -259,7 +259,9 @@ module ActiveRecord
       end
 
       def future_result
-        if pending? || can_run_async?
+        # A scheduled intent can still be waiting for an adapter when its
+        # session ends. Let the future report the cancellation.
+        if @session
           FutureResult.new(self)
         else
           FutureResult.wrap(cast_result)
@@ -516,9 +518,12 @@ module ActiveRecord
                 pump_retries
                 cast_before_release
               end
-            else
+            elsif @raw_result_available || @adapter
               # Result was computed by background thread while we waited for mutex
               @lock_wait = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond) - start
+            else
+              # The session ended before anybody ran the query, and nobody will.
+              raise FutureResult::Canceled
             end
           rescue => error
             @error = error
