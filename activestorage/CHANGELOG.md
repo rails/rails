@@ -1,3 +1,12 @@
+*   Only accept `attachment` or `inline` as the disposition of streamed blobs.
+
+    The proxy controllers passed `params[:disposition]` straight into the
+    `Content-Disposition` header, so a request could add its own parameters,
+    such as an extra `filename`. Any other value now falls back to `inline`,
+    as it already does for redirect and Disk service URLs.
+
+    *Richard Desmarais*
+
 *   Fix variants being re-processed on every request when a transformation is given as a Symbol.
 
     A variation's digest is derived from `Marshal.dump`, which encodes `format: :webp` (as kept
