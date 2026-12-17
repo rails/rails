@@ -20,20 +20,35 @@ module ActiveRecord
               raise ArgumentError, "#{self.name} has no attribute `#{canonical_name}` to define a reader for"
             end
 
-            # By name when the layout the readers were generated with doesn't
-            # have the attribute at this slot, as when a column was ignored
-            # then.
-            if @attribute_reader_layout == false || (@attribute_reader_layout && @attribute_reader_layout[canonical_name] != slot)
-              define_proxy_call(owner, canonical_name, "_read_attribute!", nil, canonical_name, namespace: :active_record, as: as)
+            if in_reader_layout?(canonical_name, slot)
+              define_attribute_reader_by_slot(slot, owner: owner, as: as)
             else
-              define_proxy_call(
-                owner, "_read_attribute_#{slot}", "_read_attribute_at!", nil, slot,
-                namespace: :active_record_slot, as: as
-              )
-              # So they can be redefined to read by name (see
-              # AttributeMethods::ClassMethods#generate_attribute_methods_by_name)
-              (@slot_readers ||= Set.new) << as
+              define_attribute_reader_by_name(canonical_name, owner: owner, as: as)
             end
+          end
+
+          #: (String, Integer) -> bool
+          def in_reader_layout?(name, slot)
+            @attribute_reader_layout.nil? || (@attribute_reader_layout && @attribute_reader_layout[name] == slot)
+          end
+
+          #: (Integer, owner: ActiveSupport::CodeGenerator, as: String) -> void
+          def define_attribute_reader_by_slot(slot, owner:, as:)
+            define_proxy_call(
+              owner, "_read_attribute_#{slot}", "_read_attribute_at!", nil, slot,
+              namespace: :active_record_slot, as: as
+            )
+            remember_slot_reader_to_switch_to_read_by_name_later(as)
+          end
+
+          #: (String) -> void
+          def remember_slot_reader_to_switch_to_read_by_name_later(method_name)
+            (@slot_readers ||= Set.new) << method_name
+          end
+
+          #: (String, owner: ActiveSupport::CodeGenerator, as: String) -> void
+          def define_attribute_reader_by_name(name, owner:, as:)
+            define_proxy_call(owner, name, "_read_attribute!", nil, name, namespace: :active_record, as: as)
           end
       end
 
