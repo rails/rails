@@ -1606,9 +1606,6 @@ module ActiveRecord
           transactions = @transaction_manager
           Thread.handle_interrupt(Object => :never) do
             Thread.handle_interrupt(Object => :immediate, &block)
-          rescue ActiveRecord::TransactionAborted
-            @transaction_manager = transactions
-            raise
           rescue Exception
             @transaction_manager = transactions
             @needs_reconnect = true

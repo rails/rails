@@ -502,12 +502,18 @@ module ActiveRecord
       end
 
       def restart
-        return unless materialized?
-
-        @instrumenter.finish(:restart)
-        @instrumenter.start
+        return false unless materialized?
 
         connection.rollback_to_savepoint(savepoint_name)
+        true
+      end
+
+      def finish_restart
+        # As RealTransaction#finish_restart: after the ROLLBACK TO SAVEPOINT and
+        # after the RestartParentTransaction is off the stack.
+        @instrumenter.finish(:restart)
+      ensure
+        @instrumenter.start
       end
 
       def rollback
@@ -542,6 +548,10 @@ module ActiveRecord
           connection.restart_db_transaction
         else
           connection.rollback_db_transaction
+          # The ROLLBACK reconnected and its restore failed: the next query
+          # resumes the restore, which sends the BEGIN.
+          return false if restoring?
+
           @materialized = false
           begin
             begin_transaction_on_connection
@@ -708,10 +718,6 @@ module ActiveRecord
           @materializing_transactions = materializing
         end
 
-        # A start_transaction.active_record subscriber can rescue an error
-        # that rolled the transaction back.
-        raise_if_aborted
-
         true
       end
 
@@ -816,8 +822,11 @@ module ActiveRecord
           ensure
             @stack.pop if @stack.last == transaction
           end
-          transaction.finish_rollback
-          transaction.rollback_records
+          begin
+            transaction.finish_rollback
+          ensure
+            transaction.rollback_records
+          end
         end
       end
 

@@ -428,6 +428,141 @@ class TransactionInstrumentationTest < ActiveRecord::TestCase
     ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
   end
 
+  def test_restart_notification_of_a_savepoint_parent_runs_after_the_rollback_to_savepoint
+    connection = Topic.lease_connection
+    events = []
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      after_commit { events << :commit }
+      after_rollback { events << :rollback }
+    end
+
+    created = nil
+    restarted_once = false
+
+    subscriber = ActiveSupport::Notifications.subscribe("transaction.active_record") do |event|
+      if !restarted_once && event.payload[:connection].equal?(connection) && event.payload[:outcome] == :restart
+        restarted_once = true
+        created = model.create!(title: "from_savepoint_restart")
+      end
+    end
+
+    connection.stub(:restart_parent_transactions?, true) do
+      connection.transaction do
+        # A query makes the outer transaction not restartable, so the middle one
+        # is a savepoint.
+        connection.select_value("SELECT 1")
+
+        connection.transaction(requires_new: true) do
+          assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
+          connection.materialize_transactions
+
+          connection.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+            raise ActiveRecord::Rollback
+          end
+        end
+      end
+    end
+
+    assert_predicate created, :persisted?
+    assert model.exists?(created.id)
+    assert_equal [:commit], events
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+    created&.destroy
+  end
+
+  def test_records_of_a_restarting_transaction_are_rolled_back_when_its_restart_notification_raises
+    connection = Topic.lease_connection
+    events = []
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      after_commit { events << :commit }
+      after_rollback { events << :rollback }
+    end
+
+    created = nil
+    raised_once = false
+
+    subscriber = ActiveSupport::Notifications.subscribe("transaction.active_record") do |event|
+      if !raised_once && event.payload[:connection].equal?(connection) && event.payload[:outcome] == :restart
+        raised_once = true
+        raise "restart subscriber failed"
+      end
+    end
+
+    error = nil
+    with_restart_parent_support(connection) do
+      connection.transaction do
+        connection.materialize_transactions
+
+        error = assert_raises(RuntimeError) do
+          connection.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+            created = model.create!(title: "from_raising_restart")
+            raise ActiveRecord::Rollback
+          end
+        end
+      end
+    end
+
+    assert_equal "restart subscriber failed", error.message
+    assert_not_predicate created, :persisted?
+    assert_not model.exists?(title: "from_raising_restart")
+    assert_equal [:rollback], events
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+    Topic.where(title: "from_raising_restart").delete_all
+  end
+
+  # Only SQLite sends the ROLLBACK with allow_retry, so only there can it
+  # reconnect and leave the restore of the parent's BEGIN pending.
+  if current_adapter?(:SQLite3Adapter)
+    skip_under_ractor_proxy :test_restart_whose_rollback_left_a_pending_restore_begins_once
+
+    def test_restart_whose_rollback_left_a_pending_restore_begins_once
+      connection = ActiveRecord::Base.connection_pool.send(:new_connection)
+      connection.define_singleton_method(:backoff) { |_| }
+      statements = []
+      failures = 0
+
+      connection.stub(:restart_parent_transactions?, true) do
+        connection.stub(:supports_restart_db_transaction?, false) do
+          connection.transaction do
+            connection.materialize_transactions
+
+            connection.transaction(requires_new: true) do
+              assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+
+              # The ROLLBACK of the restart and the restores of its reconnects lose the
+              # connection until the retries run out.
+              connection.define_singleton_method(:perform_query) do |raw_connection, intent|
+                sql = intent.processed_sql
+                if sql.start_with?("ROLLBACK", "BEGIN") && failures < 3
+                  failures += 1
+                  raise ActiveRecord::ConnectionFailed, "connection dropped"
+                end
+                statements << sql
+                super(raw_connection, intent)
+              end
+
+              raise ActiveRecord::Rollback
+            end
+
+            assert_equal 1, connection.select_value("SELECT 1")
+            raise ActiveRecord::Rollback
+          end
+        end
+      end
+
+      assert_equal 3, failures
+      assert_equal 1, statements.count { |sql| sql.start_with?("BEGIN") }, statements.inspect
+    ensure
+      connection&.disconnect!
+    end
+  end
+
   def test_restart_notification_runs_with_parent_as_current_transaction
     connection = Topic.lease_connection
     events = []
@@ -649,37 +784,6 @@ class TransactionInstrumentationTest < ActiveRecord::TestCase
   ensure
     ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
     connection&.enable_lazy_transactions!
-  end
-
-  unless in_memory_db?
-    skip_under_ractor_proxy :test_abort_in_restore_transactions_start_notification_raises_transaction_aborted
-
-    def test_abort_in_restore_transactions_start_notification_raises_transaction_aborted
-      connection = Topic.lease_connection
-      subscriber = nil
-      aborted_once = false
-
-      error = assert_raises(ActiveRecord::TransactionAborted) do
-        connection.transaction do
-          connection.materialize_transactions
-
-          subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
-            unless aborted_once
-              aborted_once = true
-              event_connection = event.payload[:connection]
-              event_connection.rollback_db_transaction
-              event_connection.transaction_manager.abort!(ActiveRecord::Deadlocked.new("made-up deadlock"))
-            end
-          end
-
-          connection.reconnect!(restore_transactions: true)
-        end
-      end
-
-      assert_instance_of ActiveRecord::Deadlocked, error.cause
-    ensure
-      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
-    end
   end
 
   private
