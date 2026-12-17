@@ -473,8 +473,8 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
             version = ActiveRecord::ConnectionAdapters::AbstractAdapter::Version.new("8.0.15", "8.0.15")
 
             @connection.stub(:database_version, version) do
-              assert_not_predicate @connection, :supports_check_constraints?
-              assert_not_predicate @connection, :supports_enforced_check_constraints?
+              assert_false @connection.supports_check_constraints?
+              assert_false @connection.supports_enforced_check_constraints?
 
               assert_no_queries do
                 @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false

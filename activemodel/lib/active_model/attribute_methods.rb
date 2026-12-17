@@ -596,6 +596,8 @@ module ActiveModel
     # A `Person` instance with a `name` attribute can ask
     # `person.respond_to?(:name)`, `person.respond_to?(:name=)`,
     # and `person.respond_to?(:name?)` which will all return `true`.
+    #
+    #: (Symbol | String, ?boolish) -> bool
     def respond_to?(method, include_private_methods = false)
       if super
         true

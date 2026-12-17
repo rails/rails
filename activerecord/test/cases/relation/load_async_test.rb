@@ -423,7 +423,7 @@ module ActiveRecord
           deferred_posts.each(&:comments)
         end
 
-        assert_predicate Post.lease_connection, :supports_concurrent_connections?
+        assert_true Post.lease_connection.supports_concurrent_connections?
         assert_not status[:async], "Expected async to be false with NullExecutor"
       ensure
         ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber

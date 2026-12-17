@@ -484,14 +484,14 @@ module ActiveRecord
 
         assert_equal 3, pool.connections.length
         pool.connections.each do |conn|
-          assert_not_predicate conn, :connected?
+          assert_false conn.connected?
         end
 
         pool.preconnect
 
         assert_equal 3, pool.connections.length
         pool.connections.each do |conn|
-          assert_predicate conn, :connected?
+          assert_true conn.connected?
         end
       end
 
@@ -542,7 +542,7 @@ module ActiveRecord
 
         # None should be connected yet
         pool.connections.each do |c|
-          assert_not_predicate c, :connected?
+          assert_false c.connected?
         end
 
         # Run preconnect
@@ -553,7 +553,7 @@ module ActiveRecord
         assert_equal 2, connected_count
 
         # The normal checkout connection should still not be connected
-        assert_not_predicate conn3, :connected?
+        assert_false conn3.connected?
       end
 
       def test_max_age
@@ -561,12 +561,12 @@ module ActiveRecord
 
         conn = pool.checkout
 
-        assert_not_predicate conn, :connected?
+        assert_false conn.connected?
         assert_nil conn.connection_age
 
         conn.connect!
 
-        assert_predicate conn, :connected?
+        assert_true conn.connected?
         assert_operator conn.connection_age, :>=, 0
         assert_operator conn.connection_age, :<, 1
 
@@ -577,7 +577,7 @@ module ActiveRecord
         pool.checkin conn
         pool.retire_old_connections
 
-        assert_not_predicate conn, :connected?
+        assert_false conn.connected?
       end
 
       def test_max_age_with_jitter
@@ -586,12 +586,12 @@ module ActiveRecord
         conn = pool.checkout
         conn.instance_variable_set(:@pool_jitter, 0.5)
 
-        assert_not_predicate conn, :connected?
+        assert_false conn.connected?
         assert_nil conn.connection_age
 
         conn.connect!
 
-        assert_predicate conn, :connected?
+        assert_true conn.connected?
         assert_operator conn.connection_age, :>=, 0
         assert_operator conn.connection_age, :<, 1
 
@@ -602,7 +602,7 @@ module ActiveRecord
         pool.checkin conn
         pool.retire_old_connections
 
-        assert_not_predicate conn, :connected?
+        assert_false conn.connected?
       end
 
       def test_jitter_calculated_on_new_connections
@@ -631,12 +631,12 @@ module ActiveRecord
 
         conn = pool.checkout
 
-        assert_not_predicate conn, :connected?
+        assert_false conn.connected?
         assert_nil conn.connection_age
 
         conn.connect!
 
-        assert_predicate conn, :connected?
+        assert_true conn.connected?
         assert_operator conn.connection_age, :>=, 0
         assert_operator conn.connection_age, :<, 1
 
@@ -647,7 +647,7 @@ module ActiveRecord
         pool.checkin conn
         pool.retire_old_connections
 
-        assert_not_predicate conn, :connected?
+        assert_false conn.connected?
       end
 
       def test_keepalive
@@ -711,7 +711,7 @@ module ActiveRecord
 
         original_broken_connection = conn.instance_variable_get(:@raw_connection)
 
-        assert_predicate conn, :connected?
+        assert_true conn.connected?
 
         # This is a definite API violation -- several nearby tests overstep by
         # poking around unowned connections' bookkeeping, but actually querying
@@ -728,20 +728,20 @@ module ActiveRecord
 
         # connection is still [unknowingly] broken
         assert_same original_broken_connection, conn.instance_variable_get(:@raw_connection)
-        assert_predicate conn, :connected?
+        assert_true conn.connected?
         assert_not_predicate conn, :active?
 
         conn.instance_variable_set(:@last_activity, Process.clock_gettime(Process::CLOCK_MONOTONIC) - 200)
         pool.keep_alive
 
         # keep-alive noticed the problem and disconnected
-        assert_not_predicate conn, :connected?
+        assert_false conn.connected?
 
         # .. so now preconnect can repair the connection
         pool.preconnect
 
         assert_not_same original_broken_connection, conn.instance_variable_get(:@raw_connection)
-        assert_predicate conn, :connected?
+        assert_true conn.connected?
         assert_predicate conn, :active?
       end
 
@@ -761,7 +761,7 @@ module ActiveRecord
           conn.connect!
           pool.checkin conn
 
-          assert_predicate conn, :connected?
+          assert_true conn.connected?
           assert_operator conn.seconds_since_last_activity, :<, 0.1
           assert_operator conn.seconds_idle, :<, 0.1
 
@@ -774,21 +774,21 @@ module ActiveRecord
           pool.keep_alive # sends a keep-alive query
           pool.flush # no-op
 
-          assert_predicate conn, :connected?
+          assert_true conn.connected?
           assert_operator conn.seconds_since_last_activity, :<, 0.1
           assert_operator conn.seconds_idle, :>, 0.1
           assert_operator conn.seconds_idle, :<, 0.5
 
           monotonic_time += 0.4
 
-          assert_predicate conn, :connected?
+          assert_true conn.connected?
           assert_operator conn.seconds_since_last_activity, :>, 0.1
           assert_operator conn.seconds_idle, :>, 0.5
 
           pool.keep_alive # sends another query, though it doesn't matter
           pool.flush # drops the idle connection
 
-          assert_not_predicate conn, :connected?
+          assert_false conn.connected?
         end
       end
 
@@ -868,7 +868,7 @@ module ActiveRecord
         end
 
         assert_not_includes @pool.connections, connection
-        assert_not_predicate connection, :connected?, "the pool no longer has the connection, but it is connected"
+        assert_false connection.connected?, "the pool no longer has the connection, but it is connected"
       end
 
       def test_active_connection?
@@ -951,7 +951,7 @@ module ActiveRecord
           @pool.disconnect!
         end
 
-        assert_not_predicate connection, :connected?
+        assert_false connection.connected?
         assert_empty @pool.connections
         assert_equal [[checkin_error, true, :warning, "active_record.connection_pool", {}]], subscriber.events
       ensure
@@ -1826,7 +1826,7 @@ module ActiveRecord
         assert inside.wait(5)
 
         assert_no_error_reported { @pool.disconnect! }
-        assert_not_predicate connection, :connected?
+        assert_false connection.connected?
       ensure
         release&.set
         owner&.join(5)
@@ -1919,7 +1919,7 @@ module ActiveRecord
         worker = Thread.new do
           connection = @pool.checkout
           connection.connect!
-          assert_predicate connection, :connected?
+          assert_true connection.connected?
           connection.throw_away!
         rescue RuntimeError => error
           caught = error
@@ -1931,7 +1931,7 @@ module ActiveRecord
         assert worker.join(5)
 
         assert_equal "interrupt", caught&.message
-        assert_not_predicate connection, :connected?
+        assert_false connection.connected?
       ensure
         sent&.set
         worker&.join(5)
@@ -1953,7 +1953,7 @@ module ActiveRecord
           connection = @pool.checkout
           connection.lock_thread = Thread.current
           connection.connect!
-          assert_predicate connection, :connected?
+          assert_true connection.connected?
           connection.throw_away!
         rescue RuntimeError => error
           caught = error
@@ -1965,7 +1965,7 @@ module ActiveRecord
         assert worker.join(5)
 
         assert_equal "interrupt", caught&.message
-        assert_not_predicate connection, :connected?
+        assert_false connection.connected?
       ensure
         sent&.set
         worker&.join(5)
@@ -2112,7 +2112,7 @@ module ActiveRecord
         go.set
         assert holder.join(5), "the group action inside the lock did not finish"
         assert disconnecter.join(5), "disconnect did not finish"
-        assert_not_predicate connection, :connected?
+        assert_false connection.connected?
       ensure
         go&.set
         holder&.kill&.join(5)
@@ -2145,7 +2145,7 @@ module ActiveRecord
         resume.set
         assert disconnecter.join(5), "disconnect did not finish"
         assert borrower.join(5), "the borrower did not get the lock"
-        assert_not_predicate connection, :connected?
+        assert_false connection.connected?
       ensure
         resume&.set
         disconnecter&.kill&.join(5)
@@ -2237,7 +2237,7 @@ module ActiveRecord
         assert disconnecter.join(5), "disconnect did not finish"
         assert_nil disconnecter.value
         assert_same Thread.current, connection.owner
-        assert_predicate connection, :connected?, "disconnect closed a connection another thread uses"
+        assert_true connection.connected?, "disconnect closed a connection another thread uses"
       ensure
         steps&.[](:disconnect_pinned)&.push(true)
         disconnecter&.kill&.join(5)
@@ -2344,7 +2344,7 @@ module ActiveRecord
         assert_empty steps[:error], "disconnect raised for the connection another thread uses"
         release.set
         assert_same connection, user.value
-        assert_predicate connection, :connected?, "disconnect closed a connection another thread uses"
+        assert_true connection.connected?, "disconnect closed a connection another thread uses"
       ensure
         release&.set
         steps&.[](:disconnect_pinned)&.push(true)
@@ -2372,7 +2372,7 @@ module ActiveRecord
 
         assert holder.join(5), "the pin and unpin did not finish"
         assert disconnecter.join(5), "disconnect did not finish"
-        assert_not_predicate connection, :connected?
+        assert_false connection.connected?
       ensure
         go&.set
         holder&.kill&.join(5)
@@ -2404,7 +2404,7 @@ module ActiveRecord
         resume.set
         assert disconnecter.join(5), "disconnect did not finish"
         assert unpinner.join(5), "unpin_connection! did not finish"
-        assert_not_predicate connection, :connected?
+        assert_false connection.connected?
       ensure
         resume&.set
         disconnecter&.kill&.join(5)

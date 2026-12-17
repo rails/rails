@@ -781,6 +781,7 @@ module ActiveRecord
         # exclusion_constraint_exists?(:invoices, name: "invoices_date_overlap")
         # ```
         #
+        #: (String | Symbol, **untyped) -> bool
         def exclusion_constraint_exists?(table_name, **options)
           if !options.key?(:name) && !options.key?(:expression)
             raise ArgumentError, "At least one of :name or :expression must be supplied"
@@ -864,6 +865,7 @@ module ActiveRecord
         # unique_constraint_exists?(:sections, name: "unique_position")
         # ```
         #
+        #: (String | Symbol, **untyped) -> bool
         def unique_constraint_exists?(table_name, **options)
           if !options.key?(:name) && !options.key?(:column)
             raise ArgumentError, "At least one of :name or :column must be supplied"
