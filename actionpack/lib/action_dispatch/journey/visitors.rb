@@ -177,7 +177,7 @@ module ActionDispatch
           super
         end
 
-        INSTANCE = new
+        INSTANCE = new.freeze
       end
 
       class String # :nodoc:
@@ -209,7 +209,7 @@ module ActionDispatch
           end
         end
 
-        INSTANCE = new
+        INSTANCE = new.freeze
       end
 
       # class String < FunctionalVisitor # :nodoc:
