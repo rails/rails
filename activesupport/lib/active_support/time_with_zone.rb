@@ -593,6 +593,8 @@ module ActiveSupport
     end
 
     # Say we're a Time to thwart type checking.
+    #
+    #: (Module) -> bool
     def is_a?(klass)
       klass == ::Time || super
     end

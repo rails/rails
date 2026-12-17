@@ -162,7 +162,7 @@ class SQLite3AutoRollbackTest < ActiveRecord::SQLite3TestCase
     end
 
     assert_equal ::SQLite3::FullException, driver_error_class(error)
-    assert_not_predicate @conn, :transaction_open?
+    assert_false @conn.transaction_open?
     assert_not_predicate record, :persisted?
     assert record.rolled_back
     assert_equal 0, FullItem.count
@@ -184,7 +184,7 @@ class SQLite3AutoRollbackTest < ActiveRecord::SQLite3TestCase
     end
 
     assert_equal ::SQLite3::FullException, driver_error_class(error)
-    assert_not_predicate @conn, :transaction_open?
+    assert_false @conn.transaction_open?
     assert_not_predicate outer, :persisted?
     assert_not_predicate inner, :persisted?
     assert outer.rolled_back

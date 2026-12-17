@@ -752,6 +752,8 @@ module ActiveRecord
     end
 
     # Returns `true` if the record is read only.
+    #
+    #: () -> bool
     def readonly?
       @readonly
     end

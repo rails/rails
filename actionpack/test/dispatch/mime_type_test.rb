@@ -322,7 +322,7 @@ class MimeTypeTest < ActiveSupport::TestCase
     assert_equal "*/*", mime.ref
     assert_false mime.all?
     assert_false mime.html?
-    assert mime.eql?(Mime::Type.new("*/*"))
+    assert_true mime.eql?(Mime::Type.new("*/*"))
     assert_equal Mime::Type.new("*/*").hash, mime.hash
     assert_not_same Mime::ALL, mime
     assert_same mime, Mime::Type.lookup("*/*")

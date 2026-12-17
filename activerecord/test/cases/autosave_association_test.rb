@@ -1257,18 +1257,18 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
     @pirate.mark_for_destruction
     @pirate.ship.mark_for_destruction
 
-    assert_not_predicate @pirate.reload, :marked_for_destruction?
-    assert_not_predicate @pirate.ship.reload, :marked_for_destruction?
+    assert_false @pirate.reload.marked_for_destruction?
+    assert_false @pirate.ship.reload.marked_for_destruction?
   end
 
   # has_one
   def test_should_destroy_a_child_association_as_part_of_the_save_transaction_if_it_was_marked_for_destruction
-    assert_not_predicate @pirate.ship, :marked_for_destruction?
+    assert_false @pirate.ship.marked_for_destruction?
 
     @pirate.ship.mark_for_destruction
     id = @pirate.ship.id
 
-    assert_predicate @pirate.ship, :marked_for_destruction?
+    assert_true @pirate.ship.marked_for_destruction?
     assert Ship.find_by_id(id)
 
     @pirate.save
@@ -1326,12 +1326,12 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
 
   # belongs_to
   def test_should_destroy_a_parent_association_as_part_of_the_save_transaction_if_it_was_marked_for_destruction
-    assert_not_predicate @ship.pirate, :marked_for_destruction?
+    assert_false @ship.pirate.marked_for_destruction?
 
     @ship.pirate.mark_for_destruction
     id = @ship.pirate.id
 
-    assert_predicate @ship.pirate, :marked_for_destruction?
+    assert_true @ship.pirate.marked_for_destruction?
     assert Pirate.find_by_id(id)
 
     @ship.save

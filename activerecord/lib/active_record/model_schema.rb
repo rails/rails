@@ -495,6 +495,8 @@ module ActiveRecord
 
       # Determines if the primary key values should be selected from their
       # corresponding sequence before the insert statement.
+      #
+      #: () -> bool
       def prefetch_primary_key?
         with_connection { |c| c.prefetch_primary_key?(table_name) }
       end

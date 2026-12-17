@@ -187,6 +187,7 @@ module ActionDispatch
       ActionDispatch::Response.rack_status_code(rescue_responses[class_name])
     end
 
+    #: (ActionDispatch::Request) -> bool
     def show?(request)
       # We're treating `nil` as "unset", and we want the default setting to be `:all`.
       # This logic should be extracted to `env_config` and calculated once.

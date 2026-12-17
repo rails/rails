@@ -136,7 +136,9 @@ module Rails
       @block = block
     end
 
-    # Returns true if the application is initialized.
+    # Returns `true` if the application is initialized.
+    #
+    #: () -> bool
     def initialized?
       @initialized
     end

@@ -659,7 +659,7 @@ module ActiveRecord
       def teardown
         @connection.reconnect!
         assert_predicate @connection, :active?
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
       end
 
@@ -672,39 +672,39 @@ module ActiveRecord
 
       test "materialized transaction state is reset after a reconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         @connection.materialize_transactions
         assert raw_transaction_open?(@connection)
         @connection.reconnect!
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
       end
 
       test "materialized transaction state can be restored after a reconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         @connection.materialize_transactions
         assert raw_transaction_open?(@connection)
         @connection.reconnect!(restore_transactions: true)
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         assert raw_transaction_open?(@connection)
       end
 
       test "materialized transaction state is reset after a disconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         @connection.materialize_transactions
         assert raw_transaction_open?(@connection)
         @connection.disconnect!
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
       end
 
       test "unmaterialized transaction state is reset after a reconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
         @connection.reconnect!
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
         @connection.materialize_transactions
         assert_not raw_transaction_open?(@connection)
@@ -712,10 +712,10 @@ module ActiveRecord
 
       test "unmaterialized transaction state can be restored after a reconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
         @connection.reconnect!(restore_transactions: true)
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
         @connection.materialize_transactions
         assert raw_transaction_open?(@connection)
@@ -723,10 +723,10 @@ module ActiveRecord
 
       test "unmaterialized transaction state is reset after a disconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
         @connection.disconnect!
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
       end
 
       test "active? detects remote disconnection" do
@@ -987,7 +987,7 @@ module ActiveRecord
 
           error = assert_raises(ActiveRecord::ConnectionFailed) { @connection.verify! }
           assert_match(/Cannot reconnect inside a transaction that already sent queries/, error.message)
-          assert_predicate @connection, :transaction_open?
+          assert_true @connection.transaction_open?
           assert_not_predicate @connection, :verified?
 
           assert_raises(ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed) do
@@ -1005,7 +1005,7 @@ module ActiveRecord
           remote_disconnect @connection
 
           assert_raises(ActiveRecord::ConnectionFailed) { @connection.reconnect!(restore_transactions: true) }
-          assert_predicate @connection, :transaction_open?
+          assert_true @connection.transaction_open?
 
           assert_raises(ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed) do
             Post.create!(title: "lost", body: "connection")
@@ -1029,7 +1029,7 @@ module ActiveRecord
           end
         end
 
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
         assert_equal 0, Post.where(title: "lost").count
       end
 
@@ -1059,7 +1059,7 @@ module ActiveRecord
           assert_kind_of ActiveRecord::ActiveRecordError, error
 
           # Teardown finds the transaction still open and rolls it back.
-          assert_predicate connection, :transaction_open?
+          assert_true connection.transaction_open?
           connection.rollback_transaction
         ensure
           connection.rollback_transaction if connection&.transaction_open?
@@ -1084,7 +1084,7 @@ module ActiveRecord
         Post.transaction do
           Post.create!(title: "kept", body: "connection")
           @connection.verify!
-          assert_predicate @connection, :transaction_open?
+          assert_true @connection.transaction_open?
           raise ActiveRecord::Rollback
         end
 
@@ -1098,7 +1098,7 @@ module ActiveRecord
 
         @connection.reconnect!
 
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
         assert_equal 0, Post.where(title: "cleared").count
       end
 
@@ -1353,7 +1353,7 @@ module ActiveRecord
           connection.reconnect!(restore_transactions: true)
         end
 
-        assert_predicate connection, :transaction_open?
+        assert_true connection.transaction_open?
         assert_predicate connection.current_transaction, :materialized?
         assert raw_transaction_open?(connection)
       ensure
@@ -1412,7 +1412,7 @@ module ActiveRecord
               connection.select_all("SELECT 1 AS lost", allow_retry: true)
             end
             server_down = false
-            assert_predicate connection, :transaction_open?
+            assert_true connection.transaction_open?
 
             connection.transaction(requires_new: true) do
               connection.insert("INSERT INTO posts (title, body) VALUES ('rescued', 'reconnect')")
@@ -1771,7 +1771,7 @@ module ActiveRecord
           connection.reconnect!(restore_transactions: true)
         end
 
-        assert_predicate connection, :transaction_open?
+        assert_true connection.transaction_open?
         assert_predicate connection.current_transaction, :materialized?
         assert raw_transaction_open?(connection)
       ensure

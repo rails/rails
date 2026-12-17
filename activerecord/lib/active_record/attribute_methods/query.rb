@@ -51,6 +51,8 @@ module ActiveRecord
 
       # Returns `true` or `false` for the attribute identified by `attr_name`,
       # depending on the attribute type and value.
+      #
+      #: (String | Symbol) -> bool
       def query_attribute(attr_name)
         value = self.public_send(attr_name)
 

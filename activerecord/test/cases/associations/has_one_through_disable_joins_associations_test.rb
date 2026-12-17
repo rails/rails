@@ -41,7 +41,7 @@ class HasOneThroughDisableJoinsAssociationsTest < ActiveRecord::TestCase
 
     assert_equal @organization, organization
     assert_equal %w[id name], organization.attributes.keys
-    assert_predicate organization, :readonly?
+    assert_true organization.readonly?
     assert_predicate organization, :strict_loading?
   end
 

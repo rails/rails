@@ -49,8 +49,8 @@ module ActiveModel
       def test_changed_in_place
         type = Type::Binary.new
 
-        assert type.changed_in_place?("old value", "new value")
-        assert_not type.changed_in_place?("same value", "same value")
+        assert_true type.changed_in_place?("old value", "new value")
+        assert_false type.changed_in_place?("same value", "same value")
       end
 
       def test_data_hex_and_string_conversion

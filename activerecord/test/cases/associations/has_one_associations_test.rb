@@ -592,7 +592,7 @@ class HasOneAssociationsTest < ActiveRecord::TestCase
 
   def test_cant_save_readonly_association
     assert_raise(ActiveRecord::ReadOnlyRecord) { companies(:first_firm).readonly_account.save!  }
-    assert_predicate companies(:first_firm).readonly_account, :readonly?
+    assert_true companies(:first_firm).readonly_account.readonly?
   end
 
   def test_has_one_proxy_should_not_respond_to_private_methods

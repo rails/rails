@@ -221,6 +221,15 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_not t.attribute_present?("author_name")
   end
 
+  test "query_attribute accepts the attribute name as a string or a symbol" do
+    topic = Topic.new(title: "hello there!", author_name: nil)
+
+    assert_true topic.query_attribute(:title)
+    assert_true topic.query_attribute("title")
+    assert_false topic.query_attribute(:author_name)
+    assert_false topic.query_attribute("author_name")
+  end
+
   test "attribute_present with booleans" do
     b1 = Boolean.new
     b1.value = false

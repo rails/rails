@@ -511,10 +511,10 @@ class LoadingTest < ActiveSupport::TestCase
     require "#{app_path}/config/application"
 
     assert_not_predicate Rails, :initialized?
-    assert_not_predicate Rails.application, :initialized?
+    assert_false Rails.application.initialized?
     Rails.initialize!
     assert_predicate Rails, :initialized?
-    assert_predicate Rails.application, :initialized?
+    assert_true Rails.application.initialized?
   end
 
   test "frameworks aren't loaded during initialization" do
