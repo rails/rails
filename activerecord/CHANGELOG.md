@@ -9,6 +9,9 @@
     queries. On MySQL, if the subscriber rescued an error that rolled the
     transaction back, the statement that reconnected was still sent and
     committed by itself; it now raises `ActiveRecord::TransactionAborted`.
+    If the subscriber lost the connection and rescued the error, `verify!`
+    no longer marks the connection verified, so the next commit reconnects
+    before it releases its savepoint.
 
     *Rafael Mendonça França*
 
