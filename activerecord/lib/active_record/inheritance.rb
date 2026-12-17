@@ -85,6 +85,8 @@ module ActiveRecord
 
       # Returns `true` if this does not need STI type condition. Returns
       # `false` if STI type condition needs to be applied.
+      #
+      #: () -> bool
       def descends_from_active_record?
         if self == Base
           false

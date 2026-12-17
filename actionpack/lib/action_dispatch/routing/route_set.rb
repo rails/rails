@@ -36,6 +36,7 @@ module ActionDispatch
       alias inspect to_s
 
       class Dispatcher < Routing::Endpoint
+        #: () -> bool
         def dispatcher?; true; end
 
         def serve(req)
@@ -191,6 +192,7 @@ module ActionDispatch
             ActiveSupport::Ractors.try_make_shareable(helper)
           end
 
+          #: (ActionDispatch::Journey::Route) -> bool
           def self.optimize_helper?(route)
             return false if route.glob?
             # A route with requirements is optimized only without optional segments
@@ -746,6 +748,7 @@ module ActionDispatch
         end
       end
 
+      #: () -> bool
       def empty?
         routes.empty?
       end
@@ -894,6 +897,7 @@ module ActionDispatch
           @set.formatter.generate(named_route, options, recall)
         end
 
+        #: () -> bool
         def different_controller?
           return false unless current_controller
           controller.to_param != current_controller.to_param

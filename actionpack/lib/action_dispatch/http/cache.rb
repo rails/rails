@@ -188,6 +188,7 @@ module ActionDispatch
           end
         end
 
+        #: () -> bool
         def last_modified?
           has_header? LAST_MODIFIED
         end
@@ -202,6 +203,7 @@ module ActionDispatch
           end
         end
 
+        #: () -> bool
         def date?
           has_header? DATE
         end

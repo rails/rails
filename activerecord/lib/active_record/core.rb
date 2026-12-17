@@ -728,6 +728,8 @@ module ActiveRecord
     end
 
     # Returns `true` if the attributes hash has been frozen.
+    #
+    #: () -> bool
     def frozen?
       @attributes.frozen?
     end

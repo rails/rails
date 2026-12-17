@@ -121,6 +121,8 @@ module ActionCable
       end
 
       # Check if the request origin is allowed to connect to the Action Cable server.
+      #
+      #: (Hash[String, top]) -> bool
       def allow_request_origin?(env)
         return true if config.disable_request_forgery_protection
 

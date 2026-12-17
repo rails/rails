@@ -12,24 +12,24 @@ class PartialIterationTest < ActiveSupport::TestCase
 
   def test_first_is_true_when_current_is_at_the_first_index
     iteration = ActionView::PartialIteration.new 3
-    assert_predicate iteration, :first?, "first when current is 0"
+    assert_true iteration.first?, "first when current is 0"
   end
 
   def test_first_is_false_unless_current_is_at_the_first_index
     iteration = ActionView::PartialIteration.new 3
     iteration.iterate!
-    assert_not iteration.first?, "not first when current is 1"
+    assert_false iteration.first?, "not first when current is 1"
   end
 
   def test_last_is_true_when_current_is_at_the_last_index
     iteration = ActionView::PartialIteration.new 3
     iteration.iterate!
     iteration.iterate!
-    assert_predicate iteration, :last?, "last when current is 2"
+    assert_true iteration.last?, "last when current is 2"
   end
 
   def test_last_is_false_unless_current_is_at_the_last_index
     iteration = ActionView::PartialIteration.new 3
-    assert_not iteration.last?, "not last when current is 0"
+    assert_false iteration.last?, "not last when current is 0"
   end
 end

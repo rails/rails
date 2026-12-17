@@ -613,6 +613,8 @@ module ActionDispatch
         end
 
         # Query if the following named route was already defined.
+        #
+        #: (Symbol | String) -> bool
         def has_named_route?(name)
           @set.named_routes.key?(name)
         end

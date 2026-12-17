@@ -157,8 +157,10 @@ module ActiveRecord
         end
       end
 
-      # Returns true if there are any active connections among the connection
+      # Returns `true` if there are any active connections among the connection
       # pools that the ConnectionHandler is managing.
+      #
+      #: (?Symbol?) -> bool
       def active_connections?(role = nil)
         role = nil if role == :all
         ConnectionPool.each_used_pool do |pool|

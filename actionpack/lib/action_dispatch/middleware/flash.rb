@@ -194,6 +194,7 @@ module ActionDispatch
         @flashes.dup
       end
 
+      #: () -> bool
       def empty?
         @flashes.empty?
       end

@@ -1253,7 +1253,7 @@ class RequestSafety < BaseRequestTest
   %w[GET HEAD QUERY OPTIONS TRACE].each do |method|
     test "#{method} is a safe method" do
       request = stub_request("REQUEST_METHOD" => method)
-      assert_predicate request, :safe_method?
+      assert_true request.safe_method?
       assert_false request.unsafe_method?
     end
   end
@@ -1261,7 +1261,7 @@ class RequestSafety < BaseRequestTest
   %w[POST PUT PATCH DELETE].each do |method|
     test "#{method} is an unsafe method" do
       request = stub_request("REQUEST_METHOD" => method)
-      assert_not_predicate request, :safe_method?
+      assert_false request.safe_method?
       assert_true request.unsafe_method?
     end
   end
@@ -1346,7 +1346,7 @@ class RequestFormat < BaseRequestTest
     request = stub_request("QUERY_STRING" => "format=hello")
 
     assert_true request.format.nil?
-    assert_not_predicate request.format, :html?
+    assert_false request.format.html?
     assert_not_predicate request.format, :xml?
     assert_not_predicate request.format, :json?
   end
@@ -1354,7 +1354,7 @@ class RequestFormat < BaseRequestTest
   test "format does not throw exceptions when malformed GET parameters" do
     request = stub_request("QUERY_STRING" => "x[y]=1&x[y][][w]=2")
     assert request.formats
-    assert_predicate request.format, :html?
+    assert_true request.format.html?
   end
 
   test "format does not throw exceptions when invalid POST parameters" do
@@ -1368,7 +1368,7 @@ class RequestFormat < BaseRequestTest
       "action_dispatch.logger" => Logger.new(output = StringIO.new)
     )
     assert request.formats
-    assert_predicate request.format, :html?
+    assert_true request.format.html?
 
     output.rewind && (err = output.read)
     assert_match(/Error occurred while parsing request parameters/, err)

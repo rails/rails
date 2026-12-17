@@ -428,17 +428,17 @@ class TransactionTest < ActiveRecord::TestCase
   end
 
   def test_raise_after_destroy
-    assert_not_predicate @first, :frozen?
+    assert_false @first.frozen?
 
     assert_raises(RuntimeError) do
       Topic.transaction do
         @first.destroy
-        assert_predicate @first, :frozen?
+        assert_true @first.frozen?
         raise
       end
     end
 
-    assert_not_predicate @first, :frozen?
+    assert_false @first.frozen?
   end
 
   def test_successful
@@ -1108,7 +1108,7 @@ class TransactionTest < ActiveRecord::TestCase
     assert_match(/frozen/i, e.message)
     assert_not topic.persisted?, "not persisted"
     assert_nil topic.id
-    assert_predicate topic, :frozen?, "not frozen"
+    assert_true topic.frozen?, "not frozen"
   end
 
   def test_rollback_when_thread_killed
@@ -1188,8 +1188,8 @@ class TransactionTest < ActiveRecord::TestCase
       raise ActiveRecord::Rollback
     end
 
-    assert_not_predicate reply, :frozen?
-    assert_not_predicate topic, :frozen?
+    assert_false reply.frozen?
+    assert_false topic.frozen?
   end
 
   def test_restore_new_record_after_double_save
@@ -1358,7 +1358,7 @@ class TransactionTest < ActiveRecord::TestCase
       topic.destroy
       raise ActiveRecord::Rollback
     end
-    assert_predicate topic, :frozen?, "frozen"
+    assert_true topic.frozen?, "frozen"
   end
 
   def test_rollback_for_freshly_persisted_records
@@ -1479,7 +1479,7 @@ class TransactionTest < ActiveRecord::TestCase
       assert_true state.fully_committed?
     end
     assert_deprecated(/completed\?/, ActiveRecord.deprecator) do
-      assert_predicate state, :fully_completed?
+      assert_true state.fully_completed?
     end
 
     state.full_rollback!

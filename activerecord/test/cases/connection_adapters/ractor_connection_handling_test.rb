@@ -323,11 +323,11 @@ module ActiveRecord
           def test_clear_active_connections_releases_retrieved_connections
             handler = RactorConnectionHandler.instance
             assert_kind_of RactorConnectionHandler::AbstractProxyAdapter, handler.retrieve_connection("ActiveRecord::Base")
-            assert handler.active_connections?
+            assert_true handler.active_connections?
             assert handler.connected?("ActiveRecord::Base")
 
             handler.clear_active_connections!
-            assert_not handler.active_connections?
+            assert_false handler.active_connections?
           end
         end
 

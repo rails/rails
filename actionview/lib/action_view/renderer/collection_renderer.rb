@@ -16,11 +16,15 @@ module ActionView
     end
 
     # Check if this is the first iteration of the partial.
+    #
+    #: () -> bool
     def first?
       index == 0
     end
 
     # Check if this is the last iteration of the partial.
+    #
+    #: () -> bool
     def last?
       index == size - 1
     end

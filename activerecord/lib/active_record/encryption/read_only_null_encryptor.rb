@@ -21,6 +21,7 @@ module ActiveRecord
         false
       end
 
+      #: () -> bool
       def binary?
         false
       end
