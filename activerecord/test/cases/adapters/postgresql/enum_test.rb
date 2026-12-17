@@ -167,7 +167,7 @@ class PostgresqlEnumTest < ActiveRecord::PostgreSQLTestCase
       end
     end
 
-    assert @connection.column_exists?(:postgresql_enums, :best_color, sql_type: "color", default: "blue", null: false)
+    assert_true @connection.column_exists?(:postgresql_enums, :best_color, sql_type: "color", default: "blue", null: false)
   ensure
     $stdout = original
   end
@@ -308,11 +308,11 @@ class PostgresqlEnumTest < ActiveRecord::PostgreSQLTestCase
           end
         end
 
-        assert @connection.column_exists?(:postgresql_enums_in_test_schema, :current_mood, sql_type: "mood_in_test_schema")
+        assert_true @connection.column_exists?(:postgresql_enums_in_test_schema, :current_mood, sql_type: "mood_in_test_schema")
       end
 
       # This is outside `with_test_schema`, so we need to explicitly specify which schema we query
-      assert @connection.column_exists?("test_schema.postgresql_enums_in_test_schema", :current_mood, sql_type: "test_schema.mood_in_test_schema")
+      assert_true @connection.column_exists?("test_schema.postgresql_enums_in_test_schema", :current_mood, sql_type: "test_schema.mood_in_test_schema")
     end
   ensure
     @connection.drop_schema("test_schema")

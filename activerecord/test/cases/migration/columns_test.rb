@@ -392,7 +392,7 @@ module ActiveRecord
           t.string :item_number, index: true
         end
 
-        assert connection.index_exists?("my_table", :item_number, name: :index_my_table_on_item_number)
+        assert_true connection.index_exists?("my_table", :item_number, name: :index_my_table_on_item_number)
       ensure
         connection.drop_table(:my_table) rescue nil
       end
@@ -404,7 +404,7 @@ module ActiveRecord
             t.column "col_two", :bigint, index: { enabled: false }
           end
 
-          assert connection.index_exists?("my_table", :col_two, enabled: false)
+          assert_true connection.index_exists?("my_table", :col_two, enabled: false)
         ensure
           connection.drop_table(:my_table) rescue nil
         end

@@ -566,6 +566,7 @@ module ActiveRecord
         new(config).database_exists?
       end
 
+      #: () -> bool
       def database_exists?
         connect!
         true
@@ -575,138 +576,189 @@ module ActiveRecord
 
       # Does this adapter support DDL rollbacks in transactions? That is, would
       # CREATE TABLE or ALTER TABLE get rolled back by a transaction?
+      #
+      #: () -> bool
       def supports_ddl_transactions?
         false
       end
 
+      #: () -> bool
       def supports_bulk_alter?
         false
       end
 
       # Does this adapter support savepoints?
+      #
+      #: () -> bool
       def supports_savepoints?
         false
       end
 
       # Do TransactionRollbackErrors on savepoints affect the parent
       # transaction?
+      #
+      #: () -> bool
       def savepoint_errors_invalidate_transactions?
         false
       end
 
+      #: () -> bool
       def supports_restart_db_transaction?
         false
       end
 
       # Does this adapter support application-enforced advisory locking?
+      #
+      #: () -> bool
       def supports_advisory_locks?
         false
       end
 
       # Should primary key values be selected from their corresponding
-      # sequence before the insert statement? If true, next_sequence_value
+      # sequence before the insert statement? If `true`, next_sequence_value
       # is called before each insert to set the record's primary key.
+      #
+      #: (?String?) -> bool
       def prefetch_primary_key?(table_name = nil)
         false
       end
 
+      #: () -> bool
       def supports_partitioned_indexes?
         false
       end
 
       # Does this adapter support index sort order?
+      #
+      #: () -> bool
       def supports_index_sort_order?
         false
       end
 
       # Does this adapter support partial indices?
+      #
+      #: () -> bool
       def supports_partial_index?
         false
       end
 
       # Does this adapter support including non-key columns?
+      #
+      #: () -> bool
       def supports_index_include?
         false
       end
 
       # Does this adapter support expression indices?
+      #
+      #: () -> bool
       def supports_expression_index?
         false
       end
 
       # Does this adapter support explain?
+      #
+      #: () -> bool
       def supports_explain?
         false
       end
 
       # Does this adapter support setting the isolation level for a transaction?
+      #
+      #: () -> bool
       def supports_transaction_isolation?
         false
       end
 
       # Does this adapter support database extensions?
+      #
+      #: () -> bool
       def supports_extensions?
         false
       end
 
       # Does this adapter support creating indexes in the same statement as
       # creating the table?
+      #
+      #: () -> bool
       def supports_indexes_in_create?
         false
       end
 
       # Does this adapter support creating foreign key constraints?
+      #
+      #: () -> bool
       def supports_foreign_keys?
         false
       end
 
       # Does this adapter support creating invalid constraints?
+      #
+      #: () -> bool
       def supports_validate_constraints?
         false
       end
 
       # Does this adapter support creating deferrable constraints?
+      #
+      #: () -> bool
       def supports_deferrable_constraints?
         false
       end
 
       # Does this adapter support NOT ENFORCED foreign key constraints?
+      #
+      #: () -> bool
       def supports_enforced_foreign_keys?
         false
       end
 
       # Does this adapter support NOT ENFORCED check constraints?
+      #
+      #: () -> bool
       def supports_enforced_check_constraints?
         false
       end
 
       # Does this adapter support changing an existing check constraint between
       # ENFORCED and NOT ENFORCED?
+      #
+      #: () -> bool
       def supports_altering_enforced_check_constraints?
         false
       end
 
       # Does this adapter support creating check constraints?
+      #
+      #: () -> bool
       def supports_check_constraints?
         false
       end
 
       # Does this adapter support creating exclusion constraints?
+      #
+      #: () -> bool
       def supports_exclusion_constraints?
         false
       end
 
       # Does this adapter support creating unique constraints?
+      #
+      #: () -> bool
       def supports_unique_constraints?
         false
       end
 
       # Does this adapter support views?
+      #
+      #: () -> bool
       def supports_views?
         false
       end
 
       # Does this adapter support materialized views?
+      #
+      #: () -> bool
       def supports_materialized_views?
         false
       end
@@ -717,71 +769,93 @@ module ActiveRecord
       deprecate :supports_datetime_with_precision?, deprecator: ActiveRecord.deprecator
 
       # Does this adapter support JSON data type?
+      #
+      #: () -> bool
       def supports_json?
         false
       end
 
       # Does this adapter support metadata comments on database objects (tables, columns, indexes)?
+      #
+      #: () -> bool
       def supports_comments?
         false
       end
 
       # Can comments for tables, columns, and indexes be specified in create/alter table statements?
+      #
+      #: () -> bool
       def supports_comments_in_create?
         false
       end
 
       # Does this adapter support virtual columns?
+      #
+      #: () -> bool
       def supports_virtual_columns?
         false
       end
 
       # Does this adapter support foreign/external tables?
+      #
+      #: () -> bool
       def supports_foreign_tables?
         false
       end
 
       # Does this adapter support optimizer hints?
+      #
+      #: () -> bool
       def supports_optimizer_hints?
         false
       end
 
+      #: () -> bool
       def supports_common_table_expressions?
         false
       end
 
+      #: () -> bool
       def supports_lazy_transactions?
         false
       end
 
+      #: () -> bool
       def supports_insert_returning?
         false
       end
 
+      #: () -> bool
       def supports_update_returning?
         false
       end
 
+      #: () -> bool
       def supports_insert_on_duplicate_skip?
         false
       end
 
+      #: () -> bool
       def supports_insert_on_duplicate_update?
         false
       end
 
+      #: () -> bool
       def supports_insert_conflict_target?
         false
       end
 
+      #: () -> bool
       def supports_concurrent_connections?
         true
       end
 
+      #: () -> bool
       def supports_nulls_not_distinct?
         false
       end
 
+      #: () -> bool
       def supports_disabling_indexes?
         false
       end
@@ -896,6 +970,8 @@ module ActiveRecord
       # Checks whether the connection to the database was established. This doesn't
       # include checking whether the database is actually capable of responding, i.e.
       # whether the connection is stale.
+      #
+      #: () -> bool
       def connected?
         !@raw_connection.nil?
       end
@@ -1041,7 +1117,9 @@ module ActiveRecord
         end
       end
 
-      # Returns true if its required to reload the connection between requests for development mode.
+      # Returns `true` if its required to reload the connection between requests for development mode.
+      #
+      #: () -> bool
       def requires_reloading?
         false
       end

@@ -110,6 +110,7 @@ module ActiveRecord
       #   # Check a valid index exists (PostgreSQL only)
       #   index_exists?(:suppliers, :company_id, valid: true)
       #
+      #: (String | Symbol, ?(String | Symbol | Array[String | Symbol])?, **untyped) -> bool
       def index_exists?(table_name, column_name = nil, **options)
         indexes(table_name).any? { |i| i.defined_for?(column_name, **options) }
       end
@@ -142,6 +143,7 @@ module ActiveRecord
       #   column_exists?(:suppliers, :name, :string, null: false)
       #   column_exists?(:suppliers, :tax, :decimal, precision: 8, scale: 2)
       #
+      #: (String | Symbol, String | Symbol, ?Symbol?, **untyped) -> bool
       def column_exists?(table_name, column_name, type = nil, **options)
         column_name = column_name.to_s
         checks = []
@@ -1393,6 +1395,7 @@ module ActiveRecord
       #   # Checks to see if a foreign key with a custom name exists.
       #   foreign_key_exists?(:accounts, name: "special_fk_name")
       #
+      #: (String | Symbol, ?(String | Symbol)?, **untyped) -> bool
       def foreign_key_exists?(from_table, to_table = nil, **options)
         foreign_key_for(from_table, to_table: to_table, **options).present?
       end
@@ -1515,6 +1518,7 @@ module ActiveRecord
       #
       #   check_constraint_exists?(:products, name: "price_check")
       #
+      #: (String | Symbol, **untyped) -> bool
       def check_constraint_exists?(table_name, **options)
         if !options.key?(:name) && !options.key?(:expression)
           raise ArgumentError, "At least one of :name or :expression must be supplied"
