@@ -267,6 +267,46 @@ class AsynchronousQueriesTest < ActiveRecord::TestCase
     end
   end
 
+  def test_async_query_whose_session_ends_before_select_all_returns_is_canceled
+    skip unless @connection.async_enabled?
+
+    sent = record_sent_queries("Async Session Ended")
+    session = ActiveRecord::Base.asynchronous_queries_session
+
+    # Another thread ends the session after the query is scheduled, before
+    # select_all returns.
+    future_result = @connection.pool.stub(:schedule_query, proc { Thread.new { session.finalize }.join(5) }) do
+      @connection.select_all "SELECT 1 AS value", "Async Session Ended", async: true
+    end
+
+    assert_instance_of ActiveRecord::FutureResult, future_result
+    assert_predicate future_result, :canceled?
+    assert_raises(ActiveRecord::FutureResult::Canceled) { future_result.result }
+    assert_empty sent
+  end
+
+  def test_async_query_whose_session_ends_while_the_reader_waits_for_it_is_canceled
+    skip unless @connection.async_enabled?
+
+    sent = record_sent_queries("Async Session Ended")
+    future_result, intent = schedule_held_back("SELECT 1 AS value", "Async Session Ended")
+    session = intent.session
+
+    # Another thread ends the session after the reader checked canceled?,
+    # before it takes the intent's mutex.
+    mutex = intent.instance_variable_get(:@mutex)
+    mutex.define_singleton_method(:synchronize) do |&block|
+      Thread.new { session.finalize }.join(5)
+      super(&block)
+    end
+
+    assert_raises(ActiveRecord::FutureResult::Canceled) { future_result.result }
+    assert_not session.active?
+    assert_nil intent.adapter
+    assert_empty sent
+    assert_raises(ActiveRecord::FutureResult::Canceled) { future_result.result }
+  end
+
   def test_async_query_result_is_cast_before_its_connection_is_released
     skip unless @connection.async_enabled?
 
