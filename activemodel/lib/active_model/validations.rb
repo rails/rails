@@ -459,6 +459,8 @@ module ActiveModel
     # person.invalid?       # => false
     # person.invalid?(:new) # => true
     # ```
+    #
+    #: (?(Symbol | Array[Symbol])?) -> bool
     def invalid?(context = nil)
       !valid?(context)
     end

@@ -550,7 +550,9 @@ module ActiveRecord
         end
       end
 
-      # Returns true if a connection has already been opened.
+      # Returns `true` if a connection has already been opened.
+      #
+      #: () -> bool
       def connected?
         synchronize { @connections.any?(&:connected?) }
       end

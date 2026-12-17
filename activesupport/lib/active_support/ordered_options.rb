@@ -144,6 +144,7 @@ module ActiveSupport
       pp.pp_hash(to_h)
     end
 
+    #: (top) -> bool
     def key?(key)
       super || @parent.key?(key)
     end

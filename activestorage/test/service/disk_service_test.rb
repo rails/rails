@@ -183,8 +183,8 @@ class ActiveStorage::Service::DiskServiceTest < ActiveSupport::TestCase
 
     @service.delete_prefixed("#{base_key}[1]/")
 
-    assert @service.exist?(plain_key), "file should not be deleted"
-    assert_not @service.exist?(bracket_key), "file should be deleted"
+    assert_true @service.exist?(plain_key), "file should not be deleted"
+    assert_false @service.exist?(bracket_key), "file should be deleted"
   ensure
     @service.delete(bracket_key) rescue nil
     @service.delete(plain_key) rescue nil
@@ -200,8 +200,8 @@ class ActiveStorage::Service::DiskServiceTest < ActiveSupport::TestCase
 
     @service.delete_prefixed("#{base_key}/")
 
-    assert @service.exist?(sibling_key), "sibling file should not be deleted"
-    assert_not @service.exist?(inside_key), "file inside directory should be deleted"
+    assert_true @service.exist?(sibling_key), "sibling file should not be deleted"
+    assert_false @service.exist?(inside_key), "file inside directory should be deleted"
   ensure
     @service.delete(inside_key) rescue nil
     @service.delete(sibling_key) rescue nil

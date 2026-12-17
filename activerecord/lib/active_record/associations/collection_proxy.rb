@@ -999,6 +999,8 @@ module ActiveRecord
       # person.pets.include?(Pet.find(20)) # => true
       # person.pets.include?(Pet.find(21)) # => false
       # ```
+      #
+      #: (top) -> bool
       def include?(record)
         !!@association.include?(record)
       end

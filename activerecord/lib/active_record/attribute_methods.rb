@@ -297,6 +297,8 @@ module ActiveRecord
 
       # A class method is 'dangerous' if it is already (re)defined by Active Record, but
       # not by any ancestors. (So 'puts' is not dangerous but 'new' is.)
+      #
+      #: (Symbol | String) -> bool
       def dangerous_class_method?(method_name)
         return true if RESTRICTED_CLASS_METHODS.include?(method_name.to_s)
 

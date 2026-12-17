@@ -2280,7 +2280,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     great_author = cpk_authors(:cpk_great_author)
     book = great_author.books.first
 
-    assert great_author.books.include?(book)
+    assert_true great_author.books.include?(book)
   end
 
   def test_collection_for_new_record_owner_with_composite_primary_key_present

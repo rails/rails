@@ -252,58 +252,72 @@ module ActiveRecord
         )
       end
 
+      #: () -> bool
       def supports_bulk_alter?
         true
       end
 
+      #: () -> bool
       def supports_index_sort_order?
         true
       end
 
+      #: () -> bool
       def supports_partitioned_indexes?
         database_version >= 11_00_00 # >= 11.0
       end
 
+      #: () -> bool
       def supports_partial_index?
         true
       end
 
+      #: () -> bool
       def supports_index_include?
         database_version >= 11_00_00 # >= 11.0
       end
 
+      #: () -> bool
       def supports_expression_index?
         true
       end
 
+      #: () -> bool
       def supports_transaction_isolation?
         true
       end
 
+      #: () -> bool
       def supports_foreign_keys?
         true
       end
 
+      #: () -> bool
       def supports_check_constraints?
         true
       end
 
+      #: () -> bool
       def supports_exclusion_constraints?
         true
       end
 
+      #: () -> bool
       def supports_unique_constraints?
         true
       end
 
+      #: () -> bool
       def supports_validate_constraints?
         true
       end
 
+      #: () -> bool
       def supports_deferrable_constraints?
         true
       end
 
+      #: () -> bool
       def supports_enforced_foreign_keys?
         # `NOT ENFORCED` foreign keys exist from PostgreSQL 18.0, but `DEFERRABLE` was lost on
         # them until 18.4 ("Fix loss of deferrability of foreign-key triggers",
@@ -311,39 +325,48 @@ module ActiveRecord
         database_version >= 18_00_04
       end
 
+      #: () -> bool
       def supports_enforced_check_constraints?
         database_version >= 18_00_00
       end
 
+      #: () -> bool
       def supports_altering_enforced_check_constraints?
         database_version >= 19_00_00
       end
 
+      #: () -> bool
       def supports_views?
         true
       end
 
+      #: () -> bool
       def supports_json?
         true
       end
 
+      #: () -> bool
       def supports_comments?
         true
       end
 
+      #: () -> bool
       def supports_savepoints?
         true
       end
 
+      #: () -> bool
       def supports_restart_db_transaction?
         database_version >= 12_00_00 # >= 12.0
       end
 
+      #: () -> bool
       def supports_insert_returning?
         true
       end
       alias supports_update_returning? supports_insert_returning?
 
+      #: () -> bool
       def supports_insert_on_conflict?
         true
       end
@@ -351,10 +374,12 @@ module ActiveRecord
       alias supports_insert_on_duplicate_update? supports_insert_on_conflict?
       alias supports_insert_conflict_target? supports_insert_on_conflict?
 
+      #: () -> bool
       def supports_virtual_columns?
         database_version >= 12_00_00 # >= 12.0
       end
 
+      #: () -> bool
       def supports_nulls_not_distinct?
         database_version >= 15_00_00 # >= 15.0
       end
@@ -467,11 +492,14 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
       def connected?
         !(@raw_connection.nil? || @raw_connection.finished? || @raw_connection.status != PG::CONNECTION_OK)
       end
 
       # Is this connection alive and ready for queries?
+      #
+      #: () -> bool
       def active?
         @lock.synchronize do
           return false unless connected?
@@ -555,26 +583,32 @@ module ActiveRecord
       end
       deprecate :set_standard_conforming_strings, deprecator: ActiveRecord.deprecator
 
+      #: () -> bool
       def supports_ddl_transactions?
         true
       end
 
+      #: () -> bool
       def supports_advisory_locks?
         true
       end
 
+      #: () -> bool
       def supports_explain?
         true
       end
 
+      #: () -> bool
       def supports_extensions?
         true
       end
 
+      #: () -> bool
       def supports_materialized_views?
         true
       end
 
+      #: () -> bool
       def supports_foreign_tables?
         true
       end
@@ -591,10 +625,12 @@ module ActiveRecord
         @has_pg_hint_plan
       end
 
+      #: () -> bool
       def supports_common_table_expressions?
         true
       end
 
+      #: () -> bool
       def supports_lazy_transactions?
         true
       end

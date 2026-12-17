@@ -150,10 +150,10 @@ module ActiveRecord
     end
 
     def test_reconnection_after_actual_disconnection_with_verify
-      assert_predicate @connection, :active?
+      assert_true @connection.active?
       remote_disconnect @connection
       @connection.verify!
-      assert_predicate @connection, :active?
+      assert_true @connection.active?
     ensure
       # Repair all fixture connections so other tests won't break.
       @fixture_connection_pools.each { |p| p.lease_connection.verify! }

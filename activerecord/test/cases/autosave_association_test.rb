@@ -1781,14 +1781,14 @@ class TestAutosaveAssociationOnAHasOneAssociation < ActiveRecord::TestCase
 
   def test_should_automatically_validate_the_associated_model
     @pirate.ship.name = ""
-    assert_predicate @pirate, :invalid?
+    assert_true @pirate.invalid?
     assert_predicate @pirate.errors[:"ship.name"], :any?
   end
 
   def test_should_merge_errors_on_the_associated_models_onto_the_parent_even_if_it_is_not_valid
     @pirate.ship.name   = nil
     @pirate.catchphrase = nil
-    assert_predicate @pirate, :invalid?
+    assert_true @pirate.invalid?
     assert_predicate @pirate.errors[:"ship.name"], :any?
     assert_predicate @pirate.errors[:catchphrase], :any?
   end
@@ -1799,7 +1799,7 @@ class TestAutosaveAssociationOnAHasOneAssociation < ActiveRecord::TestCase
     Ship.validates_format_of :name, with: /\w/
     @pirate.ship.name   = ""
     @pirate.catchphrase = nil
-    assert_predicate @pirate, :invalid?
+    assert_true @pirate.invalid?
     assert_equal ["can't be blank", "is invalid"], @pirate.errors[:"ship.name"]
   ensure
     Ship._validators = old_validators if old_validators
@@ -2008,14 +2008,14 @@ class TestAutosaveAssociationOnABelongsToAssociation < ActiveRecord::TestCase
 
   def test_should_automatically_validate_the_associated_model
     @ship.pirate.catchphrase = ""
-    assert_predicate @ship, :invalid?
+    assert_true @ship.invalid?
     assert_predicate @ship.errors[:"pirate.catchphrase"], :any?
   end
 
   def test_should_merge_errors_on_the_associated_model_onto_the_parent_even_if_it_is_not_valid
     @ship.name = nil
     @ship.pirate.catchphrase = nil
-    assert_predicate @ship, :invalid?
+    assert_true @ship.invalid?
     assert_predicate @ship.errors[:name], :any?
     assert_predicate @ship.errors[:"pirate.catchphrase"], :any?
   end
