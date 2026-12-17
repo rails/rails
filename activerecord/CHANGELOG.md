@@ -1,3 +1,11 @@
+*   Keep encryption on an attribute whose type is declared after `encrypts`.
+
+    `attribute :name, :string` after `encrypts :name` replaced the encrypted
+    type, so the attribute was stored in plaintext. The new type now goes
+    under the encryption, the way a later `serialize` or `enum` already does.
+
+    *Rafael Mendonça França*
+
 *   Add `ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client` to choose the
     command-line client for MySQL structure dumps and loads: `:mysql` runs
     `mysqldump` and `mysql`, `:mariadb` runs `mariadb-dump` and `mariadb`.
