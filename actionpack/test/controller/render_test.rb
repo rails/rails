@@ -196,6 +196,18 @@ class TestController < ActionController::Base
     render action: "hello_world"
   end
 
+  def expires_in_with_reused_options
+    options = { public: true, must_revalidate: true, "s-maxage" => 5.minutes }
+    expires_in 1.minute, options
+    expires_in 2.minutes, options
+    render plain: "hello world"
+  end
+
+  def expires_in_with_frozen_options
+    expires_in 1.minute, { public: true, must_revalidate: true }.freeze
+    render plain: "hello world"
+  end
+
   def conditional_hello_with_expires_now
     expires_now
     render action: "hello_world"
@@ -471,6 +483,16 @@ class ExpiresInRenderTest < ActionController::TestCase
   def test_expires_in_old_syntax
     get :conditional_hello_with_expires_in_with_public_with_more_keys_old_syntax
     assert_equal "max-age=60, public, s-maxage=18000", @response.headers["Cache-Control"]
+  end
+
+  def test_expires_in_with_reused_options
+    get :expires_in_with_reused_options
+    assert_equal "max-age=120, public, must-revalidate, s-maxage=300", @response.headers["Cache-Control"]
+  end
+
+  def test_expires_in_with_frozen_options
+    get :expires_in_with_frozen_options
+    assert_equal "max-age=60, public, must-revalidate", @response.headers["Cache-Control"]
   end
 
   def test_expires_now

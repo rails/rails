@@ -286,6 +286,7 @@ module ActionController
     #     # => Cache-Control: max-age=3600, public, s-maxage=10800, no-transform=true
     #
     def expires_in(seconds, options = {})
+      options = options.except(:private)
       response.cache_control.delete(:no_store)
       response.cache_control.merge!(
         max_age: seconds,
@@ -295,7 +296,6 @@ module ActionController
         stale_if_error: options.delete(:stale_if_error),
         immutable: options.delete(:immutable),
       )
-      options.delete(:private)
 
       response.cache_control[:extras] = options.map { |k, v| "#{k}=#{v}" }
       response.date = Time.now unless response.date?
