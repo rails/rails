@@ -281,7 +281,7 @@ module SharedGeneratorTests
 
     assert_gitattributes_does_not_have_schema_file
 
-    assert_no_gems "solid_cache", "sqlite"
+    assert_no_gems "solid_cache", "sqlite3"
   end
 
   def test_generator_if_skip_active_storage_is_given

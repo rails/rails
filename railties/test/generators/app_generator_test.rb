@@ -532,7 +532,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
   def test_generator_defaults_to_puma_version
     run_generator [destination_root]
-    assert_gem "puma", '">= 7.1"'
+    assert_gem "puma", ">= 7.1"
   end
 
   def test_action_cable_redis_gems
@@ -597,8 +597,8 @@ class AppGeneratorTest < Rails::Generators::TestCase
   def test_system_test_gems_are_not_required_on_boot
     run_generator
 
-    assert_gem "capybara", /require: false/
-    assert_gem "selenium-webdriver", /require: false/
+    assert_gem "capybara", require: false
+    assert_gem "selenium-webdriver", require: false
   end
 
   def test_generator_if_skip_system_test_is_given
@@ -2081,7 +2081,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
     def assert_gem_for_active_storage
       assert_gem "image_processing"
-      assert_gem "ruby-vips", /.*require: false/
+      assert_gem "ruby-vips", require: false
     end
 
     def assert_frameworks_are_not_required_when_active_storage_is_skipped
