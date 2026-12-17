@@ -645,6 +645,7 @@ module ActiveRecord
 
   class AdapterConnectionTest < ActiveRecord::TestCase
     include ConnectionHelper
+    include ActiveRecord::TestCase::WaitForTestHelper
 
     unless in_memory_db?
       self.use_transactional_tests = false
@@ -1922,6 +1923,41 @@ module ActiveRecord
         assert_not raw_transaction_open?(connection)
       ensure
         ActiveSupport::Notifications.unsubscribe(@subscriber) if @subscriber
+        connection&.disconnect!
+      end
+
+      test "a query waiting for the lock behind a reconnect runs inside the restored lazy transaction" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        connection.lock_thread = ActiveSupport::IsolatedExecutionState.context
+        count = "SELECT COUNT(*) FROM posts"
+        before = connection.select_value(count)
+        connection.begin_transaction(joinable: false)
+
+        configuring, resume = Queue.new, Queue.new
+        connection.singleton_class.define_method(:configure_connection) do
+          configuring << true
+          resume.pop
+          super()
+        end
+
+        reconnect = Thread.new { connection.reconnect!(restore_transactions: true) }
+        configuring.pop
+        writer = Thread.new { connection.execute("INSERT INTO posts (title, body) VALUES ('waited for a reconnect', 'x')") }
+        wait_for { writer.status == "sleep" || !writer.alive? }
+        resume << true
+        reconnect.value
+        writer.value
+
+        connection.rollback_transaction
+        assert_equal before, connection.select_value(count)
+      ensure
+        resume&.push(true)
+        [reconnect, writer].compact.each do |thread|
+          thread.join
+        rescue Exception
+          nil
+        end
+        ActiveRecord::Base.lease_connection.execute("DELETE FROM posts WHERE title = 'waited for a reconnect'")
         connection&.disconnect!
       end
 

@@ -208,7 +208,7 @@ module ActiveRecord
         pools.each do |pool|
           pool.pin_connection!(lock_threads)
           @fixture_connection_pools << pool
-          pool.lease_connection.begin_transaction(joinable: false, _lazy: false)
+          begin_fixture_transaction(pool)
         end
 
         # When connections are established in the future, begin a transaction too
@@ -225,11 +225,19 @@ module ActiveRecord
               if !@fixture_connection_pools.include?(pool) && transactional_tests_for_pool?(pool)
                 pool.pin_connection!(lock_threads)
                 @fixture_connection_pools << pool
-                pool.lease_connection.begin_transaction(joinable: false, _lazy: false)
+                begin_fixture_transaction(pool)
               end
             end
           end
         end
+      end
+
+      def begin_fixture_transaction(pool)
+        # Threads sharing an unlocked connection, and other Ractors pinned to
+        # the same connection through a proxy pool, could query it before a
+        # lazy BEGIN.
+        lazy = lock_threads && pool.is_a?(ConnectionAdapters::ConnectionPool)
+        pool.lease_connection.begin_transaction(joinable: false, _lazy: lazy, _instrument: false)
       end
 
       def teardown_transactional_fixtures
