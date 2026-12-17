@@ -1875,6 +1875,17 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_not_respond_to superclass.build(body: "Text"), :body_shouted
   end
 
+  test "a superclass keeps reading by slot for subclasses that only add attributes" do
+    superclass = Class.new(ActiveRecord::Base) { self.table_name = "comments" }
+    subclass = Class.new(superclass) { attribute :extra, :string }
+
+    comment = subclass.new(body: "Text", extra: "More")
+
+    assert_equal "Text", comment.body
+    assert_equal "More", comment.extra
+    assert_kind_of Hash, superclass.attribute_reader_layout
+  end
+
   test "STI subclasses define their own readers when their superclass reads attributes by name" do
     superclass = Class.new(ActiveRecord::Base) do
       self.table_name = "comments"
@@ -1945,4 +1956,122 @@ class AttributeMethodsTest < ActiveRecord::TestCase
         end
       private_method
     end
+end
+
+class AttributeMethodsWithDifferentTablesTest < ActiveRecord::TestCase
+  # Creates tables, which only the main Ractor can do.
+  skip_under_ractor_proxy
+
+  self.use_transactional_tests = false
+
+  setup do
+    connection = ActiveRecord::Base.lease_connection
+    connection.create_table(:parents, force: true) { |t| t.string :title; t.string :body }
+    connection.create_table(:children, force: true) { |t| t.string :extra; t.string :other; t.string :title; t.string :body }
+  end
+
+  teardown do
+    connection = ActiveRecord::Base.lease_connection
+    connection.drop_table(:parents, if_exists: true)
+    connection.drop_table(:children, if_exists: true)
+  end
+
+  test "a superclass's overridden attribute methods use the right attribute for a subclass with a different layout" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      alias_attribute :headline, :title
+
+      def title
+        super
+      end
+
+      def title=(value)
+        super
+      end
+
+      def title_was
+        super
+      end
+    end
+    subclass = Class.new(superclass) { self.table_name = "children" }
+
+    child = subclass.new(title: "old", extra: "Extra")
+    child.changes_applied
+    child.title = "new"
+
+    assert_equal "new", child.title
+    assert_equal "new", child.headline
+    assert_equal "old", child.title_was
+    assert_equal "Extra", child.extra
+    assert_equal "Title", superclass.new(title: "Title").title
+  end
+
+  test "a superclass's overridden reader uses the right attribute for a subclass below an abstract class" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+
+      def title
+        super
+      end
+    end
+    abstract_class = Class.new(superclass) { self.abstract_class = true }
+    subclass = Class.new(abstract_class) { self.table_name = "children" }
+    other_subclass = Class.new(abstract_class) { self.table_name = "children" }
+
+    # Generated before its superclass
+    subclass.define_attribute_methods
+    assert_equal "Title", superclass.new(title: "Title").title
+    assert_equal "Title", subclass.new(title: "Title", extra: "Extra").title
+
+    # Generated after its superclass
+    assert_equal "Title", other_subclass.new(title: "Title", extra: "Extra").title
+  end
+
+  test "a superclass's overridden reader uses the right attribute after the superclass's columns changed" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      alias_attribute :headline, :title
+
+      def title
+        super
+      end
+    end
+    superclass.define_attribute_methods
+    superclass.ignored_columns = [:body]
+    subclass = Class.new(superclass) { self.table_name = "children" }
+
+    child = subclass.new(title: "Title", extra: "Extra")
+    assert_equal "Title", child.title
+    assert_equal "Title", child.headline
+  end
+
+  test "a superclass's alias of a column it exposed after generating its methods uses the right attribute for a subclass" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      self.ignored_columns = [:body]
+    end
+    superclass.define_attribute_methods
+    superclass.ignored_columns = []
+    superclass.alias_attribute :contents, :body
+    subclass = Class.new(superclass) { self.table_name = "children" }
+
+    child = subclass.new(extra: "Extra", other: "Other", title: "Title", body: "Body")
+    assert_equal "Body", child.contents
+    assert_equal "Body", superclass.new(body: "Body").contents
+  end
+
+  test "a subclass with a different layout leaves the methods of its superclass's other subclasses alone" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      alias_attribute :summary, :title
+    end
+    sibling = Class.new(superclass) { alias_attribute :summary, :body }
+    record = sibling.new(title: "Title", body: "Body")
+    assert_equal "Body", record.summary
+
+    Class.new(superclass) { self.table_name = "children" }.new
+
+    assert_equal "Body", record.summary
+    assert_includes sibling.send(:generated_attribute_methods).instance_methods(false), :summary
+  end
 end
