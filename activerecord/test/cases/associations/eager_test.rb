@@ -642,13 +642,31 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal [ratings(:special_comment_rating)], assert_no_queries { post.special_comments_except_sub_ratings.to_a }
   end
 
-  def test_preloading_sti_keeps_unscoped_type_condition_of_association_scope
+  def test_preloading_sti_keeps_type_condition_unscoped_by_association_scope
     post = Post.create!(title: "TITLE", body: "BODY")
-    comments = [Comment.create!(post: post, body: "TEST"), SpecialComment.create!(post: post, body: "TEST")]
+    Comment.create!(post: post, body: "TEST")
+    special_comment = SpecialComment.create!(post: post, body: "TEST")
     post_with_preload = Post.preload(:special_comments_unscoping_type).find(post.id)
 
-    assert_equal comments.map(&:id), post.special_comments_unscoping_type.map(&:id).sort
-    assert_equal comments.map(&:id), assert_no_queries { post_with_preload.special_comments_unscoping_type.map(&:id).sort }
+    assert_equal [special_comment], post.special_comments_unscoping_type.to_a
+    assert_equal [special_comment], assert_no_queries { post_with_preload.special_comments_unscoping_type.to_a }
+  end
+
+  def test_preloading_sti_removes_type_condition_unscoped_by_association_scope_when_association_scope_keeps_sti_type_condition_is_false
+    post = Post.create!(title: "TITLE", body: "BODY")
+    comments = [Comment.create!(post: post, body: "TEST"), SpecialComment.create!(post: post, body: "TEST")]
+
+    ActiveRecord.with(association_scope_keeps_sti_type_condition: false) do
+      message = /An association scope removes the STI type condition of `SpecialComment`/
+      post_with_preload = assert_deprecated(message, ActiveRecord.deprecator) do
+        Post.preload(:special_comments_unscoping_type).find(post.id)
+      end
+
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_equal comments.map(&:id), post.special_comments_unscoping_type.map(&:id).sort
+      end
+      assert_equal comments.map(&:id), assert_no_queries { post_with_preload.special_comments_unscoping_type.map(&:id).sort }
+    end
   end
 
   def test_preloading_through_sti_keeps_type_condition_of_through_scope

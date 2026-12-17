@@ -1,3 +1,41 @@
+*   Add `config.active_record.association_scope_keeps_sti_type_condition` to
+    always apply the STI type conditions of associations, and deprecate
+    removing them in the association scope.
+
+    The type condition that makes an association of an STI subclass load only
+    the subclass's records can be removed by `unscope(where: :type)` or
+    `rewhere` in the association scope when loading and preloading the
+    association, but not when joining and eager loading it. The association
+    then loads records of other classes as the subclass, or raises
+    `ActiveRecord::SubclassNotFound`, and `count`, `update_all`, and
+    `delete_all` work on records of other classes. The same goes for the type
+    conditions of the classes a `has_many :through` association loads through.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :all_comments, -> { unscope(where: :type) }, class_name: "SpecialComment"
+    end
+
+    post.all_comments.count
+    # Before: counts all comments of the post
+    # After:  counts the `SpecialComment` comments of the post
+    ```
+
+    When enabled (the default for new applications), the type conditions are
+    always applied. Otherwise the association scope can remove them as before,
+    with a deprecation warning, and in Rails 8.3 they will always be applied.
+    Narrowing them to some of the class's own subclasses, e.g.
+    `rewhere(type: "SubClass")`, is not deprecated. To load records of other
+    classes, use the base class instead:
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :all_comments, class_name: "Comment"
+    end
+    ```
+
+    *Ryuta Kamizono*
+
 *   Keep a transaction block in its transaction when a
     `start_transaction.active_record` subscriber runs a statement while a
     reconnect restores the transaction.

@@ -421,6 +421,15 @@ module ActiveRecord
   self.association_scope_keeps_owner_conditions = false
 
   ##
+  # :singleton-method: association_scope_keeps_sti_type_condition
+  # Specifies whether an association always applies the STI type conditions
+  # of the classes it loads and loads through, even when its scope removes
+  # them, e.g. with +unscope+ or +rewhere+. When false, the scope can remove
+  # them, which is deprecated.
+  singleton_class.attr_accessor :association_scope_keeps_sti_type_condition
+  self.association_scope_keeps_sti_type_condition = false
+
+  ##
   # :singleton-method: shuffle_unordered_selects
   # Shuffles the rows of every `SELECT` Active Record generates that has no
   # +ORDER BY+ clause.

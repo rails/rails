@@ -69,6 +69,7 @@ Below are the default values associated with each target version. In cases of co
 - [`config.action_view.erb_implementation`](#config-action-view-erb-implementation): `:herb`
 - [`config.active_job.enqueue_after_transaction_commit`](#config-active-job-enqueue-after-transaction-commit): `true`
 - [`config.active_record.association_scope_keeps_owner_conditions`](#config-active-record-association-scope-keeps-owner-conditions): `true`
+- [`config.active_record.association_scope_keeps_sti_type_condition`](#config-active-record-association-scope-keeps-sti-type-condition): `true`
 - [`config.active_record.postgresql_adapter_decode_bytea`](#config-active-record-postgresql-adapter-decode-bytea): `true`
 - [`config.active_record.postgresql_adapter_decode_money`](#config-active-record-postgresql-adapter-decode-money): `true`
 - [`config.active_record.postgresql_adapter_unqualified_extension_names`](#config-active-record-postgresql-adapter-unqualified-extension-names): `true`
@@ -1766,6 +1767,36 @@ car.all_bulbs
 
 When `false`, the scope removes or replaces them as before, and a deprecation
 warning is shown.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+#### `config.active_record.association_scope_keeps_sti_type_condition`
+
+Specifies whether an association always applies the STI type conditions of
+the classes it loads and loads through. When `true`, they are kept even when
+the association scope removes them, e.g. with `unscope(where: :type)` or
+`rewhere`, when loading the association and preloading it, the same as
+joining and eager loading it. Narrowing them to some of the class's own
+subclasses, e.g. `rewhere(type: "SubClass")`, is still allowed.
+
+```ruby
+class Post < ActiveRecord::Base
+  has_many :all_comments, -> { unscope(where: :type) }, class_name: "SpecialComment"
+end
+
+post.all_comments
+# true:  SELECT "comments".* FROM "comments" WHERE "comments"."post_id" = ? AND "comments"."type" = 'SpecialComment'
+# false: SELECT "comments".* FROM "comments" WHERE "comments"."post_id" = ?
+```
+
+When `false`, the association scope can remove them as before, and a
+deprecation warning is shown. To load records of other classes, use the base
+class, e.g. `class_name: "Comment"`.
 
 The default value depends on the `config.load_defaults` target version:
 

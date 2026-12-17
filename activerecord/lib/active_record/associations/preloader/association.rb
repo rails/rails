@@ -109,11 +109,7 @@ module ActiveRecord
         def self.reflection_scope_for(reflection, klass, record = nil)
           scope = reflection.join_scopes(klass.arel_table, klass.predicate_builder, klass, record)
             .inject(Relation.create(klass), &:merge!)
-          if klass.finder_needs_type_condition?
-            type_scope = Relation.create(klass)._where!(klass.send(:type_condition))
-            type_scope.unscope!(*scope.unscope_values) unless scope.unscope_values.empty?
-            scope.where_clause += type_scope.where_clause
-          end
+          reflection.add_sti_type_condition(scope, klass, klass.arel_table) if klass.finder_needs_type_condition?
           scope
         end
 
