@@ -366,15 +366,7 @@ module ActiveModel
             pattern.method_name(attr_name)
           end
 
-          define_proxy_call(
-            owner,
-            canonical_method_name,
-            pattern.proxy_target,
-            pattern.parameters,
-            attr_name.to_s,
-            namespace: :active_model_proxy,
-            as: public_method_name
-          )
+          define_attribute_method_proxy(pattern, attr_name.to_s, canonical_method_name, owner: owner, as: public_method_name)
         end
       end
 
@@ -434,6 +426,18 @@ module ActiveModel
 
         def instance_method_already_implemented?(method_name)
           @generated_attribute_methods&.method_defined?(method_name)
+        end
+
+        def define_attribute_method_proxy(pattern, attr_name, canonical_name, owner:, as:)
+          define_proxy_call(
+            owner,
+            canonical_name,
+            pattern.proxy_target,
+            pattern.parameters,
+            attr_name,
+            namespace: :active_model_proxy,
+            as: as
+          )
         end
 
         # Define a method `name` in `mod` that dispatches to `send`

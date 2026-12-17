@@ -81,7 +81,7 @@ module ActiveModel
       class FromInitContext < Context # :nodoc:
       end
 
-      attr_reader :types, :default_attributes, :default_keys, :indexes
+      attr_reader :types, :default_attributes, :default_keys, :indexes, :names
 
       # +default_keys+ limits which of +default_attributes+ records loaded from
       # the database fall back to (anything responding to <tt>include?</tt>).

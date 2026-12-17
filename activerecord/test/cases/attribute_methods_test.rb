@@ -1903,6 +1903,50 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_includes subclass.send(:generated_attribute_methods).instance_methods(false), :body
   end
 
+  test "attribute methods for different attributes at the same slot share their code" do
+    topic_class = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    post_class = Class.new(ActiveRecord::Base) { self.table_name = "posts" }
+    slot = topic_class.columns_hash["title"].slot
+    post_name = post_class.columns.find { |column| column.slot == slot }.name
+    assert_not_equal "title", post_name
+
+    topic = topic_class.new(title: "a topic")
+    post = post_class.new(title: "a post")
+
+    assert_equal [nil, "a topic"], topic.title_change
+    assert_equal [nil, "a post"], post.title_change
+    assert_nil post.public_send(:"#{post_name}_change")
+    assert_equal topic_class.instance_method(:title_change).original_name,
+      post_class.instance_method(:"#{post_name}_change").original_name
+  end
+
+  test "an alias of a generated attribute method reads the same attribute" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      define_attribute_methods
+      alias_method :original_title_was, :title_was
+    end
+
+    topic = klass.new(title: "old")
+    topic.changes_applied
+    topic.title = "new"
+
+    assert_equal "old", topic.original_title_was
+  end
+
+  test "attribute methods read the right attribute after the attribute layout changes" do
+    klass = Class.new(ActiveRecord::Base) { self.table_name = "comments" }
+    klass.define_attribute_methods
+    klass.attribute :extra, :string
+    klass.define_attribute_methods
+    assert_equal false, klass.attribute_reader_layout
+
+    comment = klass.new(body: "Text", extra: "More")
+
+    assert_equal [nil, "Text"], comment.body_change
+    assert_equal [nil, "More"], comment.extra_change
+  end
+
   test "#alias_attribute with a manually defined method raises an error" do
     class_with_aliased_manually_defined_method = Class.new(ActiveRecord::Base) do
       def self.name

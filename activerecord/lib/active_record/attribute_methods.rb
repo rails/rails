@@ -141,11 +141,13 @@ module ActiveRecord
             # Existing records retain their layout. Once layouts differ,
             # keep generating readers by name even if the layout changes back.
             unless @attribute_reader_layout == false
-              indexes = attributes_builder.indexes
+              builder = attributes_builder
+              indexes = builder.indexes
               if @attribute_reader_layout && @attribute_reader_layout != indexes
                 @attribute_reader_layout = false
               else
                 @attribute_reader_layout = indexes
+                @attribute_reader_names = builder.names
               end
             end
 
@@ -255,6 +257,8 @@ module ActiveRecord
           @attribute_reader_layout = false
         end
       end
+
+      attr_reader :attribute_reader_names # :nodoc:
 
       # Raises an ActiveRecord::DangerousAttributeError exception when an
       # \Active \Record method is defined in the model, otherwise `false`.
@@ -389,6 +393,24 @@ module ActiveRecord
           child_class.class_eval do
             @alias_attributes_mass_generated = false
             @attribute_names = nil
+          end
+        end
+
+        def define_attribute_method_proxy(pattern, attr_name, canonical_name, owner:, as:)
+          slot = @attribute_reader_layout[attr_name] if @attribute_reader_layout
+          return super unless slot
+
+          target = pattern.proxy_target
+          slot_name = pattern.method_name("_slot_#{slot}")
+          return super unless ActiveModel::AttributeMethods::NAME_COMPILABLE_REGEXP.match?(slot_name)
+          return super unless ActiveModel::AttributeMethods::CALL_COMPILABLE_REGEXP.match?(target)
+
+          parameters = pattern.parameters
+          args = "self.class.attribute_reader_names[#{slot}]"
+          args += ", #{parameters}" if parameters
+
+          owner.define_cached_method(slot_name, namespace: :"active_record_slot_#{target}", as: as) do |batch|
+            batch << "def #{slot_name}(#{parameters || ""})" << "self.#{target}(#{args})" << "end"
           end
         end
 
