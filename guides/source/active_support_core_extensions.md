@@ -1332,10 +1332,10 @@ class Car < Vehicle; end
 Vehicle.descendants # => [Car]
 
 class Truck < Vehicle; end
-Vehicle.descendants # => [Car, Truck]
+Vehicle.descendants # => [Truck, Car]
 
 class ElectricCar < Car; end
-Vehicle.descendants # => [Car, Truck, ElectricCar]
+Vehicle.descendants # => [Truck, Car, ElectricCar]
 
 class DriverlessCar < ElectricCar; end
 Vehicle.descendants # => [Truck, Car, ElectricCar, DriverlessCar]
