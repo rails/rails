@@ -393,14 +393,14 @@ class AttributeMethodsTest < ActiveModel::TestCase
     m.attributes = { "private_method" => "<3", "protected_method" => "O_o" }
 
     assert_not_respond_to m, :private_method
-    assert m.respond_to?(:private_method, true)
+    assert_true m.respond_to?(:private_method, true)
 
     c = ClassWithProtected.new
 
     # This is messed up, but it's how Ruby works at the moment. Apparently it will be changed
     # in the future.
     assert_equal c.respond_to?(:protected_method), m.respond_to?(:protected_method)
-    assert m.respond_to?(:protected_method, true)
+    assert_true m.respond_to?(:protected_method, true)
   end
 
   test "should use attribute_missing to dispatch a missing attribute" do

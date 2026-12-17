@@ -96,14 +96,14 @@ class DurationTest < ActiveSupport::TestCase
   end
 
   def test_eql
-    assert 1.minute.eql?(1.minute)
-    assert 1.minute.eql?(60.seconds)
-    assert 2.days.eql?(48.hours)
-    assert_not 1.second.eql?(1)
+    assert_true 1.minute.eql?(1.minute)
+    assert_true 1.minute.eql?(60.seconds)
+    assert_true 2.days.eql?(48.hours)
+    assert_false 1.second.eql?(1)
     assert_not 1.eql?(1.second)
-    assert 1.minute.eql?(180.seconds - 2.minutes)
-    assert_not 1.minute.eql?(60)
-    assert_not 1.minute.eql?("foo")
+    assert_true 1.minute.eql?(180.seconds - 2.minutes)
+    assert_false 1.minute.eql?(60)
+    assert_false 1.minute.eql?("foo")
   end
 
   def test_inspect
