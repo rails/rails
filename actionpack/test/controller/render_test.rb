@@ -1146,6 +1146,12 @@ class HttpCacheNoStoreTest < ActionController::TestCase
       render plain: "hello world"
     end
 
+    before_action(only: :expires_now_overridden_by_expires_in) { expires_now }
+    def expires_now_overridden_by_expires_in
+      expires_in 30.seconds, public: true, must_revalidate: true
+      render plain: "hello world"
+    end
+
     before_action(only: :expires_in_overridden_by_no_store) { expires_in 30.seconds }
     def expires_in_overridden_by_no_store
       no_store
@@ -1199,6 +1205,11 @@ class HttpCacheNoStoreTest < ActionController::TestCase
   def test_no_store_overridden_by_expires_in
     get :no_store_overridden_by_expires_in
     assert_equal "max-age=30, private", @response.headers["Cache-Control"]
+  end
+
+  def test_expires_now_overridden_by_expires_in
+    get :expires_now_overridden_by_expires_in
+    assert_equal "max-age=30, public, must-revalidate", @response.headers["Cache-Control"]
   end
 
   def test_expires_in_overridden_by_no_store
