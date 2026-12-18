@@ -285,6 +285,7 @@ module ActionController
     # Delegates to ActionDispatch::Response#media_type
     delegate :media_type, to: "@_response"
 
+    #: () -> void
     def initialize
       @_request = nil
       @_response = nil

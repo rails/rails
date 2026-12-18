@@ -46,6 +46,7 @@ class ActiveStorage::Variation
     end
   end
 
+  #: (Hash[String | Symbol, top]) -> void
   def initialize(transformations)
     @transformations = transformations.deep_symbolize_keys
   end

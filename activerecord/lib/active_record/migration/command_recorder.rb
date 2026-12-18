@@ -67,6 +67,7 @@ module ActiveRecord
 
       attr_accessor :commands, :delegate, :reverting
 
+      #: (?ActiveRecord::ConnectionAdapters::AbstractAdapter?) -> void
       def initialize(delegate = nil)
         @commands = []
         @delegate = delegate

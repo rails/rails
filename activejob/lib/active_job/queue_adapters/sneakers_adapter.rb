@@ -28,6 +28,7 @@ module ActiveJob
         MSG
       end
 
+      #: () -> void
       def initialize
         @monitor = Monitor.new
       end

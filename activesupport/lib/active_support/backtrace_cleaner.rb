@@ -35,6 +35,7 @@ module ActiveSupport
   #
   # Inspired by the Quiet Backtrace gem by thoughtbot.
   class BacktraceCleaner
+    #: () -> void
     def initialize
       @filters, @silencers = [], []
       add_core_silencer

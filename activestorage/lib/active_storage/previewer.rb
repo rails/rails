@@ -18,6 +18,7 @@ module ActiveStorage
       false
     end
 
+    #: (ActiveStorage::Blob) -> void
     def initialize(blob)
       @blob = blob
     end

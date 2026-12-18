@@ -103,6 +103,7 @@ module ActiveSupport
       new.run_callbacks(:prepare)
     end
 
+    #: () -> void
     def initialize
       super
       @locked = false

@@ -213,6 +213,7 @@ module ActiveSupport
 
     attr_writer :attributes
 
+    #: () -> void
     def initialize
       @attributes = resolve_defaults
     end

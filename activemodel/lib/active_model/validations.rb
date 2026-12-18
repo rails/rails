@@ -538,6 +538,7 @@ module ActiveModel
   class ValidationError < StandardError
     attr_reader :model
 
+    #: (ActiveModel::Validations) -> void
     def initialize(model)
       @model = model
       errors = @model.errors.full_messages.join(", ")

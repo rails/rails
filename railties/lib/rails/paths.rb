@@ -61,6 +61,7 @@ module Rails
     class Root
       attr_accessor :path
 
+      #: ((String | Pathname)?) -> void
       def initialize(path)
         @path = path
         @root = {}

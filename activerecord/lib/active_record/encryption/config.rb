@@ -11,6 +11,7 @@ module ActiveRecord
                     :excluded_from_filter_parameters, :extend_queries, :previous_schemes, :forced_encoding_for_deterministic_encryption,
                     :compressor
 
+      #: () -> void
       def initialize
         set_defaults
       end

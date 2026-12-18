@@ -16,6 +16,7 @@ module ActionView
   class Renderer
     attr_accessor :lookup_context
 
+    #: (ActionView::LookupContext) -> void
     def initialize(lookup_context)
       @lookup_context = lookup_context
     end

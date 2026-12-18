@@ -19,6 +19,7 @@ module ActionCable
     attr_writer :pubsub_adapter
     attr_accessor :executor, :websocket_server
 
+    #: () -> void
     def initialize
       @log_tags = []
 
