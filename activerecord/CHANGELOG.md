@@ -11,6 +11,12 @@
     `_read_attribute_2` instead of `body` for readers. `Method#original_name`
     returns that name too.
 
+    Copies made with Ruby's `alias_method` or
+    `define_method(name, instance_method(...))` keep reading the position in
+    the model they were copied from, so on a subclass with its own table, or
+    after `reset_column_information`, they can read another attribute. To wrap
+    an attribute, override it and call `super`, or use `alias_attribute`.
+
     *Richard Desmarais*
 
 *   Keep encryption on an attribute whose type is declared after `encrypts`.
