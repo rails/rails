@@ -72,6 +72,50 @@ class SQLite3TransactionTest < ActiveRecord::SQLite3TestCase
     end
   end
 
+  test "a read_uncommitted transaction rolled back past the deadline preserves the original error" do
+    with_connection(flags: shared_cache_flags) do |conn|
+      conn.connect!
+      deadline = ActiveSupport::Deadline.new(60)
+
+      ActiveSupport.stub(:deadline, deadline) do
+        error = assert_raises(RuntimeError) do
+          conn.transaction(joinable: false, isolation: :read_uncommitted) do
+            conn.transaction_manager.materialize_transactions
+            deadline.close
+            raise "original error"
+          end
+        end
+        assert_equal "original error", error.message
+      end
+
+      assert_not_predicate conn, :transaction_open?
+    end
+  end
+
+  test "a read_uncommitted transaction committed as the deadline expires is not rolled back" do
+    with_connection(flags: shared_cache_flags) do |conn|
+      conn.connect!
+      deadline = ActiveSupport::Deadline.new(60)
+      conn.define_singleton_method(:commit_db_transaction) do
+        super()
+        deadline.close
+      end
+
+      transaction = nil
+      ActiveSupport.with_deadline(deadline) do
+        assert_raises(ActiveRecord::DeadlineExceededError) do
+          conn.transaction(joinable: false, isolation: :read_uncommitted) do
+            conn.transaction_manager.materialize_transactions
+            transaction = conn.current_transaction
+          end
+        end
+      end
+
+      assert_predicate transaction.state, :committed?
+      assert_not_predicate conn, :connected?
+    end
+  end
+
   test "reset the read_uncommitted PRAGMA when a transaction is committed" do
     with_connection(flags: shared_cache_flags) do |conn|
       conn.connect!

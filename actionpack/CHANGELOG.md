@@ -1,3 +1,13 @@
+*   Add `config.action_dispatch.request_timeout` to set a cooperative deadline for each request.
+
+    See `ActiveSupport.deadline`.
+
+    *Jean Boussier*
+
+*   Respond with `503 Service Unavailable` to `ActiveSupport::Deadline::Exceeded`.
+
+    *Jean Boussier*
+
 *   Make `expires_in` override an earlier `expires_now`.
 
     `expires_in` already replaced an earlier `no_store`, but it kept the

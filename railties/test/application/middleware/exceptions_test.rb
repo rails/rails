@@ -55,6 +55,24 @@ module ApplicationTests
       end
     end
 
+    test "renders deadline exceeded errors as 503" do
+      routes <<~'RUBY'
+        get "/foo" => "foo#index"
+      RUBY
+      controller :foo, <<~'RUBY'
+        class FooController < ActionController::Base
+          def index
+            raise ActiveRecord::DeadlineExceededError
+          end
+        end
+      RUBY
+
+      quietly do
+        get "/foo", {}, { "HTTPS" => "on" }
+        assert_equal 503, last_response.status
+      end
+    end
+
     test "renders IP spoofing errors raised by the logger as 400" do
       add_to_env_config :production, "config.log_level = :info"
 

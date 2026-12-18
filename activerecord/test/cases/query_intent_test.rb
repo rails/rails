@@ -259,6 +259,32 @@ module ActiveRecord
       assert_equal 2, perform_query_calls
     end
 
+    test "exceeded deadline is checked before querying" do
+      deadline = ActiveSupport::Deadline.new(-1)
+      ActiveSupport.stub(:deadline, deadline) do
+        intent = build_intent(@connection, allow_retry: true)
+        assert_same deadline, intent.deadline
+        intent.execute!
+        assert_raises ActiveRecord::DeadlineExceededError do
+          intent.cast_result
+        end
+      end
+    end
+
+    test "an exceeded deadline closes the connection" do
+      @connection.verify!
+      assert_predicate @connection, :verified?
+
+      ActiveSupport.stub(:deadline, ActiveSupport::Deadline.new(-1)) do
+        intent = build_intent(@connection, allow_retry: true)
+
+        intent.execute!
+
+        assert_not_predicate @connection, :verified?
+        assert_not_predicate @connection, :active?
+      end
+    end
+
     test "exhausted retries make the final failure available" do
       connection = @connection
       intent = build_intent(connection, allow_retry: true)
@@ -372,6 +398,49 @@ module ActiveRecord
 
       assert_predicate intent, :raw_result_available?
       assert_predicate intent, :finalized?
+    end
+
+    test "async execution runs with the deadline of the intent" do
+      connection = @connection
+      pool = connection.pool
+      deadline = ActiveSupport::Deadline.new(60)
+      session = ActiveRecord::AsynchronousQueriesTracker::Session.new
+      intent = ActiveSupport.with_deadline(deadline) { build_intent(connection, allow_async: true) }
+
+      pool.stub(:schedule_query, ->(_intent) { }) do
+        connection.stub(:async_enabled?, true) do
+          ActiveRecord::Base.stub(:asynchronous_queries_session, session) do
+            intent.execute!
+          end
+        end
+      end
+
+      checkout_deadline = nil
+      pool.stub(:with_connection, ->(*) { checkout_deadline = ActiveSupport.deadline; raise "checkout failed" }) do
+        Thread.new { intent.execute_or_skip rescue nil }.join
+      end
+
+      assert_same deadline, checkout_deadline
+    end
+
+    test "a foreground fallback runs with the deadline of the waiting thread" do
+      connection = @connection
+      pool = connection.pool
+      deadline = ActiveSupport::Deadline.new(60)
+      session = ActiveRecord::AsynchronousQueriesTracker::Session.new
+      intent = ActiveSupport.with_deadline(deadline) { build_intent(connection, allow_async: true) }
+
+      pool.stub(:schedule_query, ->(_intent) { }) do
+        connection.stub(:async_enabled?, true) do
+          ActiveRecord::Base.stub(:asynchronous_queries_session, session) do
+            intent.execute!
+          end
+        end
+      end
+      deadline.close
+
+      assert_equal [[1]], intent.cast_result.rows
+      assert_same ActiveSupport::Deadline::Null, intent.deadline
     end
 
     private

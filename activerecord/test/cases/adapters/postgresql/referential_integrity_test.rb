@@ -164,6 +164,32 @@ class PostgreSQLReferentialIntegrityTest < ActiveRecord::PostgreSQLTestCase
     end
   end
 
+  def test_ignores_the_deadline_while_triggers_are_disabled
+    skip if @connection.supports_enforced_foreign_keys?
+
+    @connection.create_table :ri_test_parents, force: true
+    @connection.create_table :ri_test_children, force: true do |t|
+      t.bigint :parent_id, null: false
+    end
+    @connection.add_foreign_key :ri_test_children, :ri_test_parents, column: :parent_id, name: :ri_test_fk
+
+    begin
+      deadline = ActiveSupport::Deadline.new(60)
+      ActiveSupport.with_deadline(deadline) do
+        @connection.disable_referential_integrity do
+          assert_not_empty disabled_triggers(:ri_test_children)
+          deadline.close
+          @connection.execute("SELECT 1")
+        end
+      end
+
+      assert_empty disabled_triggers(:ri_test_children)
+    ensure
+      # A failure here would leave every table without foreign keys for the rest of the suite.
+      @connection.execute(@connection.tables.map { |name| "ALTER TABLE #{@connection.quote_table_name(name)} ENABLE TRIGGER ALL" }.join(";"))
+    end
+  end
+
   def test_disables_foreign_keys_of_a_table_shadowed_by_a_same_named_one_on_the_search_path
     skip unless @connection.supports_enforced_foreign_keys?
 

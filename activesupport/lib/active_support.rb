@@ -44,6 +44,7 @@ module ActiveSupport
   autoload :ContinuousIntegration
   autoload :CurrentAttributes
   autoload :DateFormats
+  autoload :Deadline
   autoload :Dependencies
   autoload :DescendantsTracker
   autoload :Editor
@@ -158,6 +159,35 @@ module ActiveSupport
   # recognizable date information.
   singleton_class.attr_accessor :raise_on_invalid_time_zone_parse
   @raise_on_invalid_time_zone_parse = false
+
+  singleton_class.attr_accessor :executor # :nodoc:
+
+  # Returns the ActiveSupport::Deadline of the current unit of work (request or job),
+  # as configured by `config.action_dispatch.request_timeout` or
+  # `config.active_job.execution_timeout`, or a null deadline that never expires.
+  #
+  # Clients that Rails doesn't integrate with can use it to respect the deadline:
+  #
+  # ```
+  # http = Net::HTTP.new(host, port)
+  # http.read_timeout = ActiveSupport.deadline.clamp(5)
+  # http.request(request)
+  # ```
+  #
+  # Once the deadline is exceeded, `clamp` raises ActiveSupport::Deadline::Exceeded.
+  def self.deadline
+    IsolatedExecutionState[:active_support_deadline] || @executor&.deadline || Deadline::Null
+  end
+
+  # Makes `deadline` the current deadline for the duration of the block, for work
+  # done outside of the unit of work's execution context, like in a background thread.
+  def self.with_deadline(deadline) # :nodoc:
+    previous = IsolatedExecutionState[:active_support_deadline]
+    IsolatedExecutionState[:active_support_deadline] = deadline
+    yield
+  ensure
+    IsolatedExecutionState[:active_support_deadline] = previous
+  end
 end
 
 autoload :I18n, "active_support/i18n"

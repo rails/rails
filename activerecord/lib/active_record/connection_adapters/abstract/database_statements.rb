@@ -768,7 +768,7 @@ module ActiveRecord
               intent.abandon_retry
             else
               intent.retry_budget ||= build_retry_budget(
-                allow_retry: intent.allow_retry, reconnectable: reconnectable
+                allow_retry: intent.allow_retry, reconnectable: reconnectable, deadline: intent.deadline
               )
 
               perform_sync_attempt(intent)
@@ -950,6 +950,19 @@ module ActiveRecord
 
         def affected_rows(raw_result)
           raise NotImplementedError
+        end
+
+        # For clients that can't adjust their timeouts dynamically, the best we can do
+        # is to check the deadline before making a blocking call.
+        def check_deadline!(intent = nil) # :nodoc:
+          deadline = intent ? intent.deadline : ActiveSupport.deadline
+          deadline_exceeded! if deadline.exceeded?
+        end
+
+        def deadline_exceeded!
+          error = DeadlineExceededError.new("Deadline exceeded")
+          abandon_connection(error)
+          raise error
         end
 
         def internal_build_intent(sql, name = "SQL", binds = [], prepare: false, allow_retry: false, materialize_transactions: true, &block)

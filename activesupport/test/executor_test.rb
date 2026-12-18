@@ -255,6 +255,136 @@ class ExecutorTest < ActiveSupport::TestCase
     assert_equal [:run, :other_run, :body, :other_complete, :complete], called
   end
 
+  def test_deadline_is_null_without_timeout
+    executor.wrap do
+      assert_same ActiveSupport::Deadline::Null, executor.deadline
+    end
+  end
+
+  def test_deadline_uses_the_execution_timeout
+    executor.wrap(timeout: 10) do
+      assert_kind_of ActiveSupport::Deadline, executor.deadline
+      assert_operator executor.deadline.remaining, :<=, 10
+    end
+  end
+
+  def test_run_uses_the_execution_timeout
+    instance = executor.run!(timeout: 10)
+    assert_operator executor.deadline.remaining, :<=, 10
+  ensure
+    instance&.complete!
+  end
+
+  def test_nested_executions_keep_the_outer_deadline_without_a_timeout
+    ActiveSupport.with(executor: executor) do
+      executor.wrap(timeout: 10) do
+        outer_deadline = ActiveSupport.deadline
+        executor.wrap { assert_same outer_deadline, ActiveSupport.deadline }
+      end
+    end
+  end
+
+  def test_nested_executions_can_shorten_the_deadline
+    ActiveSupport.with(executor: executor) do
+      executor.wrap(timeout: 10) do
+        outer_deadline = ActiveSupport.deadline
+        nested_deadline = executor.wrap(timeout: 1) do
+          assert_operator ActiveSupport.deadline.remaining, :<=, 1
+          ActiveSupport.deadline
+        end
+
+        assert_same outer_deadline, ActiveSupport.deadline
+        assert_raises(ActiveSupport::Deadline::Exceeded) { nested_deadline.check! }
+        assert_nothing_raised { outer_deadline.check! }
+      end
+    end
+  end
+
+  def test_nested_executions_cannot_extend_the_deadline
+    ActiveSupport.with(executor: executor) do
+      executor.wrap(timeout: 1) do
+        executor.wrap(timeout: 10) do
+          assert_operator ActiveSupport.deadline.remaining, :<=, 1
+        end
+      end
+    end
+  end
+
+  def test_nested_executions_apply_their_timeout_without_an_outer_deadline
+    ActiveSupport.with(executor: executor) do
+      executor.wrap do
+        executor.wrap(timeout: 10) do
+          assert_operator ActiveSupport.deadline.remaining, :<=, 10
+        end
+      end
+    end
+  end
+
+  def test_each_execution_gets_a_new_deadline
+    first_deadline = executor.wrap(timeout: 10) { executor.deadline }
+    executor.wrap(timeout: 10) do
+      assert_not_same first_deadline, executor.deadline
+      assert_nothing_raised { executor.deadline.check! }
+    end
+  end
+
+  def test_deadline_is_closed_when_execution_completes
+    deadline = executor.wrap(timeout: 10) { executor.deadline }
+    assert_raises(ActiveSupport::Deadline::Exceeded) { deadline.check! }
+  end
+
+  def test_deadline_is_closed_even_if_a_complete_hook_raises
+    executor.to_complete { raise DummyError }
+
+    deadline = nil
+    assert_raises(DummyError) do
+      executor.wrap(timeout: 10) { deadline = executor.deadline }
+    end
+    assert_raises(ActiveSupport::Deadline::Exceeded) { deadline.check! }
+  end
+
+  def test_active_support_deadline_returns_the_current_execution_deadline
+    ActiveSupport.with(executor: executor) do
+      assert_same ActiveSupport::Deadline::Null, ActiveSupport.deadline
+
+      executor.wrap(timeout: 10) do
+        assert_same executor.deadline, ActiveSupport.deadline
+      end
+
+      assert_same ActiveSupport::Deadline::Null, ActiveSupport.deadline
+    end
+  end
+
+  def test_with_deadline_overrides_the_current_execution_deadline
+    deadline = ActiveSupport::Deadline.new(5)
+
+    ActiveSupport.with(executor: executor) do
+      executor.wrap(timeout: 10) do
+        execution_deadline = ActiveSupport.deadline
+
+        ActiveSupport.with_deadline(deadline) do
+          assert_same deadline, ActiveSupport.deadline
+        end
+
+        assert_same execution_deadline, ActiveSupport.deadline
+      end
+
+      ActiveSupport.with_deadline(deadline) do
+        assert_same deadline, ActiveSupport.deadline
+      end
+      assert_same ActiveSupport::Deadline::Null, ActiveSupport.deadline
+    end
+  end
+
+  def test_with_deadline_is_restored_when_the_block_raises
+    deadline = ActiveSupport::Deadline.new(5)
+
+    assert_raises(RuntimeError) do
+      ActiveSupport.with_deadline(deadline) { raise "boom" }
+    end
+    assert_same ActiveSupport::Deadline::Null, ActiveSupport.deadline
+  end
+
   private
     def executor
       @executor ||= Class.new(ActiveSupport::Executor)

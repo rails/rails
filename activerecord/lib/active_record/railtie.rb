@@ -22,10 +22,11 @@ module ActiveRecord
                                               timestamps: true
 
     config.action_dispatch.rescue_responses.merge!(
-      "ActiveRecord::RecordNotFound"   => :not_found,
-      "ActiveRecord::StaleObjectError" => :conflict,
-      "ActiveRecord::RecordInvalid"    => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
-      "ActiveRecord::RecordNotSaved"   => ActionDispatch::Constants::UNPROCESSABLE_CONTENT
+      "ActiveRecord::RecordNotFound"        => :not_found,
+      "ActiveRecord::StaleObjectError"      => :conflict,
+      "ActiveRecord::RecordInvalid"         => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
+      "ActiveRecord::RecordNotSaved"        => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
+      "ActiveRecord::DeadlineExceededError" => :service_unavailable,
     )
 
     config.active_record.use_schema_cache_dump = true

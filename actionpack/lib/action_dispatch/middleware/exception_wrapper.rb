@@ -26,7 +26,8 @@ module ActionDispatch
       "ActionController::ParameterMissing"                 => :bad_request,
       "ActionController::TooManyRequests"                  => :too_many_requests,
       "Rack::QueryParser::ParameterTypeError"              => :bad_request,
-      "Rack::QueryParser::InvalidParameterError"           => :bad_request
+      "Rack::QueryParser::InvalidParameterError"           => :bad_request,
+      "ActiveSupport::Deadline::Exceeded"                  => :service_unavailable,
     ).freeze
 
     @rescue_templates = Hash.new("diagnostics").merge!(

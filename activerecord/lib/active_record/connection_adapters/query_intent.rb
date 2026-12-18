@@ -63,7 +63,7 @@ module ActiveRecord
         end
       end
 
-      attr_reader :arel, :name, :prepare, :allow_retry, :allow_async,
+      attr_reader :arel, :name, :prepare, :allow_retry, :allow_async, :deadline,
                   :materialize_transactions, :batch, :pool, :session, :lock_wait,
                   :event_buffer, :error, :finalized
       alias_method :finalized?, :finalized
@@ -73,12 +73,13 @@ module ActiveRecord
       attr_reader :retry_error
 
       def initialize(adapter:, arel: nil, raw_sql: nil, processed_sql: nil, name: "SQL", binds: [], prepare: false, allow_async: false,
-                     allow_retry: false, materialize_transactions: true, batch: false)
+                     allow_retry: false, materialize_transactions: true, batch: false, deadline: nil)
         if arel.nil? && raw_sql.nil? && processed_sql.nil?
           raise ArgumentError, "One of arel, raw_sql, or processed_sql must be provided"
         end
 
         @adapter = adapter
+        @deadline = deadline || ActiveSupport.deadline
         @arel = arel
         @raw_sql = raw_sql
         @name = name
@@ -153,41 +154,43 @@ module ActiveRecord
       def execute_or_skip
         return unless pending?
 
-        @session.synchronize do
-          return unless pending?
+        ActiveSupport.with_deadline(@deadline) do
+          @session.synchronize do
+            return unless pending?
 
-          @pool.with_connection do |connection|
-            # The lock of a pinned connection is a real one, and a thread that holds
-            # it may be waiting for the mutex: take it first, and never wait for the
-            # mutex while holding it.
-            connection.lock.synchronize do
-              return unless @mutex.try_lock
-              previous_instrumenter = ActiveSupport::IsolatedExecutionState[:active_record_instrumenter]
-              begin
-                if pending?
-                  if connection.sql_notifications?
-                    @event_buffer = EventBuffer.new(self, ActiveSupport::Notifications.instrumenter)
-                    ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = @event_buffer
+            @pool.with_connection do |connection|
+              # The lock of a pinned connection is a real one, and a thread that holds
+              # it may be waiting for the mutex: take it first, and never wait for the
+              # mutex while holding it.
+              connection.lock.synchronize do
+                return unless @mutex.try_lock
+                previous_instrumenter = ActiveSupport::IsolatedExecutionState[:active_record_instrumenter]
+                begin
+                  if pending?
+                    if connection.sql_notifications?
+                      @event_buffer = EventBuffer.new(self, ActiveSupport::Notifications.instrumenter)
+                      ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = @event_buffer
+                    end
+
+                    @adapter = connection
+                    @ran_async = true
+                    run_query!
+                    pump_retries
+                    cast_before_release
+                    # Finish the log of a failure here, with the mutex and on the thread
+                    # that holds the connection, rather than in its checkin.
+                    finish_log(exception: @error) if @error
                   end
-
-                  @adapter = connection
-                  @ran_async = true
-                  run_query!
-                  pump_retries
-                  cast_before_release
-                  # Finish the log of a failure here, with the mutex and on the thread
-                  # that holds the connection, rather than in its checkin.
-                  finish_log(exception: @error) if @error
+                rescue => error
+                  # execute_intent may have finalized the intent already: nobody can
+                  # deliver to it any more, so nobody may run it again.
+                  @error = error
+                  @raw_result_available = true
+                  finish_log(exception: error) if @adapter
+                ensure
+                  ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = previous_instrumenter
+                  @mutex.unlock
                 end
-              rescue => error
-                # execute_intent may have finalized the intent already: nobody can
-                # deliver to it any more, so nobody may run it again.
-                @error = error
-                @raw_result_available = true
-                finish_log(exception: error) if @adapter
-              ensure
-                ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = previous_instrumenter
-                @mutex.unlock
               end
             end
           end
@@ -511,6 +514,8 @@ module ActiveRecord
           start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
           @mutex.synchronize do
             if pending?
+              # The caller is the one waiting for the result, so its deadline prevails over the captured one.
+              @deadline = ActiveSupport.deadline
               @pool.with_connection do |connection|
                 @adapter = connection
                 @ran_async = false  # Foreground fallback, not actually async
