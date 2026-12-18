@@ -1,3 +1,8 @@
+*   Fix the PostgreSQL adapter raising `NoMethodError: undefined method 'add_coder'`
+    when it reconnects after `ActiveRecord.default_timezone` changed.
+
+    *Miles McGuire*
+
 *   Share the compiled code of generated attribute methods across models by
     the attribute's position in the model.
 

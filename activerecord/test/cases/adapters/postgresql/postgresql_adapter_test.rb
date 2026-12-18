@@ -407,6 +407,24 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      def test_reconnect_after_default_timezone_changes
+        db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
+        connection = ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.new(db_config.configuration_hash)
+
+        with_timezone_config(default: :local) do
+          connection.select_value("SELECT 1")
+        end
+
+        connection.disconnect!
+        connection.reconnect!
+
+        time = connection.select_value("SELECT '2004-01-01 00:00:00'::timestamp")
+        assert_equal Time.utc(2004, 1, 1), time
+        assert_predicate time, :utc?
+      ensure
+        connection&.disconnect!
+      end
+
       def test_queries_executed_on_fresh_connection_through_first_select
         run_without_connection do |config|
           ActiveRecord::Base.establish_connection(config.merge(options: KNOWN_SERVER_DEFAULTS))
