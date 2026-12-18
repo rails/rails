@@ -202,7 +202,7 @@ module Rails
               columns = peek_on_result.attribute_names
               rows = result.map { |record| record.attributes.values }
             else
-              rows = result.map { |value| Array(value) }
+              rows = result.map { |value| value.is_a?(Array) ? value : [ value ] }
               columns = Array.new(rows.first&.length.to_i) { |index| "column_#{index}" }
             end
 
