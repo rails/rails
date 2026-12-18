@@ -197,7 +197,7 @@ class ParallelizationTest < ActiveSupport::TestCase
   test "shutdown runs the tests of living workers when another worker dies with work stealing" do
     skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
 
-    # Worker 1 also steals the test left in the dead worker 0's queue.
+    # Both test_stranded pass, whichever worker test_dies kills.
     assert_shutdown_reports_test_of_dead_worker(workers: 2, work_stealing: true, passes: 2)
   end
 
@@ -684,7 +684,12 @@ class ParallelizationTest < ActiveSupport::TestCase
       failure, exit_failure = summary_reporter.results
       assert_equal "test_dies", failure.name
       assert_includes failure.failures.first.message, "result not reported"
-      assert_equal "Parallelization worker 0", exit_failure.klass
+      if work_stealing
+        # Another worker can steal test_dies before worker 0 takes it.
+        assert_match(/\AParallelization worker \d+\z/, exit_failure.klass)
+      else
+        assert_equal "Parallelization worker 0", exit_failure.klass
+      end
       assert_includes exit_failure.failures.first.message, "SIGKILL"
     ensure
       parallelization&.instance_variable_get(:@worker_pool)&.each do |pid|
