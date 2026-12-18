@@ -1,3 +1,12 @@
+*   Stream `ActionController::Live` responses to HTTP/1.0 clients.
+
+    They received a regular response, which was returned after the first write.
+    What the action wrote after that could be lost, so downloads with
+    `send_stream` and the Active Storage proxy controllers were truncated with a
+    `200 OK` status.
+
+    *Samer Masry*
+
 *   Keep `private` in a `Cache-Control: private, no-cache` header.
 
     The header was reduced to `no-cache`, which lets shared caches such as CDNs
