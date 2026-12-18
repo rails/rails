@@ -78,6 +78,18 @@ class SubscriberMapTest < ActionCable::TestCase
     assert_equal ["first"], subscriber
   end
 
+  test "remove_subscriber removes a method subscriber by equality" do
+    setup_subscription_map
+    received = []
+
+    @subscription_map.add_subscriber("channel", -> _message { }, nil)
+    @subscription_map.add_subscriber("channel", received.method(:push), nil)
+    @subscription_map.remove_subscriber("channel", received.method(:push))
+    @subscription_map.broadcast("channel", "message")
+
+    assert_empty received
+  end
+
   test "add_subscriber adds the channel again for the next subscriber after add_channel raised" do
     setup_subscription_map
     received = []

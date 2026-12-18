@@ -49,7 +49,7 @@ module ActionCable
       def add_subscriber(channel, subscriber, on_success)
         @sync.synchronize do
           if subscribers = @subscribers[channel]
-            append_subscriber(channel, subscribers, subscriber)
+            @subscribers[channel] = append_subscriber(subscribers, subscriber)
             on_success.call if on_success
           else
             @subscribers[channel] = [subscriber]
@@ -131,25 +131,29 @@ module ActionCable
       end
 
       private
-        # Index stream handlers once a channel has more than one subscriber so
-        # removing one doesn't scan the entire channel under @sync.
-        def append_subscriber(channel, subscribers, subscriber)
-          if subscribers.is_a?(Array)
-            return subscribers << subscriber unless subscribers.size == 1 && indexable?(subscribers.first)
-
-            subscribers = @subscribers[channel] = { subscribers.first => true }
-          end
-
-          if indexable?(subscriber) && !subscribers.key?(subscriber)
-            subscribers[subscriber] = true
+        def append_subscriber(subscribers, subscriber)
+          # A channel with more than one subscriber keeps them as the keys of a
+          # Hash, so removing one doesn't scan the whole channel under @sync. A
+          # subscriber that can't be a key, or that is added twice, turns it back
+          # into an Array, which keeps the order and the repeated deliveries.
+          if subscribers.is_a?(Hash)
+            if indexable?(subscriber) && !subscribers.key?(subscriber)
+              subscribers[subscriber] = true
+              subscribers
+            else
+              subscribers.keys << subscriber
+            end
+          elsif subscribers.size == 1 && indexable?(subscribers.first)
+            append_subscriber({ subscribers.first => true }, subscriber)
           else
-            # Preserve the order and multiplicity of repeated subscriptions.
-            @subscribers[channel] = subscribers.keys << subscriber
+            subscribers << subscriber
           end
         end
 
-        # A custom callable's hash can change when it handles a message.
         def indexable?(subscriber)
+          # Array#delete compares subscribers with ==. A Hash finds Procs and
+          # BroadcastSubscribers the same way, while a custom callable may define
+          # == without a matching hash, or change its hash when it handles a message.
           subscriber.instance_of?(Proc) || subscriber.instance_of?(BroadcastSubscriber)
         end
     end
