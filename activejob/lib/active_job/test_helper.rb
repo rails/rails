@@ -813,8 +813,10 @@ module ActiveJob
           end
 
           if arguments[:at].acts_like?(:time)
-            at_range = arguments[:at] - 1..arguments[:at] + 1
-            arguments[:at] = ->(at) { at_range.cover?(at) }
+            # Jobs keep their scheduled time as a Float, so compare Floats. A relative time like
+            # `5.minutes.from_now` is computed a moment after the job's, so allow under a second.
+            expected_at = arguments[:at].to_f
+            arguments[:at] = ->(at) { at && (at.to_f - expected_at).abs < 1 }
           end
         end
       end
