@@ -1211,14 +1211,7 @@ module ActiveRecord
         column_options = options.slice(:if_exists, :if_not_exists, :algorithm, :lock)
 
         if foreign_key
-          reference_name = Base.pluralize_table_names ? ref_name.to_s.pluralize : ref_name
-          if foreign_key.is_a?(Hash)
-            foreign_key_options = foreign_key.merge(column_options)
-          else
-            foreign_key_options = { to_table: reference_name, **column_options }
-          end
-          foreign_key_options[:column] ||= "#{ref_name}_id"
-          remove_foreign_key(table_name, **foreign_key_options)
+          remove_foreign_key(table_name, **reference_foreign_key_options(ref_name, foreign_key), **column_options)
         end
 
         remove_column(table_name, "#{ref_name}_id", **column_options)
@@ -1999,6 +1992,16 @@ module ActiveRecord
 
             "fk_rails_#{hashed_identifier}"
           end
+        end
+
+        def reference_foreign_key_options(ref_name, foreign_key)
+          if foreign_key.is_a?(Hash)
+            options = foreign_key.dup
+          else
+            options = { to_table: Base.pluralize_table_names ? ref_name.to_s.pluralize : ref_name }
+          end
+          options[:column] ||= "#{ref_name}_id"
+          options
         end
 
         def foreign_key_for(from_table, **options)

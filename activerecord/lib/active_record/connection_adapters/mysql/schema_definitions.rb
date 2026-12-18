@@ -161,11 +161,15 @@ module ActiveRecord
         def remove_column(column_name, _type = nil, **options)
           extract_algorithm_and_lock!(options)
           # MySQL rejects `DROP COLUMN` on a column referenced by a foreign key,
-          # so drop the FK in the same `ALTER TABLE` statement as the column,
-          # unless `remove_foreign_key` has already queued it.
-          if fk = @td.conn.send(:foreign_key_for, name, column: column_name)
-            operation = DropForeignKey.new(fk.name)
-            @operations << operation unless @operations.include?(operation)
+          # so drop the FKs in the same `ALTER TABLE` statement as the column,
+          # unless `remove_foreign_key` has already queued them.
+          conn = @td.conn
+          if conn.use_foreign_keys?
+            conn.foreign_keys(name).each do |fk|
+              next unless fk.defined_for?(column: column_name)
+              operation = DropForeignKey.new(fk.name)
+              @operations << operation unless @operations.include?(operation)
+            end
           end
           super
         end

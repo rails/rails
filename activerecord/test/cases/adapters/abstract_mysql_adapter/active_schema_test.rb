@@ -380,14 +380,82 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
     with_real_execute do
       ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
 
-      assert_queries_match(/\AALTER TABLE `delete_me` DROP FOREIGN KEY `?fk_rails_\w+`?, ALGORITHM = INPLACE, LOCK = NONE\z/) do
-        assert_queries_match("ALTER TABLE `delete_me` DROP COLUMN `parent_id`, ALGORITHM = INPLACE, LOCK = NONE") do
-          ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me }, algorithm: :inplace, lock: :none)
-        end
+      expected = /\AALTER TABLE `delete_me` DROP FOREIGN KEY `?fk_rails_\w+`?, DROP COLUMN `parent_id`, ALGORITHM = INPLACE, LOCK = NONE\z/
+      assert_queries_match(expected, count: 1) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me }, algorithm: :inplace, lock: :none)
+      end
+      assert_false ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_foreign_key_and_invalid_algorithm_drops_nothing
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      assert_raises(ArgumentError) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me }, algorithm: :invalid)
+      end
+      assert_true ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+      assert_true ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_foreign_key_and_algorithm_and_lock_if_exists
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      ActiveRecord::Base.lease_connection.remove_foreign_key(:delete_me, column: :parent_id)
+      expected = "ALTER TABLE `delete_me` DROP COLUMN `parent_id`, ALGORITHM = INPLACE, LOCK = NONE"
+      assert_queries_match(expected, count: 1) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me }, if_exists: true, algorithm: :inplace, lock: :none)
+      end
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :parent_id)
+
+      assert_no_queries_match(/ALTER TABLE/) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me }, if_exists: true, algorithm: :inplace, lock: :none)
+      end
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_foreign_key_if_exists_option
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      ActiveRecord::Base.lease_connection.remove_foreign_key(:delete_me, column: :parent_id)
+      expected = "ALTER TABLE `delete_me` DROP COLUMN `parent_id`, ALGORITHM = INPLACE, LOCK = NONE"
+      assert_queries_match(expected, count: 1) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me, if_exists: true }, algorithm: :inplace, lock: :none)
       end
       assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :parent_id)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_foreign_key_drops_other_foreign_keys_on_the_column
+    with_real_execute do
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:delete_me_too)
+      connection.create_table(:delete_me) { |t| t.references :parent }
+      connection.add_foreign_key :delete_me, :delete_me, column: :parent_id, name: "fk_delete_me_a"
+      connection.add_foreign_key :delete_me, :delete_me_too, column: :parent_id, name: "fk_delete_me_b"
+
+      expected = /\AALTER TABLE `delete_me` DROP FOREIGN KEY `?fk_delete_me_a`?, DROP FOREIGN KEY `?fk_delete_me_b`?, DROP COLUMN `parent_id`\z/
+      assert_queries_match(expected, count: 1) do
+        connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me })
+      end
+      assert_false connection.foreign_key_exists?(:delete_me, column: :parent_id)
+      assert_false connection.column_exists?(:delete_me, :parent_id)
+    ensure
+      connection.drop_table(:delete_me) rescue nil
+      connection.drop_table(:delete_me_too) rescue nil
     end
   end
 
