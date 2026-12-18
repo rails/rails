@@ -174,6 +174,24 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      def test_reconnect_after_default_timezone_changes
+        db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
+        connection = ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.new(db_config.configuration_hash)
+
+        with_timezone_config(default: :local) do
+          connection.select_value("SELECT 1")
+        end
+
+        connection.disconnect!
+        connection.reconnect!
+
+        time = connection.select_value("SELECT '2004-01-01 00:00:00'::timestamp")
+        assert_equal Time.utc(2004, 1, 1), time
+        assert_predicate time, :utc?
+      ensure
+        connection&.disconnect!
+      end
+
       def test_database_exists_returns_false_when_the_database_does_not_exist
         config = { database: "non_extant_database", adapter: "postgresql" }
         assert_not ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.database_exists?(config),

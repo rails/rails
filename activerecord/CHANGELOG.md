@@ -1,3 +1,8 @@
+*   Fix the PostgreSQL adapter raising `NoMethodError: undefined method 'add_coder'`
+    when it reconnects after `ActiveRecord.default_timezone` changed.
+
+    *Miles McGuire*
+
 *   Keep encryption on an attribute whose type is declared after `encrypts`.
 
     `attribute :name, :string` after `encrypts :name` replaced the encrypted
