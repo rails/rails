@@ -1,7 +1,8 @@
-*   `eager_loading?` works when ordering tables with a schema prefix.
+*   Avoid unnecessary eager loading when ordering by a schema-qualified column.
 
-    Some DBMS (e.g. PostgreSQL) allows to define multiple schemas per database.
-    `eager_loading?` now works when ordering using a table name which contains a schema prefix.
+    When a single `order` term names a column on the model's own table, `includes` no longer
+    adds a join just because the table name is schema-qualified. This works with quoted and
+    unquoted identifiers. The behavior of comma-separated order strings is unchanged.
 
     *Jacopo Beschi*
 
