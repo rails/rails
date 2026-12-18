@@ -1,3 +1,12 @@
+*   Prefix `action_cable_meta_tag`'s mount path with `config.relative_url_root`.
+
+    The tag used `config.action_cable.mount_path` unchanged, so an application
+    served from a subdirectory pointed browsers at `/cable` while Action Cable
+    was mounted at `/subdir/cable`. An explicit `config.action_cable.url` is
+    left unchanged.
+
+    *Daniil Malai*
+
 *   Fix a race when a connection opens that could lose a client's command.
 
     A command that arrived just as the commands buffered before the connection
