@@ -1,3 +1,7 @@
+*   `ActiveSupport::Cache::FileStore#write(name, val, unless_exist: true)` now correctly writes expired keys.
+
+    *Andy Wang*
+
 *   Keep the caller's interrupt mask during a `MemCacheStore` call.
 
     A cache call made inside `Thread.handle_interrupt(Object => :never)`

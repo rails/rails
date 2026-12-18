@@ -137,7 +137,11 @@ module ActiveSupport
         end
 
         def write_serialized_entry(key, payload, **options)
-          return false if options[:unless_exist] && File.exist?(key)
+          if options[:unless_exist]
+            entry = read_entry(key, **options)
+            return false if entry && !entry.expired?
+          end
+
           ensure_cache_path(File.dirname(key))
           File.atomic_write(key, cache_path) { |f| f.write(payload) }
           true
