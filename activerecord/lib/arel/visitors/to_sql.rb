@@ -132,6 +132,14 @@ module Arel # :nodoc: all
           collector
         end
 
+        def visit_Arel_Nodes_ValuesTable(o, collector)
+          collector << "(VALUES "
+          collector = values_table_rows(o, collector)
+          collector << ") AS "
+          collector << quote_table_name(o.name)
+          values_table_column_names(o.columns, collector)
+        end
+
         def visit_Arel_Nodes_SelectStatement(o, collector)
           return visit(emulate_distinct_on(o), collector) if emulate_distinct_on?(o)
 
@@ -1090,6 +1098,28 @@ module Arel # :nodoc: all
 
         def visit_Arel_Nodes_Fragments(o, collector)
           inject_join o.values, collector, " "
+        end
+
+        def values_table_rows(o, collector)
+          o.rows.each_with_index do |row, i|
+            collector << ", " unless i == 0
+            collector << "("
+            row.each_with_index do |value, k|
+              collector << ", " unless k == 0
+              collector = visit(value, collector)
+            end
+            collector << ")"
+          end
+          collector
+        end
+
+        def values_table_column_names(columns, collector)
+          collector << "("
+          columns.each_with_index do |column, i|
+            collector << ", " unless i == 0
+            collector << quote_column_name(column)
+          end
+          collector << ")"
         end
 
         def quote(value)
