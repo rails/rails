@@ -42,17 +42,17 @@ module ActionCable
       end
 
       def initialize
-        @subscribers = Hash.new { |h, k| h[k] = [] }
+        @subscribers = {}
         @sync = Mutex.new
       end
 
       def add_subscriber(channel, subscriber, on_success)
         @sync.synchronize do
-          new_channel = !@subscribers.key?(channel)
-
-          @subscribers[channel] << subscriber
-
-          if new_channel
+          if subscribers = @subscribers[channel]
+            append_subscriber(channel, subscribers, subscriber)
+            on_success.call if on_success
+          else
+            @subscribers[channel] = [subscriber]
             begin
               add_channel channel, on_success
             rescue Exception
@@ -61,18 +61,16 @@ module ActionCable
               @subscribers.delete channel
               raise
             end
-          elsif on_success
-            on_success.call
           end
         end
       end
 
       def remove_subscriber(channel, subscriber)
         @sync.synchronize do
-          return if !@subscribers.key?(channel)
-          return unless @subscribers[channel].delete(subscriber)
+          subscribers = @subscribers[channel]
+          return unless subscribers&.delete(subscriber)
 
-          if @subscribers[channel].empty?
+          if subscribers.empty?
             @subscribers.delete channel
             remove_channel channel
           end
@@ -81,8 +79,9 @@ module ActionCable
 
       def broadcast(channel, message)
         list = @sync.synchronize do
-          return if !@subscribers.key?(channel)
-          @subscribers[channel].dup
+          subscribers = @subscribers[channel]
+          return unless subscribers
+          subscribers.is_a?(Hash) ? subscribers.keys : subscribers.dup
         end
 
         shared_broadcast = nil
@@ -130,6 +129,29 @@ module ActionCable
           @executor.post { super }
         end
       end
+
+      private
+        # Index stream handlers once a channel has more than one subscriber so
+        # removing one doesn't scan the entire channel under @sync.
+        def append_subscriber(channel, subscribers, subscriber)
+          if subscribers.is_a?(Array)
+            return subscribers << subscriber unless subscribers.size == 1 && indexable?(subscribers.first)
+
+            subscribers = @subscribers[channel] = { subscribers.first => true }
+          end
+
+          if indexable?(subscriber) && !subscribers.key?(subscriber)
+            subscribers[subscriber] = true
+          else
+            # Preserve the order and multiplicity of repeated subscriptions.
+            @subscribers[channel] = subscribers.keys << subscriber
+          end
+        end
+
+        # A custom callable's hash can change when it handles a message.
+        def indexable?(subscriber)
+          subscriber.instance_of?(Proc) || subscriber.instance_of?(BroadcastSubscriber)
+        end
     end
   end
 end

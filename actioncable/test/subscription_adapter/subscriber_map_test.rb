@@ -35,6 +35,49 @@ class SubscriberMapTest < ActionCable::TestCase
     assert_equal origin, @subscription_map.instance_variable_get(:@subscribers)
   end
 
+  test "remove_subscriber leaves the remaining subscribers in order" do
+    setup_subscription_map
+    received = []
+    subscribers = 3.times.map { |i| -> _message { received << i } }
+    subscribers.each { |subscriber| @subscription_map.add_subscriber("channel", subscriber, nil) }
+
+    @subscription_map.remove_subscriber("channel", subscribers[1])
+    @subscription_map.broadcast("channel", "message")
+
+    assert_equal [0, 2], received
+  end
+
+  test "a repeated subscriber receives each broadcast twice until removed" do
+    setup_subscription_map
+    received = []
+    subscriber = -> message { received << message }
+
+    @subscription_map.add_subscriber("channel", subscriber, nil)
+    @subscription_map.add_subscriber("channel", -> _message { received << :other }, nil)
+    @subscription_map.add_subscriber("channel", subscriber, nil)
+    @subscription_map.broadcast("channel", "first")
+    @subscription_map.remove_subscriber("channel", subscriber)
+    @subscription_map.broadcast("channel", "second")
+
+    assert_equal ["first", :other, "first", :other], received
+  end
+
+  test "a subscriber that changes its hash when called can still unsubscribe" do
+    setup_subscription_map
+    subscriber = []
+    def subscriber.call(message)
+      self << message
+    end
+
+    @subscription_map.add_subscriber("channel", -> _message { }, nil)
+    @subscription_map.add_subscriber("channel", subscriber, nil)
+    @subscription_map.broadcast("channel", "first")
+    @subscription_map.remove_subscriber("channel", subscriber)
+    @subscription_map.broadcast("channel", "second")
+
+    assert_equal ["first"], subscriber
+  end
+
   test "add_subscriber adds the channel again for the next subscriber after add_channel raised" do
     setup_subscription_map
     received = []
