@@ -499,7 +499,6 @@ module ActiveJob
       require_active_job_test_adapter!("assert_enqueued_with")
 
       expected = { job: job, args: args, at: at, queue: queue, priority: priority }.compact
-      expected_args = prepare_args_for_assertion(expected)
 
       if block_given?
         original_enqueued_jobs = enqueued_jobs.dup
@@ -511,7 +510,7 @@ module ActiveJob
         jobs = enqueued_jobs
       end
 
-      matching_job, potential_matches, matching_class = find_matching_job(jobs, expected_args, job)
+      matching_job, potential_matches, matching_class = find_matching_job(jobs, expected, job)
 
       message = +"No enqueued job found with #{expected}"
       if potential_matches.empty?
@@ -595,7 +594,6 @@ module ActiveJob
       require_active_job_test_adapter!("assert_performed_with")
 
       expected = { job: job, args: args, at: at, queue: queue, priority: priority }.compact
-      expected_args = prepare_args_for_assertion(expected)
 
       if block_given?
         original_performed_jobs_count = performed_jobs.count
@@ -607,7 +605,7 @@ module ActiveJob
         jobs = performed_jobs
       end
 
-      matching_job, potential_matches, matching_class = find_matching_job(jobs, expected_args, job)
+      matching_job, potential_matches, matching_class = find_matching_job(jobs, expected, job)
 
       message = +"No performed job found with #{expected}"
       if potential_matches.empty?
@@ -821,10 +819,11 @@ module ActiveJob
         end
       end
 
-      def find_matching_job(jobs, expected_args, job)
+      def find_matching_job(jobs, expected, job)
         matching_class = []
-        metadata = expected_args.except(:args)
-        arguments = expected_args.slice(:args)
+        # Keep custom metadata matchers that used to run after args from seeing jobs ruled out by args.
+        deferred = expected.select { |key, value| key == :args || (key != :job && value.respond_to?(:call)) }
+        metadata = prepare_args_for_assertion(expected.except(*deferred.keys))
 
         matching_job = jobs.find do |enqueued_job|
           candidate = enqueued_job.dup
@@ -832,10 +831,11 @@ module ActiveJob
           matching_class << candidate if candidate["job_class"] == job.to_s
 
           next false unless job_matches?(candidate, metadata)
-          next true if arguments.empty?
 
-          candidate[:args] = ActiveJob::Arguments.deserialize(candidate[:args]) if candidate[:args]
-          job_matches?(candidate, arguments)
+          if deferred.key?(:args) && candidate[:args]
+            candidate[:args] = ActiveJob::Arguments.deserialize(candidate[:args])
+          end
+          job_matches?(candidate, deferred)
         end
 
         [matching_job, jobs, matching_class]

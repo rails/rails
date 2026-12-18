@@ -612,6 +612,15 @@ class EnqueuedJobsTest < ActiveJob::TestCase
       end
     end
 
+    def test_assert_enqueued_with_checks_args_before_calling_at_matcher
+      at_matcher = ->(at) { at.future? }
+
+      assert_enqueued_with(job: HelloJob, args: ["scheduled"], at: at_matcher) do
+        HelloJob.perform_later("immediate")
+        HelloJob.set(wait: 1.day).perform_later("scheduled")
+      end
+    end
+
     def test_assert_enqueued_with_time
       now = Time.now
       args = [{ argument1: [now] }]
@@ -768,6 +777,16 @@ class EnqueuedJobsTest < ActiveJob::TestCase
       assert_enqueued_with(job: HelloJob, queue: "other", args: ["Owl"]) do
         HelloJob.set(queue: "default").perform_later(Person.new(404))
         HelloJob.set(queue: "other").perform_later("Owl")
+      end
+    end
+
+    def test_assert_enqueued_with_does_not_deserialize_arguments_of_jobs_with_other_priorities_or_times
+      scheduled_at = 1.day.from_now
+
+      assert_enqueued_with(job: HelloJob, args: ["Owl"], at: scheduled_at, priority: 5) do
+        HelloJob.set(wait: 2.days, priority: 5).perform_later(Person.new(404))
+        HelloJob.set(wait_until: scheduled_at, priority: 1).perform_later(Person.new(404))
+        HelloJob.set(wait_until: scheduled_at, priority: 5).perform_later("Owl")
       end
     end
 
@@ -1990,6 +2009,15 @@ class PerformedJobsTest < ActiveJob::TestCase
         assert_raises ActiveSupport::TestCase::Assertion do
           assert_performed_with(**{ facet => refuser })
         end
+      end
+    end
+
+    def test_assert_performed_with_checks_args_before_calling_at_matcher
+      at_matcher = ->(at) { at.future? }
+
+      assert_performed_with(job: HelloJob, args: ["scheduled"], at: at_matcher) do
+        HelloJob.perform_later("immediate")
+        HelloJob.set(wait: 1.day).perform_later("scheduled")
       end
     end
 
