@@ -750,6 +750,11 @@ module Arel # :nodoc: all
           visit o.right, collector
         end
 
+        def visit_Arel_Nodes_CrossJoin(o, collector)
+          collector << "CROSS JOIN "
+          visit o.left, collector
+        end
+
         def visit_Arel_Nodes_InnerJoin(o, collector)
           collector << "INNER JOIN "
           collector = visit o.left, collector
@@ -759,6 +764,11 @@ module Arel # :nodoc: all
           else
             collector
           end
+        end
+
+        def visit_Arel_Nodes_Lateral(o, collector)
+          collector << "LATERAL "
+          grouping_parentheses o.expr, collector
         end
 
         def visit_Arel_Nodes_On(o, collector)
