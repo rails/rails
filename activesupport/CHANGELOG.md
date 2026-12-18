@@ -1,3 +1,8 @@
+*   Avoid evicting live `MemoryStore` entries when removing expired entries brings
+    the cache down to its prune target.
+
+    *Andy Wang*
+
 *   `ActiveSupport::Cache::FileStore#write(name, val, unless_exist: true)` now correctly writes expired keys.
 
     *Andy Wang*
