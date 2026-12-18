@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+# Fixed seed so that benchmark runs execute tests in the same order.
+ENV["SEED"] ||= "12345"
+
 require "config"
 
 require "stringio"

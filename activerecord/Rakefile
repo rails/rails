@@ -207,6 +207,10 @@ namespace :db do
       config = ARTest.config["connections"]["postgresql"]
       %x( createdb -E UTF8 -T template0 #{config["arunit"]["database"]} --lc-collate en_US.UTF-8 )
       %x( createdb -E UTF8 -T template0 #{config["arunit2"]["database"]} --lc-collate en_US.UTF-8 )
+      %w[arunit arunit2].each do |name|
+        db = config[name]["database"]
+        sh "psql", "-X", "-d", db, "-c", "ALTER DATABASE #{db} SET synchronous_commit = off"
+      end
     end
 
     desc "Drop the PostgreSQL test databases"
