@@ -455,6 +455,23 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
     assert_not_predicate @conn, :connected?
   end
 
+  test "verify! past the deadline inside a transaction raises DeadlineExceededError" do
+    adapter = trilogy_adapter
+
+    assert_raises(ActiveRecord::DeadlineExceededError) do
+      adapter.transaction do
+        adapter.materialize_transactions
+
+        ActiveSupport.stub(:deadline, ActiveSupport::Deadline.new(-1)) do
+          assert_raises(ActiveRecord::DeadlineExceededError) { adapter.verify! }
+        end
+        assert_not_predicate adapter, :connected?
+      end
+    end
+  ensure
+    adapter&.disconnect!
+  end
+
   test "disable_referential_integrity past the deadline does not leave foreign key checks disabled" do
     adapter = trilogy_adapter
     adapter.connect!

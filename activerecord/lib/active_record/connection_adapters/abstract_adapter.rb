@@ -1154,6 +1154,9 @@ module ActiveRecord
               return
             end
 
+            # An active? past the deadline discards the connection and its transactions.
+            transaction_manager.raise_if_aborted unless connected?
+
             reconnect!(restore_transactions: true)
             # A start_transaction.active_record subscriber of the restore can
             # lose the connection and rescue the error. Leave the connection
