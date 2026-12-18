@@ -274,6 +274,15 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_equal "Dune II", book.name
   end
 
+  test "when ignore_case: true, it returns the stored value when the original is stale or missing" do
+    book = EncryptedBookThatIgnoresCase.create!(name: "Dune")
+    book.update_column(:name, "Foundation")
+    assert_equal "foundation", book.reload.name
+
+    book.update_column(:original_name, nil)
+    assert_equal "foundation", book.reload.name
+  end
+
   test "when ignore_case: true, it returns the actual value when not encrypted" do
     ActiveRecord::Encryption.config.support_unencrypted_data = true
 
