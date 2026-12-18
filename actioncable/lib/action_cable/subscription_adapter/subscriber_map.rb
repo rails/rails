@@ -42,17 +42,17 @@ module ActionCable
       end
 
       def initialize
-        @subscribers = Hash.new { |h, k| h[k] = [] }
+        @subscribers = {}
         @sync = Mutex.new
       end
 
       def add_subscriber(channel, subscriber, on_success)
         @sync.synchronize do
-          new_channel = !@subscribers.key?(channel)
-
-          @subscribers[channel] << subscriber
-
-          if new_channel
+          if subscribers = @subscribers[channel]
+            @subscribers[channel] = append_subscriber(subscribers, subscriber)
+            on_success.call if on_success
+          else
+            @subscribers[channel] = [subscriber]
             begin
               add_channel channel, on_success
             rescue Exception
@@ -61,18 +61,16 @@ module ActionCable
               @subscribers.delete channel
               raise
             end
-          elsif on_success
-            on_success.call
           end
         end
       end
 
       def remove_subscriber(channel, subscriber)
         @sync.synchronize do
-          return if !@subscribers.key?(channel)
-          return unless @subscribers[channel].delete(subscriber)
+          subscribers = @subscribers[channel]
+          return unless subscribers&.delete(subscriber)
 
-          if @subscribers[channel].empty?
+          if subscribers.empty?
             @subscribers.delete channel
             remove_channel channel
           end
@@ -81,8 +79,9 @@ module ActionCable
 
       def broadcast(channel, message)
         list = @sync.synchronize do
-          return if !@subscribers.key?(channel)
-          @subscribers[channel].dup
+          subscribers = @subscribers[channel]
+          return unless subscribers
+          subscribers.is_a?(Hash) ? subscribers.keys : subscribers.dup
         end
 
         shared_broadcast = nil
@@ -130,6 +129,33 @@ module ActionCable
           @executor.post { super }
         end
       end
+
+      private
+        def append_subscriber(subscribers, subscriber)
+          # A channel with more than one subscriber keeps them as the keys of a
+          # Hash, so removing one doesn't scan the whole channel under @sync. A
+          # subscriber that can't be a key, or that is added twice, turns it back
+          # into an Array, which keeps the order and the repeated deliveries.
+          if subscribers.is_a?(Hash)
+            if indexable?(subscriber) && !subscribers.key?(subscriber)
+              subscribers[subscriber] = true
+              subscribers
+            else
+              subscribers.keys << subscriber
+            end
+          elsif subscribers.size == 1 && indexable?(subscribers.first)
+            append_subscriber({ subscribers.first => true }, subscriber)
+          else
+            subscribers << subscriber
+          end
+        end
+
+        def indexable?(subscriber)
+          # Array#delete compares subscribers with ==. A Hash finds Procs and
+          # BroadcastSubscribers the same way, while a custom callable may define
+          # == without a matching hash, or change its hash when it handles a message.
+          subscriber.instance_of?(Proc) || subscriber.instance_of?(BroadcastSubscriber)
+        end
     end
   end
 end

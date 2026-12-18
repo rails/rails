@@ -1,3 +1,12 @@
+*   Speed up unsubscribing from a stream with many subscribers.
+
+    Removing a subscriber scanned every subscriber of the stream while holding
+    the lock that broadcasts to every other stream need, so when thousands of
+    connections left one stream at once, broadcasts to unrelated streams waited
+    for seconds.
+
+    *Daniele Pestilli*
+
 *   Prefix `action_cable_meta_tag`'s mount path with `config.relative_url_root`.
 
     The tag used `config.action_cable.mount_path` unchanged, so an application
