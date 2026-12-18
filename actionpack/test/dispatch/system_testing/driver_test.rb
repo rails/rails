@@ -83,7 +83,7 @@ class DriverTest < ActiveSupport::TestCase
 
     expected = {
       "goog:chromeOptions" => {
-        "args" => ["--disable-search-engine-choice-screen", "start-maximized"],
+        "args" => ["--disable-search-engine-choice-screen", "--disable-features=BackForwardCache", "start-maximized"],
         "mobileEmulation" => { "deviceName" => "iphone 6" },
         "prefs" => { "detach" => true }
       },
@@ -102,7 +102,7 @@ class DriverTest < ActiveSupport::TestCase
 
     expected = {
       "goog:chromeOptions" => {
-        "args" => ["--disable-search-engine-choice-screen", "--headless", "start-maximized"],
+        "args" => ["--disable-search-engine-choice-screen", "--disable-features=BackForwardCache", "--headless", "start-maximized"],
         "mobileEmulation" => { "deviceName" => "iphone 6" },
         "prefs" => { "detach" => true }
       },
@@ -153,7 +153,7 @@ class DriverTest < ActiveSupport::TestCase
 
     expected = {
       "goog:chromeOptions" => {
-        "args" => ["--disable-search-engine-choice-screen"],
+        "args" => ["--disable-search-engine-choice-screen", "--disable-features=BackForwardCache"],
       },
       "browserName" => "chrome"
     }
