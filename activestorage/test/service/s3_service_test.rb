@@ -100,6 +100,23 @@ if SERVICE_CONFIGURATIONS[:s3]
       service.delete key
     end
 
+    test "direct upload and open with a prefixed SHA256 checksum on an MD5 service" do
+      key = SecureRandom.base58(24)
+      data = "Hello"
+      checksum = "sha256:#{OpenSSL::Digest::SHA256.base64digest(data)}"
+      options = { content_type: "text/plain", content_length: data.bytesize, checksum: checksum }
+      uri = URI(@service.url_for_direct_upload(key, expires_in: 5.minutes, **options))
+      request = Net::HTTP::Put.new(uri, @service.headers_for_direct_upload(key, **options).compact)
+      request.body = data
+
+      response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https") { |http| http.request(request) }
+
+      assert_equal "200", response.code
+      @service.open(key, checksum: checksum) { |file| assert_equal data, file.read }
+    ensure
+      @service.delete key
+    end
+
     test "direct upload with sha256 checksum with invalid digest" do
       service = build_service(default_digest_type: :sha256)
 

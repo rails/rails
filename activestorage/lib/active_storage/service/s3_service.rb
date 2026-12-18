@@ -86,20 +86,29 @@ module ActiveStorage
 
     def url_for_direct_upload(key, expires_in:, content_type:, content_length:, checksum:, custom_metadata: {})
       instrument :url, key: key do |payload|
-        generated_url = object_for(key).presigned_url :put, expires_in: expires_in.to_i,
-          content_type: content_type, content_length: content_length, **s3_sdk_upload_params(checksum),
-          metadata: custom_metadata, whitelist_headers: ["content-length"], **upload_options
+        options = { expires_in: expires_in.to_i, content_type: content_type, content_length: content_length,
+          metadata: custom_metadata, whitelist_headers: ["content-length"] }
 
-        payload[:url] = generated_url
-
-        generated_url
+        payload[:url] = if checksum&.start_with?("sha256:")
+          presigned_sha256_request(key, checksum, **options).first
+        else
+          object_for(key).presigned_url(:put, **options, **s3_sdk_upload_params(checksum), **upload_options)
+        end
       end
     end
 
     def headers_for_direct_upload(key, content_type:, checksum:, filename: nil, disposition: nil, custom_metadata: {}, **)
       content_disposition = content_disposition_with(type: disposition, filename: filename) if filename
 
-      { "Content-Type" => content_type, **s3_http_headers_for_direct_upload(checksum), "Content-Disposition" => content_disposition, **custom_metadata_headers(custom_metadata) }
+      if checksum&.start_with?("sha256:")
+        _, headers = presigned_sha256_request(key, checksum, metadata: custom_metadata)
+      else
+        algorithm, digest = checksum_parts(checksum)
+        headers = custom_metadata_headers(custom_metadata)
+        headers["Content-MD5"] = digest if digest && algorithm == :md5
+      end
+
+      { "Content-Type" => content_type, "Content-Disposition" => content_disposition, **headers }
     end
 
     def compose(source_keys, destination_key, filename: nil, content_type: nil, disposition: nil, custom_metadata: {})
@@ -122,7 +131,8 @@ module ActiveStorage
     end
 
     def compute_checksum(file, **options)
-      default_digest_type == :md5 ? super : "#{default_digest_type}:#{super}"
+      digest_type = options[:check_digest_type] || default_digest_type
+      digest_type == :md5 ? super : "#{digest_type}:#{super}"
     end
 
     def checksum_implementation(check_digest_type: nil, **)
@@ -142,26 +152,34 @@ module ActiveStorage
         end
       end
 
-      def s3_sdk_upload_params(checksum)
-        return {} unless checksum
-        return { content_md5: checksum } if default_digest_type == :md5
-
-        {
-          checksum_algorithm: default_digest_type,
-          "checksum_#{default_digest_type}": checksum
-        }
+      def checksum_parts(checksum)
+        if checksum&.include?(":")
+          algorithm, digest = checksum.split(":", 2)
+          digest_to_class(algorithm.to_sym)
+          [ algorithm.to_sym, digest ]
+        elsif default_digest_type == :sha256 && checksum&.bytesize == 44
+          [ :sha256, checksum ]
+        else
+          [ :md5, checksum ]
+        end
       end
 
-      def s3_http_headers_for_direct_upload(digest_and_checksum)
-        return {} unless digest_and_checksum
+      def s3_sdk_upload_params(checksum)
+        return {} unless checksum
 
-        # If in format "algorithm:checksum", extract each part
-        if digest_and_checksum.include?(":")
-          algorithm, checksum = digest_and_checksum.split(":")
-          { "x-amz-checksum-#{algorithm}" => checksum }
-        else
-          # No prefix means MD5
-          { "Content-MD5" => digest_and_checksum }
+        algorithm, digest = checksum_parts(checksum)
+        algorithm == :md5 ? { content_md5: digest } : { checksum_algorithm: "SHA256", checksum_sha256: digest }
+      end
+
+      def presigned_sha256_request(key, checksum, **options)
+        object_for(key).presigned_request(:put, **options, checksum_sha256: checksum.delete_prefix("sha256:"), **upload_options)
+      end
+
+      def verify_integrity_of(file, checksum:)
+        algorithm, digest = checksum_parts(checksum)
+        actual_digest = checksum_implementation(check_digest_type: algorithm).file(file).base64digest
+        unless actual_digest == digest
+          raise ActiveStorage::IntegrityError, "Checksum verification failed expecting #{checksum}, but downloaded file having #{actual_digest}"
         end
       end
 
