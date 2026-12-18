@@ -25,7 +25,10 @@ module ActionMailbox::InboundEmail::MessageId
 
     private
       def extract_message_id(source)
-        Mail.from_source(source).message_id rescue nil
+        field = Mail.from_source(source)[:message_id]&.field
+        field.message_id if field.is_a?(Mail::MessageIdField)
+      rescue
+        nil
       end
 
       def generate_missing_message_id(message_checksum)
