@@ -952,9 +952,17 @@ module ActiveRecord
         self.class.instance_method(:inspect).owner != ActiveRecord::Base.instance_method(:inspect).owner
       end
 
-      class InspectionMask < ActiveSupport::Delegation::DelegateClass(::String)
+      class InspectionMask < SimpleDelegator
         def pretty_print(pp)
           pp.text __getobj__
+        end
+
+        def as_json(options = nil)
+          __getobj__.as_json(options)
+        end
+
+        def to_json(options = nil)
+          __getobj__.to_json(options)
         end
       end
       private_constant :InspectionMask
