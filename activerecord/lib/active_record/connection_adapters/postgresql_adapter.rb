@@ -544,12 +544,7 @@ module ActiveRecord
 
       def clear_cache!(new_connection: false)
         super
-        if new_connection
-          @schema_search_path = nil
-          # The new raw connection has none of the old one's decoders.
-          @mapped_default_timezone = nil
-          @timestamp_decoder = nil
-        end
+        @schema_search_path = nil if new_connection
       end
 
       def query_in_progress? # :nodoc:
@@ -1330,6 +1325,11 @@ module ActiveRecord
         # Configures the encoding, verbosity, schema search path, and time zone of the connection.
         # This is called by #connect and should not be called manually.
         def configure_connection
+          # The raw connection has none of the decoders yet, so don't let the
+          # SETs below swap the timestamp decoder in before add_pg_decoders.
+          @mapped_default_timezone = nil
+          @timestamp_decoder = nil
+
           super
 
           if @config[:encoding]
@@ -1566,9 +1566,6 @@ module ActiveRecord
         end
 
         def add_pg_decoders
-          @mapped_default_timezone = nil
-          @timestamp_decoder = nil
-
           oids_by_name = OID::WellKnown.type_oids_for(server_version: database_version)
           coders_by_name = {
             "int2" => PG::TextDecoder::Integer,

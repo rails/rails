@@ -418,7 +418,9 @@ module ActiveRecord
         connection.disconnect!
         connection.reconnect!
 
-        assert_equal Time.utc(2004, 1, 1), connection.select_value("SELECT '2004-01-01 00:00:00'::timestamp")
+        time = connection.select_value("SELECT '2004-01-01 00:00:00'::timestamp")
+        assert_equal Time.utc(2004, 1, 1), time
+        assert_predicate time, :utc?
       ensure
         connection&.disconnect!
       end
