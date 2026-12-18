@@ -289,6 +289,7 @@ module ActionController
     #
     def expires_in(seconds, options = {})
       response.cache_control.delete(:no_store)
+      response.cache_control.delete(:no_cache)
       response.cache_control.merge!(
         max_age: seconds,
         public: options.delete(:public),
