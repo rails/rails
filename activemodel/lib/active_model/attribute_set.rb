@@ -10,14 +10,15 @@ module ActiveModel
   class ReadOnlyAttributeSet # :nodoc:
     delegate :each_value, :fetch, :except, :indexes, to: :attributes
 
-    def initialize(attributes)
+    def initialize(attributes, virtual_resolver = nil)
       @attributes = attributes
+      @virtual_resolver = virtual_resolver
       raise ArgumentError, "all attributes should be initialized" unless all_initialized?
       freeze
     end
 
     def [](name)
-      @attributes[name] || default_attribute(name)
+      @virtual_resolver&.call(name, self) || @attributes[name] || default_attribute(name)
     end
 
     def cast_types
@@ -39,7 +40,7 @@ module ActiveModel
 
     #: () -> ActiveModel::AttributeSet
     def writable
-      AttributeSet.new(attributes.transform_row(&:dup))
+      AttributeSet.new(attributes.transform_row(&:dup), @virtual_resolver)
     end
 
     def to_hash
@@ -51,12 +52,12 @@ module ActiveModel
     #: () { (ActiveModel::Attribute) -> ActiveModel::Attribute } -> instance
     def map(&block)
       new_attributes = attributes.transform_row(&block)
-      self.class.new(new_attributes)
+      self.class.new(new_attributes, @virtual_resolver)
     end
 
     #: () -> instance
     def deep_dup
-      self.class.new(attributes.transform_row(&:deep_dup))
+      self.class.new(attributes.transform_row(&:deep_dup), @virtual_resolver)
     end
 
     def ==(other)
@@ -83,8 +84,9 @@ module ActiveModel
   class AttributeSet # :nodoc:
     delegate :each_value, :fetch, :except, to: :attributes
 
-    def initialize(attributes)
+    def initialize(attributes, virtual_resolver = nil)
       @attributes = attributes
+      @virtual_resolver = virtual_resolver
     end
 
     #: () -> (Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes)
@@ -95,16 +97,22 @@ module ActiveModel
     def read_only
       attributes.values.each(&:freeze)
       attributes.freeze
-      ReadOnlyAttributeSet.new(attributes)
+      ReadOnlyAttributeSet.new(attributes, @virtual_resolver)
     end
+
+    # The resolver this set consults for a name that has no slot of its own.
+    attr_reader :virtual_resolver
 
     #: (String) -> ActiveModel::Attribute
     def [](name)
-      lookup(name) || default_attribute(name)
+      @virtual_resolver&.call(name, self) || lookup(name) || default_attribute(name)
     end
 
     #: (String, ActiveModel::Attribute) -> ActiveModel::Attribute
     def []=(name, value)
+      # A virtual attribute has no slot of its own to store.
+      return value if @virtual_resolver&.call(name, self)
+
       store(name, value)
     end
 
@@ -180,19 +188,19 @@ module ActiveModel
 
     #: (String, untyped) -> ActiveModel::Attribute
     def write_from_database(name, value)
-      store(name, self[name].with_value_from_database(value))
+      write(name) { |attribute| attribute.with_value_from_database(value) }
     end
 
     #: (String, untyped) -> untyped
     def write_from_user(name, value)
       raise FrozenError, "can't modify frozen attributes" if frozen?
-      store(name, self[name].with_value_from_user(value))
+      write(name) { |attribute| attribute.with_value_from_user(value) }
       value
     end
 
     #: (String, untyped) -> ActiveModel::Attribute
     def write_cast_value(name, value)
-      store(name, self[name].with_cast_value(value))
+      write(name) { |attribute| attribute.with_cast_value(value) }
     end
 
     #: () -> self
@@ -203,7 +211,7 @@ module ActiveModel
 
     #: () -> ActiveModel::AttributeSet
     def deep_dup
-      AttributeSet.new(attributes.transform_row(&:dup_or_share))
+      AttributeSet.new(attributes.transform_row(&:dup_or_share), @virtual_resolver)
     end
 
     def initialize_dup(_)
@@ -229,7 +237,7 @@ module ActiveModel
     #: () { (ActiveModel::Attribute) -> ActiveModel::Attribute } -> ActiveModel::AttributeSet
     def map(&block)
       new_attributes = attributes.transform_row(&block)
-      AttributeSet.new(new_attributes)
+      AttributeSet.new(new_attributes, @virtual_resolver)
     end
 
     def values
@@ -256,6 +264,19 @@ module ActiveModel
       #: (String, ActiveModel::Attribute) -> ActiveModel::Attribute
       def store(name, attribute)
         @attributes[name] = attribute
+      end
+
+      # Stores the block's result for +name+. A virtual attribute writes
+      # through to the attribute backing it, so it stores nothing of its own.
+      #: (String) { (ActiveModel::Attribute) -> ActiveModel::Attribute } -> ActiveModel::Attribute
+      def write(name)
+        if virtual = @virtual_resolver&.call(name, self)
+          yield(virtual)
+        elsif attribute = lookup(name)
+          store(name, yield(attribute))
+        else
+          store(name, yield(default_attribute(name)))
+        end
       end
 
       #: () -> void
@@ -300,10 +321,10 @@ module ActiveModel
     # doesn't have (like from `select count(*) as blah`). +ctx+ is a
     # Builder::Context, for looking up the model's attributes by index.
     #: (Array[untyped], Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes, ActiveModel::AttributeSet::Builder::Context) -> void
-    def initialize(row, indexes, ctx)
+    def initialize(row, indexes, ctx, virtual_resolver = nil)
       # Attributes are only built when something needs one (a write, a
       # default, or #materialize), so +@attributes+ starts out +nil+.
-      super(nil)
+      super(nil, virtual_resolver)
       @row = row
       @ctx = ctx
       # Values cast from +row+, by the same index. Only values in the row
@@ -322,6 +343,10 @@ module ActiveModel
 
     #: (String) -> ActiveModel::Attribute
     def [](name)
+      if virtual = @virtual_resolver&.call(name, self)
+        return virtual
+      end
+
       if index = index_for_name(name)
         attribute_at(name, index)
       else
@@ -331,6 +356,9 @@ module ActiveModel
 
     #: (String, ActiveModel::Attribute) -> ActiveModel::Attribute
     def []=(name, attribute)
+      # A virtual attribute has no slot of its own to store.
+      return attribute if @virtual_resolver&.call(name, self)
+
       store(indexes.fetch(name), attribute)
     end
 
@@ -385,6 +413,10 @@ module ActiveModel
 
     #: (String) ?{ (String) -> untyped } -> untyped
     def fetch_value(name, &block)
+      if virtual = @virtual_resolver&.call(name, self)
+        return virtual.value(&block)
+      end
+
       index = index_for_name(name)
       return unless index
 
@@ -393,6 +425,10 @@ module ActiveModel
 
     #: (String) -> untyped
     def fetch_value!(name)
+      if virtual = @virtual_resolver&.call(name, self)
+        return virtual.value!
+      end
+
       index = index_for_name(name)
       return unless index
 
@@ -436,6 +472,7 @@ module ActiveModel
       raise FrozenError, "can't modify frozen attributes" if frozen?
       index = index_for_name(name)
       attribute = write(name) { |attr| attr.with_value_from_user(value) }
+      return value unless index
       # Cast now so the first read of the attribute stays on the fast path.
       # A mutable type's cast can copy the value (deserialize(serialize(v))
       # for a serialized column) or run a coder that rejects it, so those
@@ -581,6 +618,11 @@ module ActiveModel
       # get Attribute::Null, which raises before anything is stored.
       #: (String) { (ActiveModel::Attribute) -> ActiveModel::Attribute } -> ActiveModel::Attribute
       def write(name)
+        # A virtual attribute writes through to the attribute backing it.
+        if virtual = @virtual_resolver&.call(name, self)
+          return yield(virtual)
+        end
+
         index = index_for_name(name)
         attribute = index ? attribute_at(name, index) : Attribute.null(name)
         store(index, yield(attribute))
@@ -714,6 +756,10 @@ module ActiveModel
       @own = own
       @types = types
       @retyped = types.empty? ? nil : {}
+      # +own+ owns the resolver: +shared+ belongs to the class the record is
+      # becoming from, which may synthesize fewer names. It resolves against
+      # this set, which finds the backing attribute on whichever side holds it.
+      @virtual_resolver = own.virtual_resolver
       @to_shared = to_shared_indexes
     end
 
@@ -724,6 +770,10 @@ module ActiveModel
 
     #: (String) -> ActiveModel::Attribute
     def [](name)
+      if virtual = @virtual_resolver&.call(name, self)
+        return virtual
+      end
+
       attribute = set_for(name)[name]
       return attribute unless (type = @types[name]) && shared?(name)
 
@@ -756,14 +806,24 @@ module ActiveModel
 
     #: (String) ?{ (String) -> untyped } -> untyped
     def fetch_value(name, &block)
-      return self[name].value(&block) if @types.key?(name)
-      set_for(name).fetch_value(name, &block)
+      if virtual = @virtual_resolver&.call(name, self)
+        virtual.value(&block)
+      elsif @types.key?(name)
+        self[name].value(&block)
+      else
+        set_for(name).fetch_value(name, &block)
+      end
     end
 
     #: (String) -> untyped
     def fetch_value!(name)
-      return self[name].value! if @types.key?(name)
-      set_for(name).fetch_value!(name)
+      if virtual = @virtual_resolver&.call(name, self)
+        virtual.value!
+      elsif @types.key?(name)
+        self[name].value!
+      else
+        set_for(name).fetch_value!(name)
+      end
     end
 
     #: (Integer) ?{ (String) -> untyped } -> untyped
@@ -801,7 +861,14 @@ module ActiveModel
     #: (String, untyped) -> untyped
     def write_from_user(name, value)
       raise FrozenError, "can't modify frozen attributes" if frozen?
-      set_for(name).write_from_user(name, value)
+
+      # A virtual attribute writes through to the attribute backing it.
+      if virtual = @virtual_resolver&.call(name, self)
+        virtual.with_value_from_user(value)
+        value
+      else
+        set_for(name).write_from_user(name, value)
+      end
     end
 
     #: (String, untyped) -> ActiveModel::Attribute
