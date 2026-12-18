@@ -155,7 +155,7 @@ module ActiveRecord
             # they don't read the new names at their old slots meanwhile.
             @attribute_names_by_slot = attributes_builder.names
 
-            super(attribute_names - attribute_names_with_inherited_methods)
+            super(attribute_names - attribute_names_with_inherited_methods + store_attribute_definitions.keys)
             define_id_value if _has_attribute?("id") && !_has_attribute?("id_value")
           end
 

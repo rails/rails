@@ -85,11 +85,12 @@ module ActiveModel
 
       # +default_keys+ limits which of +default_attributes+ records loaded from
       # the database fall back to (anything responding to <tt>include?</tt>).
-      #: (Hash[String, Type::Value], AttributeSet, untyped) -> void
-      def initialize(types, default_attributes, default_keys)
+      #: (Hash[String, Type::Value], AttributeSet, untyped, ?Class?) -> void
+      def initialize(types, default_attributes, default_keys, virtual_resolver = nil)
         @types = types
         @default_attributes = default_attributes
         @default_keys = default_keys
+        @virtual_resolver = virtual_resolver
         # Rows loaded from the database are laid out with these, so a row has
         # an index for every attribute of the model: the columns first, then
         # the other attributes, then any typed names the defaults lack.
@@ -127,12 +128,12 @@ module ActiveModel
       # #indexes, such as aliases (see #typed_indexes).
       #: (Array[untyped], Hash[String, Integer] | IndexedRow::ExtendedIndexes) -> LazyIndexedAttributeSet
       def build_from_row(row, indexes)
-        LazyIndexedAttributeSet.new(row, indexes, @from_db_context)
+        LazyIndexedAttributeSet.new(row, indexes, @from_db_context, @virtual_resolver)
       end
 
       #: () -> LazyIndexedAttributeSet
       def build_from_initialize
-        LazyIndexedAttributeSet.new(EMPTY_ROW, @indexes, @from_init_context)
+        LazyIndexedAttributeSet.new(EMPTY_ROW, @indexes, @from_init_context, @virtual_resolver)
       end
 
       # Lays +hash+ out like a row loaded from the database: each name at
@@ -166,7 +167,7 @@ module ActiveModel
       def relayout_attributes(attribute_set)
         attributes = IndexedRow::Mutable.new(@indexes)
         attribute_set.each_value { |attribute| attributes[attribute.name] = attribute }
-        AttributeSet.new(attributes)
+        AttributeSet.new(attributes, @virtual_resolver)
       end
 
       # A copy of this builder that uses +types+ (a Hash by name) for the
