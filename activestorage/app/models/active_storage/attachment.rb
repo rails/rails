@@ -67,20 +67,23 @@ class ActiveStorage::Attachment < ActiveStorage::Record
   }) }
 
   # Called by Attached::Changes::CreateOne to handle the upload workflow for
-  # fresh uploads. Processes immediate variants and analyzes from the local io
-  # (avoiding a download round-trip), uploads the blob, then runs the :upload
+  # fresh uploads. Uploads the blob, processes immediate variants and analyzes
+  # from the local io (avoiding a download round-trip), then runs the :upload
   # callbacks.
+  #
+  # The blob is uploaded first because the attachment is already committed:
+  # if processing or analysis raises, the file must still be in the service.
   #
   # For existing blob attachments, the :upload callbacks are run via
   # after_create_commit instead.
   def uploaded(io:)
     blob.local_io = io
 
-    process_immediate_variants_from_io(io)
-    analyze_blob_from_io(io)
-
     io.rewind if io.respond_to?(:rewind)
     blob.upload_without_unfurling(io)
+
+    process_immediate_variants_from_io(io)
+    analyze_blob_from_io(io)
 
     # Persist analysis metadata if the blob was already saved (happens when
     # upload runs in after_commit, after the blob was saved via autosave).

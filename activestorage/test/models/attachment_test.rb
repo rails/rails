@@ -14,6 +14,27 @@ class ExtensionRecordingTransformer < ActiveStorage::Transformers::Transformer #
     end
 end
 
+class FailingTransformer < ActiveStorage::Transformers::Transformer # :nodoc:
+  class Error < StandardError; end
+
+  private
+    def process(file, format:)
+      raise Error
+    end
+end
+
+class FailingAnalyzer < ActiveStorage::Analyzer # :nodoc:
+  class Error < StandardError; end
+
+  def self.accept?(blob)
+    true
+  end
+
+  def metadata
+    raise Error
+  end
+end
+
 class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
 
@@ -279,6 +300,48 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
       "Download should not be called when analyzing from local file"
   ensure
     ActiveStorage::Blob.service.singleton_class.remove_method(:download) if ActiveStorage::Blob.service.respond_to?(:download, true)
+  end
+
+  test "stores the file when an immediate variant fails to process" do
+    ActiveStorage.with(variant_transformer: FailingTransformer) do
+      assert_raises(FailingTransformer::Error) do
+        @user.avatar_with_immediate_variants.attach(
+          io: file_fixture("racecar.jpg").open,
+          filename: "racecar.jpg",
+          content_type: "image/jpeg"
+        )
+      end
+    end
+
+    assert_equal file_fixture("racecar.jpg").binread, @user.reload.avatar_with_immediate_variants.download
+  end
+
+  test "stores the file when analysis from the local file fails" do
+    ActiveStorage.with(analyzers: [ FailingAnalyzer ]) do
+      assert_raises(FailingAnalyzer::Error) do
+        @user.avatar_with_later_analysis.attach(
+          io: file_fixture("racecar.jpg").open,
+          filename: "racecar.jpg",
+          content_type: "image/jpeg"
+        )
+      end
+    end
+
+    assert_equal file_fixture("racecar.jpg").binread, @user.reload.avatar_with_later_analysis.download
+  end
+
+  test "stores every file when an immediate variant of one of them fails to process" do
+    ActiveStorage.with(variant_transformer: FailingTransformer) do
+      assert_raises(FailingTransformer::Error) do
+        @user.highlights_with_immediate_variants.attach(
+          { io: file_fixture("racecar.jpg").open, filename: "racecar.jpg", content_type: "image/jpeg" },
+          { io: file_fixture("image.gif").open, filename: "image.gif", content_type: "image/gif" }
+        )
+      end
+    end
+
+    assert_equal [ file_fixture("racecar.jpg").binread, file_fixture("image.gif").binread ],
+      @user.reload.highlights_with_immediate_variants.map(&:download)
   end
 
   test "enqueues create variants job to delay transformations after attach" do

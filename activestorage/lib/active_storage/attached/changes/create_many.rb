@@ -25,7 +25,16 @@ module ActiveStorage
     end
 
     def upload
-      pending_uploads.each(&:upload)
+      # The attachments are already committed, so one failed upload must not
+      # keep the files after it out of the service.
+      errors = pending_uploads.filter_map do |pending_upload|
+        pending_upload.upload
+        nil
+      rescue => error
+        error
+      end
+
+      raise errors.first if errors.any?
     end
 
     def save
