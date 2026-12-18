@@ -704,7 +704,7 @@ module ActionController
     #
     #     params = ActionController::Parameters.new(comment: { text: "hello" })
     #     params.expect(comment: [:text])
-    #     # => #<ActionController::Parameters { text: "hello" } permitted: true>
+    #     # => #<ActionController::Parameters {"text"=>"hello"} permitted: true>
     #
     #     params = ActionController::Parameters.new(comment: [{ text: "hello" }, { text: "world" }])
     #     params.expect(comment: [:text])
