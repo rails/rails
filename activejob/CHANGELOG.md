@@ -1,3 +1,12 @@
+*   Ignore unrelated jobs with missing records in `assert_enqueued_with` and
+    `assert_performed_with`.
+
+    A job ruled out by its class or an explicit queue, priority, or scheduled
+    time no longer raises a deserialization error when one of its arguments
+    references a deleted record.
+
+    *Andy Wang*
+
 *   Schedule jobs by the calendar when `wait:` is a calendar duration.
 
     `MyJob.set(wait: 1.month).perform_later` converted the wait to the length
