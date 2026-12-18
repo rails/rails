@@ -628,12 +628,11 @@ module ActiveRecord
       end
 
       if updates.is_a?(Hash)
-        if model.locking_enabled? &&
-            updates.keys.none? { |key| (model.attribute_alias(key) || key.to_s) == model.locking_column }
-          attr = table[model.locking_column]
-          updates[attr.name] = _increment_attribute(attr)
-        end
         values = _substitute_values(updates)
+        if model.locking_enabled? && values.none? { |attr, _| attr.name == model.locking_column }
+          attr = table[model.locking_column]
+          values << [attr, _increment_attribute(attr)]
+        end
       else
         values = Arel.sql(model.sanitize_sql_for_assignment(updates, table.name))
       end

@@ -466,7 +466,7 @@ class UpdateAllTest < ActiveRecord::TestCase
       people = Person.where(id: people(:michael, :david, :susan))
       expected = people.pluck(:lock_version)
       expected.map! { |version| version + 1 }
-      people.update_all(updated_at: now)
+      people.update_all({ updated_at: now }.freeze)
 
       assert_equal [now] * 3, people.pluck(:updated_at)
       assert_equal expected, people.pluck(:lock_version)
@@ -475,6 +475,14 @@ class UpdateAllTest < ActiveRecord::TestCase
         david.touch(time: now)
       end
     end
+  end
+
+  def test_update_all_does_not_add_the_locking_column_to_the_given_hash
+    updates = { first_name: "Updated" }
+
+    Person.update_all(updates)
+
+    assert_equal({ first_name: "Updated" }, updates)
   end
 
   def test_update_counters_cares_about_optimistic_locking

@@ -1,3 +1,9 @@
+*   Stop `update_all` from mutating the attributes hash when optimistic locking is enabled.
+
+    Frozen hashes no longer raise `FrozenError`, and the same hash can be reused across models.
+
+    *Daniele Pestilli*
+
 *   Fix the PostgreSQL adapter raising `NoMethodError: undefined method 'add_coder'`
     when it reconnects after `ActiveRecord.default_timezone` changed.
 
