@@ -57,6 +57,30 @@ class ActiveStorage::Service::MirrorServiceTest < ActiveSupport::TestCase
     assert_equal data, @service.download(key)
   end
 
+  class MetadataStore < Hash
+    alias_method :exist?, :key?
+
+    def update_metadata(key, **metadata)
+      fetch(key).replace(metadata)
+    end
+  end
+
+  test "updates metadata on the primary and mirrors that hold the file" do
+    primary, copied, pending = Array.new(3) { MetadataStore.new }
+    primary[@key] = {}
+    copied[@key] = {}
+    service = ActiveStorage::Service::MirrorService.new(primary: primary, mirrors: [ pending, copied ])
+    metadata = { content_type: "text/plain", custom_metadata: { "version" => "2" } }
+
+    assert_notification("service_update_metadata.active_storage", service: "Mirror", key: @key) do
+      service.update_metadata(@key, **metadata)
+    end
+
+    assert_equal metadata, primary.fetch(@key)
+    assert_equal metadata, copied.fetch(@key)
+    assert_empty pending
+  end
+
   test "deleting from all services" do
     @service.delete @key
 
