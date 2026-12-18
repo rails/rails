@@ -1,3 +1,11 @@
+*   Put the `kamal` gem in the `development` group of the `Gemfile` of new applications.
+
+    Kamal is deploy tooling, so it doesn't need to be in the production bundle. Since
+    Kamal 2.13 allows `net-ssh` 8, which depends on the `openssl` gem, building the
+    generated `Dockerfile` failed because the build stage has no OpenSSL headers.
+
+    *Jay Kava*
+
 *   Fix `bin/rails test FILE:LINE` failing when the suite includes tests defined by `eval` or tests without a Ruby source location.
 
     *Andy Wang*
