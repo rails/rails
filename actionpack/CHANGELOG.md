@@ -1,3 +1,11 @@
+*   System Testing: Disable Chrome's back/forward cache by default in system tests.
+
+    Chrome kept the pages of earlier tests alive in its back/forward cache after
+    each `Capybara.reset_sessions!`, with their WebSockets open, until the cache
+    evicted them or the browser quit at the end of the test process.
+
+    *Viktor Schmidt*
+
 *   Report a `SyntaxError` raised during a request as itself.
 
     Previously, the error reporter raised an `ArgumentError` for it, which hid
