@@ -1,3 +1,9 @@
+*   Pass the application to `after_routes_loaded` hooks when the routes are reloaded.
+
+    Code reloads passed the reloader to the hook instead of the application.
+
+    *Aryan Deshmukh*
+
 *   Add `assert_gem`, `assert_gems`, `assert_no_gem`, and `assert_no_gems` to `Rails::Generators::TestCase`
 
     *Sean Doyle*

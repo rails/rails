@@ -340,6 +340,43 @@ class LoadingTest < ActiveSupport::TestCase
     assert_equal "43", last_response.body
   end
 
+  test "after_routes_loaded receives the application on boot and on a reload" do
+    add_to_config <<-RUBY
+      config.enable_reloading = true
+    RUBY
+
+    app_file "config/routes.rb", <<-RUBY
+      Rails.application.routes.draw do
+        get '/c', to: lambda { |env| User.name; [200, {"Content-Type" => "text/plain"}, [$received.join(",")]] }
+      end
+    RUBY
+
+    app_file "config/initializers/after_routes_loaded.rb", <<-RUBY
+      $received = []
+      Rails.configuration.after_routes_loaded do |app|
+        $received << app.equal?(Rails.application)
+      end
+    RUBY
+
+    app_file "app/models/user.rb", <<-MODEL
+      class User
+      end
+    MODEL
+
+    require "rack/test"
+    extend Rack::Test::Methods
+
+    require "#{rails_root}/config/environment"
+
+    get "/c"
+    assert_equal "true", last_response.body
+
+    app_file "db/schema.rb", ""
+
+    get "/c"
+    assert_equal "true,true", last_response.body
+  end
+
   test "routes are only loaded once on boot" do
     add_to_config <<-RUBY
       config.enable_reloading = true
