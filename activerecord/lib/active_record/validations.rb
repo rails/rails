@@ -18,6 +18,7 @@ module ActiveRecord
   class RecordInvalid < ActiveRecordError
     attr_reader :record
 
+    #: (?ActiveRecord::Base?) -> void
     def initialize(record = nil)
       if record
         @record = record

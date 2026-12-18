@@ -37,6 +37,7 @@ module ActiveSupport
   # option(:database, :host, default: -> { "missing" }) # => value of DATABASE__HOST from .env or "missing" if not found
   # ```
   class DotEnvConfiguration < EnvConfiguration
+    #: (String | Pathname) -> void
     def initialize(path)
       @path = path
       reload

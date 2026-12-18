@@ -3,6 +3,7 @@
 module ActiveJob
   # Raised during job payload deserialization when it references an uninitialized job class.
   class UnknownJobClassError < NameError
+    #: (String) -> void
     def initialize(job_class_name)
       super("Failed to instantiate job, class `#{job_class_name}` doesn't exist", job_class_name)
     end

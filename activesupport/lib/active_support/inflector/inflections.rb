@@ -115,6 +115,7 @@ module ActiveSupport
 
       attr_reader :acronyms_camelize_regex, :acronyms_underscore_regex # :nodoc:
 
+      #: () -> void
       def initialize
         @plurals, @singulars, @uncountables, @humans, @acronyms = [], [], Uncountables.new, [], {}
         define_acronym_regex_patterns

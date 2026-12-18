@@ -14,6 +14,7 @@ module ActiveRecord
 
       attr_accessor(*PROPERTIES)
 
+      #: () -> void
       def initialize
         set_defaults
       end

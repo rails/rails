@@ -75,6 +75,7 @@ module ActionDispatch
         attr_reader :routes, :url_helpers_module, :path_helpers_module
         private :routes
 
+        #: () -> void
         def initialize
           @routes = {}
           @path_helpers = Set.new
