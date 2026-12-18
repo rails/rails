@@ -1930,11 +1930,12 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     topic = topic_class.new
     topic.title = "a topic"
     post = post_class.new
-    post.title = "a post"
+    post.public_send(:"#{post_name}=", 1)
 
     assert_equal "a topic", topic.title
-    assert_equal "a post", post.title
-    assert_not post.public_send(:"#{post_name}_changed?")
+    assert_equal 1, post.public_send(post_name)
+    assert_predicate post, :"#{post_name}_changed?"
+    assert_not_predicate post, :title_changed?
     assert_equal topic_class.instance_method(:title=).original_name,
       post_class.instance_method(:"#{post_name}=").original_name
   end
@@ -2177,6 +2178,32 @@ class AttributeMethodsWithDifferentTablesTest < ActiveRecord::TestCase
 
     # Generated after its superclass
     assert_equal "Title", other_subclass.new(title: "Title", extra: "Extra").title
+  end
+
+  test "a superclass's attribute methods generated one at a time use the right attribute for a subclass below an abstract class" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      define_attribute_method :title
+
+      def title
+        super
+      end
+
+      def title=(value)
+        super
+      end
+    end
+    abstract_class = Class.new(superclass) { self.abstract_class = true }
+    subclass = Class.new(abstract_class) { self.table_name = "children" }
+    subclass.define_attribute_methods
+
+    child = subclass.new
+    child.title = "Title"
+    child.extra = "Extra"
+
+    assert_equal "Title", child.title
+    assert_equal "Title", child.read_attribute(:title)
+    assert_equal "Extra", child.read_attribute(:extra)
   end
 
   test "a superclass's overridden reader uses the right attribute after the superclass's columns changed" do

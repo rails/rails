@@ -32,7 +32,7 @@ module ActiveRecord
                 "  @attributes.write_from_user(self.class.attribute_names_by_slot[#{slot}], value)" <<
                 "end"
             end
-            remember_slot_methods_to_switch_to_read_by_name_later(as)
+            remember_slot_methods_to_switch_by_name_later(as)
           end
 
           #: (String, owner: ActiveSupport::CodeGenerator, as: String) -> void

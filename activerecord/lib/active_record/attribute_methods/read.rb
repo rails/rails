@@ -33,7 +33,7 @@ module ActiveRecord
               owner, "_read_attribute_#{slot}", "_read_attribute_at!", nil, slot,
               namespace: :active_record_slot, as: as
             )
-            remember_slot_methods_to_switch_to_read_by_name_later(as)
+            remember_slot_methods_to_switch_by_name_later(as)
           end
 
           #: (String, owner: ActiveSupport::CodeGenerator, as: String) -> void
