@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 class Module
-  # Marks the named method as intended to be redefined, if it exists.
+  # Marks the named method as intended to be redefined, if it is defined in
+  # this module itself.
   # Suppresses the Ruby method redefinition warning. Prefer
   # #redefine_method where possible.
   def silence_redefinition_of_method(method)
-    if method_defined?(method) || private_method_defined?(method)
+    if method_defined?(method, false) || private_method_defined?(method, false)
       # This suppresses the "method redefined" warning; the self-alias
       # looks odd, but means we don't need to generate a unique name
       alias_method method, method
