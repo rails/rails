@@ -837,6 +837,14 @@ module ActiveRecord
         false
       end
 
+      # Can this adapter write an Arel::Nodes::ValuesTable, a table of literal
+      # rows for a query to join against?
+      #
+      #: () -> bool
+      def supports_values_table?
+        false
+      end
+
       #: () -> bool
       def supports_lazy_transactions?
         false

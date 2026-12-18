@@ -8,13 +8,18 @@
     end
     ```
 
-    `eager_load` dropped the `limit`, the `offset` and the scope's `order`
-    from its `LEFT OUTER JOIN`, returning every associated record. With the
-    option it runs the scope once per owner with a `LATERAL` subquery, on
-    adapters that support one (PostgreSQL, MySQL 8.0.14+). Where there is no
-    `LATERAL` subquery to run it in, or the `limit` is one of a
-    `has_many :through` chain, which belongs to the chain rather than to a
-    link of it, it goes on being ignored, and the log says so once.
+    `preload` applied the `LIMIT` to one batched `IN` query covering every
+    owner, so at most that many rows came back in total and most owners ended
+    up with an incomplete or empty target, while `eager_load` dropped the
+    `limit`, the `offset` and the scope's `order` from its `LEFT OUTER JOIN`
+    and returned every associated record. The two disagreed about the same
+    association, and `includes` picked between them on its own.
+
+    With the option both run the scope once per owner with a `LATERAL`
+    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+).
+    Where there is no `LATERAL` subquery to run it in, or the `limit` is one
+    of a `has_many :through` chain, which belongs to the chain rather than to
+    a link of it, it goes on being ignored, and the log says so once.
 
     *Ryuta Kamizono*
 
