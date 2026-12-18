@@ -1,3 +1,26 @@
+*   Add a `key_transform` option to `store` and `store_accessor`.
+
+    A store whose keys are camelCase, or otherwise not spelled the way the
+    accessors are, had no declarative way to say so. Pass `key_transform`
+    anything answering `call` and the key of every accessor the declaration
+    names is passed through it:
+
+    ```ruby
+    class Song < ActiveRecord::Base
+      store :settings, accessors: [:volume_adjustment], coder: JSON,
+        key_transform: ->(key) { key.camelize(:lower) }
+    end
+
+    Song.new(volume_adjustment: 5).settings # => { "volumeAdjustment" => 5 }
+    ```
+
+    This replaces overriding `read_store_attribute` and
+    `write_store_attribute` for the same purpose, which left the generated
+    dirty tracking methods looking up the untransformed key.
+    `volume_adjustment_changed?` now works.
+
+    *Ryuta Kamizono*
+
 *   Respect the executor deadline when acquiring connections and running queries.
 
     Connection checkout waits no longer than what remains of `ActiveSupport.deadline`,
