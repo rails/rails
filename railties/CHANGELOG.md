@@ -1,3 +1,8 @@
+*   Yield the application to `config.after_routes_loaded` on reload, as on the
+    initial route load. Previously, the hook yielded the reloader on reload.
+
+    *Daniel (dB.) Doubrovkine*
+
 *   Add `assert_gem`, `assert_gems`, `assert_no_gem`, and `assert_no_gems` to `Rails::Generators::TestCase`
 
     *Sean Doyle*
