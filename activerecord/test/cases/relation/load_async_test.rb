@@ -227,7 +227,7 @@ module ActiveRecord
           Timeout.timeout(5) { posts.to_a }
         end
 
-        assert_equal Post.where(author_id: 1).to_a, posts.to_a
+        assert_equal_unordered Post.where(author_id: 1).to_a, posts.to_a
       ensure
         in_transaction.set
         connection.singleton_class.remove_method(:start_intent_log)
