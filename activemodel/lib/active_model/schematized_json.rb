@@ -88,17 +88,30 @@ module ActiveModel
           # Types declared by symbol have no default, so they're nulled out.
           defaults = schema.to_h { |key, declaration| [ key.to_s, (declaration unless declaration.is_a?(Symbol)) ] }
 
-          decorate_attributes([attr]) do |_name, cast_type|
+          # Outermost, so the defaults apply to the value a serializer declared after has_json decodes.
+          decorate_attributes([attr], outermost: true) do |_name, cast_type|
+            cast_type = cast_type.cast_type if ActiveModel::SchematizedJson::SchemaDefaultsType === cast_type
             ActiveModel::SchematizedJson::SchemaDefaultsType.new(cast_type, defaults)
           end
 
           define_method(attr) do
-            # Plain Active Model attributes without a default start as nil and skip casting, so load them as if
-            # nothing was stored to pick up the defaults without counting as a change.
-            @attributes.write_from_database(attr_name, nil) if attribute(attr_name).nil?
+            # The attribute's own reader, so an unselected column raises MissingAttributeError.
+            data = super()
+
+            if data.nil?
+              # Plain Active Model attributes without a default start as nil and skip casting, so load them as if
+              # nothing was stored to pick up the defaults without counting as a change. A frozen model can't keep
+              # them, so it reads them frozen.
+              if frozen?
+                data = self.class.type_for_attribute(attr_name).deserialize(nil).freeze
+              else
+                @attributes.write_from_database(attr_name, nil)
+                data = super()
+              end
+            end
 
             # No memoization used in order to stay compatible with #reload (and because it's such a thin accessor).
-            ActiveModel::SchematizedJson::DataAccessor.new(instance_exec(&types), data: attribute(attr_name))
+            ActiveModel::SchematizedJson::DataAccessor.new(instance_exec(&types), data: data)
           end
 
           define_method("#{attr}=") do |data|
@@ -178,9 +191,15 @@ module ActiveModel
 
     # :nodoc:
     class SchemaDefaultsType < ActiveSupport::Delegation::DelegateClass(ActiveModel::Type::Value)
+      alias :cast_type :__getobj__
+
       def initialize(cast_type, defaults)
         super(cast_type)
         @defaults = defaults
+      end
+
+      def with_cast_type(cast_type)
+        self.class.new(cast_type, @defaults)
       end
 
       def cast(value)

@@ -137,6 +137,67 @@ class JsonAttributeTest < ActiveRecord::TestCase
     assert_not_predicate model, :changed?
   end
 
+  def test_has_json_before_serialize
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+
+      has_json :settings, max_invites: 10, greeting: "Hello"
+      serialize :settings, coder: JSON
+    end
+
+    assert_equal 10, klass.new.settings.max_invites
+    assert_equal "Hello", klass.new.settings.greeting
+
+    model = klass.create!
+    @connection.execute("UPDATE #{klass.table_name} SET settings = '{\"max_invites\":5}' WHERE id = #{model.id}")
+    model.reload
+
+    assert_equal 5, model.settings.max_invites
+    assert_equal "Hello", model.settings.greeting
+    assert_not_predicate model, :changed?
+  end
+
+  def test_has_json_before_serialize_in_parent_and_redeclared_in_subclass
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+
+      has_json :settings, max_invites: 10, greeting: "Hello"
+      serialize :settings, coder: JSON
+    end
+
+    child = Class.new(parent) do
+      serialize :settings, coder: JSON
+    end
+
+    model = child.create!(settings: { max_invites: 5 })
+    stored = @connection.select_value("SELECT settings FROM #{child.table_name} WHERE id = #{model.id}")
+
+    assert_equal({ "max_invites" => 5, "greeting" => "Hello" }, JSON.parse(stored))
+    assert_equal 5, model.reload.settings.max_invites
+    assert_equal "Hello", model.settings.greeting
+  end
+
+  def test_has_json_before_attribute_declaration
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+
+      has_json :settings, max_invites: 10, greeting: "Hello"
+      attribute :settings, :json
+    end
+
+    assert_equal 10, klass.new.settings.max_invites
+    assert_equal "Hello", klass.new.settings.greeting
+  end
+
+  def test_has_json_on_partially_selected_record_raises_missing_attribute_error
+    model = JsonDataTypeWithSchema.create!(settings: { max_invites: 99, beta: true })
+    partial = JsonDataTypeWithSchema.select(:id).find(model.id)
+
+    assert_raises(ActiveModel::MissingAttributeError) do
+      partial.settings
+    end
+  end
+
   private
     def column_type
       :string
