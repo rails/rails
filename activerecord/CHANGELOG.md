@@ -6,21 +6,22 @@
 *   Share the compiled code of generated attribute methods across models by
     the attribute's position in the model.
 
-    Readers, dirty tracking methods such as `title_was`, `title?`,
-    `title_before_type_cast` and the other generated attribute methods, except
-    writers, are compiled once per position instead of once per attribute name,
-    which saves memory in applications with many distinct column names.
+    Readers, writers, dirty tracking methods such as `title_was`, `title?`,
+    `title_before_type_cast` and the other generated attribute methods are
+    compiled once per position instead of once per attribute name, which saves
+    memory in applications with many distinct column names.
 
     Backtraces and profiles name these methods after their position:
-    `Post::GeneratedAttributeMethods#_slot_2_was` instead of `body_was`, and
-    `_read_attribute_2` instead of `body` for readers. `Method#original_name`
-    returns that name too.
+    `Post::GeneratedAttributeMethods#_slot_2_was` instead of `body_was`,
+    `_slot_2=` instead of `body=` for writers, and `_read_attribute_2` instead
+    of `body` for readers. `Method#original_name` returns that name too.
 
     Copies made with Ruby's `alias_method` or
-    `define_method(name, instance_method(...))` keep reading the position in
+    `define_method(name, instance_method(...))` keep using the position in
     the model they were copied from, so on a subclass with its own table, or
-    after `reset_column_information`, they can read another attribute. To wrap
-    an attribute, override it and call `super`, or use `alias_attribute`.
+    after `reset_column_information`, they can read or write another
+    attribute. To wrap an attribute, override it and call `super`, or use
+    `alias_attribute`.
 
     *Richard Desmarais*
 
