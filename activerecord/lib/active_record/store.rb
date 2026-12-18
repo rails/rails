@@ -102,14 +102,19 @@ module ActiveRecord
   # end
   # ```
   #
-  # The keys used to access the store can be transformed by the
-  # `read_store_attribute` and `write_store_attribute`
-  # instance methods. For example, to transform snake_case attribute name to
-  # camelCase JSON property names, `camelize` the key, then call `super`:
+  # Transforming store keys
+  # -----------------------
   #
-  #   class Song < ActiveRecord::Base
-  #     store :settings, accessors: [:volume_adjustment]
+  # To use a different key in the stored hash than in the accessor name, override
+  # `read_store_attribute` and `write_store_attribute` on the model. For example,
+  # an accessor named `volume_adjustment` can read and write a JSON key named
+  # `volumeAdjustment`:
   #
+  # ```ruby
+  # class Song < ActiveRecord::Base
+  #   store :settings, accessors: [:volume_adjustment], coder: JSON
+  #
+  #   private
   #     def read_store_attribute(store_attribute, key)
   #       super(store_attribute, key.to_s.camelize(:lower))
   #     end
@@ -117,13 +122,18 @@ module ActiveRecord
   #     def write_store_attribute(store_attribute, key, value)
   #       super(store_attribute, key.to_s.camelize(:lower), value)
   #     end
-  #   end
+  # end
   #
-  #   song = Song.new(settings: { volumeAdjustment: 10 })
-  #   song.volume_adjustment      # => 10
-  #   song.volume_adjustment = 5
-  #   song.volume_adjustment      # => 5
-  #   song.settings               # => { "volumeAdjustment" => 5 }
+  # song = Song.new(settings: { "volumeAdjustment" => 10 })
+  # song.volume_adjustment # => 10
+  # song.volume_adjustment = 5
+  # song.settings # => { "volumeAdjustment" => 5 }
+  # ```
+  #
+  # The generated dirty tracking methods still look up the original key (here,
+  # `volume_adjustment`). To track changes to transformed keys, use the store
+  # column's dirty tracking methods and look up the transformed key in the hashes
+  # they return.
   module Store
     extend ActiveSupport::Concern
 
@@ -250,57 +260,11 @@ module ActiveRecord
     end
 
     private
-      # Read an attribute from the store.
-      #
-      # ==== Parameters
-      #
-      # * `store_attribute` - The column name
-      # * `key` - The string or symbol key to read
-      #
-      # ==== Examples
-      #
-      # Overwrite and call `super` to change how the attribute is read from the store:
-      #
-      #   class Song < ActiveRecord::Base
-      #     store :settings, accessors: [:volume_adjustment]
-      #
-      #     def read_store_attribute(store_attribute, key)
-      #       super(store_attribute, key.to_s.camelize(:lower))
-      #     end
-      #   end
-      #
-      #   song = Song.new(settings: { volumeAdjustment: 10 })
-      #   song.settings               # => { "volumeAdjustment" => 10 }
-      #   song.volume_adjustment      # => 10
       def read_store_attribute(store_attribute, key) # :doc:
         accessor = store_accessor_for(store_attribute)
         accessor.read(self, store_attribute, key)
       end
 
-      # Write to an attribute in the store.
-      #
-      # ==== Parameters
-      #
-      # * `store_attribute` - The column name
-      # * `key` - The string or symbol key to write
-      # * `value` - The value to write
-      #
-      # ==== Examples
-      #
-      # Overwrite and call `super` to change how the attribute is written to the store:
-      #
-      #   class Song < ActiveRecord::Base
-      #     store :settings, accessors: [:volume_adjustment]
-      #
-      #     def write_store_attribute(store_attribute, key, value)
-      #       super(store_attribute, key.to_s.camelize(:lower), value)
-      #     end
-      #   end
-      #
-      #   song = Song.new(settings: {})
-      #   song.settings               # => {}
-      #   song.volume_adjustment = 10
-      #   song.settings               # => { "valueAdjustment" => 10 }
       def write_store_attribute(store_attribute, key, value) # :doc:
         accessor = store_accessor_for(store_attribute)
         accessor.write(self, store_attribute, key, value)

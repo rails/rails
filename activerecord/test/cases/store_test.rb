@@ -434,7 +434,7 @@ class StoreTest < ActiveRecord::TestCase
     end
   end
 
-  test "overrides .read_store_attribute and .write_store_attribute to transform keys" do
+  test "overrides store attribute readers and writers to transform keys" do
     user_with_camelized_store_attributes = Class.new(Admin::User) do
       private
         def read_store_attribute(store_attribute, key)
