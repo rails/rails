@@ -233,20 +233,20 @@ Streams:
 def create
   @post = Post.new(post_params)
 
-  respond_to do |format|
-    if @post.save
+  if @post.save
+    respond_to do |format|
       format.turbo_stream
       format.html { redirect_to @post, status: :see_other }
-    else
-      render :new, status: :unprocessable_entity
     end
+  else
+    render :new, status: :unprocessable_entity
   end
 end
 
 # ...
 ```
 
-This action will render the following Turbo Stream response:
+When the post saves successfully, this action will render the following Turbo Stream response:
 
 ```html
 <turbo-stream action="prepend" target="posts">
@@ -262,6 +262,8 @@ This action will render the following Turbo Stream response:
 </turbo-stream>
 ```
 
+NOTE: On validation failure, Turbo form submissions also accept HTML, so the action can render `new.html.erb` with a 422 status to display the errors. On a successful HTML submission, the 303 (See Other) redirect tells the client to follow up with a GET request.
+
 The above approach is useful when defining multiple Turbo Streams.
 Alternatively, you can render a single Turbo Stream action within your
 controller:
@@ -270,8 +272,8 @@ controller:
 def create
   @post = Post.new(post_params)
 
-  respond_to do |format|
-    if @post.save
+  if @post.save
+    respond_to do |format|
       format.turbo_stream do
         # Renders:
         # <turbo-stream action="prepend" target="posts">
@@ -282,9 +284,9 @@ def create
         render turbo_stream: turbo_stream.prepend("posts", helpers.tag.h2(@post.title))
       end
       format.html { redirect_to @post, status: :see_other }
-    else
-      render :new, status: :unprocessable_entity
     end
+  else
+    render :new, status: :unprocessable_entity
   end
 end
 ```
