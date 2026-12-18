@@ -308,6 +308,12 @@ module ActionDispatch
       assert_equal 400, wrapper.status_code
     end
 
+    test "#status_code returns 503 for ActiveSupport::Deadline::Exceeded" do
+      exception = ActiveSupport::Deadline::Exceeded.new
+      wrapper = ExceptionWrapper.new(@cleaner, exception)
+      assert_equal 503, wrapper.status_code
+    end
+
     test "#rescue_response? returns false for an exception that's not in rescue_responses" do
       exception = RuntimeError.new
       wrapper = ExceptionWrapper.new(@cleaner, exception)

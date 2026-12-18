@@ -1,3 +1,19 @@
+*   Add `ActiveSupport::Deadline` and `ActiveSupport.deadline`.
+
+    When the executor is given a timeout, `ActiveSupport.deadline` returns the
+    deadline of the current unit of work, which clients can use to shorten
+    their own timeouts:
+
+    ```ruby
+    http.read_timeout = ActiveSupport.deadline.clamp(5)
+    ```
+
+    `RedisCacheStore` and `MemCacheStore` respect it, and raise
+    `ActiveSupport::Deadline::Exceeded` once it is past. Every error raised
+    because a deadline was exceeded includes `ActiveSupport::Deadline::Error`.
+
+    *Jean Boussier*
+
 *   Event subscribers can define `needs_source_location?` to skip capturing the
     caller's source location.
 

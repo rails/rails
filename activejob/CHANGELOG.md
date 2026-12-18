@@ -1,3 +1,9 @@
+*   Add `config.active_job.execution_timeout` to set a cooperative deadline for each job.
+
+    See `ActiveSupport.deadline`.
+
+    *Jean Boussier*
+
 *   Fix `assert_enqueued_with` and `assert_performed_with` matching a job
     scheduled a whole second away from the given `at:` time.
 

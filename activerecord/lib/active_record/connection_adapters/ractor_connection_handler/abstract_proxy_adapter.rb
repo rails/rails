@@ -261,8 +261,8 @@ module ActiveRecord
             false
           end
 
-          def build_retry_budget(allow_retry:, reconnectable:)
-            super(allow_retry: false, reconnectable: false)
+          def build_retry_budget(allow_retry:, reconnectable:, **)
+            super(allow_retry: false, reconnectable: false, **)
           end
 
           def arel_visitor

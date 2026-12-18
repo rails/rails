@@ -347,6 +347,75 @@ module ApplicationTests
       assert Rails.app.reloader.name.starts_with?("ActiveSupport::Reloader(#<AppTemplate::Application:")
     end
 
+    test "Rails.app executor is the ActiveSupport executor" do
+      app "development"
+
+      assert_same Rails.app.executor, ActiveSupport.executor
+    end
+
+    test "requests and jobs have no deadline by default" do
+      app "development"
+
+      assert_nil Rails.app.config.action_dispatch.request_timeout
+      assert_nil ActiveJob.execution_timeout
+      Rails.app.executor.wrap do
+        assert_same ActiveSupport::Deadline::Null, ActiveSupport.deadline
+      end
+    end
+
+    test "config.action_dispatch.request_timeout sets the deadline of requests" do
+      app_file "app/controllers/deadlines_controller.rb", <<-RUBY
+        class DeadlinesController < ActionController::Base
+          def show
+            render plain: ActiveSupport.deadline.remaining.to_s
+          end
+        end
+      RUBY
+
+      add_to_config <<-RUBY
+        config.action_dispatch.request_timeout = 5
+        routes.prepend do
+          get "/deadline", to: "deadlines#show"
+        end
+      RUBY
+
+      app "development"
+
+      get "/deadline"
+      assert_operator Float(last_response.body), :<=, 5
+      Rails.app.executor.wrap do
+        assert_same ActiveSupport::Deadline::Null, ActiveSupport.deadline
+      end
+    end
+
+    test "config.active_job.execution_timeout sets the deadline of jobs" do
+      app_file "app/jobs/deadline_job.rb", <<-RUBY
+        class DeadlineJob < ActiveJob::Base
+          singleton_class.attr_accessor :remaining
+
+          def perform
+            self.class.remaining = ActiveSupport.deadline.remaining
+          end
+        end
+      RUBY
+
+      add_to_config <<-RUBY
+        config.active_job.execution_timeout = 5
+      RUBY
+
+      app "development"
+
+      assert_equal 5, ActiveJob.execution_timeout
+      ActiveJob::Base.execute(DeadlineJob.new.serialize)
+      assert_operator DeadlineJob.remaining, :<=, 5
+
+      DeadlineJob.remaining = nil
+      Rails.application.reloader.wrap do
+        ActiveJob::Base.execute(DeadlineJob.new.serialize)
+      end
+      assert_operator DeadlineJob.remaining, :<=, 5
+    end
+
     test "config.enable_reloading is !config.cache_classes" do
       app "development"
 

@@ -580,20 +580,21 @@ module ActiveRecord
 
       def rollback
         if materialized? || @begin_sent
-          connection.rollback_db_transaction unless @state.invalidated?
-          connection.reset_isolation_level if isolation_level && materialized?
+          unless @state.invalidated?
+            connection.rollback_db_transaction
+            connection.reset_isolation_level if isolation_level && materialized?
+          end
         end
         @state.full_rollback!
         @instrumenter.finish(:rollback) if materialized? && @instrumenter.started?
       end
 
       def commit
-        if materialized? || @begin_sent
-          connection.commit_db_transaction
-          connection.reset_isolation_level if isolation_level && materialized?
-        end
+        connection.commit_db_transaction if materialized? || @begin_sent
         @state.full_commit!
         @instrumenter.finish(:commit) if materialized?
+        # Once committed, so that its failure cannot get the transaction rolled back.
+        connection.reset_isolation_level if isolation_level && materialized?
       end
 
       private
@@ -730,6 +731,10 @@ module ActiveRecord
         !@committing_dirty && !aborted? && @stack.none?(&:dirty?)
       end
 
+      def abandon!(error)
+        @stack.first&.invalidate!(error)
+      end
+
       def abort!(error)
         # When only RestartParentTransactions sit below the first transaction
         # that ran queries, rolling it back restarts the database transaction,
@@ -824,7 +829,13 @@ module ActiveRecord
         @connection.lock.synchronize do
           transaction ||= @stack.last
           begin
-            transaction.rollback
+            begin
+              transaction.rollback
+            rescue DeadlineExceededError => error
+              transaction.invalidate!(error)
+              @connection.abandon_connection(error)
+              transaction.rollback
+            end
           ensure
             @stack.pop if @stack.last == transaction
           end
@@ -894,9 +905,14 @@ module ActiveRecord
       def raise_if_aborted # :nodoc:
         return unless aborted?
 
+        cause = @stack.find(&:invalidated?).invalidated_by
+        if cause.is_a?(DeadlineExceededError)
+          raise DeadlineExceededError, "The database already rolled back this transaction", cause: cause
+        end
+
         raise ActiveRecord::TransactionAborted.new(
           "The database already rolled back this transaction", connection_pool: @connection.pool
-        ), cause: @stack.find(&:invalidated?).invalidated_by
+        ), cause: cause
       end
 
       private
