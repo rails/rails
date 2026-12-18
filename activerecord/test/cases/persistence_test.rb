@@ -593,10 +593,39 @@ class PersistenceTest < ActiveRecord::TestCase
   def test_becomes_preserve_mark_for_destruction
     topic = topics(:first)
     topic.mark_for_destruction
-    assert_predicate topic, :marked_for_destruction?
+    assert_true topic.marked_for_destruction?
 
     reply = topic.becomes(Reply)
-    assert_predicate reply, :marked_for_destruction?
+    assert_true reply.marked_for_destruction?
+  end
+
+  def test_becomes_preserves_readonly
+    topic = topics(:first)
+    topic.readonly!
+
+    reply = topic.becomes(Reply)
+    assert_true reply.readonly?
+    assert_raises(ActiveRecord::ReadOnlyRecord) { reply.save }
+  end
+
+  def test_becomes_preserves_strict_loading
+    developer = Developer.find(developers(:david).id)
+    developer.strict_loading!
+
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub, :strict_loading?
+    assert_predicate sub, :strict_loading_all?
+
+    developer.strict_loading!(true, mode: :n_plus_one_only)
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub, :strict_loading?
+    assert_predicate sub, :strict_loading_n_plus_one_only?
+
+    SubDeveloper.with(strict_loading_by_default: true) do
+      developer.strict_loading!(false)
+      sub = developer.becomes(SubDeveloper)
+      assert_not_predicate sub, :strict_loading?
+    end
   end
 
   def test_becomes_initializes_missing_attributes
@@ -1016,7 +1045,7 @@ class PersistenceTest < ActiveRecord::TestCase
   def test_delete
     topic = Topic.find(1)
     assert_equal topic, topic.delete, "topic.delete did not return self"
-    assert_predicate topic, :frozen?, "topic not frozen after delete"
+    assert_true topic.frozen?, "topic not frozen after delete"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
@@ -1042,14 +1071,14 @@ class PersistenceTest < ActiveRecord::TestCase
   def test_destroy
     topic = Topic.find(1)
     assert_equal topic, topic.destroy, "topic.destroy did not return self"
-    assert_predicate topic, :frozen?, "topic not frozen after destroy"
+    assert_true topic.frozen?, "topic not frozen after destroy"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
   def test_destroy!
     topic = Topic.find(1)
     assert_equal topic, topic.destroy!, "topic.destroy! did not return self"
-    assert_predicate topic, :frozen?, "topic not frozen after destroy!"
+    assert_true topic.frozen?, "topic not frozen after destroy!"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
@@ -1108,50 +1137,50 @@ class PersistenceTest < ActiveRecord::TestCase
   def test_delete_new_record
     client = Client.new(name: "37signals")
     client.delete
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
   def test_delete_record_with_associations
     client = Client.find(3)
     client.delete
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_kind_of Firm, client.firm
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
   def test_destroy_new_record
     client = Client.new(name: "37signals")
     client.destroy
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
   def test_destroy_record_with_associations
     client = Client.find(3)
     client.destroy
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_kind_of Firm, client.firm
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 

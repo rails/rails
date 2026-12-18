@@ -139,6 +139,10 @@ module ActiveRecord
 
               if scope_chain_item == chain_head.scope
                 scope.merge! item.except(:where, :includes, :unscope, :order)
+              elsif item.distinct_on_values.any?
+                # The scope of a middle association is joined in, where
+                # DISTINCT ON would pick from the joined rows.
+                raise ArgumentError, "Cannot load the association '#{chain_head.name}' through '#{reflection.name}', its scope uses distinct_on. Use preload instead."
               elsif !item.references_values.empty?
                 item.joins_values = item.joins_values.reject { |join| redundant_join?(item, chain, join) }
                 scope.merge! item.only(:joins, :left_outer_joins)
@@ -163,13 +167,16 @@ module ActiveRecord
 
           chain.first.keep_owner_conditions(scope, key_clause, fixed_clause)
 
-          # The STI type conditions of the other klasses in the chain, added
-          # after the association scope like the target klass's one from
-          # `klass.unscoped`, so that the association scope doesn't remove them.
+          # The STI type condition of the target klass is in `klass.unscoped`,
+          # which the association scope may remove with `unscope`. Those of the
+          # other klasses in the chain are added after the association scope, so
+          # that its conditions on the inheritance column don't replace them, and
+          # are removed by its `unscope` the same way.
+          chain.first.keep_sti_type_condition(scope, scope.model, scope.table)
           chain.drop(1).each do |reflection|
             klass = reflection.klass
             if klass.finder_needs_type_condition?
-              scope._where!(klass.send(:type_condition, reflection.aliased_table))
+              reflection.add_sti_type_condition(scope, klass, reflection.aliased_table)
             end
           end
 

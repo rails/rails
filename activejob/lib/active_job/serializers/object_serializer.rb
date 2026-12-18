@@ -30,6 +30,7 @@ module ActiveJob
         delegate :serialize?, :serialize, :deserialize, to: :instance
       end
 
+      #: () -> void
       def initialize
         super
         @template = { Serializers::OBJECT_SERIALIZER_KEY => self.class.name }.freeze

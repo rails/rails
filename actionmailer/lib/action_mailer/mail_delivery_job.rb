@@ -21,6 +21,10 @@ module ActionMailer
 
     def perform(mailer, mail_method, delivery_method, args:, kwargs: nil, params: nil)
       mailer_class = params ? mailer.constantize.with(params) : mailer.constantize
+      if kwargs.nil? && args.last.is_a?(ActiveJob::Arguments::KeywordArguments)
+        # enqueued by a release that sent the keyword arguments as the last of args
+        *args, kwargs = args
+      end
       message = if kwargs
         mailer_class.public_send(mail_method, *args, **kwargs)
       else

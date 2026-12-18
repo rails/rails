@@ -39,6 +39,7 @@ module ActiveSupport
       # Shared queue distributor - workers compete for tests (work stealing).
       # Internal/testing helper; not exposed as a public distribution mode.
       class SharedQueueDistributor < TestDistributor
+        #: () -> void
         def initialize
           @queue = Queue.new
         end
@@ -55,6 +56,7 @@ module ActiveSupport
           @queue.clear
         end
 
+        #: () -> bool
         def pending?
           !@queue.empty?
         end

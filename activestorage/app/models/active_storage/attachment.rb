@@ -184,7 +184,9 @@ class ActiveStorage::Attachment < ActiveStorage::Record
     end
 
     def analyze_blob_later
-      blob.analyze_later unless blob.analyzed? || skip_later_analysis?
+      return if blob.analyzed? || blob.analysis_requested || skip_later_analysis?
+
+      blob.analysis_requested = true if blob.analyze_later
     end
 
     def analyze_blob_from_io(io)
@@ -212,7 +214,7 @@ class ActiveStorage::Attachment < ActiveStorage::Record
       named_variants.each do |_variant_name, named_variant|
         next unless named_variant.process(record) == :immediately
 
-        blob.variant(named_variant.transformations).processed
+        blob.variant(named_variant.transformations_for(record)).processed
       end
 
       io.rewind if io.respond_to?(:rewind)
@@ -230,9 +232,9 @@ class ActiveStorage::Attachment < ActiveStorage::Record
         case named_variant.process(record)
         when :immediately
           # Skip if already processed from local io in uploaded()
-          immediate_variants << named_variant.transformations unless immediate_variants_processed
+          immediate_variants << named_variant.transformations_for(record) unless immediate_variants_processed
         when :later
-          later_variants << named_variant.transformations
+          later_variants << named_variant.transformations_for(record)
         end
       end
 
@@ -263,7 +265,7 @@ class ActiveStorage::Attachment < ActiveStorage::Record
         named_variants.fetch(variant_name) do
           record_model_name = record.to_model.model_name.name
           raise ArgumentError, "Cannot find variant :#{variant_name} for #{record_model_name}##{name}"
-        end.transformations
+        end.transformations_for(record)
       else
         transformations
       end

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "minitest/mock"
 require_relative "common"
 require_relative "channel_prefix"
 
@@ -141,6 +142,21 @@ class RedisAdapterTest::ConnectorDefaultID < ActionCable::TestCase
     cable_config.merge(id: connection_id)
   end
 
+  def expected_pool
+    { size: 5, timeout: 5 }
+  end
+
+  test "configures the connection pool" do
+    pool = nil
+    new_pool = ConnectionPool.method(:new)
+
+    ConnectionPool.stub(:new, ->(**options, &block) { pool = options; new_pool.call(**options, &block) }) do
+      @adapter.send(:redis_connection)
+    end
+
+    assert_equal expected_pool, pool
+  end
+
   test "sets connection id for connection" do
     client = @adapter.send(:redis_connection)
     if connection_id.nil?
@@ -178,6 +194,40 @@ class RedisAdapterTest::ConnectorWithExcluded < RedisAdapterTest::ConnectorDefau
 
   def expected_connection
     super.except(:adapter, :channel_prefix)
+  end
+end
+
+class RedisAdapterTest::ConnectorPool < RedisAdapterTest::ConnectorDefaultID
+  def cable_config
+    super.merge(pool: { size: 1, timeout: 0.1 })
+  end
+
+  def expected_pool
+    { size: 1, timeout: 0.1 }
+  end
+
+  test "waits for a connection as long as the configured timeout" do
+    pool = @adapter.send(:redis_connection)
+
+    pool.with do
+      error = assert_raises(RedisClient::CheckoutTimeoutError) do
+        Thread.new do
+          Thread.current.report_on_exception = false
+          pool.with { }
+        end.value
+      end
+      assert_match "Waited 0.1 sec", error.message
+    end
+  end
+end
+
+class RedisAdapterTest::ConnectorPartialPool < RedisAdapterTest::ConnectorDefaultID
+  def cable_config
+    super.merge(pool: { size: 10 })
+  end
+
+  def expected_pool
+    { size: 10, timeout: 5 }
   end
 end
 
@@ -306,6 +356,14 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
     end
   end
 
+  # Drops what the posted work raises, as the server's thread pool does.
+  class DroppingExecutor < InlineExecutor
+    def post(task = nil, &block)
+      super
+    rescue StandardError
+    end
+  end
+
   test "an in-flight subscription confirmation is delivered after a reconnect" do
     events = Queue.new
     listener = ActionCable::SubscriptionAdapter::Redis::Listener.new(
@@ -426,23 +484,37 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
     assert_match "Still trying to reconnect after 12 attempts, every 30s or so", log.string.lines.last
   end
 
-  test "the listener logs once when it reconnects" do
+  test "the listener resets reconnect backoff only after Redis acknowledges the internal subscription" do
     log = StringIO.new
     events = Queue.new
-    pubsub = RecordingPubSub.new(events)
+    delays = Queue.new
+    pubsub = IdlePubSub.new(events)
     listener = ActionCable::SubscriptionAdapter::Redis::Listener.new(
       FakeAdapter.new(FakeConnection.new(pubsub), logger: Logger.new(log)), { reconnect_attempts: 0 }, InlineExecutor.new
     )
 
-    listener.add_subscriber("channel", ->(_message) { }, nil)
-    2.times { pubsub.commands.pop(timeout: 2) }
+    listener.stub(:rand, 0.5) do
+      listener.stub(:wait_to_reconnect, ->(delay) { delays << delay }) do
+        listener.add_subscriber("channel", ->(_message) { }, nil)
+        assert pubsub.idle.pop(timeout: 2), "the listener did not reach the event loop"
 
-    events << :drop
-    2.times { pubsub.commands.pop(timeout: 3) }
+        [1, 2, 4].each do |expected_delay|
+          events << :drop
+          assert_equal expected_delay, delays.pop(timeout: 2)
+          assert pubsub.idle.pop(timeout: 2), "the listener did not reach the event loop after reconnect"
+        end
+        assert_no_match "Reconnected to Redis", log.string
 
-    assert_equal 1, log.string.scan("Reconnected to Redis after 1 attempts.").size
-  ensure
-    listener.instance_variable_get(:@thread)&.kill&.join
+        events << ["subscribe", INTERNAL_CHANNEL, 1]
+        assert pubsub.idle.pop(timeout: 2), "the listener did not process the internal subscription acknowledgement"
+        assert_equal 1, log.string.scan("Reconnected to Redis after 3 attempts.").size
+
+        events << :drop
+        assert_equal 1, delays.pop(timeout: 2)
+      ensure
+        listener.instance_variable_get(:@thread)&.kill&.join
+      end
+    end
   end
 
   test "shutdown wakes up a listener waiting to reconnect" do
@@ -720,6 +792,95 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
     listener.instance_variable_get(:@thread)&.kill
   end
 
+  test "a subscribe written to a dropped connection is sent again and confirmed once the listener reconnects" do
+    listener, pubsub, events = build_idle_listener(executor: DroppingExecutor.new)
+    listener.add_subscriber("other channel", ->(_message) { }, nil)
+    pubsub.idle.pop
+
+    # The connection drops as add_channel writes its SUBSCRIBE, so the
+    # listener's read raises too.
+    pubsub.define_singleton_method(:call) do |*command|
+      if command == ["subscribe", "channel"]
+        events << :drop
+        raise RedisClient::ConnectionError, "connection dropped"
+      end
+      super(*command)
+    end
+
+    confirmed = Concurrent::Event.new
+    listener.add_subscriber("channel", ->(_message) { }, -> { confirmed.set })
+
+    wait_for(message: "the listener did not subscribe to the channel again") do
+      pubsub.commands.include?(["subscribe", "other channel", "channel"])
+    end
+    events << ["subscribe", "channel", 2]
+
+    assert confirmed.wait(2), "the subscription was never confirmed"
+  ensure
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  test "a subscribe whose write times out is forgotten and its channel added again by the next subscriber" do
+    listener, pubsub, events = build_idle_listener(executor: DroppingExecutor.new)
+    listener.add_subscriber("other channel", ->(_message) { }, nil)
+    pubsub.idle.pop
+
+    # The write times out, but the connection stays open, so the listener
+    # doesn't reconnect.
+    failed = false
+    pubsub.define_singleton_method(:call) do |*command|
+      if command == ["subscribe", "channel"] && !failed
+        failed = true
+        raise RedisClient::WriteTimeoutError, "Waited 1 seconds"
+      end
+      super(*command)
+    end
+
+    confirmed = []
+    received = []
+    listener.add_subscriber("channel", ->(message) { received << [:first, message] }, -> { confirmed << :first })
+    listener.add_subscriber("channel", ->(message) { received << [:second, message] }, -> { confirmed << :second })
+
+    assert_includes pubsub.commands, ["subscribe", "channel"]
+    events << ["subscribe", "channel", 2]
+    events << ["message", "channel", "hello"]
+    wait_for(message: "the listener did not deliver the broadcast") { received.any? }
+
+    assert_equal [:second], confirmed
+    assert_equal [[:second, "hello"]], received
+  ensure
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  test "a queued subscribe that raises as the listener connects is sent again once it reconnects" do
+    gate = Queue.new
+    listener, pubsub, events = build_idle_listener(gate: gate, executor: DroppingExecutor.new)
+
+    # The connection stays open, so only the error raised while the listener
+    # sends the queued SUBSCRIBE makes it reconnect.
+    failed = false
+    pubsub.define_singleton_method(:call) do |*command|
+      if command == ["subscribe", "channel"] && !failed
+        failed = true
+        raise RedisClient::WriteTimeoutError, "Waited 1 seconds"
+      end
+      super(*command)
+    end
+
+    confirmed = Concurrent::Event.new
+    listener.add_subscriber("channel", ->(_message) { }, -> { confirmed.set })
+    2.times { gate << :connect }
+
+    wait_for(message: "the listener did not subscribe to the channel again") do
+      pubsub.commands.include?(["subscribe", "channel"])
+    end
+    events << ["subscribe", "channel", 1]
+
+    assert confirmed.wait(2), "the subscription was never confirmed"
+  ensure
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
   test "shutdown returns when the listener's read times out before Redis answers its unsubscribe" do
     listener, pubsub, events = build_idle_listener
     listener.add_subscriber("channel", ->(_message) { }, nil)
@@ -776,12 +937,52 @@ class RedisAdapterTest::ListenerReconnection < ActionCable::TestCase
     listener.instance_variable_get(:@thread)&.kill
   end
 
+  test "a subscriber added to a channel that had one when the listener was shut down is not confirmed" do
+    listener, pubsub, events = build_idle_listener
+    first = ->(_message) { }
+    listener.add_subscriber("channel", first, nil)
+    pubsub.idle.pop
+    thread = listener.instance_variable_get(:@thread)
+
+    stopping = Thread.new { listener.shutdown }
+    wait_for(message: "shutdown did not unsubscribe") { pubsub.commands.include?(["unsubscribe"]) }
+    events << ["unsubscribe", "channel", 0]
+    assert stopping.join(2), "shutdown did not return"
+
+    # The channel still has its first subscriber, so SubscriberMap skips
+    # add_channel and confirms the second one itself.
+    confirmed = false
+    listener.add_subscriber("channel", ->(_message) { }, -> { confirmed = true })
+
+    assert_not confirmed, "a subscriber was confirmed after the shutdown"
+
+    listener.remove_subscriber("channel", first)
+    assert_not_predicate thread, :alive?
+  ensure
+    stopping&.kill
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
+  test "a second subscriber added to a channel after a shutdown that found no listener is not confirmed" do
+    listener, _pubsub, _events = build_idle_listener
+    listener.shutdown
+
+    listener.add_subscriber("channel", ->(_message) { }, nil)
+    confirmed = false
+    listener.add_subscriber("channel", ->(_message) { }, -> { confirmed = true })
+
+    assert_not confirmed, "a subscriber was confirmed after the shutdown"
+    assert_nil listener.instance_variable_get(:@thread), "a listener started after the shutdown"
+  ensure
+    listener.instance_variable_get(:@thread)&.kill
+  end
+
   private
-    def build_idle_listener(gate: nil, reconnect_attempts: 1)
+    def build_idle_listener(gate: nil, reconnect_attempts: 1, executor: InlineExecutor.new)
       events = Queue.new
       pubsub = IdlePubSub.new(events)
       listener = ActionCable::SubscriptionAdapter::Redis::Listener.new(
-        FakeAdapter.new(FakeConnection.new(pubsub), gate: gate), { reconnect_attempts: reconnect_attempts }, InlineExecutor.new
+        FakeAdapter.new(FakeConnection.new(pubsub), gate: gate), { reconnect_attempts: reconnect_attempts }, executor
       )
       [listener, pubsub, events]
     end

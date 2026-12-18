@@ -16,6 +16,7 @@ class ActiveStorage::Filename
     end
   end
 
+  #: (String) -> void
   def initialize(filename)
     @filename = filename
   end

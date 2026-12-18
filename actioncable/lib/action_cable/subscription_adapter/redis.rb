@@ -15,7 +15,8 @@ module ActionCable
       # different Redis library than the redis gem. This is needed, for example, when
       # using Makara proxies for distributed Redis.
       cattr_accessor :redis_connector, default: ->(config) do
-        config = config.except(:adapter, :channel_prefix)
+        pool = { size: 5, timeout: 5 }.merge(config.fetch(:pool, {}))
+        config = config.except(:adapter, :channel_prefix, :pool)
         config[:id] = "ActionCable-PID-#{$$}" unless config.key?(:id)
 
         redis_config = if config.key?(:sentinels)
@@ -23,7 +24,7 @@ module ActionCable
         else
           ::RedisClient.config(**config)
         end
-        redis_config.new_pool
+        redis_config.new_pool(**pool)
       end
 
       def initialize(*)
@@ -129,10 +130,6 @@ module ActionCable
               @subscription_lock.synchronize do
                 return if @stopping
 
-                logger&.info "Reconnected to Redis after #{@reconnect_attempt} attempts." if @reconnect_attempt > 0
-                @reconnect_attempt = 0
-                @reconnect_delay = nil
-
                 pubsub_client.call("subscribe", INTERNAL_CHANNEL)
                 @subscribed_client = pubsub_client
 
@@ -147,9 +144,16 @@ module ActionCable
             until @stopping
               type, chan, message = pubsub_client.next_event(60)
               case type
-              when "subscribe", "psubscribe"
+              when "subscribe"
                 # `add_channel` appends to the same list under the lock.
                 callbacks = @subscription_lock.synchronize do
+                  # A successful write is not a subscription acknowledgement.
+                  if chan == INTERNAL_CHANNEL
+                    logger&.info "Reconnected to Redis after #{@reconnect_attempt} attempts." if @reconnect_attempt > 0
+                    @reconnect_attempt = 0
+                    @reconnect_delay = nil
+                  end
+
                   if pending = @subscribe_callbacks[chan]
                     acknowledged = pending.shift
                     @subscribe_callbacks.delete(chan) if pending.empty?
@@ -157,9 +161,9 @@ module ActionCable
                   end
                 end
                 Array(callbacks).each { |callback| @executor.post(&callback) }
-              when "message", "pmessage"
+              when "message"
                 broadcast(chan, message)
-              when "unsubscribe", "punsubscribe"
+              when "unsubscribe"
                 if message == 0
                   @subscription_lock.synchronize do
                     @subscribed_client = nil
@@ -197,6 +201,12 @@ module ActionCable
             thread.join
           end
 
+          def add_subscriber(channel, subscriber, on_success)
+            # Once shut down, nothing listens, so a subscriber added to a channel
+            # that still has one is not confirmed either.
+            super(channel, subscriber, on_success && -> { on_success.call unless @stopping })
+          end
+
           def add_channel(channel, on_success)
             @subscription_lock.synchronize do
               # Once shut down, the listener isn't started or replaced again,
@@ -207,7 +217,22 @@ module ActionCable
 
               ensure_listener_running
               @subscribe_callbacks[channel] << on_success
-              when_connected { @subscribed_client.call("subscribe", channel) }
+              begin
+                when_connected { @subscribed_client.call("subscribe", channel) }
+              rescue RedisClient::TimeoutError
+                # The connection is still open, so the listener doesn't
+                # reconnect and nothing sends the SUBSCRIBE again. Take the
+                # confirmation back and raise, so the subscriber is forgotten
+                # and the channel's next subscriber adds it again.
+                @subscribe_callbacks[channel].pop
+                @subscribe_callbacks.delete(channel) if @subscribe_callbacks[channel].empty?
+                raise
+              rescue RedisClient::ConnectionError
+                # A dropped connection makes the listener's next read raise too.
+                # Once it reconnects, it subscribes again to every channel that
+                # has a subscriber. A SUBSCRIBE queued until the listener
+                # connects still raises in the listener, which reconnects.
+              end
             end
           end
 

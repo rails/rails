@@ -149,6 +149,7 @@ module ActionText
       try(:metadata) || {}
     end
 
+    #: () -> bool
     def previewable_attachable?
       false
     end

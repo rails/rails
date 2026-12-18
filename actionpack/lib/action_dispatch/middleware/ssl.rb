@@ -94,7 +94,7 @@ module ActionDispatch
       else
         ActionDispatch.deprecator.warn(<<~MSG.squish)
           The `ssl_default_redirect_status:` argument of `ActionDispatch::SSL` is
-          deprecated and will be removed in Rails 9.0. To redirect non-GET/HEAD
+          deprecated and will be removed in Rails 8.3. To redirect non-GET/HEAD
           requests with the default 308 status, stop passing the argument, or set
           `config.action_dispatch.ssl_default_redirect_status = 308`.
         MSG

@@ -107,6 +107,7 @@ module ActiveRecord
         @uses_transaction.concat methods.map(&:to_s)
       end
 
+      #: (Symbol | String) -> bool
       def uses_transaction?(method)
         @uses_transaction = [] unless defined?(@uses_transaction)
         @uses_transaction.include?(method.to_s)

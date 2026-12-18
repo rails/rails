@@ -85,10 +85,6 @@ module ActionCable
     module Streams
       extend ActiveSupport::Concern
 
-      included do
-        on_unsubscribe :stop_all_streams
-      end
-
       # Start streaming from the named `broadcasting` pubsub queue. Optionally, you
       # can pass a `callback` that'll be used instead of the default of just
       # transmitting the updates straight to the subscriber. Pass `coder:
@@ -105,7 +101,7 @@ module ActionCable
 
         # Build a stream handler by wrapping the user-provided callback with a decoder
         # or defaulting to a JSON-decoding retransmitter.
-        handler = worker_pool_stream_handler(broadcasting, callback || block, coder: coder)
+        handler = build_stream_handler(broadcasting, callback || block, coder: coder)
         streams[broadcasting] = handler
 
         pubsub.subscribe(broadcasting, handler, lambda do
@@ -168,7 +164,7 @@ module ActionCable
 
         # Always wrap the outermost handler to invoke the user handler on the worker
         # pool rather than blocking the event loop.
-        def worker_pool_stream_handler(broadcasting, user_handler, coder: nil)
+        def build_stream_handler(broadcasting, user_handler, coder: nil)
           handler = stream_handler(broadcasting, user_handler, coder: coder)
 
           if user_handler
@@ -183,7 +179,6 @@ module ActionCable
         # May be overridden to add instrumentation, logging, specialized error handling,
         # or other forms of handler decoration.
         #
-        # TODO: Tests demonstrating this.
         def stream_handler(broadcasting, user_handler, coder: nil)
           if user_handler
             stream_decoder user_handler, coder: coder
@@ -194,15 +189,28 @@ module ActionCable
 
         # May be overridden to change the default stream handling behavior which decodes
         # JSON and transmits to the client.
-        #
-        # TODO: Tests demonstrating this.
-        #
-        # TODO: Room for optimization. Update transmit API to be coder-aware so we can
-        # no-op when pubsub and connection are both JSON-encoded. Then we can skip
-        # decode+encode if we're just proxying messages.
         def default_stream_handler(broadcasting, coder:)
+          # Channels that override transmit get every broadcast through it, decoded
+          # for each subscriber.
+          if !coder && method(:transmit).owner == ActionCable::Channel::Base
+            return broadcast_stream_handler(broadcasting)
+          end
+
           coder ||= ActiveSupport::JSON
           stream_transmitter stream_decoder(coder: coder), broadcasting: broadcasting
+        end
+
+        # Transmits like the default stream handler, with the same debug log and
+        # `transmit.action_cable` event, but decodes a broadcast once and encodes it
+        # once per channel identifier rather than once per subscriber.
+        def broadcast_stream_handler(broadcasting)
+          via = "streamed from #{broadcasting}"
+
+          SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new do |message|
+            instrument_transmit(message.decoded, via) do
+              connection.raw_transmit message.encoded_for(@identifier)
+            end
+          end
         end
 
         def stream_decoder(handler = nil, coder:)

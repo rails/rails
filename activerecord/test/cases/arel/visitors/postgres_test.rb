@@ -249,7 +249,7 @@ module Arel
         manager.returning @table[:id]
 
         assert_like %{
-          UPDATE "users" SET "name" = 'hello' FROM CROSS JOIN "posts" RETURNING "users"."id"
+          UPDATE "users" SET "name" = 'hello' FROM INNER JOIN "posts" RETURNING "users"."id"
         }, compile(manager.ast)
       end
 

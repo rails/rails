@@ -95,9 +95,6 @@ module ActiveRecord
         (configuration_hash[:min_connections] || 0).to_i
       end
 
-      alias :pool :max_connections
-      deprecate pool: :max_connections, deprecator: ActiveRecord.deprecator
-
       def min_threads
         (configuration_hash[:min_threads] || 0).to_i
       end

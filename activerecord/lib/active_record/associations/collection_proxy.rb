@@ -891,6 +891,8 @@ module ActiveRecord
       # person.pets.count  # => 0
       # person.pets.empty? # => true
       # ```
+      #
+      #: () -> bool
       def empty?
         @association.empty?
       end
@@ -997,6 +999,8 @@ module ActiveRecord
       # person.pets.include?(Pet.find(20)) # => true
       # person.pets.include?(Pet.find(21)) # => false
       # ```
+      #
+      #: (top) -> bool
       def include?(record)
         !!@association.include?(record)
       end
@@ -1212,27 +1216,27 @@ module ActiveRecord
       end
 
       def insert(...) # :nodoc:
-        bulk_write(:insert) { scope.insert(...) }
+        scope.insert(...).tap { reset }
       end
 
       def insert_all(...) # :nodoc:
-        bulk_write(:insert_all) { scope.insert_all(...) }
+        scope.insert_all(...).tap { reset }
       end
 
       def insert!(...) # :nodoc:
-        bulk_write(:insert!) { scope.insert!(...) }
+        scope.insert!(...).tap { reset }
       end
 
       def insert_all!(...) # :nodoc:
-        bulk_write(:insert_all!) { scope.insert_all!(...) }
+        scope.insert_all!(...).tap { reset }
       end
 
       def upsert(...) # :nodoc:
-        bulk_write(:upsert) { scope.upsert(...) }
+        scope.upsert(...).tap { reset }
       end
 
       def upsert_all(...) # :nodoc:
-        bulk_write(:upsert_all) { scope.upsert_all(...) }
+        scope.upsert_all(...).tap { reset }
       end
 
       delegate_methods = [
@@ -1265,22 +1269,6 @@ module ActiveRecord
 
         def exec_queries
           load_target
-        end
-
-        def bulk_write(method)
-          if @association&.target&.any? { |r| r.new_record? }
-            association_name = @association.reflection.name
-            ActiveRecord.deprecator.warn(<<~MSG)
-              Using #{method} on association #{association_name} with unpersisted records
-              is deprecated and will be removed in Rails 8.2.
-              The unpersisted records will be lost after this operation.
-              Please either persist your records first or store them separately before
-              calling #{method}.
-            MSG
-            yield
-          else
-            yield.tap { reset }
-          end
         end
     end
   end

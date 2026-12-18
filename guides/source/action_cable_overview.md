@@ -689,6 +689,11 @@ class ChatChannel < ApplicationCable::Channel
 end
 ```
 
+NOTE: Broadcasts are delivered to subscribers concurrently, so Action Cable
+doesn't guarantee their order: two broadcasts to the same stream can arrive out
+of order. If your application depends on the order of messages, include a
+sequence number in each message and order them on the client.
+
 As an alternative to broadcasting data to a stream, you can
 [`transmit`](https://api.rubyonrails.org/classes/ActionCable/Channel/Base.html#method-i-transmit)
 a message to a single specific client subscribed to a channel instance:
@@ -748,6 +753,10 @@ consumer.subscriptions.create(
   }
 )
 ```
+
+NOTE: `perform` sets the `action` property of the data object to the first
+argument (`"speak"` in this example). This overwrites any existing value for
+that key. Use a different key, such as `user_action`, for your own data.
 
 #### Handling Exceptions
 
@@ -1047,6 +1056,22 @@ production:
 You can optionally define a `channel_prefix` to avoid channel name collisions
 when using the same Redis server for multiple applications.
 
+Broadcasts go through a pool of Redis connections. By default it holds up to 5
+connections, and a broadcast waits up to 5 seconds for one to be free before it
+raises. Set its `size` and `timeout` with the `pool` option, for example when
+more threads than that broadcast at once, as in a job worker:
+
+```yaml#6-8
+# config/cable.yml
+
+production:
+  adapter: redis
+  url: redis://redis.infra.local:6379/1
+  pool:
+    size: 10
+    timeout: 5
+```
+
 The Redis adapter supports SSL/TLS connections:
 
 ```yaml#5,7,8
@@ -1261,6 +1286,24 @@ ActionCable.logger.enabled = true
 ```
 
 You can use this logger in your own client-side channels as well.
+
+### Client-side Subscribe Cooldown
+
+Action Cable's server handles each connection's commands in the order they
+arrive. A server that may handle them out of order could run an `unsubscribe`
+after a later `subscribe` to the same channel, leaving the client connected to
+a subscription the server dropped. For such a server, the JavaScript library can
+hold back a `subscribe` for a while after an `unsubscribe` of the same channel:
+
+```js
+// app/javascript/application.js
+
+import * as ActionCable from '@rails/actioncable'
+
+ActionCable.Subscriptions.subscribeCooldownInterval = 250 // milliseconds
+```
+
+The default is `0`, which sends the `subscribe` right away.
 
 ### Log Tags
 

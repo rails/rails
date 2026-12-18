@@ -16,6 +16,7 @@ class PostgresqlByteaTest < ActiveRecord::PostgreSQLTestCase
       @connection.create_table("bytea_data_type") do |t|
         t.binary "payload"
         t.binary "serialized"
+        t.binary "chunks", array: true
       end
     end
     @column = ByteaDataType.columns_hash["payload"]
@@ -99,6 +100,36 @@ class PostgresqlByteaTest < ActiveRecord::PostgreSQLTestCase
     record = ByteaDataType.create(payload: data)
     assert_not_predicate record, :new_record?
     assert_equal(data, record.payload)
+  end
+
+  def test_write_array
+    chunks = ["\x00\xFF{one}".b, "two, \"three\"".b, "", nil]
+    record = ByteaDataType.create!(chunks: chunks)
+
+    assert_equal chunks, record.reload.chunks
+    assert_equal record, ByteaDataType.find_by(chunks: chunks)
+
+    record.update!(chunks: ["\\x00".b])
+    assert_equal ["\\x00".b], record.reload.chunks
+  end
+
+  def test_write_array_without_prepared_statements
+    chunks = ["\x00\xFF{one}".b, "two, \"three\"".b, "", nil]
+
+    @connection.unprepared_statement do
+      record = ByteaDataType.create!(chunks: chunks)
+
+      assert_equal chunks, record.reload.chunks
+      assert_equal record, ByteaDataType.find_by(chunks: chunks)
+    end
+  end
+
+  def test_array_via_to_sql
+    chunks = ["'\u001F\\".b, "\x00".b]
+    record = ByteaDataType.create!(chunks: chunks)
+    sql = ByteaDataType.where(chunks: chunks).select(:id).to_sql
+
+    assert_equal [[record.id]], @connection.query_rows(sql, nil)
   end
 
   def test_via_to_sql

@@ -9,18 +9,23 @@ module ActiveStorage
   class Analyzer
     attr_reader :blob
 
-    # Implement this method in a concrete subclass. Have it return true when given a blob from which
+    # Implement this method in a concrete subclass. Have it return `true` when given a blob from which
     # the analyzer can extract metadata.
+    #
+    #: (ActiveStorage::Blob) -> bool
     def self.accept?(blob)
       false
     end
 
     # Implement this method in concrete subclasses. It will determine if blob analysis
     # should be done in a job or performed inline. By default, analysis is enqueued in a job.
+    #
+    #: () -> bool
     def self.analyze_later?
       true
     end
 
+    #: (ActiveStorage::Blob) -> void
     def initialize(blob)
       @blob = blob
     end

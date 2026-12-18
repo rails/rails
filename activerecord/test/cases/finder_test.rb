@@ -1160,23 +1160,6 @@ class FinderTest < ActiveRecord::TestCase
     assert_match(/Relation has no order values/, error.message)
   end
 
-  # TODO: Remove this test when we remove the deprecated `raise_on_missing_required_finder_order_columns`
-  def test_first_without_order_columns_and_raise_on_missing_required_finder_order_columns_disabled
-    raise_on_missing_required_finder_order_columns_before = ActiveRecord.raise_on_missing_required_finder_order_columns
-    ActiveRecord.raise_on_missing_required_finder_order_columns = false
-
-    assert_nil Edge.primary_key
-    assert_nil Edge.implicit_order_column
-    assert_nil Edge.query_constraints_list
-    assert_nothing_raised do
-      assert_deprecated(/Calling order dependent finder methods/, ActiveRecord.deprecator) do
-        Edge.all.first
-      end
-    end
-  ensure
-    ActiveRecord.raise_on_missing_required_finder_order_columns = raise_on_missing_required_finder_order_columns_before
-  end
-
   def test_first_with_at_least_primary_key
     ordered_edge = Class.new(Edge) do
       self.primary_key = "source_id"
@@ -1212,24 +1195,6 @@ class FinderTest < ActiveRecord::TestCase
       Edge.all.last
     end
     assert_match(/Relation has no order values/, error.message)
-  end
-
-  # TODO: Remove this test when we remove `raise_on_missing_required_finder_order_columns`
-  def test_last_without_order_columns_and_raise_on_missing_required_finder_order_columns_disabled
-    raise_on_missing_required_finder_order_columns_before = ActiveRecord.raise_on_missing_required_finder_order_columns
-    ActiveRecord.raise_on_missing_required_finder_order_columns = false
-
-    assert_nil Edge.primary_key
-    assert_nil Edge.implicit_order_column
-    assert_nil Edge.query_constraints_list
-    error = assert_raises(ActiveRecord::IrreversibleOrderError) do
-      assert_deprecated(/Calling order dependent finder methods/, ActiveRecord.deprecator) do
-        Edge.all.last
-      end
-    end
-    assert_match(/Relation has no order values/, error.message)
-  ensure
-    ActiveRecord.raise_on_missing_required_finder_order_columns = raise_on_missing_required_finder_order_columns_before
   end
 
   def test_last_with_at_least_primary_key
@@ -1414,9 +1379,9 @@ class FinderTest < ActiveRecord::TestCase
     assert_raise(ActiveModel::MissingAttributeError) { topic.title? }
     assert_nil topic.read_attribute("title")
     assert_equal "David", topic.author_name
-    assert_not topic.attribute_present?("title")
-    assert_not topic.attribute_present?(:title)
-    assert topic.attribute_present?("author_name")
+    assert_false topic.attribute_present?("title")
+    assert_false topic.attribute_present?(:title)
+    assert_true topic.attribute_present?("author_name")
     assert_respond_to topic, "author_name"
   end
 

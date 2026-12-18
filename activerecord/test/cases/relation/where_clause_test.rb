@@ -312,6 +312,12 @@ class ActiveRecord::Relation
       assert_equal expected, h
     end
 
+    test "to_h for a table skips equalities on expressions" do
+      where_clause = WhereClause.new([table["name"].lower.eq("sean"), table["id"].eq(1)])
+
+      assert_equal({ "id" => 1 }, where_clause.to_h(table.name))
+    end
+
     private
       def table
         Arel::Table.new(name: "table")

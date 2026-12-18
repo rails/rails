@@ -9,6 +9,8 @@ module ActiveRecord
   module Calculations
     COUNT_COLUMN_ALIAS = Arel.sql("count_column", retryable: true).freeze # :nodoc:
     SUBQUERY_FOR_COUNT_ALIAS = Arel.sql("subquery_for_count", retryable: true).freeze # :nodoc:
+    AGGREGATE_FUNCTION = /\b(?:COUNT|SUM|AVG|MIN|MAX|TOTAL|GROUP_CONCAT|\w+_AGG|JSON_ARRAYAGG|JSON_OBJECTAGG|BOOL_AND|BOOL_OR|BIT_AND|BIT_OR|BIT_XOR|EVERY|STDDEV\w*|VAR_POP|VAR_SAMP|VARIANCE)\s*\(/i # :nodoc:
+    private_constant :AGGREGATE_FUNCTION
 
     class ColumnAliasTracker # :nodoc:
       def initialize(connection)
@@ -234,12 +236,7 @@ module ActiveRecord
       end
 
       if distinct_on_values.any?
-        # Group the rows DISTINCT ON keeps, not the rows it picks them from.
-        relation = except(:group, :having).distinct_on_subquery
-        relation.group_values = group_values
-        relation.having_clause = having_clause
-        relation.async! if @async
-        relation.calculate(operation, column_name)
+        distinct_on_aggregation.calculate(operation, column_name)
       elsif has_include?(column_name)
         relation = apply_join_dependency
 
@@ -326,7 +323,9 @@ module ActiveRecord
         end
       end
 
-      if has_include?(column_names.first)
+      if distinct_on_values.any? && column_names.any? { |column_name| aggregate_function?(column_name) }
+        distinct_on_aggregation.pluck(*column_names)
+      elsif has_include?(column_names.first)
         relation = apply_join_dependency
         relation.pluck(*column_names)
       else
@@ -379,6 +378,11 @@ module ActiveRecord
         return @async ? Promise::Complete.new(result) : result
       end
 
+      if distinct_on_values.any? && column_names.any? { |column_name| aggregate_function?(column_name) }
+        # Limit the aggregated rows, not the rows DISTINCT ON keeps.
+        return distinct_on_aggregation.pick(*column_names)
+      end
+
       limit(1).pluck(*column_names).then(&:first)
     end
 
@@ -419,6 +423,30 @@ module ActiveRecord
       end
 
     private
+      def aggregate_function?(column_name)
+        case column_name
+        when Arel::Nodes::Count, Arel::Nodes::Sum, Arel::Nodes::Avg, Arel::Nodes::Min, Arel::Nodes::Max
+          true
+        when Arel::Nodes::NamedFunction
+          AGGREGATE_FUNCTION.match?("#{column_name.name}(")
+        when Arel::Nodes::As
+          aggregate_function?(column_name.left)
+        when String
+          AGGREGATE_FUNCTION.match?(column_name)
+        else
+          false
+        end
+      end
+
+      def distinct_on_aggregation
+        # Group the rows DISTINCT ON keeps, not the rows it picks them from.
+        relation = except(:group, :having).distinct_on_subquery
+        relation.group_values = group_values
+        relation.having_clause = having_clause
+        relation.async! if @async
+        relation
+      end
+
       def all_attributes?(column_names)
         (column_names.map(&:to_s) - model.attribute_names - model.attribute_aliases.keys).empty?
       end

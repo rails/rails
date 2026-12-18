@@ -891,7 +891,7 @@ class AttachmentUpload {
   }
   start() {
     return new Promise(((resolve, reject) => {
-      this.directUpload.create(((error, attributes) => this.directUploadDidComplete(error, attributes, resolve, reject)));
+      this.directUpload.create(((error, blob) => this.directUploadDidComplete(error, blob, resolve, reject)));
       this.dispatch("start");
     }));
   }
@@ -949,15 +949,23 @@ class AttachmentUpload {
       return 3e3 + fileSize / MB * 50;
     }
   }
-  directUploadDidComplete(error, attributes, resolve, reject) {
+  directUploadDidComplete(error, blob, resolve, reject) {
     if (error) {
       this.dispatchError(error, reject);
     } else {
-      resolve({
-        sgid: attributes.attachable_sgid,
-        url: this.createBlobUrl(attributes.signed_id, attributes.filename)
+      const attributes = {
+        sgid: blob.attachable_sgid,
+        url: this.createBlobUrl(blob.signed_id, blob.filename)
+      };
+      if (this.attachment && typeof this.attachment.setAttributes === "function") {
+        this.attachment.setAttributes(attributes);
+      }
+      this.dispatch("success", {
+        blob: blob,
+        hiddenInput: this.hiddenInput
       });
       this.dispatch("end");
+      resolve(attributes);
     }
   }
   createBlobUrl(signedId, filename) {
@@ -978,6 +986,9 @@ class AttachmentUpload {
     if (!event.defaultPrevented) {
       reject(error);
     }
+  }
+  get hiddenInput() {
+    return this.element.inputElement;
   }
   get directUploadUrl() {
     return this.element.dataset.directUploadUrl;
@@ -1009,7 +1020,7 @@ addEventListener("trix-attachment-add", (event => {
     const upload = new AttachmentUpload(attachment, target, attachment.file);
     const onProgress = event => attachment.setUploadProgress(event.detail.progress);
     target.addEventListener("direct-upload:progress", onProgress);
-    upload.start().then((attributes => attachment.setAttributes(attributes))).catch((error => alert(error))).finally((() => target.removeEventListener("direct-upload:progress", onProgress)));
+    upload.start().catch((error => alert(error))).finally((() => target.removeEventListener("direct-upload:progress", onProgress)));
   }
 }));
 

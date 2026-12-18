@@ -21,6 +21,7 @@ module ActionDispatch
       "ActionController::InvalidAuthenticityToken"         => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
       "ActionController::InvalidCrossOriginRequest"        => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
       "ActionDispatch::Http::Parameters::ParseError"       => :bad_request,
+      "ActionDispatch::RemoteIp::IpSpoofAttackError"       => :bad_request,
       "ActionController::BadRequest"                       => :bad_request,
       "ActionController::ParameterMissing"                 => :bad_request,
       "ActionController::TooManyRequests"                  => :too_many_requests,
@@ -60,10 +61,12 @@ module ActionDispatch
       @backtrace = nil
     end
 
+    #: () -> bool
     def routing_error?
       @exception.is_a?(ActionController::RoutingError)
     end
 
+    #: () -> bool
     def template_error?
       @exception.is_a?(ActionView::Template::Error)
     end
@@ -80,6 +83,7 @@ module ActionDispatch
       @exception.failures
     end
 
+    #: () -> bool
     def has_corrections?
       @exception.respond_to?(:original_message) && @exception.respond_to?(:corrections)
     end
@@ -183,6 +187,7 @@ module ActionDispatch
       ActionDispatch::Response.rack_status_code(rescue_responses[class_name])
     end
 
+    #: (ActionDispatch::Request) -> bool
     def show?(request)
       # We're treating `nil` as "unset", and we want the default setting to be `:all`.
       # This logic should be extracted to `env_config` and calculated once.
@@ -198,6 +203,7 @@ module ActionDispatch
       end
     end
 
+    #: () -> bool
     def rescue_response?
       self.class.rescue_responses.key?(exception.class.name)
     end

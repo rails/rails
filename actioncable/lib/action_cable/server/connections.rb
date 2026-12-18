@@ -28,17 +28,6 @@ module ActionCable
         connections_map.delete connection.object_id
       end
 
-      # WebSocket connection implementations differ on when they'll mark a connection
-      # as stale. We basically never want a connection to go stale, as you then can't
-      # rely on being able to communicate with the connection. To solve this, a 3
-      # second heartbeat runs on all connections. If the beat fails, we automatically
-      # disconnect.
-      def setup_heartbeat_timer
-        @heartbeat_timer ||= executor.timer(BEAT_INTERVAL) do
-          executor.post { each_connection(&:beat) }
-        end
-      end
-
       def open_connections_statistics
         each_connection.map(&:statistics)
       end

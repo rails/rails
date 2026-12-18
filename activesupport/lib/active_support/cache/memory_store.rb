@@ -123,6 +123,8 @@ module ActiveSupport
           start_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
           cleanup
           instrument(:prune, target_size, from: @cache_size) do
+            return if @cache_size <= target_size
+
             keys = synchronize { @data.keys }
             keys.each do |key|
               delete_entry(key, **options)

@@ -152,8 +152,8 @@ module ActiveRecord
 
           IntegerKeysBase.connected_to(shard: 1) do
             assert_includes IntegerKeysBase.lease_connection.select_value("SELECT file FROM pragma_database_list;"), "primary_shard_one.sqlite3"
-            assert IntegerKeysBase.connected_to?(role: :writing, shard: 1)
-            assert_not IntegerKeysBase.connected_to?(role: :writing, shard: 0)
+            assert_true IntegerKeysBase.connected_to?(role: :writing, shard: 1)
+            assert_false IntegerKeysBase.connected_to?(role: :writing, shard: 0)
           end
 
           IntegerKeysBase.connected_to(role: :reading, shard: 1) do
@@ -193,37 +193,37 @@ module ActiveRecord
 
           ActiveRecord::Base.connected_to(role: :reading, shard: :default) do
             assert_equal :reading, ActiveRecord::Base.current_role
-            assert ActiveRecord::Base.connected_to?(role: :reading, shard: :default)
-            assert_not ActiveRecord::Base.connected_to?(role: :writing, shard: :default)
-            assert_not ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
-            assert_not ActiveRecord::Base.connected_to?(role: :reading, shard: :shard_one)
+            assert_true ActiveRecord::Base.connected_to?(role: :reading, shard: :default)
+            assert_false ActiveRecord::Base.connected_to?(role: :writing, shard: :default)
+            assert_false ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
+            assert_false ActiveRecord::Base.connected_to?(role: :reading, shard: :shard_one)
             assert_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
           end
 
           ActiveRecord::Base.connected_to(role: :writing, shard: :default) do
             assert_equal :writing, ActiveRecord::Base.current_role
-            assert ActiveRecord::Base.connected_to?(role: :writing, shard: :default)
-            assert_not ActiveRecord::Base.connected_to?(role: :reading, shard: :default)
-            assert_not ActiveRecord::Base.connected_to?(role: :reading, shard: :shard_one)
-            assert_not ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
+            assert_true ActiveRecord::Base.connected_to?(role: :writing, shard: :default)
+            assert_false ActiveRecord::Base.connected_to?(role: :reading, shard: :default)
+            assert_false ActiveRecord::Base.connected_to?(role: :reading, shard: :shard_one)
+            assert_false ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
             assert_not_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
           end
 
           ActiveRecord::Base.connected_to(role: :reading, shard: :shard_one) do
             assert_equal :reading, ActiveRecord::Base.current_role
-            assert ActiveRecord::Base.connected_to?(role: :reading, shard: :shard_one)
-            assert_not ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
-            assert_not ActiveRecord::Base.connected_to?(role: :writing, shard: :default)
-            assert_not ActiveRecord::Base.connected_to?(role: :reading, shard: :default)
+            assert_true ActiveRecord::Base.connected_to?(role: :reading, shard: :shard_one)
+            assert_false ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
+            assert_false ActiveRecord::Base.connected_to?(role: :writing, shard: :default)
+            assert_false ActiveRecord::Base.connected_to?(role: :reading, shard: :default)
             assert_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
           end
 
           ActiveRecord::Base.connected_to(role: :writing, shard: :shard_one) do
             assert_equal :writing, ActiveRecord::Base.current_role
-            assert ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
-            assert_not ActiveRecord::Base.connected_to?(role: :reading, shard: :shard_one)
-            assert_not ActiveRecord::Base.connected_to?(role: :reading, shard: :default)
-            assert_not ActiveRecord::Base.connected_to?(role: :writing, shard: :default)
+            assert_true ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
+            assert_false ActiveRecord::Base.connected_to?(role: :reading, shard: :shard_one)
+            assert_false ActiveRecord::Base.connected_to?(role: :reading, shard: :default)
+            assert_false ActiveRecord::Base.connected_to?(role: :writing, shard: :default)
             assert_not_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
           end
         ensure

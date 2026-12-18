@@ -14,6 +14,7 @@ class DistinctOnTest < ActiveRecord::TestCase
     self.table_name = "authors"
     has_many :first_post_of_each_type, -> { order(:type, :id).distinct_on(:type) }, class_name: "Post", foreign_key: :author_id
     has_many :post_of_each_type, -> { distinct_on(:type) }, class_name: "Post", foreign_key: :author_id
+    has_many :comments_on_first_posts, through: :first_post_of_each_type, source: :comments
   end
 
   def setup
@@ -49,11 +50,77 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal ["id", "author_id"], Post.select(:id, :author_id).order(:author_id).distinct_on(:author_id).first.attributes.keys
   end
 
+  def test_distinct_on_with_several_columns_in_one_string
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    expected = relation.select(:id, :title).map(&:attributes)
+    quoted_columns = ["posts.id", "posts.title"].map { |column| Post.lease_connection.quote_table_name(column) }
+
+    assert_equal expected, relation.select("id, title").map(&:attributes)
+    assert_equal expected, relation.select("posts.id,posts.title").map(&:attributes)
+    assert_equal expected, relation.select(quoted_columns.join(", ")).map(&:attributes)
+    assert_equal expected.map(&:values), relation.pluck(Arel.sql("id, title"))
+  end
+
+  def test_distinct_on_with_several_expressions_in_one_string
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    quoted_alias = Post.lease_connection.quote_column_name("a,b")
+    post = relation.select("id, COALESCE(title, body) AS heading, 'c,d' AS #{quoted_alias}").first
+
+    assert_equal ["id", "heading", "a,b"], post.attributes.keys
+    assert_equal [relation.first.title, "c,d"], [post.heading, post["a,b"]]
+  end
+
+  def test_distinct_on_with_several_columns_in_one_string_argument
+    relation = Post.order(:author_id, :type, :id)
+
+    assert_equal relation.distinct_on(:author_id, :type).ids, relation.distinct_on("author_id, type").ids
+  end
+
   def test_distinct_on_with_aliased_select
     post = Post.select(:author_id, "title AS heading").order(:author_id, :id).distinct_on(:author_id).first
 
     assert_not post.has_attribute?(:title)
     assert_equal Post.order(:author_id, :id).first.title, post.heading
+  end
+
+  def test_distinct_on_with_select_aliases_and_expressions
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    quoted_alias = Post.lease_connection.quote_column_name("a b")
+    post = relation.select("title heading, CAST(id AS CHAR(10)), body AS #{quoted_alias}").first
+
+    assert_equal Post.select("title heading, CAST(id AS CHAR(10)), body AS #{quoted_alias}").first.attributes.keys, post.attributes.keys
+    assert_equal [relation.first.title, relation.first.body], [post.heading, post["a b"]]
+  end
+
+  def test_distinct_on_with_expression_aliases_without_as
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    is_post = "CASE WHEN type = 'Post' THEN 1 ELSE 0 END"
+
+    assert_equal relation.select("id, LOWER(title) AS lt").map(&:attributes), relation.select("id, LOWER(title) lt").map(&:attributes)
+    assert_equal relation.select("id, #{is_post} AS is_post").map(&:attributes), relation.select("id, #{is_post} is_post").map(&:attributes)
+    assert_equal relation.select("id, #{is_post} AS is_post").map(&:attributes), relation.select("id, case when type = 'Post' then 1 else 0 end is_post").map(&:attributes)
+  end
+
+  def test_distinct_on_with_star_from_a_subquery_raises_error
+    relation = Post.from(Post.select(:id, :author_id), :posts).order(:author_id, :id).distinct_on(:author_id)
+
+    if Post.lease_connection.visitor.send(:emulate_distinct_on?, relation.arel.ast)
+      error = assert_raises(ArgumentError) { relation.to_a }
+      assert_match(/select the columns explicitly/, error.message)
+      assert_raises(ArgumentError) { relation.select("*").to_a }
+      assert_raises(ArgumentError) { relation.select("posts.*").to_a }
+    else
+      assert_equal relation.select(:id, :author_id).map(&:attributes), relation.map(&:attributes)
+    end
+
+    assert_equal relation.select(:id, :author_id).map(&:id), Post.order(:author_id, :id).distinct_on(:author_id).ids
+  end
+
+  def test_distinct_on_with_table_star_select
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+
+    assert_equal relation.map(&:attributes), relation.select("posts.*").map(&:attributes)
+    assert_equal Post.column_names + ["one"], relation.select("posts.*, 1 AS one").first.attributes.keys
   end
 
   def test_distinct_on_with_limit_and_offset
@@ -64,6 +131,18 @@ class DistinctOnTest < ActiveRecord::TestCase
 
   def test_pluck_with_distinct_on
     assert_equal Post.distinct.pluck(:author_id).sort, Post.order(:author_id, :id).distinct_on(:author_id).pluck(:author_id)
+  end
+
+  def test_pluck_and_pick_aggregates_with_distinct_on
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids
+
+    assert_equal [ids.size], relation.pluck(Arel.sql("COUNT(*)"))
+    assert_equal [[ids.size, ids.max]], relation.pluck(Arel.sql("COUNT(*)"), Arel.sql("MAX(posts.id)"))
+    assert_equal ids.max, relation.pick(Arel.sql("MAX(posts.id)"))
+    assert_equal ids.min, relation.pick(Post.arel_table[:id].minimum)
+    assert_equal relation.to_a.group_by(&:type).transform_values(&:size).sort,
+      relation.group(:type).pluck(:type, Arel.sql("COUNT(*)")).sort
   end
 
   def test_count_with_distinct_on
@@ -96,12 +175,27 @@ class DistinctOnTest < ActiveRecord::TestCase
       Post.order(:author_id, :id).merge(Post.distinct_on(:author_id)).to_a
   end
 
+  def test_merge_distinct_on_of_another_model
+    comments = Comment.joins(:post).merge(Post.order(:type).distinct_on(:type)).order(:id)
+    expected = Comment.joins(:post).order("posts.type", :id).to_a.uniq { |comment| comment.post.type }
+
+    assert_equal expected, comments.to_a
+  end
+
   def test_unscope_distinct_on
     assert_equal Post.count, Post.order(:author_id, :id).distinct_on(:author_id).unscope(:distinct_on).to_a.size
   end
 
   def test_distinct_on_cannot_be_combined_with_distinct
     assert_raises(ArgumentError) { Post.distinct.distinct_on(:author_id).to_a }
+  end
+
+  def test_distinct_on_with_lock_raises_error
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+
+    assert_raises(ArgumentError, match: /Cannot combine lock with distinct_on/) { relation.lock.to_a }
+    assert_raises(ArgumentError, match: /Cannot combine lock with distinct_on/) { relation.lock(true).first }
+    assert_raises(ArgumentError, match: /Cannot combine lock with distinct_on/) { relation.reverse_order.lock.to_a }
   end
 
   def test_distinct_on_with_delete_all_raises_error
@@ -120,6 +214,16 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_raises(ActiveRecord::ActiveRecordError) { Topic.order(:author_name, :id).distinct_on(:author_name).touch_all }
     assert_raises(ActiveRecord::ActiveRecordError) { relation.update_counters(tags_count: 1) }
     assert_not_equal "Updated", posts(:thinking).reload.title
+  end
+
+  def test_distinct_on_rows_with_delete_all_and_update_all_raises_error
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+
+    assert_no_difference("Post.count") do
+      assert_raises(ActiveRecord::ActiveRecordError, match: "delete_all doesn't support distinct_on") { relation.reverse_order.delete_all }
+      assert_raises(ActiveRecord::ActiveRecordError, match: "delete_all doesn't support distinct_on") { relation.in_batches(use_ranges: true).delete_all }
+    end
+    assert_raises(ActiveRecord::ActiveRecordError, match: "update_all doesn't support distinct_on") { relation.in_batches(of: 1).update_all(title: "Updated") }
   end
 
   def test_include_with_distinct_on
@@ -168,6 +272,77 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert_equal ids, relation.in_batches(of: 2, load: true).flat_map { |batch| batch.map(&:id) }
   end
 
+  def test_in_batches_with_distinct_on_destroy_destroys_only_the_kept_rows
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids.sort
+    other_ids = Post.where.not(id: ids).ids.sort
+
+    assert_equal ids.size, relation.in_batches(of: 1).destroy_all
+    assert_equal other_ids, Post.ids.sort
+  end
+
+  def test_find_each_with_distinct_on_destroy_destroys_only_the_kept_rows
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids.sort
+    other_ids = Post.where.not(id: ids).ids.sort
+
+    assert_equal ids, relation.find_each(batch_size: 1).map(&:destroy).map(&:id)
+    assert_equal other_ids, Post.ids.sort
+  end
+
+  def test_find_each_with_distinct_on_and_writes_to_the_distinct_on_column
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids.sort
+
+    assert_equal ids, relation.find_each(batch_size: 1).map { |post| post.update_column(:author_id, 99) && post.id }
+    assert_equal ids, Post.where(author_id: 99).ids.sort
+  end
+
+  def test_find_each_with_distinct_on_and_writes_in_descending_order
+    relation = Post.order(:author_id, id: :desc).distinct_on(:author_id)
+    ids = relation.ids.sort
+
+    assert_equal ids.reverse, relation.find_each(batch_size: 1, order: :desc).map { |post| post.update_column(:author_id, 99) && post.id }
+    assert_equal ids, Post.where(author_id: 99).ids.sort
+  end
+
+  def test_find_each_with_distinct_on_and_moving_a_row_into_a_later_group
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    ids = relation.ids.sort
+    # Moving the first kept row into the group of a later one makes DISTINCT ON
+    # keep it there instead of that group's row, which is still to come.
+    later_group = Post.find(ids[2]).author_id
+
+    seen = relation.find_each(batch_size: 1).map do |post|
+      post.update_column(:author_id, later_group) if post.id == ids.first
+      post.id
+    end
+
+    assert_equal ids, seen
+  end
+
+  def test_in_batches_with_distinct_on_and_writes_with_a_custom_cursor
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    kept = relation.pluck(:author_id, :id).sort
+
+    assert_equal kept, relation.find_each(batch_size: 1, cursor: [:author_id, :id]).map { |post| post.destroy && [post.author_id, post.id] }
+    assert_empty Post.where(id: kept.map(&:last))
+  end
+
+  def test_in_batches_with_loaded_distinct_on_update_all_and_delete_all
+    relation = Post.order(:author_id, :id).distinct_on(:author_id).load
+    ids = relation.map(&:id).sort
+    other_ids = Post.where.not(id: ids).ids.sort
+
+    updated = relation.in_batches(of: 2).update_all(title: "Updated")
+    assert_equal ids.size, updated
+    assert_equal ids, Post.where(title: "Updated").ids.sort
+
+    deleted = relation.in_batches(of: 2).delete_all
+    assert_equal ids.size, deleted
+    assert_equal other_ids, Post.ids.sort
+  end
+
   def test_in_batches_with_distinct_on_uses_the_order
     relation = Post.order(:author_id, :id).distinct_on(:author_id)
 
@@ -189,6 +364,14 @@ class DistinctOnTest < ActiveRecord::TestCase
     assert posts.all?(&:readonly?)
     assert posts.all?(&:strict_loading?)
     assert_no_queries { posts.each(&:author) }
+  end
+
+  def test_find_each_with_distinct_on_and_includes
+    relation = Post.order(:author_id, :id).distinct_on(:author_id)
+    posts = relation.includes(:comments).find_each(batch_size: 1).to_a
+
+    assert_equal relation.ids.sort, posts.map(&:id)
+    assert_no_queries { posts.each { |post| post.comments.to_a } }
   end
 
   def test_find_with_distinct_on
@@ -227,6 +410,15 @@ class DistinctOnTest < ActiveRecord::TestCase
     end
 
     assert_nothing_raised { Topic.order(:author_name, :id).distinct_on(:author_name).cache_key }
+  end
+
+  def test_cache_version_with_distinct_on_and_select
+    Topic.with(collection_cache_versioning: true) do
+      relation = Topic.order(:author_name, :id).distinct_on(:author_name)
+
+      assert_equal relation.cache_version, relation.select(:id, :author_name).cache_version
+      assert_equal relation.limit(2).cache_version, relation.select(:id, :author_name).limit(2).cache_version
+    end
   end
 
   def test_first_with_distinct_on_and_no_order
@@ -315,6 +507,21 @@ class DistinctOnTest < ActiveRecord::TestCase
   def test_eager_load_association_scope_with_distinct_on_raises_error
     error = assert_raises(ArgumentError) { AuthorWithFirstPosts.eager_load(:first_post_of_each_type).to_a }
     assert_match(/distinct_on/, error.message)
+  end
+
+  def test_through_association_with_distinct_on_scope_raises_error
+    author = AuthorWithFirstPosts.find(authors(:david).id)
+
+    error = assert_raises(ArgumentError) { author.comments_on_first_posts.to_a }
+    assert_match(/distinct_on.*Use preload instead/, error.message)
+    assert_raises(ArgumentError) { AuthorWithFirstPosts.eager_load(:comments_on_first_posts).to_a }
+  end
+
+  def test_preload_through_association_with_distinct_on_scope
+    author = AuthorWithFirstPosts.preload(:comments_on_first_posts).find(authors(:david).id)
+    expected = author.first_post_of_each_type.flat_map(&:comments)
+
+    assert_equal expected.sort_by(&:id), author.comments_on_first_posts.sort_by(&:id)
   end
 
   private

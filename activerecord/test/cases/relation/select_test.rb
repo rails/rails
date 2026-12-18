@@ -92,10 +92,13 @@ module ActiveRecord
       assert_not_nil post.comment_body_2
     end
 
-    def test_select_with_invalid_nested_field
+    def test_select_with_invalid_nested_field_in_hash
       assert_raises(ActiveRecord::StatementInvalid) do
         Post.select(posts: { "UPPER(title)" => :post_title }).take
       end
+    end
+
+    def test_select_with_invalid_nested_field_in_array
       assert_raises(ActiveRecord::StatementInvalid) do
         Post.select(posts: ["UPPER(title)"]).take
       end

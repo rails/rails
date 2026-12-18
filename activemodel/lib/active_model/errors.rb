@@ -121,6 +121,8 @@ module ActiveModel
     #   end
     # end
     # ```
+    #
+    #: (top) -> void
     def initialize(base)
       @base = base
       @errors = []

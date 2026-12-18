@@ -67,14 +67,6 @@ module TransactionCallbacksTests
       raise ActiveRecord::Rollback
     end
     assert_equal 0, called
-
-    called = 0
-    Topic.transaction do |transaction|
-      transaction.instance_variable_get(:@internal_transaction).invalidate!
-      ActiveRecord.after_all_transactions_commit { called += 1 }
-      assert_equal 1, called
-    end
-    assert_equal 1, called
   end
 
   def test_after_current_transaction_commit_multidb_nested_transactions
@@ -394,6 +386,9 @@ class TransactionTest < ActiveRecord::TestCase
 
     author.save!
     assert_equal author, book.reload.author
+  ensure
+    book.destroy
+    author.destroy
   end
 
   def test_persisted_in_a_model_with_custom_primary_key_after_failed_save
@@ -401,18 +396,49 @@ class TransactionTest < ActiveRecord::TestCase
     assert_not_predicate movie, :persisted?
   end
 
+  def test_non_model_transaction_records_are_committed_alongside_models
+    hook = Class.new do
+      attr_reader :before_committed, :committed
+
+      def before_committed! = @before_committed = true
+      def committed!(*) = @committed = true
+      def rolledback!(*); end
+      def trigger_transactional_callbacks? = true
+    end
+
+    [true, false].each do |before_committed_on_all_records|
+      original = ActiveRecord.before_committed_on_all_records
+      ActiveRecord.before_committed_on_all_records = before_committed_on_all_records
+
+      first, second = hook.new, hook.new
+      Topic.transaction do
+        Topic.lease_connection.add_transaction_record(first)
+        topics(:first).touch
+        Topic.lease_connection.add_transaction_record(second)
+        topics(:second).touch
+      end
+
+      [first, second].each do |record|
+        assert record.before_committed
+        assert record.committed
+      end
+    ensure
+      ActiveRecord.before_committed_on_all_records = original
+    end
+  end
+
   def test_raise_after_destroy
-    assert_not_predicate @first, :frozen?
+    assert_false @first.frozen?
 
     assert_raises(RuntimeError) do
       Topic.transaction do
         @first.destroy
-        assert_predicate @first, :frozen?
+        assert_true @first.frozen?
         raise
       end
     end
 
-    assert_not_predicate @first, :frozen?
+    assert_false @first.frozen?
   end
 
   def test_successful
@@ -757,6 +783,18 @@ class TransactionTest < ActiveRecord::TestCase
     assert_nil new_topic.id, "The topic should not have an ID"
   end
 
+  def test_save_when_implicit_persistence_transaction_skips_the_transaction
+    topic_class = Class.new(Topic) {
+      define_method(:implicit_persistence_transaction) do |connection, &block|
+        block.call
+      end
+    }
+
+    topic = topic_class.find(@first.id)
+    assert topic.update(title: "Updated without a transaction")
+    assert_equal "Updated without a transaction", topic.reload.title
+  end
+
   def test_nested_explicit_transactions
     Topic.transaction do
       Topic.transaction do
@@ -1070,7 +1108,7 @@ class TransactionTest < ActiveRecord::TestCase
     assert_match(/frozen/i, e.message)
     assert_not topic.persisted?, "not persisted"
     assert_nil topic.id
-    assert_predicate topic, :frozen?, "not frozen"
+    assert_true topic.frozen?, "not frozen"
   end
 
   def test_rollback_when_thread_killed
@@ -1150,8 +1188,8 @@ class TransactionTest < ActiveRecord::TestCase
       raise ActiveRecord::Rollback
     end
 
-    assert_not_predicate reply, :frozen?
-    assert_not_predicate topic, :frozen?
+    assert_false reply.frozen?
+    assert_false topic.frozen?
   end
 
   def test_restore_new_record_after_double_save
@@ -1320,7 +1358,7 @@ class TransactionTest < ActiveRecord::TestCase
       topic.destroy
       raise ActiveRecord::Rollback
     end
-    assert_predicate topic, :frozen?, "frozen"
+    assert_true topic.frozen?, "frozen"
   end
 
   def test_rollback_for_freshly_persisted_records
@@ -1381,13 +1419,13 @@ class TransactionTest < ActiveRecord::TestCase
     transaction = ActiveRecord::ConnectionAdapters::TransactionManager.new(connection).begin_transaction
 
     assert_predicate transaction, :open?
-    assert_not_predicate transaction.state, :rolledback?
-    assert_not_predicate transaction.state, :committed?
+    assert_false transaction.state.rolledback?
+    assert_false transaction.state.committed?
 
     transaction.rollback
 
-    assert_predicate transaction.state, :rolledback?
-    assert_not_predicate transaction.state, :committed?
+    assert_true transaction.state.rolledback?
+    assert_false transaction.state.committed?
   end
 
   def test_transactions_state_from_commit
@@ -1395,13 +1433,13 @@ class TransactionTest < ActiveRecord::TestCase
     transaction = ActiveRecord::ConnectionAdapters::TransactionManager.new(connection).begin_transaction
 
     assert_predicate transaction, :open?
-    assert_not_predicate transaction.state, :rolledback?
-    assert_not_predicate transaction.state, :committed?
+    assert_false transaction.state.rolledback?
+    assert_false transaction.state.committed?
 
     transaction.commit
 
-    assert_not_predicate transaction.state, :rolledback?
-    assert_predicate transaction.state, :committed?
+    assert_false transaction.state.rolledback?
+    assert_true transaction.state.committed?
   end
 
   def test_mark_transaction_state_as_committed
@@ -1438,15 +1476,15 @@ class TransactionTest < ActiveRecord::TestCase
 
     state.full_commit!
     assert_deprecated(/fully_committed\?/, ActiveRecord.deprecator) do
-      assert_predicate state, :fully_committed?
+      assert_true state.fully_committed?
     end
     assert_deprecated(/completed\?/, ActiveRecord.deprecator) do
-      assert_predicate state, :fully_completed?
+      assert_true state.fully_completed?
     end
 
     state.full_rollback!
     assert_deprecated(/fully_rolledback\?/, ActiveRecord.deprecator) do
-      assert_predicate state, :fully_rolledback?
+      assert_true state.fully_rolledback?
     end
   end
 

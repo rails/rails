@@ -97,6 +97,7 @@ module ActiveRecord
 
       def establish_connection(config, owner_name: Base, role: Base.current_role, shard: Base.current_shard, clobber: false)
         connection_owner_name = owner_name
+        config.validate! if config.is_a?(DatabaseConfigurations::DatabaseConfig)
         db_config = ActiveSupport::Ractors.make_shareable(config)
         connection_role = role
         connection_shard = shard

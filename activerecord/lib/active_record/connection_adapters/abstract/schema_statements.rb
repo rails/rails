@@ -110,6 +110,7 @@ module ActiveRecord
       #   # Check a valid index exists (PostgreSQL only)
       #   index_exists?(:suppliers, :company_id, valid: true)
       #
+      #: (String | Symbol, ?(String | Symbol | Array[String | Symbol])?, **untyped) -> bool
       def index_exists?(table_name, column_name = nil, **options)
         indexes(table_name).any? { |i| i.defined_for?(column_name, **options) }
       end
@@ -142,6 +143,7 @@ module ActiveRecord
       #   column_exists?(:suppliers, :name, :string, null: false)
       #   column_exists?(:suppliers, :tax, :decimal, precision: 8, scale: 2)
       #
+      #: (String | Symbol, String | Symbol, ?Symbol?, **untyped) -> bool
       def column_exists?(table_name, column_name, type = nil, **options)
         column_name = column_name.to_s
         checks = []
@@ -1206,18 +1208,10 @@ module ActiveRecord
       #
       # Note: only supported by MySQL.
       def remove_reference(table_name, ref_name, foreign_key: false, polymorphic: false, **options)
-        conditional_options = options.slice(:if_exists, :if_not_exists)
         column_options = options.slice(:if_exists, :if_not_exists, :algorithm, :lock)
 
         if foreign_key
-          reference_name = Base.pluralize_table_names ? ref_name.to_s.pluralize : ref_name
-          if foreign_key.is_a?(Hash)
-            foreign_key_options = foreign_key.merge(conditional_options)
-          else
-            foreign_key_options = { to_table: reference_name, **conditional_options }
-          end
-          foreign_key_options[:column] ||= "#{ref_name}_id"
-          remove_foreign_key(table_name, **foreign_key_options)
+          remove_foreign_key(table_name, **reference_foreign_key_options(ref_name, foreign_key), **column_options)
         end
 
         remove_column(table_name, "#{ref_name}_id", **column_options)
@@ -1285,6 +1279,12 @@ module ActiveRecord
       #
       #   ALTER TABLE "articles" ADD CONSTRAINT fk_rails_e74ce85cbc FOREIGN KEY ("author_id") REFERENCES "authors" ("id") NOT ENFORCED
       #
+      # ====== Creating a foreign key with a specific algorithm and lock mode
+      #
+      #   add_foreign_key :articles, :authors, algorithm: :copy, lock: :shared
+      #
+      # Note: only supported by MySQL.
+      #
       # The +options+ hash can include the following keys:
       # [<tt>:column</tt>]
       #   The foreign key column name on +from_table+. Defaults to <tt>to_table.singularize + "_id"</tt>.
@@ -1349,6 +1349,12 @@ module ActiveRecord
       #
       #   remove_foreign_key :accounts, :branches, if_exists: true
       #
+      # Removes the foreign key with a specific algorithm and lock mode.
+      #
+      #   remove_foreign_key :accounts, :branches, algorithm: :inplace, lock: :none
+      #
+      # Note: only supported by MySQL.
+      #
       # The +options+ hash accepts the same keys as SchemaStatements#add_foreign_key
       # with an addition of
       # [<tt>:to_table</tt>]
@@ -1382,6 +1388,7 @@ module ActiveRecord
       #   # Checks to see if a foreign key with a custom name exists.
       #   foreign_key_exists?(:accounts, name: "special_fk_name")
       #
+      #: (String | Symbol, ?(String | Symbol)?, **untyped) -> bool
       def foreign_key_exists?(from_table, to_table = nil, **options)
         foreign_key_for(from_table, to_table: to_table, **options).present?
       end
@@ -1504,6 +1511,7 @@ module ActiveRecord
       #
       #   check_constraint_exists?(:products, name: "price_check")
       #
+      #: (String | Symbol, **untyped) -> bool
       def check_constraint_exists?(table_name, **options)
         if !options.key?(:name) && !options.key?(:expression)
           raise ArgumentError, "At least one of :name or :expression must be supplied"
@@ -1984,6 +1992,16 @@ module ActiveRecord
 
             "fk_rails_#{hashed_identifier}"
           end
+        end
+
+        def reference_foreign_key_options(ref_name, foreign_key)
+          if foreign_key.is_a?(Hash)
+            options = foreign_key.dup
+          else
+            options = { to_table: Base.pluralize_table_names ? ref_name.to_s.pluralize : ref_name }
+          end
+          options[:column] ||= "#{ref_name}_id"
+          options
         end
 
         def foreign_key_for(from_table, **options)

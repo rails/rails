@@ -270,10 +270,13 @@ module ActiveRecord
         end
 
         old_level = connection_pool.pool_transaction_isolation_level
-        connection_pool.pool_transaction_isolation_level = isolation_level
-        yield
-      ensure
-        connection_pool.pool_transaction_isolation_level = old_level
+
+        begin
+          connection_pool.pool_transaction_isolation_level = isolation_level
+          yield
+        ensure
+          connection_pool.pool_transaction_isolation_level = old_level
+        end
       end
 
       # Returns the default isolation level for the connection pool, set earlier by #with_pool_transaction_isolation_level.
@@ -461,15 +464,18 @@ module ActiveRecord
       self.class.with_connection do |connection|
         connection.pool.with_pool_transaction_isolation_level(ActiveRecord.default_transaction_isolation_level, connection.transaction_open?) do
           status = nil
+          transaction = nil
           ensure_finalize = !connection.transaction_open?
 
           implicit_persistence_transaction(connection) do
+            transaction = connection.current_transaction
             add_to_transaction(ensure_finalize || has_transactional_callbacks?)
             remember_transaction_record_state
 
             status = yield
             raise ActiveRecord::Rollback unless status
           end
+          status = nil if status && transaction.state&.rolledback?
           @_last_transaction_return_status = status
           status
         end

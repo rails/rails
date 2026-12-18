@@ -37,9 +37,16 @@ class ActionCable::Connection::SubscriptionsTest < ActionCable::TestCase
     end
   end
 
+  class FailingUnsubscribeChannel < ActionCable::Channel::Base
+    def unsubscribed
+      raise ChatChannelError.new("Uh Oh")
+    end
+  end
+
   setup do
     @server = TestServer.new
     @chat_identifier = ActiveSupport::JSON.encode(id: 1, channel: "ActionCable::Connection::SubscriptionsTest::ChatChannel")
+    @failing_identifier = ActiveSupport::JSON.encode(channel: "ActionCable::Connection::SubscriptionsTest::FailingUnsubscribeChannel")
   end
 
   test "subscribe command" do
@@ -129,6 +136,17 @@ class ActionCable::Connection::SubscriptionsTest < ActionCable::TestCase
 
     assert_called(channel, :unsubscribe_from_channel) do
       @subscriptions.execute_command "command" => "unsubscribe", "identifier" => @chat_identifier
+    end
+
+    assert_empty @subscriptions.identifiers
+  end
+
+  test "unsubscribe command removes the subscription when unsubscribed raises" do
+    setup_connection
+    subscribe_to_chat_channel(@failing_identifier)
+
+    assert_raises ChatChannelError do
+      @subscriptions.execute_command "command" => "unsubscribe", "identifier" => @failing_identifier
     end
 
     assert_empty @subscriptions.identifiers
@@ -225,6 +243,21 @@ class ActionCable::Connection::SubscriptionsTest < ActionCable::TestCase
         @subscriptions.unsubscribe_from_all
       end
     end
+  end
+
+  test "unsubscribe from all unsubscribes every channel when unsubscribed raises" do
+    setup_connection
+
+    subscribe_to_chat_channel(@failing_identifier)
+    channel = subscribe_to_chat_channel
+
+    assert_called(channel, :unsubscribe_from_channel) do
+      assert_called_with(@connection.logger, :error, [/Could not unsubscribe from channel: .*FailingUnsubscribeChannel.* \[#{ChatChannelError} - Uh Oh\]/]) do
+        @subscriptions.unsubscribe_from_all
+      end
+    end
+
+    assert_empty @subscriptions.identifiers
   end
 
   private

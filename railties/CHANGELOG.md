@@ -1,3 +1,27 @@
+*   Yield the application to `config.after_routes_loaded` on reload, as on the
+    initial route load. Previously, the hook yielded the reloader on reload.
+
+    *Daniel (dB.) Doubrovkine*
+
+*   Add `assert_gem`, `assert_gems`, `assert_no_gem`, and `assert_no_gems` to `Rails::Generators::TestCase`
+
+    *Sean Doyle*
+
+*   Run the tests in directories and globs passed to `bin/rails test` along with a test line.
+
+    `bin/rails test test/models/post_test.rb:5 test/controllers` loaded the tests in
+    `test/controllers` but didn't run them.
+
+    *Andy Wang*
+
+*   Fix `bin/rails test FILE:LINE` failing when the suite includes tests defined by `eval` or tests without a Ruby source location.
+
+    *Andy Wang*
+
+*   Remove deprecated `rails/tasks/statistics.rake`.
+
+    *Rafael Mendonça França*
+
 *   Skip Solid installers whose gem is not in the `Gemfile` of a new application.
 
     A template that removed `solid_cache` from the `Gemfile` made `rails new`

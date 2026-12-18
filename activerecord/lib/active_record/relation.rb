@@ -373,7 +373,9 @@ module ActiveRecord
       end
     end
 
-    # Returns true if there are no records.
+    # Returns `true` if there are no records.
+    #
+    #: () -> bool
     def empty?
       return true if @none
 
@@ -497,7 +499,9 @@ module ActiveRecord
         end
       else
         collection = if distinct_on_values.any?
-          distinct_on_subquery
+          # The timestamp column doesn't have to be in a custom select, and
+          # the select doesn't change which rows DISTINCT ON keeps.
+          except(:select).distinct_on_subquery
         elsif eager_loading?
           apply_join_dependency
         else
@@ -614,29 +618,21 @@ module ActiveRecord
 
       return 0 if @none
 
-      if distinct_on_values.any?
-        raise ActiveRecordError.new("update_all doesn't support distinct_on")
-      end
-
       invalid_methods = INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL.select do |method|
         value = @values[method]
         Array === value ? value.any? : value
       end
+      invalid_methods |= [:distinct_on] if from_distinct_on?
       if invalid_methods.any?
-        ActiveRecord.deprecator.warn <<~MESSAGE
-          `#{invalid_methods.join(', ')}` is not supported by `update_all` and was never included in the generated query.
-
-          Calling `#{invalid_methods.join(', ')}` with `update_all` will raise an error in Rails 8.2.
-        MESSAGE
+        raise ActiveRecordError.new("update_all doesn't support #{invalid_methods.join(', ')}")
       end
 
       if updates.is_a?(Hash)
-        if model.locking_enabled? &&
-            updates.keys.none? { |key| (model.attribute_alias(key) || key.to_s) == model.locking_column }
-          attr = table[model.locking_column]
-          updates[attr.name] = _increment_attribute(attr)
-        end
         values = _substitute_values(updates)
+        if model.locking_enabled? && values.none? { |attr, _| attr.name == model.locking_column }
+          attr = table[model.locking_column]
+          values << [attr, _increment_attribute(attr)]
+        end
       else
         values = Arel.sql(model.sanitize_sql_for_assignment(updates, table.name))
       end
@@ -1095,6 +1091,7 @@ module ActiveRecord
         value = @values[method]
         Array === value ? value.any? : value
       end
+      invalid_methods |= [:distinct_on] if from_distinct_on?
       if invalid_methods.any?
         raise ActiveRecordError.new("delete_all doesn't support #{invalid_methods.join(', ')}")
       end
@@ -1236,8 +1233,10 @@ module ActiveRecord
       end
     end
 
-    # Returns <tt>true</tt> if the relation was scheduled on the background
+    # Returns `true` if the relation was scheduled on the background
     # thread pool.
+    #
+    #: () -> bool
     def scheduled?
       !!@future_result
     end
@@ -1310,7 +1309,9 @@ module ActiveRecord
       hash
     end
 
-    # Returns true if relation needs eager loading.
+    # Returns `true` if relation needs eager loading.
+    #
+    #: () -> bool
     def eager_loading?
       @should_eager_load ||=
         eager_load_values.any? ||
@@ -1602,6 +1603,13 @@ module ActiveRecord
         # A grouped count returns a hash with one entry per group, and each
         # group is one record of the relation.
         result.is_a?(Hash) ? result.size : result
+      end
+
+      def from_distinct_on?
+        # Batches and reverse_order query the rows DISTINCT ON keeps from a
+        # subquery, which delete_all and update_all would replace with the table.
+        subquery = from_clause.value
+        Relation === subquery && subquery.distinct_on_values.any?
       end
   end
 end

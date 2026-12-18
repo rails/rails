@@ -7,6 +7,388 @@
 
     *Roman Basinschi*
 
+*   Stop `update_all` from mutating the attributes hash when optimistic locking is enabled.
+
+    Frozen hashes no longer raise `FrozenError`, and the same hash can be reused across models.
+
+    *Daniele Pestilli*
+
+*   Fix the PostgreSQL adapter raising `NoMethodError: undefined method 'add_coder'`
+    when it reconnects after `ActiveRecord.default_timezone` changed.
+
+    *Miles McGuire*
+
+*   Share the compiled code of generated attribute methods across models by
+    the attribute's position in the model.
+
+    Readers, writers, dirty tracking methods such as `title_was`, `title?`,
+    `title_before_type_cast` and the other generated attribute methods are
+    compiled once per position instead of once per attribute name, which saves
+    memory in applications with many distinct column names.
+
+    Backtraces and profiles name these methods after their position:
+    `Post::GeneratedAttributeMethods#_slot_2_was` instead of `body_was`,
+    `_slot_2=` instead of `body=` for writers, and `_read_attribute_2` instead
+    of `body` for readers. `Method#original_name` returns that name too.
+
+    Copies made with Ruby's `alias_method` or
+    `define_method(name, instance_method(...))` keep using the position in
+    the model they were copied from, so on a subclass with its own table, or
+    after `reset_column_information`, they can read or write another
+    attribute. To wrap an attribute, override it and call `super`, or use
+    `alias_attribute`.
+
+    *Richard Desmarais*
+
+*   Keep encryption on an attribute whose type is declared after `encrypts`.
+
+    `attribute :name, :string` after `encrypts :name` replaced the encrypted
+    type, so the attribute was stored in plaintext. The new type now goes
+    under the encryption, the way a later `serialize` or `enum` already does.
+
+    *Rafael Mendonça França*
+
+*   Add `ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client` to choose the
+    command-line client for MySQL structure dumps and loads: `:mysql` runs
+    `mysqldump` and `mysql`, `:mariadb` runs `mariadb-dump` and `mariadb`.
+
+    ```ruby
+    ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client = :mysql
+    ```
+
+    *Yasuo Honda*
+
+*   Add `config.active_record.association_scope_keeps_sti_type_condition` to
+    always apply the STI type conditions of associations, and deprecate
+    removing them in the association scope.
+
+    The type condition that makes an association of an STI subclass load only
+    the subclass's records can be removed by `unscope(where: :type)` or
+    `rewhere` in the association scope when loading and preloading the
+    association, but not when joining and eager loading it. The association
+    then loads records of other classes as the subclass, or raises
+    `ActiveRecord::SubclassNotFound`, and `count`, `update_all`, and
+    `delete_all` work on records of other classes. The same goes for the type
+    conditions of the classes a `has_many :through` association loads through.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :all_comments, -> { unscope(where: :type) }, class_name: "SpecialComment"
+    end
+
+    post.all_comments.count
+    # Before: counts all comments of the post
+    # After:  counts the `SpecialComment` comments of the post
+    ```
+
+    When enabled (the default for new applications), the type conditions are
+    always applied. Otherwise the association scope can remove them as before,
+    with a deprecation warning, and in Rails 8.3 they will always be applied.
+    Narrowing them to some of the class's own subclasses, e.g.
+    `rewhere(type: "SubClass")`, is not deprecated. To load records of other
+    classes, use the base class instead:
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :all_comments, class_name: "Comment"
+    end
+    ```
+
+    *Ryuta Kamizono*
+
+*   Keep a transaction block in its transaction when a
+    `start_transaction.active_record` subscriber runs a statement while a
+    reconnect restores the transaction.
+
+    If the subscriber wrote and the restore then lost the connection again,
+    the retried reconnect returned with no transaction open, and the rest of
+    the block was committed statement by statement. The reconnect now raises
+    and keeps the transactions, as in any transaction that already sent
+    queries. On MySQL, if the subscriber rescued an error that rolled the
+    transaction back, the statement that reconnected was still sent and
+    committed by itself; it now raises `ActiveRecord::TransactionAborted`.
+    If the subscriber lost the connection and rescued the error, `verify!`
+    no longer marks the connection verified, so the next commit reconnects
+    before it releases its savepoint.
+
+    *Rafael Mendonça França*
+
+*   Fix a deadlock in transactional tests when an asynchronous query is read
+    inside a `transaction` block while the async executor is starting it.
+
+    The executor now takes the connection's lock before the query's own lock,
+    the same order the reading thread uses.
+
+    *Rafael Mendonça França*
+
+*   Fix a pinned connection staying connected when an interrupt such as
+    `Timeout.timeout` or `Thread#raise` lands while it is thrown away.
+
+    A connection pinned to a thread, as in transactional tests, is locked with
+    a monitor that let an interrupt into its block even when the caller had
+    masked interrupts. `throw_away!` could then remove the connection from the
+    pool and be interrupted before closing it, leaving it open.
+
+    *Rafael Mendonça França*
+
+*   Use `mariadb-dump` and `mariadb` for MySQL structure dumps and loads when
+    they are on the `PATH`, falling back to `mysqldump` and `mysql`.
+
+    MariaDB 11 deprecates the old names and prints a warning on every run, and
+    the official `mariadb` Docker image no longer ships them.
+
+    Fixes #58516.
+
+    *Lazizbek Ergashev*, *Yashaswi Kumar*
+
+*   Fix `explain(:generic_plan)` returning a custom plan on PostgreSQL 16+.
+
+    With prepared statements enabled, `explain(:generic_plan)` now
+    returns a generic plan that is independent of the supplied bind
+    values.
+
+    *Esteve Castells*
+
+*   Raise `ActiveRecord::ActiveRecordError` when a thread or fiber uses a
+    connection while the thread or fiber that has it checked out is using it.
+
+    A connection must only be used by its owner, but nothing enforced it:
+    another thread could send queries into the owner's transaction, or
+    reconnect the connection under it, and the failures surfaced later as
+    unrelated errors (a `nil` type map, `IOError`, a rolled-back row that
+    stayed committed). The error names both threads; its backtrace points at
+    the code still holding a connection it doesn't own, for example a
+    reference kept after `clear_active_connections!` or `release_connection`.
+
+    Connections pinned by transactional tests are unaffected: with
+    `lock_threads` they still wait for each other, and without it they are
+    shared as before.
+
+    *Rafael Mendonça França*
+
+*   On MySQL, raise `ActiveRecord::TransactionAborted` for statements, nested
+    transactions and commits in a transaction the database already rolled
+    back, for example after a rescued deadlock. Before, they ran outside the
+    transaction and were committed.
+
+    `TransactionAborted` is a `TransactionRollbackError`. Retry code that
+    matches only `Deadlocked` should match `TransactionRollbackError`.
+
+    Releasing a MySQL advisory lock in such a transaction now raises and
+    leaves the lock held, so release it outside the transaction block.
+    `ActiveRecord.after_all_transactions_commit` drops its block in such a
+    transaction instead of running it at once, so a job enqueued there with
+    `enqueue_after_transaction_commit` isn't enqueued.
+
+    The statement that began a transaction also raises when a
+    `start_transaction.active_record` subscriber rescued such an error, and
+    the `transaction.active_record` event of a nested transaction that
+    restarts its parent finishes after the restart, so that a query from its
+    subscriber runs in the new transaction. That subscriber now sees the
+    restarted parent as the current transaction, so its records are committed
+    or rolled back with the parent.
+
+    *Pete Kinnecom*, *Rafael Mendonça França*, *William T. Nelson*
+
+*   Fix a deadlock, or a raise, when a connection is unpinned while another
+    thread disconnects or clears the pool.
+
+    When `unpin_connection!` (as at the end of a transactional test) ran while
+    `disconnect`, `disconnect!`, `clear_reloadable_connections` or
+    `clear_reloadable_connections!` held the pool in another thread, the two
+    threads could wait for each other with no timeout, or the unpin raised
+    "Cannot expire connection, it is not currently leased". A group action now
+    holds the pool's lock until it is done, and the unpin waits for it.
+
+    *Rafael Mendonça França*
+
+*   Wake a checkout waiting on a full pool when `remove` makes room while a
+    connection is under background maintenance.
+
+    Such a checkout could wait out its whole `checkout_timeout` if that
+    maintenance stalled, although the pool had room for a new connection.
+
+    *Rafael Mendonça França*
+
+*   Open a new connection instead of waiting for one whose background maintenance stalled.
+
+    A checkout no longer waits for a reaper preconnect or keepalive that has
+    run longer than `checkout_timeout` when the pool has room for another connection.
+
+    *Matheus Dutra Lima*
+
+*   Omit nil-valued session variables from `PGOPTIONS` in PostgreSQL `dbconsole`.
+
+    Previously, a variable configured with a `nil` value (for example,
+    `variables: { statement_timeout: nil }`) was passed to `psql` as an empty
+    startup option (`-c statement_timeout=`), which connection poolers such as
+    PgBouncer can reject. Nil-valued variables are now skipped, matching how
+    regular connections handle them in `configure_connection`.
+
+    *Azmi Muwahid*
+
+*   Don't send the `COMMIT` or `RELEASE SAVEPOINT` of a transaction block that
+    rescued a failed reconnect to a connection without its transaction.
+
+    When a retryable query lost the connection inside a clean transaction and
+    no reconnect succeeded, a block that rescued the error and returned sent
+    its `COMMIT` or `RELEASE SAVEPOINT` to a new connection that never got the
+    matching `BEGIN` or `SAVEPOINT`, and raised `ActiveRecord::StatementInvalid`.
+    The connection is now reconnected, and its transactions restored, before
+    the transaction is committed.
+
+    *Rafael Mendonça França*
+
+*   Raise instead of returning from a `transaction` block whose nested
+    `requires_new: true` block was interrupted after it returned, when the
+    application rescued the interrupt. The outer block took the savepoint for
+    its own transaction, sent no `COMMIT`, and returned with nothing committed.
+
+    *Rafael Mendonça França*
+
+*   Throw away a connection whose transaction was interrupted again while it
+    was being cleaned up, instead of returning it to the pool inside that
+    transaction, where the next request's writes are never committed.
+
+    *Rafael Mendonça França*
+
+*   Keep `readonly` and strict loading when `becomes` returns another class.
+
+    `becomes` with a different class dropped the record's readonly flag and
+    its strict loading setting, so a readonly record could be saved through
+    the returned instance. Calling `becomes` with the same class already kept
+    them.
+
+    *Islam Gagiev*
+
+*   Fix `where.associated` and `where.missing` to match records, not rows.
+
+    Both matched the association by joining it, and a join returns one row per
+    associated record. `where.associated` returned a record once per associated
+    record it has, and `where.missing` matched a record as soon as one of its
+    rows had no match, rather than none of them:
+
+    ```ruby
+    Post.where.associated(:comments).pluck(:id)
+    # before: [1, 1, 1, 2]
+    # after:  [1, 2]
+
+    # An author whose posts have comments, but who also has a post without any.
+    Author.where.missing(:comments).include?(author)
+    # before: true
+    # after:  false
+    ```
+
+    The association is matched with a subquery instead, so the associated table
+    is no longer joined and conditions on it have to be combined with an
+    explicit join:
+
+    ```ruby
+    Post.joins(:comments).where.associated(:comments).merge(Comment.where(approved: true))
+    ```
+
+    That incompatibility is why the fix is opt-in, with
+    `config.active_record.where_association_uses_subquery`. Enabled by
+    `load_defaults 8.2`.
+
+    *Ryuta Kamizono*
+
+*   Fix writing and querying `bytea[]` columns on PostgreSQL.
+
+    A binary value inside an array was sent as a bind parameter hash instead of
+    text, so saving a record raised `PG::InvalidTextRepresentation`:
+
+    ```ruby
+    # t.binary :chunks, array: true
+    Upload.create!(chunks: ["\x00\xFF".b])
+    # => ActiveRecord::StatementInvalid before, saved now
+    ```
+
+    *Esteve Castells*
+
+*   Remove deprecated `ActiveRecord::DatabaseConfigurations::HashConfig#pool`.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `ActiveRecord::Base.signed_id_verifier_secret`.
+
+    *Rafael Mendonça França*
+
+*   Always raise `ActiveRecord::MissingRequiredOrderError` when an order dependent
+    finder method (e.g. `#first`, `#last`) is called without `order` values on a
+    model with no order columns to fall back on.
+
+    Remove deprecated `config.active_record.raise_on_missing_required_finder_order_columns`.
+
+    *Rafael Mendonça França*
+
+*   Raise `ActiveRecord::ActiveRecordError` when calling `update_all` on a relation
+    with `distinct`, `with` or `with_recursive`, like `delete_all` does.
+
+    *Rafael Mendonça França*
+
+*   Reset a collection association after `insert`, `insert_all`, `insert!`,
+    `insert_all!`, `upsert` and `upsert_all`, dropping the unpersisted records
+    it holds.
+
+    Calling them with unpersisted records in the association was deprecated
+    in Rails 8.1. Save those records first, or keep a reference to them before
+    calling the bulk method.
+
+    *Rafael Mendonça França*
+
+*   Stop reconnecting a connection thrown away by a failed transaction
+    rollback, which leaked it and its database session outside the pool.
+
+    When the rollback of a nested transaction failed, the connection was
+    removed from the pool and disconnected, but the outer transaction's
+    rollback connected it again, and nothing ever closed it.
+
+    *Rafael Mendonça França*
+
+*   Keep a transaction block in its transaction when a reconnect for its first
+    query fails while configuring the new connection, instead of running the
+    block's next statements outside any transaction.
+
+    *Rafael Mendonça França*
+
+*   Roll back a transaction interrupted right after its `BEGIN`, instead of
+    returning the connection to the pool inside that transaction.
+
+    *Rafael Mendonça França*
+
+*   Reconnect a PostgreSQL connection left busy by a query interrupted with
+    `Timeout.timeout` or `Thread#raise`, instead of waiting for that query to
+    finish.
+
+    The interrupted query keeps running on the server until it finishes or
+    reaches the server's `statement_timeout`, which can be set with the
+    `variables` option in `database.yml`.
+
+    *Cestercian*
+
+*   Raise instead of returning from a transaction block whose connection was
+    lost, when the `COMMIT` would otherwise reconnect and succeed on a
+    connection with nothing to commit.
+
+    *Rafael Mendonça França*
+
+*   Fix `save` and `destroy` returning a truthy value when a `before_commit`
+    callback rolls the transaction back with `ActiveRecord::Rollback`.
+
+    The rollback was swallowed after the persistence call had captured its
+    return status, so `save` returned `true` and `destroy!` did not raise
+    although nothing was committed.
+
+    *Andy Wang*
+
+*   Honor MySQL `algorithm:` and `lock:` options in `add_foreign_key` and `remove_foreign_key`.
+
+    The options were silently dropped, even when invalid, including in
+    `change_table` and in `remove_reference` with `foreign_key: true`.
+
+    *Sachin Ujjainkar*
+
 *   Quote the role name in `PostgreSQLAdapter#session_auth=`.
 
     The argument was interpolated into `SET SESSION AUTHORIZATION` without
@@ -309,7 +691,7 @@
 
     *Darron Schall*
 
-*   Fix explicit `nil` values being ignored for nullable columns with default functions when `partial_inserts = false`.
+*   Fix explicit `nil` values being ignored for nullable columns with default functions.
 
     Previously, explicitly setting a nullable column to `nil` would be ignored and the
     database default function would be used instead.
@@ -318,17 +700,16 @@
     # Schema: nullable column with default function
     t.timestamp :perform_at, default: -> { "CURRENT_TIMESTAMP" }
 
-    class Model < ApplicationRecord
-      self.partial_inserts = false
-    end
-
     # Before
     Model.create!(perform_at: nil).perform_at # => CURRENT_TIMESTAMP
     # After
     Model.create!(perform_at: nil).perform_at # => nil
     ```
 
-    *Max Romaniv*
+    This applies with and without partial inserts. Columns that are not
+    assigned still get their database default.
+
+    *Max Romaniv*, *Andy Wang*
 
 *   Fix duplicate `after_commit` callback registration for `dependent: :destroy_async` in class inheritance.
 
@@ -514,7 +895,7 @@
 
     When enabled (the default for new applications), these conditions are
     always applied. Otherwise the old behavior is kept with a deprecation
-    warning, and in Rails 9.0 they will always be applied.
+    warning, and in Rails 8.3 they will always be applied.
 
     ```ruby
     class Car < ActiveRecord::Base
@@ -668,7 +1049,7 @@
 
     An unqualified column passed to `unscope(where: ...)` currently removes
     conditions on every table that has a column of that name, including
-    joined and eager loaded tables. In Rails 9.0 it will only remove
+    joined and eager loaded tables. In Rails 8.3 it will only remove
     conditions on the relation's own table.
 
     ```ruby
@@ -1231,7 +1612,7 @@
 
     It has been a framework default since version 7.1, and keeping it as
     a configuration flag is preventing further optimization of attribute
-    accessors. It will be removed in 9.0.
+    accessors. It will be removed in Rails 8.3.
 
     *Jean Boussier*
 
@@ -1738,7 +2119,7 @@
     The method was added in Rails 6.1 (#39358) as part of the migration path
     toward Rails 7.0's default deduplication of multi-value query methods.
     Deduplication has been applied automatically since Rails 7.0, so
-    `uniq!` no longer has a purpose and will be removed in Rails 9.0.
+    `uniq!` no longer has a purpose and will be removed in Rails 8.3.
 
     *Ryuta Kamizono*
 
@@ -2672,13 +3053,13 @@
 *   Deprecate the `schema_order` option in PostgreSQL database configurations.
 
     Use `schema_search_path` instead. The `schema_order` alias will be
-    removed in Rails 9.0.
+    removed in Rails 8.3.
 
     *Eileen M. Alayce*
 
 *   Deprecate the `strict` option in MySQL database configurations.
 
-    The `strict` option for MySQL will be removed in Rails 9.0 because it is the default behavior.
+    The `strict` option for MySQL will be removed in Rails 8.3 because it is the default behavior.
 
     To change the default behavior of `strict`, use `variables: { sql_mode: "..." }` to configure `sql_mode` directly.
 

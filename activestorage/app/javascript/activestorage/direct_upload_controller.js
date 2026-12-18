@@ -1,5 +1,5 @@
 import { DirectUpload } from "./direct_upload"
-import { dispatchEvent } from "./helpers"
+import { dispatchEvent, callMethod } from "./helpers"
 
 export class DirectUploadController {
   constructor(input, file) {
@@ -11,19 +11,20 @@ export class DirectUploadController {
   }
 
   start(callback) {
-    const hiddenInput = document.createElement("input")
+    const hiddenInput = callMethod(document, "createElement", "input")
     hiddenInput.type = "hidden"
     hiddenInput.name = this.input.name
     this.input.insertAdjacentElement("beforebegin", hiddenInput)
 
     this.dispatch("start")
 
-    this.directUpload.create((error, attributes) => {
+    this.directUpload.create((error, blob) => {
       if (error) {
-        hiddenInput.parentNode.removeChild(hiddenInput)
+        callMethod(hiddenInput.parentNode, "removeChild", hiddenInput)
         this.dispatchError(error)
       } else {
-        hiddenInput.value = attributes.signed_id
+        hiddenInput.value = blob.signed_id
+        this.dispatch("success", { blob, hiddenInput })
       }
 
       this.dispatch("end")

@@ -276,10 +276,59 @@ module ActiveRecord
         ActiveRecord.deprecator.warn(<<~MSG.squish)
           An association scope removes or replaces the conditions tying the records
           to the owner on #{columns.join(", ")} of the `#{active_record.name}##{name}` association.
-          This behavior is deprecated and in Rails 9.0 these conditions will always be applied.
+          This behavior is deprecated and in Rails 8.3 these conditions will always be applied.
           To opt in to the new behavior now, set
           `config.active_record.association_scope_keeps_owner_conditions = true`.
           #{hints.join(" ")}
+        MSG
+      end
+
+      # Adds the STI type condition of +klass+ on +table+ after merging the
+      # association scope, so that a condition on the inheritance column in the
+      # association scope doesn't replace it, unless the association scope
+      # removes it with +unscope+ (or +rewhere+).
+      def add_sti_type_condition(scope, klass, table) # :nodoc:
+        type_clause = Relation::WhereClause.new([klass.send(:type_condition, table)])
+        kept_clause = type_clause
+        unless scope.unscope_values.empty?
+          type_scope = Relation.create(klass, table: table)
+          type_scope.where_clause = type_clause
+          kept_clause = type_scope.unscope!(*scope.unscope_values).where_clause
+        end
+        scope.where_clause += kept_clause
+        keep_sti_type_condition(scope, klass, table, type_clause - kept_clause)
+      end
+
+      # Re-applies the STI type condition of +klass+ on +table+ that the
+      # association scope removed, or warns that it does when
+      # +association_scope_keeps_sti_type_condition+ is disabled. Narrowing it
+      # to some of +klass+'s own classes (e.g. `rewhere(type: "SubClass")`) is
+      # fine.
+      def keep_sti_type_condition(scope, klass, table, removed_clause = nil) # :nodoc:
+        return unless klass.finder_needs_type_condition?
+
+        type_clause = Relation::WhereClause.new([klass.send(:type_condition, table)])
+        removed_clause ||= type_clause - scope.where_clause
+        return if removed_clause.empty?
+
+        column = klass.inheritance_column
+        if sti_names = scope.where_clause.to_h(table.name)[column]
+          return if (Array(sti_names) - Array(type_clause.to_h(table.name)[column])).empty?
+        end
+
+        if ActiveRecord.association_scope_keeps_sti_type_condition
+          scope.where_clause += removed_clause
+          return
+        end
+
+        ActiveRecord.deprecator.warn(<<~MSG.squish)
+          An association scope removes the STI type condition of
+          `#{klass.name}` on `#{table.name}.#{column}` of the
+          `#{active_record.name}##{name}` association. This behavior is
+          deprecated and in Rails 8.3 the condition will always be applied.
+          To opt in to the new behavior now, set
+          `config.active_record.association_scope_keeps_sti_type_condition = true`.
+          To load records of other classes, use `class_name: "#{klass.base_class.name}"` instead.
         MSG
       end
 
@@ -1564,7 +1613,7 @@ module ActiveRecord
     end
 
     class PolymorphicReflection < AbstractReflection # :nodoc:
-      delegate :klass, :scope, :plural_name, :type, :name, :scope_for,
+      delegate :klass, :scope, :plural_name, :type, :name, :active_record, :scope_for,
                :association_route, :association_route_for_join, to: :@reflection
 
       def initialize(reflection, previous_reflection)

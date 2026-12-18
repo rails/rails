@@ -48,6 +48,7 @@ module ActiveSupport
         end
       end
 
+      #: () -> void
       def initialize
         super()
 

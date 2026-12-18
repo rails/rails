@@ -64,7 +64,9 @@ module ActiveRecord
       @affected_rows = affected_rows
     end
 
-    # Returns true if this result set includes the column named `name`
+    # Returns `true` if this result set includes the column named `name`
+    #
+    #: (String) -> bool
     def includes_column?(name)
       @columns.include? name
     end
@@ -88,7 +90,9 @@ module ActiveRecord
       end
     end
 
-    # Returns true if there are no records, otherwise false.
+    # Returns `true` if there are no records, otherwise `false`.
+    #
+    #: () -> bool
     def empty?
       rows.empty?
     end

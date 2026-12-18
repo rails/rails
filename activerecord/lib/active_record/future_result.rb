@@ -12,10 +12,12 @@ module ActiveRecord
         @result = result
       end
 
+      #: () -> bool
       def pending?
         false
       end
 
+      #: () -> bool
       def canceled?
         false
       end

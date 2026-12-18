@@ -306,6 +306,7 @@ module ActionController
       end
     end
 
+    #: (top) -> bool
     def eql?(other)
       self.class == other.class &&
         permitted? == other.permitted? &&
@@ -703,7 +704,7 @@ module ActionController
     #
     #     params = ActionController::Parameters.new(comment: { text: "hello" })
     #     params.expect(comment: [:text])
-    #     # => #<ActionController::Parameters { text: "hello" } permitted: true>
+    #     # => #<ActionController::Parameters {"text"=>"hello"} permitted: true>
     #
     #     params = ActionController::Parameters.new(comment: [{ text: "hello" }, { text: "world" }])
     #     params.expect(comment: [:text])
@@ -980,7 +981,7 @@ module ActionController
     # and from all nested hashes and arrays. The values are unchanged.
     def deep_transform_keys(&block)
       new_instance_with_inherited_permitted_status(
-        _deep_transform_keys_in_object(@parameters, &block).to_unsafe_h
+        _deep_transform_keys_in_object(@parameters, &block)
       )
     end
 
@@ -988,7 +989,7 @@ module ActionController
     # This includes the keys from the root hash and from all nested hashes and
     # arrays. The values are unchanged.
     def deep_transform_keys!(&block)
-      @parameters = _deep_transform_keys_in_object!(@parameters, &block)
+      @parameters = _deep_transform_keys_in_object(@parameters, &block)
       self
     end
 
@@ -1016,7 +1017,7 @@ module ActionController
     # values. This includes the values from the root hash and from all nested
     # hashes and arrays. The keys are unchanged.
     def deep_transform_values!(&block)
-      @parameters = _deep_transform_values_in_object!(@parameters, &block)
+      @parameters = _deep_transform_values_in_object(@parameters, &block)
       self
     end
 
@@ -1085,7 +1086,9 @@ module ActionController
       reject! { |_k, v| v.blank? }
     end
 
-    # Returns true if the given value is present for some key in the parameters.
+    # Returns `true` if the given value is present for some key in the parameters.
+    #
+    #: (untyped) -> bool
     def has_value?(value)
       each_value.include?(convert_value_to_parameters(value))
     end
@@ -1293,42 +1296,23 @@ module ActionController
       end
 
       def _deep_transform_keys_in_object(object, &block)
+        # Never modifies `object`, whose nested hashes can be shared with the request
+        # or with a copy of these parameters.
         case object
         when Hash
-          result = self.class.new
+          result = object.class.new
           object.each do |key, value|
             result[yield(key)] = _deep_transform_keys_in_object(value, &block)
           end
           result
         when Parameters
           if object.permitted?
-            object.to_h.deep_transform_keys(&block)
+            _deep_transform_keys_in_object(object.to_h, &block)
           else
-            object.to_unsafe_h.deep_transform_keys(&block)
+            _deep_transform_keys_in_object(object.to_unsafe_h, &block)
           end
         when Array
           object.map { |e| _deep_transform_keys_in_object(e, &block) }
-        else
-          object
-        end
-      end
-
-      def _deep_transform_keys_in_object!(object, &block)
-        case object
-        when Hash
-          object.keys.each do |key|
-            value = object.delete(key)
-            object[yield(key)] = _deep_transform_keys_in_object!(value, &block)
-          end
-          object
-        when Parameters
-          if object.permitted?
-            object.to_h.deep_transform_keys!(&block)
-          else
-            object.to_unsafe_h.deep_transform_keys!(&block)
-          end
-        when Array
-          object.map! { |e| _deep_transform_keys_in_object!(e, &block) }
         else
           object
         end
@@ -1346,23 +1330,6 @@ module ActionController
           end
         when Array
           object.map { |e| _deep_transform_values_in_object(e, &block) }
-        else
-          yield(object)
-        end
-      end
-
-      def _deep_transform_values_in_object!(object, &block)
-        case object
-        when Hash
-          object.transform_values! { |value| _deep_transform_values_in_object!(value, &block) }
-        when Parameters
-          if object.permitted?
-            object.to_h.deep_transform_values!(&block)
-          else
-            object.to_unsafe_h.deep_transform_values!(&block)
-          end
-        when Array
-          object.map! { |e| _deep_transform_values_in_object!(e, &block) }
         else
           yield(object)
         end

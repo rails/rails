@@ -1,3 +1,84 @@
+*   Make `expires_in` override an earlier `expires_now`.
+
+    `expires_in` already replaced an earlier `no_store`, but it kept the
+    `no-cache` directive set by `expires_now`. The header then stayed
+    `no-cache` and dropped `max-age` and the other directives passed to
+    `expires_in`.
+
+    *Andy Wang*
+
+*   Keep `private` in a `Cache-Control: private, no-cache` header.
+
+    The header was reduced to `no-cache`, which lets shared caches such as CDNs
+    store the response as long as they revalidate it. `private, no-store` and
+    `public, no-cache` were already kept.
+
+    *Samer Masry*
+
+*   Respond with `400 Bad Request` to requests that fail the IP spoofing check.
+
+    `Rails::Rack::Logger` usually raised `ActionDispatch::RemoteIp::IpSpoofAttackError`
+    above `ActionDispatch::ShowExceptions`, so any client could cause a 500 with
+    conflicting `Client-Ip` and `X-Forwarded-For` headers.
+
+    The error is now mapped to `:bad_request` in `config.action_dispatch.rescue_responses`,
+    and `ShowExceptions` is now above `Rails::Rack::Logger`, so it also renders
+    exceptions raised by the logger and its log tags. Lines logged by a custom
+    `config.exceptions_app` no longer have the tags from `config.log_tags`, and
+    middleware inserted after `ShowExceptions` now runs before the logger.
+    Like other errors in `rescue_responses`, `IpSpoofAttackError` is no longer
+    reported to `Rails.error`.
+
+    Fixes #46003.
+
+    *Yaroslav Shmarov*
+
+*   Remove the effect of `config.action_controller.escape_json_responses = true`.
+
+    JSON responses are no longer HTML-escaped. Setting the config to `true` is
+    deprecated and the config will be removed in Rails 8.3. Pass `escape: true`
+    to `render json:` to escape a response.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `ActionDispatch::QueryParser.strict_query_string_separator`.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `ActionDispatch::ParamBuilder.ignore_leading_brackets`.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated support for passing hash arguments to routing methods.
+
+    `mount`, `match`, `get`, `post`, `patch`, `put`, `delete`, `options`,
+    `connect`, `scope`, `namespace`, `resource` and `resources` now raise
+    `ArgumentError` when given a positional hash. Pass the options as
+    keyword arguments instead:
+
+    ```ruby
+    # Before
+    get "/posts", { to: "posts#index" }
+
+    # After
+    get "/posts", to: "posts#index"
+    ```
+
+    *Rafael Mendonça França*
+
+*   On Ruby 3.4 and 4.0, the debug exceptions page highlights the error
+    location only when the prism gem in the bundle is the version shipped
+    with Ruby.
+
+    With another prism version, the page shows the source lines without a
+    highlight. Another version can number syntax tree nodes differently, so
+    the highlight could be missing or on a wrong line, as with prism 2.2.0
+    and later. To keep the highlight, use the prism version shipped with
+    Ruby, such as `gem "prism", "1.8.2"` in the Gemfile on Ruby 4.0.10.
+    Ruby 4.1 is not affected.
+
+    *Yasuo Honda*
+
 *   Don't mutate the options hash passed to `ActionDispatch::Cookies::CookieJar`.
 
     `CookieJar#[]=`, `#delete`, and `#deleted?` symbolized and normalized the

@@ -399,22 +399,22 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
 
   def test_index_name_exists
     with_schema_search_path(SCHEMA_NAME) do
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_A_NAME)
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_B_NAME)
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_C_NAME)
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_D_NAME)
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_E_NAME)
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_E_NAME)
-      assert_not @connection.index_name_exists?(TABLE_NAME, "missing_index")
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_A_NAME)
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_B_NAME)
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_C_NAME)
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_D_NAME)
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_E_NAME)
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_E_NAME)
+      assert_false @connection.index_name_exists?(TABLE_NAME, "missing_index")
 
       if supports_partitioned_indexes?
         create_partitioned_table
         create_partitioned_table_index
-        assert @connection.index_name_exists?(PARTITIONED_TABLE, PARTITIONED_TABLE_INDEX)
+        assert_true @connection.index_name_exists?(PARTITIONED_TABLE, PARTITIONED_TABLE_INDEX)
       end
     end
 
-    assert @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", INDEX_A_NAME)
+    assert_true @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", INDEX_A_NAME)
   end
 
   def test_dump_indexes_for_schema_one
@@ -680,8 +680,8 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
     old_name = INDEX_A_NAME
     new_name = "#{old_name}_new"
     @connection.rename_index("#{SCHEMA_NAME}.#{TABLE_NAME}", old_name, new_name)
-    assert_not @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", old_name)
-    assert @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", new_name)
+    assert_false @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", old_name)
+    assert_true @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", new_name)
   end
 
   def test_dumping_schemas
@@ -786,7 +786,7 @@ class SchemaForeignKeyTest < ActiveRecord::PostgreSQLTestCase
       t.integer :train_id
     end
     @connection.add_foreign_key "my_schema.wagons", "my_schema.trains"
-    assert @connection.foreign_key_exists?("my_schema.wagons", "my_schema.trains")
+    assert_true @connection.foreign_key_exists?("my_schema.wagons", "my_schema.trains")
   end
 
   def test_create_foreign_key_different_schemas
@@ -796,7 +796,7 @@ class SchemaForeignKeyTest < ActiveRecord::PostgreSQLTestCase
       t.integer :train_id
     end
     @connection.add_foreign_key "my_other_schema.wagons", "my_schema.trains"
-    assert @connection.foreign_key_exists?("my_other_schema.wagons", "my_schema.trains")
+    assert_true @connection.foreign_key_exists?("my_other_schema.wagons", "my_schema.trains")
   ensure
     @connection.drop_schema "my_other_schema", if_exists: true
   end

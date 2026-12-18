@@ -1,3 +1,40 @@
+*   Event subscribers can define `needs_source_location?` to skip capturing the
+    caller's source location.
+
+    `ActiveSupport::EventReporter#notify` walks the call stack for
+    `event[:source_location]` on every event. When no subscriber receiving an
+    event needs it, the key is now left out. `EventReporter::LogSubscriber`
+    subclasses opt out with `self.needs_source_location = false`, which the
+    framework log subscribers do, saving 5 allocations per event.
+
+    *Sampo Kuokkanen*
+
+*   Avoid evicting live `MemoryStore` entries when removing expired entries brings
+    the cache down to its prune target.
+
+    *Andy Wang*
+
+*   `ActiveSupport::Cache::FileStore#write(name, val, unless_exist: true)` now correctly writes expired keys.
+
+    *Andy Wang*
+
+*   Keep the caller's interrupt mask during a `MemCacheStore` call.
+
+    A cache call made inside `Thread.handle_interrupt(Object => :never)`
+    could be interrupted before it returned, because the store's connection
+    pool ran the call with interrupts enabled. Now the pool defers
+    interrupts only while it checks a connection out and back in.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `ActiveSupport::Configurable`.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `config.active_support.to_time_preserves_timezone`.
+
+    *Rafael Mendonça França*
+
 *   Fix `ActiveSupport::CurrentAttributes` subclasses missing attribute defaults added to their parent class later.
 
     *Carlos Daniel Pohlod*
@@ -626,7 +663,7 @@
 
 *   Deprecate `require_dependency`.
 
-    `require_dependency` is deprecated without replacement and will be removed in Rails 9.
+    `require_dependency` is deprecated without replacement and will be removed in Rails 8.3.
 
     - Recommendations for applications:
 

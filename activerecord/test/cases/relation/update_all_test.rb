@@ -99,13 +99,19 @@ class UpdateAllTest < ActiveRecord::TestCase
   end
 
   def test_update_all_with_unpermitted_relation_raises_error
-    assert_deprecated("`distinct` is not supported by `update_all`", ActiveRecord.deprecator) do
+    assert_raises(ActiveRecord::ActiveRecordError, match: "update_all doesn't support distinct") do
       Author.distinct.update_all(name: "Bob")
     end
 
-    assert_deprecated("`with` is not supported by `update_all`", ActiveRecord.deprecator) do
+    assert_raises(ActiveRecord::ActiveRecordError, match: "update_all doesn't support with") do
       Author.with(limited: Author.where(name: "")).update_all(name: "Bob")
     end
+
+    assert_raises(ActiveRecord::ActiveRecordError, match: "with_recursive") do
+      Author.with_recursive(limited: Author.where(name: "")).update_all(name: "Bob")
+    end
+
+    assert_not_equal "Bob", authors(:david).reload.name
   end
 
   def test_dynamic_update_all_with_one_joined_table
@@ -460,7 +466,7 @@ class UpdateAllTest < ActiveRecord::TestCase
       people = Person.where(id: people(:michael, :david, :susan))
       expected = people.pluck(:lock_version)
       expected.map! { |version| version + 1 }
-      people.update_all(updated_at: now)
+      people.update_all({ updated_at: now }.freeze)
 
       assert_equal [now] * 3, people.pluck(:updated_at)
       assert_equal expected, people.pluck(:lock_version)
@@ -469,6 +475,14 @@ class UpdateAllTest < ActiveRecord::TestCase
         david.touch(time: now)
       end
     end
+  end
+
+  def test_update_all_does_not_add_the_locking_column_to_the_given_hash
+    updates = { first_name: "Updated" }
+
+    Person.update_all(updates)
+
+    assert_equal({ first_name: "Updated" }, updates)
   end
 
   def test_update_counters_cares_about_optimistic_locking

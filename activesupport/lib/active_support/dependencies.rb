@@ -23,7 +23,7 @@ module ActiveSupport # :nodoc:
     def self.load_interlock(&block)
       ActiveSupport.deprecator.warn(
         "ActiveSupport::Dependencies.load_interlock is deprecated and " \
-        "will be removed in Rails 9.0. The loading interlock is no longer " \
+        "will be removed in Rails 8.3. The loading interlock is no longer " \
         "used since Rails switched to Zeitwerk for autoloading."
       )
       yield if block

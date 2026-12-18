@@ -191,6 +191,35 @@ class TestAutosaveAssociationsInGeneral < ActiveRecord::TestCase
     assert_equal 1, ship.errors[:name].length
   end
 
+  def test_autosave_associations_with_the_same_name_and_different_macros
+    reference = Class.new(ActiveRecord::Base) do
+      self.table_name = "references"
+      def self.name; "Reference"; end
+    end
+
+    person_with_many = Class.new(ActiveRecord::Base) do
+      self.table_name = "people"
+      def self.name; "Person"; end
+      has_many :references, autosave: true, anonymous_class: reference
+    end
+
+    person_with_one = Class.new(ActiveRecord::Base) do
+      self.table_name = "people"
+      def self.name; "Person"; end
+      has_one :references, autosave: true, anonymous_class: reference
+    end
+
+    person = person_with_many.new(first_name: "many")
+    person.references.build
+    person.save!
+    assert_equal 1, reference.where(person_id: person.id).count
+
+    person = person_with_one.new(first_name: "one")
+    person.build_references
+    person.save!
+    assert_equal 1, reference.where(person_id: person.id).count
+  end
+
   private
     def assert_no_difference_when_adding_callbacks_twice_for(model, association_name)
       reflection = model.reflect_on_association(association_name)
@@ -1228,18 +1257,18 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
     @pirate.mark_for_destruction
     @pirate.ship.mark_for_destruction
 
-    assert_not_predicate @pirate.reload, :marked_for_destruction?
-    assert_not_predicate @pirate.ship.reload, :marked_for_destruction?
+    assert_false @pirate.reload.marked_for_destruction?
+    assert_false @pirate.ship.reload.marked_for_destruction?
   end
 
   # has_one
   def test_should_destroy_a_child_association_as_part_of_the_save_transaction_if_it_was_marked_for_destruction
-    assert_not_predicate @pirate.ship, :marked_for_destruction?
+    assert_false @pirate.ship.marked_for_destruction?
 
     @pirate.ship.mark_for_destruction
     id = @pirate.ship.id
 
-    assert_predicate @pirate.ship, :marked_for_destruction?
+    assert_true @pirate.ship.marked_for_destruction?
     assert Ship.find_by_id(id)
 
     @pirate.save
@@ -1297,12 +1326,12 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
 
   # belongs_to
   def test_should_destroy_a_parent_association_as_part_of_the_save_transaction_if_it_was_marked_for_destruction
-    assert_not_predicate @ship.pirate, :marked_for_destruction?
+    assert_false @ship.pirate.marked_for_destruction?
 
     @ship.pirate.mark_for_destruction
     id = @ship.pirate.id
 
-    assert_predicate @ship.pirate, :marked_for_destruction?
+    assert_true @ship.pirate.marked_for_destruction?
     assert Pirate.find_by_id(id)
 
     @ship.save
@@ -1752,14 +1781,14 @@ class TestAutosaveAssociationOnAHasOneAssociation < ActiveRecord::TestCase
 
   def test_should_automatically_validate_the_associated_model
     @pirate.ship.name = ""
-    assert_predicate @pirate, :invalid?
+    assert_true @pirate.invalid?
     assert_predicate @pirate.errors[:"ship.name"], :any?
   end
 
   def test_should_merge_errors_on_the_associated_models_onto_the_parent_even_if_it_is_not_valid
     @pirate.ship.name   = nil
     @pirate.catchphrase = nil
-    assert_predicate @pirate, :invalid?
+    assert_true @pirate.invalid?
     assert_predicate @pirate.errors[:"ship.name"], :any?
     assert_predicate @pirate.errors[:catchphrase], :any?
   end
@@ -1770,7 +1799,7 @@ class TestAutosaveAssociationOnAHasOneAssociation < ActiveRecord::TestCase
     Ship.validates_format_of :name, with: /\w/
     @pirate.ship.name   = ""
     @pirate.catchphrase = nil
-    assert_predicate @pirate, :invalid?
+    assert_true @pirate.invalid?
     assert_equal ["can't be blank", "is invalid"], @pirate.errors[:"ship.name"]
   ensure
     Ship._validators = old_validators if old_validators
@@ -1979,14 +2008,14 @@ class TestAutosaveAssociationOnABelongsToAssociation < ActiveRecord::TestCase
 
   def test_should_automatically_validate_the_associated_model
     @ship.pirate.catchphrase = ""
-    assert_predicate @ship, :invalid?
+    assert_true @ship.invalid?
     assert_predicate @ship.errors[:"pirate.catchphrase"], :any?
   end
 
   def test_should_merge_errors_on_the_associated_model_onto_the_parent_even_if_it_is_not_valid
     @ship.name = nil
     @ship.pirate.catchphrase = nil
-    assert_predicate @ship, :invalid?
+    assert_true @ship.invalid?
     assert_predicate @ship.errors[:name], :any?
     assert_predicate @ship.errors[:"pirate.catchphrase"], :any?
   end

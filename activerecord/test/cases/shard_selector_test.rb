@@ -27,7 +27,7 @@ module ActiveRecord
 
     def test_middleware_can_change_shards
       middleware = ActiveRecord::Middleware::ShardSelector.new(lambda { |env|
-        assert ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
+        assert_true ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
         [200, {}, ["body"]]
       }, ->(*) { :shard_one })
 
@@ -36,7 +36,7 @@ module ActiveRecord
 
     def test_middleware_can_handle_string_shards
       middleware = ActiveRecord::Middleware::ShardSelector.new(lambda { |env|
-        assert ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
+        assert_true ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
         [200, {}, ["body"]]
       }, ->(*) { "shard_one" })
 
@@ -45,7 +45,7 @@ module ActiveRecord
 
     def test_middleware_can_handle_integer_shards
       middleware = ActiveRecord::Middleware::ShardSelector.new(lambda { |env|
-        assert ActiveRecord::Base.connected_to?(role: :writing, shard: 1)
+        assert_true ActiveRecord::Base.connected_to?(role: :writing, shard: 1)
         [200, {}, ["body"]]
       }, ->(*) { 1 })
 
@@ -105,8 +105,8 @@ module ActiveRecord
       Object.const_set :ShardSelectorTestModel, klass
 
       middleware = ActiveRecord::Middleware::ShardSelector.new(lambda { |env|
-        assert_not ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
-        assert klass.connected_to?(role: :writing, shard: :shard_one)
+        assert_false ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one)
+        assert_true klass.connected_to?(role: :writing, shard: :shard_one)
         [200, {}, ["body"]]
       }, ->(*) { :shard_one }, { class_name: "ShardSelectorTestModel" })
 

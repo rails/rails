@@ -121,6 +121,7 @@ module ActiveSupport
       LogSubscriber.logger
     end
 
+    #: () -> void
     def initialize
       super
       @event_levels = {}

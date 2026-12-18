@@ -232,6 +232,8 @@ module ActiveRecord
           def type_cast_array(values)
             case values
             when ::Array then values.map { |item| type_cast_array(item) }
+            # An array is always sent as text, so its binary elements are too.
+            when Type::Binary::Data then "\\x#{values.hex}"
             else type_cast(values)
             end
           end

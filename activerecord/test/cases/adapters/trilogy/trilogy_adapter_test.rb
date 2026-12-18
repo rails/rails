@@ -72,15 +72,15 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
   end
 
   test "#supports_comments? answers true" do
-    assert_predicate @conn, :supports_comments?
+    assert_true @conn.supports_comments?
   end
 
   test "#supports_comments_in_create? answers true" do
-    assert_predicate @conn, :supports_comments_in_create?
+    assert_true @conn.supports_comments_in_create?
   end
 
   test "#supports_savepoints? answers true" do
-    assert_predicate @conn, :supports_savepoints?
+    assert_true @conn.supports_savepoints?
   end
 
   test "#requires_reloading? answers false" do

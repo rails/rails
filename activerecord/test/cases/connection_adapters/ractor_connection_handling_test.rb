@@ -286,6 +286,7 @@ module ActiveRecord
               assert_raises(ActiveRecord::TransactionIsolationError) do
                 pool.with_pool_transaction_isolation_level(:read_committed, true) { }
               end
+              assert_equal :serializable, pool.pool_transaction_isolation_level
             end
           end
         end
@@ -322,11 +323,11 @@ module ActiveRecord
           def test_clear_active_connections_releases_retrieved_connections
             handler = RactorConnectionHandler.instance
             assert_kind_of RactorConnectionHandler::AbstractProxyAdapter, handler.retrieve_connection("ActiveRecord::Base")
-            assert handler.active_connections?
+            assert_true handler.active_connections?
             assert handler.connected?("ActiveRecord::Base")
 
             handler.clear_active_connections!
-            assert_not handler.active_connections?
+            assert_false handler.active_connections?
           end
         end
 
@@ -838,6 +839,18 @@ module ActiveRecord
             assert_equal 42, result
           end
 
+          if supports_explain_generic_plan?
+            def test_explain_generic_plan_leaves_parameters_in_the_plan
+              plan = on_ractor do
+                ActiveRecord::Base.with_connection do |conn|
+                  conn.explain("SELECT * FROM topics WHERE id = $1", [1], [:generic_plan])
+                end
+              end
+
+              assert_includes plan, "(id = $1)"
+            end
+          end
+
           def test_all_open_transactions_sees_a_worker_side_transaction
             outside, inside = on_ractor do
               [
@@ -1039,6 +1052,22 @@ module ActiveRecord
             assert_equal "ActiveRecord::ConnectionAdapters::SQLite3Adapter", adapter_class_name
           ensure
             File.delete(database_path) if File.exist?(database_path)
+          end
+
+          def test_establish_connection_raises_adapter_not_found_on_invalid_adapter
+            error_classes = on_ractor do
+              handler = ConnectionAdapters::RactorConnectionHandler.instance
+              config = DatabaseConfigurations::HashConfig.new("arunit", "ractor_invalid_adapter", "adapter" => "ridiculous")
+
+              [config, { "adapter" => "ridiculous" }].map do |invalid_config|
+                handler.establish_connection(invalid_config, owner_name: "RactorInvalidAdapter")
+                nil
+              rescue => error
+                error.class.name
+              end
+            end
+
+            assert_equal ["ActiveRecord::AdapterNotFound", "ActiveRecord::AdapterNotFound"], error_classes
           end
 
           def test_model_entry_points_work_with_and_without_main_ractor_warmup

@@ -4,6 +4,8 @@ require_relative "abstract_unit"
 require "active_support/connection_pool"
 
 class ConnectionPoolTest < ActiveSupport::TestCase
+  class Interrupted < Exception; end
+
   Resource = Struct.new(:closed) do
     def close
       self.closed = true
@@ -54,6 +56,46 @@ class ConnectionPoolTest < ActiveSupport::TestCase
 
     assert_raises(RuntimeError) { pool.checkout }
     assert pool.with { |resource| resource }
+  end
+
+  def test_with_keeps_the_callers_interrupt_mask
+    pool = ActiveSupport::ConnectionPool.new(size: 1) { Object.new }
+    returned = false
+
+    assert_raises(Interrupted) do
+      Thread.handle_interrupt(Object => :never) do
+        pool.with do
+          target = Thread.current
+          Thread.new { target.raise(Interrupted) }.join
+        end
+        returned = true
+      end
+    end
+    assert returned, "interrupted before leaving the caller's mask"
+    assert_equal 1, pool.idle
+  end
+
+  def test_unmasked_block_in_with_is_interrupted_before_it_returns
+    pool = ActiveSupport::ConnectionPool.new(size: 1) { Object.new }
+    started = Queue.new
+    release = Queue.new
+    worker = Thread.new do
+      pool.with do
+        started << true
+        release.pop
+      end
+    rescue Interrupted
+      :interrupted
+    end
+
+    assert started.pop(timeout: 5)
+    worker.raise(Interrupted)
+    assert worker.join(5), "the interrupt waited for the block to return"
+    assert_equal :interrupted, worker.value
+    assert_equal 1, pool.idle
+  ensure
+    release << true
+    worker&.join
   end
 
   def test_negative_pool_size_is_invalid

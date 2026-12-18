@@ -85,10 +85,10 @@ class DirtyTest < ActiveModel::TestCase
 
   test "be consistent with symbols arguments after the changes are applied" do
     @model.name = "David"
-    assert @model.attribute_changed?(:name)
+    assert_true @model.attribute_changed?(:name)
     @model.save
     @model.name = "Rafael"
-    assert @model.attribute_changed?(:name)
+    assert_true @model.attribute_changed?(:name)
   end
 
   test "attribute mutation" do
@@ -149,6 +149,16 @@ class DirtyTest < ActiveModel::TestCase
     @model.name = "Jericho Cane"
     @model.save
     assert_predicate @model, :name_previously_changed?
+  end
+
+  test "attribute_previously_changed? accepts the attribute name as a string or a symbol" do
+    @model.name = "Jericho Cane"
+    @model.save
+
+    assert_true @model.attribute_previously_changed?(:name)
+    assert_true @model.attribute_previously_changed?("name")
+    assert_false @model.attribute_previously_changed?(:color)
+    assert_false @model.attribute_previously_changed?("color")
   end
 
   test "checking if an attribute was previously changed to a particular value" do

@@ -728,6 +728,8 @@ module ActiveRecord
     end
 
     # Returns `true` if the attributes hash has been frozen.
+    #
+    #: () -> bool
     def frozen?
       @attributes.frozen?
     end
@@ -750,6 +752,8 @@ module ActiveRecord
     end
 
     # Returns `true` if the record is read only.
+    #
+    #: () -> bool
     def readonly?
       @readonly
     end
@@ -806,11 +810,15 @@ module ActiveRecord
     attr_reader :strict_loading_mode
 
     # Returns `true` if the record uses strict_loading with `:n_plus_one_only` mode enabled.
+    #
+    #: () -> bool
     def strict_loading_n_plus_one_only?
       @strict_loading_mode == :n_plus_one_only
     end
 
     # Returns `true` if the record uses strict_loading with `:all` mode enabled.
+    #
+    #: () -> bool
     def strict_loading_all?
       @strict_loading_mode == :all
     end

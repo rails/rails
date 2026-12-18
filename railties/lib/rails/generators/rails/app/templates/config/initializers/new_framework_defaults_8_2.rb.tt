@@ -94,6 +94,34 @@
 # Rails.application.config.active_record.association_scope_keeps_owner_conditions = true
 
 ###
+# Always apply the STI type conditions of the classes an association loads and loads through,
+# even when the association scope removes them, e.g. with `unscope(where: :type)` or `rewhere`.
+#
+# Example:
+#   has_many :all_comments, -> { unscope(where: :type) }, class_name: "SpecialComment"
+#
+#   post.all_comments # => SELECT "comments".* FROM "comments" WHERE "comments"."post_id" = ? AND "comments"."type" = 'SpecialComment'
+#
+# When false, the association scope can remove them, which is deprecated.
+#++
+# Rails.application.config.active_record.association_scope_keeps_sti_type_condition = true
+
+###
+# Match the association in `where.associated` and `where.missing` with a
+# subquery, rather than by joining it.
+#
+# A join returns one row per associated record, so `where.associated` returned a
+# record once per associated record it has, and `where.missing` matched a record
+# as soon as one of its rows had no match, rather than none of them.
+#
+# The associated table is not joined with this enabled, so conditions on it have
+# to be combined with an explicit join:
+#
+#   Post.joins(:comments).where.associated(:comments).merge(Comment.where(approved: true))
+#++
+# Rails.application.config.active_record.where_association_uses_subquery = true
+
+###
 # Analyze attachments immediately, making metadata available for validations.
 #
 # When enabled, attachment metadata (image dimensions, video duration, etc.) is extracted

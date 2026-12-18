@@ -79,12 +79,16 @@ module ActiveRecord
           execute drop_table_sql(*table_names, **options)
         end
 
-        # Returns true if schema exists.
+        # Returns `true` if schema exists.
+        #
+        #: (String) -> bool
         def schema_exists?(name)
           query_value("SELECT COUNT(*) FROM pg_namespace WHERE nspname = #{quote(name)}").to_i > 0
         end
 
         # Verifies existence of an index with a given name.
+        #
+        #: (Symbol | String, String) -> bool
         def index_name_exists?(table_name, index_name)
           table = quoted_scope(table_name)
           index = quoted_scope(index_name)
@@ -777,6 +781,7 @@ module ActiveRecord
         # exclusion_constraint_exists?(:invoices, name: "invoices_date_overlap")
         # ```
         #
+        #: (String | Symbol, **untyped) -> bool
         def exclusion_constraint_exists?(table_name, **options)
           if !options.key?(:name) && !options.key?(:expression)
             raise ArgumentError, "At least one of :name or :expression must be supplied"
@@ -860,6 +865,7 @@ module ActiveRecord
         # unique_constraint_exists?(:sections, name: "unique_position")
         # ```
         #
+        #: (String | Symbol, **untyped) -> bool
         def unique_constraint_exists?(table_name, **options)
           if !options.key?(:name) && !options.key?(:column)
             raise ArgumentError, "At least one of :name or :column must be supplied"

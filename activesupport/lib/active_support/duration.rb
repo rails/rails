@@ -467,6 +467,8 @@ module ActiveSupport
 
     # Returns `true` if `other` is also a Duration instance, which has the
     # same parts as this one.
+    #
+    #: (top) -> bool
     def eql?(other)
       Duration === other && other.value.eql?(value)
     end

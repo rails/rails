@@ -10,13 +10,6 @@ module ActiveRecord
         assert_equal 6, config.max_connections
       end
 
-      def test_pool_is_deprecated
-        config = HashConfig.new("default_env", "primary", adapter: "abstract")
-        assert_deprecated ActiveRecord.deprecator do
-          assert_equal 5, config.pool
-        end
-      end
-
       def test_raises_when_pool_and_max_connections_have_different_values
         assert_raises(RuntimeError, match: /Ambiguous configuration.*pool.*6.*max_connections.*10/) do
           HashConfig.new("default_env", "primary", pool: 6, max_connections: 10, adapter: "abstract")

@@ -499,7 +499,6 @@ module ActiveJob
       require_active_job_test_adapter!("assert_enqueued_with")
 
       expected = { job: job, args: args, at: at, queue: queue, priority: priority }.compact
-      expected_args = prepare_args_for_assertion(expected)
 
       if block_given?
         original_enqueued_jobs = enqueued_jobs.dup
@@ -511,7 +510,7 @@ module ActiveJob
         jobs = enqueued_jobs
       end
 
-      matching_job, potential_matches, matching_class = find_matching_job(jobs, expected_args, job)
+      matching_job, potential_matches, matching_class = find_matching_job(jobs, expected, job)
 
       message = +"No enqueued job found with #{expected}"
       if potential_matches.empty?
@@ -595,7 +594,6 @@ module ActiveJob
       require_active_job_test_adapter!("assert_performed_with")
 
       expected = { job: job, args: args, at: at, queue: queue, priority: priority }.compact
-      expected_args = prepare_args_for_assertion(expected)
 
       if block_given?
         original_performed_jobs_count = performed_jobs.count
@@ -607,7 +605,7 @@ module ActiveJob
         jobs = performed_jobs
       end
 
-      matching_job, potential_matches, matching_class = find_matching_job(jobs, expected_args, job)
+      matching_job, potential_matches, matching_class = find_matching_job(jobs, expected, job)
 
       message = +"No performed job found with #{expected}"
       if potential_matches.empty?
@@ -815,40 +813,44 @@ module ActiveJob
           end
 
           if arguments[:at].acts_like?(:time)
-            at_range = arguments[:at] - 1..arguments[:at] + 1
-            arguments[:at] = ->(at) { at_range.cover?(at) }
+            # Jobs keep their scheduled time as a Float, so compare Floats. A relative time like
+            # `5.minutes.from_now` is computed a moment after the job's, so allow under a second.
+            expected_at = arguments[:at].to_f
+            arguments[:at] = ->(at) { at && (at.to_f - expected_at).abs < 1 }
           end
         end
       end
 
-      def deserialize_args_for_assertion(job)
-        job.dup.tap do |new_job|
-          new_job[:at] = Time.at(new_job[:at]) if new_job[:at]
-          new_job[:args] = ActiveJob::Arguments.deserialize(new_job[:args]) if new_job[:args]
-        end
-      end
-
-      def find_matching_job(jobs, expected_args, job)
-        potential_matches = []
+      def find_matching_job(jobs, expected, job)
+        matching_class = []
+        # Keep custom metadata matchers that used to run after args from seeing jobs ruled out by args.
+        deferred = expected.select { |key, value| key == :args || (key != :job && value.respond_to?(:call)) }
+        metadata = prepare_args_for_assertion(expected.except(*deferred.keys))
 
         matching_job = jobs.find do |enqueued_job|
-          deserialized_job = deserialize_args_for_assertion(enqueued_job)
-          potential_matches << deserialized_job
+          candidate = enqueued_job.dup
+          candidate[:at] = Time.at(candidate[:at]) if candidate[:at]
+          matching_class << candidate if candidate["job_class"] == job.to_s
 
-          expected_args.all? do |key, value|
-            if value.respond_to?(:call)
-              value.call(deserialized_job[key])
-            else
-              value == deserialized_job[key]
-            end
+          next false unless job_matches?(candidate, metadata)
+
+          if deferred.key?(:args) && candidate[:args]
+            candidate[:args] = ActiveJob::Arguments.deserialize(candidate[:args])
+          end
+          job_matches?(candidate, deferred)
+        end
+
+        [matching_job, jobs, matching_class]
+      end
+
+      def job_matches?(job, expected_args)
+        expected_args.all? do |key, value|
+          if value.respond_to?(:call)
+            value.call(job[key])
+          else
+            value == job[key]
           end
         end
-
-        matching_class = potential_matches.select do |enqueued_job|
-          enqueued_job["job_class"] == job.to_s
-        end
-
-        [matching_job, potential_matches, matching_class]
       end
 
       def instantiate_job(payload, skip_deserialize_arguments: false)

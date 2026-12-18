@@ -1,3 +1,28 @@
+*   Fix `has_json` and `has_delegated_json` attributes serializing their schema.
+
+    Serializing a model with `as_json` or `to_json` wrapped these attributes in
+    `"data"` and `"schema"` keys. They now serialize as their JSON data.
+
+    ```ruby
+    class Account < ApplicationRecord
+      has_json :settings, max_invites: 10
+    end
+
+    Account.new.to_json
+    # Before: {"id":null,"settings":{"data":{"max_invites":10},"schema":{"max_invites":10}}}
+    # After:  {"id":null,"settings":{"max_invites":10}}
+    ```
+
+    *Orlando Contreras*
+
+*   Fix `normalizes` added to a parent class later not being re-applied on in-place changes in subclasses that declared their own.
+
+    *Carlos Daniel Pohlod*
+
+*   Fix subclasses missing `attribute_method_prefix`, `attribute_method_suffix` and `attribute_method_affix` patterns added to their parent class later.
+
+    *Carlos Daniel Pohlod*
+
 *   Combine `except_on` given at both the `validates` level and inside a specific
     validator, like `on` already does.
 

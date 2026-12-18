@@ -138,6 +138,13 @@ class StreamsTestChannelTest < ActionCable::Channel::TestCase
 
     assert_no_streams
   end
+
+  def test_stream_callback_transmits
+    subscribe
+    testserver.streams["test_0"].each { |callback| callback.call(%({"text":"hello"})) }
+
+    assert_equal [{ "text" => "hello" }], transmissions
+  end
 end
 
 class SymbolStreamsTestChannel < ActionCable::Channel::Base
@@ -338,6 +345,121 @@ class BroadcastsTestChannelTest < ActionCable::Channel::TestCase
     end
 
     assert_equal [{ "text" => "SOS" }], messages
+  end
+end
+
+class DeliverBroadcastTestChannel < ActionCable::Channel::Base
+  def subscribed
+    stream_from "chat_#{params[:id]}"
+    stream_for User.new(params[:id])
+
+    stream_from "visible_#{params[:id]}", coder: ActiveSupport::JSON do |message|
+      transmit message.except("visibility") unless message["visibility"] == "hidden"
+    end
+
+    stream_from "raw_#{params[:id]}", ->(message) { transmit({ "raw" => message }) }
+
+    stream_from "access_#{params[:id]}", coder: ActiveSupport::JSON do |message|
+      stop_stream_from "access_#{params[:id]}" if message["revoked"]
+    end
+  end
+end
+
+class DeliverBroadcastTestChannelTest < ActionCable::Channel::TestCase
+  def setup
+    subscribe id: 5
+  end
+
+  def test_deliver_broadcast_transmits_with_the_default_handler
+    deliver_broadcast "chat_5", { text: "Hi" }
+    deliver_broadcast :chat_5, { text: "Bye" }
+
+    assert_equal [{ "text" => "Hi" }, { "text" => "Bye" }], transmissions
+  end
+
+  def test_deliver_broadcast_to_object
+    deliver_broadcast User.new(5), { text: "Hi" }
+
+    assert_equal [{ "text" => "Hi" }], transmissions
+  end
+
+  def test_deliver_broadcast_runs_the_stream_block_with_its_coder
+    deliver_broadcast "visible_5", { text: "Hi", visibility: "public" }
+    deliver_broadcast "visible_5", { text: "Psst", visibility: "hidden" }
+
+    assert_equal [{ "text" => "Hi" }], transmissions
+  end
+
+  def test_deliver_broadcast_passes_the_encoded_payload_to_a_callback_without_coder
+    deliver_broadcast "raw_5", { text: "Hi" }
+
+    assert_equal [{ "raw" => '{"text":"Hi"}' }], transmissions
+  end
+
+  def test_deliver_broadcast_without_coder
+    deliver_broadcast "raw_5", "Hi", coder: nil
+
+    assert_equal [{ "raw" => "Hi" }], transmissions
+  end
+
+  def test_deliver_broadcast_lets_the_handler_stop_its_stream
+    deliver_broadcast "access_5", { revoked: true }
+
+    assert_has_no_stream "access_5"
+    assert_has_stream "chat_5"
+  end
+
+  def test_deliver_broadcast_does_not_broadcast
+    assert_no_broadcasts("chat_5") do
+      deliver_broadcast "chat_5", { text: "Hi" }
+    end
+  end
+
+  def test_deliver_broadcast_to_a_stream_not_started
+    error = assert_raises(RuntimeError) do
+      deliver_broadcast "chat_6", { text: "Hi" }
+    end
+
+    assert_equal "Stream chat_6 has not been started", error.message
+    assert_empty transmissions
+  end
+end
+
+class DeliverBroadcastUnsubscribedTestChannelTest < ActionCable::Channel::TestCase
+  tests DeliverBroadcastTestChannel
+
+  def test_deliver_broadcast_when_not_subscribed
+    error = assert_raises(RuntimeError) do
+      deliver_broadcast "chat_5", { text: "Hi" }
+    end
+
+    assert_equal "Must be subscribed!", error.message
+  end
+end
+
+class StreamHandlerOverrideTestChannel < ActionCable::Channel::Base
+  def subscribed
+    stream_from "news"
+  end
+
+  private
+    def stream_handler(broadcasting, user_handler, coder: nil)
+      handler = super
+
+      -> message do
+        handler.(message) unless ActiveSupport::JSON.decode(message)["draft"]
+      end
+    end
+end
+
+class StreamHandlerOverrideTestChannelTest < ActionCable::Channel::TestCase
+  def test_deliver_broadcast_goes_through_the_stream_handler
+    subscribe
+
+    deliver_broadcast "news", { title: "Draft", draft: true }
+    deliver_broadcast "news", { title: "Published" }
+
+    assert_equal [{ "title" => "Published" }], transmissions
   end
 end
 

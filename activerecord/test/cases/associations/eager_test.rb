@@ -176,7 +176,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
       assert_equal accounts(:signals37), firm.readonly_account
       assert_equal [accounts(:signals37)], firm.accounts
 
-      assert_predicate firm.readonly_account, :readonly?
+      assert_true firm.readonly_account.readonly?
       assert firm.accounts.none?(&:readonly?)
     }
 
@@ -640,6 +640,43 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal [comments(:eager_sti_on_associations_s_comment1), comments(:eager_sti_on_associations_s_comment2)],
       assert_no_queries { post.special_comments_except_sub.sort_by(&:id) }
     assert_equal [ratings(:special_comment_rating)], assert_no_queries { post.special_comments_except_sub_ratings.to_a }
+  end
+
+  def test_preloading_sti_keeps_type_condition_unscoped_by_association_scope
+    post = Post.create!(title: "TITLE", body: "BODY")
+    Comment.create!(post: post, body: "TEST")
+    special_comment = SpecialComment.create!(post: post, body: "TEST")
+    post_with_preload = Post.preload(:special_comments_unscoping_type).find(post.id)
+
+    assert_equal [special_comment], post.special_comments_unscoping_type.to_a
+    assert_equal [special_comment], assert_no_queries { post_with_preload.special_comments_unscoping_type.to_a }
+  end
+
+  def test_preloading_sti_removes_type_condition_unscoped_by_association_scope_when_association_scope_keeps_sti_type_condition_is_false
+    post = Post.create!(title: "TITLE", body: "BODY")
+    comments = [Comment.create!(post: post, body: "TEST"), SpecialComment.create!(post: post, body: "TEST")]
+
+    ActiveRecord.with(association_scope_keeps_sti_type_condition: false) do
+      message = /An association scope removes the STI type condition of `SpecialComment`/
+      post_with_preload = assert_deprecated(message, ActiveRecord.deprecator) do
+        Post.preload(:special_comments_unscoping_type).find(post.id)
+      end
+
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_equal comments.map(&:id), post.special_comments_unscoping_type.map(&:id).sort
+      end
+      assert_equal comments.map(&:id), assert_no_queries { post_with_preload.special_comments_unscoping_type.map(&:id).sort }
+    end
+  end
+
+  def test_preloading_through_sti_keeps_type_condition_of_through_scope
+    author = authors(:david)
+    sub_sti_post = SubStiPost.create!(author: author, title: "TITLE", body: "BODY")
+    comment = SpecialComment.create!(post: sub_sti_post, body: "TEST")
+    author_with_preload = Author.preload(:sub_sti_post_special_comments).find(author.id)
+
+    assert_equal [comment], author.sub_sti_post_special_comments.to_a
+    assert_equal [comment], assert_no_queries { author_with_preload.sub_sti_post_special_comments.to_a }
   end
 
   def test_preloading_with_has_one_through_an_sti_with_after_initialize
@@ -1919,51 +1956,51 @@ class EagerAssociationTest < ActiveRecord::TestCase
   test "preloading readonly association" do
     # has-one
     firm = Firm.where(id: "1").preload(:readonly_account).first!
-    assert_predicate firm.readonly_account, :readonly?
+    assert_true firm.readonly_account.readonly?
 
     # has_and_belongs_to_many
     project = Project.where(id: "2").preload(:readonly_developers).first!
-    assert_predicate project.readonly_developers.first, :readonly?
+    assert_true project.readonly_developers.first.readonly?
 
     # has-many :through
     david = Author.where(id: "1").preload(:readonly_comments).first!
-    assert_predicate david.readonly_comments.first, :readonly?
+    assert_true david.readonly_comments.first.readonly?
   end
 
   test "eager-loading non-readonly association" do
     # has_one
     firm = Firm.where(id: "1").eager_load(:account).first!
-    assert_not_predicate firm.account, :readonly?
+    assert_false firm.account.readonly?
 
     # has_and_belongs_to_many
     project = Project.where(id: "2").eager_load(:developers).first!
-    assert_not_predicate project.developers.first, :readonly?
+    assert_false project.developers.first.readonly?
 
     # has_many :through
     david = Author.where(id: "1").eager_load(:comments).first!
-    assert_not_predicate david.comments.first, :readonly?
+    assert_false david.comments.first.readonly?
 
     # belongs_to
     post = Post.where(id: "1").eager_load(:author).first!
-    assert_not_predicate post.author, :readonly?
+    assert_false post.author.readonly?
   end
 
   test "eager-loading readonly association" do
     # has-one
     firm = Firm.where(id: "1").eager_load(:readonly_account).first!
-    assert_predicate firm.readonly_account, :readonly?
+    assert_true firm.readonly_account.readonly?
 
     # has_and_belongs_to_many
     project = Project.where(id: "2").eager_load(:readonly_developers).first!
-    assert_predicate project.readonly_developers.first, :readonly?
+    assert_true project.readonly_developers.first.readonly?
 
     # has-many :through
     david = Author.where(id: "1").eager_load(:readonly_comments).first!
-    assert_predicate david.readonly_comments.first, :readonly?
+    assert_true david.readonly_comments.first.readonly?
 
     # belongs_to
     post = Post.where(id: "1").eager_load(:readonly_author).first!
-    assert_predicate post.readonly_author, :readonly?
+    assert_true post.readonly_author.readonly?
   end
 
   test "preloading a polymorphic association with references to the associated table" do

@@ -73,6 +73,10 @@ module ActiveRecord
             super
           end
         end
+
+        def same_attribute_methods_as?(parent, name)
+          super && readonly_attribute?(name) == parent.readonly_attribute?(name)
+        end
     end
 
     module HasReadonlyAttributes # :nodoc:

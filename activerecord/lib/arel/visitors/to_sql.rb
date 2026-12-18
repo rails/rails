@@ -244,8 +244,9 @@ module Arel # :nodoc: all
         # DISTINCT ON expressions: the rows kept for each group would depend on
         # the database.
         def check_distinct_on_order(partitions, orders)
-          orders = orders.flat_map { |order| String === order ? split_sql_order(order) : order }
+          orders = orders.flat_map { |order| String === order ? split_sql_list(order) : order }
           leading = orders.first(partitions.size).map { |order| distinct_on_expression(order) }
+          partitions = partitions.flat_map { |partition| String === partition ? split_sql_list(partition) : partition }
           expected = partitions.map { |partition| distinct_on_expression(partition) }
 
           unless leading.all? { |order| expected.any? { |partition| same_distinct_on_expression?(order, partition) } }
@@ -253,13 +254,16 @@ module Arel # :nodoc: all
           end
         end
 
-        # Splits an order given as SQL on the commas outside of parentheses and
-        # quoted strings.
-        def split_sql_order(sql)
-          depth, quoted = 0, false
+        # Splits an order or a list of columns given as SQL on the commas outside
+        # of parentheses and quotes.
+        def split_sql_list(sql)
+          depth, quoted = 0, nil
           sql.each_char.slice_when do |char, _|
-            quoted = !quoted if char == "'"
-            unless quoted
+            if quoted
+              quoted = nil if char == quoted
+            elsif char == "'" || char == '"' || char == "`"
+              quoted = char
+            else
               depth += 1 if char == "("
               depth -= 1 if char == ")"
             end
@@ -294,20 +298,33 @@ module Arel # :nodoc: all
             [[projection.left, projection.right]]
           when Attributes::Attribute
             if projection.name == "*"
+              check_distinct_on_star_source(core, projection.relation.name)
               distinct_on_columns(projection.relation)
             else
               [[projection, column_alias(projection.name)]]
             end
           when String
+            columns = split_sql_list(projection)
+            if columns.many?
+              return columns.flat_map { |column| distinct_on_projections(Nodes::SqlLiteral.new(column.strip), core) }
+            end
+
             case projection
             when "*"
+              check_distinct_on_star_source(core, core.from.try(:name))
               unless Table === core.from && core.source.right.empty?
                 raise ArgumentError, "Cannot emulate DISTINCT ON with SELECT * over several tables, select the columns explicitly"
               end
               distinct_on_columns(core.from)
             when /\A(?:["`]?(\w+)["`]?\.)\*\z/
-              distinct_on_columns(Table.new($1))
-            when /\A(.+)\s+AS\s+(\S+)\z/im
+              check_distinct_on_star_source(core, $1)
+              distinct_on_columns(Table.new(name: $1))
+            when /\A(.+)\s+AS\s+(\w+|"(?:[^"]|"")+"|`(?:[^`]|``)+`)\z/im
+              [[Nodes::SqlLiteral.new($1), Nodes::SqlLiteral.new($2)]]
+            when /\A((?:["`]?\w+["`]?\.)?["`]?\w+["`]?)\s+(\w+)\z/
+              [[Nodes::SqlLiteral.new($1), column_alias($2)]]
+            when /\A(.*(?:\)|\bEND))\s+(?!END\z)(\w+|"(?:[^"]|"")+"|`(?:[^`]|``)+`)\z/im
+              # An alias without AS after a function call or a CASE expression.
               [[Nodes::SqlLiteral.new($1), Nodes::SqlLiteral.new($2)]]
             when /\A(?:\S+\.)?["`]?(\w+)["`]?\z/
               [[projection, column_alias($1)]]
@@ -316,6 +333,15 @@ module Arel # :nodoc: all
             end
           else
             [[projection, column_alias(compile(projection))]]
+          end
+        end
+
+        # The columns of * come from the schema of the table it names, which a
+        # subquery in FROM with the same name doesn't have to select.
+        def check_distinct_on_star_source(core, name)
+          from = core.from
+          if Nodes::TableAlias === from && !(Table === from.relation) && from.name.to_s == name.to_s
+            raise ArgumentError, "Cannot emulate DISTINCT ON with SELECT * from a subquery, select the columns explicitly"
           end
         end
 
@@ -724,6 +750,11 @@ module Arel # :nodoc: all
           visit o.right, collector
         end
 
+        def visit_Arel_Nodes_CrossJoin(o, collector)
+          collector << "CROSS JOIN "
+          visit o.left, collector
+        end
+
         def visit_Arel_Nodes_InnerJoin(o, collector)
           collector << "INNER JOIN "
           collector = visit o.left, collector
@@ -733,6 +764,11 @@ module Arel # :nodoc: all
           else
             collector
           end
+        end
+
+        def visit_Arel_Nodes_Lateral(o, collector)
+          collector << "LATERAL "
+          grouping_parentheses o.expr, collector
         end
 
         def visit_Arel_Nodes_On(o, collector)

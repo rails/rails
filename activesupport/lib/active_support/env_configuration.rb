@@ -17,6 +17,7 @@ module ActiveSupport
   # option(:database, :host, default: -> { "missing" }) # => ENV.fetch("DATABASE__HOST") { "missing" }
   # ```
   class EnvConfiguration
+    #: () -> void
     def initialize
       reload
     end

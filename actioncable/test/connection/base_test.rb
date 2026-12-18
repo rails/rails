@@ -19,6 +19,12 @@ class ActionCable::Connection::BaseTest < ActionCable::TestCase
     end
   end
 
+  class FailingUnsubscribeChannel < ActionCable::Channel::Base
+    def unsubscribed
+      raise "Could not clean up"
+    end
+  end
+
   test "on connection open" do
     connection = open_connection
 
@@ -40,6 +46,20 @@ class ActionCable::Connection::BaseTest < ActionCable::TestCase
       connection.handle_close
     end
 
+    assert_not connection.connected
+  end
+
+  test "on connection close when unsubscribed raises" do
+    connection = open_connection
+    connection.handle_open
+
+    identifier = ActiveSupport::JSON.encode(channel: FailingUnsubscribeChannel.name)
+    connection.handle_channel_command("command" => "subscribe", "identifier" => identifier)
+    assert_equal [ identifier ], connection.subscriptions.identifiers
+
+    connection.handle_close
+
+    assert_empty connection.subscriptions.identifiers
     assert_not connection.connected
   end
 
@@ -83,7 +103,7 @@ class ActionCable::Connection::BaseTest < ActionCable::TestCase
   end
 
   test "#broadcast" do
-    connection = Connection.new(ActionCable.server, ActionCable::Server::Socket.new(ActionCable.server, {}))
+    connection = Connection.new(ActionCable.server, ActionCable::Server::Socket.new(ActionCable.server.websocket_server, {}))
 
     messages = capture_broadcasts("test") do
       connection.broadcast("test", { message: "hello" })

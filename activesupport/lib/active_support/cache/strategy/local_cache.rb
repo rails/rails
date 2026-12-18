@@ -35,6 +35,7 @@ module ActiveSupport
         # Simple memory backed cache. This cache is not thread safe and is intended only
         # for serving as a temporary memory cache for a single thread.
         class LocalStore
+          #: () -> void
           def initialize
             @data = {}
           end

@@ -74,6 +74,7 @@ module ActiveStorage
       end
     end
 
+    #: (String) -> bool
     def exist?(key)
       instrument :exist, key: key do |payload|
         answer = File.exist? path_for(key)

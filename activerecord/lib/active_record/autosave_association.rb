@@ -182,25 +182,15 @@ module ActiveRecord
         def define_non_cyclic_method(name, reflection, method)
           return if method_defined?(name, false)
 
-          class_eval <<~RUBY, __FILE__, __LINE__ + 1
-            def #{name}(*args)
-              result = true; @_already_called ||= {}
-              # Loop prevention for validation of associations
-              unless @_already_called[:#{name}]
-                reflection = self.class._reflect_on_association(:#{reflection.name})
-                if reflection
-                  begin
-                    @_already_called[:#{name}] = true
-                    result = #{method}(reflection)
-                  ensure
-                    @_already_called[:#{name}] = false
-                  end
+          ActiveSupport::CodeGenerator.batch(self, __FILE__, __LINE__) do |generator|
+            generator.define_cached_method(name, namespace: :"autosave_#{method}") do |batch|
+              batch << <<~RUBY
+                def #{name}(*)
+                  _call_non_cyclic(:#{name}, :#{reflection.name}, :#{method})
                 end
-              end
-
-              result
+              RUBY
             end
-          RUBY
+          end
         end
 
         # Adds validation and save callbacks for the association as specified by
@@ -281,6 +271,8 @@ module ActiveRecord
     # Returns whether or not this record will be destroyed as part of the parent's save transaction.
     #
     # Only useful if the `:autosave` option on the parent is enabled for this associated model.
+    #
+    #: () -> bool
     def marked_for_destruction?
       @marked_for_destruction
     end
@@ -300,6 +292,8 @@ module ActiveRecord
 
     # Returns whether or not this record has been changed in any way (including whether
     # any of its nested autosave associations are likewise changed)
+    #
+    #: () -> bool
     def changed_for_autosave?
       new_record? || has_changes_to_save? || marked_for_destruction? || nested_records_changed_for_autosave?
     end
@@ -318,6 +312,21 @@ module ActiveRecord
       def init_internals
         super
         @_already_called = nil
+      end
+
+      def _call_non_cyclic(name, association_name, method)
+        @_already_called ||= {}
+        return true if @_already_called[name]
+
+        reflection = self.class._reflect_on_association(association_name)
+        return true unless reflection
+
+        begin
+          @_already_called[name] = true
+          send(method, reflection)
+        ensure
+          @_already_called[name] = false
+        end
       end
 
       # Returns the record for an association collection that should be validated

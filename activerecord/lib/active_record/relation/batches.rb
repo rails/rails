@@ -276,6 +276,8 @@ module ActiveRecord
       batch_limit = of
 
       if limit_value
+        return if limit_value == 0
+
         remaining   = limit_value
         batch_limit = remaining if remaining < batch_limit
       end
@@ -291,7 +293,7 @@ module ActiveRecord
           &block
         )
       elsif distinct_on_values.any?
-        distinct_on_rows.in_batches(of: of, start: start, finish: finish, load: load, cursor: cursor, order: order, use_ranges: use_ranges, &block)
+        batch_on_distinct_on_relation(start: start, finish: finish, load: load, cursor: cursor, order: order, batch_limit: batch_limit, &block)
       else
         batch_on_unloaded_relation(
           relation: self,
@@ -444,7 +446,7 @@ module ActiveRecord
           compare_values_for_order(values1, values2, order)
         end
 
-        base_relation = relation.except(:limit, :offset, :order, :fallback_order)
+        base_relation = relation.except(:limit, :offset, :order, :fallback_order, :distinct_on)
 
         records.each_slice(batch_limit) do |subrecords|
           values = subrecords.pluck(*cursor)
@@ -452,6 +454,21 @@ module ActiveRecord
           subrelation.load_records(subrecords)
 
           yield subrelation
+        end
+
+        nil
+      end
+
+      def batch_on_distinct_on_relation(start:, finish:, load:, cursor:, order:, batch_limit:)
+        # DISTINCT ON picks its rows again in every query, so writes in one
+        # batch would change the rows it keeps in the next. Pick them once.
+        batch_directions = build_batch_directions(cursor, order)
+        kept = distinct_on_rows.except(:includes).reorder(cursor.zip(batch_directions).to_h)
+        kept = apply_limits(kept, start, finish, batch_directions, build_batch_predicate(cursor, batch_directions))
+
+        kept.pluck(*cursor).each_slice(batch_limit) do |values|
+          batch = except(:limit, :offset).where(cursor => values).distinct_on_rows.order(kept.order_values)
+          yield load ? batch.load : batch
         end
 
         nil

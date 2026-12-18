@@ -616,6 +616,17 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     end
   end
 
+  test "encryption wraps a type redeclared after encrypts" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :name
+      attribute :name, :string
+    end
+
+    book = klass.create!(name: "Dune")
+    assert_encrypted_attribute(book, :name, "Dune")
+  end
+
   test "encryption methods work when encrypts is declared before enum" do
     book = EncryptedBookWithEnumSecond.create!(format: :hardcover)
     assert book.encrypted_attribute?(:format)

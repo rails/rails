@@ -60,6 +60,7 @@ module ActionView
       def _helpers
       end
 
+      #: () -> bool
       def inherit_view_context_class?
         superclass.respond_to?(:view_context_class) &&
           supports_path? == superclass.supports_path? &&

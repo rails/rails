@@ -1523,7 +1523,7 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
 
   def test_cant_save_readonly_association
     assert_raise(ActiveRecord::ReadOnlyRecord) { companies(:first_client).readonly_firm.save! }
-    assert_predicate companies(:first_client).readonly_firm, :readonly?
+    assert_true companies(:first_client).readonly_firm.readonly?
   end
 
   def test_polymorphic_assignment_foreign_key_type_string

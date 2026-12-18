@@ -79,7 +79,12 @@ module ActiveStorage
 
     config.eager_load_namespaces << ActiveStorage
 
-    guard_load_hooks(:active_storage_record, :active_storage_attachment, :active_storage_blob, :active_storage_variant_record)
+    guard_load_hooks(
+      :active_storage_record, :active_storage_attachment, :active_storage_blob, :active_storage_variant_record,
+      :active_storage_base_job, :active_storage_analyze_job, :active_storage_create_variants_job,
+      :active_storage_mirror_job, :active_storage_purge_job, :active_storage_sync_metadata_job,
+      :active_storage_transform_job,
+    )
 
     initializer "active_storage.deprecator", before: :load_environment_config do |app|
       app.deprecators[:active_storage] = ActiveStorage.deprecator

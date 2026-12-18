@@ -3,6 +3,7 @@
 module ActiveJob
   # Raised during job payload deserialization when it references an uninitialized job class.
   class UnknownJobClassError < NameError
+    #: (String) -> void
     def initialize(job_class_name)
       super("Failed to instantiate job, class `#{job_class_name}` doesn't exist", job_class_name)
     end
@@ -105,7 +106,7 @@ module ActiveJob
     # Creates a new job instance. Takes the arguments that will be
     # passed to the perform method.
     def initialize(*arguments, **kwargs)
-      arguments << Hash.ruby2_keywords_hash(kwargs) unless kwargs.empty?
+      arguments << Arguments::KeywordArguments[kwargs] unless kwargs.empty?
       @arguments  = arguments
       @job_id     = SecureRandom.uuid
       @queue_name = self.class.queue_name
@@ -179,7 +180,10 @@ module ActiveJob
 
     # Configures the job with the given options.
     def set(options = {}) # :nodoc:
-      self.scheduled_at = options[:wait].seconds.from_now if options[:wait]
+      if options[:wait]
+        wait = options[:wait].is_a?(ActiveSupport::Duration) ? options[:wait] : options[:wait].seconds
+        self.scheduled_at = wait.from_now
+      end
       self.scheduled_at = options[:wait_until] if options[:wait_until]
       self.queue_name   = self.class.queue_name_from_part(options[:queue]) if options[:queue]
       self.priority     = options[:priority].to_i if options[:priority]

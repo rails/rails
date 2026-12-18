@@ -194,7 +194,9 @@ When modifying form behavior, check ALL three locations for consistency.
 
 ## Documentation
 
-- API docs use YARD/RDoc format
+- API docs are rendered as Markdown (`--markup=markdown` in `railties/lib/rails/api/task.rb`): write code in backticks, not RDoc's `+...+` or `<tt>...</tt>`
+- Private methods are left out of the API docs, so don't give them doc comments; a plain comment explaining why is enough
+- Hide public methods that are internal with `# :nodoc:`
 - Guides source in `guides/source/` (Markdown)
 - Generate docs: `rake rdoc` (from framework directory)
 - Configuration options documented in `guides/source/configuring.md`

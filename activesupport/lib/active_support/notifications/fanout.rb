@@ -118,6 +118,7 @@ module ActiveSupport
           end
       end
 
+      #: () -> void
       def initialize
         @mutex = Mutex.new
         @registry = Registry.new

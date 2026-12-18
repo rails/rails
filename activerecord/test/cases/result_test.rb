@@ -13,8 +13,8 @@ module ActiveRecord
     end
 
     test "includes_column?" do
-      assert result.includes_column?("col_1")
-      assert_not result.includes_column?("foo")
+      assert_true result.includes_column?("col_1")
+      assert_false result.includes_column?("foo")
     end
 
     test "length" do

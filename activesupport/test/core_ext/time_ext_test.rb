@@ -445,6 +445,35 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
     assert_equal Time.utc(2005, 1, 2, 11, 22, 33, 8), Time.utc(2005, 1, 2, 11, 22, 33, 2).change(nsec: 8000)
   end
 
+  def test_utc_change_with_a_fraction_of_a_second
+    time = Time.utc(2005, 2, 22, 15, 15, 10, 123456.789r)
+
+    assert_equal Time.utc(2006, 2, 22, 15, 15, 10, 123456.789r), time.change(year: 2006)
+    assert_equal Time.utc(2005, 2, 1, 15, 15, 10, 123456.789r), time.change(day: 1)
+    assert_equal 123456789, time.change(day: 1).nsec
+    assert_predicate time.change(day: 1), :utc?
+
+    assert_equal Time.utc(2005, 2, 22, 15, 15, 10, 8), time.change(usec: 8)
+    assert_equal Time.utc(2005, 2, 22, 15, 15, 10, 0.5r), time.change(usec: 0.5)
+    assert_equal Time.utc(2005, 2, 22, 15, 15, 10, 123456.789r), time.change(nsec: 123456789)
+    assert_equal Time.utc(2005, 2, 22, 23, 59, 59, 999999.999r), time.end_of_day
+
+    changed = time.change(offset: "-08:00")
+    assert_equal Time.new(2005, 2, 22, 15, 15, 10 + 123456789r / 1000000000, "-08:00"), changed
+    assert_equal(-28800, changed.utc_offset)
+  end
+
+  def test_utc_change_adds_usec_to_seconds_with_a_fraction
+    time = Time.utc(2005, 2, 22, 15, 15, 10)
+
+    assert_equal Time.utc(2005, 2, 22, 15, 15, 10.75r), time.change(sec: 10.5r, usec: 250000)
+    assert_equal Time.utc(2005, 2, 22, 15, 15, 10.75r), time.change(sec: 10.5, usec: 250000)
+  end
+
+  def test_utc_change_subtracts_a_negative_usec_from_the_seconds
+    assert_equal Time.utc(2005, 2, 22, 15, 15, 9, 999999), Time.utc(2005, 2, 22, 15, 15, 10).change(usec: -1)
+  end
+
   def test_offset_change
     assert_equal Time.new(2006, 2, 22, 15, 15, 10, "-08:00"), Time.new(2005, 2, 22, 15, 15, 10, "-08:00").change(year: 2006)
     assert_equal Time.new(2005, 6, 22, 15, 15, 10, "-08:00"), Time.new(2005, 2, 22, 15, 15, 10, "-08:00").change(month: 6)

@@ -26,13 +26,13 @@ class ServerTest < ActiveSupport::TestCase
     distributor = ActiveSupport::Testing::Parallelization::SharedQueueDistributor.new
     server = ActiveSupport::Testing::Parallelization::Server.new(distributor: distributor)
 
-    assert_not server.active_workers?
+    assert_false server.active_workers?
 
     server.start_worker("worker-1", 1234)
-    assert server.active_workers?
+    assert_true server.active_workers?
 
     server.stop_worker("worker-1")
-    assert_not server.active_workers?
+    assert_false server.active_workers?
   end
 
   test "server removes dead workers" do
@@ -41,7 +41,7 @@ class ServerTest < ActiveSupport::TestCase
 
     server.start_worker("worker-1", 1234)
     server.start_worker("worker-2", 5678)
-    assert server.active_workers?
+    assert_true server.active_workers?
 
     server.remove_dead_workers([1234])
     assert server.active_workers?  # worker-2 still active
@@ -61,10 +61,10 @@ class ServerTest < ActiveSupport::TestCase
     server.start_worker("worker-1", pid)
     server.stop_worker("worker-1")
     server.start_worker("worker-1", pid)
-    assert server.active_workers?
+    assert_true server.active_workers?
 
     Timeout.timeout(5, Minitest::Assertion, "Expected shutdown to not hang") { server.shutdown }
-    assert_not server.active_workers?
+    assert_false server.active_workers?
     assert_predicate server.worker_exit_status(pid), :success?
   end
 

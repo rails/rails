@@ -128,6 +128,60 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     Client.destroyed_client_ids.clear
   end
 
+  def test_association_scope_cant_remove_sti_type_condition
+    post = posts(:sti_comments)
+    expected = post.special_comments.sort_by(&:id)
+    assert_not_equal post.comments.count, expected.size
+
+    assert_equal expected, post.special_comments_unscoping_type.sort_by(&:id)
+    assert_equal expected.size, post.special_comments_unscoping_type.count
+    assert_equal expected, Post.preload(:special_comments_unscoping_type).find(post.id).special_comments_unscoping_type.sort_by(&:id)
+    assert_equal expected, Post.eager_load(:special_comments_unscoping_type).find(post.id).special_comments_unscoping_type.sort_by(&:id)
+    assert_equal expected.size, Post.joins(:special_comments_unscoping_type).where(id: post.id).count
+  end
+
+  def test_association_scope_removing_sti_type_condition_is_deprecated_when_association_scope_keeps_sti_type_condition_is_false
+    post = posts(:sti_comments)
+    comments_count = post.comments.count
+    special_comments_count = post.special_comments.count
+    assert_not_equal comments_count, special_comments_count
+
+    message = /An association scope removes the STI type condition of `SpecialComment`/
+    ActiveRecord.with(association_scope_keeps_sti_type_condition: false) do
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_equal comments_count, Post.find(post.id).special_comments_unscoping_type.count
+      end
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_raises(ActiveRecord::SubclassNotFound) { Post.find(post.id).special_comments_unscoping_type.to_a }
+      end
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_raises(ActiveRecord::SubclassNotFound) { Post.preload(:special_comments_unscoping_type).find(post.id) }
+      end
+
+      # Joining the association has always kept it.
+      assert_not_deprecated(ActiveRecord.deprecator) do
+        assert_equal special_comments_count, Post.eager_load(:special_comments_unscoping_type).find(post.id).special_comments_unscoping_type.size
+        assert_equal special_comments_count, Post.joins(:special_comments_unscoping_type).where(id: post.id).count
+      end
+    end
+  end
+
+  def test_association_scope_narrowing_sti_type_condition_is_not_deprecated
+    post = posts(:sti_comments)
+    expected = post.special_comments.select { |comment| comment.is_a?(SubSpecialComment) }.sort_by(&:id)
+    assert_not_empty expected
+
+    [true, false].each do |keeps|
+      ActiveRecord.with(association_scope_keeps_sti_type_condition: keeps) do
+        assert_not_deprecated(ActiveRecord.deprecator) do
+          assert_equal expected, Post.find(post.id).sub_special_comments_by_rewhere.sort_by(&:id)
+          assert_equal expected, Post.preload(:sub_special_comments_by_rewhere).find(post.id).sub_special_comments_by_rewhere.sort_by(&:id)
+          assert_equal expected, Post.eager_load(:sub_special_comments_by_rewhere).find(post.id).sub_special_comments_by_rewhere.sort_by(&:id)
+        end
+      end
+    end
+  end
+
   def test_ids_methods_for_associations_whose_names_singularize_to_the_same_word
     contact = Person.create!(first_name: "Contact")
     agent = Person.create!(first_name: "Agent", primary_contact_id: contact.id)
@@ -2226,7 +2280,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     great_author = cpk_authors(:cpk_great_author)
     book = great_author.books.first
 
-    assert great_author.books.include?(book)
+    assert_true great_author.books.include?(book)
   end
 
   def test_collection_for_new_record_owner_with_composite_primary_key_present
@@ -2245,7 +2299,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
 
     new_book = Cpk::Book.new(author_id: 1)
     assert_predicate new_book, :new_record?
-    assert_not new_book.attribute_present?(:id)
+    assert_false new_book.attribute_present?(:id)
 
     assert_empty new_book.chapters
   end

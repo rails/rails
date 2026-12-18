@@ -96,9 +96,28 @@ module ActiveRecord
       # # LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id"
       # # WHERE "authors"."id" IS NOT NULL
       # ```
+      #
+      # With `config.active_record.where_association_uses_subquery` enabled, the
+      # association is matched with a semi join instead, so that the result set
+      # isn't multiplied by the number of associated records:
+      #
+      # ```
+      # Post.where.associated(:comments)
+      # # SELECT "posts".* FROM "posts"
+      # # WHERE EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id")
+      # ```
+      #
+      # The associated table is then not joined, so conditions on it have to be
+      # combined with an explicit join.
       def associated(*associations)
         associations.each do |association|
           reflection = scope_association_reflection(association)
+
+          if ActiveRecord.where_association_uses_subquery
+            @scope.where!(semi_join(reflection))
+            next
+          end
+
           unless @scope.joins_values.include?(reflection.name) || @scope.left_outer_joins_values.include?(reflection.name)
             @scope.joins!(association)
           end
@@ -136,9 +155,29 @@ module ActiveRecord
       # # LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id"
       # # WHERE "authors"."id" IS NULL AND "comments"."id" IS NULL
       # ```
+      #
+      # With `config.active_record.where_association_uses_subquery` enabled, the
+      # association is matched with an anti join instead, which asks whether the
+      # record has an associated record rather than whether a given row of the
+      # join has one:
+      #
+      # ```
+      # Post.where.missing(:comments)
+      # # SELECT "posts".* FROM "posts"
+      # # WHERE NOT (EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id"))
+      # ```
+      #
+      # The associated table is then not joined, so conditions on it have to be
+      # combined with an explicit join.
       def missing(*associations)
         associations.each do |association|
           reflection = scope_association_reflection(association)
+
+          if ActiveRecord.where_association_uses_subquery
+            @scope._where!(anti_join(reflection))
+            next
+          end
+
           @scope.left_outer_joins!(association)
           association_conditions = reflection.association_primary_key_definition.index_with(nil)
           if reflection.options[:class_name]
@@ -152,6 +191,34 @@ module ActiveRecord
       end
 
       private
+        # Matches the association with a correlated `EXISTS` subquery:
+        #
+        #   EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id")
+        def semi_join(reflection)
+          association_subquery(reflection).exists
+        end
+
+        # Matches the association with a correlated `NOT EXISTS` subquery:
+        #
+        #   NOT (EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id"))
+        def anti_join(reflection)
+          semi_join(reflection).not
+        end
+
+        def association_subquery(reflection)
+          # Unscoped so that a default scope joining another table doesn't put
+          # its own join first.
+          join_sources = @scope.model.unscoped.joins(reflection.name).arel.join_sources
+          join = join_sources.shift
+
+          subquery = Arel::SelectManager.new(join.left)
+          subquery.project(Arel.sql("1"))
+          subquery.join_sources.concat(join_sources)
+          subquery.where(join.right.expr)
+
+          subquery
+        end
+
         def scope_association_reflection(association)
           model = @scope.model
           reflection = model._reflect_on_association(association)
@@ -1425,6 +1492,7 @@ module ActiveRecord
     # # => true
     # ```
     #
+    #: (ActiveRecord::Relation) -> bool
     def structurally_compatible?(other)
       structurally_incompatible_values_for(other).empty?
     end
@@ -1802,6 +1870,20 @@ module ActiveRecord
     #   messages = Message.order(:user_id, created_at: :desc).distinct_on(:user_id)
     #   messages.find_by(read: false)  # The latest message of a user, if it is unread
     #   messages.where(read: false)    # The latest unread message of each user
+    #
+    # #reverse_order returns a relation over the records `distinct_on` keeps,
+    # so methods chained after it, like #where, apply to those records:
+    #
+    #   messages.reverse_order.where(read: false) # The latest messages that are unread
+    #
+    # Finders and calculations query the records `distinct_on` keeps from a
+    # subquery, so they can only use the columns it selects: not a column of a
+    # joined table, nor one a custom select leaves out.
+    #
+    #   messages.joins(:user).maximum("users.created_at") # Raises
+    #   messages.select(:id, :user_id).find_by(read: false) # Raises
+    #
+    # `distinct_on` can't be combined with #distinct or #lock.
     def distinct_on(*args)
       check_if_method_has_arguments!(:distinct_on, args)
       spawn.distinct_on!(*args)
@@ -1972,7 +2054,7 @@ module ActiveRecord
     def uniq!(name) # :nodoc:
       ActiveRecord.deprecator.warn(<<~MSG.squish)
         `ActiveRecord::Relation#uniq!` is deprecated and will be removed in
-        Rails 9.0. It was added in Rails 6.1 as part of the migration path
+        Rails 8.3. It was added in Rails 6.1 as part of the migration path
         toward Rails 7.0's default deduplication of multi-value query
         methods, which is no longer necessary now that deduplication is
         applied automatically.
@@ -2186,11 +2268,20 @@ module ActiveRecord
           arel.distinct(distinct_value)
         elsif distinct_value
           raise ArgumentError, "Cannot combine distinct with distinct_on"
+        elsif lock_value
+          # PostgreSQL refuses FOR UPDATE with DISTINCT ON, as the rows it
+          # keeps don't belong to one row of the table. Refuse it on every
+          # database rather than lock every row the emulation picks from.
+          raise ArgumentError, "Cannot combine lock with distinct_on"
         else
           arel.distinct_on(*arel_columns(distinct_on_values))
         end
         arel.from(build_from) unless from_clause.empty?
-        arel.lock(lock_value) if lock_value
+        if lock_value
+          # Like a lock on the distinct_on relation itself.
+          raise ArgumentError, "Cannot combine lock with distinct_on" if from_distinct_on?
+          arel.lock(lock_value)
+        end
 
         arel
       end
@@ -2666,7 +2757,7 @@ module ActiveRecord
         ActiveRecord.deprecator.warn(<<~MSG.squish)
           Unscoping an unqualified column with `unscope(where: ...)` also removes
           conditions on other tables (#{columns.join(", ")}).
-          This behavior is deprecated and in Rails 9.0 `unscope(where: ...)` will
+          This behavior is deprecated and in Rails 8.3 `unscope(where: ...)` will
           only remove conditions on the `#{table.name}` table for unqualified columns.
           To remove conditions on other tables, qualify the column with the table name
           (e.g. `unscope(where: "#{example}")`).

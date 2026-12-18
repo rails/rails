@@ -288,6 +288,50 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
     end
   end
 
+  test "enqueues create variants job for the variants a conditional process makes later" do
+    blob = create_file_blob
+    @user.update!(name: "transform via proc")
+
+    assert_create_variants_job blob:, variants: [{ resize_to_limit: [2, 2] }] do
+      @user.avatar_with_conditional_process.attach blob
+    end
+  end
+
+  test "enqueues create variants job with the transformations evaluated for the record" do
+    blob = create_file_blob
+    user = @user.becomes(dynamic_variants_user_class(process: :later))
+    user.thumb_size = [3, 3]
+
+    assert_create_variants_job blob:, variants: [{ resize_to_limit: [3, 3] }] do
+      user.avatar_with_dynamic_variants.attach blob
+    end
+  end
+
+  test "processes immediate variants with the transformations evaluated for the record" do
+    user_class = dynamic_variants_user_class(process: :immediately)
+
+    uploader = @user.becomes(user_class)
+    uploader.thumb_size = [3, 3]
+    uploader.avatar_with_dynamic_variants.attach fixture_file_upload("racecar.jpg")
+
+    attacher = User.create!(name: "Jason").becomes(user_class)
+    attacher.thumb_size = [4, 4]
+    attacher.avatar_with_dynamic_variants.attach create_file_blob(filename: "racecar.jpg")
+
+    assert uploader.avatar_with_dynamic_variants.variant(:thumb).processed?
+    assert attacher.avatar_with_dynamic_variants.variant(:thumb).processed?
+    assert_equal 1, uploader.avatar_with_dynamic_variants.blob.variant_records.count
+    assert_equal 1, attacher.avatar_with_dynamic_variants.blob.variant_records.count
+  end
+
+  test "avoids enqueuing create variants job when a conditional process is lazy for the record" do
+    blob = create_file_blob
+
+    assert_no_enqueued_jobs only: ActiveStorage::CreateVariantsJob do
+      @user.avatar_with_conditional_process.attach blob
+    end
+  end
+
   test "avoids enqueuing create variants job when lazy" do
     blob = create_file_blob
 
@@ -492,6 +536,48 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
     end
   end
 
+  test "attaching one blob to several records in a transaction enqueues AnalyzeJob once" do
+    blob = directly_upload_file_blob(filename: "racecar.jpg")
+    group = Group.create!
+
+    assert_enqueued_jobs 1, only: ActiveStorage::AnalyzeJob do
+      ActiveRecord::Base.transaction do
+        @user.avatar.attach(blob)
+        group.avatar.attach(blob)
+      end
+    end
+  end
+
+  test "attaching a freshly loaded copy of an unanalyzed blob still enqueues AnalyzeJob" do
+    blob = directly_upload_file_blob(filename: "racecar.jpg")
+    @user.avatar.attach(blob)
+
+    assert_enqueued_jobs 1, only: ActiveStorage::AnalyzeJob do
+      Group.create!.avatar.attach(ActiveStorage::Blob.find(blob.id))
+    end
+  end
+
+  test "a later attachment requests analysis again when enqueuing AnalyzeJob failed" do
+    blob = directly_upload_file_blob(filename: "racecar.jpg")
+
+    ActiveStorage::AnalyzeJob.stub(:perform_later, false) do
+      @user.avatar.attach(blob)
+    end
+
+    assert_enqueued_jobs 1, only: ActiveStorage::AnalyzeJob do
+      Group.create!.avatar.attach(blob)
+    end
+  end
+
+  test "analyze_later still enqueues AnalyzeJob for a blob an attachment already queued" do
+    blob = directly_upload_file_blob(filename: "racecar.jpg")
+    @user.avatar.attach(blob)
+
+    assert_enqueued_jobs 1, only: ActiveStorage::AnalyzeJob do
+      blob.analyze_later
+    end
+  end
+
   test "global ActiveStorage.analyze = :lazily skips enqueuing AnalyzeJob" do
     original = ActiveStorage.analyze
     ActiveStorage.analyze = :lazily
@@ -552,6 +638,18 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
       ExtensionRecordingTransformer.source_paths.map { |path| File.extname(path) }
     ensure
       ActiveStorage.variant_transformer = previous_transformer
+    end
+
+    def dynamic_variants_user_class(process:)
+      Class.new(User) do
+        def self.name; superclass.name; end
+
+        attr_accessor :thumb_size
+
+        has_one_attached :avatar_with_dynamic_variants do |attachable|
+          attachable.variant :thumb, resize_to_limit: ->(user) { user.thumb_size }, process: process
+        end
+      end
     end
 
     def assert_create_variants_job(blob:, variants:, &block)

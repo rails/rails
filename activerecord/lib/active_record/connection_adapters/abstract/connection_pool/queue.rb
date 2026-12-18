@@ -19,6 +19,8 @@ module ActiveRecord
         end
 
         # Test if any threads are currently waiting on the queue.
+        #
+        #: () -> bool
         def any_waiting?
           synchronize do
             @num_waiting > 0
@@ -173,6 +175,7 @@ module ActiveRecord
             @other_cond = other_cond
             @preferred_thread = preferred_thread
             @num_waiting_on_real_cond = 0
+            @signals = 0
           end
 
           def broadcast
@@ -182,12 +185,14 @@ module ActiveRecord
 
           def broadcast_on_biased
             @num_waiting_on_real_cond = 0
+            @signals = 0
             @real_cond.broadcast
           end
 
           def signal
             if @num_waiting_on_real_cond > 0
               @num_waiting_on_real_cond -= 1
+              @signals += 1
               @real_cond
             else
               @other_cond
@@ -197,10 +202,20 @@ module ActiveRecord
           def wait(timeout)
             if ActiveSupport::IsolatedExecutionState.context == @preferred_thread
               @num_waiting_on_real_cond += 1
-              @real_cond
+              begin
+                @real_cond.wait(timeout)
+              ensure
+                # A wait that timed out was not signalled: stop counting it, or
+                # the next signal goes to nobody.
+                if @signals > 0
+                  @signals -= 1
+                else
+                  @num_waiting_on_real_cond -= 1 if @num_waiting_on_real_cond > 0
+                end
+              end
             else
-              @other_cond
-            end.wait(timeout)
+              @other_cond.wait(timeout)
+            end
           end
         end
 

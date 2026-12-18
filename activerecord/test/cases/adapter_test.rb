@@ -6,6 +6,7 @@ require "models/book"
 require "models/post"
 require "models/author"
 require "models/event"
+require "models/arunit2_model"
 
 module ActiveRecord
   class AdapterTest < ActiveRecord::TestCase
@@ -658,7 +659,7 @@ module ActiveRecord
       def teardown
         @connection.reconnect!
         assert_predicate @connection, :active?
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
       end
 
@@ -671,39 +672,39 @@ module ActiveRecord
 
       test "materialized transaction state is reset after a reconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         @connection.materialize_transactions
         assert raw_transaction_open?(@connection)
         @connection.reconnect!
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
       end
 
       test "materialized transaction state can be restored after a reconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         @connection.materialize_transactions
         assert raw_transaction_open?(@connection)
         @connection.reconnect!(restore_transactions: true)
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         assert raw_transaction_open?(@connection)
       end
 
       test "materialized transaction state is reset after a disconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         @connection.materialize_transactions
         assert raw_transaction_open?(@connection)
         @connection.disconnect!
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
       end
 
       test "unmaterialized transaction state is reset after a reconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
         @connection.reconnect!
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
         @connection.materialize_transactions
         assert_not raw_transaction_open?(@connection)
@@ -711,10 +712,10 @@ module ActiveRecord
 
       test "unmaterialized transaction state can be restored after a reconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
         @connection.reconnect!(restore_transactions: true)
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
         @connection.materialize_transactions
         assert raw_transaction_open?(@connection)
@@ -722,10 +723,10 @@ module ActiveRecord
 
       test "unmaterialized transaction state is reset after a disconnect" do
         @connection.begin_transaction
-        assert_predicate @connection, :transaction_open?
+        assert_true @connection.transaction_open?
         assert_not raw_transaction_open?(@connection)
         @connection.disconnect!
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
       end
 
       test "active? detects remote disconnection" do
@@ -986,7 +987,7 @@ module ActiveRecord
 
           error = assert_raises(ActiveRecord::ConnectionFailed) { @connection.verify! }
           assert_match(/Cannot reconnect inside a transaction that already sent queries/, error.message)
-          assert_predicate @connection, :transaction_open?
+          assert_true @connection.transaction_open?
           assert_not_predicate @connection, :verified?
 
           assert_raises(ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed) do
@@ -1004,7 +1005,7 @@ module ActiveRecord
           remote_disconnect @connection
 
           assert_raises(ActiveRecord::ConnectionFailed) { @connection.reconnect!(restore_transactions: true) }
-          assert_predicate @connection, :transaction_open?
+          assert_true @connection.transaction_open?
 
           assert_raises(ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed) do
             Post.create!(title: "lost", body: "connection")
@@ -1028,7 +1029,7 @@ module ActiveRecord
           end
         end
 
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
         assert_equal 0, Post.where(title: "lost").count
       end
 
@@ -1058,7 +1059,7 @@ module ActiveRecord
           assert_kind_of ActiveRecord::ActiveRecordError, error
 
           # Teardown finds the transaction still open and rolls it back.
-          assert_predicate connection, :transaction_open?
+          assert_true connection.transaction_open?
           connection.rollback_transaction
         ensure
           connection.rollback_transaction if connection&.transaction_open?
@@ -1083,7 +1084,7 @@ module ActiveRecord
         Post.transaction do
           Post.create!(title: "kept", body: "connection")
           @connection.verify!
-          assert_predicate @connection, :transaction_open?
+          assert_true @connection.transaction_open?
           raise ActiveRecord::Rollback
         end
 
@@ -1097,7 +1098,7 @@ module ActiveRecord
 
         @connection.reconnect!
 
-        assert_not_predicate @connection, :transaction_open?
+        assert_false @connection.transaction_open?
         assert_equal 0, Post.where(title: "cleared").count
       end
 
@@ -1352,7 +1353,7 @@ module ActiveRecord
           connection.reconnect!(restore_transactions: true)
         end
 
-        assert_predicate connection, :transaction_open?
+        assert_true connection.transaction_open?
         assert_predicate connection.current_transaction, :materialized?
         assert raw_transaction_open?(connection)
       ensure
@@ -1370,6 +1371,53 @@ module ActiveRecord
             drop_begin_once(connection)
             connection.reconnect!(restore_transactions: true)
             connection.insert("INSERT INTO posts (title, body) VALUES ('lost', 'begin')")
+            raise ActiveRecord::Rollback
+          end
+        end
+
+        assert_equal before, connection.select_value(count)
+      ensure
+        connection&.disconnect!
+      end
+
+      test "a block that rescued a reconnect which failed in its restore can nest a transaction" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        count = "SELECT COUNT(*) FROM posts"
+        before = connection.select_value(count)
+
+        server_down = false
+        connection.singleton_class.define_method(:reconnect) do
+          raise ActiveRecord::ConnectionNotEstablished.new("server is down") if server_down
+          super()
+        end
+
+        connection.stub(:backoff, ->(_) { }) do
+          connection.transaction do
+            connection.materialize_transactions
+
+            # The query loses the connection, the reconnect loses the BEGIN of
+            # its restore, and the server is down for every retry after it.
+            drop_query_once(connection, "SELECT 1 AS lost")
+            dropped = false
+            connection.singleton_class.define_method(:begin_db_transaction) do
+              with_raw_connection(allow_retry: true, materialize_transactions: false) do
+                unless dropped
+                  dropped = server_down = true
+                  raise ActiveRecord::ConnectionFailed.new("connection dropped")
+                end
+              end
+              super()
+            end
+            assert_raises(ActiveRecord::ConnectionNotEstablished) do
+              connection.select_all("SELECT 1 AS lost", allow_retry: true)
+            end
+            server_down = false
+            assert_true connection.transaction_open?
+
+            connection.transaction(requires_new: true) do
+              connection.insert("INSERT INTO posts (title, body) VALUES ('rescued', 'reconnect')")
+            end
+            assert raw_transaction_open?(connection)
             raise ActiveRecord::Rollback
           end
         end
@@ -1438,6 +1486,84 @@ module ActiveRecord
         assert_equal 2, connection.open_transactions
         assert_predicate connection.current_transaction, :materialized?
         assert raw_transaction_open?(connection)
+      ensure
+        connection&.disconnect!
+      end
+
+      test "reconnect! keeps the transactions when a start notification of the restore writes before its SAVEPOINT loses the connection" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        count = "SELECT COUNT(*) FROM posts"
+        before = connection.select_value(count)
+        armed = false
+        subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+          if armed && event.payload[:connection].equal?(connection)
+            armed = false
+            connection.insert("INSERT INTO posts (title, body) VALUES ('subscriber', 'restore')")
+          end
+        end
+
+        connection.stub(:backoff, ->(_) { }) do
+          error = assert_raises(ActiveRecord::ConnectionNotEstablished) do
+            connection.transaction(joinable: false) do
+              connection.transaction(requires_new: true) do
+                assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
+                connection.materialize_transactions
+
+                drop_savepoint_once(connection)
+                armed = true
+                # The retry would find the transactions dirty and return without them.
+                assert_raises(ActiveRecord::ConnectionFailed) do
+                  connection.reconnect!(restore_transactions: true)
+                end
+                assert_equal 2, connection.open_transactions
+
+                connection.insert("INSERT INTO posts (title, body) VALUES ('block', 'restore')")
+              end
+            end
+          end
+          assert_match(/cannot be restored/, error.message)
+        end
+
+        assert_equal before, connection.select_value(count)
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+        connection&.disconnect!
+      end
+
+      test "verify! leaves the connection unverified when a start notification of the restore loses the connection" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        connection.define_singleton_method(:perform_query) do |raw_connection, intent|
+          raise ActiveRecord::ConnectionFailed, "lost" if intent.processed_sql == "SELECT 42"
+          super(raw_connection, intent)
+        end
+
+        connection.transaction(joinable: false) do
+          connection.transaction(joinable: false, requires_new: true) do
+            connection.materialize_transactions
+            connection.transaction(requires_new: true) do
+              starts = 0
+              subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+                if event.payload[:connection].equal?(connection)
+                  starts += 1
+                  # The restored savepoint's start loses the connection, and the subscriber rescues it.
+                  connection.execute("SELECT 42") if starts == 2
+                end
+              rescue ActiveRecord::ConnectionFailed
+              end
+
+              connection.instance_variable_set(:@needs_reconnect, true)
+              connection.verify!
+              assert_equal 2, starts
+              assert_not_predicate connection, :verified?
+              raise ActiveRecord::Rollback
+            ensure
+              ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+            end
+            # The commit reconnects and restores the savepoint before it releases it.
+          end
+        end
+
+        assert_equal 0, connection.open_transactions
       ensure
         connection&.disconnect!
       end
@@ -1547,6 +1673,51 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "a block that rescued a failed reconnect releases its savepoint on a connection that has it" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        statements = nil
+
+        connection.stub(:backoff, ->(_) { }) do
+          connection.transaction(joinable: false) do
+            connection.transaction(requires_new: true) do
+              connection.materialize_transactions
+              fail_to_reconnect(connection)
+              statements = capture_transaction_statements(connection)
+            end
+          end
+        end
+
+        assert_match(/\ABEGIN/i, statements[0])
+        assert_equal ["SAVEPOINT active_record_1", "RELEASE SAVEPOINT active_record_1"], statements[1, 2]
+        assert_match(/\ACOMMIT/i, statements[3])
+        assert_equal 4, statements.size
+        assert_not raw_transaction_open?(connection)
+      ensure
+        ActiveSupport::Notifications.unsubscribe(@subscriber) if @subscriber
+        connection&.disconnect!
+      end
+
+      test "a block that rescued a failed reconnect commits on a connection that has its transaction" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        statements = nil
+
+        connection.stub(:backoff, ->(_) { }) do
+          connection.transaction do
+            connection.materialize_transactions
+            fail_to_reconnect(connection)
+            statements = capture_transaction_statements(connection)
+          end
+        end
+
+        assert_match(/\ABEGIN/i, statements[0])
+        assert_match(/\ACOMMIT/i, statements[1])
+        assert_equal 2, statements.size
+        assert_not raw_transaction_open?(connection)
+      ensure
+        ActiveSupport::Notifications.unsubscribe(@subscriber) if @subscriber
+        connection&.disconnect!
+      end
+
       test "rollback after configure_connection lost the connection does not commit" do
         assert_rollback_after_reconnect_does_not_commit { |connection| fail_configure_once(connection) }
       end
@@ -1600,7 +1771,7 @@ module ActiveRecord
           connection.reconnect!(restore_transactions: true)
         end
 
-        assert_predicate connection, :transaction_open?
+        assert_true connection.transaction_open?
         assert_predicate connection.current_transaction, :materialized?
         assert raw_transaction_open?(connection)
       ensure
@@ -1664,6 +1835,42 @@ module ActiveRecord
           end
           super(raw_connection, intent)
         end
+      end
+
+      # A retryable query loses the connection and no reconnect succeeds; the
+      # block rescues the error and goes on in its clean transactions.
+      def fail_to_reconnect(connection)
+        drop_query = true
+        server_down = false
+        connection.singleton_class.define_method(:perform_query) do |raw_connection, intent|
+          if drop_query
+            drop_query = false
+            server_down = true
+            raise ActiveRecord::ConnectionFailed.new("connection dropped")
+          end
+          super(raw_connection, intent)
+        end
+        connection.singleton_class.define_method(:reconnect) do
+          raise ActiveRecord::ConnectionNotEstablished.new("server is down") if server_down
+          super()
+        end
+
+        assert_raises(ActiveRecord::ConnectionNotEstablished) do
+          connection.execute("SELECT 1", allow_retry: true)
+        end
+        assert_not_predicate connection.current_transaction, :dirty?
+        server_down = false
+      end
+
+      # Collects the transaction statements the connection sends from now on.
+      def capture_transaction_statements(connection)
+        statements = []
+        @subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+          if payload[:connection].equal?(connection) && payload[:sql].match?(/\A(BEGIN|SAVEPOINT|RELEASE|COMMIT|ROLLBACK)/i)
+            statements << payload[:sql]
+          end
+        end
+        statements
       end
 
       def drop_begin_once(connection)
@@ -1753,19 +1960,24 @@ end
 
 if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
   class InvalidateTransactionTest < ActiveRecord::TestCase
+    self.use_transactional_tests = false
+
     def test_invalidates_transaction_on_rollback_error
       @invalidated = false
       connection = ActiveRecord::Base.lease_connection
 
-      connection.transaction do
-        connection.send(:with_raw_connection) do
-          raise ActiveRecord::Deadlocked, "made-up deadlock"
+      assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+
+        rescue ActiveRecord::Deadlocked => error
+          flunk("Rescuing wrong error") unless error.message == "made-up deadlock"
+
+          @invalidated = connection.current_transaction.invalidated?
         end
-
-      rescue ActiveRecord::Deadlocked => error
-        flunk("Rescuing wrong error") unless error.message == "made-up deadlock"
-
-        @invalidated = connection.current_transaction.invalidated?
       end
 
       # asserting outside of the transaction to make sure we actually reach the end of the test
@@ -1777,17 +1989,436 @@ if ActiveRecord::Base.lease_connection.savepoint_errors_invalidate_transactions?
       @attempts = 0
       connection = ActiveRecord::Base.lease_connection
 
-      connection.transaction do
-        connection.send(:with_raw_connection, allow_retry: true) do
-          @attempts += 1
-          raise ActiveRecord::SerializationFailure, "made-up serialization failure"
-        end
+      assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.send(:with_raw_connection, allow_retry: true) do |raw_connection|
+            @attempts += 1
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::SerializationFailure, "made-up serialization failure"
+          end
 
-      rescue ActiveRecord::SerializationFailure => error
-        flunk("Rescuing wrong error") unless error.message == "made-up serialization failure"
+        rescue ActiveRecord::SerializationFailure => error
+          flunk("Rescuing wrong error") unless error.message == "made-up serialization failure"
+        end
       end
 
       assert_equal 1, @attempts
+    end
+
+    def test_rescued_nested_transaction_after_rollback_error_commits_nothing
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+      error = nil
+
+      queries = capture_sql do
+        error = assert_raises(ActiveRecord::TransactionAborted) do
+          connection.transaction do
+            connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+
+            begin
+              connection.transaction(requires_new: true) do
+                assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
+                connection.send(:with_raw_connection) do |raw_connection|
+                  # Like MySQL on a deadlock: roll back the whole transaction, then raise.
+                  raw_connection.query("ROLLBACK")
+                  raise ActiveRecord::Deadlocked, "made-up deadlock"
+                end
+              end
+            rescue ActiveRecord::Deadlocked
+            end
+
+            assert_raises(ActiveRecord::TransactionAborted) { connection.select_value("SELECT 1") }
+            assert_raises(ActiveRecord::TransactionAborted) { connection.transaction(requires_new: true) { } }
+            assert_raises(ActiveRecord::TransactionAborted) { connection.insert("INSERT INTO invalidated_rows (value) VALUES (200)") }
+          end
+        end
+      end
+
+      assert_not_includes queries, "COMMIT"
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+      assert_equal 0, connection.open_transactions
+      assert_includes connection.pool.connections, connection
+      assert_empty connection.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_rollback_error_in_a_nested_transaction_restarts_a_parent_that_ran_no_queries
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+      rescued = nil
+
+      queries = capture_sql do
+        connection.transaction do
+          connection.materialize_transactions
+
+          begin
+            connection.transaction(requires_new: true) do
+              assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+              connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+              begin
+                connection.send(:with_raw_connection) do |raw_connection|
+                  raw_connection.query("ROLLBACK")
+                  raise ActiveRecord::Deadlocked, "made-up deadlock"
+                end
+              rescue ActiveRecord::Deadlocked
+                assert_raises(ActiveRecord::TransactionAborted) { connection.insert("INSERT INTO invalidated_rows (value) VALUES (150)") }
+                raise
+              end
+            end
+          rescue ActiveRecord::Deadlocked => error
+            rescued = error
+          end
+
+          assert_not_predicate connection.transaction_manager, :aborted?
+          connection.insert("INSERT INTO invalidated_rows (value) VALUES (200)")
+        end
+      end
+
+      assert_equal "made-up deadlock", rescued&.message
+      assert_includes queries, "ROLLBACK AND CHAIN"
+      assert_includes queries, "COMMIT"
+      assert_equal [200], connection.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_rollback_error_in_a_savepoint_inside_a_restart_parent_restarts_the_outer_transaction
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+      rescued = nil
+
+      queries = capture_sql do
+        connection.transaction do
+          connection.materialize_transactions
+
+          begin
+            connection.transaction(requires_new: true) do
+              assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+              connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+
+              begin
+                connection.transaction(requires_new: true) do
+                  assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
+                  connection.send(:with_raw_connection) do |raw_connection|
+                    raw_connection.query("ROLLBACK")
+                    raise ActiveRecord::Deadlocked, "made-up deadlock"
+                  end
+                end
+              rescue ActiveRecord::Deadlocked
+                assert_raises(ActiveRecord::TransactionAborted) { connection.insert("INSERT INTO invalidated_rows (value) VALUES (150)") }
+                raise
+              end
+            end
+          rescue ActiveRecord::Deadlocked => error
+            rescued = error
+          end
+
+          assert_not_predicate connection.transaction_manager, :aborted?
+          connection.insert("INSERT INTO invalidated_rows (value) VALUES (200)")
+        end
+      end
+
+      assert_equal "made-up deadlock", rescued&.message
+      assert_includes queries, "ROLLBACK AND CHAIN"
+      assert_includes queries, "COMMIT"
+      assert_equal [200], connection.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_write_from_a_restart_notification_after_a_rollback_error_stays_in_the_restarted_transaction
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+      subscriber = ActiveSupport::Notifications.subscribe("transaction.active_record") do |event|
+        if event.payload[:connection].equal?(connection) && event.payload[:outcome] == :restart
+          connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+        end
+      end
+
+      connection.transaction do
+        connection.materialize_transactions
+
+        begin
+          connection.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+            connection.send(:with_raw_connection) do |raw_connection|
+              raw_connection.query("ROLLBACK")
+              raise ActiveRecord::Deadlocked, "made-up deadlock"
+            end
+          end
+        rescue ActiveRecord::Deadlocked
+        end
+
+        raise ActiveRecord::Rollback
+      end
+
+      assert_empty connection.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_statement_after_a_rollback_error_in_a_start_notification_raises_transaction_aborted
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+      subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+        if event.payload[:connection].equal?(connection)
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+        end
+      rescue ActiveRecord::Deadlocked
+      end
+
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+        end
+      end
+
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+      subscriber = nil
+      assert_empty connection.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_statement_after_a_rollback_error_in_a_start_notification_of_a_restore_raises_transaction_aborted
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+      armed = false
+      subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+        if armed && event.payload[:connection].equal?(connection)
+          armed = false
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+        end
+      rescue ActiveRecord::Deadlocked
+      end
+
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.materialize_transactions
+
+          # The connection is lost in a clean transaction: the next statement reconnects and restores it.
+          connection.instance_variable_set(:@needs_reconnect, true)
+          armed = true
+          connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+        end
+      end
+
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+      assert_empty connection.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_commit_after_a_rollback_error_in_a_start_notification_of_a_restore_raises_transaction_aborted
+      connection = ActiveRecord::Base.lease_connection
+      armed = false
+      subscriber = ActiveSupport::Notifications.subscribe("start_transaction.active_record") do |event|
+        if armed && event.payload[:connection].equal?(connection)
+          armed = false
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+        end
+      rescue ActiveRecord::Deadlocked
+      end
+
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.materialize_transactions
+
+          # The connection is lost in a clean transaction: the commit reconnects and restores it.
+          connection.instance_variable_set(:@verified, false)
+          connection.instance_variable_set(:@last_activity, nil)
+          connection.instance_variable_set(:@needs_reconnect, true)
+          armed = true
+        end
+      end
+
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+      assert_equal 0, connection.open_transactions
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+    end
+
+    def test_reconnect_after_a_rollback_error_in_a_savepoint_does_not_restore_the_aborted_transaction
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+
+      queries = capture_sql do
+        assert_raises(ActiveRecord::TransactionAborted) do
+          connection.transaction(joinable: false) do
+            connection.transaction(requires_new: true) do
+              assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
+              connection.insert("INSERT INTO invalidated_rows (value) VALUES (100)")
+              connection.send(:with_raw_connection) do |raw_connection|
+                raw_connection.query("ROLLBACK")
+                raise ActiveRecord::Deadlocked, "made-up deadlock"
+              end
+            end
+          rescue ActiveRecord::Deadlocked
+            # The savepoint's rollback leaves the outer transaction clean, so a reconnect could restore it.
+            connection.instance_variable_set(:@needs_reconnect, true)
+            connection.send(:with_raw_connection, materialize_transactions: false) { }
+          end
+        end
+      end
+
+      assert_equal 1, queries.count("BEGIN")
+
+      # A BEGIN restored onto the new connection would keep this write from other connections.
+      connection.insert("INSERT INTO invalidated_rows (value) VALUES (200)")
+      other = ActiveRecord::Base.connection_pool.checkout
+      assert_equal [200], other.select_values("SELECT value FROM invalidated_rows")
+    ensure
+      ActiveRecord::Base.connection_pool.checkin(other) if other
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_nested_transaction_rescue_still_sees_deadlocked_when_parent_is_a_restartable_savepoint
+      connection = ActiveRecord::Base.lease_connection
+      rescued = nil
+
+      assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.select_value("SELECT 1")
+
+          connection.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
+
+            connection.transaction(requires_new: true) do
+              assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, connection.current_transaction
+              connection.send(:with_raw_connection) do |raw_connection|
+                raw_connection.query("ROLLBACK")
+                raise ActiveRecord::Deadlocked, "made-up deadlock"
+              end
+            end
+          rescue ActiveRecord::Deadlocked => error
+            rescued = error
+          end
+        end
+      end
+
+      assert_equal "made-up deadlock", rescued&.message
+    end
+
+    def test_query_while_a_rollback_error_propagates_raises_transaction_aborted
+      connection = ActiveRecord::Base.lease_connection
+
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+        ensure
+          connection.select_value("SELECT 1")
+        end
+      end
+
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+      assert_equal 0, connection.open_transactions
+    end
+
+    def test_query_in_after_rollback_of_a_nested_transaction_raises_transaction_aborted
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:invalidated_rows, force: true) { |t| t.integer :value }
+      model = Class.new(ActiveRecord::Base) do
+        self.table_name = "invalidated_rows"
+        after_rollback { self.class.lease_connection.select_value("SELECT 1") }
+      end
+
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.select_value("SELECT 1")
+
+          connection.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::SavepointTransaction, connection.current_transaction
+            model.create!(value: 1)
+            connection.send(:with_raw_connection) do |raw_connection|
+              raw_connection.query("ROLLBACK")
+              raise ActiveRecord::Deadlocked, "made-up deadlock"
+            end
+          end
+        end
+      end
+
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+    ensure
+      connection&.drop_table(:invalidated_rows, if_exists: true)
+    end
+
+    def test_after_all_transactions_commit_in_an_invalidated_transaction_drops_the_block
+      connection = ActiveRecord::Base.lease_connection
+      called = 0
+
+      assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+        rescue ActiveRecord::Deadlocked
+          assert_predicate connection.current_transaction, :invalidated?
+          ActiveRecord.after_all_transactions_commit { called += 1 }
+          assert_equal 0, called
+        end
+      end
+
+      assert_equal 0, called
+    end
+
+    def test_after_all_transactions_commit_drops_the_block_when_one_of_two_databases_is_aborted
+      connection = ActiveRecord::Base.lease_connection
+      called = 0
+
+      ARUnit2Model.transaction do
+        assert_raises(ActiveRecord::TransactionAborted) do
+          connection.transaction do
+            connection.send(:with_raw_connection) do |raw_connection|
+              raw_connection.query("ROLLBACK")
+              raise ActiveRecord::Deadlocked, "made-up deadlock"
+            end
+          rescue ActiveRecord::Deadlocked
+            assert_predicate connection.current_transaction, :aborted?
+            assert_not_predicate ARUnit2Model.lease_connection.current_transaction, :aborted?
+            ActiveRecord.after_all_transactions_commit { called += 1 }
+          end
+        end
+      end
+
+      assert_equal 0, called
+    end
+
+    def test_advisory_lock_released_in_an_invalidated_transaction_stays_held
+      connection = ActiveRecord::Base.lease_connection
+      lock_name = "invalidated_transaction_test_lock"
+
+      error = assert_raises(ActiveRecord::TransactionAborted) do
+        connection.transaction do
+          connection.get_advisory_lock(lock_name)
+          connection.send(:with_raw_connection) do |raw_connection|
+            raw_connection.query("ROLLBACK")
+            raise ActiveRecord::Deadlocked, "made-up deadlock"
+          end
+        ensure
+          connection.release_advisory_lock(lock_name)
+        end
+      end
+
+      assert_instance_of ActiveRecord::Deadlocked, error.cause
+      assert connection.release_advisory_lock(lock_name), "the lock should still be held after the block"
     end
   end
 end

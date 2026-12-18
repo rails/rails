@@ -58,7 +58,7 @@ class ModelTest < ActiveModel::TestCase
 
   def test_persisted_is_always_false
     object = BasicModel.new(attr: "value")
-    assert_not object.persisted?
+    assert_false object.persisted?
   end
 
   def test_mixin_inclusion_chain

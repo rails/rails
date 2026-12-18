@@ -196,7 +196,7 @@ module ActionDispatch
 
     deprecate_constant :HTTP_HEADER, "Rack::SET_COOKIE",
       deprecator: ActionDispatch.deprecator,
-      message: "ActionDispatch::Cookies::HTTP_HEADER is deprecated and will be removed in Rails 9.0. Use Rack::SET_COOKIE instead."
+      message: "ActionDispatch::Cookies::HTTP_HEADER is deprecated and will be removed in Rails 8.3. Use Rack::SET_COOKIE instead."
 
     GENERATOR_KEY = "action_dispatch.key_generator"
     SIGNED_COOKIE_SALT = "action_dispatch.signed_cookie_salt"
@@ -536,7 +536,7 @@ module ActionDispatch
 
       def []=(name, options)
         if options.is_a?(Hash)
-          options.symbolize_keys!
+          options = options.symbolize_keys
         else
           options = { value: options }
         end
