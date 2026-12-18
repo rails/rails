@@ -1378,9 +1378,13 @@ module ActiveRecord
           # connection was left in a clean state, so we disconnect!
           transaction_manager.abandon!(error)
           transactions = @transaction_manager
-          disconnect!
-          # Keep the abandoned transactions so their next query raises rather than autocommits.
-          @transaction_manager = transactions
+          begin
+            disconnect!
+          ensure
+            # Keep the abandoned transactions so their next query raises rather than autocommits,
+            # even if an interrupt arrives once disconnect! replaced them.
+            @transaction_manager = transactions
+          end
         end
       end
 

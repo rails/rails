@@ -833,6 +833,37 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "an interrupt while abandoning the connection keeps the abandoned transactions" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        interrupt = Class.new(Exception)
+        armed = false
+        # Like a rack-timeout or Timeout.timeout interrupt arriving once disconnect! replaced the transactions.
+        connection.define_singleton_method(:disconnect!) do
+          super()
+          if armed
+            armed = false
+            raise interrupt
+          end
+        end
+        deadline = ActiveSupport::Deadline.new(60)
+
+        connection.transaction do
+          connection.materialize_transactions
+          ActiveSupport.with_deadline(deadline) do
+            deadline.close
+            armed = true
+            assert_raises(interrupt) { connection.execute("SELECT 1") }
+          end
+
+          # The block rescued the interrupt: its next query must not autocommit.
+          assert_equal 1, connection.open_transactions
+          assert_raises(ActiveRecord::DeadlineExceededError) { connection.execute("SELECT 2") }
+          raise ActiveRecord::Rollback
+        end
+      ensure
+        connection&.disconnect!
+      end
+
       test "a retry backoff past a nested deadline abandons the transaction" do
         connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
         deadline = ActiveSupport::Deadline.new(60)
