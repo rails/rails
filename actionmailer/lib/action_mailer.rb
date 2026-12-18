@@ -97,7 +97,7 @@ module ActionMailer
           delivery_job = mailer_class.delivery_job
 
           delivery_job
-            .new(mailer_class.name, delivery.action.to_s, delivery_method, params: delivery.params, args: delivery.args)
+            .new(mailer_class.name, delivery.action.to_s, delivery_method, params: delivery.params, **delivery.job_arguments)
             .set(options)
         end
 

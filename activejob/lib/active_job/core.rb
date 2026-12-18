@@ -105,7 +105,7 @@ module ActiveJob
     # Creates a new job instance. Takes the arguments that will be
     # passed to the perform method.
     def initialize(*arguments, **kwargs)
-      arguments << Hash.ruby2_keywords_hash(kwargs) unless kwargs.empty?
+      arguments << Arguments::KeywordArguments[kwargs] unless kwargs.empty?
       @arguments  = arguments
       @job_id     = SecureRandom.uuid
       @queue_name = self.class.queue_name

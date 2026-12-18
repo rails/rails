@@ -20,16 +20,21 @@ module ActionMailer
   # Notifier.welcome(User.first).message       # a Mail::Message object
   # ```
   class MessageDelivery < Delegator
-    attr_reader :mailer_class, :action, :params, :args # :nodoc:
+    attr_reader :mailer_class, :action, :params, :args, :kwargs # :nodoc:
 
     def initialize(mailer_class, action, *args, **kwargs) # :nodoc:
-      args << Hash.ruby2_keywords_hash(kwargs) unless kwargs.empty?
-      @mailer_class, @action, @args = mailer_class, action, args
+      @mailer_class, @action, @args, @kwargs = mailer_class, action, args, kwargs
 
       # The mail is only processed if we try to call any methods on it.
       # Typical usage will leave it unloaded and call deliver_later.
       @processed_mailer = nil
       @mail_message = nil
+    end
+
+    # The action's arguments as the delivery job takes them: `args:` and,
+    # when it has any, `kwargs:`
+    def job_arguments # :nodoc:
+      @kwargs.empty? ? { args: @args } : { args: @args, kwargs: @kwargs }
     end
 
     # Method calls are delegated to the Mail::Message that's ready to deliver.
@@ -155,7 +160,7 @@ module ActionMailer
       # on hand so we can run callbacks and delegate exception handling to it.
       def processed_mailer
         @processed_mailer ||= @mailer_class.new.tap do |mailer|
-          mailer.process @action, *@args
+          mailer.process @action, *@args, **@kwargs
         end
       end
 
@@ -172,7 +177,7 @@ module ActionMailer
           ::Kernel.raise ALREADY_PROCESSED_MESSAGE
         else
           @mailer_class.delivery_job.set(options).perform_later(
-            @mailer_class.name, @action.to_s, delivery_method.to_s, args: @args)
+            @mailer_class.name, @action.to_s, delivery_method.to_s, **job_arguments)
         end
       end
   end
