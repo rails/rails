@@ -113,6 +113,12 @@ class TimeWithZoneTest < ActiveSupport::TestCase
     assert_equal "%EST %-0500", @twz.strftime("%%%Z %%%z")
   end
 
+  def test_strftime_with_repeated_zone
+    assert_equal "EST EST", @twz.strftime("%Z %Z")
+    assert_equal "ESTEST", @twz.strftime("%Z%Z")
+    assert_equal "ESTEST%", @twz.strftime("%Z%Z%%")
+  end
+
   def test_inspect
     assert_equal "1999-12-31 19:00:00.000000000 EST -05:00", @twz.inspect
 

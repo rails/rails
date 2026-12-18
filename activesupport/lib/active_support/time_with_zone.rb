@@ -268,7 +268,9 @@ module ActiveSupport
     # Replaces `%Z` directive with +zone before passing to Time#strftime,
     # so that zone information is correct.
     def strftime(format)
-      format = format.gsub(/((?:\A|[^%])(?:%%)*)%Z/, "\\1#{zone}") if format.include?("%Z")
+      if format.include?("%Z")
+        format = format.include?("%%") ? format.gsub(/%[%Z]/, "%%" => "%%", "%Z" => zone) : format.gsub("%Z", zone)
+      end
       getlocal(utc_offset).strftime(format)
     end
 
