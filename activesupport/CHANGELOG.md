@@ -1,3 +1,8 @@
+*   Avoid evicting live `MemoryStore` entries when removing expired entries brings
+    the cache down to its prune target.
+
+    *Andy Wang*
+
 *   Write `ActiveSupport::Duration#iso8601` values as plain decimal numbers.
 
     Very small or very large float parts were written in scientific notation and

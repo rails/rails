@@ -113,6 +113,31 @@ class MemoryStorePruningTest < StoreTest
     @cache = ActiveSupport::Cache.lookup_store(:memory_store, expires_in: 60, size: @record_size * 10 + 1)
   end
 
+  def test_prune_at_target_size_keeps_live_entries
+    @cache.write(1, "aaaaaaaaaa")
+
+    assert_notification("cache_prune.active_support") do
+      @cache.prune(@record_size)
+    end
+
+    assert @cache.exist?(1)
+  end
+
+  def test_prune_on_write_keeps_live_entries_when_cleanup_reaches_target_size
+    cache = lookup_store(size: @record_size * 3)
+    cache.write(1, "aaaaaaaaaa", expires_in: 10.seconds)
+    cache.write(2, "bbbbbbbbbb", expires_in: 10.seconds)
+    cache.write(3, "cccccccccc")
+
+    travel 20.seconds
+    assert_notification("cache_prune.active_support") do
+      cache.write(4, "dddddddddd")
+    end
+
+    assert cache.exist?(3)
+    assert cache.exist?(4)
+  end
+
   def test_prune_size
     @cache.write(1, "aaaaaaaaaa") && sleep(0.001)
     @cache.write(2, "bbbbbbbbbb") && sleep(0.001)
