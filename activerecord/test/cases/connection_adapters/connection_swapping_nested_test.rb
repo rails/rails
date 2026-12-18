@@ -365,6 +365,38 @@ module ActiveRecord
           ENV["RAILS_ENV"] = previous_env
         end
 
+        def test_global_shard_swap_is_prohibited_when_a_connection_class_prohibits
+          previous_env, ENV["RAILS_ENV"] = ENV["RAILS_ENV"], "default_env"
+
+          config = {
+            "default_env" => {
+              "secondary" => { "adapter" => "sqlite3", "database" => "test/db/secondary.sqlite3" },
+              "secondary_shard_one" => { "adapter" => "sqlite3", "database" => "test/db/secondary_shard_one.sqlite3" },
+            }
+          }
+
+          @prev_configs, ActiveRecord::Base.configurations = ActiveRecord::Base.configurations, config
+
+          SecondaryBase.connects_to(shards: {
+            default: { writing: :secondary },
+            shard_one: { writing: :secondary_shard_one }
+          })
+
+          SecondaryBase.connected_to(shard: :default) do
+            SecondaryBase.prohibit_shard_swapping do
+              assert_raises(ShardSwapProhibitedError) do
+                ActiveRecord::Base.connected_to(shard: :shard_one) { }
+              end
+
+              assert_equal "secondary", SecondaryBase.connection_pool.db_config.name
+            end
+          end
+        ensure
+          ActiveRecord::Base.configurations = @prev_configs
+          ActiveRecord::Base.establish_connection(:arunit)
+          ENV["RAILS_ENV"] = previous_env
+        end
+
         def test_roles_and_shards_can_be_swapped_granularly
           previous_env, ENV["RAILS_ENV"] = ENV["RAILS_ENV"], "default_env"
 
