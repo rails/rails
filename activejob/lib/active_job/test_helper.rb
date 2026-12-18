@@ -813,9 +813,10 @@ module ActiveJob
           end
 
           if arguments[:at].acts_like?(:time)
-            expected_at = arguments[:at]
-            # Tolerate sub-second drift from Float serialization round-trips.
-            arguments[:at] = ->(at) { (at - expected_at).abs < 1.second }
+            # Jobs keep their scheduled time as a Float, so compare Floats. A relative time like
+            # `5.minutes.from_now` is computed a moment after the job's, so allow under a second.
+            expected_at = arguments[:at].to_f
+            arguments[:at] = ->(at) { at && (at.to_f - expected_at).abs < 1 }
           end
         end
       end

@@ -687,6 +687,23 @@ class EnqueuedJobsTest < ActiveJob::TestCase
       assert_enqueued_with(job: HelloJob, at: Date.tomorrow.noon)
     end
 
+    def test_assert_enqueued_with_with_at_option_one_second_off
+      at = Time.utc(2030, 1, 1, 12, 0, 1, 100_000)
+      HelloJob.set(wait_until: at + 1).perform_later
+      HelloJob.set(wait_until: at - 1).perform_later
+
+      assert_raise ActiveSupport::TestCase::Assertion do
+        assert_enqueued_with(job: HelloJob, at: at)
+      end
+    end
+
+    def test_assert_enqueued_with_with_at_option_skips_jobs_without_scheduled_time
+      HelloJob.perform_later
+      HelloJob.set(wait_until: Date.tomorrow.noon).perform_later
+
+      assert_enqueued_with(job: HelloJob, at: Date.tomorrow.noon)
+    end
+
     def test_assert_enqueued_with_wait_until_with_performed
       assert_enqueued_with(job: LoggingJob) do
         perform_enqueued_jobs(only: HelloJob) do
