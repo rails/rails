@@ -7,6 +7,15 @@
 
     *Andy Wang*
 
+*   Only redirect to a path on the same host from `ActionDispatch::ActionableExceptions`.
+
+    The middleware accepted any `http` or `https` URL, as well as
+    protocol-relative locations such as `//example.com`, as the `location` to
+    redirect to after running an action from the development error page. The
+    error page only ever submits the current request path.
+
+    *Richard Desmarais*
+
 *   Keep `private` in a `Cache-Control: private, no-cache` header.
 
     The header was reduced to `no-cache`, which lets shared caches such as CDNs
