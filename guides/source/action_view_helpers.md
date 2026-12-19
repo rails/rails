@@ -331,8 +331,7 @@ for more information.
 ### mail_to
 
 Generates a `mailto` link tag to the specified email address. You can also
-specify the link text, additional HTML options, and whether to encode the email
-address.
+specify the link text and additional HTML options.
 
 ```ruby
 mail_to "john_doe@gmail.com"
@@ -340,7 +339,7 @@ mail_to "john_doe@gmail.com"
 
 mail_to "me@john_doe.com", cc: "me@jane_doe.com",
         subject: "This is an example email"
-# => <a href="mailto:"me@john_doe.com?cc=me@jane_doe.com&subject=This%20is%20an%20example%20email">"me@john_doe.com</a>
+# => <a href="mailto:me@john_doe.com?cc=me%40jane_doe.com&amp;subject=This%20is%20an%20example%20email">me@john_doe.com</a>
 ```
 
 See the [`mail_to` API
