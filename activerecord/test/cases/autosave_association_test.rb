@@ -1978,6 +1978,18 @@ class TestAutosaveAssociationOnAHasOneThroughAssociation < ActiveRecord::TestCas
     end
     assert_nothing_raised { author.save }
   end
+
+  def test_should_keep_the_target_assigned_before_the_through_record_was_saved
+    firm = Firm.new(name: "SuperFirm")
+    computer = Computer.new(extendedWarranty: 1)
+
+    computer.firm = firm
+    computer.developer.name = "Joe"
+    firm.lead_developer = computer.developer
+    computer.save!
+
+    assert_same firm, computer.association(:firm).target
+  end
 end
 
 class TestAutosaveAssociationOnABelongsToAssociation < ActiveRecord::TestCase
