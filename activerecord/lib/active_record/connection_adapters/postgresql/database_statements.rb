@@ -221,29 +221,41 @@ module ActiveRecord
             ar_result = if (fields = result.fields).empty?
               ActiveRecord::Result.empty(affected_rows: result.cmd_tuples)
             else
-              types = Array.new(fields.size)
-              missing_oids = nil
+              nfields = fields.size
+              types = Array.new(nfields)
+              map = type_map
+              missed = false
 
-              fields.size.times do |index|
-                ftype = result.ftype(index)
-                (missing_oids ||= []) << ftype unless type_map.key?(ftype)
-              end
-
-              if missing_oids
-                load_additional_types(missing_oids)
-
-                fields.size.times do |index|
-                  ftype = result.ftype(index)
-                  next if type_map.key?(ftype)
-
-                  register_unknown_oid_type(ftype, fields[index])
+              nfields.times do |index|
+                if (type = map.cached_result_type(result.ftype(index), result.fmod(index))).nil?
+                  missed = true
+                  break
                 end
+                types[index] = type
               end
 
-              fields.size.times do |index|
-                ftype = result.ftype(index)
-                fmod  = result.fmod(index)
-                types[index] = get_oid_type(ftype, fmod, fields[index])
+              if missed
+                missing_oids = nil
+
+                nfields.times do |index|
+                  ftype = result.ftype(index)
+                  (missing_oids ||= []) << ftype unless map.key?(ftype)
+                end
+
+                if missing_oids
+                  load_additional_types(missing_oids)
+
+                  nfields.times do |index|
+                    ftype = result.ftype(index)
+                    next if map.key?(ftype)
+
+                    register_unknown_oid_type(ftype, fields[index])
+                  end
+                end
+
+                nfields.times do |index|
+                  types[index] = get_oid_type(result.ftype(index), result.fmod(index), fields[index])
+                end
               end
 
               ActiveRecord::Result.new(fields, result.values, types.freeze, affected_rows: result.cmd_tuples)

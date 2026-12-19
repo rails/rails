@@ -231,20 +231,20 @@ module ActiveRecord
         assert_equal "newest", mapping.fetch_result_type("numeric", 5)
       end
 
-      def test_result_type_keys_belong_to_the_type_map
+      def test_result_types_belong_to_the_type_map
         mapping = HashLookupTypeMap.new
         mapping.register_type("numeric", "decimal")
         mapping.fetch_result_type("numeric", 5)
-        keys = mapping.instance_variable_get(:@result_type_keys)
+        result_types = mapping.instance_variable_get(:@result_types)
 
-        assert_equal [5], keys.keys
-        assert_empty HashLookupTypeMap.new.instance_variable_get(:@result_type_keys).keys
+        assert_equal ["numeric"], result_types.keys
+        assert_empty HashLookupTypeMap.new.instance_variable_get(:@result_types).keys
 
         mapping.clear
-        assert_empty keys.keys
+        assert_empty mapping.instance_variable_get(:@result_types).keys
       end
 
-      def test_failed_result_type_lookups_retain_no_keys
+      def test_failed_result_type_lookups_retain_no_entries
         mapping = HashLookupTypeMap.new
         mapping.register_type("numeric") { raise ArgumentError }
 
@@ -253,7 +253,7 @@ module ActiveRecord
         end
         assert_raises(ArgumentError) { mapping.fetch_result_type("missing", 3) { raise ArgumentError } }
 
-        assert_empty mapping.instance_variable_get(:@result_type_keys).keys
+        assert_empty mapping.instance_variable_get(:@result_types).keys
       end
 
       def test_blocks_mutating_their_arguments_do_not_change_the_result_type_key
@@ -270,6 +270,58 @@ module ActiveRecord
         assert_equal "missing", mapping.fetch_result_type("other", 5) { |*args| args.clear; "missing" }
         assert_equal "missing", mapping.fetch_result_type("other", 5) { flunk "the cached type was not used" }
         assert_equal 1, calls
+      end
+
+      def test_fetch_before_fetch_result_type_returns_same_object
+        mapping = HashLookupTypeMap.new
+        mapping.register_type("numeric") { |_, modifier, sql_type| +"numeric(#{modifier}, #{sql_type.inspect})" }
+
+        type = mapping.fetch("numeric", 5, "")
+        assert_same type, mapping.fetch_result_type("numeric", 5)
+        assert_same type, mapping.cached_result_type("numeric", 5)
+      end
+
+      def test_cached_result_type_lifecycle
+        mapping = HashLookupTypeMap.new
+        mapping.register_type("flag") { false }
+
+        assert_nil mapping.cached_result_type("flag", -1)
+        assert_equal false, mapping.fetch_result_type("flag", -1)
+        assert_equal false, mapping.cached_result_type("flag", -1)
+
+        mapping.register_type("flag", true)
+        assert_nil mapping.cached_result_type("flag", -1)
+        assert_equal true, mapping.fetch_result_type("flag", -1)
+        assert_equal true, mapping.cached_result_type("flag", -1)
+
+        mapping.clear
+        assert_nil mapping.cached_result_type("flag", -1)
+      end
+
+      def test_nil_result_type_is_cached_once
+        mapping = HashLookupTypeMap.new
+        calls = 0
+        mapping.register_type("nullable") do |*|
+          calls += 1
+          nil
+        end
+
+        assert_nil mapping.fetch_result_type("nullable", -1)
+        assert_nil mapping.fetch_result_type("nullable", -1)
+        assert_nil mapping.cached_result_type("nullable", -1)
+        assert_equal 1, calls
+      end
+
+      def test_reentrant_register_type_does_not_cache_stale_result_type
+        mapping = HashLookupTypeMap.new
+        result = mapping.fetch_result_type("custom", -1) do
+          mapping.register_type("custom", "fresh")
+          "stale"
+        end
+
+        assert_equal "stale", result
+        assert_nil mapping.cached_result_type("custom", -1)
+        assert_equal "fresh", mapping.fetch_result_type("custom", -1)
       end
 
       private
