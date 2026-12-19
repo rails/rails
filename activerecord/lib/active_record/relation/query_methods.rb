@@ -2680,8 +2680,33 @@ module ActiveRecord
         references || FROZEN_EMPTY_ARRAY
       end
 
+      # Match a single schema-qualified order term, such as `music.songs.name DESC`
+      # or `"music"."songs"."name"`, to extract `music.songs`. Order lists and
+      # expressions like `(review_posts.address).score` use the prefix match instead.
+      SCHEMA_QUALIFIED_ORDER_COLUMN = /
+        \A
+        (?<schema>(?<identifier>[A-Za-z_]\w*|"\w+"|`\w+`))\.  # schema
+        (?<table>\g<identifier>)\.                            # table
+        \g<identifier>                                        # column
+        (?:::\w+)?                                            # optional ::type cast
+        (?:\s+COLLATE\s+(?:\w+|"\w+"))?                       # optional COLLATE
+        (?:\s+(?:ASC|DESC))?                                  # optional ASC or DESC
+        (?:\s+NULLS\s+(?:FIRST|LAST))?                        # optional NULLS FIRST or LAST
+        \z
+      /ix # :nodoc:
+
+      # The fallback captures the leading name before a dot, such as `songs`
+      # in `songs.name DESC`.
+      ORDER_TABLE_REFERENCE_PREFIX = /^\W?([A-Za-z_]\w*)\W?\./ # :nodoc:
+
       def extract_table_name_from(string)
-        string.match(/^\W?([A-Za-z_]\w*)\W?\./) && $1
+        if (match = string.match(SCHEMA_QUALIFIED_ORDER_COLUMN))
+          "#{match[:schema].delete('"`')}.#{match[:table].delete('"`')}"
+        else
+          # Keep the prefix fallback for order lists: a later term can refer to
+          # an association that still needs a JOIN, even if the first names the owner.
+          string.match(ORDER_TABLE_REFERENCE_PREFIX) && $1
+        end
       end
 
       def order_column(field)

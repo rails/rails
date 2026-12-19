@@ -1,3 +1,11 @@
+*   Avoid unnecessary eager loading when ordering by a schema-qualified column.
+
+    When a single `order` term names a column on the model's own table, `includes` no longer
+    adds a join just because the table name is schema-qualified. This works with quoted and
+    unquoted identifiers. The behavior of comma-separated order strings is unchanged.
+
+    *Jacopo Beschi*
+
 *   Add a `key_transform` option to `store` and `store_accessor`.
 
     A store whose keys are camelCase, or otherwise not spelled the way the
