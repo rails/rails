@@ -1,3 +1,8 @@
+*   Don't mark an encrypted serialized attribute as changed when reading a
+    `NULL` column returns the serializer's default value.
+
+    *Chris Oliver*
+
 *   Check for protected environments in every database targeted by `db:drop`,
     `db:purge`, and `db:schema:load` before modifying any of them.
 

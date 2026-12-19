@@ -100,6 +100,38 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_encrypted_attribute(traffic_light, :state, states)
   end
 
+  test "reading a NULL serialized attribute doesn't mark the record changed, whichever is declared first" do
+    [EncryptedTrafficLight, EncryptedFirstTrafficLight].each do |klass|
+      traffic_light = klass.create!(long_state: ["green"]).reload
+
+      assert_equal [], traffic_light.state, klass.name
+      assert_not traffic_light.changed?, "#{klass.name} changes: #{traffic_light.changes}"
+
+      traffic_light.state << "green"
+      assert_predicate traffic_light, :state_changed?
+      traffic_light.save!
+      assert_equal ["green"], traffic_light.reload.state
+    end
+  end
+
+  test "does not deserialize a cached NULL write with a custom type" do
+    cast_type = Class.new(ActiveRecord::Type::String) do
+      def deserialize(value)
+        raise ArgumentError, "unexpected NULL" if value.nil?
+        super
+      end
+    end.new
+
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      attribute :name, cast_type, default: "Untitled"
+      encrypts :name
+    end
+
+    book = klass.new(name: nil)
+    2.times { assert_nil book.read_attribute_for_database(:name) }
+  end
+
   test "encrypts store attributes with accessors" do
     traffic_light = EncryptedTrafficLightWithStoreState.create!(color: "red", long_state: ["green", "red"])
     assert_equal "red", traffic_light.color
