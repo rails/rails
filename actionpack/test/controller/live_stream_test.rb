@@ -345,6 +345,10 @@ module ActionController
         logger.info "Work complete"
         latch.count_down
       end
+
+      def redirect
+        redirect_to "/elsewhere"
+      end
     end
 
     tests TestController
@@ -550,6 +554,24 @@ module ActionController
         end
         assert_match "Work complete", output.rewind && output.read
       end
+    end
+
+    def test_redirect_status_is_set_before_the_response_is_committed
+      @controller.latch = Concurrent::CountDownLatch.new
+
+      # Setting the body commits the response, which lets the request thread send
+      # it. Hold the controller thread there until the request has returned.
+      def @controller.response_body=(body)
+        super
+        latch.wait(3)
+      end
+
+      get :redirect
+
+      assert_equal 302, response.status
+      assert_equal "http://test.host/elsewhere", response.location
+    ensure
+      @controller.latch.count_down
     end
 
     def test_thread_locals_get_copied
