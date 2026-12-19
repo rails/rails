@@ -1,3 +1,12 @@
+*   Only deserialize the stored value of a `comparable` serialized attribute
+    when its serialized representation differs.
+
+    Checking such an attribute for changes no longer loads the stored value
+    when it serializes to the same representation, and reports it as
+    unchanged in that case.
+
+    *Roman Basinschi*
+
 *   Fix `belongs_to` with `dependent: :destroy` not destroying the associated
     record when the association was read before the foreign key was set.
 

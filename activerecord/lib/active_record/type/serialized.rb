@@ -37,18 +37,22 @@ module ActiveRecord
       def changed_in_place?(raw_old_value, value)
         return false if value.nil?
 
-        if @comparable
-          return deserialize(raw_old_value) != value
-        end
-
         raw_new_value = encoded(value)
 
-        return true if raw_old_value.nil? != raw_new_value.nil?
-
-        if subtype.mutable?
+        changed = if raw_old_value.nil? != raw_new_value.nil?
+          true
+        elsif subtype.mutable?
           subtype.changed_in_place?(raw_old_value, raw_new_value)
         else
           raw_old_value != subtype.serialize(raw_new_value)
+        end
+
+        if changed && @comparable
+          # The stored representation of an unchanged value can still differ,
+          # for instance after the coder's output changed, so compare the objects.
+          deserialize(raw_old_value) != value
+        else
+          changed
         end
       end
 

@@ -1,3 +1,12 @@
+*   Stop reporting an unchanged rich text body as changed when its stored HTML
+    serializes differently.
+
+    A body saved before Rails 7.1 with a literal non breaking space is now
+    written as `&nbsp;`, so loading it made `body_changed?` and `changed?`
+    true without any edit. The body is now compared as `ActionText::Content`.
+
+    *Roman Basinschi*
+
 *   Focus the rich-text area after filling it in with `fill_in_rich_textarea`.
 
     *Sean Doyle*
