@@ -1359,6 +1359,19 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [], Topic.includes(:replies).order(:id).offset(5).pluck(:id)
   end
 
+  def test_pluck_with_includes_limit_and_offset_counts_records_not_joined_rows
+    relation = Post.includes(:comments).order(:id)
+
+    assert_equal Post.order(:id).limit(3).ids, relation.limit(3).pluck(:id).uniq
+    assert_equal Post.order(:id).offset(1).limit(3).ids, relation.offset(1).limit(3).pluck(:id).uniq
+  end
+
+  def test_pluck_aggregation_with_includes_and_limit
+    relation = Post.includes(:comments)
+
+    assert_equal relation.pluck(Arel.sql("COUNT(*)")), relation.limit(1).pluck(Arel.sql("COUNT(*)"))
+  end
+
   def test_pluck_with_join
     assert_equal [[2, 2], [4, 4]], Reply.includes(:topic).order(:id).pluck(:id, topics: [:id])
     assert_equal [[2, 2], [4, 4]], Reply.includes(:topic).order(:id).pluck(:id, topics: :id)
@@ -1377,6 +1390,13 @@ class CalculationsTest < ActiveRecord::TestCase
 
     assert_equal 0, Post.includes(:comments).joins(:comments).limit(1).count
     assert_nil Post.includes(:comments).joins(:comments).limit(1).maximum(:id)
+  end
+
+  def test_calculate_with_includes_and_limit_counts_records_not_joined_rows
+    post_ids = Post.order(:id).limit(2).ids
+
+    assert_equal Comment.where(post_id: post_ids).maximum(:id),
+      Post.includes(:comments).order(:id).limit(2).maximum("comments.id")
   end
 
   def test_group_by_with_order_by_virtual_count_attribute

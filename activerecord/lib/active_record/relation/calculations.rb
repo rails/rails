@@ -238,7 +238,7 @@ module ActiveRecord
       if distinct_on_values.any?
         distinct_on_aggregation.calculate(operation, column_name)
       elsif has_include?(column_name)
-        relation = apply_join_dependency(eager_loading: false)
+        relation = apply_join_dependency
 
         if operation == "count"
           unless distinct_value || distinct_select?(column_name || select_for_count)
@@ -326,7 +326,10 @@ module ActiveRecord
       if distinct_on_values.any? && column_names.any? { |column_name| aggregate_function?(column_name) }
         distinct_on_aggregation.pluck(*column_names)
       elsif has_include?(column_names.first)
-        relation = apply_join_dependency(eager_loading: false)
+        # An aggregate folds the joined rows into one, so the limit is not
+        # meant to pick records first.
+        eager_loading = group_values.empty? && column_names.none? { |column_name| aggregate_function?(column_name) }
+        relation = apply_join_dependency(eager_loading: eager_loading)
         relation.pluck(*column_names)
       else
         model.disallow_raw_sql!(flattened_args(column_names))

@@ -1,29 +1,19 @@
-*   Fix `pluck`, `pick`, `calculate`, and `ids` with eager loading and `limit` on empty tables.
+*   Fix `pluck` and `pick` of an aggregate with `includes` and `limit`.
 
-    When these methods are called on a relation with eager loading and `limit`/`offset`,
-    they now skip the two-query eager loading strategy. This fixes aggregation queries
-    returning `[]` instead of a row with null/zero values on empty tables, and makes
-    `limit` apply to the result set rather than to select parent record IDs first.
-
-    Before:
+    With `includes` and `limit`, they first queried the ids of the records the
+    limit picked, and returned no row at all when there were none, though an
+    aggregate always returns one:
 
     ```ruby
-    Schedule.includes(:user).joins(:user).limit(1).pluck("MAX(updated_at), COUNT(*)")
-    # => [] (empty array on empty tables)
+    Schedule.includes(:user).joins(:user).limit(1).pluck(Arel.sql("MAX(updated_at), COUNT(*)"))
+    # => [] (was), [[nil, 0]] (now)
     ```
 
-    After:
+    An aggregate now reads the joined rows directly, as it does without `limit`.
 
-    ```ruby
-    Schedule.includes(:user).joins(:user).limit(1).pluck("MAX(updated_at), COUNT(*)")
-    # => [[nil, 0]] (correct aggregation result)
-    ```
+    Fixes #55582.
 
-    The two-query strategy exists to ensure the correct number of parent records are
-    loaded when eager loading associations, but `pluck`, `calculate`, and `ids` extract
-    values rather than load records, making the optimization unnecessary for these methods.
-
-    *Joshua Young*
+    *Joshua Young*, *Ryuta Kamizono*
 
 *   Fix `where.associated` and `where.missing` to read the join they added.
 
