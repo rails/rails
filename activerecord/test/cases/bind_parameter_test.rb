@@ -133,6 +133,13 @@ if ActiveRecord::Base.lease_connection.prepared_statements
         assert_includes statement_cache, sql_key_for(/__ar_distinct_on__|DISTINCT ON/)
       end
 
+      def test_statement_cache_with_count
+        @connection.clear_cache!
+
+        assert_equal 1, Topic.where(id: 1).count
+        assert_includes statement_cache, sql_key_for(/\bCOUNT\(\*\)/)
+      end
+
       def test_too_many_binds
         bind_params_length = @connection.send(:bind_params_length)
 

@@ -1,8 +1,9 @@
-*   Use prepared statements for queries that select aliased columns.
+*   Use prepared statements for queries that select aliased columns or `COUNT(*)`.
 
     Any SQL literal in a query used to disable prepared statements for the
-    whole query. Column aliases no longer do, so queries built by `eager_load`
-    or an emulated `distinct_on` can be prepared.
+    whole query. Column aliases and the `*` in `COUNT(*)` no longer do, so
+    queries built by `eager_load`, `count`, or an emulated `distinct_on`
+    can be prepared.
 
     *Quentin de Metz*
 
