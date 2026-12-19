@@ -335,6 +335,29 @@ module ActiveSupport
         raise_type_error(other)
       end
     end
+    alias :modulo :%
+
+    # Returns an array containing the quotient and the remainder of dividing
+    # this Duration by another Duration or Numeric. The quotient is an Integer
+    # and the remainder is a Duration, consistent with #%.
+    # Numeric values are treated as seconds.
+    #
+    # ```
+    # 1.day.divmod(7.hours) # => [3, 3 hours]
+    # 10.seconds.divmod(3) # => [3, 1 second]
+    # ```
+    def divmod(other)
+      case other
+      when Duration, Scalar
+        quotient, remainder = value.divmod(other.value)
+      when Numeric
+        quotient, remainder = value.divmod(other)
+      else
+        raise_type_error(other)
+      end
+
+      [quotient, Duration.build(remainder)]
+    end
 
     def -@ # :nodoc:
       Duration.new(-value, @parts.transform_values(&:-@), @variable)
