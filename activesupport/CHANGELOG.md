@@ -1,3 +1,7 @@
+*   Avoid deserializing cached values during `MemoryStore#cleanup` and decompressing compressed entries during size accounting.
+
+    *Daniele Pestilli*
+
 *   Fix `ActiveSupport::Duration#divmod` and `#modulo` to be consistent with `#%`.
 
     Previously both were delegated to the underlying number, so `divmod` returned
