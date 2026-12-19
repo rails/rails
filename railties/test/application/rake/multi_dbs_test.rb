@@ -1129,6 +1129,35 @@ module ApplicationTests
         ENV["RACK_ENV"] = @old_rack_env
       end
 
+      test "db:migrate:namespace for a database a nil environment inherits from shared" do
+        app_file "config/database.yml", <<~EOS
+          shared:
+            primary:
+              adapter: sqlite3
+              database: storage/development.sqlite3
+            animals:
+              adapter: sqlite3
+              database: storage/development_animals.sqlite3
+              migrations_paths: db/animals_migrate
+
+          development:
+        EOS
+
+        app_file "db/animals_migrate/01_create_dogs.rb", <<~MIGRATION
+          class CreateDogs < ActiveRecord::Migration::Current
+            def change
+              create_table :dogs
+            end
+          end
+        MIGRATION
+
+        Dir.chdir(app_path) do
+          output = rails("db:migrate:animals")
+          assert_match(/CreateDogs: migrated/, output)
+          assert File.exist?("storage/development_animals.sqlite3")
+        end
+      end
+
       test "db:create and db:drop don't raise errors when loading YAML with multiline ERB" do
         app_file "config/database.yml", <<-YAML
           development:

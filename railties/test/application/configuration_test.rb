@@ -2761,6 +2761,44 @@ module ApplicationTests
       assert_equal "sqlite3", ar_config["development"]["two"]["adapter"]
     end
 
+    test "loads database.yml using shared keys for a nil environment" do
+      app_file "config/database.yml", <<-YAML
+        shared:
+          username: bobby
+          adapter: sqlite3
+          database: 'dev_db'
+
+        development:
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      assert_equal "sqlite3", ar_config["development"]["adapter"]
+      assert_equal "bobby",   ar_config["development"]["username"]
+      assert_equal "dev_db",  ar_config["development"]["database"]
+    end
+
+    test "loads database.yml using 3-tier shared keys for a nil environment" do
+      app_file "config/database.yml", <<-YAML
+        shared:
+          one:
+            adapter: sqlite3
+            database: 'one_db'
+          two:
+            adapter: sqlite3
+            database: 'two_db'
+
+        development:
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      assert_equal "one_db", ar_config["development"]["one"]["database"]
+      assert_equal "two_db", ar_config["development"]["two"]["database"]
+    end
+
     test "config.action_mailer.show_previews defaults to true in development" do
       app "development"
 
