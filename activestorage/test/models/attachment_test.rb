@@ -35,6 +35,16 @@ class FailingAnalyzer < ActiveStorage::Analyzer # :nodoc:
   end
 end
 
+class CustomMetadataAnalyzer < ActiveStorage::Analyzer # :nodoc:
+  def self.accept?(blob)
+    true
+  end
+
+  def metadata
+    download_blob_to_tempfile { |file| { custom: { "size" => file.size.to_s } } }
+  end
+end
+
 class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
 
@@ -330,18 +340,70 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
     assert_equal file_fixture("racecar.jpg").binread, @user.reload.avatar_with_later_analysis.download
   end
 
-  test "stores every file when an immediate variant of one of them fails to process" do
-    ActiveStorage.with(variant_transformer: FailingTransformer) do
-      assert_raises(FailingTransformer::Error) do
-        @user.highlights_with_immediate_variants.attach(
-          { io: file_fixture("racecar.jpg").open, filename: "racecar.jpg", content_type: "image/jpeg" },
-          { io: file_fixture("image.gif").open, filename: "image.gif", content_type: "image/gif" }
-        )
+  test "sends custom metadata from local analysis with the S3 upload" do
+    require "active_storage/service/s3_service"
+
+    service = ActiveStorage::Service::S3Service.new(bucket: "test", region: "us-east-1", stub_responses: true)
+
+    ActiveStorage.with(analyzers: [ CustomMetadataAnalyzer ]) do
+      ActiveStorage::Blob.services.stub(:fetch, ->(_name) { service }) do
+        @user.avatar_with_later_analysis.attach(io: StringIO.new("hello"), filename: "hello.txt")
       end
     end
 
-    assert_equal [ file_fixture("racecar.jpg").binread, file_fixture("image.gif").binread ],
-      @user.reload.highlights_with_immediate_variants.map(&:download)
+    uploads = service.client.client.api_requests.select { |request| request[:operation_name] == :put_object }
+    assert_equal [ { "size" => "5" } ], uploads.map { |request| request[:params][:metadata] }
+  end
+
+  test "analyzes the local file when the service closes its upload IO" do
+    service = ActiveStorage::Blob.service
+    original_upload = service.method(:upload)
+    upload = ->(key, io, **options) do
+      original_upload.call(key, io, **options)
+      io.close
+    end
+
+    ActiveStorage.with(analyzers: [ CustomMetadataAnalyzer ]) do
+      service.stub(:upload, upload) do
+        @user.avatar_with_later_analysis.attach(io: StringIO.new("hello"), filename: "hello.txt")
+      end
+    end
+
+    assert_equal({ "size" => "5" }, @user.reload.avatar_with_later_analysis.blob.custom_metadata)
+  end
+
+  test "stores every file and raises the first error when immediate variants fail to process" do
+    transformer = Class.new(ActiveStorage::Transformers::Transformer) do
+      private
+        def process(file, format:)
+          case File.extname(file.path)
+          when ".jpg" then raise FailingTransformer::Error, "first failure"
+          when ".gif" then raise FailingTransformer::Error, "second failure"
+          end
+
+          Tempfile.new([ "variant", ".#{format}" ], binmode: true).tap do |output|
+            output.write("variant")
+            output.rewind
+          end
+        end
+    end
+
+    filenames = %w( racecar.jpg image.gif racecar.png )
+    attachables = filenames.map { |filename| { io: file_fixture(filename).open, filename: filename } }
+
+    ActiveStorage.with(analyzers: [], variant_transformer: transformer) do
+      reports = capture_error_reports(FailingTransformer::Error) do
+        error = assert_raises(FailingTransformer::Error) do
+          @user.highlights_with_immediate_variants.attach(*attachables)
+        end
+        assert_equal "first failure", error.message
+      end
+      assert_equal [ "second failure" ], reports.map { |report| report.error.message }
+    end
+
+    highlights = @user.reload.highlights_with_immediate_variants
+    assert_equal filenames.map { |filename| file_fixture(filename).binread }, highlights.map(&:download)
+    assert_equal "variant", highlights.last.variant(:immediate_thumb).download
   end
 
   test "enqueues create variants job to delay transformations after attach" do

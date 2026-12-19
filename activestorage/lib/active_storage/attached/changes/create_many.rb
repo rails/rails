@@ -34,7 +34,10 @@ module ActiveStorage
         error
       end
 
-      raise errors.first if errors.any?
+      if first_error = errors.shift
+        errors.each { |error| ActiveSupport.error_reporter.report(error, source: "active_storage.upload") }
+        raise first_error
+      end
     end
 
     def save
