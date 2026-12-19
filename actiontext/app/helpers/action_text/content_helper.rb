@@ -33,8 +33,19 @@ module ActionText
     end
 
     def render_action_text_attachments(content, locals: {})
-      content.render_attachments do |attachment|
-        unless attachment.in?(content.gallery_attachments)
+      gallery_attachment_nodes = nil
+
+      # Without full attributes, each attachment keeps its node in the fragment
+      # being rendered, so the attachments in a gallery can be told apart.
+      content.render_attachments(with_full_attributes: false) do |attachment|
+        gallery_attachment_nodes ||= ActionText::AttachmentGallery.find_attachment_gallery_nodes(attachment.node.ancestors.last)
+          .flat_map { |node| node.css(ActionText::AttachmentGallery.attachment_selector).to_a }.to_set
+
+        if gallery_attachment_nodes.include?(attachment.node)
+          # Rendered with its gallery below.
+          attachment.node
+        else
+          attachment = attachment.with_full_attributes
           attachment.node.tap do |node|
             node.inner_html = render_action_text_attachment attachment, locals: locals.with_defaults(in_gallery: false)
           end
