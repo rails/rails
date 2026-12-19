@@ -31,6 +31,13 @@ module ActionDispatch
   class RemoteIp
     class IpSpoofAttackError < StandardError; end
 
+    # Headers that may supply the client address, in addition to `REMOTE_ADDR`.
+    #
+    # * `:forwarded` — the RFC 7239 `Forwarded` header
+    # * `:x_forwarded_for` — `X-Forwarded-For`
+    # * `:client_ip` — `Client-Ip`
+    DEFAULT_REMOTE_IP_HEADERS = [:forwarded, :x_forwarded_for, :client_ip].freeze
+
     # The default trusted IPs list simply includes IP addresses that are guaranteed
     # by the IP specification to be private addresses. Those will not be the
     # ultimate client IP in production, and so are discarded. See
@@ -46,7 +53,7 @@ module ActionDispatch
       "fe80::/10",      # link-local IPv6 range fe80::/10
     ].map { |proxy| IPAddr.new(proxy) }
 
-    attr_reader :check_ip, :proxies
+    attr_reader :check_ip, :proxies, :remote_ip_headers
 
     # Create a new `RemoteIp` middleware instance.
     #
@@ -57,15 +64,25 @@ module ActionDispatch
     # at non-IP clients (like WAP devices), or behind proxies that set headers in
     # an incorrect or confusing way (like AWS ELB).
     #
+    # The `remote_ip_headers` argument chooses which of `Forwarded`,
+    # `X-Forwarded-For`, and `Client-Ip` may supply the client address. It
+    # defaults to `DEFAULT_REMOTE_IP_HEADERS`. `REMOTE_ADDR` is always
+    # considered. Pass `[:x_forwarded_for, :client_ip]` when the proxy writes
+    # `X-Forwarded-For` and a client-supplied `Forwarded` header should be
+    # ignored. This does not change how Rack reads `Forwarded` for the host,
+    # protocol, or port. Drop a header only when the proxy overwrites it;
+    # otherwise the client can choose the address.
+    #
     # The `custom_proxies` argument can take an enumerable which will be used
     # instead of `TRUSTED_PROXIES`. Any proxy setup will put the value you want in
     # the middle (or at the beginning) of the `X-Forwarded-For` list, with your
     # proxy servers after it. If your proxies aren't removed, pass them in via the
     # `custom_proxies` parameter. That way, the middleware will ignore those IP
     # addresses, and return the one that you want.
-    def initialize(app, ip_spoofing_check = true, custom_proxies = nil)
+    def initialize(app, ip_spoofing_check = true, custom_proxies = nil, remote_ip_headers: nil)
       @app = app
       @check_ip = ip_spoofing_check
+      @remote_ip_headers = normalize_remote_ip_headers(remote_ip_headers)
       @proxies = if custom_proxies.blank?
         TRUSTED_PROXIES
       elsif custom_proxies.respond_to?(:any?)
@@ -93,9 +110,32 @@ module ActionDispatch
     # calculate the memoized client IP address.
     def call(env)
       req = ActionDispatch::Request.new env
-      req.remote_ip = GetIp.new(req, check_ip, proxies)
+      req.remote_ip = GetIp.new(req, check_ip, proxies, remote_ip_headers)
       @app.call(req.env)
     end
+
+    def normalize_remote_ip_headers(headers)
+      return DEFAULT_REMOTE_IP_HEADERS if headers.nil?
+
+      list = Array(headers).map { |header| header.to_sym }
+      unknown = list - DEFAULT_REMOTE_IP_HEADERS
+      unless unknown.empty?
+        raise ArgumentError, <<~MSG
+          Unknown remote IP #{unknown.size == 1 ? "header" : "headers"}: #{unknown.map(&:inspect).join(", ")}.
+          Expected one or more of: #{DEFAULT_REMOTE_IP_HEADERS.map(&:inspect).join(", ")}.
+        MSG
+      end
+
+      if list.empty?
+        raise ArgumentError, <<~MSG
+          config.action_dispatch.remote_ip_headers is empty. Pass one or more of
+          #{DEFAULT_REMOTE_IP_HEADERS.map(&:inspect).join(", ")}, or leave it unset.
+        MSG
+      end
+
+      list.uniq
+    end
+    private :normalize_remote_ip_headers
 
     # The GetIp class exists as a way to defer processing of the request data into
     # an actual IP address. If the ActionDispatch::Request#remote_ip method is
@@ -109,10 +149,20 @@ module ActionDispatch
           end
       end
 
-      def initialize(req, check_ip, proxies)
+      # Parses `Forwarded` only, so a present header cannot fall through to
+      # `X-Forwarded-For` the way `Rack::Request#forwarded_for` does.
+      class ForwardedParser < Rack::Request # :nodoc:
+        private
+          def forwarded_priority
+            [:forwarded]
+          end
+      end
+
+      def initialize(req, check_ip, proxies, remote_ip_headers = DEFAULT_REMOTE_IP_HEADERS)
         @req      = req
         @check_ip = check_ip
         @proxies  = proxies
+        @remote_ip_headers = remote_ip_headers
       end
 
       # Sort through the various IP address headers, looking for the IP most likely to
@@ -138,8 +188,8 @@ module ActionDispatch
         remote_addr = sanitize_ips(ips_from(@req.remote_addr)).last
 
         # Could be a CSV list and/or repeated headers that were concatenated.
-        client_ips    = sanitize_ips(ips_from(@req.client_ip)).reverse!
-        forwarded_ips = sanitize_ips(@req.forwarded_for || []).reverse!
+        client_ips    = client_ips_from_headers
+        forwarded_ips = sanitize_ips(forwarded_ips_from_headers).reverse!
 
         # `Client-Ip`, `Forwarded`, and `X-Forwarded-For` should not, generally, all
         # be set. If several of them are set, it means that either:
@@ -183,6 +233,33 @@ module ActionDispatch
         header.strip.split(/[,\s]+/)
       end
 
+      def use_header?(name)
+        @remote_ip_headers.include?(name)
+      end
+
+      def client_ips_from_headers
+        return [] unless use_header?(:client_ip)
+
+        sanitize_ips(ips_from(@req.client_ip)).reverse!
+      end
+
+      def forwarded_ips_from_headers
+        if use_header?(:forwarded) && use_header?(:x_forwarded_for)
+          @req.forwarded_for || []
+        elsif use_header?(:forwarded)
+          header = @req.get_header("HTTP_FORWARDED")
+          return [] unless header
+
+          ForwardedParser.new("HTTP_FORWARDED" => header).forwarded_for || []
+        elsif use_header?(:x_forwarded_for)
+          return [] unless @req.x_forwarded_for
+
+          XForwardedForParser.new("HTTP_X_FORWARDED_FOR" => @req.x_forwarded_for).forwarded_for || []
+        else
+          []
+        end
+      end
+
       def raise_spoofing_error
         message = +"IP spoofing attack?! " \
           "HTTP_CLIENT_IP=#{@req.client_ip.inspect} " \
@@ -199,16 +276,23 @@ module ActionDispatch
           raise_spoofing_error
         end
 
-        if @req.get_header("HTTP_FORWARDED") && @req.x_forwarded_for
-          x_forwarded_ips = XForwardedForParser.new("HTTP_X_FORWARDED_FOR" => @req.x_forwarded_for).forwarded_for || []
-          x_forwarded_client = first_non_proxy(sanitize_ips(x_forwarded_ips).reverse!)
-          forwarded_client = first_non_proxy(forwarded_ips)
+        # Both headers are trusted, so a client address in one and a different
+        # address (or no client at all) in the other is a conflict. `for=unknown`,
+        # an obfuscated identifier, and a trusted-proxy-only `Forwarded` name no
+        # client. Treating those as agreement would let a client-supplied header
+        # hide the one the proxy wrote. Ignore `Forwarded` only by removing
+        # `:forwarded` from `remote_ip_headers`.
+        return unless use_header?(:forwarded) && use_header?(:x_forwarded_for)
+        return unless @req.get_header("HTTP_FORWARDED") && @req.x_forwarded_for
 
-          # Compare strings, not parsed addresses, so the client cannot choose how its
-          # own address is spelled.
-          if x_forwarded_client && x_forwarded_client != forwarded_client
-            raise_spoofing_error
-          end
+        x_forwarded_ips = XForwardedForParser.new("HTTP_X_FORWARDED_FOR" => @req.x_forwarded_for).forwarded_for || []
+        x_forwarded_client = first_non_proxy(sanitize_ips(x_forwarded_ips).reverse!)
+        forwarded_client = first_non_proxy(forwarded_ips)
+
+        # Compare strings, not parsed addresses, so the client cannot choose how its
+        # own address is spelled.
+        if x_forwarded_client && x_forwarded_client != forwarded_client
+          raise_spoofing_error
         end
       end
 

@@ -48,6 +48,18 @@ module ApplicationTests
       end
     end
 
+    test "can ignore Forwarded when the proxy writes X-Forwarded-For" do
+      make_basic_app do |app|
+        app.config.action_dispatch.remote_ip_headers = [:x_forwarded_for, :client_ip]
+      end
+
+      assert_equal "198.51.100.7", remote_ip(
+        "REMOTE_ADDR" => "10.0.0.1",
+        "HTTP_X_FORWARDED_FOR" => "198.51.100.7",
+        "HTTP_FORWARDED" => "for=unknown"
+      )
+    end
+
     test "can disable IP spoofing check" do
       make_basic_app do |app|
         app.config.action_dispatch.ip_spoofing_check = false

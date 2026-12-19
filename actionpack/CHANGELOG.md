@@ -1,3 +1,23 @@
+*   Add `config.action_dispatch.remote_ip_headers` to choose which headers supply `request.remote_ip`.
+
+    The default is `[:forwarded, :x_forwarded_for, :client_ip]`. A proxy that writes
+    `X-Forwarded-For` and does not strip a client-supplied `Forwarded` header can
+    ignore `Forwarded` for this calculation, without changing how Rack reads
+    `Forwarded` for the host and protocol:
+
+    ```ruby
+    config.action_dispatch.remote_ip_headers = [:x_forwarded_for, :client_ip]
+    ```
+
+    With the default, `Forwarded: for=unknown`, an obfuscated identifier such as
+    `for=_hidden`, or a trusted-proxy-only value such as `for=10.1.2.3` still
+    conflicts with a client in `X-Forwarded-For` and raises
+    `ActionDispatch::RemoteIp::IpSpoofAttackError`.
+
+    Fixes #60493.
+
+    *Daniil Malai*
+
 *   Add `config.action_dispatch.request_timeout` to set a cooperative deadline for each request.
 
     See `ActiveSupport.deadline`.

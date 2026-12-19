@@ -883,9 +883,9 @@ Makes a unique X-Request-Id header available to the response and enables the `Ac
 
 #### `ActionDispatch::RemoteIp`
 
-Checks for IP spoofing attacks and gets valid `client_ip` from request headers. Configurable with the `config.action_dispatch.ip_spoofing_check`, and `config.action_dispatch.trusted_proxies` options.
+Checks for IP spoofing attacks and gets valid `client_ip` from request headers. Configurable with the `config.action_dispatch.ip_spoofing_check`, `config.action_dispatch.trusted_proxies`, and [`config.action_dispatch.remote_ip_headers`](#config-action-dispatch-remote-ip-headers) options.
 
-The client address is read from the RFC 7239 `Forwarded` header, the `X-Forwarded-For` header, or the `Client-Ip` header. Make sure your proxies strip or overwrite any of these headers they do not manage themselves. When `ip_spoofing_check` is enabled (the default), requests carrying conflicting client addresses in these headers raise `ActionDispatch::RemoteIp::IpSpoofAttackError`, which is rendered as `400 Bad Request`.
+The client address is read from the RFC 7239 `Forwarded` header, the `X-Forwarded-For` header, or the `Client-Ip` header. Make sure your proxies strip or overwrite any of these headers they do not manage themselves. When `ip_spoofing_check` is enabled (the default), requests carrying conflicting client addresses in these headers raise `ActionDispatch::RemoteIp::IpSpoofAttackError`, which is rendered as `400 Bad Request`. A `Forwarded` value of `unknown`, an obfuscated identifier, or only a trusted proxy names no client and still conflicts with an `X-Forwarded-For` client.
 
 #### `Rack::Sendfile`
 
@@ -2856,6 +2856,26 @@ This defaults to `true` in `development`, and `false` in all other environments.
 #### `config.action_dispatch.verbose_redirect_logs`
 
 Specifies if source locations of redirects should be logged below relevant log lines. By default, the flag is `true` in development and `false` in all other environments.
+
+#### `config.action_dispatch.remote_ip_headers`
+
+Chooses which headers may supply the client address calculated by `ActionDispatch::RemoteIp`, in addition to `REMOTE_ADDR`.
+
+The default is `[:forwarded, :x_forwarded_for, :client_ip]`:
+
+* `:forwarded` is the RFC 7239 `Forwarded` header.
+* `:x_forwarded_for` is `X-Forwarded-For`.
+* `:client_ip` is `Client-Ip`.
+
+When more than one of these headers names a client, and `config.action_dispatch.ip_spoofing_check` is enabled, conflicting addresses raise `ActionDispatch::RemoteIp::IpSpoofAttackError`. `Forwarded: for=unknown`, an obfuscated identifier such as `for=_hidden`, and a trusted-proxy-only value such as `for=10.1.2.3` name no client, so they conflict with an `X-Forwarded-For` client too. The error is rendered as `400 Bad Request`.
+
+An application whose proxy writes `X-Forwarded-For` and leaves a client-supplied `Forwarded` header in place can ignore `Forwarded` for this calculation:
+
+```ruby
+config.action_dispatch.remote_ip_headers = [:x_forwarded_for, :client_ip]
+```
+
+Rack still reads `Forwarded` for the request host, protocol, and port. Remove a header from this list only when the proxy overwrites that header. Otherwise the client can choose `request.remote_ip`.
 
 #### `ActionDispatch::Callbacks.before`
 
