@@ -220,14 +220,28 @@ module ActiveRecord
           reflection
         end
 
-        # Associations with a custom :class_name are joined under an alias named
-        # after the association, unless that name conflicts with the model's own
-        # table name, in which case the join uses the association's table name.
+        # The key is also the name the join asks to be aliased to, so it decides
+        # which table the condition reads.
+        #
+        # The association's table name is preferred, because it leaves the join
+        # unaliased and a scope merged from the associated model resolves
+        # against it. It only fails to name the join when something else already
+        # holds that table, and the association name aliases the join apart.
         def association_where_key(reflection, association)
-          if reflection.options[:class_name] && association.to_s != @scope.table.name
+          if association.to_s != @scope.table.name && association_table_taken?(reflection)
             association
           else
             reflection.table_name
+          end
+        end
+
+        def association_table_taken?(reflection)
+          return true if reflection.table_name == @scope.table.name
+
+          (@scope.joins_values | @scope.left_outer_joins_values).any? do |name|
+            next false unless name.is_a?(Symbol) && name != reflection.name
+            other = @scope.model._reflect_on_association(name)
+            other && other.table_name == reflection.table_name
           end
         end
     end

@@ -135,6 +135,13 @@ module ActiveRecord
       assert_not_includes relation.ids, author_without_posts.id
     end
 
+    def test_associated_with_the_same_table_joined_before
+      Post.left_joins(:comments, :special_comments).where.associated(:special_comments).tap do |relation|
+        assert_includes     relation, posts(:thinking)
+        assert_not_includes relation, posts(:welcome)
+      end
+    end
+
     def test_missing_with_association
       assert_predicate posts(:authorless).author, :blank?
       assert_equal [posts(:authorless)], Post.where.missing(:author).to_a
@@ -146,6 +153,13 @@ module ActiveRecord
       relation = AuthorWithTableNameMatchingAssociation.where.missing(:authors)
       assert_includes     relation.ids, author_without_posts.id
       assert_not_includes relation.ids, authors(:david).id
+    end
+
+    def test_missing_with_the_same_table_joined_before
+      Post.left_joins(:comments).where.missing(:special_comments).tap do |relation|
+        assert_includes     relation, posts(:welcome)
+        assert_not_includes relation, posts(:thinking)
+      end
     end
 
     def test_missing_with_child_association
