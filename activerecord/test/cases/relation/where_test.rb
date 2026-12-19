@@ -239,6 +239,14 @@ module ActiveRecord
       assert_equal [categorization], relation
     end
 
+    def test_where_with_tuple_syntax_on_joined_table
+      post = posts(:welcome)
+      conditions = { [:id, :title] => [[post.id, post.title]] }
+
+      assert_equal post.comments.sort, Comment.joins(:post).where(post: conditions).sort
+      assert_equal post.comments.sort, Comment.joins(:post).where(posts: conditions).sort
+    end
+
     def test_where_with_nil_cpk_association
       order = Cpk::Order.create!(id: [1, 2])
       book = order.books.create!(id: [3, 4])
