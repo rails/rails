@@ -1,3 +1,8 @@
+*   Don't mark an encrypted serialized attribute as changed when reading a
+    `NULL` column returns the serializer's default value.
+
+    *Chris Oliver*
+
 *   Match `NULL` rows when a value in an array condition normalizes to `nil`.
 
     With `normalizes :name, with: ->(name) { name.presence }`,
