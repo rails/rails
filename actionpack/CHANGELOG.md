@@ -1,3 +1,13 @@
+*   Reject cross-origin requests in `ActionDispatch::ActionableExceptions`.
+
+    In development, a page on another site could submit a form to
+    `/rails/actions` and dispatch an action of the error page, such as "Run
+    pending migrations". The middleware now responds with 403 Forbidden when
+    the `Sec-Fetch-Site` header isn't `same-origin` or, if the browser didn't
+    send it, when the `Origin` header doesn't match the request's base URL.
+
+    *Lasha Abulashvili*
+
 *   Make `expires_in` override an earlier `expires_now`.
 
     `expires_in` already replaced an earlier `no_store`, but it kept the
