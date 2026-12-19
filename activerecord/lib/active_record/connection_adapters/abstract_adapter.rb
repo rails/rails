@@ -1379,15 +1379,18 @@ module ActiveRecord
         @lock.synchronize do
           # A deadline is like a timeout, we can't reasonably ensure the
           # connection was left in a clean state, so we disconnect!
-          transaction_manager.abandon!(error)
           transactions = @transaction_manager
           begin
             disconnect!
           ensure
             # Keep the abandoned transactions so their next query raises rather than autocommits,
-            # even if an interrupt arrives once disconnect! replaced them.
+            # even if an interrupt arrives once disconnect! replaced them. Only a line hook
+            # (a TracePoint) could interrupt this assignment itself.
             @transaction_manager = transactions
           end
+          # Only once the connection is closed: invalidated transactions send no ROLLBACK,
+          # so an interrupt before the close would leave one open on the server.
+          transactions.abandon!(error)
         end
       end
 

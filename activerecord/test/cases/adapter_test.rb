@@ -855,11 +855,44 @@ module ActiveRecord
             assert_raises(interrupt) { connection.execute("SELECT 1") }
           end
 
-          # The block rescued the interrupt: its next query must not autocommit.
+          # The block rescued the interrupt before the transactions were invalidated:
+          # its next query must not autocommit on a new connection.
           assert_equal 1, connection.open_transactions
-          assert_raises(ActiveRecord::DeadlineExceededError) { connection.execute("SELECT 2") }
+          assert_raises(ActiveRecord::ConnectionNotEstablished) { connection.execute("SELECT 2") }
           raise ActiveRecord::Rollback
         end
+      ensure
+        connection&.disconnect!
+      end
+
+      test "an interrupt before abandoning the connection leaves no transaction open on the server" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        interrupt = Class.new(Exception)
+        deadline = ActiveSupport::Deadline.new(60)
+
+        connection.transaction do
+          connection.execute("INSERT INTO posts (title, body) VALUES ('abandoned', 'abandoned')")
+          # Like a rack-timeout or Timeout.timeout interrupt arriving before the connection was closed.
+          armed = true
+          connection.define_singleton_method(:disconnect!) do
+            if armed
+              armed = false
+              raise interrupt
+            end
+            super()
+          end
+
+          ActiveSupport.with_deadline(deadline) do
+            deadline.close
+            assert_raises(interrupt) { connection.execute("SELECT 1") }
+          end
+
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal 0, connection.open_transactions
+        assert_not raw_transaction_open?(connection)
+        assert_equal 0, connection.select_value("SELECT COUNT(*) FROM posts WHERE title = 'abandoned'")
       ensure
         connection&.disconnect!
       end
