@@ -377,6 +377,28 @@ class TimeZoneTest < ActiveSupport::TestCase
     assert_equal "invalid date", exception.message
   end
 
+  def test_iso8601_with_invalid_calendar_date
+    zone = ActiveSupport::TimeZone["Eastern Time (US & Canada)"]
+
+    %w[
+      2026-02-30
+      2026-02-30T10:00
+      2026-02-30T10:00:00+02:00
+      2026-02-29
+      2026-04-31
+    ].each do |date|
+      exception = assert_raises(ArgumentError) do
+        zone.iso8601(date)
+      end
+
+      assert_equal "invalid date", exception.message
+    end
+
+    twz = zone.iso8601("2024-02-29")
+    assert_equal Time.utc(2024, 2, 29, 0, 0, 0), twz.time
+    assert_equal zone, twz.time_zone
+  end
+
   def test_iso8601_with_nil
     zone = ActiveSupport::TimeZone["Eastern Time (US & Canada)"]
 
@@ -654,6 +676,26 @@ class TimeZoneTest < ActiveSupport::TestCase
     end
 
     assert_equal "invalid date", exception.message
+  end
+
+  def test_rfc3339_with_invalid_calendar_date
+    zone = ActiveSupport::TimeZone["Eastern Time (US & Canada)"]
+
+    %w[
+      2026-02-30T10:00:00Z
+      2026-02-29T10:00:00Z
+      2026-04-31T10:00:00Z
+    ].each do |date|
+      exception = assert_raises(ArgumentError) do
+        zone.rfc3339(date)
+      end
+
+      assert_equal "invalid date", exception.message
+    end
+
+    twz = zone.rfc3339("2024-02-29T10:00:00Z")
+    assert_equal Time.utc(2024, 2, 29, 10, 0, 0), twz.utc
+    assert_equal zone, twz.time_zone
   end
 
   def test_rfc3339_with_old_date
