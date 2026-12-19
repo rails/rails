@@ -48,6 +48,19 @@ class DestroyAssociationAsyncTest < ActiveRecord::TestCase
       dependent: :destroy_async
   end
 
+  class BookWithRedefinedEssays < BookDestroyAsync
+    has_many :essays, class_name: "EssayDestroyAsync", foreign_key: :book_id, dependent: :destroy_async
+  end
+
+  test "redefining a dependent association enqueues only one destruction job" do
+    book = BookWithRedefinedEssays.create!
+    book.essays.create!
+
+    assert_enqueued_jobs 1, only: ActiveRecord::DestroyAssociationAsyncJob do
+      book.destroy!
+    end
+  end
+
   class AliasedKeyPost < ActiveRecord::Base
     self.table_name = "posts"
     alias_attribute :post_key, :author_id
