@@ -2,7 +2,8 @@
 
     `where(attr: nil)` always emitted `IS NULL`, even when the normalizer
     turns `nil` into a non-nil value such as `""`. The query now uses that
-    normalized value, so `where(attr: nil)` matches `where(attr: "")`.
+    normalized value, so `where(attr: nil)` and `where(attr: [nil])` match
+    `where(attr: "")`, and `where.not(attr: nil)` matches `where.not(attr: "")`.
     A normalizer that maps blank values to `nil` still queries with `IS NULL`.
 
     *Said Kaldybaev*
