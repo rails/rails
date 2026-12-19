@@ -204,19 +204,32 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
   end
 
   test "should maintain a functional duration with a BigDecimal value through JSON" do
-    [BigDecimal("1.5").seconds, BigDecimal("2").days].each do |duration|
+    [BigDecimal("1.5").seconds, BigDecimal("2").days, 1.day * BigDecimal("1.5") + 1.month].each do |duration|
       serialized = ActiveJob::Arguments.serialize([duration])
       deserialized = ActiveJob::Arguments.deserialize(JSON.load(JSON.dump(serialized))).first
 
       assert_equal duration, deserialized
       assert_instance_of BigDecimal, deserialized.value
+      assert_equal duration.parts, deserialized.parts
       assert_equal duration + 1.second, deserialized + 1.second
     end
   end
 
-  test "should serialize the value of integer and float durations as is" do
+  test "should serialize the value of durations the way older versions read it" do
     assert_equal 86400, ActiveJob::Arguments.serialize([1.day]).first["value"]
     assert_equal 1.5, ActiveJob::Arguments.serialize([1.5.seconds]).first["value"]
+    assert_equal BigDecimal("129600").to_s, ActiveJob::Arguments.serialize([BigDecimal("1.5").days]).first["value"]
+  end
+
+  test "should deserialize a duration with a BigDecimal value enqueued by older versions" do
+    serialized = ActiveJob::Arguments.serialize([BigDecimal("1.5").days]).first
+
+    [BigDecimal("129600"), "129600.0", "0.1296e6"].each do |value|
+      duration = ActiveJob::Arguments.deserialize([serialized.merge("value" => value)]).first
+
+      assert_equal BigDecimal("129600"), duration.value
+      assert_equal 1.5.days + 1.hour, duration + 1.hour
+    end
   end
 
   test "should disallow non-string/symbol hash keys" do
