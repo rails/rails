@@ -43,6 +43,25 @@ class PostgresqlTimestampTest < ActiveRecord::PostgreSQLTestCase
   ensure
     @connection.reconnect!
   end
+
+  def test_timestamp_with_zone_distinguishes_both_occurrences_of_a_local_time
+    with_env_tz("EST5EDT") do
+      with_timezone_config default: :local, aware_attributes: false do
+        @connection.execute("SET TIME ZONE 'America/New_York'")
+        # Both instants are 01:30 locally, one before the clocks go back and one after.
+        earlier = Time.utc(2018, 11, 4, 5, 30)
+        later = Time.utc(2018, 11, 4, 6, 30)
+        PostgresqlTimestampWithZone.insert_all!([{ id: 2, time: earlier }, { id: 3, time: later }])
+
+        assert_equal [earlier, later], PostgresqlTimestampWithZone.where(id: [2, 3]).order(:id).pluck(:time)
+        assert_equal [2], PostgresqlTimestampWithZone.where(time: earlier).ids
+        assert_equal [3], PostgresqlTimestampWithZone.where(time: later).ids
+        assert_equal [2], PostgresqlTimestampWithZone.where("time = ?", earlier).ids
+      end
+    end
+  ensure
+    @connection.reconnect!
+  end
 end
 
 class PostgresqlTimestampWithAwareTypesTest < ActiveRecord::PostgreSQLTestCase

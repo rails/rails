@@ -118,6 +118,8 @@ module ActiveRecord
             quote(encode_array(value))
           when Range
             quote(encode_range(value))
+          when ::Time, ::DateTime
+            "'#{quoted_timestamp(value)}'"
           else
             super
           end
@@ -181,6 +183,8 @@ module ActiveRecord
             encode_range(value)
           when Rational
             value.to_f
+          when ::Time, ::DateTime
+            quoted_timestamp(value)
           else
             super
           end
@@ -198,6 +202,14 @@ module ActiveRecord
         end
 
         private
+          def quoted_timestamp(value)
+            return quoted_date(value) unless default_timezone == :local
+
+            # A local timestamp can occur twice when the clocks go back.
+            local = value.getlocal
+            "#{quoted_date(local)} #{local.strftime("%:::z")}"
+          end
+
           def encode_array(array_data)
             encoder = array_data.encoder
             values = type_cast_array(array_data.values)
