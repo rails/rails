@@ -7,6 +7,19 @@
 
     *Roman Basinschi*
 
+*   Fix `belongs_to` with `dependent: :destroy` not destroying the associated
+    record when the association was read before the foreign key was set.
+
+    ```ruby
+    author.author_address # => nil
+    author.update!(author_address_id: address.id)
+    author.destroy
+    # Before: the address is kept
+    # After: the address is destroyed
+    ```
+
+    *Tobias Vetter*
+
 *   Check for protected environments in every database targeted by `db:drop`,
     `db:purge`, and `db:schema:load` before modifying any of them.
 
@@ -563,14 +576,15 @@
 
     *Édipo Féderle* and *Rafael Mendonça França*
 
-*   Keep the enclosing `prevent_writes` when `connected_to` or `connected_to_all_shards`
-    swaps only the shard.
+*   Keep the enclosing `prevent_writes` when `connected_to`, `connected_to_all_shards`,
+    or `connected_to_many` swaps only the shard.
 
-    Writes inside `connected_to(shard:)` or `connected_to_all_shards` within
-    `while_preventing_writes` or `connected_to(..., prevent_writes: true)` now
-    raise `ActiveRecord::ReadOnlyError`.
+    Writes inside `connected_to(shard:)`, `connected_to_all_shards`, or
+    `connected_to_many(role: nil, shard:)` within `while_preventing_writes`
+    or `connected_to(..., prevent_writes: true)` now raise
+    `ActiveRecord::ReadOnlyError`.
 
-    *Asım Mirza Çiftler*
+    *Asım Mirza Çiftler* and *Kensuke Yanase*
 
 *   Fix `encrypts` in a subclass adding the attribute to the `encrypted_attributes`
     of its parent and siblings.

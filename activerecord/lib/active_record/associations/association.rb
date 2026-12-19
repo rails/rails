@@ -192,6 +192,7 @@ module ActiveRecord
       # ActiveRecord::RecordNotFound is rescued within the method, and it is
       # not reraised. The proxy is \reset and `nil` is the return value.
       def load_target
+        reset_negative_cache if stale_target?
         @target = find_target(async: false) if (@stale_state && stale_target?) || find_target?
 
         loaded! unless loaded?
@@ -201,6 +202,7 @@ module ActiveRecord
       end
 
       def async_load_target # :nodoc:
+        reset_negative_cache if stale_target?
         @target = find_target(async: true) if (@stale_state && stale_target?) || find_target?
 
         loaded! unless loaded?
