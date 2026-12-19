@@ -99,6 +99,26 @@ class YamlSerializationTest < ActiveRecord::TestCase
     assert_equal 5, dumped.posts_count
   end
 
+  def test_selected_alias_read_through_becomes_keeps_its_name_on_round_trip
+    topic = Topic.select("topics.*, 'selected' AS extra_title").first
+    model = Class.new(Topic) { attribute :extra_title, :string }
+
+    assert_not_predicate topic, :changed?
+    assert_equal "selected", topic.becomes(model).extra_title
+    assert_equal "selected", YAML.unsafe_load(YAML.dump(topic))[:extra_title]
+  end
+
+  def test_first_read_after_a_dirty_check_does_not_cache_a_mutable_attribute_name
+    topic = Topic.first
+    name = +"title"
+
+    assert_not_predicate topic, :changed?
+    title = topic.read_attribute(name)
+    name.replace("other")
+
+    assert_equal title, YAML.unsafe_load(YAML.dump(topic)).title
+  end
+
   def test_a_yaml_version_is_provided_for_future_backwards_compat
     coder = {}
     Topic.first.encode_with(coder)
