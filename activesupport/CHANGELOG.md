@@ -1,3 +1,7 @@
+*   Avoid deserializing cached values during `MemoryStore#cleanup` and decompressing compressed entries during size accounting.
+
+    *Daniele Pestilli*
+
 *   Avoid evicting live `MemoryStore` entries when removing expired entries brings
     the cache down to its prune target.
 
