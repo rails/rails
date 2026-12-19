@@ -107,14 +107,30 @@ module ActiveRecord
       # # WHERE EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id")
       # ```
       #
-      # The associated table is then not joined, so conditions on it have to be
-      # combined with an explicit join.
-      def associated(*associations)
+      # The associated table is then not joined. Conditions on it go in a block
+      # instead, which narrows the subquery. A block matches the association
+      # with the subquery whether the config is enabled or not, since a
+      # condition it holds cannot be expressed as a join:
+      #
+      # ```
+      # Post.where.associated(:comments) { where(approved: true) }
+      # # SELECT "posts".* FROM "posts"
+      # # WHERE EXISTS (
+      # #   SELECT 1 FROM "comments"
+      # #   WHERE "comments"."post_id" = "posts"."id" AND "comments"."approved" = TRUE
+      # # )
+      # ```
+      #
+      # The block is evaluated on a relation of the associated model, so a scope
+      # of its own can be called in it.
+      def associated(*associations, &block)
+        check_association_block(associations, &block)
+
         associations.each do |association|
           reflection = scope_association_reflection(association)
 
-          if ActiveRecord.where_association_uses_subquery
-            @scope.where!(semi_join(reflection))
+          if block || ActiveRecord.where_association_uses_subquery
+            @scope.where!(semi_join(reflection, &block))
             next
           end
 
@@ -163,14 +179,27 @@ module ActiveRecord
       # # WHERE NOT (EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id"))
       # ```
       #
-      # The associated table is then not joined, so conditions on it have to be
-      # combined with an explicit join.
-      def missing(*associations)
+      # The associated table is then not joined. Conditions on it go in a block
+      # instead, which narrows the subquery, so that a record matches when it
+      # has no associated record the block matches. A block matches the
+      # association with the subquery whether the config is enabled or not:
+      #
+      # ```
+      # Post.where.missing(:comments) { where(approved: true) }
+      # # SELECT "posts".* FROM "posts"
+      # # WHERE NOT (EXISTS (
+      # #   SELECT 1 FROM "comments"
+      # #   WHERE "comments"."post_id" = "posts"."id" AND "comments"."approved" = TRUE
+      # # ))
+      # ```
+      def missing(*associations, &block)
+        check_association_block(associations, &block)
+
         associations.each do |association|
           reflection = scope_association_reflection(association)
 
-          if ActiveRecord.where_association_uses_subquery
-            @scope._where!(anti_join(reflection))
+          if block || ActiveRecord.where_association_uses_subquery
+            @scope._where!(anti_join(reflection, &block))
             next
           end
 
@@ -186,29 +215,46 @@ module ActiveRecord
         # Matches the association with a correlated `EXISTS` subquery:
         #
         #   EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id")
-        def semi_join(reflection)
-          association_subquery(reflection).exists
+        def semi_join(reflection, &block)
+          association_subquery(reflection, &block).exists
         end
 
         # Matches the association with a correlated `NOT EXISTS` subquery:
         #
         #   NOT (EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id"))
-        def anti_join(reflection)
-          semi_join(reflection).not
+        def anti_join(reflection, &block)
+          semi_join(reflection, &block).not
         end
 
-        def association_subquery(reflection)
+        def association_subquery(reflection, &block)
           # Unscoped so that a default scope joining another table doesn't put
           # its own join first.
-          join_sources = @scope.model.unscoped.joins(reflection.name).arel.join_sources
+          relation = @scope.model.unscoped.joins(reflection.name)
+
+          if block
+            scope = Relation.create(reflection.klass)
+            relation = relation.merge(scope.instance_exec(&block) || scope)
+          end
+
+          arel = relation.arel
+          join_sources = arel.join_sources
           join = join_sources.shift
 
           subquery = Arel::SelectManager.new(join.left)
           subquery.project(Arel::Nodes::SqlLiteral.new("1", retryable: true, preparable: true))
           subquery.join_sources.concat(join_sources)
           subquery.where(join.right.expr)
+          arel.constraints.each { |constraint| subquery.where(constraint) }
 
           subquery
+        end
+
+        # The block narrows the subquery the association is matched with, so it
+        # applies to one association, not to each of several.
+        def check_association_block(associations, &block)
+          return if !block || associations.one?
+
+          raise ArgumentError, "`where.associated` and `where.missing` take a block for a single association, got #{associations.size}."
         end
 
         def scope_association_reflection(association)

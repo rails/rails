@@ -1,3 +1,26 @@
+*   Allow `where.associated` and `where.missing` to take a block, which narrows
+    the subquery they match the association with.
+
+    ```ruby
+    Post.where.associated(:comments) { where(approved: true) }
+    # SELECT "posts".* FROM "posts"
+    # WHERE EXISTS (
+    #   SELECT 1 FROM "comments"
+    #   WHERE "comments"."post_id" = "posts"."id" AND "comments"."approved" = TRUE
+    # )
+    ```
+
+    The block is evaluated on a relation of the associated model, so a scope of
+    its own can be called in it.
+
+    This is how conditions on the association are written when
+    `config.active_record.where_association_uses_subquery` leaves it unjoined,
+    and it replaces merging a scope of the associated model. A block matches
+    the association with the subquery whether that config is enabled or not,
+    since a condition it holds cannot be expressed as a join.
+
+    *Ryuta Kamizono*
+
 *   Fix `pluck` and `pick` of an aggregate with `includes` and `limit`.
 
     With `includes` and `limit`, they first queried the ids of the records the
@@ -437,11 +460,10 @@
     ```
 
     The association is matched with a subquery instead, so the associated table
-    is no longer joined and conditions on it have to be combined with an
-    explicit join:
+    is no longer joined and conditions on it go in a block:
 
     ```ruby
-    Post.joins(:comments).where.associated(:comments).merge(Comment.where(approved: true))
+    Post.where.associated(:comments) { where(approved: true) }
     ```
 
     That incompatibility is why the fix is opt-in, with

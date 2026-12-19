@@ -2162,12 +2162,16 @@ Post.where.associated(:comments).pluck(:id)
 # true:  [1, 2]
 ```
 
-The associated table is not joined with this enabled, so conditions on it have to be combined with an
-explicit join:
+The associated table is not joined with this enabled, so conditions on it go in a block, which narrows
+the subquery:
 
 ```ruby
-Post.joins(:comments).where.associated(:comments).merge(Comment.where(approved: true))
+Post.where.associated(:comments) { where(approved: true) }
 ```
+
+The block is evaluated on a relation of the associated model, so a scope of its own can be called in it.
+It matches the association with the subquery whether this is enabled or not, since a condition it holds
+cannot be expressed as a join.
 
 The default value depends on the `config.load_defaults` target version:
 
