@@ -270,6 +270,7 @@ module ActiveRecord
         @sql_notifications = self.class.type_cast_config_to_boolean(
           @config.fetch(:sql_notifications, true)
         )
+        @silencing_context = nil
 
         @default_timezone = self.class.validate_default_timezone(@config[:default_timezone])
 
@@ -402,7 +403,19 @@ module ActiveRecord
       end
 
       def sql_notifications?
-        @sql_notifications
+        @sql_notifications && !silencing_transaction?
+      end
+
+      # A query picks its instrumenter before taking the lock, so silence only this thread.
+      def silencing_transaction? # :nodoc:
+        !@silencing_context.nil? && @silencing_context.equal?(ActiveSupport::IsolatedExecutionState.context)
+      end
+
+      def without_sql_notifications # :nodoc:
+        previous, @silencing_context = @silencing_context, ActiveSupport::IsolatedExecutionState.context
+        yield
+      ensure
+        @silencing_context = previous
       end
 
       class Version

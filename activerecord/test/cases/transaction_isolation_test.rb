@@ -256,6 +256,21 @@ class TransactionIsolationTest < ActiveRecord::TestCase
       end
     end
 
+    test "an isolation hint directly inside a non-joinable transaction begins it with that isolation" do
+      events = capture_notifications("sql.active_record") do
+        Tag.transaction(joinable: false) do
+          Tag.transaction(isolation: :serializable) do
+            if current_adapter?(:PostgreSQLAdapter)
+              assert_equal "serializable", Tag.lease_connection.select_value("SHOW transaction_isolation")
+            end
+            Tag.create!
+          end
+        end
+      end.map { |e| e.payload[:sql] }
+
+      assert_begin_isolation_level_event(events, isolation: "SERIALIZABLE")
+    end
+
     test "setting isolation when joining a transaction raises an error" do
       Tag.transaction do
         assert_raises(ActiveRecord::TransactionIsolationError) do

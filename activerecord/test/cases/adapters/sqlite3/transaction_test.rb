@@ -57,6 +57,17 @@ class SQLite3TransactionTest < ActiveRecord::SQLite3TestCase
     end
   end
 
+  test "an isolation hint directly inside a non-joinable transaction begins it with that isolation" do
+    with_connection(flags: shared_cache_flags) do |conn|
+      conn.transaction(joinable: false) do
+        conn.transaction(isolation: :read_uncommitted) do
+          conn.execute("SELECT 1")
+          assert read_uncommitted?(conn)
+        end
+      end
+    end
+  end
+
   test "reset the read_uncommitted PRAGMA when a transaction is rolled back" do
     with_connection(flags: shared_cache_flags) do |conn|
       conn.connect!

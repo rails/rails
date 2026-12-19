@@ -230,8 +230,9 @@ module ActiveRecord
         end
 
         def begin_savepoint_transaction(name) # :nodoc:
+          instrument = !silencing_transaction?
           main_transaction_operation(@main_transaction_manager_id) do |connection|
-            connection.begin_transaction(_lazy: false)
+            connection.begin_transaction(_lazy: false, _instrument: instrument)
             nil
           end
         end
@@ -393,8 +394,9 @@ module ActiveRecord
           # resets its transactions without restoring them, so we record its
           # identity to later notice if we get out of sync.
           def begin_main_transaction(isolation, joinable)
+            instrument = !silencing_transaction?
             @main_transaction_manager_id = main_transaction_operation(nil) do |connection|
-              connection.begin_transaction(isolation: isolation, joinable: joinable, _lazy: false)
+              connection.begin_transaction(isolation: isolation, joinable: joinable, _lazy: false, _instrument: instrument)
               connection.transaction_manager.object_id
             end
           end
