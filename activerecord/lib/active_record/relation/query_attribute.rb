@@ -34,11 +34,15 @@ module ActiveRecord
         QueryAttribute.new(name, value, type)
       end
 
+      def serializable?(&)
+        # A substitute is a placeholder for a value that is bound later, so the
+        # type (and any normalizer) must not see it.
+        !value_before_type_cast.is_a?(StatementCache::Substitute) && super
+      end
+
       def nil?
-        unless value_before_type_cast.is_a?(StatementCache::Substitute)
-          value_before_type_cast.nil? ||
-            (type.respond_to?(:subtype) || type.respond_to?(:normalizer)) && serializable? && value_for_database.nil?
-        end
+        value_before_type_cast.nil? ||
+          (type.respond_to?(:subtype) || type.respond_to?(:normalizer)) && serializable? && value_for_database.nil?
       end
 
       def infinite?
