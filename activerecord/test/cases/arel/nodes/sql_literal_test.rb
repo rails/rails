@@ -15,12 +15,23 @@ module Arel
         assert_kind_of Arel::Nodes::SqlLiteral, sql
       end
 
-      test "star is one shared, frozen, retryable literal" do
+      test "star is one shared, frozen, retryable, preparable literal" do
         assert_same Arel.star, Arel.star
         assert_predicate Arel.star, :frozen?
         assert_predicate Arel.star, :retryable
+        assert_predicate Arel.star, :preparable
         assert_like %{ COUNT(*) AS c }, compile(Arel.star.count.as("c"))
         assert_like %{ * }, compile(Arel.star)
+      end
+
+      test "preparable defaults to false" do
+        node = SqlLiteral.new("foo")
+        assert_equal false, node.preparable
+      end
+
+      test "preparable can be set to true" do
+        node = SqlLiteral.new("foo", preparable: true)
+        assert_predicate node, :preparable
       end
 
       test "count makes a count node" do

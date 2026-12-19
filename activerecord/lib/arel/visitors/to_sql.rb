@@ -219,7 +219,7 @@ module Arel # :nodoc: all
           outer_projections = []
           core.projections = core.projections.flat_map { |projection| distinct_on_projections(projection, core) }
             .each_with_index.map do |(expr, name), i|
-              column = Nodes::SqlLiteral.new("__ar_column_#{i}", retryable: true)
+              column = Nodes::SqlLiteral.new("__ar_column_#{i}", retryable: true, preparable: true)
               outer_projections << Nodes::As.new(column, name)
               Nodes::As.new(expr, column)
             end
@@ -240,11 +240,11 @@ module Arel # :nodoc: all
 
           outer = Nodes::SelectStatement.new
           outer.with, outer.limit, outer.offset, outer.lock = o.with, o.limit, o.offset, o.lock
-          outer.orders = [Nodes::SqlLiteral.new("__ar_order__", retryable: true)] unless o.orders.empty?
+          outer.orders = [Nodes::SqlLiteral.new("__ar_order__", retryable: true, preparable: true)] unless o.orders.empty?
           outer_core = outer.cores.first
           outer_core.from = Nodes::TableAlias.new(Nodes::Grouping.new(inner), Nodes::SqlLiteral.new("__ar_distinct_on__", retryable: true))
           outer_core.projections = outer_projections
-          outer_core.wheres << Nodes::SqlLiteral.new("__ar_row_number__ = 1", retryable: true)
+          outer_core.wheres << Nodes::SqlLiteral.new("__ar_row_number__ = 1", retryable: true, preparable: true)
           outer
         end
 
@@ -354,7 +354,7 @@ module Arel # :nodoc: all
         end
 
         def column_alias(name)
-          Nodes::SqlLiteral.new(quote_column_name(name), retryable: true)
+          Nodes::SqlLiteral.new(quote_column_name(name), retryable: true, preparable: true)
         end
 
         def distinct_on_columns(table)
@@ -998,7 +998,7 @@ module Arel # :nodoc: all
         end
 
         def visit_Arel_Nodes_SqlLiteral(o, collector)
-          collector.preparable = false
+          collector.preparable &&= o.preparable
           collector.retryable &&= o.retryable
           collector << o.to_s
         end

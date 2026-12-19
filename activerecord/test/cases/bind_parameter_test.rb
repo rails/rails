@@ -112,6 +112,34 @@ if ActiveRecord::Base.lease_connection.prepared_statements
         assert_includes statement_cache, to_sql_key(topics.arel)
       end
 
+      def test_statement_cache_with_eager_load
+        @connection.clear_cache!
+
+        authors = Author.eager_load(:posts).where(id: 1)
+        assert_equal [1], authors.map(&:id)
+        assert_includes statement_cache, sql_key_for(/\bt0_r0\b/)
+      end
+
+      def test_statement_cache_with_distinct_on
+        connection = Post.lease_connection
+        if connection.respond_to?(:supports_window_functions?) && !connection.supports_window_functions?
+          skip "DISTINCT ON needs window functions on this database"
+        end
+
+        @connection.clear_cache!
+
+        posts = Post.distinct_on(:author_id).order(:author_id).where(id: 1)
+        assert_equal [1], posts.map(&:id)
+        assert_includes statement_cache, sql_key_for(/__ar_distinct_on__|DISTINCT ON/)
+      end
+
+      def test_statement_cache_with_count
+        @connection.clear_cache!
+
+        assert_equal 1, Topic.where(id: 1).count
+        assert_includes statement_cache, sql_key_for(/\bCOUNT\(\*\)/)
+      end
+
       def test_too_many_binds
         bind_params_length = @connection.send(:bind_params_length)
 
@@ -275,6 +303,12 @@ if ActiveRecord::Base.lease_connection.prepared_statements
             raise "#{klass} has no cached statement by #{key.inspect}"
           end
           cache.instance_variable_get(:@query_builder).instance_variable_get(:@sql)
+        end
+
+        def sql_key_for(pattern)
+          sql = @subscriber.calls.map { |args| args[4][:sql] }.grep(pattern).last
+          assert sql, "no query matching #{pattern.inspect}"
+          to_sql_key(sql)
         end
 
         def statement_cache
