@@ -21,6 +21,18 @@
 
     *Ryuta Kamizono*
 
+*   Fix encryption context precedence for attributes with their own encryption options.
+
+    `ActiveRecord::Encryption.with_encryption_context`, `without_encryption`, and
+    `protecting_encrypted_data` now take precedence over attribute-level options such
+    as `encryptor:`, `compress: false`, `compressor:`, `key_provider:`, and `key:`.
+    Nested `with_encryption_context` blocks inherit properties from the outer custom
+    context, and inner properties override the inherited ones.
+
+    Fixes #52748, #54785, and #51297.
+
+    *Daniil Malai*
+
 *   Respect the executor deadline when acquiring connections and running queries.
 
     Connection checkout waits no longer than what remains of `ActiveSupport.deadline`,
