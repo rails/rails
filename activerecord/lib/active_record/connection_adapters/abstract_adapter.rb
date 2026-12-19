@@ -270,6 +270,7 @@ module ActiveRecord
         @sql_notifications = self.class.type_cast_config_to_boolean(
           @config.fetch(:sql_notifications, true)
         )
+        @silencing_context = nil
 
         @default_timezone = self.class.validate_default_timezone(@config[:default_timezone])
 
@@ -402,7 +403,19 @@ module ActiveRecord
       end
 
       def sql_notifications?
-        @sql_notifications
+        @sql_notifications && !silencing_transaction?
+      end
+
+      # A query picks its instrumenter before taking the lock, so silence only this thread.
+      def silencing_transaction? # :nodoc:
+        !@silencing_context.nil? && @silencing_context.equal?(ActiveSupport::IsolatedExecutionState.context)
+      end
+
+      def without_sql_notifications # :nodoc:
+        previous, @silencing_context = @silencing_context, ActiveSupport::IsolatedExecutionState.context
+        yield
+      ensure
+        @silencing_context = previous
       end
 
       class Version
@@ -1379,15 +1392,18 @@ module ActiveRecord
         @lock.synchronize do
           # A deadline is like a timeout, we can't reasonably ensure the
           # connection was left in a clean state, so we disconnect!
-          transaction_manager.abandon!(error)
           transactions = @transaction_manager
           begin
             disconnect!
           ensure
             # Keep the abandoned transactions so their next query raises rather than autocommits,
-            # even if an interrupt arrives once disconnect! replaced them.
+            # even if an interrupt arrives once disconnect! replaced them. Only a line hook
+            # (a TracePoint) could interrupt this assignment itself.
             @transaction_manager = transactions
           end
+          # Only once the connection is closed: invalidated transactions send no ROLLBACK,
+          # so an interrupt before the close would leave one open on the server.
+          transactions.abandon!(error)
         end
       end
 

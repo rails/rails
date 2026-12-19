@@ -35,6 +35,15 @@ module Arel
         }, compile(join)
       end
 
+      test "the to_sql visitor produces a table of values" do
+        rows = [ [ 1, 2 ], [ 3, 4 ] ].map { |row| row.map { |value| Nodes::BindParam.new(value) } }
+        node = Nodes::ValuesTable.new("owners", [ "id", "author_id" ], rows)
+
+        assert_like %{
+          (VALUES (?, ?), (?, ?)) AS "owners"("id", "author_id")
+        }, compile(node)
+      end
+
       test "the to_sql visitor works with BindParams" do
         node = Nodes::BindParam.new(1)
         sql = compile node

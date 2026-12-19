@@ -336,6 +336,9 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
   end
 
   def test_database_timezone_changes_synced_to_connection
+    # raw_connection begins the test transaction, and its BEGIN syncs the timezone.
+    @conn.materialize_transactions
+
     with_timezone_config default: :local do
       assert_changes(-> { @conn.raw_connection.query_options[:database_timezone] }, from: :utc, to: :local) do
         @conn.execute("SELECT 1")

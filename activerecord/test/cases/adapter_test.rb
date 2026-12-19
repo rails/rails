@@ -645,6 +645,7 @@ module ActiveRecord
 
   class AdapterConnectionTest < ActiveRecord::TestCase
     include ConnectionHelper
+    include ActiveRecord::TestCase::WaitForTestHelper
 
     unless in_memory_db?
       self.use_transactional_tests = false
@@ -855,11 +856,44 @@ module ActiveRecord
             assert_raises(interrupt) { connection.execute("SELECT 1") }
           end
 
-          # The block rescued the interrupt: its next query must not autocommit.
+          # The block rescued the interrupt before the transactions were invalidated:
+          # its next query must not autocommit on a new connection.
           assert_equal 1, connection.open_transactions
-          assert_raises(ActiveRecord::DeadlineExceededError) { connection.execute("SELECT 2") }
+          assert_raises(ActiveRecord::ConnectionNotEstablished) { connection.execute("SELECT 2") }
           raise ActiveRecord::Rollback
         end
+      ensure
+        connection&.disconnect!
+      end
+
+      test "an interrupt before abandoning the connection leaves no transaction open on the server" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        interrupt = Class.new(Exception)
+        deadline = ActiveSupport::Deadline.new(60)
+
+        connection.transaction do
+          connection.execute("INSERT INTO posts (title, body) VALUES ('abandoned', 'abandoned')")
+          # Like a rack-timeout or Timeout.timeout interrupt arriving before the connection was closed.
+          armed = true
+          connection.define_singleton_method(:disconnect!) do
+            if armed
+              armed = false
+              raise interrupt
+            end
+            super()
+          end
+
+          ActiveSupport.with_deadline(deadline) do
+            deadline.close
+            assert_raises(interrupt) { connection.execute("SELECT 1") }
+          end
+
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal 0, connection.open_transactions
+        assert_not raw_transaction_open?(connection)
+        assert_equal 0, connection.select_value("SELECT COUNT(*) FROM posts WHERE title = 'abandoned'")
       ensure
         connection&.disconnect!
       end
@@ -1889,6 +1923,41 @@ module ActiveRecord
         assert_not raw_transaction_open?(connection)
       ensure
         ActiveSupport::Notifications.unsubscribe(@subscriber) if @subscriber
+        connection&.disconnect!
+      end
+
+      test "a query waiting for the lock behind a reconnect runs inside the restored lazy transaction" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        connection.lock_thread = ActiveSupport::IsolatedExecutionState.context
+        count = "SELECT COUNT(*) FROM posts"
+        before = connection.select_value(count)
+        connection.begin_transaction(joinable: false)
+
+        configuring, resume = Queue.new, Queue.new
+        connection.singleton_class.define_method(:configure_connection) do
+          configuring << true
+          resume.pop
+          super()
+        end
+
+        reconnect = Thread.new { connection.reconnect!(restore_transactions: true) }
+        configuring.pop
+        writer = Thread.new { connection.execute("INSERT INTO posts (title, body) VALUES ('waited for a reconnect', 'x')") }
+        wait_for { writer.status == "sleep" || !writer.alive? }
+        resume << true
+        reconnect.value
+        writer.value
+
+        connection.rollback_transaction
+        assert_equal before, connection.select_value(count)
+      ensure
+        resume&.push(true)
+        [reconnect, writer].compact.each do |thread|
+          thread.join
+        rescue Exception
+          nil
+        end
+        ActiveRecord::Base.lease_connection.execute("DELETE FROM posts WHERE title = 'waited for a reconnect'")
         connection&.disconnect!
       end
 
