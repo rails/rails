@@ -45,6 +45,43 @@ module ActiveModel
         assert_equal ::Time.utc(2026, 10, 25, 1, 30, 0, 123000), type.cast(time)
       end
 
+      test "casting with precision truncates a Time and keeps its offset" do
+        type = Type::DateTime.new(precision: 3)
+        time = ::Time.new(2026, 1, 2, 3, 4, 5.123456789r, "+05:30")
+
+        casted = type.cast(time)
+
+        assert_equal ::Time.new(2026, 1, 2, 3, 4, 5.123r, "+05:30"), casted
+        assert_equal 19800, casted.utc_offset
+      end
+
+      test "casting with precision drops sub-nanosecond fractions" do
+        type = Type::DateTime.new(precision: 6)
+
+        assert_equal 333333r / 1_000_000, type.cast(::Time.at(1/3r)).subsec
+      end
+
+      test "casting with precision truncates a TimeWithZone and keeps its zone" do
+        type = Type::DateTime.new(precision: 0)
+        time = ::Time.utc(2026, 1, 2, 3, 4, 5, 678901.2r).in_time_zone("Hawaii")
+
+        casted = type.cast(time)
+
+        assert_instance_of ActiveSupport::TimeWithZone, casted
+        assert_equal ActiveSupport::TimeZone["Hawaii"], casted.time_zone
+        assert_equal ::Time.utc(2026, 1, 2, 3, 4, 5), casted
+      end
+
+      test "casting with precision truncates a DateTime" do
+        type = Type::DateTime.new(precision: 2)
+        datetime = ::DateTime.new(2026, 1, 2, 3, 4, 5.6789r, "+01:00")
+
+        casted = type.cast(datetime)
+
+        assert_instance_of ::DateTime, casted
+        assert_equal ::DateTime.new(2026, 1, 2, 3, 4, 5.67r, "+01:00"), casted
+      end
+
       test "serialize_cast_value is equivalent to serialize after cast" do
         type = Type::DateTime.new(precision: 1)
         value = type.cast("1999-12-31 12:34:56.789 -1000")
