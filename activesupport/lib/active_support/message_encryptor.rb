@@ -187,7 +187,10 @@ module ActiveSupport
       super(**options)
       @secret = secret
       @cipher = options[:cipher] || self.class.default_cipher
-      @aead_mode = new_cipher.authenticated?
+      cipher = new_cipher
+      @aead_mode = cipher.authenticated?
+      @length_of_encoded_iv = length_after_encode(cipher.iv_len)
+      @length_of_encoded_auth_tag = length_after_encode(AUTH_TAG_LENGTH)
       @verifier = if !@aead_mode
         MessageVerifier.new(sign_secret || secret, **options, serializer: NullSerializer)
       end
@@ -265,9 +268,17 @@ module ActiveSupport
     end
 
     def freeze # :nodoc:
-      length_of_encoded_iv
-      length_of_encoded_auth_tag
+      return self if frozen?
+
+      @encrypt_cipher = nil
+      @decrypt_cipher = nil
       super
+    end
+
+    def initialize_copy(*) # :nodoc:
+      super
+      @encrypt_cipher = nil
+      @decrypt_cipher = nil
     end
 
     ActiveSupport::InspectBackport.apply(self)
@@ -286,9 +297,7 @@ module ActiveSupport
       end
 
       def encrypt(data)
-        cipher = new_cipher
-        cipher.encrypt
-        cipher.key = @secret
+        cipher = frozen? ? build_cipher(:encrypt) : encrypt_cipher.dup
 
         # Rely on OpenSSL for the initialization vector
         iv = cipher.random_iv
@@ -304,7 +313,6 @@ module ActiveSupport
       end
 
       def decrypt(encrypted_message)
-        cipher = new_cipher
         encrypted_data, iv, auth_tag = extract_parts(encrypted_message)
 
         # Currently the OpenSSL bindings do not raise an error if auth_tag is
@@ -314,9 +322,8 @@ module ActiveSupport
           throw :invalid_message_format, "truncated auth_tag"
         end
 
-        cipher.decrypt
-        cipher.key = @secret
-        cipher.iv  = iv
+        cipher = frozen? ? build_cipher(:decrypt) : decrypt_cipher.dup
+        cipher.iv = iv
         if aead_mode?
           cipher.auth_tag = auth_tag
           cipher.auth_data = ""
@@ -334,14 +341,6 @@ module ActiveSupport
         else
           4 * (length_before_encode / 3.0).ceil # length with padding
         end
-      end
-
-      def length_of_encoded_iv
-        @length_of_encoded_iv ||= length_after_encode(new_cipher.iv_len)
-      end
-
-      def length_of_encoded_auth_tag
-        @length_of_encoded_auth_tag ||= length_after_encode(AUTH_TAG_LENGTH)
       end
 
       def join_parts(parts)
@@ -379,7 +378,26 @@ module ActiveSupport
         OpenSSL::Cipher.new(@cipher)
       end
 
-      attr_reader :aead_mode
+      def encrypt_cipher
+        @encrypt_cipher ||= build_cipher(:encrypt)
+      end
+
+      def decrypt_cipher
+        @decrypt_cipher ||= build_cipher(:decrypt)
+      end
+
+      def build_cipher(mode)
+        cipher = new_cipher
+        if mode == :encrypt
+          cipher.encrypt
+        else
+          cipher.decrypt
+        end
+        cipher.key = @secret
+        cipher
+      end
+
+      attr_reader :aead_mode, :length_of_encoded_iv, :length_of_encoded_auth_tag
       alias :aead_mode? :aead_mode
   end
 end

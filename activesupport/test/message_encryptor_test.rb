@@ -179,6 +179,62 @@ class MessageEncryptorTest < ActiveSupport::TestCase
     end
   end
 
+  test "an encryptor frozen after encrypting and decrypting still encrypts and decrypts" do
+    ["aes-256-gcm", "aes-256-cbc"].each do |cipher|
+      encryptor = ActiveSupport::MessageEncryptor.new(@secret, cipher: cipher)
+      message = encryptor.encrypt_and_sign("alice")
+      assert_equal "alice", encryptor.decrypt_and_verify(message), cipher
+
+      encryptor.freeze
+      assert_same encryptor, encryptor.freeze
+      assert_equal "alice", encryptor.decrypt_and_verify(message), cipher
+      assert_equal "bob", encryptor.decrypt_and_verify(encryptor.encrypt_and_sign("bob")), cipher
+    end
+  end
+
+  test "duping a used encryptor works after freezing either copy" do
+    ["aes-256-gcm", "aes-256-cbc"].each do |cipher|
+      original = ActiveSupport::MessageEncryptor.new(@secret, cipher: cipher)
+      message = original.encrypt_and_sign("alice")
+      assert_equal "alice", original.decrypt_and_verify(message), cipher
+
+      copy = original.dup
+      original.freeze
+      assert_equal "alice", copy.decrypt_and_verify(message), cipher
+      assert_equal "bob", copy.decrypt_and_verify(copy.encrypt_and_sign("bob")), cipher
+
+      second_copy = copy.dup
+      second_copy.freeze
+      assert_equal "charlie", copy.decrypt_and_verify(second_copy.encrypt_and_sign("charlie")), cipher
+    end
+  end
+
+  test "a cloned encryptor and clone(freeze: true) encrypt and decrypt independently" do
+    ["aes-256-gcm", "aes-256-cbc"].each do |cipher|
+      original = ActiveSupport::MessageEncryptor.new(@secret, cipher: cipher)
+      message = original.encrypt_and_sign("alice")
+      assert_equal "alice", original.decrypt_and_verify(message), cipher
+
+      copy = original.clone
+      assert_equal "alice", copy.decrypt_and_verify(message), cipher
+      assert_equal "bob", copy.decrypt_and_verify(copy.encrypt_and_sign("bob")), cipher
+
+      frozen_copy = original.clone(freeze: true)
+      assert_predicate frozen_copy, :frozen?
+      assert_equal "alice", frozen_copy.decrypt_and_verify(message), cipher
+      assert_equal "charlie", original.decrypt_and_verify(frozen_copy.encrypt_and_sign("charlie")), cipher
+      assert_equal "dave", frozen_copy.decrypt_and_verify(original.encrypt_and_sign("dave")), cipher
+    end
+  end
+
+  test "a short secret raises when encrypting or decrypting, not on initialize" do
+    encryptor = ActiveSupport::MessageEncryptor.new("short", cipher: "aes-256-gcm")
+    assert_raise(ArgumentError) { encryptor.encrypt_and_sign("alice") }
+
+    valid_message = ActiveSupport::MessageEncryptor.new(@secret, cipher: "aes-256-gcm").encrypt_and_sign("alice")
+    assert_raise(ArgumentError) { encryptor.decrypt_and_verify(valid_message) }
+  end
+
   def test_invalid_base64_argument
     assert_not_decrypted("jrcc<!--esi-->rkls<!--esx-->tyx9")
   end
@@ -231,6 +287,34 @@ class RactorMessageEncryptorTest < ActiveSupport::TestCase
       ActiveSupport::Ractors.make_shareable(encryptor)
 
       assert_equal "alice", on_ractor(encryptor, message) { |encryptor, message| encryptor.decrypt_and_verify(message) }, cipher
+    end
+  end
+
+  test "an encryptor used before being shared across ractors encrypts and decrypts messages" do
+    ["aes-256-gcm", "aes-256-cbc"].each do |cipher|
+      encryptor = ActiveSupport::MessageEncryptor.new(@secret, cipher: cipher, serializer: JSON)
+      message = encryptor.encrypt_and_sign("alice")
+      assert_equal "alice", encryptor.decrypt_and_verify(message), cipher
+      ActiveSupport::Ractors.make_shareable(encryptor)
+
+      roundtripped = on_ractor(encryptor) { |encryptor| encryptor.encrypt_and_sign("bob") }
+      assert_equal "bob", on_ractor(encryptor, roundtripped) { |encryptor, msg| encryptor.decrypt_and_verify(msg) }, cipher
+      assert_equal "alice", on_ractor(encryptor, message) { |encryptor, msg| encryptor.decrypt_and_verify(msg) }, cipher
+    end
+  end
+
+  test "a cloned and frozen encryptor used before copying can be shared across ractors" do
+    ["aes-256-gcm", "aes-256-cbc"].each do |cipher|
+      original = ActiveSupport::MessageEncryptor.new(@secret, cipher: cipher, serializer: JSON)
+      message = original.encrypt_and_sign("alice")
+      assert_equal "alice", original.decrypt_and_verify(message), cipher
+
+      frozen_copy = original.clone(freeze: true)
+      ActiveSupport::Ractors.make_shareable(frozen_copy)
+
+      roundtripped = on_ractor(frozen_copy) { |encryptor| encryptor.encrypt_and_sign("bob") }
+      assert_equal "bob", on_ractor(frozen_copy, roundtripped) { |encryptor, msg| encryptor.decrypt_and_verify(msg) }, cipher
+      assert_equal "alice", on_ractor(frozen_copy, message) { |encryptor, msg| encryptor.decrypt_and_verify(msg) }, cipher
     end
   end
 end
