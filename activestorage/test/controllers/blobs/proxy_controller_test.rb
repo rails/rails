@@ -80,6 +80,78 @@ class ActiveStorage::Blobs::ProxyControllerTest < ActionDispatch::IntegrationTes
     assert_no_match(/invoice\.exe/, response.headers["Content-Disposition"])
   end
 
+  test "caller can't set an arbitrary disposition nested within disposition" do
+    url = rails_storage_proxy_url(create_blob(content_type: "image/jpeg"), disposition: { disposition: "attachment; filename*=UTF-8''evil.hta" })
+    get url
+    assert_match(/^inline; /, response.headers["Content-Disposition"])
+    assert_no_match(/evil\.hta/, response.headers["Content-Disposition"])
+  end
+
+  test "caller can change filename" do
+    blob = create_blob(content_type: "image/jpeg", filename: "from_blob.jpg")
+    url = rails_storage_proxy_url(blob, disposition: { disposition: "attachment", filename: "from_parameter.jpg" })
+    get url
+    assert_match(/^attachment; filename="from_parameter\.jpg";/, response.headers["Content-Disposition"])
+  end
+
+  test "caller can change the filename but not its extension" do
+    blob = create_file_blob(filename: "racecar.jpg")
+    get rails_storage_proxy_url(blob, disposition: { disposition: "attachment", filename: "evil.hta" })
+    assert_response :ok
+    assert_match(/^attachment; filename="evil\.jpg";/, response.headers["Content-Disposition"])
+    assert_equal "image/jpeg", response.headers["Content-Type"]
+  end
+
+  test "filename without an extension keeps the blob's extension" do
+    blob = create_file_blob(filename: "racecar.jpg")
+    get rails_storage_proxy_url(blob, disposition: { disposition: "attachment", filename: "from_parameter" })
+    assert_match(/^attachment; filename="from_parameter\.jpg";/, response.headers["Content-Disposition"])
+  end
+
+  test "filename of a blob without an extension or content type does not choose the content type" do
+    blob = create_blob(filename: "hello", content_type: nil, identify: false)
+    get rails_storage_proxy_url(blob, disposition: { disposition: "attachment", filename: "evil.html" })
+    assert_response :ok
+    assert_match(/^attachment; filename="evil";/, response.headers["Content-Disposition"])
+    assert_no_match(%r{text/html}, response.headers["Content-Type"].to_s)
+    assert_equal blob.download, response.body
+  end
+
+  test "filename is sanitized" do
+    blob = create_blob(filename: "hello", content_type: nil, identify: false)
+    get rails_storage_proxy_url(blob, disposition: { disposition: "attachment", filename: "a/b\u0000.html" })
+    assert_response :ok
+    assert_match(/^attachment; filename="a-b-";/, response.headers["Content-Disposition"])
+    assert_equal blob.download, response.body
+  end
+
+  test "filename that is not a string falls back to the blob's filename" do
+    blob = create_blob(content_type: "image/jpeg", filename: "from_blob.jpg")
+    get rails_storage_proxy_url(blob, disposition: { disposition: "attachment", filename: ["from_parameter.jpg"] })
+    assert_response :ok
+    assert_match(/^attachment; filename="from_blob\.jpg";/, response.headers["Content-Disposition"])
+    assert_equal blob.download, response.body
+
+    get rails_storage_proxy_url(blob, disposition: { disposition: "attachment", filename: { name: "from_parameter.jpg" } })
+    assert_response :ok
+    assert_match(/^attachment; filename="from_blob\.jpg";/, response.headers["Content-Disposition"])
+    assert_equal blob.download, response.body
+  end
+
+  test "blank filename falls back to the blob's filename" do
+    blob = create_blob(content_type: "image/jpeg", filename: "from_blob.jpg")
+    get rails_storage_proxy_url(blob, disposition: { disposition: "attachment", filename: " " })
+    assert_response :ok
+    assert_match(/^attachment; filename="from_blob\.jpg";/, response.headers["Content-Disposition"])
+  end
+
+  test "caller can change filename of a range request" do
+    blob = create_file_blob(filename: "racecar.jpg")
+    get rails_storage_proxy_url(blob, disposition: { disposition: "attachment", filename: "evil.hta" }), headers: { "Range" => "bytes=5-9" }
+    assert_response :partial_content
+    assert_match(/^attachment; filename="evil\.jpg";/, response.headers["Content-Disposition"])
+  end
+
   test "signed ID within expiration duration" do
     get rails_storage_proxy_url(create_file_blob(filename: "racecar.jpg"), expires_in: 1.minute)
     assert_response :success

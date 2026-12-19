@@ -23,6 +23,18 @@ class ActiveStorage::Representations::RedirectControllerWithVariantsTest < Actio
     assert_equal 67, image.height
   end
 
+  test "showing variant with disposition nested within disposition" do
+    get rails_blob_representation_url(
+      disposition: { disposition: "attachment" },
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
+
+    assert_redirected_to(/racecar\.jpg/)
+    follow_redirect!
+    assert_match(/^attachment; filename="racecar\.jpg";/, response.headers["Content-Disposition"])
+  end
+
   test "showing variant with invalid signed blob ID" do
     get rails_blob_representation_url(
       filename: @blob.filename,

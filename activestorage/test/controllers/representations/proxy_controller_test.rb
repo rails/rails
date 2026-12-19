@@ -22,6 +22,29 @@ class ActiveStorage::Representations::ProxyControllerWithVariantsTest < ActionDi
     assert_equal @blob.variant(@transformations).download, response.body
   end
 
+  test "showing variant attachment with filename" do
+    get rails_blob_representation_proxy_url(
+      disposition: { disposition: :attachment, filename: "file.jpg" },
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(@transformations))
+
+    assert_response :ok
+    assert_match(/^attachment; filename="file\.jpg";/, response.headers["Content-Disposition"])
+    assert_equal @blob.variant(@transformations).download, response.body
+  end
+
+  test "showing variant attachment with filename keeps the variant's extension" do
+    get rails_blob_representation_proxy_url(
+      disposition: { disposition: :attachment, filename: "evil.hta" },
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(@transformations))
+
+    assert_response :ok
+    assert_match(/^attachment; filename="evil\.jpg";/, response.headers["Content-Disposition"])
+  end
+
   test "showing variant inline" do
     get rails_blob_representation_proxy_url(
       filename: @blob.filename,
@@ -43,6 +66,18 @@ class ActiveStorage::Representations::ProxyControllerWithVariantsTest < ActionDi
     assert_response :ok
     assert_match(/^inline; /, response.headers["Content-Disposition"])
     assert_no_match(/invoice\.exe/, response.headers["Content-Disposition"])
+  end
+
+  test "showing variant with an arbitrary disposition nested within disposition" do
+    get rails_blob_representation_proxy_url(
+      disposition: { disposition: "attachment; filename*=UTF-8''evil.hta" },
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(@transformations))
+
+    assert_response :ok
+    assert_match(/^inline; /, response.headers["Content-Disposition"])
+    assert_no_match(/evil\.hta/, response.headers["Content-Disposition"])
   end
 
   test "showing untracked variant" do
