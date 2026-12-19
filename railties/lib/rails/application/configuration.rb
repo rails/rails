@@ -483,7 +483,11 @@ module Rails
 
           begin
             Rails.application.config = DummyConfig.new(original_rails_config)
-            fill_nil_environments_from_shared(ActiveSupport::ConfigurationFile.parse(Pathname.new(path)))
+            yaml = ActiveSupport::ConfigurationFile.parse(Pathname.new(path))
+            if (shared = yaml["shared"])
+              yaml.merge!(configs_for_nil_environments(yaml, shared))
+            end
+            yaml
           ensure
             Rails.application.config = original_rails_config
           end
@@ -499,10 +503,14 @@ module Rails
         yaml = Pathname.new(path) if path
 
         config = if yaml&.exist?
-          loaded_yaml = fill_nil_environments_from_shared(ActiveSupport::ConfigurationFile.parse(yaml))
+          loaded_yaml = ActiveSupport::ConfigurationFile.parse(yaml)
           if (shared = loaded_yaml.delete("shared"))
+            # In-place merges can change shared values through YAML aliases.
+            inherited_configs = configs_for_nil_environments(loaded_yaml, shared)
             loaded_yaml.each do |env, config|
-              if config.is_a?(Hash) && config.values.all?(Hash)
+              if config.nil?
+                loaded_yaml[env] = inherited_configs.fetch(env)
+              elsif config.is_a?(Hash) && config.values.all?(Hash)
                 if shared.is_a?(Hash) && shared.values.all?(Hash)
                   config.map do |name, sub_config|
                     sub_config.reverse_merge!(shared[name]) if shared[name]
@@ -705,11 +713,8 @@ module Rails
           [].freeze
         end
 
-        def fill_nil_environments_from_shared(yaml)
-          if shared = yaml["shared"]
-            yaml.each_key { |env| yaml[env] = shared.deep_dup if yaml[env].nil? }
-          end
-          yaml
+        def configs_for_nil_environments(yaml, shared)
+          yaml.select { |_, config| config.nil? }.transform_values! { shared.deep_dup }
         end
 
         def credentials_defaults

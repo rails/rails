@@ -195,10 +195,10 @@ module ActiveRecord
   end
 
   class NoEnvironmentInSchemaError < MigrationError # :nodoc:
-    def initialize
+    def initialize(environment: nil)
       msg = "Environment data not found in the schema. To resolve this issue, run: \n\n        bin/rails db:environment:set"
       if defined?(Rails.env)
-        super("#{msg} RAILS_ENV=#{::Rails.env}")
+        super("#{msg} RAILS_ENV=#{environment || ::Rails.env}")
       else
         super(msg)
       end
@@ -221,7 +221,7 @@ module ActiveRecord
       msg << "If you are sure you want to continue, first set the environment using:\n\n"
       msg << "        bin/rails db:environment:set"
       if defined?(Rails.env)
-        super("#{msg} RAILS_ENV=#{::Rails.env}\n\n")
+        super("#{msg} RAILS_ENV=#{current || ::Rails.env}\n\n")
       else
         super("#{msg}\n\n")
       end
