@@ -123,31 +123,27 @@ if ActiveRecord::Base.lease_connection.supports_virtual_columns?
     end
 
     def test_stored_column_is_refreshed_on_update_with_optimistic_locking
-      @connection.create_table :locked_virtual_columns, force: true do |t|
-        t.integer :amount
-        t.virtual :doubled_amount, type: :integer, as: "amount * 2", stored: true
-        t.integer :lock_version, default: 0, null: false
+      with_locked_virtual_columns do |model|
+        record = model.create!(amount: 1)
+        assert_equal 2, record.doubled_amount
+
+        record.update!(amount: 5)
+        assert_equal 10, record.doubled_amount
+        assert_equal 1, record.lock_version
       end
-      locked_model = Class.new(ActiveRecord::Base) { self.table_name = "locked_virtual_columns" }
+    end
 
-      record = locked_model.create!(amount: 1)
-      assert_equal 2, record.doubled_amount
+    def test_stored_column_is_not_refreshed_on_stale_update_with_optimistic_locking
+      with_locked_virtual_columns do |model|
+        record = model.create!(amount: 1)
+        stale = model.find(record.id)
+        record.update!(amount: 5)
 
-      record.update!(amount: 5)
-      assert_equal 10, record.doubled_amount
-      assert_equal 1, record.lock_version
-
-      stale = locked_model.find(record.id)
-      record.update!(amount: 10)
-      assert_equal 20, record.doubled_amount
-      assert_equal 2, record.lock_version
-
-      assert_raises(ActiveRecord::StaleObjectError) { stale.update!(amount: 20) }
-      assert_equal 1, stale.lock_version
-      assert_equal 10, stale.doubled_amount
-      assert_equal 20, locked_model.find(record.id).doubled_amount
-    ensure
-      @connection.drop_table :locked_virtual_columns, if_exists: true
+        assert_raises(ActiveRecord::StaleObjectError) { stale.update!(amount: 10) }
+        assert_equal 0, stale.lock_version
+        assert_equal 2, stale.doubled_amount
+        assert_equal 10, model.find(record.id).doubled_amount
+      end
     end
 
     def test_virtual_column_does_not_deduplicate_with_regular_column
@@ -174,5 +170,18 @@ if ActiveRecord::Base.lease_connection.supports_virtual_columns?
     ensure
       @connection.drop_table :regular_columns, if_exists: true
     end
+
+    private
+      def with_locked_virtual_columns
+        @connection.create_table :locked_virtual_columns, force: true do |t|
+          t.integer :amount
+          t.virtual :doubled_amount, type: :integer, as: "amount * 2", stored: true
+          t.integer :lock_version, default: 0, null: false
+        end
+
+        yield Class.new(ActiveRecord::Base) { self.table_name = "locked_virtual_columns" }
+      ensure
+        @connection.drop_table :locked_virtual_columns, if_exists: true
+      end
   end
 end
