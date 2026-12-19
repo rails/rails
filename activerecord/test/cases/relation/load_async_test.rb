@@ -169,6 +169,9 @@ module ActiveRecord
         latch2 = Concurrent::CountDownLatch.new
 
         connection = ActiveRecord::Base.connection
+        # Begin the lazy test transaction now: the executor would otherwise
+        # send its BEGIN through the hook below and release latch2 early.
+        connection.materialize_transactions
         old_start_intent_log = connection.method(:start_intent_log)
         connection.singleton_class.undef_method(:start_intent_log)
 
