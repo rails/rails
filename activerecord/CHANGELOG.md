@@ -1,3 +1,58 @@
+*   `store_accessor` no longer drifts from standard attribute methods.
+
+    Store accessors generated their own subset of Dirty methods, so later
+    additions to the standard set never reached them. They now share the
+    standard attribute method generation path, which adds:
+
+    * `?` predicate (via `ActiveRecord::AttributeMethods::Query`)
+    * `_previously_changed?`, `_previous_change`, `_previously_was`,
+      `restore_*!` (via `ActiveModel::Dirty`)
+    * `_before_type_cast`, `_for_database`, `_came_from_user?` (via
+      `ActiveRecord::AttributeMethods::BeforeTypeCast`)
+    * `will_save_change_to_*?`, `*_change_to_be_saved`, `*_in_database`
+      (via `ActiveRecord::AttributeMethods::Dirty`)
+
+    `key_will_change!` and `clear_key_change` are generated as well, but a
+    key has no column of its own, so neither can affect what is saved. Use
+    `store_will_change!` and `clear_store_change` instead.
+    `clear_attribute_changes` is the same: name the store column, not a key.
+
+    A write changes the store column's hash in place, so `key_came_from_user?`
+    reports where the column's value came from, as `store_came_from_user?`
+    does.
+
+    An accessor is an attribute now, so the generic readers reach it:
+    `read_attribute`, `[]`, `attribute_present?` and `attribute_for_inspect`
+    return the key's value where they used to report the model as having no
+    such attribute. `attribute_names` still lists the columns only.
+
+    Writing an accessor on a frozen record raises `FrozenError`, as writing
+    a column does. The write used to go through.
+
+    A key named after a method Active Record defines raises
+    `DangerousAttributeError` when the attribute methods are defined.
+    `store_accessor :settings, :save` used to define an accessor that
+    shadowed `save`, leaving the record unsaved.
+
+    `ActiveRecord::Store::GeneratedStoreMethods` is gone. The accessors are
+    defined alongside the model's other attribute methods.
+
+    A `store_accessor` declared after a record was built reaches records
+    built from then on, not that record, which is the rule `attribute` has
+    always followed. The accessors used to be plain methods on a module, so
+    a record that already existed picked them up at once.
+
+    Overriding `read_store_attribute` and `write_store_attribute` no
+    longer reaches the accessors. Use the `key_transform` option instead.
+
+    An accessor reads the store column's attribute rather than calling the
+    reader the model defines for it, so an override of that reader which
+    returns something other than the attribute no longer reaches the
+    accessors either. An override calling `super` is unaffected, and so is
+    an override of an accessor itself.
+
+    *Ryuta Kamizono*
+
 *   Avoid unnecessary eager loading when ordering by a schema-qualified column.
 
     When a single `order` term names a column on the model's own table, `includes` no longer

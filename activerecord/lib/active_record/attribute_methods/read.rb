@@ -16,11 +16,16 @@ module ActiveRecord
           #: (String, owner: ActiveSupport::CodeGenerator, ?as: String) -> void
           def define_method_attribute(canonical_name, owner:, as: canonical_name)
             slot = attributes_builder.indexes[canonical_name]
-            unless slot
+
+            # A store attribute has no slot of its own: it's synthesized from
+            # the attribute backing it, so its reader looks it up by name.
+            store_attribute = store_attribute_definitions.key?(canonical_name)
+
+            unless slot || store_attribute
               raise ArgumentError, "#{self.name} has no attribute `#{canonical_name}` to define a reader for"
             end
 
-            if in_attribute_method_layout?(canonical_name, slot)
+            if slot && !store_attribute && in_attribute_method_layout?(canonical_name, slot)
               define_attribute_reader_by_slot(slot, owner: owner, as: as)
             else
               define_attribute_reader_by_name(canonical_name, owner: owner, as: as)

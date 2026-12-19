@@ -434,6 +434,301 @@ class StoreTest < ActiveRecord::TestCase
     end
   end
 
+  test "reading a store accessor on a frozen record" do
+    user = Admin::User.find(@john.id).freeze
+
+    assert_equal "black", user.color
+    assert_equal "black", user.color
+  end
+
+  test "query predicate for accessors" do
+    assert_predicate @john, :color?
+    assert_not_predicate @john, :homepage?
+  end
+
+  test "before type cast and for database for accessors" do
+    assert_equal "black", @john.color_before_type_cast
+    assert_equal "black", @john.color_for_database
+  end
+
+  test "came_from_user? for accessors" do
+    assert_not @john.color_came_from_user?
+
+    # A store write changes the column's hash in place, so it is the column
+    # that reports where the value came from, and an accessor follows it.
+    @john.color = "red"
+    assert_not @john.color_came_from_user?
+    assert_not @john.settings_came_from_user?
+
+    @john.settings = { "color" => "blue" }
+    assert_predicate @john, :color_came_from_user?
+    assert_predicate @john, :settings_came_from_user?
+  end
+
+  test "a write changes the stored hash in place" do
+    settings = @john.settings
+
+    @john.color = "red"
+
+    assert_same settings, @john.settings
+    assert_equal "red", settings["color"]
+  end
+
+  test "a write to a store that is nil builds a hash for it" do
+    @john.settings = nil
+
+    @john.color = "red"
+    @john.save!
+
+    assert_equal({ "color" => "red" }, @john.reload.settings)
+  end
+
+  test "reading an accessor raises when its store was not selected" do
+    john = Admin::User.select(:id).find(@john.id)
+
+    assert_raises(ActiveModel::MissingAttributeError) { john.color }
+  end
+
+  test "writing an accessor raises when its store was not selected" do
+    @john.update!(favorite_food: "Pizza")
+    john = Admin::User.select(:id).find(@john.id)
+
+    assert_raises(ActiveModel::MissingAttributeError) { john.color = "red" }
+    assert_raises(ActiveModel::MissingAttributeError) { john.update!(color: "red") }
+
+    @john.reload
+    assert_equal "black", @john.color
+    assert_equal "Pizza", @john.favorite_food
+  end
+
+  test "writing an accessor on a frozen record raises" do
+    @john.freeze
+
+    assert_raises(FrozenError) { @john.color = "red" }
+  end
+
+  test "an accessor can be declared on an aliased store name" do
+    model = Class.new(Admin::User) do
+      alias_attribute :prefs, :settings
+      store_accessor :prefs, :shade
+    end
+
+    user = model.new(shade: "blue")
+
+    assert_equal "blue", user.shade
+    assert_equal({ "shade" => "blue" }, user.settings)
+  end
+
+  test "clearing a change names the store column rather than a key" do
+    user = Admin::User.create!(color: "black")
+    user.color = "blue"
+
+    user.send(:clear_attribute_changes, ["color"])
+
+    assert_predicate user, :color_changed?
+
+    user.send(:clear_attribute_changes, ["settings"])
+
+    assert_not_predicate user, :color_changed?
+    assert_not_predicate user, :settings_changed?
+  end
+
+  test "an accessor declared after a record was built reaches later records" do
+    model = Class.new(Admin::User)
+    built_before = model.new
+    built_before.color
+    model.store_accessor :settings, :late_key
+
+    assert_raises(NoMethodError) { built_before.late_key = "value" }
+    assert_equal "value", model.new(late_key: "value").late_key
+  end
+
+  test "an accessor can be declared after the columns are reset" do
+    model = Class.new(Admin::User)
+    model.new.color
+    model.reset_column_information
+    model.store_accessor :settings, :late_key
+
+    user = model.new(late_key: "value")
+
+    assert_equal "value", user.late_key
+    assert_equal({ "late_key" => "value" }, user.settings)
+  end
+
+  test "becomes keeps the accessors reading the store" do
+    other = Class.new(Admin::User) do
+      def self.name
+        "StoreTest::Other"
+      end
+    end
+
+    user = Admin::User.new(favorite_food: "Pizza").becomes(other)
+
+    assert_equal "Pizza", user.favorite_food
+    assert_equal({ "favorite_food" => "Pizza" }, user.settings)
+  end
+
+  test "becomes keeps the accessors reading the store once the dirty tracker is built" do
+    other = Class.new(Admin::User) do
+      def self.name
+        "StoreTest::Tracked"
+      end
+    end
+
+    user = Admin::User.new(favorite_food: "Pizza")
+    user.changed?
+
+    user = user.becomes(other)
+
+    assert_equal "Pizza", user.favorite_food
+    assert_predicate user, :favorite_food_changed?
+    assert_equal [nil, "Pizza"], user.favorite_food_change
+  end
+
+  test "the query method reports presence for a value that is not a string" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :tags
+    end
+
+    assert_predicate model.new(tags: ["a"]), :tags?
+    assert_not_predicate model.new(tags: []), :tags?
+    assert_predicate model.new(tags: { "a" => 1 }), :tags?
+    assert_not_predicate model.new, :tags?
+  end
+
+  test "restoring an accessor removes a key the store column was loaded without" do
+    user = Admin::User.create!(color: "black")
+    user.favorite_food = "Pizza"
+
+    assert_equal({ "color" => "black", "favorite_food" => "Pizza" }, user.settings)
+
+    user.restore_favorite_food!
+
+    assert_nil user.favorite_food
+    assert_equal({ "color" => "black" }, user.settings)
+    assert_not_predicate user, :settings_changed?
+    assert_empty user.changed
+  end
+
+  test "restoring an accessor puts back the value the store column was loaded with" do
+    user = Admin::User.create!(favorite_food: "Pizza")
+    user.favorite_food = "Sushi"
+    user.restore_favorite_food!
+
+    assert_equal "Pizza", user.favorite_food
+    assert_equal({ "favorite_food" => "Pizza" }, user.settings)
+    assert_not_predicate user, :settings_changed?
+  end
+
+  test "reads and writes go through the type's accessor" do
+    prefixing = Class.new(ActiveRecord::Store::StringKeyedHashAccessor) do
+      def self.get(store_object, key)
+        super store_object, "x-#{key}"
+      end
+
+      def self.set(store_object, key, value)
+        super store_object, "x-#{key}", value
+      end
+    end
+    prefixing_type = Class.new(ActiveRecord::Type::Json) do
+      define_method(:accessor) { prefixing }
+    end
+
+    model = Class.new(Admin::User) do
+      def self.name; "AdminUserWithPrefixingAccessor"; end
+      attribute :json_options, prefixing_type.new
+      store_accessor :json_options, :kind
+    end
+
+    record = model.new
+    record.kind = "prefixed"
+
+    assert_equal({ "x-kind" => "prefixed" }, record.json_options)
+    assert_equal "prefixed", record.kind
+  end
+
+  test "a symbol keyed store is written under the key it already has" do
+    model = Class.new(ActiveRecord::Base) do
+      def self.name; "AdminUserWithSymbolKeyedStore"; end
+      self.table_name = "admin_users"
+      serialize :settings, type: Hash, coder: YAML
+      store_accessor :settings, :color
+    end
+
+    record = model.new(settings: { color: "black" })
+
+    assert_equal "black", record.color
+
+    record.color = "red"
+
+    assert_equal({ color: "red" }, record.settings)
+  end
+
+  test "changes to be saved for accessors" do
+    assert_not @john.will_save_change_to_color?
+    assert_nil @john.color_change_to_be_saved
+    assert_equal "black", @john.color_in_database
+
+    @john.color = "red"
+
+    assert_predicate @john, :will_save_change_to_color?
+    assert_equal ["black", "red"], @john.color_change_to_be_saved
+    assert_equal "black", @john.color_in_database
+  end
+
+  test "previous changes for accessors" do
+    @john.color = "red"
+    @john.save!
+
+    assert_predicate @john, :color_previously_changed?
+    assert_equal ["black", "red"], @john.color_previous_change
+    assert_equal "black", @john.color_previously_was
+  end
+
+  test "restoring an accessor" do
+    @john.color = "red"
+    @john.restore_color!
+
+    assert_equal "black", @john.color
+    assert_not_predicate @john, :color_changed?
+    assert_not_predicate @john, :settings_changed?
+  end
+
+  test "_will_change! on an accessor does not mark the store as changed" do
+    # An accessor has no column of its own, so forcing a change on it is not
+    # something the store, and therefore the save, can see.
+    @john.color_will_change!
+    assert_not_predicate @john, :settings_changed?
+    assert_empty @john.changed
+
+    @john.settings_will_change!
+    assert_predicate @john, :settings_changed?
+  end
+
+  test "store accessors are readable through becomes" do
+    became = @john.becomes(Class.new(Admin::User))
+
+    assert_equal "black", became.color
+    assert_equal "Quinn", became.parent_name
+  end
+
+  test "store accessors declared by the class being become are readable" do
+    @john.settings["nickname"] = "Johnny"
+
+    became = @john.becomes(Class.new(Admin::User) { store_accessor :settings, :nickname })
+
+    assert_equal "Johnny", became.nickname
+  end
+
+  test "writing a store accessor through becomes affects both instances" do
+    became = @john.becomes(Class.new(Admin::User))
+    became.color = "blue"
+
+    assert_equal "blue", became.color
+    assert_equal "blue", @john.color
+    assert_equal "blue", @john.settings["color"]
+  end
+
   CAMELIZE_STORE_KEY = ->(key) { key.camelize(:lower) }
 
   test "key_transform transforms the key the accessors it is declared with read and write" do
@@ -520,11 +815,41 @@ class StoreTest < ActiveRecord::TestCase
     assert_predicate user, :favorite_drink_changed?
     assert_equal ["Coffee", "Tea"], user.favorite_drink_change
     assert_equal "Coffee", user.favorite_drink_was
+    assert_equal "Tea", user.read_attribute(:favorite_drink)
+    assert_not_includes user.attribute_names, "favorite_drink"
 
     user.save!
 
     assert_predicate user, :saved_change_to_favorite_drink?
     assert_equal ["Coffee", "Tea"], user.saved_change_to_favorite_drink
     assert_equal "Coffee", user.favorite_drink_before_last_save
+  end
+
+  test "a store accessor named after a column reads and writes the store" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :name
+    end
+
+    user = model.new(name: "from the store")
+
+    assert_equal "from the store", user.name
+    assert_equal({ "name" => "from the store" }, user.settings)
+    assert_equal "from the store", user.read_attribute(:name)
+  end
+
+  test "a store accessor named after a declared attribute reads and writes the store" do
+    model = Class.new(Admin::User) do
+      attribute :pin, :string
+      store_accessor :settings, :pin
+    end
+
+    user = model.create!(pin: "1234")
+
+    assert_equal({ "pin" => "1234" }, user.settings)
+
+    user = model.find(user.id)
+
+    assert_equal "1234", user.pin
+    assert_equal({ "pin" => "1234" }, user.settings)
   end
 end
