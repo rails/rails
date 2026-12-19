@@ -184,7 +184,8 @@ module ActiveRecord
 
     # Connects a role and optionally shard to the provided connection names.
     # The `prevent_writes` option can be passed to block writes on a connection;
-    # it defaults to `true` when using the `reading` role.
+    # it defaults to `true` when using the `reading` role. Without a `role`, the
+    # enclosing `prevent_writes` is kept.
     #
     # `connected_to_many` is an alternative to deeply nested `connected_to` blocks.
     #
@@ -199,11 +200,15 @@ module ActiveRecord
     #   Person.first # Read from primary writer
     # end
     # ```
-    def connected_to_many(*classes, role:, shard: nil, prevent_writes: role == ActiveRecord.reading_role)
+    def connected_to_many(*classes, role:, shard: nil, prevent_writes: UNSET)
       classes = classes.flatten
 
       if self != Base || classes.include?(Base)
         raise NotImplementedError, "connected_to_many can only be called on ActiveRecord::Base."
+      end
+
+      if prevent_writes == UNSET
+        prevent_writes = role ? role == ActiveRecord.reading_role : nil
       end
 
       if role == ActiveRecord.reading_role && !prevent_writes
