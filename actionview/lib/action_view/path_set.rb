@@ -91,11 +91,21 @@ module ActionView # :nodoc:
               prefixes[i]
             end
 
-          j = 0
-          while j < resolvers.length
-            found = yield resolvers[j], name, prefix
-            return found if found
-            j += 1
+          # Fall back to each less-namespaced prefix (e.g. "admin/posts",
+          # then "posts") so a namespaced lookup can find a root-level template.
+          offset = 0
+          while offset
+            candidate = offset.zero? ? prefix : prefix[offset..]
+
+            j = 0
+            while j < resolvers.length
+              found = yield resolvers[j], name, candidate
+              return found if found
+              j += 1
+            end
+
+            slash = prefix.index("/", offset)
+            offset = slash && slash + 1
           end
 
           i += 1
