@@ -286,6 +286,45 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
     ActiveStorage::Blob.service.singleton_class.remove_method(:download) if ActiveStorage::Blob.service.respond_to?(:download, true)
   end
 
+  [ true, false ].each do |track_variants|
+    tracking = track_variants ? "tracked" : "untracked"
+
+    test "null transformer keeps the uploaded file open for #{tracking} immediate variants" do
+      ActiveStorage.with(variant_transformer: ActiveStorage::Transformers::NullTransformer, track_variants:) do
+        file = file_fixture("racecar.jpg")
+        avatar = @user.avatar_with_immediate_variants
+
+        file.open("rb") do |io|
+          avatar.attach(io: io, filename: "racecar.jpg", content_type: "image/jpeg")
+          assert_not_predicate io, :closed?
+        end
+
+        data = file.binread
+        assert_equal data, avatar.blob.download
+        assert_equal data, avatar.variant(:immediate_thumb).download
+      end
+    end
+
+    test "null transformer preserves the uploaded tempfile for #{tracking} immediate variants" do
+      tempfile = Tempfile.new([ "racecar", ".jpg" ], binmode: true)
+      data = file_fixture("racecar.jpg").binread
+      tempfile.write data
+      tempfile.rewind
+
+      ActiveStorage.with(variant_transformer: ActiveStorage::Transformers::NullTransformer, track_variants:) do
+        highlights = @user.highlights_with_immediate_variants
+        highlights.attach(io: tempfile, filename: "racecar.jpg", content_type: "image/jpeg")
+
+        assert_not_predicate tempfile, :closed?
+        assert File.exist?(tempfile.path)
+        assert_equal data, highlights.first.blob.download
+        assert_equal data, highlights.first.variant(:immediate_thumb).download
+      end
+    ensure
+      tempfile&.close!
+    end
+  end
+
   test "analyze from local file without downloading for immediate variant attachments" do
     # Attachments with process: :immediately variants analyze from local io
     # without downloading from the service.
