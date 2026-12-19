@@ -1,3 +1,20 @@
+*   Fix `pluck` and `pick` of an aggregate with `includes` and `limit`.
+
+    With `includes` and `limit`, they first queried the ids of the records the
+    limit picked, and returned no row at all when there were none, though an
+    aggregate always returns one:
+
+    ```ruby
+    Schedule.includes(:user).joins(:user).limit(1).pluck(Arel.sql("MAX(updated_at), COUNT(*)"))
+    # => [] (was), [[nil, 0]] (now)
+    ```
+
+    An aggregate now reads the joined rows directly, as it does without `limit`.
+
+    Fixes #55582.
+
+    *Joshua Young*, *Ryuta Kamizono*
+
 *   Fix `where.associated` and `where.missing` to read the join they added.
 
     Both name that join with a hash key, and the key is also the name the join

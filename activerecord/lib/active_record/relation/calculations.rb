@@ -326,7 +326,10 @@ module ActiveRecord
       if distinct_on_values.any? && column_names.any? { |column_name| aggregate_function?(column_name) }
         distinct_on_aggregation.pluck(*column_names)
       elsif has_include?(column_names.first)
-        relation = apply_join_dependency
+        # An aggregate folds the joined rows into one, so the limit is not
+        # meant to pick records first.
+        eager_loading = group_values.empty? && column_names.none? { |column_name| aggregate_function?(column_name) }
+        relation = apply_join_dependency(eager_loading: eager_loading)
         relation.pluck(*column_names)
       else
         model.disallow_raw_sql!(flattened_args(column_names))
@@ -398,7 +401,7 @@ module ActiveRecord
     #   Person.joins(:company).ids # SELECT people.id FROM people INNER JOIN companies ON companies.id = people.company_id
     def ids
       if !loaded? && has_include?(primary_key)
-        return apply_join_dependency.group(*primary_key).pluck(*primary_key)
+        return apply_join_dependency(eager_loading: false).group(*primary_key).pluck(*primary_key)
       end
 
       pluck(*primary_key)
