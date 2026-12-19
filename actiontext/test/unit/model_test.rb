@@ -190,6 +190,27 @@ class ActionText::ModelTest < ActiveSupport::TestCase
     end
   end
 
+  test "if disallowing blanks, keeps rich text record when content is set again before saving" do
+    message = MessageWithoutBlanks.create!(subject: "Greetings", content: "content")
+    message.content = ""
+    message.content = "second thoughts"
+
+    assert_difference("ActionText::RichText.count" => 0) do
+      message.save!
+    end
+    assert_equal "second thoughts", message.reload.content.to_plain_text
+  end
+
+  test "if disallowing blanks, does not store rich text record when content is set and cleared before saving" do
+    message = MessageWithoutBlanks.new(subject: "Greetings", content: "content")
+    message.content = ""
+
+    assert_difference("ActionText::RichText.count" => 0) do
+      message.save!
+    end
+    assert_not message.reload.content?
+  end
+
   test "if disallowing blanks, can still validate presence" do
     message1 = MessageWithoutBlanksWithContentValidation.new(subject: "Greetings", content: "")
     assert_not_predicate message1, :valid?
