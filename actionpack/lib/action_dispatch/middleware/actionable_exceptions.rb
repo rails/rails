@@ -45,9 +45,7 @@ module ActionDispatch
       end
 
       def redirect_to(location)
-        uri = URI.parse location
-
-        if uri.relative? || uri.scheme == "http" || uri.scheme == "https"
+        if path_on_this_host?(location)
           body = ""
         else
           return [400, { Rack::CONTENT_TYPE => "text/plain; charset=utf-8" }, ["Invalid redirection URI"]]
@@ -58,6 +56,16 @@ module ActionDispatch
           Rack::CONTENT_LENGTH => body.bytesize.to_s,
           ActionDispatch::Constants::LOCATION => location,
         }, [body]]
+      end
+
+      # Validate the original path because it is sent unchanged as the Location header.
+      def path_on_this_host?(location)
+        return false unless location.is_a?(String) && location.start_with?("/") && !location.start_with?("//")
+
+        uri = URI.parse(location)
+        uri.scheme.nil? && uri.host.nil?
+      rescue URI::Error
+        false
       end
   end
 end
