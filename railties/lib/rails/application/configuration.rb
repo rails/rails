@@ -483,7 +483,7 @@ module Rails
 
           begin
             Rails.application.config = DummyConfig.new(original_rails_config)
-            ActiveSupport::ConfigurationFile.parse(Pathname.new(path))
+            fill_nil_environments_from_shared(ActiveSupport::ConfigurationFile.parse(Pathname.new(path)))
           ensure
             Rails.application.config = original_rails_config
           end
@@ -499,7 +499,7 @@ module Rails
         yaml = Pathname.new(path) if path
 
         config = if yaml&.exist?
-          loaded_yaml = ActiveSupport::ConfigurationFile.parse(yaml)
+          loaded_yaml = fill_nil_environments_from_shared(ActiveSupport::ConfigurationFile.parse(yaml))
           if (shared = loaded_yaml.delete("shared"))
             loaded_yaml.each do |env, config|
               if config.is_a?(Hash) && config.values.all?(Hash)
@@ -703,6 +703,13 @@ module Rails
       private
         def instance_variables_to_inspect
           [].freeze
+        end
+
+        def fill_nil_environments_from_shared(yaml)
+          if shared = yaml["shared"]
+            yaml.each_key { |env| yaml[env] = shared.deep_dup if yaml[env].nil? }
+          end
+          yaml
         end
 
         def credentials_defaults
