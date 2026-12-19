@@ -1,3 +1,22 @@
+*   Only redirect to a path on the same host from `ActionDispatch::ActionableExceptions`.
+
+    The middleware accepted any `http` or `https` URL, as well as
+    protocol-relative locations such as `//example.com`, as the `location` to
+    redirect to after running an action from the development error page. The
+    error page only ever submits the current request path.
+
+    *Richard Desmarais*
+
+*   Reject cross-origin requests in `ActionDispatch::ActionableExceptions`.
+
+    In development, a page on another site could submit a form to
+    `/rails/actions` and dispatch an action of the error page, such as "Run
+    pending migrations". The middleware now responds with 403 Forbidden when
+    the `Sec-Fetch-Site` header isn't `same-origin` or, if the browser didn't
+    send it, when the `Origin` header doesn't match the request's base URL.
+
+    *Lasha Abulashvili*
+
 *   Build fewer routing states for routes with optional segments.
 
     Paths that met again after an optional segment, such as `scope "(:locale)"`,

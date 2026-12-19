@@ -7,6 +7,14 @@
 
     *Roman Basinschi*
 
+*   Check for protected environments in every database targeted by `db:drop`,
+    `db:purge`, and `db:schema:load` before modifying any of them.
+
+    Previously, running `db:drop` in development also dropped the configured
+    test databases without checking whether they were protected.
+
+    *Rafael Mendonça França*
+
 *   Begin the transactional test transaction on each connection's first query.
 
     Transactional tests no longer send `BEGIN` and `ROLLBACK` to a database the

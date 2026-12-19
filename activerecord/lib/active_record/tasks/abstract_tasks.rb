@@ -20,10 +20,10 @@ module ActiveRecord
         connection.collation
       end
 
-      def check_current_protected_environment!(db_config, migration_class)
+      def check_current_protected_environment!(db_config, migration_class, expected_environment: nil)
         with_temporary_pool(db_config, migration_class) do |pool|
           migration_context = pool.migration_context
-          current = migration_context.current_environment
+          current = expected_environment || migration_context.current_environment
           stored  = migration_context.last_stored_environment
 
           if migration_context.protected_environment?
@@ -34,6 +34,10 @@ module ActiveRecord
             raise ActiveRecord::EnvironmentMismatchError.new(current: current, stored: stored)
           end
         rescue ActiveRecord::NoDatabaseError
+        rescue ActiveRecord::NoEnvironmentInSchemaError
+          raise unless expected_environment
+
+          raise ActiveRecord::NoEnvironmentInSchemaError.new(environment: expected_environment), cause: nil
         end
       end
 

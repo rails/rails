@@ -1,3 +1,11 @@
+*   Apply the `shared` section of `config/database.yml` to environments left empty.
+
+    An environment with no value, such as `development:`, now gets the
+    `shared` configuration. It used to raise `NoMethodError` at boot and
+    `InvalidConfigurationError` in database tasks.
+
+    *Andy Wang*
+
 *   Yield the application to `config.after_routes_loaded` on reload, as on the
     initial route load. Previously, the hook yielded the reloader on reload.
 

@@ -2761,6 +2761,72 @@ module ApplicationTests
       assert_equal "sqlite3", ar_config["development"]["two"]["adapter"]
     end
 
+    test "loads database.yml using shared keys for a nil environment" do
+      app_file "config/database.yml", <<-YAML
+        shared:
+          username: bobby
+          adapter: sqlite3
+          database: 'dev_db'
+
+        development:
+        test: {}
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      development = ar_config.fetch("development")
+      assert_equal "sqlite3", development["adapter"]
+      assert_equal "bobby",   development["username"]
+      assert_equal "dev_db",  development["database"]
+      assert_equal({}, ar_config.fetch("test"))
+    end
+
+    test "loads database.yml using 3-tier shared keys for a nil environment" do
+      app_file "config/database.yml", <<-YAML
+        shared:
+          one:
+            adapter: sqlite3
+            database: 'one_db'
+          two:
+            adapter: sqlite3
+            database: 'two_db'
+
+        development:
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      development = ar_config.fetch("development")
+      assert_equal "one_db", development["one"]["database"]
+      assert_equal "two_db", development["two"]["database"]
+    end
+
+    test "inheriting shared database configuration is unaffected by merges through YAML aliases" do
+      app_file "config/database.yml", <<~YAML
+        shared:
+          primary: &primary
+            adapter: sqlite3
+            database: primary.sqlite3
+          primary_replica:
+            adapter: sqlite3
+            database: replica.sqlite3
+            replica: true
+
+        test:
+          primary_replica: *primary
+
+        development:
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      assert_equal true, ar_config.dig("test", "primary_replica", "replica")
+      assert_nil ar_config.dig("development", "primary", "replica")
+    end
+
     test "config.action_mailer.show_previews defaults to true in development" do
       app "development"
 

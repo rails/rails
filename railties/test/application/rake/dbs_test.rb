@@ -45,6 +45,101 @@ module ApplicationTests
         db_create_and_drop db_config.database
       end
 
+      %w(db:drop db:purge db:schema:load db:test:purge).each do |task|
+        test "#{task} refuses to touch a protected database inherited by test" do
+          with_production_database_shared_with_test do |databases|
+            output = rails(task, allow_failure: true)
+            assert_match(/ActiveRecord::ProtectedEnvironmentError/, output)
+            assert_equal 1, $?.exitstatus
+            databases.each do |database|
+              assert File.exist?(database), "Expected #{database} to survive #{task}"
+              SQLite3::Database.new(database) { |db| assert_equal [[1]], db.execute("SELECT id FROM books") }
+            end
+          end
+        end
+      end
+
+      test "db:schema:load only checks the additional databases it will load into" do
+        with_production_database_shared_with_test(test_config: "{ schema_dump: false }") do |(development, production)|
+          rails("db:schema:load")
+          SQLite3::Database.new(development) { |db| assert_empty db.execute("SELECT id FROM books") }
+          SQLite3::Database.new(production) { |db| assert_equal [[1]], db.execute("SELECT id FROM books") }
+
+          with_env SCHEMA: "db/schema.rb" do
+            output = rails("db:schema:load", allow_failure: true)
+            assert_match(/ActiveRecord::ProtectedEnvironmentError/, output)
+          end
+        end
+      end
+
+      test "db:schema:load checks a SQLite database configured with an escaped URI" do
+        require "sqlite3"
+        flags = SQLite3::Constants::Open::URI | SQLite3::Constants::Open::READWRITE
+        test_config = %({ database: "file:storage/%70roduction.sqlite3", flags: #{flags} })
+
+        with_production_database_shared_with_test(test_config: test_config) do
+          output = rails("db:schema:load", allow_failure: true)
+          assert_match(/ActiveRecord::ProtectedEnvironmentError/, output)
+        end
+      end
+
+      test "db:drop reports the target environment for a mismatch in a test database" do
+        with_production_database_shared_with_test do |(_, production)|
+          SQLite3::Database.new(production) do |db|
+            db.execute("UPDATE ar_internal_metadata SET value = 'staging' WHERE key = 'environment'")
+          end
+
+          output = rails("db:drop", allow_failure: true)
+          assert_match(/ActiveRecord::EnvironmentMismatchError/, output)
+          assert_match("db:environment:set RAILS_ENV=test", output)
+        end
+      end
+
+      test "db:drop reports only the target environment when test metadata is missing" do
+        with_production_database_shared_with_test do |(_, production)|
+          SQLite3::Database.new(production) do |db|
+            db.execute("DELETE FROM ar_internal_metadata WHERE key = 'environment'")
+          end
+
+          output = rails("db:drop", allow_failure: true)
+          assert_match(/ActiveRecord::NoEnvironmentInSchemaError/, output)
+          assert_match("db:environment:set RAILS_ENV=test", output)
+          assert_not_includes output, "db:environment:set RAILS_ENV=development"
+        end
+      end
+
+      def with_production_database_shared_with_test(test_config: nil)
+        app_file "config/database.yml", <<~YAML
+          shared:
+            adapter: sqlite3
+            database: storage/production.sqlite3
+
+          production: { pool: 5 }
+          development: { database: storage/development.sqlite3 }
+          test: #{test_config}
+        YAML
+
+        app_file "db/migrate/01_create_books.rb", <<~RUBY
+          class CreateBooks < ActiveRecord::Migration::Current
+            def change
+              create_table :books
+            end
+          end
+        RUBY
+
+        with_rails_env("production") { rails("db:migrate") }
+        rails("db:migrate")
+
+        require "sqlite3"
+        Dir.chdir(app_path) do
+          databases = %w(storage/development.sqlite3 storage/production.sqlite3)
+          databases.each do |database|
+            SQLite3::Database.new(database) { |db| db.execute("INSERT INTO books (id) VALUES (1)") }
+          end
+          yield databases
+        end
+      end
+
       test "db:create and db:drop with database URL" do
         require "#{app_path}/config/environment"
         delete_database_config!
@@ -250,6 +345,17 @@ module ApplicationTests
             end
           end
         end
+      end
+
+      test "db:drop does not create a missing test database during preflight" do
+        app_file "config/database.yml", <<~YAML
+          development: { adapter: sqlite3, database: storage/development.sqlite3 }
+          test: { adapter: sqlite3, database: storage/test.sqlite3 }
+        YAML
+
+        output = rails("db:drop")
+        assert_match("Database 'storage/test.sqlite3' does not exist", output)
+        assert_not File.exist?("#{app_path}/storage/test.sqlite3")
       end
 
       test "db:drop failure because database does not exist" do
