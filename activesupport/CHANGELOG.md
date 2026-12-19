@@ -1,3 +1,10 @@
+*   Fix `TimeWithZone#strftime` dropping repeated `%Z` directives.
+
+    For example, `strftime("%Z%Z")` on an Eastern Standard Time value now
+    returns `"ESTEST"` instead of `"EST"`.
+
+    *Sampo Kuokkanen*
+
 *   Avoid deserializing cached values during `MemoryStore#cleanup` and decompressing compressed entries during size accounting.
 
     *Daniele Pestilli*

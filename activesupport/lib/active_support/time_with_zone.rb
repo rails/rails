@@ -265,10 +265,19 @@ module ActiveSupport
     end
     alias_method :to_formatted_s, :to_fs
 
-    # Replaces `%Z` directive with +zone before passing to Time#strftime,
-    # so that zone information is correct.
+    # Replaces `%Z` with the zone abbreviation before passing the format to `Time#strftime`.
     def strftime(format)
-      format = format.gsub(/((?:\A|[^%])(?:%%)*)%Z/, "\\1#{zone}") if format.include?("%Z")
+      if format.include?("%Z")
+        abbreviation = zone
+        format = if !format.valid_encoding? || abbreviation.include?("\\")
+          # Preserve the original regexp's encoding validation and replacement backreferences.
+          format.gsub(/((?:\A|[^%])(?:%%)*)%Z/, "\\1#{abbreviation}")
+        elsif format.include?("%%")
+          format.gsub(/%[%Z]/, "%%" => "%%", "%Z" => abbreviation)
+        else
+          format.gsub("%Z", abbreviation)
+        end
+      end
       getlocal(utc_offset).strftime(format)
     end
 
