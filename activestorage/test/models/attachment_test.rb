@@ -14,6 +14,37 @@ class ExtensionRecordingTransformer < ActiveStorage::Transformers::Transformer #
     end
 end
 
+class FailingTransformer < ActiveStorage::Transformers::Transformer # :nodoc:
+  class Error < StandardError; end
+
+  private
+    def process(file, format:)
+      raise Error
+    end
+end
+
+class FailingAnalyzer < ActiveStorage::Analyzer # :nodoc:
+  class Error < StandardError; end
+
+  def self.accept?(blob)
+    true
+  end
+
+  def metadata
+    raise Error
+  end
+end
+
+class CustomMetadataAnalyzer < ActiveStorage::Analyzer # :nodoc:
+  def self.accept?(blob)
+    true
+  end
+
+  def metadata
+    download_blob_to_tempfile { |file| { custom: { "size" => file.size.to_s } } }
+  end
+end
+
 class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
 
@@ -279,6 +310,100 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
       "Download should not be called when analyzing from local file"
   ensure
     ActiveStorage::Blob.service.singleton_class.remove_method(:download) if ActiveStorage::Blob.service.respond_to?(:download, true)
+  end
+
+  test "stores the file when an immediate variant fails to process" do
+    ActiveStorage.with(variant_transformer: FailingTransformer) do
+      assert_raises(FailingTransformer::Error) do
+        @user.avatar_with_immediate_variants.attach(
+          io: file_fixture("racecar.jpg").open,
+          filename: "racecar.jpg",
+          content_type: "image/jpeg"
+        )
+      end
+    end
+
+    assert_equal file_fixture("racecar.jpg").binread, @user.reload.avatar_with_immediate_variants.download
+  end
+
+  test "stores the file when analysis from the local file fails" do
+    ActiveStorage.with(analyzers: [ FailingAnalyzer ]) do
+      assert_raises(FailingAnalyzer::Error) do
+        @user.avatar_with_later_analysis.attach(
+          io: file_fixture("racecar.jpg").open,
+          filename: "racecar.jpg",
+          content_type: "image/jpeg"
+        )
+      end
+    end
+
+    assert_equal file_fixture("racecar.jpg").binread, @user.reload.avatar_with_later_analysis.download
+  end
+
+  test "sends custom metadata from local analysis with the S3 upload" do
+    require "active_storage/service/s3_service"
+
+    service = ActiveStorage::Service::S3Service.new(bucket: "test", region: "us-east-1", stub_responses: true)
+
+    ActiveStorage.with(analyzers: [ CustomMetadataAnalyzer ]) do
+      ActiveStorage::Blob.services.stub(:fetch, ->(_name) { service }) do
+        @user.avatar_with_later_analysis.attach(io: StringIO.new("hello"), filename: "hello.txt")
+      end
+    end
+
+    uploads = service.client.client.api_requests.select { |request| request[:operation_name] == :put_object }
+    assert_equal [ { "size" => "5" } ], uploads.map { |request| request[:params][:metadata] }
+  end
+
+  test "analyzes the local file when the service closes its upload IO" do
+    service = ActiveStorage::Blob.service
+    original_upload = service.method(:upload)
+    upload = ->(key, io, **options) do
+      original_upload.call(key, io, **options)
+      io.close
+    end
+
+    ActiveStorage.with(analyzers: [ CustomMetadataAnalyzer ]) do
+      service.stub(:upload, upload) do
+        @user.avatar_with_later_analysis.attach(io: StringIO.new("hello"), filename: "hello.txt")
+      end
+    end
+
+    assert_equal({ "size" => "5" }, @user.reload.avatar_with_later_analysis.blob.custom_metadata)
+  end
+
+  test "stores every file and raises the first error when immediate variants fail to process" do
+    transformer = Class.new(ActiveStorage::Transformers::Transformer) do
+      private
+        def process(file, format:)
+          case File.extname(file.path)
+          when ".jpg" then raise FailingTransformer::Error, "first failure"
+          when ".gif" then raise FailingTransformer::Error, "second failure"
+          end
+
+          Tempfile.new([ "variant", ".#{format}" ], binmode: true).tap do |output|
+            output.write("variant")
+            output.rewind
+          end
+        end
+    end
+
+    filenames = %w( racecar.jpg image.gif racecar.png )
+    attachables = filenames.map { |filename| { io: file_fixture(filename).open, filename: filename } }
+
+    ActiveStorage.with(analyzers: [], variant_transformer: transformer) do
+      reports = capture_error_reports(FailingTransformer::Error) do
+        error = assert_raises(FailingTransformer::Error) do
+          @user.highlights_with_immediate_variants.attach(*attachables)
+        end
+        assert_equal "first failure", error.message
+      end
+      assert_equal [ "second failure" ], reports.map { |report| report.error.message }
+    end
+
+    highlights = @user.reload.highlights_with_immediate_variants
+    assert_equal filenames.map { |filename| file_fixture(filename).binread }, highlights.map(&:download)
+    assert_equal "variant", highlights.last.variant(:immediate_thumb).download
   end
 
   test "enqueues create variants job to delay transformations after attach" do
