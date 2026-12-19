@@ -117,6 +117,22 @@ class TimeWithZoneTest < ActiveSupport::TestCase
     assert_equal "EST EST", @twz.strftime("%Z %Z")
     assert_equal "ESTEST", @twz.strftime("%Z%Z")
     assert_equal "ESTEST%", @twz.strftime("%Z%Z%%")
+    assert_equal "EST%EST", @twz.strftime("%Z%%%Z")
+    assert_equal "EST%Z", @twz.strftime("%Z%%Z")
+  end
+
+  def test_strftime_with_invalid_utf8_and_zone
+    assert_raises(ArgumentError) { @twz.strftime("\xFF%Z") }
+    assert_equal "\xFFEST".b, @twz.strftime("\xFF%Z".b)
+  end
+
+  def test_strftime_with_backslash_in_zone_abbreviation
+    offset = TZInfo::TimezoneOffset.new(-5.hours, 0, "X\\1")
+    period = TZInfo::OffsetTimezonePeriod.new(offset)
+    twz = ActiveSupport::TimeWithZone.new(@utc, @time_zone, nil, period)
+
+    assert_equal "xXx", twz.strftime("x%Z")
+    assert_equal "xXx %", twz.strftime("x%Z %%")
   end
 
   def test_inspect
