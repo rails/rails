@@ -68,16 +68,22 @@ module ActionText
         else
           class_eval <<-CODE, __FILE__, __LINE__ + 1
             def #{name}=(body)
-              if body.present?
+              if body.present? || #{name}?
                 self.#{name}.body = body
-              else
-                if #{name}?
-                  self.#{name}.body = body
-                  self.#{name}.mark_for_destruction
-                end
               end
             end
           CODE
+
+          # Decided when saving rather than when assigning, because a record
+          # marked for destruction can't be unmarked if content is set again.
+          # These callbacks run after every before_save callback and before
+          # the autosave callbacks of the has_one association declared below.
+          mark_blank_rich_text_for_destruction = proc do
+            rich_text = association(:"rich_text_#{name}").target
+            rich_text.mark_for_destruction if rich_text&.will_save_change_to_body? && rich_text.body.blank?
+          end
+          after_create(&mark_blank_rich_text_for_destruction)
+          after_update(&mark_blank_rich_text_for_destruction)
         end
 
         rich_text_class_name = encrypted ? "ActionText::EncryptedRichText" : "ActionText::RichText"

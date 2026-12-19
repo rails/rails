@@ -1,3 +1,16 @@
+*   Keep rich text set again before saving when `has_rich_text` uses `store_if_blank: false`.
+
+    Assigning blank content and then new content before saving deleted the
+    rich text record, so the new content was lost:
+
+    ```ruby
+    message.content = ""
+    message.content = "Second thoughts"
+    message.save! # the rich text was deleted
+    ```
+
+    *Samer Masry*
+
 *   Focus the rich-text area after filling it in with `fill_in_rich_textarea`.
 
     *Sean Doyle*
