@@ -190,7 +190,8 @@ module ActionView
       # # => &lt;malformed &amp; link
       # ```
       def strip_links(html)
-        self.class.link_sanitizer.sanitize(html)
+        stripped = self.class.link_sanitizer.sanitize(html)
+        ERB::Util.html_escape_once(stripped) if stripped
       end
 
       module ClassMethods # :nodoc:
