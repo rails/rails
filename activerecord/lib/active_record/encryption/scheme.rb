@@ -66,7 +66,11 @@ module ActiveRecord
       end
 
       def key_provider
-        @key_provider_param || key_provider_from_key || deterministic_key_provider || default_key_provider
+        if key_provider_overridden_by_context?
+          ActiveRecord::Encryption.context.key_provider
+        else
+          @key_provider_param || key_provider_from_key || deterministic_key_provider || default_key_provider
+        end
       end
 
       def merge(other_scheme)
@@ -79,8 +83,10 @@ module ActiveRecord
       end
 
       def with_context(&block)
-        if @context_properties.present?
-          ActiveRecord::Encryption.with_encryption_context(**@context_properties, &block)
+        properties = context_properties_for_current_context
+
+        if properties.present?
+          ActiveRecord::Encryption.with_encryption_context(**properties, &block)
         else
           block.call
         end
@@ -117,6 +123,19 @@ module ActiveRecord
 
         def default_key_provider
           ActiveRecord::Encryption.key_provider
+        end
+
+        def key_provider_overridden_by_context?
+          ActiveRecord::Encryption.current_custom_context&.overridden?(:key_provider)
+        end
+
+        def context_properties_for_current_context
+          return {} if @context_properties.blank?
+
+          custom_context = ActiveRecord::Encryption.current_custom_context
+          return @context_properties unless custom_context
+
+          @context_properties.reject { |property, _| custom_context.overridden?(property) }
         end
     end
   end
