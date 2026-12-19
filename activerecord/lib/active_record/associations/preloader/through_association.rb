@@ -102,6 +102,10 @@ module ActiveRecord
           def source_preloaders
             @source_preloaders ||= ActiveRecord::Associations::Preloader.new(records: middle_records, associations: source_reflection.name, scope: scope, associate_by_default: false).loaders.tap do |loaders|
               loaders.each(&:ignore_loaded_target!) if source_scope_filters_source? || through_scope_skipped?
+              # The keys the source preloaders run on are those of the records
+              # in between, not of the owners here, so a limit applied per key
+              # there would not be applied per owner.
+              loaders.each(&:ignore_limits_per_record!)
             end
           end
 
@@ -124,6 +128,10 @@ module ActiveRecord
           def through_preloaders
             @through_preloaders ||= ActiveRecord::Associations::Preloader.new(records: owners, associations: through_reflection.name, scope: through_scope, associate_by_default: false).loaders.tap do |loaders|
               loaders.each(&:ignore_loaded_target!) if through_scope_filters_source?
+              # A limit of the records in between picks them for the chain as
+              # a whole, which falls back, so this query is not the one to
+              # pick them per owner either.
+              loaders.each(&:ignore_limits_per_record!)
             end
           end
 
@@ -194,6 +202,7 @@ module ActiveRecord
 
             if through_scope_filters_source?
               scope.where_clause += reflection_scope.where_clause
+              scope.skip_limits_per_record!
 
               includes = [*values[:includes], *values[:eager_load]].presence
 

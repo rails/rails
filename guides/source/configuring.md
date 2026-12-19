@@ -2176,6 +2176,51 @@ The default value depends on the `config.load_defaults` target version:
 | (original)            | `false`              |
 | 8.2                   | `true`               |
 
+#### `config.active_record.association_scope_applies_limits_per_record`
+
+Applies a `limit` or `offset` in an association's scope to each record's own associated records,
+rather than ignoring it.
+
+```ruby
+class Author < ApplicationRecord
+  has_many :top_posts, -> { order(score: :desc).limit(3) }, class_name: "Post"
+end
+```
+
+Loading such an association for many records at once has to run the scope once per record, which
+`preload` and `eager_load` do with a `LATERAL` subquery. Without this option, `preload` applies the
+`limit` to one query covering every record, so three posts come back in total, and `eager_load`
+drops the `limit` from its `LEFT OUTER JOIN` and returns every post.
+
+The default is `false`.
+
+Running the scope once per record takes a `LATERAL` subquery, which among the adapters Rails ships
+PostgreSQL and MySQL 8.0.14+ have. The scope has to be one that goes into such a subquery whole
+and comes back out of it as the association's own records, so the `limit` goes on being ignored
+anywhere in a `has_many :through` chain, for a scope that joins another table, and for a
+schema-qualified table name.
+
+The rest depends on the strategy. `eager_load` reads the association's columns off the subquery
+under the association's own name, so it leaves a scope with a `from` or a `select` of its own, a
+model that does not read every column of its table, and an association joined under an alias or
+one another association is joined through, as they were. `preload` runs the scope once per key its
+owners hold and matches the records back to them, so they have to come back with the association's
+key and with a primary key of their own, one row each. It leaves a model without a primary key, a
+scope whose `select` leaves either key out or names an expression of its own, a model kept to
+columns that leave either key out, a scope that reads from a `FROM` or a `WITH` clause of its own,
+a key the model has no column of its own for or holds in an array column, and a table that goes by
+the name the keys are given, as they were. The log says so once for each.
+
+A `lock` in the scope goes where it went without this option. `eager_load` leaves it behind, its
+`LEFT OUTER JOIN` taking only the scope's conditions, as the rows of one side of an outer join
+cannot be locked on their own. `preload` keeps it, in the subquery, where it locks the rows the
+scope picks for each record.
+
+`preload` repeats the scope's `order` outside its subquery, which it can only do for a column the
+subquery returns. An `order` written as SQL, or one on a column the scope's `select` leaves out,
+is left behind: each record still gets its own rows, picked by that `order`, but the order they
+come back in is the database's.
+
 #### `config.active_record.shuffle_unordered_selects`
 
 Shuffles the rows of every `SELECT` Active Record generates that has no `ORDER BY` clause.

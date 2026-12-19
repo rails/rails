@@ -45,6 +45,24 @@ module ActiveRecord
       autoload :Deprecation
     end
 
+    @scope_limits_ignored = Concurrent::Map.new
+
+    # Applying a scope's `limit`/`offset` to each record's own associated
+    # records takes a `LATERAL` subquery the scope can be put in whole. Say so
+    # once for each reason it cannot be, rather than quietly loading the
+    # records the option was enabled to stop loading.
+    def self.warn_scope_limits_ignored(reason) # :nodoc:
+      # The reasons already said are state of the main Ractor's own, and a
+      # worker Ractor cannot read them, let alone the logger.
+      return unless ActiveSupport::Ractors.main?
+      return unless @scope_limits_ignored.put_if_absent(reason, true).nil?
+
+      ActiveRecord::Base.logger&.warn(
+        "config.active_record.association_scope_applies_limits_per_record is enabled, but #{reason}, " \
+        "so the scope's limit or offset is not applied to each record's own associated records."
+      )
+    end
+
     def self.eager_load!
       super
       Preloader.eager_load!
@@ -818,6 +836,10 @@ module ActiveRecord
       #   end
       #
       #   Picture.includes(:most_recent_comments).first.most_recent_comments # => returns all associated comments.
+      #
+      # Set <tt>config.active_record.association_scope_applies_limits_per_record</tt> to apply such a
+      # <tt>:limit</tt> (or <tt>:offset</tt>) to each record's own associated objects
+      # instead, which takes a database that supports a +LATERAL+ subquery.
       #
       # Eager loading is supported with polymorphic associations.
       #

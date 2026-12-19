@@ -6,7 +6,7 @@ module ActiveRecord
   module Associations
     # Keeps track of table aliases for ActiveRecord::Associations::JoinDependency
     class AliasTracker # :nodoc:
-      def self.create(pool, initial_table, joins, aliases = nil)
+      def self.create(pool, initial_table, joins, aliases = nil, limits_per_record: true)
         pool.with_connection do |connection|
           if joins.empty?
             aliases ||= Hash.new(0)
@@ -21,7 +21,7 @@ module ActiveRecord
             }
           end
           aliases[initial_table] = 1
-          new(connection.table_alias_length, aliases)
+          new(connection.table_alias_length, aliases, connection.supports_lateral_joins?, limits_per_record)
         end
       end
 
@@ -50,9 +50,36 @@ module ActiveRecord
       end
 
       # table_joins is an array of arel joins which might conflict with the aliases we assign here
-      def initialize(table_alias_length, aliases)
+      def initialize(table_alias_length, aliases, supports_lateral_joins = false, limits_per_record = true)
         @aliases = aliases
         @table_alias_length = table_alias_length
+        @supports_lateral_joins = supports_lateral_joins
+        @limits_per_record = limits_per_record
+        @joined_through = Set.new
+      end
+
+      # An association joined through another shares its join. Take note of
+      # the ones in between, whose own records a chain only passes through.
+      def joined_through(reflections)
+        @joined_through.merge(reflections)
+      end
+
+      def joined_through?(reflection)
+        @joined_through.include?(reflection)
+      end
+
+      # Like +table_alias_length+, read off the connection when the tracker was
+      # built, so that building a join can ask without leasing one of its own.
+      def supports_lateral_joins?
+        @supports_lateral_joins
+      end
+
+      # Whether a limit an association's scope declares is the owners' own, to
+      # be applied per record. A query that joins the association only to pick
+      # which owners it loads says no: it is not the one those owners come
+      # back from, and picking per owner there would pick before it filters.
+      def limits_per_record?
+        @limits_per_record
       end
 
       def aliased_table_for(arel_table, table_name = nil)
