@@ -1,3 +1,12 @@
+*   Fix `number_to_currency` rounding negative amounts with asymmetric round modes.
+
+    The helper took the absolute value before rounding and chose the negative
+    format with a half-up cutoff. `:ceiling` and `:floor` were swapped for
+    negative amounts, `:up` could drop the sign, and a value that rounded to
+    zero could be formatted as negative zero.
+
+    *Daniil Malai*
+
 *   Add `ActiveSupport::Deadline` and `ActiveSupport.deadline`.
 
     When the executor is given a timeout, `ActiveSupport.deadline` returns the
