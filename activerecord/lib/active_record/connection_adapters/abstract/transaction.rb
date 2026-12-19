@@ -187,7 +187,7 @@ module ActiveRecord
         @isolation_level = isolation
       end
 
-      def initialize(connection, isolation: nil, joinable: true, run_commit_callbacks: false)
+      def initialize(connection, isolation: nil, joinable: true, run_commit_callbacks: false, instrument: true)
         super()
         @connection = connection
         @state = TransactionState.new
@@ -201,8 +201,9 @@ module ActiveRecord
         @lazy_enrollment_records = nil
         @dirty = false
         @user_transaction = joinable ? ActiveRecord::Transaction.new(self) : ActiveRecord::Transaction::NULL_TRANSACTION
+        @instrument = instrument
         @instrumenter =
-          if connection.proxied?
+          if connection.proxied? || !instrument
             NullTransactionInstrumenter
           else
             TransactionInstrumenter.new(connection: connection, transaction: @user_transaction)
@@ -387,6 +388,7 @@ module ActiveRecord
 
       def full_rollback?; true; end
       def joinable?; @joinable; end
+      def instrumented?; @instrument; end
 
       protected
         def append_callbacks(callbacks) # :nodoc:
@@ -394,6 +396,12 @@ module ActiveRecord
         end
 
       private
+        # A transaction begun with `instrument: false` sends its own
+        # statements without `sql.active_record` events.
+        def with_sql_notifications(&block)
+          @instrument ? yield : connection.without_sql_notifications(&block)
+        end
+
         def unique_records
           records.uniq(&:__id__)
         end
@@ -500,14 +508,14 @@ module ActiveRecord
       end
 
       def materialize!
-        connection.begin_savepoint_transaction(savepoint_name)
+        with_sql_notifications { connection.begin_savepoint_transaction(savepoint_name) }
         super
       end
 
       def restart
         return false unless materialized?
 
-        connection.rollback_to_savepoint(savepoint_name)
+        with_sql_notifications { connection.rollback_to_savepoint(savepoint_name) }
         true
       end
 
@@ -521,14 +529,14 @@ module ActiveRecord
 
       def rollback
         unless @state.invalidated?
-          connection.rollback_savepoint_transaction(savepoint_name) if materialized?
+          with_sql_notifications { connection.rollback_savepoint_transaction(savepoint_name) } if materialized?
         end
         @state.rollback!
         @instrumenter.finish(:rollback) if materialized? && @instrumenter.started?
       end
 
       def commit
-        connection.commit_savepoint_transaction(savepoint_name) if materialized?
+        with_sql_notifications { connection.commit_savepoint_transaction(savepoint_name) } if materialized?
         @state.commit!
         @instrumenter.finish(:commit) if materialized?
       end
@@ -548,9 +556,9 @@ module ActiveRecord
         return false unless materialized?
 
         if connection.supports_restart_db_transaction?
-          connection.restart_db_transaction
+          with_sql_notifications { connection.restart_db_transaction }
         else
-          connection.rollback_db_transaction
+          with_sql_notifications { connection.rollback_db_transaction }
           # The ROLLBACK reconnected and its restore failed: the next query
           # resumes the restore, which sends the BEGIN.
           return false if restoring?
@@ -581,8 +589,10 @@ module ActiveRecord
       def rollback
         if materialized? || @begin_sent
           unless @state.invalidated?
-            connection.rollback_db_transaction
-            connection.reset_isolation_level if isolation_level && materialized?
+            with_sql_notifications do
+              connection.rollback_db_transaction
+              connection.reset_isolation_level if isolation_level && materialized?
+            end
           end
         end
         @state.full_rollback!
@@ -590,11 +600,11 @@ module ActiveRecord
       end
 
       def commit
-        connection.commit_db_transaction if materialized? || @begin_sent
+        with_sql_notifications { connection.commit_db_transaction } if materialized? || @begin_sent
         @state.full_commit!
         @instrumenter.finish(:commit) if materialized?
         # Once committed, so that its failure cannot get the transaction rolled back.
-        connection.reset_isolation_level if isolation_level && materialized?
+        with_sql_notifications { connection.reset_isolation_level } if isolation_level && materialized?
       end
 
       private
@@ -603,14 +613,16 @@ module ActiveRecord
           # we mark the transaction materialized: roll it back all the same.
           @begin_sent = true
           begin
-            if joinable?
-              if isolation_level
-                connection.begin_isolated_db_transaction(isolation_level)
+            with_sql_notifications do
+              if joinable?
+                if isolation_level
+                  connection.begin_isolated_db_transaction(isolation_level)
+                else
+                  connection.begin_db_transaction
+                end
               else
-                connection.begin_db_transaction
+                connection.begin_deferred_transaction(isolation_level)
               end
-            else
-              connection.begin_deferred_transaction(isolation_level)
             end
           rescue
             # The BEGIN failed, so the server has no transaction.
@@ -629,7 +641,7 @@ module ActiveRecord
         @lazy_transactions_enabled = true
       end
 
-      def begin_transaction(isolation: nil, joinable: true, _lazy: true)
+      def begin_transaction(isolation: nil, joinable: true, _lazy: true, _instrument: true)
         @connection.lock.synchronize do
           run_commit_callbacks = !current_transaction.joinable?
           transaction =
@@ -638,7 +650,8 @@ module ActiveRecord
                 @connection,
                 isolation: isolation,
                 joinable: joinable,
-                run_commit_callbacks: run_commit_callbacks
+                run_commit_callbacks: run_commit_callbacks,
+                instrument: _instrument
               )
             elsif @connection.restart_parent_transactions? && current_transaction.restartable?
               RestartParentTransaction.new(
@@ -646,7 +659,8 @@ module ActiveRecord
                 current_transaction,
                 isolation: isolation,
                 joinable: joinable,
-                run_commit_callbacks: run_commit_callbacks
+                run_commit_callbacks: run_commit_callbacks,
+                instrument: _instrument
               )
             else
               SavepointTransaction.new(
@@ -655,7 +669,8 @@ module ActiveRecord
                 current_transaction,
                 isolation: isolation,
                 joinable: joinable,
-                run_commit_callbacks: run_commit_callbacks
+                run_commit_callbacks: run_commit_callbacks,
+                instrument: _instrument
               )
             end
 
@@ -754,10 +769,11 @@ module ActiveRecord
 
       def materialize_transactions
         raise_if_aborted
-        return if @materializing_transactions
 
         if @has_unmaterialized_transactions
           @connection.lock.synchronize do
+            return if @materializing_transactions
+            raise_if_aborted
             # A reconnect that failed inside its restore left a transaction
             # that is neither materialized nor restored. Its BEGIN belongs to
             # the restore: reconnect first, or it would be sent twice.

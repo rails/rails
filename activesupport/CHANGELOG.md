@@ -7,6 +7,23 @@
 
     *Daniil Malai*
 
+*   Avoid deserializing cached values during `MemoryStore#cleanup` and decompressing compressed entries during size accounting.
+
+    *Daniele Pestilli*
+
+*   Fix `ActiveSupport::Duration#divmod` and `#modulo` to be consistent with `#%`.
+
+    Previously both were delegated to the underlying number, so `divmod` returned
+    a remainder with incorrect parts and `modulo` with a Numeric argument returned
+    a plain number instead of a `Duration`.
+
+    ```ruby
+    1.day.divmod(7.hours) # => [3, 3 hours] (was [3, -21 hours and 86400 seconds])
+    10.seconds.modulo(3)  # => 1 second     (was 1)
+    ```
+
+    *Orlando Contreras*
+
 *   Add `ActiveSupport::Deadline` and `ActiveSupport.deadline`.
 
     When the executor is given a timeout, `ActiveSupport.deadline` returns the

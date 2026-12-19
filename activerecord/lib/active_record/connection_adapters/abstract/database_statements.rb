@@ -527,6 +527,10 @@ module ActiveRecord
                   "invalid transaction isolation level: #{iso.inspect}"
           end
 
+          # The lazy test transaction would otherwise begin with the hint's
+          # isolation. Any other transaction begins with it, as it always has.
+          materialize_transactions unless current_transaction.instrumented?
+
           isolation_override = true
           old_isolation = current_transaction.isolation
           current_transaction.isolation = iso
@@ -754,9 +758,10 @@ module ActiveRecord
         start_intent_log(intent)
         begin
           @lock.synchronize do
+            # A reconnect holding the lock can restore transactions the materialize above missed.
             reconnectable = ensure_connection_ready(
               allow_retry: intent.allow_retry,
-              materialize_transactions: false
+              materialize_transactions: intent.materialize_transactions
             )
             # A reconnect restores the transactions, and a start_transaction.active_record
             # subscriber can rescue an error that rolled them back.

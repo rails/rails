@@ -241,6 +241,42 @@ class DurationTest < ActiveSupport::TestCase
     assert_instance_of ActiveSupport::Duration, 13.months % 1.year
   end
 
+  def test_modulo_method
+    assert_equal 1.minute, 5.minutes.modulo(120)
+    assert_instance_of ActiveSupport::Duration, 5.minutes.modulo(120)
+
+    assert_equal 1.minute, 5.minutes.modulo(2.minutes)
+    assert_instance_of ActiveSupport::Duration, 5.minutes.modulo(2.minutes)
+  end
+
+  def test_divmod
+    quotient, remainder = 1.day.divmod(7.hours)
+    assert_equal 3, quotient
+    assert_equal 3.hours, remainder
+    assert_instance_of ActiveSupport::Duration, remainder
+    assert_equal({ hours: 3 }, remainder.parts)
+
+    quotient, remainder = 10.seconds.divmod(3)
+    assert_equal 3, quotient
+    assert_equal 1.second, remainder
+    assert_instance_of ActiveSupport::Duration, remainder
+
+    quotient, remainder = 5.minutes.divmod(ActiveSupport::Duration::Scalar.new(120))
+    assert_equal 2, quotient
+    assert_equal 1.minute, remainder
+
+    quotient, remainder = -5.minutes.divmod(2.minutes)
+    assert_equal(-3, quotient)
+    assert_equal 1.minute, remainder
+
+    assert_equal [5.minutes % 2.minutes], [5.minutes.divmod(2.minutes).last]
+
+    exception = assert_raises(TypeError) do
+      1.day.divmod("foo")
+    end
+    assert_equal "no implicit conversion of String into ActiveSupport::Duration", exception.message
+  end
+
   def test_date_added_with_zero_days
     assert_equal Date.civil(2017, 1, 1), Date.civil(2017, 1, 1) + 0.days
     assert_instance_of Date, Date.civil(2017, 1, 1) + 0.days

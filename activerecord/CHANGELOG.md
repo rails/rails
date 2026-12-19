@@ -1,3 +1,27 @@
+*   Begin the transactional test transaction on each connection's first query.
+
+    Transactional tests no longer send `BEGIN` and `ROLLBACK` to a database the
+    test never queries. In applications with several databases, a test that
+    uses one of them no longer pays for a transaction on each of the others.
+
+    The test transaction's `BEGIN` and `ROLLBACK` send no `sql.active_record`
+    or transaction notifications: query subscribers in a test see only the
+    test's own queries, and the test log no longer shows them.
+
+    Tests with `lock_threads` disabled, and connections behind a Ractor proxy,
+    still begin the transaction eagerly, since another thread or Ractor could
+    query the pinned connection before it.
+
+    *Miles McGuire*
+
+*   Avoid unnecessary eager loading when ordering by a schema-qualified column.
+
+    When a single `order` term names a column on the model's own table, `includes` no longer
+    adds a join just because the table name is schema-qualified. This works with quoted and
+    unquoted identifiers. The behavior of comma-separated order strings is unchanged.
+
+    *Jacopo Beschi*
+
 *   Add a `key_transform` option to `store` and `store_accessor`.
 
     A store whose keys are camelCase, or otherwise not spelled the way the

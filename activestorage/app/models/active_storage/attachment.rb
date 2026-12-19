@@ -76,11 +76,16 @@ class ActiveStorage::Attachment < ActiveStorage::Record
   def uploaded(io:)
     blob.local_io = io
 
-    process_immediate_variants_from_io(io)
-    analyze_blob_from_io(io)
+    begin
+      process_immediate_variants_from_io(io)
+      analyze_blob_from_io(io)
+    rescue StandardError
+      # The attachment is already committed. Store the original even if processing fails.
+      upload_blob_from_io(io)
+      raise
+    end
 
-    io.rewind if io.respond_to?(:rewind)
-    blob.upload_without_unfurling(io)
+    upload_blob_from_io(io)
 
     # Persist analysis metadata if the blob was already saved (happens when
     # upload runs in after_commit, after the blob was saved via autosave).
@@ -179,6 +184,11 @@ class ActiveStorage::Attachment < ActiveStorage::Record
   end
 
   private
+    def upload_blob_from_io(io)
+      io.rewind if io.respond_to?(:rewind)
+      blob.upload_without_unfurling(io)
+    end
+
     def run_upload_callbacks
       run_callbacks(:upload)
     end
