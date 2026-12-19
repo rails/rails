@@ -148,15 +148,28 @@ class ActionableExceptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "redirects to a path with a query string" do
+  test "does not redirect to a path relative to the endpoint" do
     post ActionDispatch::ActionableExceptions.endpoint, params: {
       error: ActionError.name,
       action: "Successful action",
-      location: "/posts?page=2",
+      location: "posts/42",
+    }, headers: { "action_dispatch.show_detailed_exceptions" => true }
+
+    assert_equal ["Action!"], Actions
+    assert_equal 400, response.status
+    assert_equal "Invalid redirection URI", response.body
+    assert_nil response.headers["location"]
+  end
+
+  test "redirects to an encoded path with a query string" do
+    post ActionDispatch::ActionableExceptions.endpoint, params: {
+      error: ActionError.name,
+      action: "Successful action",
+      location: "/my-app/posts%20archive?page=2",
     }, headers: { "action_dispatch.show_detailed_exceptions" => true }
 
     assert_equal 302, response.status
-    assert_equal "/posts?page=2", response.headers["location"]
+    assert_equal "/my-app/posts%20archive?page=2", response.headers["location"]
   end
 
   private

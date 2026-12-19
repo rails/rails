@@ -56,11 +56,12 @@ module ActionDispatch
         }, [body]]
       end
 
-      # The error page posts `request.path`, so only accept a path on this host.
-      # Protocol-relative locations such as "//example.com" have a host.
+      # Validate the original path because it is sent unchanged as the Location header.
       def path_on_this_host?(location)
+        return false unless location.is_a?(String) && location.start_with?("/") && !location.start_with?("//")
+
         uri = URI.parse(location)
-        uri.scheme.nil? && uri.host.nil? && uri.path.start_with?("/")
+        uri.scheme.nil? && uri.host.nil?
       rescue URI::Error
         false
       end
