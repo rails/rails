@@ -118,6 +118,110 @@ module ActiveSupport
         end
       end
 
+      def test_number_to_currency_rounds_negative_amounts_with_the_signed_value
+        [@instance_with_helpers, TestClassWithClassNumberHelpers, ActiveSupport::NumberHelper].each do |number_helper|
+          assert_equal("-$1.23", number_helper.number_to_currency(-1.231, round_mode: :ceiling))
+          assert_equal("-$1.24", number_helper.number_to_currency(-1.231, round_mode: :floor))
+          assert_equal("-$0.01", number_helper.number_to_currency(-0.001, round_mode: :up))
+          assert_equal("$0.00", number_helper.number_to_currency(-0.005, round_mode: :half_even))
+
+          assert_equal("-$1.23", number_helper.number_to_currency(BigDecimal("-1.231"), round_mode: :ceiling))
+          assert_equal("-$1.24", number_helper.number_to_currency(BigDecimal("-1.231"), round_mode: :floor))
+          assert_equal("-$0.01", number_helper.number_to_currency(BigDecimal("-0.001"), round_mode: :up))
+          assert_equal("$0.00", number_helper.number_to_currency(BigDecimal("-0.005"), round_mode: :half_even))
+          assert_equal("-$1.23", number_helper.number_to_currency("-1.231", round_mode: :ceiling))
+          assert_equal("-$1.24", number_helper.number_to_currency("-1.231", round_mode: :floor))
+          assert_equal("-$0.01", number_helper.number_to_currency("-0.001", round_mode: :up))
+          assert_equal("$0.00", number_helper.number_to_currency("-0.005", round_mode: :half_even))
+          assert_equal("-$2.00", number_helper.number_to_currency(-2, round_mode: :floor))
+          assert_equal("-$2.00", number_helper.number_to_currency(-2, round_mode: :ceiling))
+
+          assert_equal("$1.24", number_helper.number_to_currency(1.231, round_mode: :ceiling))
+          assert_equal("$1.23", number_helper.number_to_currency(1.231, round_mode: :floor))
+          assert_equal("$0.01", number_helper.number_to_currency(0.001, round_mode: :up))
+          assert_equal("$0.00", number_helper.number_to_currency(0.005, round_mode: :half_even))
+
+          assert_equal("-$1.24", number_helper.number_to_currency(-1.231, round_mode: :up))
+          assert_equal("-$1.23", number_helper.number_to_currency(-1.231, round_mode: :down))
+          assert_equal("-$1.23", number_helper.number_to_currency(-1.231, round_mode: :half_up))
+          assert_equal("-$1.23", number_helper.number_to_currency(-1.231, round_mode: :half_down))
+          assert_equal("-$1.23", number_helper.number_to_currency(-1.231, round_mode: :half_even))
+          assert_equal("-$1.23", number_helper.number_to_currency(-1.225, round_mode: :half_up))
+          assert_equal("-$1.22", number_helper.number_to_currency(-1.225, round_mode: :half_down))
+          assert_equal("-$1.22", number_helper.number_to_currency(-1.225, round_mode: :half_even))
+          assert_equal("-$1.24", number_helper.number_to_currency(-1.235, round_mode: :half_up))
+          assert_equal("-$1.23", number_helper.number_to_currency(-1.235, round_mode: :half_down))
+          assert_equal("-$1.24", number_helper.number_to_currency(-1.235, round_mode: :half_even))
+
+          assert_equal("-$0.01", number_helper.number_to_currency(-0.005, round_mode: :half_up))
+          assert_equal("$0.00", number_helper.number_to_currency(-0.005, round_mode: :half_down))
+          assert_equal("-$0.01", number_helper.number_to_currency(-0.005, round_mode: :up))
+          assert_equal("$0.00", number_helper.number_to_currency(-0.005, round_mode: :down))
+          assert_equal("$0.00", number_helper.number_to_currency(-0.005, round_mode: :ceiling))
+          assert_equal("-$0.01", number_helper.number_to_currency(-0.005, round_mode: :floor))
+          assert_equal("$0.00", number_helper.number_to_currency(-0.001, round_mode: :down))
+          assert_equal("$0.00", number_helper.number_to_currency(-0.001, round_mode: :ceiling))
+          assert_equal("-$0.01", number_helper.number_to_currency(-0.001, round_mode: :floor))
+
+          assert_equal("-$1", number_helper.number_to_currency(-0.5, precision: 0, round_mode: :half_up))
+          assert_equal("$0", number_helper.number_to_currency(-0.5, precision: 0, round_mode: :half_down))
+          assert_equal("$0", number_helper.number_to_currency(-0.5, precision: 0, round_mode: :half_even))
+          assert_equal("-$1", number_helper.number_to_currency(-0.5, precision: 0, round_mode: :up))
+          assert_equal("$0", number_helper.number_to_currency(-0.5, precision: 0, round_mode: :down))
+          assert_equal("$0", number_helper.number_to_currency(-0.5, precision: 0, round_mode: :ceiling))
+          assert_equal("-$1", number_helper.number_to_currency(-0.5, precision: 0, round_mode: :floor))
+          assert_equal("-$1", number_helper.number_to_currency(-1.5, precision: 0, round_mode: :ceiling))
+          assert_equal("-$2", number_helper.number_to_currency(-1.5, precision: 0, round_mode: :floor))
+          assert_equal("-$2", number_helper.number_to_currency(-1.5, precision: 0, round_mode: :half_even))
+          assert_equal("-$1", number_helper.number_to_currency(-0.1, precision: 0, round_mode: :up))
+          assert_equal("$0", number_helper.number_to_currency(-0.1, precision: 0, round_mode: :ceiling))
+          assert_equal("-$1", number_helper.number_to_currency(-0.1, precision: 0, round_mode: :floor))
+          assert_equal("-$2", number_helper.number_to_currency(-2, precision: 0, round_mode: :down))
+
+          assert_equal("-$1.2", number_helper.number_to_currency(-1.201, precision: 2, round_mode: :ceiling, strip_insignificant_zeros: true))
+          assert_equal("-$1.21", number_helper.number_to_currency(-1.201, precision: 2, round_mode: :floor, strip_insignificant_zeros: true))
+          assert_equal("$0", number_helper.number_to_currency(-0.001, precision: 2, round_mode: :down, strip_insignificant_zeros: true))
+          assert_equal("-$0.01", number_helper.number_to_currency(-0.001, precision: 2, round_mode: :up, strip_insignificant_zeros: true))
+          assert_equal("$0", number_helper.number_to_currency(-0.005, round_mode: :half_even, strip_insignificant_zeros: true))
+
+          assert_equal("($1.23)", number_helper.number_to_currency(-1.231, round_mode: :ceiling, negative_format: "(%u%n)"))
+          assert_equal("($1.24)", number_helper.number_to_currency(-1.231, round_mode: :floor, negative_format: "(%u%n)"))
+          assert_equal("($0.01)", number_helper.number_to_currency(-0.001, round_mode: :up, negative_format: "(%u%n)"))
+          assert_equal("$0.00", number_helper.number_to_currency(-0.005, round_mode: :half_even, negative_format: "(%u%n)"))
+          assert_equal("-1.24 $", number_helper.number_to_currency(-1.231, round_mode: :floor, format: "%n %u"))
+          assert_equal("0.00 $", number_helper.number_to_currency(-0.005, round_mode: :half_even, format: "%n %u"))
+          assert_equal("-€1,24", number_helper.number_to_currency(-1.231, round_mode: :floor, unit: "€", separator: ","))
+          assert_equal("0,00 €", number_helper.number_to_currency(-0.005, round_mode: :half_even, unit: "€", separator: ",", format: "%n %u"))
+
+          assert_equal("-$1,234.56", number_helper.number_to_currency(-1234.567, round_mode: :ceiling))
+          assert_equal("-$1,234.57", number_helper.number_to_currency(-1234.567, round_mode: :floor))
+          assert_equal("-$1,23,45,67.89", number_helper.number_to_currency(-1234567.891, round_mode: :down, delimiter_pattern: /(\d)(?=(\d{2})+(?!\d))/))
+          assert_equal("-$1,23,45,67.90", number_helper.number_to_currency(-1234567.891, round_mode: :up, delimiter_pattern: /(\d)(?=(\d{2})+(?!\d))/))
+
+          assert_equal("-$90", number_helper.number_to_currency(-95, precision: 1, significant: true, round_mode: :ceiling))
+          assert_equal("-$100", number_helper.number_to_currency(-95, precision: 1, significant: true, round_mode: :floor))
+          assert_equal("-$999", number_helper.number_to_currency(-999.5, precision: 3, significant: true, round_mode: :ceiling))
+          assert_equal("-$1,000", number_helper.number_to_currency(-999.5, precision: 3, significant: true, round_mode: :floor))
+
+          [-0.0, "-0.0", BigDecimal("-0.0")].each do |zero|
+            assert_equal("$0.00", number_helper.number_to_currency(zero))
+            assert_equal("$0.00", number_helper.number_to_currency(zero, round_mode: :half_even))
+            assert_equal("$0.00", number_helper.number_to_currency(zero, round_mode: :floor))
+            assert_equal("$0.00", number_helper.number_to_currency(zero, round_mode: :ceiling))
+            assert_equal("$0.00", number_helper.number_to_currency(zero, round_mode: :up))
+            assert_equal("$0.00", number_helper.number_to_currency(zero, round_mode: :down))
+            assert_equal("$0", number_helper.number_to_currency(zero, precision: 0))
+            assert_equal("$0.0", number_helper.number_to_currency(zero, precision: nil))
+            assert_equal("0.00", number_helper.number_to_currency(zero, unit: "", negative_format: "(%n)"))
+            assert_equal("$0.00", number_helper.number_to_currency(zero, negative_format: "(%u%n)"))
+          end
+
+          assert_equal("-$Inf", number_helper.number_to_currency(-Float::INFINITY))
+          assert_equal("-$Inf", number_helper.number_to_currency(-Float::INFINITY, precision: 3, significant: true))
+          assert_equal("$NaN", number_helper.number_to_currency(Float::NAN))
+        end
+      end
+
       def test_number_to_percentage
         [@instance_with_helpers, TestClassWithClassNumberHelpers, ActiveSupport::NumberHelper].each do |number_helper|
           assert_equal("100.000%", number_helper.number_to_percentage(100))

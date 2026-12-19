@@ -12,11 +12,16 @@ module ActiveSupport
 
         number_d = valid_bigdecimal
         if number_d
-          if number_d.negative?
-            number_d = number_d.abs
-            format = options[:negative_format] if options[:precision].nil? || (number_d * 10**options[:precision]) >= 0.5
-          end
+          # Round the signed value. Taking the absolute value first makes
+          # asymmetric modes (:ceiling, :floor, :up, :down) round in the
+          # wrong direction, and a half-up cutoff picks the negative format
+          # for amounts that round to zero.
           number_s = NumberToRoundedConverter.convert_with_resolved_options(number_d, options)
+          absolute_s = number_s.delete_prefix("-")
+          if absolute_s != number_s
+            number_s = absolute_s
+            format = options[:negative_format] unless zero_without_sign?(number_s)
+          end
         else
           number_s = number.to_s.strip
           format = options[:negative_format] if number_s.sub!(/^-/, "")
@@ -26,6 +31,13 @@ module ActiveSupport
       end
 
       private
+        # "0", "0.00", and "0,00" are zero. A rounded negative zero must not
+        # use the negative format.
+        def zero_without_sign?(number_string)
+          separator = Regexp.escape(options[:separator])
+          number_string.match?(/\A0+(?:#{separator}0+)?\z/)
+        end
+
         def options
           @options ||= begin
             defaults = default_format_options.merge(i18n_opts)
