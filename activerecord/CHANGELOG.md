@@ -1,3 +1,11 @@
+*   Fix a record duplicated during its original's autosave skipping that association.
+
+    `dup` copied the guard that the autosave callbacks use to avoid cycles,
+    so saving the copy silently skipped the association the original was
+    autosaving at the moment, and its records were never inserted.
+
+    *Anton Hetmanov*
+
 *   Use prepared statements for queries that select aliased columns or `COUNT(*)`.
 
     Any SQL literal in a query used to disable prepared statements for the
