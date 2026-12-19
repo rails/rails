@@ -803,8 +803,19 @@ module ActiveRecord
         raise ArgumentError, "The :mode option must be one of [:all, :n_plus_one_only] but #{mode.inspect} was provided."
       end
 
+      @strict_loading_n_plus_one_cascaded = false
       @strict_loading_mode = mode
       @strict_loading = value
+    end
+
+    # The record is not strict. It was loaded from a strict +:n_plus_one_only+
+    # owner through a singular association, so its +has_many+ records are strict.
+    def strict_loading_n_plus_one_cascaded! # :nodoc:
+      @strict_loading_n_plus_one_cascaded = true
+    end
+
+    def strict_loading_n_plus_one_cascaded? # :nodoc:
+      @strict_loading_n_plus_one_cascaded
     end
 
     attr_reader :strict_loading_mode
@@ -941,6 +952,7 @@ module ActiveRecord
         @primary_key         = klass.primary_key
         @strict_loading      = klass.strict_loading_by_default
         @strict_loading_mode = klass.strict_loading_mode
+        @strict_loading_n_plus_one_cascaded = false
 
         klass.define_attribute_methods
       end

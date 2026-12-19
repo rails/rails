@@ -125,11 +125,16 @@ module ActiveRecord
         @association_scope = nil
       end
 
+      # +:n_plus_one_only+ only changes strict loading when it is on. +has_many+
+      # records are then marked strict. A singular record stays non-strict and
+      # carries the cascade, so its own +has_many+ records are marked strict too.
+      # The mode by itself does not: it is also set when strict loading is off.
       def set_strict_loading(record)
-        if owner.strict_loading_n_plus_one_only? && reflection.macro == :has_many
+        if cascade_n_plus_one_strict_loading? && reflection.macro == :has_many
           record.strict_loading!
         else
           record.strict_loading!(false, mode: owner.strict_loading_mode)
+          record.strict_loading_n_plus_one_cascaded! if cascade_n_plus_one_strict_loading?
         end
       end
 
@@ -258,6 +263,10 @@ module ActiveRecord
       end
 
       private
+        def cascade_n_plus_one_strict_loading?
+          owner.strict_loading_n_plus_one_only? && (owner.strict_loading? || owner.strict_loading_n_plus_one_cascaded?)
+        end
+
         # Reader and writer methods call this so that consistent errors are presented
         # when the association target class does not exist.
         def ensure_klass_exists!
