@@ -36,6 +36,10 @@ class NormalizedAttributeTest < ActiveRecord::TestCase
     normalizes :wheels_count, with: -> count { count * 2**40 }
   end
 
+  class StringifiedNameAircraft < Aircraft
+    normalizes :name, with: -> name { name.to_s }, apply_to_nil: true
+  end
+
   setup do
     @time = Time.utc(1999, 12, 31, 12, 34, 56)
     @aircraft = NormalizedAircraft.create!(name: "fly HIGH", manufactured_at: @time)
@@ -79,6 +83,32 @@ class NormalizedAttributeTest < ActiveRecord::TestCase
 
   test "uses the same query when finding record by nil and normalized nil values" do
     assert_equal NormalizedAircraft.where(name: nil).to_sql, NormalizedAircraft.where(name: "").to_sql
+  end
+
+  test "uses the normalized value when querying nil with apply_to_nil" do
+    aircraft = StringifiedNameAircraft.create!(name: nil)
+    other = StringifiedNameAircraft.create!(name: "other")
+    assert_equal "", aircraft.name
+
+    assert_equal StringifiedNameAircraft.where(name: "").to_sql, StringifiedNameAircraft.where(name: nil).to_sql
+    assert_equal aircraft, StringifiedNameAircraft.find_by(name: nil)
+    assert StringifiedNameAircraft.exists?(name: nil)
+    assert_equal StringifiedNameAircraft.where.not(name: "").to_sql, StringifiedNameAircraft.where.not(name: nil).to_sql
+    assert_includes StringifiedNameAircraft.where.not(name: nil), other
+    assert_not_includes StringifiedNameAircraft.where.not(name: nil), aircraft
+  end
+
+  test "uses the normalized value when querying nil in an array with apply_to_nil" do
+    aircraft = StringifiedNameAircraft.create!(name: nil)
+    other = StringifiedNameAircraft.create!(name: "other")
+    StringifiedNameAircraft.create!(name: "another")
+
+    assert_equal StringifiedNameAircraft.where(name: "").to_sql, StringifiedNameAircraft.where(name: [nil]).to_sql
+    assert_equal [aircraft, other], StringifiedNameAircraft.where(name: [nil, "other"]).order(:id).to_a
+  end
+
+  test "queries nil in an array with IS NULL for normalized nil values" do
+    assert_includes NormalizedAircraft.where(name: [nil, "fly"]).to_sql, "IS NULL"
   end
 
   test "normalizes json attribute changed in place after loading from database" do

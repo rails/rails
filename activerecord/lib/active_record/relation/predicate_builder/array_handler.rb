@@ -24,7 +24,7 @@ module ActiveRecord
           end
 
         if nils
-          values_predicate = values_predicate.or(attribute.eq(nil))
+          values_predicate = values_predicate.or(predicate_builder.build(attribute, nil))
         end
 
         if ranges.nil?
