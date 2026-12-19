@@ -597,6 +597,18 @@ class InsertAllTest < ActiveRecord::TestCase
     assert_equal 7, book.author_id, "Should not have updated the author_id"
   end
 
+  def test_upsert_all_with_empty_update_only_does_not_update_any_column
+    skip unless supports_insert_on_duplicate_skip?
+
+    Book.upsert_all [{ id: 101, name: "Perelandra", author_id: 7, isbn: "1974522598" }]
+    Book.upsert_all [{ id: 101, name: "Perelandra 2", author_id: 6, isbn: "111111" }], update_only: []
+
+    book = Book.find(101)
+    assert_equal "Perelandra", book.name, "Should not have updated the name"
+    assert_equal "1974522598", book.isbn, "Should not have updated the isbn"
+    assert_equal 7, book.author_id, "Should not have updated the author_id"
+  end
+
   def test_upsert_all_does_not_perform_an_upsert_if_a_partial_index_doesnt_apply
     skip unless supports_insert_on_duplicate_update? && supports_insert_conflict_target? && supports_partial_index?
 
