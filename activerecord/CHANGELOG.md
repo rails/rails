@@ -1,3 +1,16 @@
+*   Fix `belongs_to` with `dependent: :destroy` not destroying the associated
+    record when the association was read before the foreign key was set.
+
+    ```ruby
+    author.author_address # => nil
+    author.update!(author_address_id: address.id)
+    author.destroy
+    # Before: the address is kept
+    # After: the address is destroyed
+    ```
+
+    *Tobias Vetter*
+
 *   Check for protected environments in every database targeted by `db:drop`,
     `db:purge`, and `db:schema:load` before modifying any of them.
 

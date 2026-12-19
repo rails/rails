@@ -1673,6 +1673,14 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_load_target_of_polymorphic_belongs_to_read_before_the_foreign_key_was_set_without_type
+    sponsor = Sponsor.new
+    assert_nil sponsor.sponsorable
+
+    sponsor.sponsorable_id = 1
+    assert_nil sponsor.association(:sponsorable).load_target
+  end
+
   def test_belongs_to_invalid_dependent_option_raises_exception
     error = assert_raise ArgumentError do
       Class.new(Author).belongs_to :special_author_address, dependent: :nullify
