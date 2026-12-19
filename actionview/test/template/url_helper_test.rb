@@ -303,6 +303,36 @@ class UrlHelperTest < ActiveSupport::TestCase
     phone_to "1234567890", "ME!", options
     assert_equal({ class: "special" }, options)
   end
+
+  def test_mail_sms_phone_to_with_hash_name_keeps_explicit_options
+    assert_dom_equal(
+      %(<a class="special" href="mailto:a@b.c">#{ERB::Util.html_escape({ "data-x" => "1" }.to_s)}</a>),
+      mail_to("a@b.c", { "data-x" => "1" }, class: "special")
+    )
+    assert_dom_equal(
+      %(<a class="special" href="sms:555;">#{ERB::Util.html_escape({ "data-x" => "1" }.to_s)}</a>),
+      sms_to("555", { "data-x" => "1" }, class: "special")
+    )
+    assert_dom_equal(
+      %(<a class="special" href="tel:555">#{ERB::Util.html_escape({ "data-x" => "1" }.to_s)}</a>),
+      phone_to("555", { "data-x" => "1" }, class: "special")
+    )
+  end
+
+  def test_mail_sms_phone_to_with_hash_name_and_block_keeps_explicit_options
+    assert_dom_equal(
+      %(<a class="special" href="mailto:a@b.c">B</a>),
+      mail_to("a@b.c", { "data-x" => "1" }, class: "special") { "B" }
+    )
+    assert_dom_equal(
+      %(<a class="special" href="sms:555;">B</a>),
+      sms_to("555", { "data-x" => "1" }, class: "special") { "B" }
+    )
+    assert_dom_equal(
+      %(<a class="special" href="tel:555">B</a>),
+      phone_to("555", { "data-x" => "1" }, class: "special") { "B" }
+    )
+  end
 end
 
 class UrlHelperControllerTest < ActionController::TestCase

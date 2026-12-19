@@ -2943,7 +2943,7 @@ module ActionView
       # ```
       #
       def submit(value = nil, options = {})
-        value, options = nil, value if value.is_a?(Hash)
+        value, options = nil, value if value.is_a?(Hash) && options.blank?
         value ||= submit_default_value
         @template.submit_tag(value, options)
       end
@@ -3015,7 +3015,7 @@ module ActionView
       def button(value = nil, options = {}, &block)
         case value
         when Hash
-          value, options = nil, value
+          value, options = nil, value if options.blank?
         when Symbol
           value, options = nil, { name: field_name(value), id: field_id(value) }.merge!(options.to_h)
         end

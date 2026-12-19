@@ -652,7 +652,7 @@ module ActionView
       # ```
       #
       def button_tag(content_or_options = nil, options = nil, &block)
-        if content_or_options.is_a? Hash
+        if block_given? && content_or_options.is_a?(Hash)
           options = content_or_options
         else
           options ||= {}

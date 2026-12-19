@@ -1532,6 +1532,13 @@ class FormOptionsHelperTest < ActionView::TestCase
     )
   end
 
+  def test_options_for_select_with_hash_in_text_position
+    assert_dom_equal(
+      %(<option value="USA">#{ERB::Util.html_escape({ "class" => "bold" }.to_s)}</option>),
+      options_for_select([ [ { "class" => "bold" }, "USA" ] ])
+    )
+  end
+
   def test_option_html_attributes_with_no_array_element
     assert_equal({}, option_html_attributes("foo"))
   end
