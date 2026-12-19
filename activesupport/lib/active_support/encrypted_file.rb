@@ -47,6 +47,7 @@ module ActiveSupport
       @content_path = Pathname.new(content_path).yield_self { |path| path.symlink? ? path.realpath : path }
       @key_path = Pathname.new(key_path)
       @env_key, @raise_if_missing_key = env_key, raise_if_missing_key
+      @key_source = nil
     end
 
     # Returns the encryption key, first trying the environment variable
@@ -126,6 +127,7 @@ module ActiveSupport
 
       def encryptor
         @encryptor ||= begin
+          @key_source = read_env_key ? "ENV['#{env_key}']" : key_path
           primary_key, *rotated_keys = encryption_keys
           encryptor = ActiveSupport::MessageEncryptor.new(primary_key, cipher: CIPHER, serializer: Marshal)
           rotated_keys.each { |rotated_key| encryptor.rotate(rotated_key) }
@@ -133,6 +135,9 @@ module ActiveSupport
         end
       end
 
+
+      # Where the key used by the memoized encryptor came from.
+      attr_reader :key_source
 
       def read_env_key
         ENV[env_key].presence
