@@ -833,6 +833,26 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "reset! discards the transactions abandoned past the deadline" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        deadline = ActiveSupport::Deadline.new(60)
+
+        connection.begin_transaction(joinable: false, _lazy: false)
+        ActiveSupport.with_deadline(deadline) do
+          deadline.close
+          assert_raises(ActiveRecord::DeadlineExceededError) { connection.execute("SELECT 1") }
+        end
+        assert_not connection.transaction_open?
+
+        # Like the teardown of a transactional test whose transaction is gone.
+        connection.reset!
+
+        assert_equal 0, connection.open_transactions
+        assert_equal 1, connection.select_value("SELECT 1")
+      ensure
+        connection&.disconnect!
+      end
+
       test "an interrupt while abandoning the connection keeps the abandoned transactions" do
         connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
         interrupt = Class.new(Exception)

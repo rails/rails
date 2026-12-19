@@ -531,7 +531,12 @@ module ActiveRecord
 
       def reset!
         @lock.synchronize do
-          return connect! unless @raw_connection
+          unless @raw_connection
+            # A connection abandoned past its deadline keeps its invalidated
+            # transactions so their next query raises. A reset discards them.
+            reset_transaction
+            return connect!
+          end
 
           unless @raw_connection.transaction_status == ::PG::PQTRANS_IDLE
             @raw_connection.query "ROLLBACK"
