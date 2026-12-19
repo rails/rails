@@ -183,6 +183,36 @@ class TestAutosaveAssociationsInGeneral < ActiveRecord::TestCase
     assert_equal 200, estimate.reload.read_attribute(:price)
   end
 
+  def test_has_and_belongs_to_many_without_autosave_does_not_save_nested_changes_of_unchanged_record
+    treasure = Treasure.create!(name: "Gold")
+    estimate = treasure.price_estimates.create!(price: 100)
+
+    treasure = Treasure.find(treasure.id)
+    treasure.price_estimates.to_a.first.price = 200
+    assert_not_predicate treasure, :has_changes_to_save?
+
+    parrot = Parrot.create!(name: "Polly")
+    parrot.treasures << treasure
+
+    assert_equal [treasure], parrot.reload.treasures.to_a
+    assert_equal 100, estimate.reload.read_attribute(:price)
+  end
+
+  def test_has_and_belongs_to_many_with_autosave_false_does_not_save_nested_changes_of_unchanged_record
+    treasure = Treasure.create!(name: "Gold")
+    estimate = treasure.price_estimates.create!(price: 100)
+
+    treasure = Treasure.find(treasure.id)
+    treasure.price_estimates.to_a.first.price = 200
+    assert_not_predicate treasure, :has_changes_to_save?
+
+    parrot = Parrot.create!(name: "Polly")
+    parrot.unautosaved_treasures << treasure
+
+    assert_equal [treasure], parrot.reload.unautosaved_treasures.to_a
+    assert_equal 100, estimate.reload.read_attribute(:price)
+  end
+
   def test_cyclic_autosaves_do_not_add_multiple_validations
     ship = ShipWithoutNestedAttributes.new
     ship.prisoners.build
