@@ -1,3 +1,20 @@
+*   Fix `where.associated` and `where.missing` to read the join they added.
+
+    Both name that join with a hash key, and the key is also the name the join
+    is aliased to. It stopped naming the join as soon as something else already
+    held that table, and the condition read another one:
+
+    ```ruby
+    # A post that has a comment, but no special comment, was left out.
+    Post.left_joins(:comments).where.missing(:special_comments)
+    ```
+
+    An association named after the model's own table was read the same way.
+
+    Fixes #57631.
+
+    *Sampo Kuokkanen*, *Ryuta Kamizono*
+
 *   Fix tuple `where` conditions on a joined table.
 
     ```ruby

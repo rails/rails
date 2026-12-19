@@ -123,11 +123,7 @@ module ActiveRecord
           end
 
           association_conditions = reflection.association_primary_key_definition.index_with(nil)
-          if reflection.options[:class_name]
-            self.not(association => association_conditions)
-          else
-            self.not(reflection.table_name => association_conditions)
-          end
+          self.not(association_where_key(reflection, association) => association_conditions)
         end
 
         @scope
@@ -180,11 +176,7 @@ module ActiveRecord
 
           @scope.left_outer_joins!(association)
           association_conditions = reflection.association_primary_key_definition.index_with(nil)
-          if reflection.options[:class_name]
-            @scope._where!(association => association_conditions)
-          else
-            @scope._where!(reflection.table_name => association_conditions)
-          end
+          @scope._where!(association_where_key(reflection, association) => association_conditions)
         end
 
         @scope
@@ -226,6 +218,31 @@ module ActiveRecord
             raise ArgumentError.new("An association named `:#{association}` does not exist on the model `#{model.name}`.")
           end
           reflection
+        end
+
+        # The key is also the name the join asks to be aliased to, so it decides
+        # which table the condition reads.
+        #
+        # The association's table name is preferred, because it leaves the join
+        # unaliased and a scope merged from the associated model resolves
+        # against it. It only fails to name the join when something else already
+        # holds that table, and the association name aliases the join apart.
+        def association_where_key(reflection, association)
+          if association.to_s != @scope.table.name && association_table_taken?(reflection)
+            association
+          else
+            reflection.table_name
+          end
+        end
+
+        def association_table_taken?(reflection)
+          return true if reflection.table_name == @scope.table.name
+
+          (@scope.joins_values | @scope.left_outer_joins_values).any? do |name|
+            next false unless name.is_a?(Symbol) && name != reflection.name
+            other = @scope.model._reflect_on_association(name)
+            other && other.table_name == reflection.table_name
+          end
         end
     end
 
