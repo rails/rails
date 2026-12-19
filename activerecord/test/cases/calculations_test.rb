@@ -523,6 +523,37 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal(expected, Cpk::Book.where(author_id: book.author_id).group(:author_id).count)
   end
 
+  def test_distinct_grouped_count_for_a_composite_primary_key_model
+    book = cpk_books(:cpk_great_author_first_book)
+    book.chapters.create!(id: [book.author_id, 1])
+    book.chapters.create!(id: [book.author_id, 2])
+
+    expected = Cpk::Book.group(:author_id).count
+    books = Cpk::Book.left_joins(:chapters).distinct
+    assert_equal expected, books.group(:author_id).count
+    assert_equal Cpk::Book.group(:order).count, books.group(:order).count
+    assert_equal({ book.author_id => expected.fetch(book.author_id) },
+      Cpk::Book.distinct.group(:author_id).order("1 DESC").limit(1).count)
+  end
+
+  def test_grouped_distinct_count_uses_all_primary_key_columns
+    Cpk::Book.create!(id: [1, 1], title: "Shared title")
+    Cpk::Book.create!(id: [1, 2], title: "Shared title")
+    Cpk::Book.create!(id: [2, 1], title: "Shared title")
+
+    books = Cpk::Book.where(title: "Shared title").group(:title).distinct
+    assert_equal({ "Shared title" => 3 }, books.count)
+  end
+
+  def test_grouped_distinct_count_with_having_on_a_joined_table
+    book = cpk_books(:cpk_great_author_first_book)
+    book.chapters.create!(id: [book.author_id, 1])
+    book.chapters.create!(id: [book.author_id, 2])
+
+    books = Cpk::Book.left_joins(:chapters).distinct
+    assert_equal({ book.id.last => 1 }, books.group("cpk_chapters.book_id").having("COUNT(cpk_chapters.id) > 1").count)
+  end
+
   def test_count_for_a_composite_primary_key_model_with_includes_and_references
     assert_equal Cpk::Book.count, Cpk::Book.includes(:chapters).references(:chapters).count
   end
