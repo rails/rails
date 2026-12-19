@@ -1,3 +1,12 @@
+*   Build fewer routing states for routes with optional segments.
+
+    Paths that met again after an optional segment, such as `scope "(:locale)"`,
+    built separate copies of the rest of the route, so the state count doubled
+    with each optional group. A route with 16 optional groups now builds 69 states
+    instead of 360,448.
+
+    *Daniele Pestilli*
+
 *   Add `config.action_dispatch.request_timeout` to set a cooperative deadline for each request.
 
     See `ActiveSupport.deadline`.
