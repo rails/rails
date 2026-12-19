@@ -499,7 +499,8 @@ module ActionController
       #         authenticate(controller) { |token, options, scheme| ... }
       #
       #     The third argument contains the downcased authentication scheme from the
-      #     request, e.g. `:token`, `:bearer`, or `:dpop`.
+      #     request, e.g. `:token`, `:bearer`, or `:dpop`. It is not passed to a
+      #     lambda or method object that only accepts two arguments.
       #
       def authenticate(controller, scheme: nil, &login_procedure)
         request = controller.request
@@ -514,7 +515,11 @@ module ActionController
         end
 
         unless token.blank?
-          login_procedure.call(token, options, request_scheme)
+          if accepts_scheme?(login_procedure)
+            login_procedure.call(token, options, request_scheme)
+          else
+            login_procedure.call(token, options)
+          end
         end
       end
 
@@ -617,6 +622,16 @@ module ActionController
 
         def normalize_scheme(scheme)
           scheme&.to_s&.downcase&.to_sym
+        end
+
+        # Blocks ignore extra arguments, but lambdas and method objects written for
+        # the two-argument login procedure would raise when given the scheme.
+        def accepts_scheme?(login_procedure)
+          return true unless login_procedure.lambda?
+
+          parameters = login_procedure.parameters
+          parameters.any? { |type, _| type == :rest } ||
+            parameters.count { |type, _| type == :req || type == :opt } > 2
         end
     end
   end
