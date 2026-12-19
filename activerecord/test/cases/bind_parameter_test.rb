@@ -120,6 +120,19 @@ if ActiveRecord::Base.lease_connection.prepared_statements
         assert_includes statement_cache, sql_key_for(/\bt0_r0\b/)
       end
 
+      def test_statement_cache_with_distinct_on
+        connection = Post.lease_connection
+        if connection.respond_to?(:supports_window_functions?) && !connection.supports_window_functions?
+          skip "DISTINCT ON needs window functions on this database"
+        end
+
+        @connection.clear_cache!
+
+        posts = Post.distinct_on(:author_id).order(:author_id).where(id: 1)
+        assert_equal [1], posts.map(&:id)
+        assert_includes statement_cache, sql_key_for(/__ar_distinct_on__|DISTINCT ON/)
+      end
+
       def test_too_many_binds
         bind_params_length = @connection.send(:bind_params_length)
 

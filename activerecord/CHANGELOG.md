@@ -2,7 +2,7 @@
 
     Any SQL literal in a query used to disable prepared statements for the
     whole query. Column aliases no longer do, so queries built by `eager_load`
-    can be prepared.
+    or an emulated `distinct_on` can be prepared.
 
     *Quentin de Metz*
 
