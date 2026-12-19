@@ -178,7 +178,7 @@ module Rails
           # some sort of reloaders dependency support, to be added.
           require_unload_lock!
           self.class.routes_reloader.execute
-          ActiveSupport.run_load_hooks(:after_routes_loaded, app)
+          ActiveSupport.run_load_hooks(:after_routes_loaded, Rails.application)
         end
 
         reloader.execute_unless_loaded if !app.routes.is_a?(Engine::LazyRouteSet) || app.config.eager_load
