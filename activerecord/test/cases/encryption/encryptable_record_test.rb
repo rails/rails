@@ -550,6 +550,25 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_not_predicate book, :disabled?
   end
 
+  test "invalid enum values raise on encrypted attributes" do
+    [EncryptedBookWithEnumFirst, EncryptedBookWithEnumSecond].each do |klass|
+      assert_raises(ArgumentError) { klass.new(format: "bad") }
+    end
+  end
+
+  test "enum values round trip on encrypted attributes with a previous deterministic scheme" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :format, deterministic: true, previous: { deterministic: true, key: "old key" }
+      enum :format, { paperback: "P", hardcover: "H" }
+    end
+
+    book = klass.create!(format: :hardcover)
+    assert_equal "hardcover", book.reload.format
+    assert_predicate book, :hardcover?
+    assert_equal [book], klass.hardcover.where(id: book.id).to_a
+  end
+
   test "encrypting an enum after defining subclasses updates their predicates" do
     parent = Class.new(ActiveRecord::Base) do
       self.table_name = "encrypted_books"
