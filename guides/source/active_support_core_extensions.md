@@ -464,12 +464,13 @@ of `Time`, but it is designed to behave exactly like one, so it declares
 `acts_like_time?`:
 
 ```ruby
-Time.now.acts_like?(:time)                    # => true
-ActiveSupport::TimeWithZone.now.acts_like?(:time) # => true
+Time.now.acts_like?(:time)      # => true
+Time.zone.now.acts_like?(:time) # => true
 ```
 
-This is preferable to `is_a?(Time)`, which would return `false` for
-`TimeWithZone`. Rails uses this pattern for classes that act like `Date` or
+This is preferable to `is_a?(Time)`, which returns `false` for other time-like
+classes such as `DateTime` (`TimeWithZone` only passes that check because it
+overrides `is_a?`). Rails uses this pattern for classes that act like `Date` or
 `Time`.
 
 NOTE: Defined in `active_support/core_ext/object/acts_like.rb`.
