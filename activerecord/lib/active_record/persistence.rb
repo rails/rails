@@ -974,6 +974,10 @@ module ActiveRecord
       end
 
       def _update_row(attribute_names, attempted_action = "update")
+        _update_row_with_constraints(attribute_names, _query_constraints_hash)
+      end
+
+      def _update_row_with_constraints(attribute_names, constraints)
         returning_columns = self.class.with_connection do |c|
           if c.supports_update_returning?
             self.class._returning_columns_for_update(c)
@@ -985,7 +989,7 @@ module ActiveRecord
         if returning_columns.present?
           result = self.class._update_record_with_result(
             attributes_with_values(attribute_names),
-            _query_constraints_hash,
+            constraints,
             returning_columns
           )
 
@@ -997,12 +1001,10 @@ module ActiveRecord
 
           result.affected_rows
         else
-          result = self.class._update_record(
+          self.class._update_record(
             attributes_with_values(attribute_names),
-            _query_constraints_hash,
+            constraints
           )
-
-          result
         end
       end
 
