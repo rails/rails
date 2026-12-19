@@ -433,6 +433,51 @@ class FormCollectionsHelperTest < ActionView::TestCase
     assert_no_select 'input[type=checkbox][value="2"][checked=checked]'
   end
 
+  test "collection check boxes does not rescan the attribute for each check box" do
+    category_ids = [1, 3]
+    scans = 0
+    category_ids.define_singleton_method(:include?) do |value|
+      scans += 1
+      super(value)
+    end
+    user = Struct.new(:category_ids).new(category_ids)
+    collection = (1..10).map { |i| [i, "Category #{i}"] }
+
+    fields_for(:user, user) do |p|
+      p.collection_checkboxes :category_ids, collection, :first, :last
+    end
+
+    assert_equal 0, scans
+  end
+
+  test "collection check boxes lets the block override the checked state" do
+    collection = (1..3).map { |i| [i, "Category #{i}"] }
+    user = Struct.new(:category_ids).new([1, 3])
+
+    @rendered = fields_for(:user, user) do |p|
+      p.collection_checkboxes(:category_ids, collection, :first, :last) do |b|
+        b.checkbox(checked: b.value == 2)
+      end
+    end
+
+    assert_no_select 'input[type=checkbox][value="1"][checked=checked]'
+    assert_select 'input[type=checkbox][value="2"][checked=checked]'
+    assert_no_select 'input[type=checkbox][value="3"][checked=checked]'
+  end
+
+  test "collection check boxes honors a string checked key over the attribute" do
+    collection = (1..3).map { |i| [i, "Category #{i}"] }
+    user = Struct.new(:category_ids).new([1, 3])
+
+    @rendered = fields_for(:user, user) do |p|
+      p.collection_checkboxes(:category_ids, collection, :first, :last, {}, "checked" => true)
+    end
+
+    assert_select 'input[type=checkbox][value="1"][checked=checked]'
+    assert_select 'input[type=checkbox][value="2"][checked=checked]'
+    assert_select 'input[type=checkbox][value="3"][checked=checked]'
+  end
+
   test "collection check boxes accepts multiple disabled items" do
     collection = (1..3).map { |i| [i, "Category #{i}"] }
     with_collection_checkboxes :user, :category_ids, collection, :first, :last, disabled: [1, 3]
