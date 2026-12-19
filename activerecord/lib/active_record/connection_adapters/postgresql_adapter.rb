@@ -1111,6 +1111,7 @@ module ActiveRecord
         EXCLUSION_VIOLATION   = "23P01"
         SERIALIZATION_FAILURE = "40001"
         DEADLOCK_DETECTED     = "40P01"
+        SYNTAX_ERROR          = "42601"
         DUPLICATE_DATABASE    = "42P04"
         LOCK_NOT_AVAILABLE    = "55P03"
         QUERY_CANCELED        = "57014"
@@ -1165,12 +1166,46 @@ module ActiveRecord
             LockWaitTimeout.new(message, sql: sql, binds: binds, connection_pool: @pool)
           when QUERY_CANCELED
             QueryCanceled.new(message, sql: sql, binds: binds, connection_pool: @pool)
+          when SYNTAX_ERROR
+            if (hint = bind_parameter_syntax_hint(exception, sql))
+              message = "#{message.chomp}\n#{hint}\n"
+            end
+            super(exception, message: message, sql: sql, binds: binds)
           else
             if connection_terminating_severity?(exception.result)
               ConnectionFailed.new(exception, connection_pool: @pool)
             else
               super
             end
+          end
+        end
+
+        BIND_PARAMETER_KEYWORD = /(?<![\w.$":])(DATE|TIME(?:STAMP)?(?:\s+WITH(?:OUT)?\s+TIME\s+ZONE)?|TIME(?:STAMP)?TZ|INTERVAL|JSONB?|UUID|IS(?:\s+NOT)?)\s+\z/i
+        private_constant :BIND_PARAMETER_KEYWORD
+
+        def bind_parameter_syntax_hint(exception, sql)
+          primary_message = exception.result.error_field(PG::PG_DIAG_MESSAGE_PRIMARY)
+          param = primary_message&.[](/\Asyntax error at or near "(\$\d+)"\z/, 1)
+          position = exception.result.error_field(PG::PG_DIAG_STATEMENT_POSITION).to_i
+          return unless param && position > 0 && sql.is_a?(String) && sql[position - 1, param.size] == param
+
+          before = sql[0, position - 1]
+          return unless (match = BIND_PARAMETER_KEYWORD.match(before))
+
+          line_start = (before.rindex("\n", match.begin(1)) || -1) + 1
+          return if before[line_start...match.begin(1)].include?("--")
+
+          keyword = match[1].downcase.gsub(/\s+/, " ")
+          case keyword
+          when "is"
+            "Hint: IS takes only NULL, TRUE, FALSE or UNKNOWN, not #{param}. Write the literal, " \
+              "compare with IS NOT DISTINCT FROM #{param}, or interpolate the value with sanitize_sql_array."
+          when "is not"
+            "Hint: IS NOT takes only NULL, TRUE, FALSE or UNKNOWN, not #{param}. Write the literal, " \
+              "compare with IS DISTINCT FROM #{param}, or interpolate the value with sanitize_sql_array."
+          else
+            "Hint: #{param} cannot follow #{keyword} as a typed literal. Cast it instead, as in " \
+              "CAST(#{param} AS #{keyword}) or #{param}::#{keyword}, or interpolate the value with sanitize_sql_array."
           end
         end
 
