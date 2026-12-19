@@ -208,6 +208,16 @@ module Arel
         assert_false collector.retryable
       end
 
+      test "the to_sql visitor should keep collector preparable when visiting the default lock" do
+        manager = Table.new(name: :users).project(Arel.star).lock
+        collector = Collectors::SQLString.new
+        collector.preparable = true
+        @visitor.accept(manager.ast, collector)
+
+        assert_like %{ SELECT * FROM "users" FOR UPDATE }, collector.value
+        assert_predicate collector, :preparable
+      end
+
       test "the to_sql visitor should visit built-in functions" do
         function = Nodes::Count.new([Arel.star])
         assert_equal "COUNT(*)", compile(function)

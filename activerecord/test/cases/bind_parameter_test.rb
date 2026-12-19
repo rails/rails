@@ -5,12 +5,13 @@ require "models/topic"
 require "models/reply"
 require "models/author"
 require "models/post"
+require "models/comment"
 require "active_support/log_subscriber/test_helper"
 
 if ActiveRecord::Base.lease_connection.prepared_statements
   module ActiveRecord
     class BindParameterTest < ActiveRecord::TestCase
-      fixtures :topics, :authors, :author_addresses, :posts
+      fixtures :topics, :authors, :author_addresses, :posts, :comments
 
       class LogListener
         attr_accessor :calls
@@ -138,6 +139,35 @@ if ActiveRecord::Base.lease_connection.prepared_statements
 
         assert_equal 1, Topic.where(id: 1).count
         assert_includes statement_cache, sql_key_for(/\bCOUNT\(\*\)/)
+      end
+
+      def test_statement_cache_with_exists
+        @connection.clear_cache!
+
+        assert Topic.where(id: 1).exists?
+        assert_includes statement_cache, sql_key_for(/\ASELECT 1 AS one\b/)
+      end
+
+      def test_statement_cache_with_count_over_limit
+        @connection.clear_cache!
+
+        assert_equal 1, Topic.where(id: 1).limit(1).count
+        assert_includes statement_cache, sql_key_for(/\bsubquery_for_count\b/)
+
+        @connection.clear_cache!
+
+        assert_equal 1, Topic.where(id: 1).limit(1).count(:title)
+        assert_includes statement_cache, sql_key_for(/\bcount_column\b/)
+      end
+
+      def test_statement_cache_with_where_associated_subquery
+        @connection.clear_cache!
+
+        posts = ActiveRecord.with(where_association_uses_subquery: true) do
+          Post.where.associated(:comments).where(id: 1).to_a
+        end
+        assert_equal [1], posts.map(&:id)
+        assert_includes statement_cache, sql_key_for(/\bEXISTS \(SELECT 1 FROM\b/)
       end
 
       def test_too_many_binds
