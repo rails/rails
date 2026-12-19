@@ -1,3 +1,8 @@
+*   Discard deferred association touches when their transaction is rolled back,
+    so they cannot overwrite timestamps on a later save.
+
+    *Masaki Ozawa*
+
 *   Fix `where.associated` and `where.missing` to read the join they added.
 
     Both name that join with a hash key, and the key is also the name the join
