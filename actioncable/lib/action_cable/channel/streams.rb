@@ -163,7 +163,9 @@ module ActionCable
         end
 
         # Always wrap the outermost handler to invoke the user handler on the worker
-        # pool rather than blocking the event loop.
+        # pool rather than blocking the event loop. The other handlers run where the
+        # adapter calls them, where nothing reports what they raise, so they log it
+        # as the worker pool does.
         def build_stream_handler(broadcasting, user_handler, coder: nil)
           handler = stream_handler(broadcasting, user_handler, coder: coder)
 
@@ -171,8 +173,13 @@ module ActionCable
             -> message do
               connection.perform_work handler, :call, message
             end
-          else
+          elsif handler.is_a?(SubscriptionAdapter::SubscriberMap::BroadcastSubscriber)
+            # It logs its own exceptions, as the adapter has to be given this object.
             handler
+          else
+            -> message do
+              log_stream_exceptions { handler.(message) }
+            end
           end
         end
 
@@ -207,10 +214,19 @@ module ActionCable
           via = "streamed from #{broadcasting}"
 
           SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new do |message|
-            instrument_transmit(message.decoded, via) do
-              connection.raw_transmit message.encoded_for(@identifier)
+            log_stream_exceptions do
+              instrument_transmit(message.decoded, via) do
+                connection.raw_transmit message.encoded_for(@identifier)
+              end
             end
           end
+        end
+
+        def log_stream_exceptions
+          yield
+        rescue Exception => e
+          logger.error "There was an exception - #{e.class}(#{e.message})"
+          logger.error e.backtrace.join("\n")
         end
 
         def stream_decoder(handler = nil, coder:)
