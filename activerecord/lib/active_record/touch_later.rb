@@ -19,6 +19,11 @@ module ActiveRecord
 
       @_touch_time = current_time_from_proper_timezone
 
+      @_attributes_before_touch_later ||= {}
+      @_defer_touch_attrs.each do |name|
+        @_attributes_before_touch_later[name] ||= @attributes[name]
+      end
+
       surreptitiously_touch @_defer_touch_attrs
       add_to_transaction
       @_new_record_before_last_commit ||= false
@@ -39,16 +44,27 @@ module ActiveRecord
       if has_defer_touch_attrs?
         names |= @_defer_touch_attrs
         super(*names, time: time)
-        @_defer_touch_attrs, @_touch_time = nil, nil
+        @_defer_touch_attrs, @_touch_time, @_attributes_before_touch_later = nil, nil, nil
       else
         super
       end
+    end
+
+    def rolledback!(force_restore_state: false, should_run_callbacks: true) # :nodoc:
+      if force_restore_state && @_attributes_before_touch_later
+        @_attributes_before_touch_later.each do |name, attribute|
+          @attributes[name] = attribute unless attribute_changed?(name)
+        end
+        @_defer_touch_attrs, @_touch_time, @_attributes_before_touch_later = nil, nil, nil
+      end
+      super
     end
 
     private
       def init_internals
         super
         @_defer_touch_attrs = nil
+        @_attributes_before_touch_later = nil
       end
 
       def surreptitiously_touch(attr_names)
