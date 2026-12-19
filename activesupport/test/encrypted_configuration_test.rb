@@ -5,6 +5,9 @@ require "active_support/encrypted_configuration"
 
 class EncryptedConfigurationTest < ActiveSupport::TestCase
   setup do
+    @original_env_rails_master_key = ENV["RAILS_MASTER_KEY"]
+    ENV["RAILS_MASTER_KEY"] = nil
+
     @tmpdir = Dir.mktmpdir("config-")
     @credentials_config_path = File.join(@tmpdir, "credentials.yml.enc")
 
@@ -16,21 +19,19 @@ class EncryptedConfigurationTest < ActiveSupport::TestCase
 
   teardown do
     FileUtils.rm_rf @tmpdir
+
+    ENV["RAILS_MASTER_KEY"] = @original_env_rails_master_key
   end
 
   test "reading configuration by env key" do
     FileUtils.rm_rf @credentials_key_path
 
-    begin
-      ENV["RAILS_MASTER_KEY"] = ActiveSupport::EncryptedConfiguration.generate_key
-      @credentials.write({ something: { good: true, bad: false } }.to_yaml)
+    ENV["RAILS_MASTER_KEY"] = ActiveSupport::EncryptedConfiguration.generate_key
+    @credentials.write({ something: { good: true, bad: false } }.to_yaml)
 
-      assert @credentials[:something][:good]
-      assert_not @credentials.dig(:something, :bad)
-      assert_nil @credentials.fetch(:nothing, nil)
-    ensure
-      ENV["RAILS_MASTER_KEY"] = nil
-    end
+    assert @credentials[:something][:good]
+    assert_not @credentials.dig(:something, :bad)
+    assert_nil @credentials.fetch(:nothing, nil)
   end
 
   test "reading configuration by key file" do
@@ -131,6 +132,18 @@ class EncryptedConfigurationTest < ActiveSupport::TestCase
     File.write(@credentials_key_path, File.read(@credentials_key_path).chop)
 
     assert_raise(ActiveSupport::EncryptedFile::InvalidKeyLengthError) { new_credentials.config }
+  end
+
+  test "decryption error names the key source the encryptor was built with" do
+    @credentials.write({ something: { good: true } }.to_yaml)
+    File.write(@credentials_key_path, ActiveSupport::EncryptedConfiguration.generate_key)
+    credentials = new_credentials
+
+    assert_raise(ActiveSupport::EncryptedConfiguration::DecryptionError, match: "Couldn't decrypt #{@credentials_config_path} with #{@credentials_key_path}. Perhaps you passed the wrong key?") { credentials.config }
+
+    ENV["RAILS_MASTER_KEY"] = ActiveSupport::EncryptedConfiguration.generate_key
+    assert_raise(ActiveSupport::EncryptedConfiguration::DecryptionError, match: "with #{@credentials_key_path}.") { credentials.config }
+    assert_raise(ActiveSupport::EncryptedConfiguration::DecryptionError, match: "Couldn't decrypt #{@credentials_config_path} with ENV['RAILS_MASTER_KEY']. Perhaps you passed the wrong key?") { new_credentials.config }
   end
 
   test "raises key error when accessing config via bang method" do
