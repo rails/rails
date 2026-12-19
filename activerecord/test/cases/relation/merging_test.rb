@@ -404,6 +404,98 @@ class RelationMergingTest < ActiveRecord::TestCase
       Post.annotate("bar").merge(Post.annotate("foo")).merge(posts).to_a
     end
   end
+
+  def test_merge_joins_with_an_explicit_alias
+    relation = Post.where(author_id: authors(:david).id).merge(Post.joins(author: { _as: :writer }).where(writer: { name: "David" }))
+
+    assert_equal ["writer"], joined_table_names(relation)
+    assert_equal Post.where(author_id: authors(:david).id).order(:id).to_a, relation.order(:id).to_a
+  end
+
+  def test_merge_joins_with_an_explicit_alias_from_a_relation_of_another_model
+    parent = comment_with_a_child_labelled_child
+    kids = Comment.joins(children: { _as: :kids }).where(kids: { label: "child" })
+
+    relation = Post.joins(:comments).merge(kids)
+    assert_equal ["comments", "kids"], joined_table_names(relation)
+    assert_equal [parent.post], relation.to_a
+
+    relation = Post.joins(:comments).merge(Comment.left_joins(children: { _as: :kids }).where(kids: { label: "child" }))
+    assert_equal ["comments", "kids"], joined_table_names(relation)
+    assert_equal [parent.post], relation.to_a
+  end
+
+  def test_merge_an_explicit_alias_that_a_condition_on_the_model_resolves_to_something_else_raises
+    {
+      Comment.joins(children: { _as: :categorizations }) => /the association 'categorizations' of Post/,
+      Comment.joins(children: { _as: :title }) => /a column of Post/,
+      Comment.joins(children: { _as: :text }) => /an attribute alias of Post/,
+    }.each do |comments, message|
+      assert_nothing_raised { comments.to_sql }
+
+      error = assert_raises(ArgumentError) { Post.joins(:comments).merge(comments).to_sql }
+      assert_match message, error.message
+    end
+  end
+
+  def test_merge_joins_with_a_condition_on_the_table_an_explicit_alias_goes_through
+    comment = ratings(:normal_comment_rating).comment
+    comment.update_columns(label: "child")
+    authors = Author.joins(ratings: { _as: :r }).where(r_join: { label: "child" })
+    relation = Post.joins(:author).merge(authors)
+
+    assert_equal ["authors", "r_join_2", "r_join", "r"], joined_table_names(relation)
+    assert_equal Post.where(author_id: comment.post.author_id).order(:id).to_a, relation.distinct.order(:id).to_a
+  end
+
+  def test_merge_an_explicit_alias_whose_name_for_a_through_table_a_condition_on_the_model_resolves_to_something_else_raises
+    authors = Author.joins(ratings: { _as: :r })
+    post_class = Class.new(Post) do
+      has_many :r_join, class_name: "Comment", foreign_key: :post_id
+    end
+
+    assert_nothing_raised { authors.to_sql }
+    assert_nothing_raised { Post.joins(:author).merge(authors).to_sql }
+
+    error = assert_raises(ArgumentError) { post_class.joins(:author).merge(authors).to_sql }
+    assert_match(/'r_join' made from the alias 'r' given with `_as` is the name of the association 'r_join'/, error.message)
+  end
+
+  def test_merge_a_condition_on_an_explicit_alias_built_without_the_join_raises
+    relation = Comment.joins(children: { _as: :kids }).merge(Comment.where(kids: { label: "child" }))
+
+    error = assert_raises(ArgumentError) { relation.to_sql }
+    assert_match(/'kids\.label' was built before 'kids' was joined with `_as`/, error.message)
+  end
+
+  def test_merge_the_same_explicit_alias_from_two_relations_of_another_model_raises
+    kids = Comment.joins(children: { _as: :kids })
+    relation = Post.joins(:comments).merge(kids).merge(kids.where(kids: { label: "child" }))
+
+    error = assert_raises(ArgumentError) { relation.to_sql }
+    assert_match(/'kids' is given to more than one join, because more than one of the merged relations joins 'children' as 'kids'/, error.message)
+    assert_match(/Chain them into one relation and merge that/, error.message)
+  end
+
+  def test_merge_the_same_explicit_alias_from_one_relation_of_another_model_joins_once
+    parent = comment_with_a_child_labelled_child
+    kids = Comment.joins(children: { _as: :kids })
+    relation = Post.joins(:comments).merge(kids.merge(kids.where(kids: { label: "child" })))
+
+    assert_equal ["comments", "kids"], joined_table_names(relation)
+    assert_equal [parent.post], relation.to_a
+  end
+
+  private
+    def joined_table_names(relation)
+      relation.arel.join_sources.map { |join| join.left.name }
+    end
+
+    def comment_with_a_child_labelled_child
+      child = Comment.where.not(parent_id: nil).sole
+      child.update_columns(label: "child")
+      child.parent
+    end
 end
 
 class MergingDifferentRelationsTest < ActiveRecord::TestCase
