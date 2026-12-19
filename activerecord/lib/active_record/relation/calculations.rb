@@ -7,7 +7,7 @@ require "active_support/core_ext/enumerable"
 module ActiveRecord
   # = Active Record \Calculations
   module Calculations
-    COUNT_COLUMN_ALIAS = Arel.sql("count_column", retryable: true).freeze # :nodoc:
+    COUNT_COLUMN_ALIAS = Arel::Nodes::SqlLiteral.new("count_column", retryable: true, preparable: true).freeze # :nodoc:
     SUBQUERY_FOR_COUNT_ALIAS = Arel.sql("subquery_for_count", retryable: true).freeze # :nodoc:
     AGGREGATE_FUNCTION = /\b(?:COUNT|SUM|AVG|MIN|MAX|TOTAL|GROUP_CONCAT|\w+_AGG|JSON_ARRAYAGG|JSON_OBJECTAGG|BOOL_AND|BOOL_OR|BIT_AND|BIT_OR|BIT_XOR|EVERY|STDDEV\w*|VAR_POP|VAR_SAMP|VARIANCE)\s*\(/i # :nodoc:
     private_constant :AGGREGATE_FUNCTION

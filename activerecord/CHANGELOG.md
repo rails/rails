@@ -35,14 +35,15 @@
 
     *Anton Hetmanov*
 
-*   Use prepared statements for queries that select aliased columns or `COUNT(*)`.
+*   Use prepared statements for more queries.
 
     Any SQL literal in a query used to disable prepared statements for the
-    whole query. Column aliases and the `*` in `COUNT(*)` no longer do, so
-    queries built by `eager_load`, `count`, or an emulated `distinct_on`
-    can be prepared.
+    whole query. Column aliases, the `*` in `COUNT(*)`, and the other fixed
+    SQL that Rails builds itself no longer do, so queries built by
+    `eager_load`, `count`, `exists?`, `lock`, an emulated `distinct_on`, and
+    `where.associated` with `where_association_uses_subquery` can be prepared.
 
-    *Quentin de Metz*
+    *Quentin de Metz*, *Ryuta Kamizono*
 
 *   Apply `normalizes ..., apply_to_nil: true` when querying with `nil`.
 

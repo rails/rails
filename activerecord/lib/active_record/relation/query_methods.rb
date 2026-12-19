@@ -204,7 +204,7 @@ module ActiveRecord
           join = join_sources.shift
 
           subquery = Arel::SelectManager.new(join.left)
-          subquery.project(Arel.sql("1"))
+          subquery.project(Arel::Nodes::SqlLiteral.new("1", retryable: true, preparable: true))
           subquery.join_sources.concat(join_sources)
           subquery.where(join.right.expr)
 
