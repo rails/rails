@@ -1378,6 +1378,35 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal authors(:david).categorizations.sort_by(&:id), post.author_categorizations.sort_by(&:id)
   end
 
+  def test_has_many_through_queries_follow_an_unsaved_through_foreign_key
+    post = posts(:eager_other)
+    old_ids = authors(:mary).categorization_ids.sort
+    new_ids = authors(:david).categorization_ids.sort
+
+    assert_equal old_ids.size, post.author_categorizations.count
+    assert_equal old_ids, post.author_categorization_ids.sort
+
+    post.author_id = authors(:david).id
+
+    assert_equal new_ids, post.author_categorization_ids.sort
+    assert_equal new_ids.size, post.author_categorizations.count
+    assert_equal new_ids.size, post.author_categorizations.size
+    assert_equal new_ids, post.author_categorizations.ids.sort
+  end
+
+  def test_has_many_through_size_loads_records_after_replacing_an_empty_through_association
+    post = posts(:eager_other)
+    post.update!(author: Author.create!(name: "No categorizations"))
+    assert_equal 0, post.author_categorizations.count
+    assert_not post.author_categorizations.exists?
+
+    post.author_id = authors(:mary).id
+
+    assert_predicate post.author_categorizations, :exists?
+    assert_equal 2, post.author_categorizations.size
+    assert_equal 2, post.author_categorizations.to_a.size
+  end
+
   def test_create_with_conditions_hash_on_through_association
     member = members(:groucho)
     club   = member.clubs.create!
