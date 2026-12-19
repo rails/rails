@@ -106,10 +106,16 @@ module ActiveSupport
       def cleanup(options = nil)
         options = merged_options(options)
         instrument(:cleanup, nil, size: @data.size) do
+          # These coders keep expiration metadata on the stored entry.
+          stores_entries = @coder.equal?(DupCoder) || @coder.equal?(SerializerWithFallback[:passthrough])
           keys = synchronize { @data.keys }
           keys.each do |key|
-            entry = deserialize_entry(@data[key])
-            delete_entry(key, **options) if entry && entry.expired?
+            payload = synchronize { @data[key] }
+            entry = stores_entries && payload.is_a?(Entry) ? payload : deserialize_entry(payload)
+
+            if entry && entry.expired?
+              synchronize { delete_entry(key, **options) if @data[key].equal?(payload) }
+            end
           end
         end
       end

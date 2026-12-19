@@ -59,6 +59,8 @@ module ActiveSupport
       # Returns the size of the cached value. This could be less than
       # `value.bytesize` if the data is compressed.
       def bytesize
+        return @value.bytesize if compressed?
+
         case value
         when NilClass
           0
