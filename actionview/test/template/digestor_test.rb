@@ -324,6 +324,88 @@ class TemplateDigestorTest < ActionView::TestCase
     end
   end
 
+  def test_digest_skips_tracking_cached_dependencies
+    digest("messages/show")
+
+    tracked = []
+    tracker = ActionView::DependencyTracker.method(:find_dependencies)
+    warm = ActionView::DependencyTracker.stub(:find_dependencies, ->(name, *args) {
+      tracked << name
+      tracker.call(name, *args)
+    }) do
+      digest("messages/peek")
+    end
+
+    assert_equal ["messages/peek"], tracked
+    assert_equal [{ "comments/comments" => ["comments/comment"] }, "messages/message"], nested_dependencies("messages/peek")
+
+    finder.digest_cache.clear
+    assert_equal digest("messages/peek"), warm
+  end
+
+  def test_digest_expands_a_cached_partial_when_it_is_the_root
+    File.write("digestor/messages/other.html.erb", "<%# Template Dependency: comments/_comments %>")
+    digest("messages/other")
+    warm = digest("comments/_comments", dependencies: ["extra"])
+
+    finder.digest_cache.clear
+    assert_equal digest("comments/_comments", dependencies: ["extra"]), warm
+  end
+
+  def test_recursive_reference_to_the_root_takes_precedence_over_a_cached_dependency
+    digest("level/recursion")
+    warm = digest("level/_recursion", dependencies: ["extra"])
+
+    finder.digest_cache.clear
+    assert_equal digest("level/_recursion", dependencies: ["extra"]), warm
+  end
+
+  def test_cached_subtree_preserves_the_first_name_for_a_template_in_a_cycle
+    File.write("digestor/comments/other.html.erb", <<~ERB)
+      <%= render "comments/cycle_a" %>
+      <%# Template Dependency: comments/_cycle_b %>
+    ERB
+
+    # cycle_a reaches cycle_b before the explicit dependency on _cycle_b.
+    digest("comments/cycle")
+    warm = digest("comments/other")
+
+    finder.digest_cache.clear
+    assert_equal digest("comments/other"), warm
+  end
+
+  def test_leading_slash_name_inside_a_cached_subtree
+    File.write("digestor/comments/_wrap.html.erb", %(<%= render "/comments/cycle_a" %>))
+    File.write("digestor/comments/first.html.erb", %(<%= render "comments/cycle_a" %>\n<%= render "comments/wrap" %>))
+    File.write("digestor/comments/second.html.erb", %(<%= render "comments/wrap" %>\n<%= render "comments/cycle_b" %>))
+
+    digest("comments/first")
+    actual = digest("comments/second")
+
+    assert_equal ActionView::Digestor.tree("comments/second", finder).digest(finder), actual
+  end
+
+  def test_digest_cache_filled_through_another_path_set
+    File.write("digestor/comments/other.html.erb", %(<%= render "comments/cycle_a" %>\n<%# Template Dependency: comments/_cycle_b %>))
+
+    digest("comments/cycle")
+    warm = ActionView::Digestor.digest(name: "comments/other", format: :html, finder: FixtureFinder.build)
+
+    finder.digest_cache.clear
+    assert_equal digest("comments/other"), warm
+  end
+
+  def test_alternate_name_for_a_template_already_in_the_tree
+    File.write("digestor/comments/_nested.html.erb", "<%# Template Dependency: comments/_cycle_b %>")
+    File.write("digestor/comments/first.html.erb", %(<%= render "comments/cycle_a" %>\n<%= render "comments/nested" %>))
+    File.write("digestor/comments/second.html.erb", %(<%= render "comments/nested" %>\n<%= render "comments/cycle_b" %>))
+
+    digest("comments/first")
+    actual = digest("comments/second")
+
+    assert_equal ActionView::Digestor.tree("comments/second", finder).digest(finder), actual
+  end
+
   private
     def assert_logged(message)
       old_logger = ActionView::Base.logger
@@ -438,13 +520,14 @@ class DigestorRactorTest < ActiveSupport::TestCase
         { locale: [:en], formats: [:html], variants: [], handlers: [:erb] }
       )
       ActionView::Digestor.digest(name: "messages/show", format: :html, finder: finder)
+      ActionView::Digestor.digest(name: "messages/show", format: :html, finder: finder, dependencies: ["extra"])
     end
 
     finder = ActionView::LookupContext.new(
       [ActionView::FixtureResolver.new(TEMPLATES.dup)],
       { locale: [:en], formats: [:html], variants: [], handlers: [:erb] }
     )
-    digest = ActionView::Digestor.digest(name: "messages/show", format: :html, finder: finder)
+    digest = ActionView::Digestor.digest(name: "messages/show", format: :html, finder: finder, dependencies: ["extra"])
 
     assert_equal digest, digest_in_ractor
   end
