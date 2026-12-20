@@ -16,16 +16,7 @@ module ActiveRecord
         nils = values.compact!
         ranges = values.extract! { |v| v.is_a?(Range) } if values.any? { |v| v.is_a?(Range) }
 
-        values_predicate =
-          case values.length
-          when 0 then NullPredicate
-          when 1 then predicate_builder.build(attribute, values.first)
-          else Arel::Nodes::HomogeneousIn.new(values, attribute, :in)
-          end
-
-        if nils
-          values_predicate = values_predicate.or(predicate_builder.build(attribute, nil))
-        end
+        values_predicate = build_values_predicate(attribute, values, nils)
 
         if ranges.nil?
           values_predicate
@@ -39,6 +30,31 @@ module ActiveRecord
 
       private
         attr_reader :predicate_builder
+
+        def build_values_predicate(attribute, values, nils)
+          if values.empty?
+            return nils ? predicate_builder.build(attribute, nil) : NullPredicate
+          end
+
+          if values.length == 1
+            predicate = predicate_builder.build(attribute, values.first)
+            return predicate unless nils
+          end
+
+          if Type.normalized?(attribute.type_caster) && (!predicate || bound_equality?(predicate))
+            values[0] = predicate.right.value_before_type_cast if predicate
+            values << nil if nils
+            return Arel::Nodes::HomogeneousIn.new(values, attribute, :in, match_nulls: true)
+          end
+
+          predicate ||= Arel::Nodes::HomogeneousIn.new(values, attribute, :in)
+          nils ? predicate.or(predicate_builder.build(attribute, nil)) : predicate
+        end
+
+        def bound_equality?(predicate)
+          predicate.is_a?(Arel::Nodes::Equality) &&
+            (predicate.right.is_a?(Relation::QueryAttribute) || predicate.right.is_a?(ComparisonValue))
+        end
 
         module NullPredicate # :nodoc:
           def self.or(other)

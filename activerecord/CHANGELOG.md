@@ -1,3 +1,11 @@
+*   Match `NULL` rows when a value in an array condition normalizes to `nil`.
+
+    With `normalizes :name, with: ->(name) { name.presence }`,
+    `where(name: ["", "Alice"])` now finds records whose name is `NULL`
+    as well as those named Alice.
+
+    *Andy Wang*
+
 *   Clear the previous `has_one` inverse when a `belongs_to` association is
     changed to another record.
 

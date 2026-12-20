@@ -544,24 +544,22 @@ module Arel # :nodoc: all
         def visit_Arel_Nodes_HomogeneousIn(o, collector)
           collector.preparable = false
 
-          visit o.left, collector
-
-          if o.type == :in
-            collector << " IN ("
-          else
-            collector << " NOT IN ("
+          values = o.casted_values
+          if values.compact! && o.match_nulls
+            predicate = o.left.eq(nil)
+            predicate = o.left.in(o.binds(values)).or(predicate) unless values.empty?
+            return visit(o.type == :in ? predicate : predicate.invert, collector)
           end
 
-          values = o.casted_values
+          visit o.left, collector
+          collector << (o.type == :in ? " IN (" : " NOT IN (")
 
           if values.empty?
             collector << @connection.quote(nil)
           elsif o.attribute.respond_to?(:comparison_expression)
             # Comparison values need SQL around each bind, so they cannot use
             # the collector's bulk bind path.
-            binds = values.map(&o.proc_for_binds)
-            expressions = binds.map { |bind| o.attribute.comparison_expression(bind) }
-            collector = inject_join(expressions, collector, ", ")
+            collector = inject_join(o.binds(values), collector, ", ")
           else
             collector.add_binds(values, o.proc_for_binds, &bind_block)
           end
