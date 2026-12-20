@@ -26,12 +26,21 @@ module ClientBinariesHelper
       File.join(@stubbed_path, "#{command}#{RbConfig::CONFIG["EXEEXT"]}")
     end
 
-    def incompatible_mysqldump?
+    # mysqldump from MySQL 8.0 to 9.3 queries information_schema tables that
+    # MariaDB does not have. Returns the flags that let it dump a MariaDB
+    # database, or nil when no flag does.
+    def mysqldump_flags_for_mariadb
       command = ActiveRecord::ConnectionAdapters::AbstractAdapter.find_cmd(%w[mariadb-dump mysqldump])
-      return false unless command && File.basename(command, ".*") == "mysqldump"
+      return [] unless command && File.basename(command, ".*") == "mysqldump"
 
       version, status = Open3.capture2(command, "--no-defaults", "--version", err: File::NULL)
-      status.success? && version.match?(/\bVer (?:8\.\d+|9\.[0-3])\./)
+      return [] unless status.success?
+
+      case version
+      when /\bVer (?:8\.\d+|9\.[01])\./ then ["--column-statistics=0"]
+      when /\bVer 9\.[23]\./ then nil
+      else []
+      end
     end
 
     def put_on_path(*commands)

@@ -289,10 +289,9 @@ module ActiveRecord
     # Runs a real dump, since structure_load relies on it disabling foreign key checks.
     def test_structure_dump_output_disables_foreign_key_checks
       restore_path
-      # mysqldump from MySQL 8.0 to 9.3 queries information_schema tables that
-      # MariaDB does not have.
-      if ActiveRecord::Base.lease_connection.mariadb? && incompatible_mysqldump?
-        skip "mysqldump from MySQL 8.0 to 9.3 fails on MariaDB with Unknown table 'COLUMN_STATISTICS' or 'LIBRARIES' in information_schema"
+      flags = ActiveRecord::Base.lease_connection.mariadb? ? mysqldump_flags_for_mariadb : []
+      unless flags
+        skip "mysqldump from MySQL 9.2 and 9.3 fails on MariaDB with Unknown table 'LIBRARIES' in information_schema"
       end
 
       config = ARTest.config["connections"]["trilogy"]["arunit"]
@@ -300,7 +299,9 @@ module ActiveRecord
       Dir.mktmpdir do |dir|
         filename = File.join(dir, "awesome-file.sql")
 
-        ActiveRecord::Tasks::DatabaseTasks.structure_dump(config, filename)
+        with_structure_dump_flags(flags) do
+          ActiveRecord::Tasks::DatabaseTasks.structure_dump(config, filename)
+        end
 
         assert_match(/FOREIGN_KEY_CHECKS\s*=\s*0/, File.read(filename))
       end
