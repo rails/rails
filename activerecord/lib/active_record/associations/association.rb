@@ -148,6 +148,15 @@ module ActiveRecord
         record
       end
 
+      # Set the inverse association of a record the owner was just assigned to,
+      # as opposed to one loaded from the database.
+      def set_inverse_instance_from_assignment(record)
+        if inverse = inverse_association_for(record)
+          inverse.inversed_from_assignment(owner)
+        end
+        record
+      end
+
       # Remove the inverse association, if possible
       def remove_inverse_instance(record)
         if inverse = inverse_association_for(record)
@@ -163,6 +172,10 @@ module ActiveRecord
         if inversable?(record)
           self.target = record
         end
+      end
+
+      def inversed_from_assignment(record)
+        inversed_from(record)
       end
 
       # Returns the class of the target. belongs_to polymorphic overrides this to look at the
@@ -228,7 +241,7 @@ module ActiveRecord
         assigned_keys += except_from_scope_attributes.keys.map(&:to_s)
         attributes = scope_for_create.except!(*(assigned_keys - skip_assign))
         record.send(:_assign_attributes, attributes) if attributes.any?
-        set_inverse_instance(record)
+        set_inverse_instance_from_assignment(record)
       end
 
       def create(attributes = nil, &block)
