@@ -465,6 +465,18 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_encrypted_attribute EncryptedBookNormalizedSecond.create!(logo: "Book"), :logo, "book"
   end
 
+  test "queries encrypted values normalized to nil" do
+    klass = Class.new(EncryptedBook) do
+      normalizes :name, with: ->(value) { value.presence }
+    end
+    unnamed = klass.create!(name: "")
+    book = klass.create!(name: "Book")
+    books = klass.where(id: [unnamed, book]).order(:id)
+
+    assert_equal [unnamed, book], books.where(name: ["", "Book"]).to_a
+    assert_equal [unnamed], books.where(name: [""]).to_a
+  end
+
   test "encrypts attribute data" do
     assert_encrypted_attribute EncryptedBookAttribute.create!(name: "2024-01-01"), :name, Date.new(2024, 1, 1)
   end

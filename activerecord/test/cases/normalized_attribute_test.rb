@@ -108,6 +108,7 @@ class NormalizedAttributeTest < ActiveRecord::TestCase
     StringifiedNameAircraft.create!(name: "another")
 
     assert_equal StringifiedNameAircraft.where(name: "").to_sql, StringifiedNameAircraft.where(name: [nil]).to_sql
+    assert_equal "", StringifiedNameAircraft.where(name: [nil, nil]).new.name
     assert_equal [aircraft, other], StringifiedNameAircraft.where(name: [nil, "other"]).order(:id).to_a
   end
 
@@ -125,6 +126,47 @@ class NormalizedAttributeTest < ActiveRecord::TestCase
 
   test "queries nil in an array with IS NULL for normalized nil values" do
     assert_includes NormalizedAircraft.where(name: [nil, "fly"]).to_sql, "IS NULL"
+  end
+
+  test "queries array values normalized to nil with IS NULL" do
+    nameless = NormalizedAircraft.create!(name: "")
+    NormalizedAircraft.create!(name: "fly high")
+    aircraft = NormalizedAircraft.where(id: [@aircraft, nameless]).order(:id)
+
+    assert_equal [@aircraft, nameless], aircraft.where(name: ["", "fly high"]).to_a
+    assert_equal [nameless], aircraft.where(name: ["", " "]).to_a
+    assert_equal [@aircraft], aircraft.where.not(name: ["", " "]).to_a
+    assert_empty aircraft.where.not(name: ["", "fly high"]).to_a
+  end
+
+  test "combines nil and values normalized to nil into a single IS NULL" do
+    assert_equal NormalizedAircraft.where(name: nil).to_sql, NormalizedAircraft.where(name: [nil, ""]).to_sql
+    assert_equal NormalizedAircraft.where.not(name: nil).to_sql, NormalizedAircraft.where.not(name: [nil, ""]).to_sql
+    assert_equal 1, NormalizedAircraft.where(name: [nil, "", "fly high"]).to_sql.scan("IS NULL").size
+  end
+
+  test "preserves a subquery alongside nil on a normalized attribute" do
+    nameless = NormalizedAircraft.create!(name: nil)
+    names = Aircraft.where(id: @aircraft).select(:name)
+    aircraft = NormalizedAircraft.where(id: [@aircraft, nameless])
+
+    assert_equal [@aircraft, nameless], aircraft.where(name: [nil, names]).order(:id).to_a
+  end
+
+  test "preserves a bound value alongside nil on a normalized attribute" do
+    name = +"fly high"
+    relation = NormalizedAircraft.where(name: [nil, name])
+    name.clear
+
+    assert_empty relation.where_values_hash
+    assert_equal [@aircraft], relation.to_a
+  end
+
+  test "does not treat values normalized out of range in an array as nil" do
+    relation = ScaledWheelsAircraft.where(wheels_count: [2**24, 2**25])
+
+    assert_not_includes relation.to_sql, "IS NULL"
+    assert_empty relation.to_a
   end
 
   test "normalizes json attribute changed in place after loading from database" do
