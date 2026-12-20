@@ -10,8 +10,8 @@ module ActiveRecord
       end
 
       def call(attribute, value)
-        begin_bind = predicate_builder.build_bind_attribute(attribute, value.begin)
-        end_bind = predicate_builder.build_bind_attribute(attribute, value.end)
+        begin_bind = predicate_builder.build_bind_attribute(attribute, value.begin) unless value.begin.nil?
+        end_bind = predicate_builder.build_bind_attribute(attribute, value.end) unless value.end.nil?
         attribute.between(RangeWithBinds.new(begin_bind, end_bind, value.exclude_end?))
       end
 
