@@ -111,6 +111,15 @@ module ActiveRecord
         end
       end
 
+      # Splits into the predicates only on `table` and the others, such as the
+      # ones on other tables or SQL strings.
+      def partition_by_table(table)
+        others, own = predicates.partition do |node|
+          !node.eql?("") && !Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+        end
+        [WhereClause.new(own), WhereClause.new(others)]
+      end
+
       def extract_attributes
         attrs = []
         each_attributes { |attr, _| attrs << attr }
