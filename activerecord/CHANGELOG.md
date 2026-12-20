@@ -1,3 +1,29 @@
+*   Fix `becomes` to read and write attributes with the types of the new class.
+
+    The record returned by `becomes` shares its attributes with the original
+    one, and kept the original class's attribute types, so a type declared only
+    in the new class was ignored when saving:
+
+    ```ruby
+    class EncryptedUser < ActiveRecord::Base
+      self.table_name = "users"
+      encrypts :email
+    end
+
+    user.becomes(EncryptedUser).update!(email: "david@example.com")
+    # The email was saved in plain text.
+    ```
+
+    Attributes whose type differs between the two classes are now cast and
+    serialized with the new class's types, while still shared with the
+    original record. So reading an attribute the new class encrypts, but that
+    is not encrypted yet, needs `support_unencrypted_data`, as it does on a
+    record of the new class.
+
+    Fixes #49009.
+
+    *Ryuta Kamizono*
+
 *   Allow `where.associated` and `where.missing` to take a block, which narrows
     the subquery they match the association with.
 

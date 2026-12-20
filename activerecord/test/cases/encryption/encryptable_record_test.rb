@@ -186,6 +186,13 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_equal "Dune", book.name
   end
 
+  test "encrypts the attributes of an unencrypted record that becomes an encrypted one" do
+    book = UnencryptedBook.create!(name: "Dune").becomes(EncryptedBook)
+    book.update!(name: "Children of Dune")
+
+    assert_encrypted_attribute(book, :name, "Children of Dune")
+  end
+
   test "encryption errors when saving records will raise the error and don't save anything" do
     assert_no_changes -> { BookThatWillFailToEncryptName.count } do
       assert_raises ActiveRecord::Encryption::Errors::Encryption do
@@ -207,7 +214,7 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
   end
 
   test "can't modify encrypted attributes when frozen_encryption is true" do
-    post = posts(:welcome).becomes(EncryptedPost)
+    post = EncryptedPost.create!(title: "The Starfleet is here!", body: "take cover!")
     post.title = "Some new title"
     assert_predicate post, :valid?
 
