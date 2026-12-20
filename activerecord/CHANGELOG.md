@@ -1,3 +1,22 @@
+*   Clear the previous `has_one` inverse when a `belongs_to` association is
+    changed to another record.
+
+    Previously the old owner kept returning the record from its `has_one`
+    association, as only assigning `nil` cleared the inverse:
+
+    ```ruby
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    post = jimmy.create_post!(title: "The silly medallion", body: "")
+
+    post.update!(author: david)
+    jimmy.post # => nil (was post)
+    ```
+
+    Fixes #43096.
+
+    *Jacopo Beschi*, *Ryuta Kamizono*
+
 *   Read a `has_one :through` association of a new record from the records it
     was built with.
 
