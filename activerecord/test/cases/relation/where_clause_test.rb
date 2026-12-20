@@ -318,6 +318,16 @@ class ActiveRecord::Relation
       assert_equal({ "id" => 1 }, where_clause.to_h(table.name))
     end
 
+    test "references_other_tables?" do
+      other_table = Arel::Table.new(name: "other")
+
+      assert_not WhereClause.empty.references_other_tables?(table)
+      assert_not WhereClause.new([""]).references_other_tables?(table)
+      assert_not WhereClause.new([table["id"].eq(bind_param(1))]).references_other_tables?(table)
+      assert WhereClause.new([other_table["id"].eq(bind_param(1))]).references_other_tables?(table)
+      assert WhereClause.new([table["id"].eq(bind_param(1)), Arel.sql("other.id = 1")]).references_other_tables?(table)
+    end
+
     private
       def table
         Arel::Table.new(name: "table")
