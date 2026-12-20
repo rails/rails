@@ -1,3 +1,27 @@
+*   Read a `has_one :through` association of a new record from the records it
+    was built with.
+
+    A new owner can't load the association from the database, so it used to
+    return `nil` even when the through record and its target were assigned:
+
+    ```ruby
+    class Member < ActiveRecord::Base
+      has_one :current_membership
+      has_one :club, through: :current_membership
+    end
+
+    club = Club.new
+    member = Member.new(current_membership: CurrentMembership.new(club: club))
+    member.club # => club, previously nil
+    ```
+
+    This applies only when no association in the chain has a scope, since
+    conditions can't be checked in memory.
+
+    Fixes #42387.
+
+    *Jacopo Beschi*, *Ryuta Kamizono*
+
 *   `bin/rails dbconsole` looks for `mariadb` before `mysql`, and no longer
     looks for `mysql5`.
 
