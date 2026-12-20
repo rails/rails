@@ -487,6 +487,88 @@ class ShareLockTest < ActiveSupport::TestCase
     end
   end
 
+  def test_yield_shares_block_share_wakes_waiting_sharers
+    entered_yield = Concurrent::CountDownLatch.new
+    release_yield = Concurrent::CountDownLatch.new
+    release_outer = Concurrent::CountDownLatch.new
+
+    yielding_thread = Thread.new do
+      @lock.sharing do
+        @lock.yield_shares(block_share: true) do
+          entered_yield.count_down
+          release_yield.wait
+        end
+        release_outer.wait
+      end
+    end
+
+    entered_yield.wait
+
+    waiting_sharer = Thread.new do
+      @lock.sharing { }
+    end
+
+    assert_threads_stuck waiting_sharer
+
+    release_yield.count_down
+    assert_threads_not_stuck waiting_sharer
+  ensure
+    release_yield.count_down
+    release_outer.count_down
+    yielding_thread&.join
+    waiting_sharer&.join
+  end
+
+  def test_aborted_start_exclusive_wakes_waiting_sharers
+    aborted = Concurrent::CountDownLatch.new
+    release_upgrading = Concurrent::CountDownLatch.new
+
+    with_thread_waiting_in_lock_section(:sharing) do
+      upgrading_thread = Thread.new do
+        @lock.sharing do
+          @lock.start_exclusive(purpose: :unload, compatible: [:unload])
+        rescue RuntimeError
+          aborted.count_down
+          release_upgrading.wait
+        end
+      end
+
+      loop do
+        sleeper = nil
+        @lock.raw_state { |state| sleeper = state.dig(upgrading_thread, :sleeper) }
+        break if sleeper == :start_exclusive
+        sleep 0.005
+      end
+
+      waiting_sharer = Thread.new do
+        @lock.sharing { }
+      end
+
+      assert_threads_stuck waiting_sharer
+
+      upgrading_thread.raise(RuntimeError, "aborted")
+      aborted.wait
+
+      assert_threads_not_stuck waiting_sharer
+    ensure
+      release_upgrading.count_down
+      upgrading_thread&.join
+      waiting_sharer&.join
+    end
+  end
+
+  def test_yield_shares_preserves_shares_acquired_inside_block
+    @lock.start_sharing
+    @lock.yield_shares do
+      @lock.start_sharing
+    end
+
+    @lock.stop_sharing
+    assert_nil Thread.new { @lock.exclusive(no_wait: true) { :acquired } }.value
+  ensure
+    @lock.stop_sharing
+  end
+
   private
     module CustomAssertions
       SUFFICIENT_TIMEOUT = 0.2
