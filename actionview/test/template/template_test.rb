@@ -61,6 +61,10 @@ class TestERBTemplate < ActiveSupport::TestCase
     ActionView::Template.new(body.dup, "hello template", details.delete(:handler) || ERBHandler, virtual_path: "hello", **details)
   end
 
+  def new_inline_template(body = "<%= hello %>")
+    ActionView::Template::Inline.new(body.dup, "inline template", ERBHandler, format: :html, locals: [])
+  end
+
   def render(implicit_locals: [], **locals)
     @template.render(@context, locals, implicit_locals: implicit_locals)
   end
@@ -97,6 +101,33 @@ class TestERBTemplate < ActiveSupport::TestCase
   def test_basic_template
     @template = new_template
     assert_equal "Hello", render
+  end
+
+  def test_inline_template_reuses_the_method_name_of_a_collected_one
+    template = new_inline_template
+    assert_equal "Hello", template.render(@context, {})
+    method_name, mod = template.method_name, @context.compiled_method_container
+    assert mod.method_defined?(method_name)
+
+    ActionView::Template::Inline::MethodNames.clear
+    # What runs once the template is garbage collected.
+    ActionView::Template::Inline::Finalizer[method_name, mod].call
+
+    assert_not mod.method_defined?(method_name)
+    assert_equal method_name, new_inline_template.method_name
+  end
+
+  def test_rendering_inline_templates_does_not_create_a_symbol_each_time
+    GC.start
+    symbols = Symbol.all_symbols.size
+
+    100.times do |i|
+      new_inline_template.render(@context, {})
+      GC.start if i % 10 == 0
+    end
+    GC.start
+
+    assert_operator Symbol.all_symbols.size - symbols, :<, 50
   end
 
   def test_method_name_predicate_matches_every_method_name
