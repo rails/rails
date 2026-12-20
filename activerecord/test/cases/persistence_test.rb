@@ -656,6 +656,95 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_equal "David", developer.name
   end
 
+  class ReversedString < ActiveRecord::Type::Value
+    def serialize(value)
+      value&.reverse
+    end
+
+    def deserialize(value)
+      value&.reverse
+    end
+  end
+
+  class ReversedTitleTopic < ActiveRecord::Base
+    self.table_name = "topics"
+    self.inheritance_column = nil
+
+    attribute :title, ReversedString.new
+  end
+
+  def test_becomes_reads_attributes_with_the_types_of_the_new_class
+    topic = Topic.create!(title: "elppa")
+
+    reversed = topic.becomes(ReversedTitleTopic)
+
+    assert_equal "apple", reversed.title
+    assert_equal "elppa", topic.title
+    assert_equal "apple", reversed.attributes["title"]
+  end
+
+  def test_becomes_writes_attributes_with_the_types_of_the_new_class
+    topic = topics(:first)
+
+    reversed = topic.becomes(ReversedTitleTopic)
+    reversed.title = "apple"
+
+    assert_equal "apple", topic.title
+    assert_equal ["title"], reversed.changed
+
+    reversed.save!
+
+    assert_equal "apple", reversed.title
+    assert_not_predicate reversed, :changed?
+    assert_equal "elppa", Topic.find(topic.id).title
+    assert_equal "apple", ReversedTitleTopic.find(topic.id).title
+  end
+
+  class JsonContentTopic < ActiveRecord::Base
+    self.table_name = "topics"
+    self.inheritance_column = nil
+
+    attribute :content, :json
+  end
+
+  def test_becomes_dup_keeps_in_place_changes_with_the_types_of_the_new_class
+    json = ReversedTitleTopic.create!(content: '{"a":1}').becomes(JsonContentTopic)
+    json.content["b"] = 2
+
+    assert_equal({ "a" => 1, "b" => 2 }, json.dup.content)
+  end
+
+  def test_becomes_clone_keeps_in_place_changes_with_the_types_of_the_new_class
+    json = ReversedTitleTopic.create!(content: '{"a":1}').becomes(JsonContentTopic)
+    json.content["b"] = 2
+    frozen = json.clone.freeze
+
+    json.content = { "c" => 3 }
+    json.content
+
+    assert_equal({ "a" => 1, "b" => 2 }, frozen.content)
+  end
+
+  def test_becomes_saves_in_place_changes_with_the_types_of_the_new_class
+    topic = ReversedTitleTopic.create!(content: '{"a":1}')
+    assert_not_predicate topic, :changed?
+
+    json = topic.becomes(JsonContentTopic)
+    json.content["b"] = 2
+
+    assert_equal ["content"], json.changed
+    json.save!
+    assert_equal({ "a" => 1, "b" => 2 }, JsonContentTopic.find(topic.id).content)
+  end
+
+  def test_becomes_inserts_attributes_with_the_types_of_the_new_class
+    reversed = Topic.new(title: "apple").becomes(ReversedTitleTopic)
+    reversed.save!
+
+    assert_equal "elppa", Topic.find(reversed.id).title
+    assert_equal "apple", ReversedTitleTopic.find(reversed.id).title
+  end
+
   def test_becomes_same_class_makes_clone
     original = Company.new(name: "GrowingCompany")
     clone = original.becomes(Company)

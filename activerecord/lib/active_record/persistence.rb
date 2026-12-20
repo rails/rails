@@ -496,13 +496,15 @@ module ActiveRecord
       return clone if self.class == klass
 
       became = klass.allocate
+      types = self.class.attribute_types
+      retyped = klass.attribute_types.reject { |name, type| types.fetch(name, type) == type }
 
       became.send(:initialize) do |becoming|
         becoming.instance_variable_set(
           :@attributes,
-          ActiveModel::ReindexedAttributeSet.new(@attributes, becoming.instance_variable_get(:@attributes))
+          ActiveModel::ReindexedAttributeSet.new(@attributes, becoming.instance_variable_get(:@attributes), retyped)
         )
-        becoming.instance_variable_set(:@mutations_from_database, @mutations_from_database ||= nil)
+        becoming.instance_variable_set(:@mutations_from_database, @mutations_from_database ||= nil) if retyped.empty?
         becoming.instance_variable_set(:@new_record, new_record?)
         becoming.instance_variable_set(:@previously_new_record, previously_new_record?)
         becoming.instance_variable_set(:@destroyed, destroyed?)
