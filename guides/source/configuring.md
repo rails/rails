@@ -1931,15 +1931,27 @@ warning, or neither.
 #### `config.active_record.database_cli`
 
 Controls which CLI tool will be used for accessing the database when running `bin/rails dbconsole`. By default
-the standard tool for the database will be used (e.g. `psql` for PostgreSQL and `mysql` for MySQL). The option
-takes a hash which specifies the tool per-database system, and an array can be used where fallback options are
-required:
+the standard tool for the database will be used: `psql` for PostgreSQL, `sqlite3` for SQLite, and, for MySQL and
+MariaDB, `mariadb` when it is on the `PATH` and `mysql` otherwise. The option takes a hash which specifies the tool
+per-database system, and an array can be used where fallback options are required. The hash replaces the default,
+so it should list every database system the application uses:
 
 ```ruby
 # config/application.rb
 
-config.active_record.database_cli = { postgresql: "pgcli", mysql: %w[ mycli mysql ] }
+config.active_record.database_cli = { postgresql: "pgcli", mysql: %w[ mycli mysql ], sqlite: "sqlite3" }
 ```
+
+On a machine that has both MariaDB's `mariadb` and MySQL's `mysql`, `bin/rails dbconsole` runs `mariadb`, which
+takes some options from `config/database.yml` differently:
+
+* With `sslca` or `sslcapath` (`ssl_ca` or `ssl_capath` for Trilogy) set and no `ssl_mode`, `mysql` refuses a server
+  that offers no TLS, and `mariadb` 10.6 and 10.11 connect to it in plaintext.
+* With `port` set and no `socket`, and `host` set to `localhost` or not set, `mysql` connects through the Unix socket,
+  and `mariadb` connects to that port over TCP.
+
+To run `mysql` first, set `mysql: %w[ mysql mariadb ]`. The structure dump and load choose their client with
+[`ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client`](#activerecord-tasks-databasetasks-mysql-structure-client).
 
 #### `config.active_record.use_legacy_signed_id_verifier`
 
