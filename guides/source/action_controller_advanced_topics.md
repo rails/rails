@@ -314,9 +314,9 @@ class ClientsController < ApplicationController
 end
 ```
 
-The file will be read and streamed at 4 kB at a time by default, to avoid loading
-the entire file into memory at once. You can turn off streaming with the
-`:stream` option or adjust the block size with the `:buffer_size` option.
+The file will be read and streamed 16 kB at a time, to avoid loading the entire
+file into memory at once. If the `Rack::Sendfile` middleware is configured, the
+web server sends the file instead (for example via `X-Sendfile`).
 
 If `:type` is not specified, it will be guessed from the file extension
 specified in `:filename`. If the content-type is not registered for the
