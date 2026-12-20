@@ -305,7 +305,6 @@ module ActiveRecord
         end
 
         def through_records_for(record)
-          ensure_mutable
           candidates = Array.wrap(through_association.target)
           if record.new_record?
             attributes = construct_join_attributes(record)
@@ -314,31 +313,62 @@ module ActiveRecord
             end
           else
             route = reflection.source_association_route
-            fixed_values = if options[:source_type]
-              { source_reflection.foreign_type => options[:source_type] }
-            else
-              route.origin_fixed_values
-            end
+            fixed_values = through_record_conditions(route)
             route.each_matching_origin(candidates, record).find_all do |candidate|
               fixed_values.all? { |column, value| candidate.read_attr(column) == value }
             end
           end
         end
 
-        def delete_through_records(records)
-          records.each do |record|
-            through_records = through_records_for(record)
+        def through_record_conditions(route)
+          return route.origin_fixed_values unless options[:source_type]
 
-            if through_reflection.collection?
-              through_records.each { |r| through_association.target.delete(r) }
-            else
-              if through_records.include?(through_association.target)
-                through_association.target = nil
+          { source_reflection.foreign_type => options[:source_type] }
+        end
+
+        def delete_through_records(records)
+          return records if records.empty?
+          ensure_mutable
+
+          if through_reflection.collection?
+            candidates = through_association.target
+            unless candidates.empty?
+              unless records.size > 1 && delete_through_records_in_bulk(records, candidates)
+                records.each do |record|
+                  through_records_for(record).each { |r| candidates.delete(r) }
+                end
               end
             end
-
-            @through_records&.delete(record)
+          elsif through_association.target
+            records.each do |record|
+              if through_records_for(record).include?(through_association.target)
+                through_association.target = nil
+                break
+              end
+            end
           end
+
+          records.each { |record| @through_records.delete(record) } if @through_records
+          records
+        end
+
+        def delete_through_records_in_bulk(records, candidates)
+          return false if records.any?(&:new_record?)
+
+          route = reflection.source_association_route
+          matched = route.matching_origins(candidates, records)
+          return false unless matched
+
+          fixed_values = through_record_conditions(route)
+          matches = Set.new
+          matched.each do |candidate|
+            if fixed_values.empty? || fixed_values.all? { |column, value| candidate.read_attr(column) == value }
+              matches << candidate
+            end
+          end
+
+          candidates.delete_if { |candidate| matches.include?(candidate) } unless matches.empty?
+          true
         end
 
         def find_target(async: false)

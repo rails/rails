@@ -258,6 +258,34 @@ module ActiveRecord
       end
     end
 
+    def matching_origins(origins, destinations)
+      return [] if origins.empty? || destinations.empty?
+
+      # A single pair of normalizers only applies to one pair of classes.
+      origin_class = origins.first.class
+      destination_class = destinations.first.class
+      origin_normalizers, destination_normalizers = match_normalizers(
+        origin_class: origin_class, destination_class: destination_class
+      )
+
+      keys = Set.new
+      destinations.each do |destination|
+        return nil unless destination.instance_of?(destination_class)
+        key = destination_key.value_of(destination, destination_normalizers)
+        return nil unless indexable_key?(key)
+        keys << key
+      end
+
+      matches = []
+      origins.each do |origin|
+        return nil unless origin.instance_of?(origin_class)
+        key = origin_key.value_of(origin, origin_normalizers)
+        return nil unless indexable_key?(key)
+        matches << origin if keys.include?(key)
+      end
+      matches
+    end
+
     def origin_reference_complete?(origin)
       _reference_origin_key.all? { |column| !origin._read_attribute(column).nil? }
     end
@@ -328,6 +356,15 @@ module ActiveRecord
 
       def pairs_for(origin_key, destination_key)
         origin_key.zip(destination_key).map!(&:freeze).freeze if origin_key && destination_key
+      end
+
+      # Set membership must agree with the == comparison used by each_matching_origin.
+      def indexable_key?(key)
+        indexable_scalar_key?(key) || (key.instance_of?(Array) && key.all? { |part| indexable_scalar_key?(part) })
+      end
+
+      def indexable_scalar_key?(value)
+        value.instance_of?(Integer) || value.instance_of?(String) || value.nil?
       end
   end
 

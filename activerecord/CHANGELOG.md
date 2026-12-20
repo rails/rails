@@ -1,3 +1,11 @@
+*   Speed up bulk deletion from loaded `has_many :through` associations.
+
+    Deleting multiple records from a loaded `has_many :through` association
+    previously scanned the cached join records for each deleted target. The
+    matching join records are now indexed by key and removed in a single pass.
+
+    *Daniele Pestilli*
+
 *   Fix the size in the collection cache version with `distinct`.
 
     The rows were counted before `DISTINCT` merged them unless the relation was
