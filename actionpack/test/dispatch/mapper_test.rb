@@ -46,6 +46,19 @@ module ActionDispatch
         end
       end
 
+      def test_passing_via_to_a_verb_helper_is_deprecated
+        fakeset = FakeSet.new
+        mapper = Mapper.new fakeset
+
+        [:get, :post, :patch, :put, :delete, :query, :options, :connect].each do |verb|
+          assert_deprecated(/Passing `via:` to `#{verb}` is deprecated/, ActionDispatch.deprecator) do
+            mapper.public_send verb, "/#{verb}", to: "posts#index", via: [:get, :post]
+          end
+        end
+
+        assert_equal %w[GET POST PATCH PUT DELETE QUERY OPTIONS GET|CONNECT], fakeset.routes.map(&:verb)
+      end
+
       def test_blows_up_without_via
         fakeset = FakeSet.new
         mapper = Mapper.new fakeset

@@ -674,6 +674,7 @@ module ActionDispatch
         #
         #     get 'bacon', to: 'food#bacon'
         def get(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
+          deprecate_via(:get, mapping)
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :get, &block)
           self
         end
@@ -683,6 +684,7 @@ module ActionDispatch
         #
         #     post 'bacon', to: 'food#bacon'
         def post(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
+          deprecate_via(:post, mapping)
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :post, &block)
           self
         end
@@ -692,6 +694,7 @@ module ActionDispatch
         #
         #     patch 'bacon', to: 'food#bacon'
         def patch(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
+          deprecate_via(:patch, mapping)
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :patch, &block)
           self
         end
@@ -701,6 +704,7 @@ module ActionDispatch
         #
         #     put 'bacon', to: 'food#bacon'
         def put(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
+          deprecate_via(:put, mapping)
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :put, &block)
           self
         end
@@ -710,6 +714,7 @@ module ActionDispatch
         #
         #     delete 'broccoli', to: 'food#broccoli'
         def delete(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
+          deprecate_via(:delete, mapping)
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :delete, &block)
           self
         end
@@ -721,6 +726,7 @@ module ActionDispatch
         #
         #     query 'bacon', to: 'food#bacon'
         def query(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
+          deprecate_via(:query, mapping)
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :query, &block)
           self
         end
@@ -730,6 +736,7 @@ module ActionDispatch
         #
         #     options 'carrots', to: 'food#carrots'
         def options(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: false, format: false, path: nil, internal: nil, **mapping, &block)
+          deprecate_via(:options, mapping)
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :options, &block)
           self
         end
@@ -741,9 +748,21 @@ module ActionDispatch
         #
         #     connect 'live', to: 'live#index'
         def connect(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: false, format: false, path: nil, internal: nil, **mapping, &block)
+          deprecate_via(:connect, mapping)
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: [:get, :connect], &block)
           self
         end
+
+        private
+          def deprecate_via(verb, mapping)
+            return unless mapping.key?(:via)
+
+            ActionDispatch.deprecator.warn(<<~MSG.squish)
+              Passing `via:` to `#{verb}` is deprecated and will raise an ArgumentError
+              in Rails 8.3. It has no effect, since `#{verb}` always uses its own verb.
+              Use `match` with `via:` to accept several verbs.
+            MSG
+          end
       end
 
       # You may wish to organize groups of controllers under a namespace. Most

@@ -1,3 +1,14 @@
+*   Deprecate passing `via:` to a route verb method such as `get`.
+
+    `get "photos", to: "photos#index", via: [:get, :post]` draws a GET route
+    only, since `get` always uses `via: :get`, and the POST route is silently
+    missing. Passing `via:` to `get`, `post`, `patch`, `put`, `delete`,
+    `query`, `options`, or `connect` now emits a deprecation warning, and
+    will raise an `ArgumentError` in Rails 8.3. Use `match` to accept several
+    verbs.
+
+    *Vikash Agarwal*
+
 *   Only redirect to a path on the same host from `ActionDispatch::ActionableExceptions`.
 
     The middleware accepted any `http` or `https` URL, as well as
