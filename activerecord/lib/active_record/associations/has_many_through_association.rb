@@ -203,7 +203,6 @@ module ActiveRecord
         end
 
         def through_records_for(record)
-          ensure_mutable
           candidates = Array.wrap(through_association.target)
           if record.new_record?
             attributes = construct_join_attributes(record)
@@ -212,31 +211,82 @@ module ActiveRecord
             end
           else
             route = reflection.source_association_route
-            fixed_values = if options[:source_type]
-              { source_reflection.foreign_type => options[:source_type] }
-            else
-              route.origin_fixed_values
-            end
+            fixed_values = through_record_conditions(route)
             route.each_matching_origin(candidates, record).find_all do |candidate|
               fixed_values.all? { |column, value| candidate.read_attr(column) == value }
             end
           end
         end
 
-        def delete_through_records(records)
-          records.each do |record|
-            through_records = through_records_for(record)
+        def through_record_conditions(route)
+          return route.origin_fixed_values unless options[:source_type]
 
-            if through_reflection.collection?
-              through_records.each { |r| through_association.target.delete(r) }
-            else
-              if through_records.include?(through_association.target)
-                through_association.target = nil
+          { source_reflection.foreign_type => options[:source_type] }
+        end
+
+        def delete_through_records(records)
+          return records if records.empty?
+          ensure_mutable
+
+          unless records.size > 1 && through_reflection.collection? && delete_through_records_in_bulk(records)
+            records.each do |record|
+              through_records = through_records_for(record)
+
+              if through_reflection.collection?
+                through_records.each { |r| through_association.target.delete(r) }
+              else
+                if through_records.include?(through_association.target)
+                  through_association.target = nil
+                end
               end
             end
-
-            @through_records&.delete(record)
           end
+
+          records.each { |record| @through_records.delete(record) } if @through_records
+          records
+        end
+
+        def delete_through_records_in_bulk(records)
+          return false if records.any?(&:new_record?)
+
+          candidates = through_association.target
+          return true if candidates.empty?
+
+          # A single pair of normalizers only applies to one pair of classes.
+          route = reflection.source_association_route
+          origin_class = candidates.first.class
+          destination_class = records.first.class
+          origin_normalizers, destination_normalizers = route.match_normalizers(
+            origin_class: origin_class, destination_class: destination_class
+          )
+
+          keys = Set.new
+          records.each do |record|
+            return false unless record.instance_of?(destination_class)
+            key = route.destination_key.value_of(record, destination_normalizers)
+            return false unless indexable_key?(key)
+            keys << key
+          end
+
+          fixed_values = through_record_conditions(route)
+          matches = Set.new
+          candidates.each do |candidate|
+            return false unless candidate.instance_of?(origin_class)
+            key = route.origin_key.value_of(candidate, origin_normalizers)
+            return false unless indexable_key?(key)
+            if keys.include?(key) && fixed_values.all? { |column, value| candidate.read_attr(column) == value }
+              matches << candidate
+            end
+          end
+
+          candidates.delete_if { |candidate| matches.include?(candidate) } unless matches.empty?
+          true
+        end
+
+        # Set membership must agree with the == comparison used by the route.
+        def indexable_key?(key)
+          key.instance_of?(Integer) || key.instance_of?(String) || key.nil? ||
+            (key.instance_of?(Array) && key.all? { |part| part.instance_of?(Integer) || part.instance_of?(String) || part.nil? })
         end
 
         def find_target(async: false)
