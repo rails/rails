@@ -1788,6 +1788,36 @@ module ApplicationTests
       assert_equal "all", last_response.body
     end
 
+    test "config.action_dispatch.show_exceptions raises when set to false" do
+      add_to_config "config.action_dispatch.show_exceptions = false"
+
+      error = assert_raises(ArgumentError) do
+        app "development"
+      end
+
+      assert_equal "Setting config.action_dispatch.show_exceptions to false is no longer supported. Use :none instead.", error.message
+    end
+
+    test "config.action_dispatch.show_exceptions raises when set to true" do
+      add_to_config "config.action_dispatch.show_exceptions = true"
+
+      error = assert_raises(ArgumentError) do
+        app "development"
+      end
+
+      assert_equal "Setting config.action_dispatch.show_exceptions to true is no longer supported. Use :all instead.", error.message
+    end
+
+    test "config.action_dispatch.show_exceptions raises for an unrecognized value" do
+      add_to_config "config.action_dispatch.show_exceptions = :rescueable"
+
+      error = assert_raises(ArgumentError) do
+        app "development"
+      end
+
+      assert_equal "Unrecognized value for config.action_dispatch.show_exceptions: :rescueable. Use :all, :rescuable, or :none.", error.message
+    end
+
     test "config.action_controller.wrap_parameters is set in ActionController::Base" do
       app_file "config/initializers/wrap_parameters.rb", <<-RUBY
         ActionController::Base.wrap_parameters format: [:json]

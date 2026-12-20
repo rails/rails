@@ -2853,6 +2853,8 @@ Setting the value to `:none` configures Action Pack to raise all exceptions.
 * `:rescuable` - render error pages for exceptions declared by [`config.action_dispatch.rescue_responses`](/configuring.html#config-action-dispatch-rescue-responses)
 * `:none` - raise all exceptions
 
+Any other value, including `true` and `false`, raises an `ArgumentError` when the application boots.
+
 | Starting with version | The default value is  |
 | --------------------- | --------------------- |
 | (original)            | `true`                |
