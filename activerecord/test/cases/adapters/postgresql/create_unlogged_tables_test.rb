@@ -21,12 +21,43 @@ class UnloggedTablesTest < ActiveRecord::PostgreSQLTestCase
   def setup
     @previous_unlogged_tables = ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables
     @connection = ActiveRecord::Base.lease_connection
-    ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = false
+    set_create_unlogged_tables(false)
   end
 
   teardown do
     @connection.drop_table TABLE_NAME, if_exists: true
-    ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = @previous_unlogged_tables
+    set_create_unlogged_tables(@previous_unlogged_tables)
+  end
+
+  def test_setting_create_unlogged_tables_to_true_is_deprecated
+    message = /create_unlogged_tables` is deprecated and will be removed in Rails 8\.3\. .*`unlogged: true`.*`synchronous_commit: "off"`.*Use it only for the test database/
+    assert_deprecated(message, ActiveRecord.deprecator) do
+      ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = true
+    end
+  end
+
+  def test_setting_create_unlogged_tables_to_nil_is_deprecated
+    assert_deprecated(/create_unlogged_tables` is deprecated/, ActiveRecord.deprecator) do
+      ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = nil
+    end
+  end
+
+  def test_reading_create_unlogged_tables_is_not_deprecated
+    assert_not_deprecated(ActiveRecord.deprecator) do
+      ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables
+    end
+  end
+
+  def test_setting_create_unlogged_tables_to_false_is_deprecated
+    assert_deprecated(/create_unlogged_tables` is deprecated/, ActiveRecord.deprecator) do
+      ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = false
+    end
+  end
+
+  def test_with_create_unlogged_tables_true_is_deprecated
+    assert_deprecated(/create_unlogged_tables` is deprecated/, ActiveRecord.deprecator) do
+      ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.with(create_unlogged_tables: true) { }
+    end
   end
 
   def test_logged_by_default
@@ -36,7 +67,7 @@ class UnloggedTablesTest < ActiveRecord::PostgreSQLTestCase
   end
 
   def test_unlogged_in_test_environment_when_unlogged_setting_enabled
-    ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = true
+    set_create_unlogged_tables(true)
 
     @connection.create_table(TABLE_NAME) do |t|
     end
@@ -44,7 +75,7 @@ class UnloggedTablesTest < ActiveRecord::PostgreSQLTestCase
   end
 
   def test_not_included_in_schema_dump
-    ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = true
+    set_create_unlogged_tables(true)
 
     @connection.create_table(TABLE_NAME) do |t|
     end
@@ -58,7 +89,7 @@ class UnloggedTablesTest < ActiveRecord::PostgreSQLTestCase
   end
 
   def test_unlogged_option_false_does_not_override_unlogged_setting
-    ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.with(create_unlogged_tables: true) do
+    with_create_unlogged_tables(true) do
       @connection.create_table(TABLE_NAME, unlogged: false) do |t|
       end
     end
@@ -108,7 +139,7 @@ class UnloggedTablesTest < ActiveRecord::PostgreSQLTestCase
   def test_logged_table_not_dumped_as_logged_when_unlogged_setting_enabled
     @connection.create_table(TABLE_NAME) do |t|
     end
-    ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.with(create_unlogged_tables: true) do
+    with_create_unlogged_tables(true) do
       assert_no_match(/unlogged/i, dump_table_schema(TABLE_NAME))
     end
   end
@@ -117,7 +148,7 @@ class UnloggedTablesTest < ActiveRecord::PostgreSQLTestCase
     @connection.create_table(TABLE_NAME) do |t|
     end
 
-    ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = true
+    set_create_unlogged_tables(true)
 
     @connection.change_table(TABLE_NAME) do |t|
       t.column :name, :string
@@ -126,7 +157,7 @@ class UnloggedTablesTest < ActiveRecord::PostgreSQLTestCase
   end
 
   def test_gracefully_handles_temporary_tables
-    ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = true
+    set_create_unlogged_tables(true)
 
     @connection.create_table(TABLE_NAME, temporary: true) do |t|
     end
@@ -137,4 +168,17 @@ class UnloggedTablesTest < ActiveRecord::PostgreSQLTestCase
     # a PostgreSQL error.
     assert_equal @connection.execute(LOGGED_QUERY).first[LOGGED_FIELD], TEMPORARY
   end
+
+  private
+    def set_create_unlogged_tables(value)
+      ActiveRecord.deprecator.silence do
+        ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = value
+      end
+    end
+
+    def with_create_unlogged_tables(value, &block)
+      ActiveRecord.deprecator.silence do
+        ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.with(create_unlogged_tables: value, &block)
+      end
+    end
 end

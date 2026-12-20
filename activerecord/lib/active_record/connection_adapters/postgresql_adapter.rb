@@ -113,18 +113,34 @@ module ActiveRecord
       # data in the PostgreSQL Write-Ahead Log. This can make the tables faster,
       # but significantly increases the risk of data loss if the database
       # crashes. As a result, this should not be used in production
-      # environments. If you would like all created tables to be unlogged in
-      # the test environment you can add the following to your test.rb file:
+      # environments.
       #
-      # ```
-      # ActiveSupport.on_load(:active_record_postgresqladapter) do
-      #   self.create_unlogged_tables = true
-      # end
-      # ```
+      # This setting is deprecated. To create unlogged tables, pass
+      # `unlogged: true` to `create_table` instead.
       #
-      # To create individual unlogged tables, pass `unlogged: true` to
-      # `create_table` instead.
+      # If you enabled it only to make tests faster, you can set
+      # `synchronous_commit` to `off` through `variables` in the `test`
+      # environment of `config/database.yml`. Use it only for the test database:
+      # if the database server crashes, transactions that were reported as
+      # committed can be lost.
       class_attribute :create_unlogged_tables, default: false
+
+      module DeprecatedCreateUnloggedTables # :nodoc:
+        def create_unlogged_tables=(value)
+          ActiveRecord.deprecator.warn(<<~MSG.squish)
+            `ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables`
+            is deprecated and will be removed in Rails 8.3. To create unlogged
+            tables, pass `unlogged: true` to `create_table` instead. If you
+            enabled it only to make tests faster, you can set
+            `synchronous_commit: "off"` under `variables` in the `test`
+            environment of `config/database.yml`. Set it only on PostgreSQL
+            databases. Use it only for the test database: if the database server
+            crashes, transactions that were reported as committed can be lost.
+          MSG
+          super
+        end
+      end
+      singleton_class.prepend DeprecatedCreateUnloggedTables
 
       ##
       # :singleton-method:
