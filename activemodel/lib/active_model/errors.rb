@@ -240,10 +240,17 @@ module ActiveModel
     def delete(attribute, type = nil, **options)
       attribute, type, options = normalize_arguments(attribute, type, **options)
       matches = where(attribute, type, **options)
-      matches.each do |error|
-        @errors.delete(error)
+      return if matches.empty?
+
+      if matches.size == 1
+        target = matches.first
+        @errors.reject! { |error| error.equal?(target) }
+      else
+        matched = Set.new.compare_by_identity.merge(matches)
+        @errors.reject! { |error| matched.include?(error) }
       end
-      matches.map(&:message).presence
+
+      matches.map(&:message)
     end
 
     # When passed a symbol or a name of a method, returns an array of errors

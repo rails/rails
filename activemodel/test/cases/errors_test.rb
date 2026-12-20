@@ -747,6 +747,42 @@ class ErrorsTest < ActiveModel::TestCase
     assert_equal ["can't be blank"], errors.delete(:name, :blank)
   end
 
+  test "delete preserves the order of deleted messages and remaining errors" do
+    errors = ActiveModel::Errors.new(Person.new)
+    objects = errors.objects
+    age = errors.add(:age, "first")
+    errors.add(:name, "second")
+    errors.add(:name, "third")
+    gender = errors.add(:gender, "fourth")
+    errors.add(:name, "fifth")
+    city = errors.add(:city, "sixth")
+
+    assert_equal ["second", "third", "fifth"], errors.delete(:name)
+    assert_equal [age, gender, city], errors.objects
+    assert_same objects, errors.objects
+  end
+
+  test "delete with callback options removes only matching errors" do
+    errors = ActiveModel::Errors.new(Person.new)
+    errors.add(:name, :blank, on: :create)
+    on_update = errors.add(:name, :blank, on: :update)
+
+    assert_equal ["can't be blank"], errors.delete(:name, :blank, on: :create)
+    assert_equal 1, errors.size
+    assert_same on_update, errors.first
+  end
+
+  test "delete with the overridden type of an imported error removes only that error" do
+    person = Person.new
+    errors = ActiveModel::Errors.new(person)
+    blank = errors.add(:name, :blank)
+    errors.import(ActiveModel::Error.new(person, :name, :blank), type: :custom)
+
+    assert_equal ["can't be blank"], errors.delete(:name, :custom)
+    assert_equal 1, errors.size
+    assert_same blank, errors.first
+  end
+
   test "clear removes details" do
     person = Person.new
     person.errors.add(:name, :invalid)

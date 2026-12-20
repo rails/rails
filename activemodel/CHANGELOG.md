@@ -1,3 +1,21 @@
+*   Fix `ActiveModel::Errors#delete` removing errors that don't match the given type or options.
+
+    Errors that only differed from a matching error by a callback option such as
+    `:on`, or by a type overridden with `import`, were removed too. Their messages
+    were not returned.
+
+    ```ruby
+    errors.add(:name, :blank, on: :create)
+    errors.add(:name, :blank, on: :update)
+
+    errors.delete(:name, :blank, on: :create) # => ["can't be blank"]
+    errors.size
+    # Before: 0
+    # After:  1
+    ```
+
+    *Daniele Pestilli*
+
 *   Fix `has_json` and `has_delegated_json` attributes serializing their schema.
 
     Serializing a model with `as_json` or `to_json` wrapped these attributes in
