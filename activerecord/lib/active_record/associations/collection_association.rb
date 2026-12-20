@@ -290,6 +290,17 @@ module ActiveRecord
         end
       end
 
+      # Unlike setting the inverse of a loaded record, assigning the owner of a
+      # record adds it to the collection, so it runs the add callbacks.
+      def inversed_from_assignment(record)
+        if record && reflection.klass.has_many_inversing
+          already_added = @target.any? { |added| added.equal?(record) }
+          replace_on_target(record, already_added, replace: true, inversing: true)
+        else
+          super
+        end
+      end
+
       def scope(routes = nil)
         scope = super
         scope.none! if null_scope?
