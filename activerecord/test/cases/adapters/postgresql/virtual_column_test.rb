@@ -122,6 +122,22 @@ if ActiveRecord::Base.lease_connection.supports_virtual_columns?
       assert_equal 2, fixtures.size
     end
 
+    def test_stored_columns_are_deserialized_on_update
+      @connection.change_table :virtual_columns do |t|
+        t.jsonb :data
+        t.virtual :metadata, type: :jsonb, as: "data - 'hex'", stored: true
+        t.virtual :payload, type: :binary, as: "decode(data->>'hex', 'hex')", stored: true
+      end
+      VirtualColumn.reset_column_information
+
+      record = VirtualColumn.create!(data: { "version" => 1, "hex" => "01" })
+      record.update!(data: { "version" => 2, "hex" => "ff" })
+
+      assert_equal({ "version" => 2 }, record.metadata)
+      assert_equal "\xFF".b, record.payload
+      assert_not_predicate record, :changed?
+    end
+
     def test_stored_column_is_refreshed_on_update_with_optimistic_locking
       with_locked_virtual_columns do |model|
         record = model.create!(amount: 1)
