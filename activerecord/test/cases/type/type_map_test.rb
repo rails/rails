@@ -227,8 +227,42 @@ module ActiveRecord
 
         mapping.clear
         assert_equal "fallback", mapping.fetch_result_type("numeric", 5) { "fallback" }
+        assert_nil mapping.cached_result_type("numeric", 5)
         mapping.register_type("numeric", "newest")
         assert_equal "newest", mapping.fetch_result_type("numeric", 5)
+        assert_equal "newest", mapping.cached_result_type("numeric", 5)
+      end
+
+      def test_reentrant_factory_keeps_fetch_and_result_type_caches_identical
+        mapping = HashLookupTypeMap.new
+        depth = 0
+        mapping.register_type(42) do |oid, modifier, sql_type|
+          depth += 1
+          if depth == 1
+            inner = mapping.lookup(oid, modifier, sql_type)
+            +"outer(#{inner})"
+          else
+            +"inner"
+          end
+        end
+
+        type = mapping.fetch_result_type(42, -1)
+
+        assert_equal "outer(inner)", type
+        assert_same type, mapping.lookup(42, -1, "")
+        assert_same type, mapping.fetch(42, -1, "")
+        assert_same type, mapping.cached_result_type(42, -1)
+      end
+
+      def test_unregistered_fallback_is_not_cached_as_result_type
+        mapping = HashLookupTypeMap.new
+
+        fallback = mapping.lookup(999, -1, "")
+        assert_equal Type.default_value, fallback
+        assert_nil mapping.cached_result_type(999, -1)
+
+        assert_equal "custom_fallback", mapping.fetch_result_type(998, -1) { "custom_fallback" }
+        assert_nil mapping.cached_result_type(998, -1)
       end
 
       def test_result_types_belong_to_the_type_map
