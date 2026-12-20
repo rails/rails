@@ -34,6 +34,15 @@ module ClientBinariesHelper
       status.success? && version.match?(/\bVer (?:8\.\d+|9\.[0-3])\./)
     end
 
+    # MariaDB's clients verify the server certificate by default since 11.4,
+    # which fails against the self-signed certificate of a test server.
+    # Returns the flag that skips the verification, decided by the name of
+    # the command Rails runs, since MySQL's clients do not have it.
+    def mariadb_client_flags(commands)
+      command = ActiveRecord::ConnectionAdapters::AbstractAdapter.find_cmd(commands)
+      command && File.basename(command, ".*").start_with?("mariadb") ? ["--skip-ssl-verify-server-cert"] : []
+    end
+
     def put_on_path(*commands)
       commands.each do |command|
         path = client_path(command)

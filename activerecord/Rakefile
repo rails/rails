@@ -151,6 +151,21 @@ namespace :db do
   end
 
   namespace :mysql do
+    # MariaDB's client verifies the server certificate by default since 11.4,
+    # which fails against the self-signed certificate of a test server.
+    # MySQL's client has no --skip-ssl-verify-server-cert, so pass it only to
+    # MariaDB's client.
+    client = nil
+    mysql_client = lambda do
+      client ||= begin
+        mariadb = "mariadb#{RbConfig::CONFIG["EXEEXT"]}"
+        found = ENV["PATH"].to_s.split(File::PATH_SEPARATOR, -1).any? do |dir|
+          path = File.join(dir.empty? ? "." : dir, mariadb)
+          File.file?(path) && File.executable?(path)
+        end
+        found ? "mariadb --skip-ssl-verify-server-cert" : "mysql"
+      end
+    end
     mysql_configs = ARTest.config["connections"]
       .values_at("mysql2", "trilogy")
       .flat_map { |connections| connections.values_at("arunit", "arunit2") }
@@ -169,7 +184,7 @@ namespace :db do
     task :build_user do
       mysql_configs.each do |connection|
         mysql_command = [
-          "mysql -uroot",
+          "#{mysql_client.call} -uroot",
           ("-proot" if ENV["MYSQL_CODESPACES"]),
           mysql_connection_arguments[connection, exclude_user_password: true],
         ].join(" ")
@@ -183,16 +198,16 @@ namespace :db do
     desc "Build the MySQL test databases"
     task build: ["db:mysql:build_user"] do
       mysql_configs.each do |connection|
-        %x( mysql #{mysql_connection_arguments[connection]} -e "create DATABASE IF NOT EXISTS #{connection["database"]} DEFAULT CHARACTER SET utf8mb4" )
+        %x( #{mysql_client.call} #{mysql_connection_arguments[connection]} -e "create DATABASE IF NOT EXISTS #{connection["database"]} DEFAULT CHARACTER SET utf8mb4" )
       end
     end
 
     desc "Drop the MySQL test databases"
     task drop: ["db:mysql:build_user"] do
       mysql_configs.each do |connection|
-        existing = %x( mysql #{mysql_connection_arguments[connection]} -N -B -e "SHOW DATABASES" ).split("\n")
+        existing = %x( #{mysql_client.call} #{mysql_connection_arguments[connection]} -N -B -e "SHOW DATABASES" ).split("\n")
         [connection["database"], *slot_databases[existing, connection["database"]]].each do |database|
-          %x( mysql #{mysql_connection_arguments[connection]} -e "drop database IF EXISTS #{database}" )
+          %x( #{mysql_client.call} #{mysql_connection_arguments[connection]} -e "drop database IF EXISTS #{database}" )
         end
       end
     end

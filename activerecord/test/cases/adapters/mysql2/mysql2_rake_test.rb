@@ -300,7 +300,9 @@ module ActiveRecord
       Dir.mktmpdir do |dir|
         filename = File.join(dir, "awesome-file.sql")
 
-        ActiveRecord::Tasks::DatabaseTasks.structure_dump(config, filename)
+        with_structure_dump_flags(mariadb_client_flags(%w[mariadb-dump mysqldump])) do
+          ActiveRecord::Tasks::DatabaseTasks.structure_dump(config, filename)
+        end
 
         assert_match(/FOREIGN_KEY_CHECKS\s*=\s*0/, File.read(filename))
       end
@@ -563,7 +565,9 @@ module ActiveRecord
         filename = File.join(dir, "awesome-file.sql")
         File.write(filename, "CREATE TABLE structure_load_test (id int);\n")
 
-        ActiveRecord::Tasks::DatabaseTasks.structure_load(config, filename)
+        with_structure_load_flags(mariadb_client_flags(%w[mariadb mysql])) do
+          ActiveRecord::Tasks::DatabaseTasks.structure_load(config, filename)
+        end
       end
 
       assert ActiveRecord::Base.lease_connection.table_exists?("structure_load_test")
