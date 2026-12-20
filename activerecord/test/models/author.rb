@@ -286,6 +286,9 @@ class Author < ActiveRecord::Base
   has_many :essay_owners, through: :essays, source: :owner
 
   has_many :essays_2, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_many :general_essays, -> { general }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_one :general_essay, -> { general }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_many :general_essays_by_sql, -> { general_by_sql }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
   has_many :essay_categories_2, through: :essays_2, source: :category
 
   belongs_to :owned_essay, primary_key: :name, class_name: "Essay"
