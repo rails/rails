@@ -998,7 +998,7 @@ module ActiveRecord
           returning_values = result.rows.first
 
           returning_columns.zip(returning_values).each do |column, value|
-            _write_attribute(column, value)
+            _write_attribute(column, type_for_attribute(column).deserialize(value))
           end if returning_values.present?
 
           result.affected_rows
