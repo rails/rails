@@ -476,14 +476,24 @@ module ActiveRecord
               records -= records_to_destroy
             end
 
+            # Saving a record may save its siblings through another association,
+            # so set the inverse instance on all of them first.
+            if autosave != false
+              records.each do |record|
+                next if record.destroyed?
+
+                if new_record_before_save || record.new_record?
+                  association.set_inverse_instance(record)
+                end
+              end
+            end
+
             records.each do |record|
               next if record.destroyed?
 
               saved = true
 
               if autosave != false && (new_record_before_save || record.new_record?)
-                association.set_inverse_instance(record)
-
                 if autosave
                   saved = association.insert_record(record, false)
                 elsif !reflection.nested?
