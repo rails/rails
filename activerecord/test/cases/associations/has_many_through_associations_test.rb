@@ -567,6 +567,88 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_nil people.first
   end
 
+  def test_bulk_delete_updates_loaded_through_target_in_place
+    post = posts(:thinking)
+    removed = Array.new(10) { |i| post.people.create!(first_name: "Person #{i}") }
+    kept = people(:david, :susan)
+    post.people << kept
+    readers = post.readers.load.target
+    post.people.load
+
+    deleted = post.people.delete(removed)
+
+    assert_equal removed, deleted
+    assert_same readers, post.readers.target
+    assert_equal kept, post.people.target.sort_by(&:id)
+    assert_equal kept.map(&:id), readers.map(&:person_id).sort
+    assert_equal kept.map(&:id), post.readers.reload.map(&:person_id).sort
+  end
+
+  def test_bulk_delete_respects_source_type_on_loaded_polymorphic_through_target
+    tag = Tag.create!(name: "Mixed types")
+    tagged_posts = posts(:welcome, :authorless)
+    tag.tagged_posts << tagged_posts
+    comment_tagging = tag.taggings.create!(taggable: comments(:greetings))
+    assert_equal tagged_posts.first.id, comment_tagging.taggable_id
+    tag.taggings.load
+
+    tag.tagged_posts.delete(tagged_posts)
+
+    assert_equal [comment_tagging], tag.taggings.target
+    assert_equal [comment_tagging], tag.taggings.reload.to_a
+  end
+
+  def test_bulk_delete_removes_duplicate_and_unsaved_through_records
+    post = posts(:thinking)
+    person = people(:michael)
+    post.people << Array.new(10, person)
+    readers = post.readers.load.target
+    duplicate = Reader.find(readers.first.id)
+    duplicate.person = people(:david)
+    readers << duplicate
+    post.readers.build(person: person)
+    kept = post.readers.build(person: people(:david))
+
+    post.people.delete_all
+
+    assert_equal [kept], readers
+    assert_empty post.readers.reload
+  end
+
+  def test_bulk_delete_does_not_load_unloaded_through_target
+    post = posts(:thinking)
+    removed = people(:michael, :david)
+    post.people << removed
+    post.reload
+
+    assert_no_queries_match(/SELECT/i) { post.people.delete(removed) }
+
+    assert_not_predicate post.readers, :loaded?
+    assert_empty post.readers.reload
+  end
+
+  def test_bulk_delete_matches_unsaved_records_by_association
+    post = Post.new
+    removed = Array.new(10) { Tag.new }
+    kept = Tag.new
+    post.tags.concat(removed, kept)
+
+    post.tags.delete(removed)
+
+    assert_equal [kept], post.taggings.map(&:tag)
+  end
+
+  def test_bulk_delete_clears_cached_through_records_on_a_new_owner
+    post = Post.new
+    removed = people(:michael, :david)
+    post.people << removed
+
+    post.people.delete(removed)
+    post.people << removed.first
+
+    assert_equal [removed.first], post.readers.map(&:person)
+  end
+
   def test_should_raise_exception_for_destroying_mismatching_records
     assert_no_difference ["Person.count", "Reader.count"] do
       assert_raise(ActiveRecord::AssociationTypeMismatch) { posts(:welcome).people.destroy(posts(:thinking)) }
@@ -1115,6 +1197,18 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_not_includes author.books, join
   end
 
+  def test_bulk_delete_uses_the_declared_source_type_for_sti
+    author = Author.create!(name: "STI")
+    hardbacks = Array.new(2) { BestHardback.create! }
+    author.books.load
+    author.best_hardbacks << hardbacks
+    kept = author.books.build(format_record_id: hardbacks.first.id, format_record_type: "Hardback")
+
+    author.best_hardbacks.delete(hardbacks)
+
+    assert_equal [kept], author.books.target
+  end
+
   class ShipLink < ActiveRecord::Base
     self.table_name = "sponsors"
 
@@ -1145,6 +1239,30 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
 
     assert_not ShipLink.exists?(link.id)
     assert_empty post.ship_links
+  end
+
+  def test_bulk_delete_normalizes_keys_on_both_sides
+    post = ShipLinkPost.create!(title: "Through", body: "")
+    ships = Array.new(2) { |i| StringPirateIdShip.create!(pirate_id: 123 + i, name: "Ship") }
+    ships.each { |ship| post.ship_links.build(club_id: ship.pirate_id) }
+
+    post.ships.delete(ships)
+
+    assert_empty post.ship_links.target
+  end
+
+  def test_bulk_delete_uses_the_key_type_of_each_destination_class
+    post = ShipLinkPost.create!(title: "Typed through", body: "")
+    ship = Ship.create!(pirate_id: 123, name: "Integer key")
+    other = StringPirateIdShip.create!(pirate_id: 456, name: "String key")
+    post.ship_links.create!(club_id: ship.pirate_id)
+    post.ship_links.create!(club_id: other.pirate_id)
+    post.ship_links.load
+
+    post.ships.delete(ship, other)
+
+    assert_empty post.ship_links.target
+    assert_empty post.ship_links.reload
   end
 
   def test_collection_singular_ids_getter_with_string_primary_keys
@@ -2020,6 +2138,21 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     book.reload
     assert_nil book.shop_id
     assert_nil book.order_id
+  end
+
+  def test_bulk_delete_matches_all_columns_of_a_composite_source_key
+    author = Cpk::Author.create!(name: "Author")
+    orders = cpk_orders(:cpk_groceries_order_1, :cpk_groceries_order_2)
+    orders.each_with_index do |order, i|
+      Cpk::Book.create!(id: [author.id, i + 1], order: order)
+    end
+    author.ordered_books.load
+    kept = author.ordered_books.build(shop_id: orders.last.shop_id, order_id: orders.first.id_value)
+
+    author.orders.delete(orders)
+
+    assert_equal [kept], author.ordered_books.target
+    assert_empty author.ordered_books.reload
   end
 
   def test_ids_reader_with_composite_primary_key_on_source
