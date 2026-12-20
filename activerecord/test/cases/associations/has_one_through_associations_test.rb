@@ -28,7 +28,8 @@ require "models/dats"
 
 class HasOneThroughAssociationsTest < ActiveRecord::TestCase
   fixtures :member_types, :members, :clubs, :memberships, :sponsors, :organizations, :minivans,
-           :dashboards, :speedometers, :authors, :author_addresses, :posts, :comments, :categories, :essays, :owners
+           :dashboards, :speedometers, :authors, :author_addresses, :posts, :comments, :categories, :essays, :owners,
+           :categorizations
 
   def setup
     @member = members(:groucho)
@@ -366,6 +367,13 @@ class HasOneThroughAssociationsTest < ActiveRecord::TestCase
 
   def test_has_one_through_with_default_scope_on_join_model
     assert_equal posts(:welcome).comments.order("id").first, authors(:david).comment_on_first_post
+  end
+
+  def test_has_one_through_with_source_scope_merging_a_relation_of_joined_model
+    expected = essays(:david_modest_proposal)
+    assert_equal expected, categorizations(:david_welcome_general).general_essay
+    assert_equal expected, Categorization.preload(:general_essay).find(1).general_essay
+    assert_equal expected, Categorization.eager_load(:general_essay).find(1).general_essay
   end
 
   def test_has_one_through_many_raises_exception

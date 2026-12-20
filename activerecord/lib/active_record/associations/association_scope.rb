@@ -135,7 +135,7 @@ module ActiveRecord
 
               if scope_chain_item == chain_head.scope
                 scope.merge! item.except(:where, :includes, :unscope, :order)
-              elsif !item.references_values.empty?
+              elsif !item.references_values.empty? || references_other_tables?(item)
                 scope.merge! item.only(:joins, :left_outer_joins)
 
                 associations = item.eager_load_values | item.includes_values
@@ -164,6 +164,15 @@ module ActiveRecord
           else
             scope.where!(table.name => { key => value })
           end
+        end
+
+        # Its joins are needed if the where refers to other tables without
+        # `references`, e.g. by `merge`.
+        def references_other_tables?(item)
+          return false if item.joins_values.empty? && item.left_outer_joins_values.empty?
+
+          _, others = item.where_clause.partition_by_table(item.table)
+          !others.empty?
         end
 
         def eval_scope(reflection, scope, owner)
