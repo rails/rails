@@ -1,3 +1,12 @@
+*   Avoid retracking dependencies of already-digested templates in `ActionView::Digestor`.
+
+    When computing a template's cache digest, `ActionView::Digestor` previously
+    resolved and parsed every nested partial even when its digest was already
+    cached. Cached subtrees are now reused directly without re-running the
+    dependency tracker.
+
+    *Daniele Pestilli*
+
 *   Treat `customelementregistry`, `disablepictureinpicture`,
     `disableremoteplayback`, `switch` and `webkitdirectory` as boolean
     attributes in the tag helpers.
