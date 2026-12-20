@@ -737,6 +737,15 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_equal({ "a" => 1, "b" => 2 }, JsonContentTopic.find(topic.id).content)
   end
 
+  def test_becomes_shares_serialized_attributes_with_a_class_of_the_same_types
+    john = Admin::User.create!(name: "John Doe", settings: { "color" => "black" })
+
+    became = john.becomes(Class.new(Admin::User))
+    became.settings["color"] = "blue"
+
+    assert_equal "blue", john.settings["color"]
+  end
+
   def test_becomes_inserts_attributes_with_the_types_of_the_new_class
     reversed = Topic.new(title: "apple").becomes(ReversedTitleTopic)
     reversed.save!
