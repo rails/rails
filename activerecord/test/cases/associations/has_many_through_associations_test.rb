@@ -1257,6 +1257,20 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal expected, Author.eager_load(:lazy_readers_skimmers_or_not_3).last.lazy_readers_skimmers_or_not_3
   end
 
+  def test_has_many_through_with_source_scope_merging_a_relation_of_joined_model
+    expected = [essays(:david_modest_proposal)]
+    assert_equal expected, categorizations(:david_welcome_general).general_essays
+    assert_equal expected, Categorization.preload(:general_essays).find(1).general_essays
+    assert_equal expected, Categorization.eager_load(:general_essays).find(1).general_essays
+  end
+
+  def test_has_many_through_with_source_scope_referencing_joined_table_in_sql_string
+    expected = [essays(:david_modest_proposal)]
+    assert_equal expected, categorizations(:david_welcome_general).general_essays_by_sql
+    assert_equal expected, Categorization.preload(:general_essays_by_sql).find(1).general_essays_by_sql
+    assert_equal expected, Categorization.eager_load(:general_essays_by_sql).find(1).general_essays_by_sql
+  end
+
   def test_duplicated_has_many_through_with_through_scope_with_joins
     Categorization.create!(author: authors(:david), post: posts(:thinking), category: categories(:technology))
 
