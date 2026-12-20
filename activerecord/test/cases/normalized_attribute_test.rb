@@ -40,6 +40,10 @@ class NormalizedAttributeTest < ActiveRecord::TestCase
     normalizes :name, with: -> name { name.to_s }, apply_to_nil: true
   end
 
+  class DefaultedWheelsAircraft < Aircraft
+    normalizes :wheels_count, with: -> count { count || 4 }, apply_to_nil: true
+  end
+
   setup do
     @time = Time.utc(1999, 12, 31, 12, 34, 56)
     @aircraft = NormalizedAircraft.create!(name: "fly HIGH", manufactured_at: @time)
@@ -105,6 +109,18 @@ class NormalizedAttributeTest < ActiveRecord::TestCase
 
     assert_equal StringifiedNameAircraft.where(name: "").to_sql, StringifiedNameAircraft.where(name: [nil]).to_sql
     assert_equal [aircraft, other], StringifiedNameAircraft.where(name: [nil, "other"]).order(:id).to_a
+  end
+
+  test "preserves open-ended ranges with apply_to_nil" do
+    two = DefaultedWheelsAircraft.create!(wheels_count: 2)
+    four = DefaultedWheelsAircraft.create!(wheels_count: 4)
+    six = DefaultedWheelsAircraft.create!(wheels_count: 6)
+    relation = DefaultedWheelsAircraft.where(id: [two, four, six]).order(:id)
+
+    assert_equal [two, four], relation.where(wheels_count: ..4).to_a
+    assert_equal [two], relation.where(wheels_count: ...4).to_a
+    assert_equal [four, six], relation.where(wheels_count: 4..).to_a
+    assert_equal [six], relation.where.not(wheels_count: ..4).to_a
   end
 
   test "queries nil in an array with IS NULL for normalized nil values" do
