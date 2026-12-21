@@ -505,10 +505,21 @@ module ActiveRecord
 
             if scopes
               # scope :active, -> { where(status: 0) }
+              #
+              # or, mapped by the column type:
+              #
+              # scope :active, -> { where("status" => model.enum_stores_names?("status") ? "active" : 0) }
               klass.send(:detect_enum_conflict!, name, value_method_name, true)
               klass.scope value_method_name, -> { where(name => mapping.stored_value(model, name, label, value)) }
 
-              # scope :not_active, -> { where.not(status: 0) }
+              # scope :not_active, -> { where(predicate_builder["status", 0, :is_distinct_from]) }
+              #
+              # or, mapped by the column type:
+              #
+              # scope :not_active, -> do
+              #   value = model.enum_stores_names?("status") ? "active" : 0
+              #   where(predicate_builder["status", value, :is_distinct_from])
+              # end
               klass.send(:detect_enum_conflict!, name, "not_#{value_method_name}", true)
               klass.scope "not_#{value_method_name}", -> do
                 where(predicate_builder[name, mapping.stored_value(model, name, label, value), :is_distinct_from])
