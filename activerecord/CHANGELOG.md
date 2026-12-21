@@ -200,6 +200,12 @@
 
     *Tobias Egli*
 
+*   Fix YAML-serialized `Hash` attributes raising `Psych::DisallowedClass` when assigned a `HashWithIndifferentAccess`.
+
+    Fixes #46684.
+
+    *Bindles*
+
 *   Fix the first query after a column is added or removed raising with `mysql2`
     prepared statements.
 

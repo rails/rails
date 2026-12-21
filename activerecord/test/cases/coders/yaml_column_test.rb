@@ -180,6 +180,14 @@ module ActiveRecord
           coder.load(missing_class_yaml)
         end
       end
+
+      def test_dump_indifferent_hash_when_object_class_is_hash
+        coder = YAMLColumn.new("attr_name", Hash)
+        value = { "a" => { "b" => 1 }, "list" => [{ "c" => 2 }] }.with_indifferent_access
+        payload = coder.dump(value)
+
+        assert_equal({ "a" => { "b" => 1 }, "list" => [{ "c" => 2 }] }, coder.load(payload))
+      end
     end
   end
 end

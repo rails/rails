@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "yaml"
+require "active_support/hash_with_indifferent_access"
 
 module ActiveRecord
   module Coders
@@ -67,6 +68,14 @@ module ActiveRecord
           permitted_classes = defined?(@permitted_classes) ? @permitted_classes : []
           unsafe_load = defined?(@unsafe_load) ? @unsafe_load : nil
           SafeCoder.new(permitted_classes: permitted_classes, unsafe_load: unsafe_load)
+        end
+      end
+
+      def dump(object)
+        if object_class == ::Hash && object.is_a?(ActiveSupport::HashWithIndifferentAccess)
+          super(object.to_hash)
+        else
+          super
         end
       end
 
