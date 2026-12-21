@@ -74,11 +74,17 @@ connections:
   postgresql:
     arunit:
       min_messages: warning
+      variables:
+        synchronous_commit: "off"
     arunit_without_prepared_statements:
       min_messages: warning
       prepared_statements: false
+      variables:
+        synchronous_commit: "off"
     arunit2:
       min_messages: warning
+      variables:
+        synchronous_commit: "off"
 
   sqlite3:
     arunit:
