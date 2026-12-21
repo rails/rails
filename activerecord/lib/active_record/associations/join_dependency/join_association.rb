@@ -66,17 +66,14 @@ module ActiveRecord
 
             # The predicates not on this table, such as the ones on the tables of
             # the joins of the scope, are appended to the last of those joins.
-            others = nil
-            if scope.where_clause.references_other_tables?(table)
-              scope.where_clause, others = scope.where_clause.partition_by_table(table)
-            end
+            scope.where_clause, others = scope.where_clause.partition_by_table(table)
 
             arel = scope.arel(aliases)
             nodes = arel.constraints.first
 
             joins << join_type.new(table, Arel::Nodes::On.new(nodes))
 
-            if others && !others.empty?
+            unless others.empty?
               joins.concat arel.join_sources
               append_constraints(joins.last, [others.ast])
               alias_tracker.aliases.replace(aliases) unless aliases.equal?(alias_tracker.aliases)

@@ -118,7 +118,7 @@ module ActiveRecord
       # Splits into the predicates only on `table` and the others, such as the
       # ones on other tables or SQL strings.
       def partition_by_table(table)
-        return [self, WhereClause.empty] if empty?
+        return [self, WhereClause.empty] unless references_other_tables?(table)
 
         others, own = predicates.partition { |node| predicate_references_other_table?(node, table) }
         [WhereClause.new(own), WhereClause.new(others)]

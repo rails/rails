@@ -328,6 +328,20 @@ class ActiveRecord::Relation
       assert WhereClause.new([table["id"].eq(bind_param(1)), Arel.sql("other.id = 1")]).references_other_tables?(table)
     end
 
+    test "partition_by_table" do
+      own = table["id"].eq(bind_param(1))
+      other = Arel::Table.new(name: "other")["id"].eq(bind_param(2))
+
+      where_clause = WhereClause.new([own])
+      own_clause, others_clause = where_clause.partition_by_table(table)
+      assert_same where_clause, own_clause
+      assert_same WhereClause.empty, others_clause
+
+      own_clause, others_clause = WhereClause.new([own, other]).partition_by_table(table)
+      assert_equal WhereClause.new([own]), own_clause
+      assert_equal WhereClause.new([other]), others_clause
+    end
+
     private
       def table
         Arel::Table.new(name: "table")
