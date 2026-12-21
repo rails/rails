@@ -5814,6 +5814,20 @@ module ApplicationTests
       end
     end
 
+    test "config.yjit and config.zjit leave the JIT already enabled alone" do
+      if defined?(RubyVM::ZJIT.enabled?) && RubyVM::ZJIT.enabled? && defined?(RubyVM::YJIT.enable)
+        add_to_config "config.yjit = true"
+      elsif defined?(RubyVM::YJIT.enabled?) && RubyVM::YJIT.enabled? && defined?(RubyVM::ZJIT.enable)
+        add_to_config "config.zjit = true"
+      else
+        force_skip "requires a JIT enabled before boot and another one available"
+      end
+
+      _, err = capture_io { app "development" }
+
+      assert_no_match(/Only one JIT can be enabled/, err)
+    end
+
     test "action_controller.logger defaults to Rails.logger" do
       restore_default_config
       add_to_config "config.logger = Logger.new(STDOUT, level: Logger::INFO)"
