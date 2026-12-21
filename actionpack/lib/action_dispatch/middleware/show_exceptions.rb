@@ -53,6 +53,7 @@ module ActionDispatch
         response = @exceptions_app.call(request.env)
         response[1][Constants::X_CASCADE] == "pass" ? pass_response(status) : response
       rescue Exception => failsafe_error
+        ActiveSupport.error_reporter.report(failsafe_error, handled: false, source: "application.action_dispatch")
         $stderr.puts "Error during failsafe response: #{failsafe_error}\n  #{failsafe_error.backtrace * "\n  "}"
 
         [500, { Rack::CONTENT_TYPE => "text/plain; charset=utf-8" },
