@@ -274,6 +274,23 @@ class ParamsWrapperTest < ActionController::TestCase
     User.singleton_class.undef_method(:nested_attributes_options)
   end
 
+  def test_derived_wrapped_keys_from_has_and_belongs_to_many_associations
+    assert_not_respond_to User, :reflect_on_all_associations
+    User.define_singleton_method(:reflect_on_all_associations) do |macro|
+      macro == :has_and_belongs_to_many ? [Struct.new(:name).new(:roles)] : []
+    end
+
+    assert_called(User, :attribute_names, times: 2, returns: ["username"]) do
+      with_default_wrapper_options do
+        @request.env["CONTENT_TYPE"] = "application/json"
+        post :parse, params: { "username" => "sikachu", "role_ids" => [1, 2] }
+        assert_parameters("username" => "sikachu", "role_ids" => [1, 2], "user" => { "username" => "sikachu", "role_ids" => [1, 2] })
+      end
+    end
+  ensure
+    User.singleton_class.undef_method(:reflect_on_all_associations)
+  end
+
   class RactorTest < ActionController::TestCase
     include ActiveSupport::Testing::Isolation
     include ActiveSupport::Testing::RactorsAssertions

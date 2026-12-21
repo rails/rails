@@ -130,6 +130,12 @@ module ActionController
                 end
               end
 
+              if m.respond_to?(:reflect_on_all_associations)
+                self.include += m.reflect_on_all_associations(:has_and_belongs_to_many).map do |reflection|
+                  "#{reflection.name.to_s.singularize}_ids"
+                end
+              end
+
               self.include
             end
           end
