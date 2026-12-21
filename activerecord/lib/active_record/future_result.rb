@@ -8,6 +8,7 @@ module ActiveRecord
       attr_reader :result
       delegate :empty?, :to_a, to: :result
 
+      #: (ActiveRecord::Result | Array[top]) -> void
       def initialize(result)
         @result = result
       end

@@ -423,6 +423,7 @@ module ActiveRecord
 
         attr_reader :full_version_string
 
+        #: (String, ?String?) -> void
         def initialize(version_string, full_version_string = nil)
           @version = version_string.split(".").map(&:to_i)
           @full_version_string = full_version_string

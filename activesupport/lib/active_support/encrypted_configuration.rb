@@ -60,6 +60,7 @@ module ActiveSupport
 
     delegate_missing_to :options
 
+    #: (config_path: String | Pathname, key_path: String | Pathname, env_key: String, raise_if_missing_key: boolish) -> void
     def initialize(config_path:, key_path:, env_key:, raise_if_missing_key:)
       super content_path: config_path, key_path: key_path,
         env_key: env_key, raise_if_missing_key: raise_if_missing_key

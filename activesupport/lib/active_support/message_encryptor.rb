@@ -183,6 +183,8 @@ module ActiveSupport
     #
     #   If you don't pass a truthy value, the default is set using
     #   +config.active_support.use_message_serializer_for_metadata+.
+    #
+    #: (String, ?String?, **untyped) -> void
     def initialize(secret, sign_secret = nil, **options)
       super(**options)
       @secret = secret
