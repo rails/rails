@@ -2908,3 +2908,60 @@ class AutosavePolymorphicShardedPrimaryKeyTest < ActiveRecord::TestCase
     assert_equal shipment, adjustment.reload.adjustable
   end
 end
+
+class CyclicAutosaveAssociationTest < ActiveRecord::TestCase
+  def test_should_validate_and_save_each_record_once_with_cyclic_has_many_and_belongs_to
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+    end
+    prisoner_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "prisoners"
+      def self.name; "Prisoner"; end
+    end
+
+    ship_class.has_many :prisoners, inverse_of: :ship, foreign_key: :ship_id, autosave: true, anonymous_class: prisoner_class
+    prisoner_class.belongs_to :ship, inverse_of: :prisoners, autosave: true, anonymous_class: ship_class
+
+    ship = ship_class.new(name: "Ship")
+    ship.prisoners.build
+
+    validations = 0
+    saves = 0
+    ship.singleton_class.validate { validations += 1 }
+    ship.singleton_class.after_save { saves += 1 }
+
+    ship.save!
+
+    assert_equal 1, validations
+    assert_equal 1, saves
+    assert_predicate ship, :persisted?
+    assert_predicate ship.prisoners.first, :persisted?
+  end
+
+  def test_should_validate_each_record_once_with_cyclic_has_one_and_belongs_to
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+    end
+    prisoner_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "prisoners"
+      def self.name; "Prisoner"; end
+    end
+
+    ship_class.has_one :prisoner, foreign_key: :ship_id, inverse_of: :ship, autosave: true, anonymous_class: prisoner_class
+    prisoner_class.belongs_to :ship, inverse_of: :prisoner, autosave: true, anonymous_class: ship_class
+
+    ship = ship_class.new(name: "Ship")
+    prisoner_class.new(ship: ship)
+
+    validations = 0
+    ship.singleton_class.validate { validations += 1 }
+
+    ship.save!
+
+    assert_equal 1, validations
+    assert_predicate ship, :persisted?
+    assert_equal 1, prisoner_class.where(ship_id: ship.id).count
+  end
+end
