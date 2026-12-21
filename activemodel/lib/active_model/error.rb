@@ -113,6 +113,7 @@ module ActiveModel
       I18n.translate(key, **options)
     end
 
+    #: (top, Symbol, ?(Symbol | String)?, **untyped) -> void
     def initialize(base, attribute, type = :invalid, **options)
       @base = base
       @attribute = attribute

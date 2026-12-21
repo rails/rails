@@ -10,6 +10,7 @@ module ActionCable
     class TaggedLoggerProxy
       attr_reader :tags
 
+      #: (Logger | ActiveSupport::BroadcastLogger, tags: Array[String]) -> void
       def initialize(logger, tags:)
         @logger = logger
         @tags = tags.flatten

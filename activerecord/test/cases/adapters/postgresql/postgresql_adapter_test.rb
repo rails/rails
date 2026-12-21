@@ -427,7 +427,7 @@ module ActiveRecord
 
       def test_queries_executed_on_fresh_connection_through_first_select
         run_without_connection do |config|
-          ActiveRecord::Base.establish_connection(config.merge(options: KNOWN_SERVER_DEFAULTS))
+          ActiveRecord::Base.establish_connection(config.except(:variables).merge(options: KNOWN_SERVER_DEFAULTS))
 
           queries = with_timezone_config(default: :utc) do
             capture_sql(include_schema: true) do
@@ -452,7 +452,7 @@ module ActiveRecord
         run_without_connection do |config|
           queries = with_timezone_config(default: :local) do
             connection = PostgreSQLAdapter.new(
-              config.merge(
+              config.except(:variables).merge(
                 options: KNOWN_SERVER_DEFAULTS,
                 intervalstyle: false,
                 min_messages: false,
@@ -481,7 +481,7 @@ module ActiveRecord
         @connection.execute "INSERT INTO postgresql_startup_lookup_enums (value) VALUES ('good')"
 
         run_without_connection do |config|
-          ActiveRecord::Base.establish_connection(config.merge(options: KNOWN_SERVER_DEFAULTS))
+          ActiveRecord::Base.establish_connection(config.except(:variables).merge(options: KNOWN_SERVER_DEFAULTS))
 
           queries = with_timezone_config(default: :utc) do
             capture_sql(include_schema: true) do
@@ -515,7 +515,7 @@ module ActiveRecord
         second_sql = "SELECT 'one'::postgresql_startup_lookup_two_a AS value_a, 'one'::postgresql_startup_lookup_two_b AS value_b"
 
         run_without_connection do |config|
-          ActiveRecord::Base.establish_connection(config.merge(options: KNOWN_SERVER_DEFAULTS))
+          ActiveRecord::Base.establish_connection(config.except(:variables).merge(options: KNOWN_SERVER_DEFAULTS))
 
           first_queries = nil
           second_queries = nil

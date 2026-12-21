@@ -39,6 +39,7 @@ module ActiveSupport
 
     InvalidMatch = Class.new(StandardError)
 
+    #: (String, ?on_rotation: (^() -> void)?) -> void
     def initialize(value, on_rotation: nil)
       @value = value
       @rotate_values = []

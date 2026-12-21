@@ -223,6 +223,15 @@ module ActiveSupport::Cache::RedisCacheStoreTests
       end
     end
 
+    module DeniedExpireRedisMiddleware
+      def call_pipelined(commands, _redis_config)
+        results = super
+        commands.zip(results).map do |command, result|
+          command.first == "expire" ? ::RedisClient::CommandError.new("NOPERM this user has no permissions to run the 'expire' command") : result
+        end
+      end
+    end
+
     setup do
       @cache = nil
       skip "Redis server is not up" unless REDIS_UP
@@ -405,6 +414,56 @@ module ActiveSupport::Cache::RedisCacheStoreTests
       end
     end
 
+    def test_increment_multi_expires_in
+      assert_increment_multi_expires_in
+    end
+
+    def test_increment_multi_expires_in_without_expire_nx
+      @cache.stub(:supports_expire_nx?, false) do
+        assert_increment_multi_expires_in
+      end
+    end
+
+    def test_decrement_multi_without_ttl
+      redis_node_for("#{@namespace}:jar", @cache_no_ttl) { |r, key| r.call("set", key, 10) }
+
+      assert_equal({ "jar" => 9, "kar" => -2 }, @cache_no_ttl.decrement_multi("jar" => 1, "kar" => 2))
+
+      redis_node_for("#{@namespace}:jar", @cache_no_ttl) { |r, key| assert_operator r.call("ttl", key), :<, 0 }
+      redis_node_for("#{@namespace}:kar", @cache_no_ttl) { |r, key| assert_operator r.call("ttl", key), :<, 0 }
+    end
+
+    def test_increment_multi_with_a_non_integer_counter
+      errors = []
+      cache = lookup_store(error_handler: -> (method:, returning:, exception:) { errors << [method, exception.class] })
+      cache.write("bad", "not a number", raw: true)
+
+      assert_equal({ "bad" => nil, "good" => 1 }, cache.increment_multi("bad" => 1, "good" => 1))
+      assert_equal [[:increment_multi, RedisClient::CommandError]], errors
+      assert_equal 1, cache.read_counter("good")
+    end
+
+    def test_counter_expiry_errors_are_reported
+      assert_counter_expiry_errors_reported(expire_nx: true)
+    end
+
+    def test_counter_expiry_errors_are_reported_without_expire_nx
+      assert_counter_expiry_errors_reported(expire_nx: false)
+    end
+
+    def test_failed_counter_isnt_given_a_ttl_without_expire_nx
+      cache = lookup_store(error_handler: -> (method:, returning:, exception:) { })
+      cache.write("bad", "not a number", raw: true)
+
+      cache.stub(:supports_expire_nx?, false) do
+        assert_equal({ "bad" => nil, "good" => 1 }, cache.increment_multi({ "bad" => 1, "good" => 1 }, expires_in: 60))
+        assert_nil cache.increment("bad", 1, expires_in: 60)
+      end
+
+      redis_node_for("#{@namespace}:bad", cache) { |r, key| assert_equal(-1, r.call("ttl", key)) }
+      redis_node_for("#{@namespace}:good", cache) { |r, key| assert_includes 1..60, r.call("ttl", key) }
+    end
+
     def redis_node_for(key, cache = @cache)
       cache.redis.node_for(key).with do |c|
         yield c, key
@@ -414,6 +473,33 @@ module ActiveSupport::Cache::RedisCacheStoreTests
     def capture_redis_commands(&block)
       capture_notifications("redis_query.active_support_test", &block).flat_map { |e| e.payload.fetch(:commands) }
     end
+
+    private
+      def assert_counter_expiry_errors_reported(expire_nx:)
+        errors = []
+        cache = lookup_store(
+          middlewares: [DeniedExpireRedisMiddleware],
+          error_handler: -> (method:, returning:, exception:) { errors << [method, returning, exception.class] },
+        )
+
+        cache.stub(:supports_expire_nx?, expire_nx) do
+          assert_equal({ "foo" => 1 }, cache.increment_multi({ "foo" => 1 }, expires_in: 60))
+          assert_equal 1, cache.increment("bar", 1, expires_in: 60)
+        end
+
+        assert_equal [[:increment_multi, 1, RedisClient::CommandError], [:increment, 1, RedisClient::CommandError]], errors
+      end
+
+      def assert_increment_multi_expires_in
+        redis_node_for("#{@namespace}:bar") { |r, key| r.call("setex", key, 120, 1) }
+        redis_node_for("#{@namespace}:dar") { |r, key| r.call("set", key, 10) }
+
+        assert_equal({ "foo" => 1, "bar" => 2, "dar" => 11 }, @cache.increment_multi({ "foo" => 1, "bar" => 1, "dar" => 1 }, expires_in: 60))
+
+        redis_node_for("#{@namespace}:foo") { |r, key| assert_includes 1..60, r.call("ttl", key) }
+        redis_node_for("#{@namespace}:bar") { |r, key| assert_operator r.call("ttl", key), :>, 60 }
+        redis_node_for("#{@namespace}:dar") { |r, key| assert_includes 1..60, r.call("ttl", key) }
+      end
   end
 
   class RedisCacheStoreWithDistributedRedisTest < RedisCacheStoreCommonBehaviorTest

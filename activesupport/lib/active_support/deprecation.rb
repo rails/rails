@@ -77,6 +77,8 @@ module ActiveSupport
     # ```
     # ActiveSupport::Deprecation.new('2.0', 'MyLibrary')
     # ```
+    #
+    #: (?String, ?String) -> void
     def initialize(deprecation_horizon = "8.3", gem_name = "Rails")
       self.gem_name = gem_name
       self.deprecation_horizon = deprecation_horizon

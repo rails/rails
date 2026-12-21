@@ -142,6 +142,7 @@ module ActionCable
       # ActionCable.server, the ActionCable::TestHelper assertions see them.
       delegate :broadcast, to: :@server
 
+      #: (ActionCable::Server::Base) -> void
       def initialize(server)
         @server = server
         @streams = Hash.new { |h, k| h[k] = [] }

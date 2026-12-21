@@ -33,6 +33,7 @@ module ActiveRecord
       #     database adapter, name, and other important information for database
       #     connections.
       #
+      #: (String, String, Hash[String | Symbol, top]) -> void
       def initialize(env_name, name, configuration_hash)
         super(env_name, name)
         @configuration_hash = configuration_hash.symbolize_keys.freeze

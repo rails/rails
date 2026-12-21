@@ -88,6 +88,7 @@ module ActiveRecord
     end
 
     class TransactionInstrumenter
+      #: (?Hash[Symbol, top]) -> void
       def initialize(payload = {})
         @handle = nil
         @started = false

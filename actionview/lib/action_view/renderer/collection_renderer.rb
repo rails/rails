@@ -10,6 +10,7 @@ module ActionView
     # The current iteration of the partial.
     attr_reader :index
 
+    #: (Integer?) -> void
     def initialize(size)
       @size  = size
       @index = 0

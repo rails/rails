@@ -109,6 +109,7 @@ module ActionDispatch
           end
       end
 
+      #: (ActionDispatch::Request, boolish, Enumerable[IPAddr | Regexp]) -> void
       def initialize(req, check_ip, proxies)
         @req      = req
         @check_ip = check_ip

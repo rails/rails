@@ -36,6 +36,7 @@ module ActionText
       end
     end
 
+    #: (?(String | ActionText::Fragment)?, ?Hash[Symbol, top]) -> void
     def initialize(content = nil, options = {})
       options.with_defaults! canonicalize: true
 

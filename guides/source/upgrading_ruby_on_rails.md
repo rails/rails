@@ -200,6 +200,49 @@ require "action_mailer/railtie"
 
 Applications that require `rails/all` are not affected.
 
+### Enums declared with an Array store names on string columns
+
+With `config.active_record.enum_array_uses_column_type`, the default for new
+applications, an enum declared with an Array on a string, text or database enum
+column stores the names of its values instead of their positions:
+
+```ruby
+class Book < ActiveRecord::Base
+  enum :cover, [:hard, :soft] # `cover` is a string column
+end
+
+Book.create!(cover: :soft)
+# Before: stores "1"
+# After:  stores "soft"
+```
+
+Before, these enums stored "0", "1", ... and read them back as `nil`.
+Integer columns and enums declared with a Hash are not affected.
+
+The option applies to all enums at once, and a deprecation warning names each
+one it changes. A Hash pins one enum to either behavior whatever the option is,
+so the enums can be moved one at a time. For each of them, either keep the
+positions:
+
+```ruby
+enum :cover, { hard: 0, soft: 1 }
+```
+
+Or update its rows and store the names. While the enum stores positions, its
+type turns `cover: "hard"` back into `"0"`, so update the column with SQL:
+
+```ruby
+Book.where(cover: "0").update_all("cover = 'hard'")
+Book.where(cover: "1").update_all("cover = 'soft'")
+```
+
+```ruby
+enum :cover, { hard: "hard", soft: "soft" }
+```
+
+Once no warning is left, enable the option, and the enums storing names can go
+back to `enum :cover, [:hard, :soft]`.
+
 ### `default_url_options` is frozen by default
 
 `default_url_options` is now a frozen empty Hash in integration tests and any

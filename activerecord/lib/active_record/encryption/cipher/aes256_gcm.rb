@@ -27,6 +27,8 @@ module ActiveRecord
 
         # When iv not provided, it will generate a random iv on each encryption operation (default and
         # recommended operation)
+        #
+        #: (String, ?deterministic: boolish) -> void
         def initialize(secret, deterministic: false)
           @secret = secret
           @deterministic = deterministic

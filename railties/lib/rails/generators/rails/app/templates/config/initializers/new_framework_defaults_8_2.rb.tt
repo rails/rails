@@ -107,6 +107,19 @@
 # Rails.application.config.active_record.association_scope_keeps_sti_type_condition = true
 
 ###
+# Store the names of the values of an enum declared with an Array on a string, text
+# or database enum column, instead of their positions. Update the existing rows first.
+#
+# Example:
+#   enum :cover, [:hard, :soft] # `cover` is a string column
+#
+#   Book.create!(cover: :soft) # => INSERT INTO "books" ("cover") VALUES ('soft')
+#
+# When false, they store the positions ('0', '1', ...), which is deprecated.
+#++
+# Rails.application.config.active_record.enum_array_uses_column_type = true
+
+###
 # Match the association in `where.associated` and `where.missing` with a
 # subquery, rather than by joining it.
 #

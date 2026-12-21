@@ -77,6 +77,7 @@ module ActiveSupport
       class RoundRobinDistributor < TestDistributor
         WORK_WAIT_TIMEOUT = 0.1
 
+        #: (worker_count: Integer) -> void
         def initialize(worker_count:)
           @worker_count = worker_count
           @queues = Array.new(@worker_count) { Queue.new }

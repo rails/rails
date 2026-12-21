@@ -827,6 +827,7 @@ module ActiveRecord
     cattr_accessor :verbose
     attr_accessor :name, :version
 
+    #: (?String?, ?Integer?) -> void
     def initialize(name = self.class.name, version = nil)
       @name       = name
       @version    = version

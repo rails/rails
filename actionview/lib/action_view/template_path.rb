@@ -45,6 +45,7 @@ module ActionView
       new name, prefix, partial, virtual(name, prefix, partial)
     end
 
+    #: (String, String, boolish, String) -> void
     def initialize(name, prefix, partial, virtual)
       @name    = name
       @prefix  = prefix

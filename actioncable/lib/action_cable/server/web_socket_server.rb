@@ -20,6 +20,7 @@ module ActionCable
       attr_reader :server
       delegate :config, :executor, to: :server
 
+      #: (ActionCable::Server::Base) -> void
       def initialize(server)
         @server = server
         @mutex = Monitor.new

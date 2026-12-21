@@ -1,3 +1,14 @@
+*   Add `ActiveSupport::Cache::Store#increment_multi` and `#decrement_multi`.
+
+    They take a hash of names to amounts and return a hash of names to the
+    updated values, with `nil` for counters that couldn't be changed.
+
+    ```ruby
+    cache.increment_multi("views" => 1, "clicks" => 3) # => { "views" => 1, "clicks" => 3 }
+    ```
+
+    *Jean Boussier*
+
 *   Fix `TimeWithZone#strftime` dropping repeated `%Z` directives.
 
     For example, `strftime("%Z%Z")` on an Eastern Standard Time value now

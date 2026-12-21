@@ -11,6 +11,7 @@ module ActiveSupport
 
       class Server
         include DRb::DRbUndumped
+        #: (distributor: ActiveSupport::Testing::Parallelization::TestDistributor) -> void
         def initialize(distributor:)
           @distributor = distributor
           @worker_pids = Concurrent::Map.new

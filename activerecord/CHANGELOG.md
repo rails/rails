@@ -7,6 +7,30 @@
 
     *Roman Basinschi*
 
+*   Store the names of the values of an enum declared with an Array on a
+    string, text or database enum column, instead of their positions.
+
+    ```ruby
+    class Book < ActiveRecord::Base
+      enum :cover, [:hard, :soft] # `cover` is a string column
+    end
+
+    Book.create!(cover: :soft)
+    # Before: stores "1", which reads back as `nil`
+    # After:  stores "soft"
+    ```
+
+    Integer and other columns keep storing positions. The mapping is resolved
+    when the schema loads, so declaring the enum doesn't query the database.
+
+    Enabled by `config.active_record.enum_array_uses_column_type`, the default
+    for new applications. Otherwise these enums store positions as before,
+    with a deprecation warning.
+
+    Fixes #52604.
+
+    *Felipe Felix*, *Lázaro Nixon*, *Rafael Mendonça França*
+
 *   Don't mark an encrypted serialized attribute as changed when reading a
     `NULL` column returns the serializer's default value.
 

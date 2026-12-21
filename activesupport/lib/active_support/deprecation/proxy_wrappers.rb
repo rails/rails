@@ -43,6 +43,7 @@ module ActiveSupport
     # # => "#<Object:0x007fb9b34c34b0>"
     # ```
     class DeprecatedObjectProxy < DeprecationProxy
+      #: (top, String, ActiveSupport::Deprecation) -> void
       def initialize(object, message, deprecator)
         @object = object
         @message = message
