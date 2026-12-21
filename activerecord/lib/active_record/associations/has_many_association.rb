@@ -43,6 +43,7 @@ module ActiveRecord
           end
         else
           delete_all
+          reset
         end
       end
 

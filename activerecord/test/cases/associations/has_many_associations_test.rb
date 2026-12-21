@@ -1789,6 +1789,30 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_dependent_delete_all_does_not_leave_stale_cache_when_destroy_aborts
+    comment_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+      def self.name; "Comment"; end
+    end
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      def self.name; "Post"; end
+    end
+    post_class.has_many :comments, dependent: :delete_all, anonymous_class: comment_class
+    post_class.before_destroy { throw(:abort) }
+
+    post = post_class.create!(title: "Post", body: "Body")
+    comment_class.create!(post_id: post.id, body: "Comment")
+    assert_equal 1, post.comments.size
+
+    assert_no_difference [-> { post_class.count }, -> { comment_class.count }] do
+      assert_not post.destroy
+    end
+
+    assert_equal 1, post.comments.size
+    assert_equal 1, comment_class.where(post_id: post.id).count
+  end
+
   def test_delete_all_with_not_yet_loaded_association_collection
     force_signal37_to_load_all_clients_of_firm
 
