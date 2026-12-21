@@ -277,7 +277,7 @@ module ActiveRecord
             result.shuffle_rows(arel)
           end
         else
-          super
+          super(arel, name, binds, preparable: preparable, async: async, allow_retry: allow_retry)
         end
       end
 
