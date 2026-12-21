@@ -420,8 +420,7 @@ module ActionDispatch
     # Returns the content length of the request as an integer.
     #: () -> Integer
     def content_length
-      return raw_post.bytesize if has_header?(TRANSFER_ENCODING)
-      super.to_i
+      declared_content_length || raw_post.to_s.bytesize
     end
 
     # Returns `true` if the `X-Requested-With` header contains "XMLHttpRequest"
@@ -680,15 +679,20 @@ module ActionDispatch
         Http::Session.disabled(self)
       end
 
+      def declared_content_length
+        get_header("CONTENT_LENGTH")&.to_i unless has_header?(TRANSFER_ENCODING)
+      end
+
       def read_body_stream
-        if body_stream
-          reset_stream(body_stream) do
-            if has_header?(TRANSFER_ENCODING)
-              body_stream.read # Read body stream until EOF if "Transfer-Encoding" is present
-            else
-              body_stream.read(content_length)
-            end
+        if stream = body_stream
+          length = declared_content_length
+          data = reset_stream(stream) { stream.read(length) }
+
+          if length.nil? && !get_header("rack.request.form_hash")
+            set_header("rack.input", StringIO.new(data, "rb"))
           end
+
+          data
         end
       end
 

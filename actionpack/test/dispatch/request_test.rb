@@ -1701,6 +1701,90 @@ class RequestParameters < BaseRequestTest
     assert_equal e.cause.backtrace, e.backtrace
   end
 
+  test "reading content_length preserves form parameters on a non-rewindable input" do
+    input = StringIO.new("name=David")
+    input.singleton_class.undef_method(:rewind)
+    env = { "REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "application/x-www-form-urlencoded", "rack.input" => input }
+
+    assert_equal input.size, ActionDispatch::Request.new(env).content_length
+    assert_equal({ "name" => "David" }, ActionDispatch::Request.new(env).request_parameters)
+  end
+
+  test "reading raw_post preserves multipart parameters on a non-rewindable input" do
+    data = "--abc\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nDavid\r\n--abc--\r\n"
+    input = StringIO.new(data)
+    def input.rewind; true; end
+    env = { "REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "multipart/form-data; boundary=abc", "rack.input" => input }
+
+    assert_equal data, ActionDispatch::Request.new(env).raw_post
+    assert_equal({ "name" => "David" }, ActionDispatch::Request.new(env).request_parameters)
+  end
+
+  test "reading a body of unknown length keeps a non-rewindable input readable by other Rack applications" do
+    [:content_length, :raw_post, :request_parameters].each do |method|
+      input = StringIO.new('{"name":"David"}')
+      input.singleton_class.undef_method(:rewind)
+      env = { "REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "application/json", "rack.input" => input }
+
+      ActionDispatch::Request.new(env).public_send(method)
+      assert_equal '{"name":"David"}', env["rack.input"].read
+    end
+  end
+
+  test "parsing a transfer-encoded form preserves the raw body on a non-rewindable input" do
+    input = StringIO.new("name=David")
+    input.singleton_class.undef_method(:rewind)
+    request = ActionDispatch::Request.new("REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "application/x-www-form-urlencoded",
+      "HTTP_TRANSFER_ENCODING" => "chunked", "rack.input" => input)
+
+    assert_equal({ "name" => "David" }, request.request_parameters)
+    assert_equal "name=David", request.raw_post
+  end
+
+  test "reading raw_post preserves the input of a form already parsed by Rack" do
+    input = StringIO.new("name=David")
+    env = { "REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "application/x-www-form-urlencoded", "rack.input" => input }
+    Rack::MethodOverride.new(->(_) { [200, {}, []] }).call(env)
+
+    assert_equal "name=David", ActionDispatch::Request.new(env).raw_post
+    assert_same input, env["rack.input"]
+    assert_equal({ "name" => "David" }, ActionDispatch::Request.new(env).request_parameters)
+  end
+
+  test "an empty body skips an invalid content type" do
+    env = { "CONTENT_TYPE" => "", "rack.input" => StringIO.new }
+
+    assert_empty ActionDispatch::Request.new(env.merge("CONTENT_LENGTH" => "0")).request_parameters
+    assert_empty ActionDispatch::Request.new(env.merge("HTTP_TRANSFER_ENCODING" => "chunked")).request_parameters
+    assert_empty ActionDispatch::Request.new(env).request_parameters
+  end
+
+  test "an empty JSON body of unknown length is not parsed" do
+    request = ActionDispatch::Request.new("CONTENT_TYPE" => "application/json", "rack.input" => StringIO.new)
+
+    assert_empty request.request_parameters
+  end
+
+  test "an invalid content type still raises for a declared or transfer-encoded body" do
+    env = { "CONTENT_TYPE" => "", "rack.input" => StringIO.new("x") }
+
+    assert_raises(ActionDispatch::Http::MimeNegotiation::InvalidType) do
+      ActionDispatch::Request.new(env.merge("CONTENT_LENGTH" => "1")).request_parameters
+    end
+    assert_raises(ActionDispatch::Http::MimeNegotiation::InvalidType) do
+      ActionDispatch::Request.new(env.merge("HTTP_TRANSFER_ENCODING" => "chunked")).request_parameters
+    end
+  end
+
+  test "request_parameters leaves an unparsed body of unknown length unread" do
+    input = StringIO.new("data")
+    request = ActionDispatch::Request.new("rack.input" => input, "CONTENT_TYPE" => "application/octet-stream")
+
+    assert_empty request.request_parameters
+    assert_same input, request.body
+    assert_equal "data", request.raw_post
+  end
+
   test "raw_post does not raise when rack.input is nil" do
     request = stub_request
 
