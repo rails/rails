@@ -187,13 +187,22 @@ module ActiveJob
     #   end
     # end
     # ```
+    #
+    # Raises ActiveJob::EnqueueError if the queue adapter fails to enqueue the
+    # job, so that the queuing system sees the execution as failed.
     def retry_job(options = {})
-      instrument :enqueue_retry, options.slice(:error, :wait) do
+      enqueued = instrument :enqueue_retry, options.slice(:error, :wait) do
         scheduled_at, queue_name, priority = self.scheduled_at, self.queue_name, self.priority
         enqueue options
       ensure
         self.scheduled_at, self.queue_name, self.priority = scheduled_at, queue_name, priority
       end
+
+      # Unlike after perform_later, nobody is going to check the job for an
+      # enqueue error, and the failed execution would pass for a success.
+      raise enqueue_error if enqueue_error
+
+      enqueued
     end
 
     private

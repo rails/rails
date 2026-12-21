@@ -4,12 +4,23 @@ require "helper"
 require "jobs/retry_job"
 require "jobs/retries_job"
 require "jobs/after_discard_retry_job"
+require "jobs/enqueue_error_job"
 require "models/person"
 require "minitest/mock"
 require "active_support/testing/ractors_assertions"
 
 class ExceptionsTest < ActiveSupport::TestCase
   include ActiveSupport::Testing::RactorsAssertions
+
+  class RetryEnqueueErrorJob < ActiveJob::Base
+    self.queue_adapter = EnqueueErrorJob::EnqueueErrorAdapter.new
+
+    retry_on DefaultsError
+
+    def perform
+      raise DefaultsError
+    end
+  end
 
   class << self
     def adapter_skips_scheduling?(queue_adapter)
@@ -455,6 +466,15 @@ class ExceptionsTest < ActiveSupport::TestCase
       ]
       assert_equal expected_array, JobBuffer.values.last(2)
     end
+  end
+
+  test "retrying a job raises the EnqueueError when the retry can't be enqueued" do
+    error = assert_raises(ActiveJob::EnqueueError) do
+      RetryEnqueueErrorJob.perform_now
+    end
+
+    assert_equal "There was an error enqueuing the job", error.message
+    assert_instance_of DefaultsError, error.cause
   end
 
   test "retry_on raises ArgumentError for an unsupported wait type" do

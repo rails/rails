@@ -3,6 +3,7 @@
 require "helper"
 require "active_job/continuation/test_helper"
 require "active_support/testing/stream"
+require "minitest/mock"
 require "support/test_logger"
 require "support/do_not_perform_enqueued_jobs"
 require "models/person"
@@ -101,6 +102,20 @@ class ActiveJob::TestContinuation < ActiveSupport::TestCase
       def step_four
         items << "item4"
       end
+  end
+
+  test "raises the EnqueueError when an interrupted job can't be enqueued to resume" do
+    IteratingRecord.records = [ 123, 432, 6565, 3243, 234, 13, 22 ].map { |i| IteratingRecord.new(i, "item_#{i}") }
+
+    IteratingJob.perform_later
+
+    interrupt_job_during_step IteratingJob, :rename, cursor: 433 do
+      queue_adapter.stub(:enqueue_at, ->(*) { raise ActiveJob::EnqueueError, "There was an error enqueuing the job" }) do
+        assert_raises(ActiveJob::EnqueueError) do
+          perform_enqueued_jobs
+        end
+      end
+    end
   end
 
   test "linear steps" do
