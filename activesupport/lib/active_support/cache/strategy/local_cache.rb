@@ -128,6 +128,22 @@ module ActiveSupport
           value
         end
 
+        def increment_multi(amounts, options = nil) # :nodoc:
+          values = super
+          if local_cache
+            write_cache_values(values, options)
+          end
+          values
+        end
+
+        def decrement_multi(amounts, options = nil) # :nodoc:
+          values = super
+          if local_cache
+            write_cache_values(values, options)
+          end
+          values
+        end
+
         def fetch_multi(*names, &block) # :nodoc:
           return super if local_cache.nil? || names.empty?
 
@@ -239,6 +255,11 @@ module ActiveSupport
             else
               cache.delete_entry(name)
             end
+          end
+
+          def write_cache_values(values, options)
+            options = merged_options(options).merge(raw: true)
+            values.each { |name, value| write_cache_value(name, value, **options) }
           end
 
           def use_temporary_local_cache(temporary_cache)

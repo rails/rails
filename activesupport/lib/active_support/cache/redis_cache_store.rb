@@ -254,7 +254,7 @@ module ActiveSupport
 
         instrument :increment, key, amount: amount do
           failsafe :increment do
-            change_counter(key, amount, options)
+            change_counter(key, amount, options, :increment)
           end
         end
       end
@@ -286,8 +286,40 @@ module ActiveSupport
 
         instrument :decrement, key, amount: amount do
           failsafe :decrement do
-            change_counter(key, -amount, options)
+            change_counter(key, -amount, options, :decrement)
           end
+        end
+      end
+
+      # Increments multiple counters, pipelining the commands sent to each
+      # Redis node. Returns a hash of names to the updated values.
+      #
+      #   cache.increment_multi("foo" => 1, "bar" => 10) # => { "foo" => 1, "bar" => 10 }
+      #
+      # Like #increment, +expires_in+ only applies to counters without a TTL.
+      #
+      # Failsafe: Counters that fail, or live on an unavailable Redis server,
+      # are mapped to +nil+.
+      def increment_multi(amounts, options = nil)
+        instrument_counters(:increment_multi, amounts, options) do |keys, options|
+          counts = change_counters(keys.zip(amounts.values).to_h, options, :increment_multi)
+          amounts.keys.zip(keys).to_h { |name, key| [name, counts[key]] }
+        end
+      end
+
+      # Decrements multiple counters, pipelining the commands sent to each
+      # Redis node. Returns a hash of names to the updated values.
+      #
+      #   cache.decrement_multi("foo" => 1, "bar" => 10) # => { "foo" => -1, "bar" => -10 }
+      #
+      # Like #decrement, +expires_in+ only applies to counters without a TTL.
+      #
+      # Failsafe: Counters that fail, or live on an unavailable Redis server,
+      # are mapped to +nil+.
+      def decrement_multi(amounts, options = nil)
+        instrument_counters(:decrement_multi, amounts, options) do |keys, options|
+          counts = change_counters(keys.zip(amounts.values.map(&:-@)).to_h, options, :decrement_multi)
+          amounts.keys.zip(keys).to_h { |name, key| [name, counts[key]] }
         end
       end
 
@@ -488,29 +520,65 @@ module ActiveSupport
           end
         end
 
-        def change_counter(key, amount, options)
+        def change_counter(key, amount, options, method)
           with_connection_for(key) do |c|
-            expires_in = options[:expires_in]
-
-            if expires_in
-              if supports_expire_nx?
-                count, _ = c.pipelined do |pipeline|
-                  pipeline.call("incrby", key, amount)
-                  pipeline.call("expire", key, expires_in.to_i, "NX")
-                end
-              else
-                count, ttl = c.pipelined do |pipeline|
-                  pipeline.call("incrby", key, amount)
-                  pipeline.call("ttl", key)
-                end
-                c.call("expire", key, expires_in.to_i) if ttl < 0
-              end
-            else
-              count = c.call("incrby", key, amount)
-            end
-
+            count = pipeline_counters(c, { key => amount }, options, method)[key]
+            raise count if count.is_a?(::RedisClient::Error)
             count
           end
+        end
+
+        def change_counters(counters, options, method)
+          counts = {}
+          with_connection_for_each_node(counters.keys, failsafe_method: method) do |c, keys|
+            pipeline_counters(c, counters.slice(*keys), options, method).each do |key, count|
+              if count.is_a?(::RedisClient::Error)
+                @error_handler&.call(method: method, exception: count, returning: nil)
+              else
+                counts[key] = count
+              end
+            end
+          end
+          counts
+        end
+
+        # Failed commands are returned in place of their reply, so that a single
+        # invalid counter doesn't fail the others sharing its pipeline.
+        #
+        # A counter whose TTL couldn't be set was still changed, so the error is
+        # reported but its count is returned.
+        def pipeline_counters(c, counters, options, method)
+          expires_in = options[:expires_in]&.to_i
+          expire_nx = expires_in && supports_expire_nx?
+
+          replies = c.pipelined(exception: false) do |pipeline|
+            counters.each do |key, amount|
+              pipeline.call("incrby", key, amount)
+              if expire_nx
+                pipeline.call("expire", key, expires_in, "NX")
+              elsif expires_in
+                pipeline.call("ttl", key)
+              end
+            end
+          end
+          return counters.keys.zip(replies).to_h unless expires_in
+
+          replies = counters.keys.zip(replies.each_slice(2)).to_h
+          counts = replies.transform_values(&:first)
+          expiry_errors = replies.filter_map do |_key, (count, reply)|
+            [reply, count] if count.is_a?(Integer) && reply.is_a?(::RedisClient::Error)
+          end
+
+          unless expire_nx
+            created = replies.filter_map { |key, (count, ttl)| key if count.is_a?(Integer) && ttl.is_a?(Integer) && ttl < 0 }
+            if created.any?
+              results = c.pipelined(exception: false) { |pipeline| created.each { |key| pipeline.call("expire", key, expires_in) } }
+              created.zip(results) { |key, result| expiry_errors << [result, counts[key]] if result.is_a?(::RedisClient::Error) }
+            end
+          end
+
+          expiry_errors.each { |error, count| @error_handler&.call(method: method, exception: error, returning: count) }
+          counts
         end
 
         def supports_expire_nx?
