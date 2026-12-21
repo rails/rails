@@ -421,12 +421,11 @@ module ActiveRecord
 
       check_if_method_has_arguments!(__callee__, fields, "Call `select' with at least one field.")
 
-      fields = process_select_args(fields)
       spawn._select!(*fields)
     end
 
     def _select!(*fields) # :nodoc:
-      self.select_values |= fields
+      self.select_values |= process_select_args(fields)
       self
     end
 
@@ -540,13 +539,12 @@ module ActiveRecord
     # Note that we're unscoping the entire select statement.
     def reselect(*args)
       check_if_method_has_arguments!(__callee__, args)
-      args = process_select_args(args)
       spawn.reselect!(*args)
     end
 
     # Same as #reselect but operates on relation in-place instead of copying.
     def reselect!(*args) # :nodoc:
-      self.select_values = args
+      self.select_values = process_select_args(args)
       self
     end
 
