@@ -119,8 +119,7 @@ module ActiveRecord
               raw_connection.execute_batch2(intent.processed_sql)
             else
               stmt = if intent.prepare
-                @statements[intent.processed_sql] ||= raw_connection.prepare(intent.processed_sql)
-                @statements[intent.processed_sql].reset!
+                (@statements[intent.processed_sql] ||= raw_connection.prepare(intent.processed_sql)).reset!
               else
                 # Don't cache statements if they are not prepared.
                 raw_connection.prepare(intent.processed_sql)
