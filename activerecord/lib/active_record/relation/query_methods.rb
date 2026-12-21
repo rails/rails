@@ -622,7 +622,9 @@ module ActiveRecord
     end
 
     def _select!(*fields) # :nodoc:
-      self.select_values |= fields
+      values = select_values
+      # The rest argument is a fresh array, and a single field needs no deduplication.
+      self.select_values = fields.size == 1 && values.empty? ? fields : values | fields
       self
     end
 
