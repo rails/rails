@@ -1269,7 +1269,7 @@ module Arel # :nodoc: all
         end
 
         def aggregate(name, o, collector)
-          collector << "#{name}("
+          collector << name << "("
           if o.distinct
             collector << "DISTINCT "
           end
