@@ -228,7 +228,10 @@ module Rails
       end
 
       initializer :enable_yjit do
-        if config.yjit && defined?(RubyVM::YJIT.enable)
+        # Only one JIT can be enabled at a time: keep ZJIT if it was enabled
+        # at boot (e.g. by --zjit or RUBY_ZJIT_ENABLE).
+        if config.yjit && defined?(RubyVM::YJIT.enable) &&
+            !(defined?(RubyVM::ZJIT.enabled?) && RubyVM::ZJIT.enabled?)
           RubyVM::YJIT.enable
         end
       end
