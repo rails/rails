@@ -268,17 +268,9 @@ module ActiveSupport
     end
 
     def freeze # :nodoc:
-      return self if frozen?
-
-      @encrypt_cipher = nil
-      @decrypt_cipher = nil
+      length_of_encoded_iv
+      length_of_encoded_auth_tag
       super
-    end
-
-    def initialize_copy(*) # :nodoc:
-      super
-      @encrypt_cipher = nil
-      @decrypt_cipher = nil
     end
 
     ActiveSupport::InspectBackport.apply(self)
@@ -297,7 +289,9 @@ module ActiveSupport
       end
 
       def encrypt(data)
-        cipher = frozen? ? build_cipher(:encrypt) : encrypt_cipher.dup
+        cipher = new_cipher
+        cipher.encrypt
+        cipher.key = @secret
 
         # Rely on OpenSSL for the initialization vector
         iv = cipher.random_iv
@@ -322,8 +316,10 @@ module ActiveSupport
           throw :invalid_message_format, "truncated auth_tag"
         end
 
-        cipher = frozen? ? build_cipher(:decrypt) : decrypt_cipher.dup
-        cipher.iv = iv
+        cipher = new_cipher
+        cipher.decrypt
+        cipher.key = @secret
+        cipher.iv  = iv
         if aead_mode?
           cipher.auth_tag = auth_tag
           cipher.auth_data = ""
@@ -341,6 +337,14 @@ module ActiveSupport
         else
           4 * (length_before_encode / 3.0).ceil # length with padding
         end
+      end
+
+      def length_of_encoded_iv
+        @length_of_encoded_iv ||= length_after_encode(new_cipher.iv_len)
+      end
+
+      def length_of_encoded_auth_tag
+        @length_of_encoded_auth_tag ||= length_after_encode(AUTH_TAG_LENGTH)
       end
 
       def join_parts(parts)
@@ -378,26 +382,7 @@ module ActiveSupport
         OpenSSL::Cipher.new(@cipher)
       end
 
-      def encrypt_cipher
-        @encrypt_cipher ||= build_cipher(:encrypt)
-      end
-
-      def decrypt_cipher
-        @decrypt_cipher ||= build_cipher(:decrypt)
-      end
-
-      def build_cipher(mode)
-        cipher = new_cipher
-        if mode == :encrypt
-          cipher.encrypt
-        else
-          cipher.decrypt
-        end
-        cipher.key = @secret
-        cipher
-      end
-
-      attr_reader :aead_mode, :length_of_encoded_iv, :length_of_encoded_auth_tag
+      attr_reader :aead_mode
       alias :aead_mode? :aead_mode
   end
 end
