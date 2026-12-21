@@ -74,7 +74,7 @@ module ActiveRecord
         end
 
         def runnable_loaders
-          loaders.flat_map(&:runnable_loaders).reject(&:run?)
+          loaders.flat_map(&:runnable_loaders).delete_if(&:run?)
         end
 
         def grouped_records
