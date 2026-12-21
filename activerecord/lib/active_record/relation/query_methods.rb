@@ -2712,32 +2712,41 @@ module ActiveRecord
 
         validate_order_args(order_args)
 
-        # if a symbol is given we prepend the quoted table name
-        order_args.map! do |arg|
-          case arg
-          when Symbol
-            order_column(arg.to_s).asc
-          when Hash
-            arg.map do |key, value|
-              if value.is_a?(Hash)
-                value.map do |field, dir|
-                  order_column([key.to_s, field.to_s].join(".")).public_send(dir.downcase)
-                end
-              else
-                case key
-                when Arel::Nodes::SqlLiteral, Arel::Nodes::Node, Arel::Attribute
-                  key.public_send(value.downcase)
-                else
-                  order_column(key.to_s).public_send(value.downcase)
-                end
-              end
+        if order_args.any?(Hash)
+          order_args = order_args.each_with_object([]) do |arg, expanded_args|
+            if Hash === arg
+              append_order_hash(arg, expanded_args)
+            else
+              expanded_args << order_arg(arg)
+            end
+          end
+        else
+          order_args.map! { |arg| order_arg(arg) }
+        end
+
+        order_args.flatten!
+        order_args
+      end
+
+      def order_arg(arg)
+        Symbol === arg ? order_column(arg.to_s).asc : arg
+      end
+
+      def append_order_hash(arg, expanded_args)
+        arg.each do |key, value|
+          if value.is_a?(Hash)
+            value.each do |field, dir|
+              expanded_args << order_column([key.to_s, field.to_s].join(".")).public_send(dir.downcase)
             end
           else
-            arg
+            case key
+            when Arel::Nodes::SqlLiteral, Arel::Nodes::Node, Arel::Attribute
+              expanded_args << key.public_send(value.downcase)
+            else
+              expanded_args << order_column(key.to_s).public_send(value.downcase)
+            end
           end
-        end.flatten!
-
-        order_args
+        end
       end
 
       def sanitize_order_arguments(order_args)
