@@ -467,6 +467,7 @@ module ActionDispatch
 
       DEFAULT_CONFIG = Config.new(nil, false, nil)
 
+      #: (?ActionDispatch::Routing::RouteSet::Config) -> void
       def initialize(config = DEFAULT_CONFIG.dup)
         self.named_routes = NamedRouteCollection.new
         self.resources_path_names = self.class.default_resources_path_names

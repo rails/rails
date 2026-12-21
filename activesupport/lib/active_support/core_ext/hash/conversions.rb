@@ -143,6 +143,7 @@ module ActiveSupport
     # Raised if the XML contains attributes with type="yaml" or
     # type="symbol". Read Hash#from_xml for more details.
     class DisallowedType < StandardError
+      #: (String) -> void
       def initialize(type)
         super "Disallowed type attribute: #{type.inspect}"
       end

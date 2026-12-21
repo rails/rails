@@ -33,6 +33,7 @@ module ActionCable
   class RemoteConnections
     attr_reader :server
 
+    #: (ActionCable::Server::Base) -> void
     def initialize(server)
       @server = server
     end
