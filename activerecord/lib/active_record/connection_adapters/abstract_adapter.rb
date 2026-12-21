@@ -9,7 +9,7 @@ require "active_support/concurrency/thread_monitor"
 require "active_support/deadline"
 require "arel/collectors/bind"
 require "arel/collectors/composite"
-require "arel/collectors/sql_string"
+require "arel/collectors/sql_string_with_binds"
 require "arel/collectors/substitute_binds"
 
 module ActiveRecord
@@ -1710,10 +1710,7 @@ module ActiveRecord
 
         def collector
           if prepared_statements
-            Arel::Collectors::Composite.new(
-              Arel::Collectors::SQLString.new,
-              Arel::Collectors::Bind.new,
-            )
+            Arel::Collectors::SQLStringWithBinds.new
           else
             Arel::Collectors::SubstituteBinds.new(self)
           end
