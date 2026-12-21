@@ -707,7 +707,23 @@ module ActiveRecord
 
       increment(attribute, by)
       change = public_send(attribute) - (public_send(:"#{attribute}_in_database") || 0)
-      counters = { attribute => change, touch: touch }
+
+      if touch
+        names = touch if touch != true
+        names = Array.wrap(names)
+        options = names.extract_options!
+        time = options[:time] || current_time_from_proper_timezone
+        touch_updates = self.class.touch_attributes_with_time(*names, **options, time: time)
+
+        unless touch_updates.empty?
+          counters = { attribute => change, touch: [*names, options.merge(time: time)] }
+          touch_updates.each do |name, value|
+            @attributes.write_cast_value(name, value)
+            clear_attribute_change(name)
+          end
+        end
+      end
+      counters ||= { attribute => change, touch: touch }
 
       _increment_row(counters)
       public_send(:"clear_#{attribute}_change")

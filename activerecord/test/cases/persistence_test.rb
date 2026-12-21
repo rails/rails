@@ -391,6 +391,7 @@ class PersistenceTest < ActiveRecord::TestCase
     travel(1.second) do
       topic.increment!(:replies_count, touch: true)
     end
+    assert_operator previously_updated_at, :<, topic.updated_at
     assert_equal 2, topic.reload.replies_count
     assert_operator previously_updated_at, :<, topic.updated_at
   end
@@ -403,6 +404,8 @@ class PersistenceTest < ActiveRecord::TestCase
     travel(1.second) do
       topic.increment!(:replies_count, touch: :written_on)
     end
+    assert_operator previously_updated_at, :<, topic.updated_at
+    assert_operator previously_written_on, :<, topic.written_on
     assert_equal 2, topic.reload.replies_count
     assert_operator previously_updated_at, :<, topic.updated_at
     assert_operator previously_written_on, :<, topic.written_on
