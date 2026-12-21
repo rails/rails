@@ -213,6 +213,19 @@ module ActiveRecord
       @rows.map { |row| yield layout.build(row), indexes }
     end
 
+    # Skips building a RowLayout when the rows are already in the builder's slot order.
+    #: [T] (ActiveModel::AttributeSet::Builder) { (Array[untyped], Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes) -> T } -> Array[T]
+    def map_rows_for_attributes(builder, &block) # :nodoc:
+      indexes = builder.indexes
+      names = builder.names
+      # Ignored columns can leave holes in the builder's slots.
+      if names.size == indexes.size && names.eql?(@columns)
+        @rows.map { |row| yield row, indexes }
+      else
+        map_rows(indexes, &block)
+      end
+    end
+
     # Like #map_rows, but each row is laid out for the column map that
     # +column_map_for+ returns for that row's value of +column_name+, and
     # that value is yielded with the row. +column_map_for+ is called once
