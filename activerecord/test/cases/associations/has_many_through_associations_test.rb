@@ -809,6 +809,24 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_true reader.skimmer
   end
 
+  class ArrayWherePost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :skimming_readers, -> { where(skimmer: [true, false]) }, class_name: "::Reader", foreign_key: :post_id
+    has_many :skimming_people, through: :skimming_readers, source: :person, class_name: "::Person"
+  end
+
+  def test_through_record_does_not_receive_array_where_values_from_through_scope
+    post = ArrayWherePost.find(posts(:thinking).id)
+    person = people(:david)
+    post.skimming_people << person
+
+    reader = Reader.where(post_id: post.id, person_id: person.id).last
+    assert_not_nil reader
+    assert_equal false, reader.skimmer
+  end
+
   def test_associate_with_create_and_no_options
     peeps = posts(:thinking).people.count
     posts(:thinking).people.create(first_name: "foo")

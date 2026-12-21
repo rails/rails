@@ -78,6 +78,8 @@ module ActiveRecord
             through_association.reflection.klass.inheritance_column
           ]
           attributes.except!(*except_keys)
+          attributes.reject! { |_key, value| value.is_a?(Array) }
+          attributes
         end
 
         def save_through_record(record)

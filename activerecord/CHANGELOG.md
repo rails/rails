@@ -1,3 +1,9 @@
+*   Fix `has_many :through` copying array `where` values from the through scope into new join records.
+
+    Fixes #50645.
+
+    *Bindles*
+
 *   Fix `limit` and `offset` with an eager loaded collection on models with a
     composite primary key.
 
