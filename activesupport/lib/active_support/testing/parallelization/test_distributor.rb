@@ -7,14 +7,17 @@ module ActiveSupport
       # Subclasses implement different ways of assigning tests to workers.
       class TestDistributor
         # Add a test to be distributed to workers.
-        # @param test [Array] Test tuple: [class, method, reporter]
+        # Test tuple: `[class, method, reporter]`
+        #
+        #: ([Class, String, untyped]) -> void
         def add_test(test)
           raise NotImplementedError
         end
 
         # Retrieve the next test for a specific worker.
-        # @param worker_id [Integer] The worker requesting work
-        # @return [Array, nil] Test tuple or nil if no work available
+        # Returns the test tuple or `nil` if no work is available.
+        #
+        #: (worker_id: Integer) -> [Class, String, untyped]?
         def take(worker_id:)
           raise NotImplementedError
         end
@@ -25,7 +28,8 @@ module ActiveSupport
         end
 
         # Check if there is pending work.
-        # @return [Boolean] true if work is pending
+        #
+        #: () -> bool
         def pending?
           raise NotImplementedError
         end

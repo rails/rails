@@ -83,11 +83,14 @@ module ActiveSupport
       # immediately returned. If no connection is available within the given
       # timeout a ConnectionPool::TimeoutError is raised.
       #
-      # @option options [Float] :timeout (0.5) Wait this many seconds for an available entry
-      # @option options [Class] :exception (ConnectionPool::TimeoutError) Exception class to raise
-      #   if an entry was not available within the timeout period. Use `exception: false` to return nil.
+      # * `timeout` - Wait this many seconds for an available entry. Defaults to `0.5`.
+      # * `exception` - Exception class to raise if an entry was not available
+      #   within the timeout period. Defaults to `ConnectionPool::TimeoutError`.
+      #   Use `exception: false` to return `nil`.
       #
       # Other options may be used by subclasses that extend TimedStack.
+      #
+      #: (?timeout: Integer | Float, ?exception: singleton(Exception) | false, **untyped) -> Object?
       def pop(timeout: 0.5, exception: ConnectionPool::TimeoutError, **kwargs)
         deadline = current_time + timeout
         @mutex.synchronize do

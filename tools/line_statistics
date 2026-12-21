@@ -6,8 +6,9 @@
 module CodeTools
   class LineStatistics
 
-    # @param files [Array, FileList, Enumerable]
     # e.g. FileList["lib/active_record/**/*.rb"]
+    #
+    #: (Enumerable[String?]) -> void
     def initialize(files)
       @files = Array(files).compact
     end

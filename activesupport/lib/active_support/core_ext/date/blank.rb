@@ -9,7 +9,7 @@ class Date # :nodoc:
   # Date.today.blank? # => false
   # ```
   #
-  # @return [false]
+  #: () -> false
   def blank?
     false
   end
