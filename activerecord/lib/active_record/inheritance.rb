@@ -250,7 +250,8 @@ module ActiveRecord
       #
       #: () -> String
       def polymorphic_name
-        store_full_class_name ? base_class.name : base_class.name.demodulize
+        class_name = descends_from_active_record? ? name : base_class.name
+        store_full_class_name ? class_name : class_name.demodulize
       end
 
       # Returns the class for the provided `name`.
