@@ -98,34 +98,33 @@ module ActiveSupport
         end
 
         def clear(options = nil) # :nodoc:
-          return super unless cache = local_cache
-          cache.clear(options)
+          local_cache&.clear(options)
           super
         end
 
         def cleanup(options = nil) # :nodoc:
-          return super unless cache = local_cache
-          cache.clear(options)
+          local_cache&.clear(options)
           super
         end
 
         def delete_matched(matcher, options = nil) # :nodoc:
-          return super unless cache = local_cache
-          cache.clear(options)
+          local_cache&.clear(options)
           super
         end
 
         def increment(name, amount = 1, **options) # :nodoc:
-          return super unless local_cache
           value = super
-          write_cache_value(name, value, raw: true, **options)
+          if local_cache
+            write_cache_value(name, value, raw: true, **options)
+          end
           value
         end
 
         def decrement(name, amount = 1, **options) # :nodoc:
-          return super unless local_cache
           value = super
-          write_cache_value(name, value, raw: true, **options)
+          if local_cache
+            write_cache_value(name, value, raw: true, **options)
+          end
           value
         end
 
@@ -220,7 +219,7 @@ module ActiveSupport
           end
 
           def delete_entry(key, **)
-            local_cache.delete_entry(key) if local_cache
+            local_cache&.delete_entry(key)
             super
           end
 
