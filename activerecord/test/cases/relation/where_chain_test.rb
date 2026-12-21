@@ -162,6 +162,26 @@ module ActiveRecord
       end
     end
 
+    def test_missing_with_an_included_instance_dependent_association
+      relation = author_with_writings.includes(:titled_writings).where.missing(:writings)
+
+      assert_not_predicate relation, :eager_loading?
+      assert_equal Author.where.missing(:posts).ids.sort, relation.map(&:id).sort
+    end
+
+    def test_associated_with_an_included_instance_dependent_association
+      relation = author_with_writings.includes(:titled_writings).where.associated(:writings)
+
+      assert_not_predicate relation, :eager_loading?
+      assert_equal Author.where.associated(:posts).ids.uniq.sort, relation.map(&:id).uniq.sort
+    end
+
+    def test_where_on_a_joined_table_with_an_included_instance_dependent_association
+      relation = author_with_writings.includes(:titled_writings).left_joins(:writings).where(posts: { id: nil })
+
+      assert_equal Author.where.missing(:posts).ids.sort, relation.map(&:id).sort
+    end
+
     def test_missing_with_child_association
       Comment.where.missing(:children).tap do |relation|
         assert_includes     relation, comments(:more_greetings)
@@ -360,5 +380,15 @@ module ActiveRecord
 
       assert_equal expected.to_a, relation.to_a
     end
+
+    private
+      def author_with_writings
+        Class.new(ActiveRecord::Base) do
+          self.table_name = "authors"
+          def self.name = "AuthorWithWritings"
+          has_many :writings, class_name: "Post", foreign_key: :author_id
+          has_many :titled_writings, ->(author) { where(title: author.name) }, class_name: "Post", foreign_key: :author_id
+        end
+      end
   end
 end

@@ -2285,6 +2285,11 @@ module ActiveRecord
       end
 
       def lookup_table_klass_from_join_dependencies(table_name)
+        each_join_dependencies(build_join_dependencies(eager_loaded: false)) do |join|
+          return join.base_klass if table_name == join.table_name
+        end
+        return if eager_load_values.empty? && includes_values.empty?
+
         each_join_dependencies do |join|
           return join.base_klass if table_name == join.table_name
         end
@@ -2297,10 +2302,12 @@ module ActiveRecord
         end
       end
 
-      def build_join_dependencies
+      def build_join_dependencies(eager_loaded: true)
         joins = joins_values | left_outer_joins_values
-        joins |= eager_load_values unless eager_load_values.empty?
-        joins |= includes_values unless includes_values.empty?
+        if eager_loaded
+          joins |= eager_load_values unless eager_load_values.empty?
+          joins |= includes_values unless includes_values.empty?
+        end
 
         values = classify_join_values(joins)
         [construct_join_dependency(values.association_names, nil), *values.join_dependencies]
