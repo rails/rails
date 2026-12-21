@@ -542,7 +542,13 @@ module ActiveRecord
           return if inverse_association && record.autosaving_belongs_to_for?(inverse_association)
 
           saved = record.save(validate: !autosave)
-          raise(RecordInvalid.new(association.owner)) if !saved && autosave
+          if !saved && autosave != false
+            if autosave
+              raise RecordInvalid.new(association.owner)
+            elsif record.errors.empty?
+              raise RecordInvalid.new(record)
+            end
+          end
           saved
         end
       end
@@ -574,6 +580,10 @@ module ActiveRecord
               ensure
                 @autosaving_belongs_to_for[association] = false
               end
+            end
+
+            if saved == false && autosave != false && record.errors.empty?
+              raise RecordInvalid.new(record)
             end
 
             if association.updated?

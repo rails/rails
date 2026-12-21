@@ -1886,6 +1886,35 @@ class TestAutosaveAssociationOnAHasOneAssociation < ActiveRecord::TestCase
     end
   end
 
+  def test_should_raise_record_invalid_when_a_callback_raises_while_saving_the_associated_record
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      after_create { raise ActiveRecord::RecordInvalid.new(self) }
+    end
+
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      has_one :ship, anonymous_class: ship_class
+    end
+
+    assert_no_difference [-> { pirate_class.count }, -> { ship_class.count }] do
+      pirate = pirate_class.new(catchphrase: "Arr")
+      pirate.build_ship(name: "The Vile Serpent")
+      assert_not pirate.save
+    end
+
+    assert_no_difference [-> { pirate_class.count }, -> { ship_class.count }] do
+      pirate = pirate_class.new(catchphrase: "Arr")
+      pirate.build_ship(name: "The Vile Serpent")
+      error = assert_raises(ActiveRecord::RecordInvalid) { pirate.save! }
+      assert_same pirate.ship, error.record
+    end
+  end
+
   def test_should_rollback_any_changes_if_an_exception_occurred_while_saving
     before = [@pirate.catchphrase, @pirate.ship.name]
 
@@ -2097,6 +2126,35 @@ class TestAutosaveAssociationOnABelongsToAssociation < ActiveRecord::TestCase
       assert_no_difference "Pirate.count" do
         assert_not ship.save
       end
+    end
+  end
+
+  def test_should_raise_record_invalid_when_a_callback_raises_while_saving_the_associated_record
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      after_create { raise ActiveRecord::RecordInvalid.new(self) }
+    end
+
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      belongs_to :pirate, anonymous_class: pirate_class
+    end
+
+    assert_no_difference [-> { ship_class.count }, -> { pirate_class.count }] do
+      ship = ship_class.new(name: "The Vile Serpent")
+      ship.build_pirate(catchphrase: "Arr")
+      assert_not ship.save
+    end
+
+    assert_no_difference [-> { ship_class.count }, -> { pirate_class.count }] do
+      ship = ship_class.new(name: "The Vile Serpent")
+      ship.build_pirate(catchphrase: "Arr")
+      error = assert_raises(ActiveRecord::RecordInvalid) { ship.save! }
+      assert_same ship.pirate, error.record
     end
   end
 
