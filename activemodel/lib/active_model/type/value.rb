@@ -15,6 +15,8 @@ module ActiveModel
       # limit, and scale. The Value base class does not define behavior for
       # these settings. It uses them for equality comparison and hash key
       # generation only.
+      #
+      #: (?precision: ::Integer?, ?limit: ::Integer?, ?scale: ::Integer?) -> void
       def initialize(precision: nil, limit: nil, scale: nil)
         super()
         @precision = precision

@@ -33,6 +33,7 @@ module ActionMailbox
 
     attr_reader :uri, :username, :password
 
+    #: (url: String, ?username: String, password: String) -> void
     def initialize(url:, username: "actionmailbox", password:)
       @uri, @username, @password = URI(url), username, password
     end

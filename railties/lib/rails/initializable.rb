@@ -41,6 +41,7 @@ module Rails
 
       delegate_missing_to :@collection
 
+      #: (?Array[Rails::Initializable::Initializer]?) -> void
       def initialize(initializers = nil)
         @order = Hash.new { |hash, key| hash[key] = Set.new }
         @resolve = Hash.new { |hash, key| hash[key] = Set.new }

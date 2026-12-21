@@ -12,12 +12,14 @@ module ActionController
     class UnsafeRedirectError < StandardError; end
 
     class OpenRedirectError < UnsafeRedirectError
+      #: (String) -> void
       def initialize(location)
         super("Unsafe redirect to #{location.to_s.truncate(100).inspect}, pass allow_other_host: true to redirect anyway.")
       end
     end
 
     class PathRelativeRedirectError < UnsafeRedirectError
+      #: (String) -> void
       def initialize(url)
         super("Path relative URL redirect detected: #{url.inspect}")
       end

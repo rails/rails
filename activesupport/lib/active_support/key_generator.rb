@@ -28,6 +28,7 @@ module ActiveSupport
       end
     end
 
+    #: (String, ?Hash[Symbol, top]) -> void
     def initialize(secret, options = {})
       @secret = secret
       # The default iterations are higher than required for our key derivation uses

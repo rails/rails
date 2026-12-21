@@ -50,6 +50,7 @@ module ActionDispatch
 
     attr_reader :backtrace_cleaner, :wrapped_causes, :exception_class_name, :exception
 
+    #: (ActiveSupport::BacktraceCleaner?, Exception | ActiveSupport::SyntaxErrorProxy) -> void
     def initialize(backtrace_cleaner, exception)
       @outer_exception = nil
       @backtrace_cleaner = backtrace_cleaner

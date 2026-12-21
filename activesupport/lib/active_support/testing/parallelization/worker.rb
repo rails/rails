@@ -9,6 +9,7 @@ module ActiveSupport
       class Worker
         attr_reader :id
 
+        #: (Integer, String) -> void
         def initialize(number, url)
           @id = SecureRandom.uuid
           @number = number

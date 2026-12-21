@@ -70,6 +70,7 @@ module ActiveSupport # :nodoc:
       original_concat(value)
     end
 
+    #: (?String) -> void
     def initialize(_str = "")
       super
     end

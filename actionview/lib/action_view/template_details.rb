@@ -7,6 +7,7 @@ module ActionView
 
       ANY_HASH = Hash.new(1).merge(nil => 0).freeze
 
+      #: (locale: Array[Symbol], handlers: Array[Symbol], formats: Array[Symbol], variants: Array[Symbol] | Symbol) -> void
       def initialize(locale:, handlers:, formats:, variants:)
         @locale_idx   = build_idx_hash(locale)
         @handlers_idx = build_idx_hash(handlers)

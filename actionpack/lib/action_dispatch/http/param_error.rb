@@ -2,6 +2,7 @@
 
 module ActionDispatch
   class ParamError < ActionDispatch::Http::Parameters::ParseError
+    #: (?String?) -> void
     def initialize(message = nil)
       super
     end

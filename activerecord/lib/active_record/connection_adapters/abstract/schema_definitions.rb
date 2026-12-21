@@ -895,6 +895,7 @@ module ActiveRecord
 
       attr_reader :name
 
+      #: (String | Symbol, ActiveRecord::ConnectionAdapters::AbstractAdapter | ActiveRecord::Migration::CommandRecorder) -> void
       def initialize(table_name, base)
         @name = table_name
         @base = base

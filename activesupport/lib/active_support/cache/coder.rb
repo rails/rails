@@ -94,6 +94,7 @@ module ActiveSupport
         MARSHAL_SIGNATURE = "\x04\x08".b.freeze
 
         class StringDeserializer
+          #: (Encoding) -> void
           def initialize(encoding)
             @encoding = encoding
           end
