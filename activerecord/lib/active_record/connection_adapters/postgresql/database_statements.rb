@@ -25,12 +25,12 @@ module ActiveRecord
 
         def insert(arel_or_sql, name = nil, pk = nil, id_value = nil, sequence_name = nil, binds = [], returning: nil) # :nodoc:
           sequence_name, pk = resolve_currval_for_insert(arel_or_sql, pk, sequence_name, returning)
-          super(arel_or_sql, name, pk, id_value, sequence_name, binds, returning:)
+          super
         end
 
         def exec_insert(sql, name = nil, binds = [], pk = nil, sequence_name = nil, returning: nil) # :nodoc:
           sequence_name, pk = resolve_currval_for_insert(sql, pk, sequence_name, returning)
-          super(sql, name, binds, pk, sequence_name, returning:)
+          super
         end
 
         def _exec_insert(intent, sequence_name = nil, returning: nil) # :nodoc:
