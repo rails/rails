@@ -2683,7 +2683,25 @@ module ActiveRecord
       end
 
       def flattened_args(args)
-        args.flat_map { |e| (e.is_a?(Hash) || e.is_a?(Array)) ? flattened_args(e.to_a) : e }
+        flattened = []
+        args.each { |arg| append_flattened_arg(arg, flattened) }
+        flattened
+      end
+
+      def append_flattened_arg(arg, flattened)
+        if arg.is_a?(Hash)
+          arg.each do |key, value|
+            append_flattened_arg(key, flattened)
+            append_flattened_arg(value, flattened)
+          end
+        elsif arg.is_a?(Array)
+          arg.to_a.each { |element| append_flattened_arg(element, flattened) }
+        elsif (array = Array.try_convert(arg))
+          # Preserve flat_map's one-level expansion of objects that implement to_ary.
+          flattened.concat(array)
+        else
+          flattened << arg
+        end
       end
 
       def preprocess_order_args(order_args)
