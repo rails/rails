@@ -52,4 +52,48 @@ class MultiParameterAttributesTest < ActiveSupport::TestCase
 
     assert_equal ["tags", "name", "birthday(1i)", "birthday(2i)", "birthday(3i)"], permitted.keys
   end
+
+  test "permitted multi-parameter attribute keys match the whole attribute name" do
+    params = ActionController::Parameters.new(
+      "date(1i)" => "2026",
+      "update(1i)" => "2026",
+      "date_of_birth(1i)" => "2026",
+      "Date(1i)" => "2026",
+      "date(1x)" => "2026",
+      "date(1i)x)" => "2026",
+      "date(2i)(3i)" => "2026",
+      "café(1i)" => "2026",
+      "(1i)" => "2026"
+    )
+
+    assert_equal ["date(1i)"], params.permit(:date).keys
+    assert_equal ["date(1i)", "date(2i)(3i)"], params.permit(:date, "date(2i)").keys
+    assert_equal ["café(1i)"], params.permit(:café).keys
+    assert_equal ["(1i)"], params.permit("").keys
+  end
+
+  test "permitted multi-parameter attribute keys keep their order and skip non-scalar values" do
+    params = ActionController::Parameters.new(
+      "date(1i)" => "2026",
+      "date" => "plain",
+      "date(2i)" => nil,
+      "date(3i)" => false,
+      "date(4i)" => ["non-scalar"],
+      "date(5i)" => { nested: "non-scalar" }
+    )
+
+    permitted = params.permit(:date, :other)
+
+    assert_equal ["date", "date(1i)", "date(2i)", "date(3i)"], permitted.keys
+    assert_equal({ "date" => "plain", "date(1i)" => "2026", "date(2i)" => nil, "date(3i)" => false }, permitted.to_h)
+  end
+
+  test "permitted multi-parameter attribute keys handle symbol keys preserved in @parameters" do
+    params = ActionController::Parameters.allocate
+    params.instance_variable_set(:@parameters, { "date(1i)": "2026", "date(2i)": "12" })
+    params.instance_variable_set(:@permitted, false)
+
+    assert_equal({ "date(1i)" => "2026", "date(2i)" => "12" }, params.permit(:date).to_h)
+    assert_equal({ "date(1i)" => "2026", "date(2i)" => "12" }, params.permit(:date, :other).to_h)
+  end
 end

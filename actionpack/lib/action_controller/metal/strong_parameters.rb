@@ -1232,14 +1232,20 @@ module ActionController
       # Filters self and optionally checks for unpermitted keys
       def permit_filters(filters, on_unpermitted: nil, explicit_arrays: true)
         params = self.class.new
+        flat_filters = filters.flatten
         multi_parameter_keys = nil
+        single_scalar = flat_filters.size == 1
 
-        filters.flatten.each do |filter|
+        flat_filters.each do |filter|
           case filter
           when Symbol, String
             # Declaration [:name, "age"]
-            multi_parameter_keys ||= keys.keep_if { |key| key.end_with?(")") }
-            permitted_scalar_filter(params, filter, multi_parameter_keys)
+            if single_scalar
+              permitted_scalar_filter(params, filter)
+            else
+              multi_parameter_keys ||= index_multi_parameter_keys
+              permitted_scalar_filter(params, filter, multi_parameter_keys)
+            end
           when Hash
             # Declaration [{ person: ... }]
             hash_filter(params, filter, on_unpermitted:, explicit_arrays:)
@@ -1421,6 +1427,24 @@ module ActionController
         PERMITTED_SCALAR_TYPES.any? { |type| value.is_a?(type) }
       end
 
+      MULTI_PARAMETER_KEY_REGEX = /\(\d+[if]?\)\z/ # :nodoc:
+
+      # Groups keys such as "date(1i)" by attribute name, so each permitted key is
+      # a hash lookup instead of scanning every key ending in ")".
+      def index_multi_parameter_keys
+        indexed = nil
+
+        @parameters.each_key do |key|
+          if key.end_with?(")") && MULTI_PARAMETER_KEY_REGEX.match?(key)
+            indexed ||= {}
+            name = key.to_s
+            (indexed[name[0, name.rindex("(")]] ||= []) << key
+          end
+        end
+
+        indexed || EMPTY_HASH
+      end
+
       # Adds existing keys to the params if their values are scalar.
       #
       # For example:
@@ -1428,21 +1452,36 @@ module ActionController
       #     puts self.keys #=> ["zipcode(90210i)"]
       #     params = {}
       #
-      #     permitted_scalar_filter(params, "zipcode", ["zipcode(90210i)"])
+      #     permitted_scalar_filter(params, "zipcode", { "zipcode" => ["zipcode(90210i)"] })
       #
       #     puts params.keys # => ["zipcode(90210i)"]
-      def permitted_scalar_filter(params, permitted_key, multi_parameter_keys)
+      def permitted_scalar_filter(params, permitted_key, multi_parameter_keys = nil)
         permitted_key = permitted_key.to_s
 
-        if has_key?(permitted_key) && permitted_scalar?(self[permitted_key])
-          params[permitted_key] = self[permitted_key]
+        if has_key?(permitted_key)
+          value = self[permitted_key]
+          params[permitted_key] = value if permitted_scalar?(value)
         end
 
-        multi_parameter_keys.each do |key|
-          next unless key =~ /\(\d+[if]?\)\z/
-          next unless $~.pre_match == permitted_key
-
-          params[key] = self[key] if permitted_scalar?(self[key])
+        if multi_parameter_keys
+          if (matched_keys = multi_parameter_keys[permitted_key])
+            matched_keys.each do |key|
+              value = self[key]
+              params[key] = value if permitted_scalar?(value)
+            end
+          end
+        else
+          @parameters.each_key do |key|
+            if key.end_with?(")") && MULTI_PARAMETER_KEY_REGEX.match?(key)
+              name = key.to_s
+              if name.rindex("(") == permitted_key.length &&
+                  Encoding.compatible?(name, permitted_key) &&
+                  name.start_with?(permitted_key)
+                value = self[key]
+                params[key] = value if permitted_scalar?(value)
+              end
+            end
+          end
         end
       end
 

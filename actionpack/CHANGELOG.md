@@ -1,3 +1,14 @@
+*   Speed up `ActionController::Parameters#permit` and `#expect` for parameters
+    with multi-parameter attribute keys such as `"published_at(1i)"`.
+
+    When scalar filters are present, `permit` and `expect` previously allocated
+    an array of all parameter keys and scanned every key ending in `)` against a
+    regular expression for each permitted scalar filter. Multi-parameter keys
+    are now indexed by attribute name in a single pass, avoiding key array
+    allocations when none are present.
+
+    *Daniele Pestilli*
+
 *   Only redirect to a path on the same host from `ActionDispatch::ActionableExceptions`.
 
     The middleware accepted any `http` or `https` URL, as well as
