@@ -84,7 +84,19 @@ module ActiveRecord
   # end
   # ```
   #
-  # Note that when an array is used, the implicit mapping from the values to database
+  # When an array is used on a string, text or database enum column, the values
+  # are stored by name, the same as the hash above, if
+  # `config.active_record.enum_array_uses_column_type` is enabled:
+  #
+  # ```
+  # class Conversation < ActiveRecord::Base
+  #   enum :status, [ :active, :archived ] # `status` is a string column
+  # end
+  #
+  # Conversation.statuses # => { "active" => "active", "archived" => "archived" }
+  # ```
+  #
+  # On other columns, the implicit mapping from the values to database
   # integers is derived from the order the values appear in the array. In the example,
   # `:active` is mapped to `0` as it's the first element, and `:archived`
   # is mapped to `1`. In general, the `i`-th element is mapped to `i-1` in the
@@ -193,8 +205,13 @@ module ActiveRecord
   # conversation.valid? # => true
   # ```
   module Enum
+    # The column types whose values are stored as names by an enum declared
+    # with an Array, when `enum_array_uses_column_type` is enabled.
+    STRING_COLUMN_TYPES = [:string, :text, :citext, :enum].freeze # :nodoc:
+
     def self.extended(base) # :nodoc:
-      base.class_attribute(:defined_enums, instance_writer: false, default: {})
+      base.class_attribute(:_enum_mappings, instance_accessor: false, default: {})
+      base.delegate :defined_enums, to: :class
     end
 
     class EnumType < Type::Value # :nodoc:
@@ -239,10 +256,10 @@ module ActiveRecord
         end
       end
 
-      attr_reader :subtype
+      attr_reader :subtype, :mapping
 
       private
-        attr_reader :name, :mapping
+        attr_reader :name
     end
 
     def enum(name, values = nil, **options)
@@ -250,24 +267,43 @@ module ActiveRecord
       _enum(name, values, **options)
     end
 
+    # Returns a hash of the enums of the model, from each name to its mapping,
+    # as returned by the pluralized class method, e.g. `Conversation.statuses`.
+    #
+    # ```
+    # Conversation.defined_enums # => { "status" => { "active" => 0, "archived" => 1 } }
+    # ```
+    #
+    # The mapping of an enum declared with an Array on a column whose values
+    # are stored as names depends on the column type, so this method loads
+    # the schema of the model when it has one.
+    def defined_enums
+      _enum_mappings.to_h { |name, mapping| [name, mapping.for_model(self, name)] }
+    end
+
+    # Whether an enum declared with an Array stores the names of its values,
+    # which it does on a string column.
+    def enum_stores_names?(name) # :nodoc:
+      STRING_COLUMN_TYPES.include?(type_for_attribute(name).type)
+    end
+
     private
       def _enum(enum_name, values, prefix: nil, suffix: nil, scopes: true, instance_methods: true, validate: false, **options)
         values = assert_valid_enum_definition_values(values)
         assert_valid_enum_options(options)
 
-        # statuses = { }
-        enum_values = ActiveSupport::HashWithIndifferentAccess.new
         name = enum_name.to_s.freeze
+        mapping = build_enum_mapping(values)
 
         # def self.statuses() statuses end
         detect_enum_conflict!(name, name.pluralize, true)
-        singleton_class.define_method(name.pluralize) { enum_values }
-        defined_enums[name] = enum_values
+        singleton_class.define_method(name.pluralize) { mapping.for_model(self, name) }
+        _enum_mappings[name] = mapping
 
         # Every subclass holds its own copy of the enums, so pass the new one
         # down unless a subclass defines that name itself.
         descendants.each do |subclass|
-          subclass.defined_enums[name] = enum_values unless subclass.defined_enums.key?(name)
+          subclass._enum_mappings[name] = mapping unless subclass._enum_mappings.key?(name)
         end
 
         detect_enum_conflict!(name, name)
@@ -277,7 +313,7 @@ module ActiveRecord
 
         # The decorator is made Ractor-shareable by ractorize!, which refuses a
         # block whose outer variables may be reassigned: don't reassign `name`,
-        # `enum_values` or `validate` in this method.
+        # `mapping` or `validate` in this method.
         decorate_attributes([name]) do |_name, subtype|
           if subtype == ActiveModel::Type.default_value
             raise "Undeclared attribute type for enum '#{name}' in #{self.name}. Enums must be" \
@@ -286,8 +322,10 @@ module ActiveRecord
           end
 
           subtype = subtype.subtype if EnumType === subtype
-          enum_type = EnumType.new(name, enum_values, subtype, raise_on_invalid_values: !validate)
-          enum_values.frozen? && subtype.frozen? ? enum_type.freeze : enum_type
+          deprecate_enum_array_on_string_column(name, mapping.labels) if mapping.deprecated_on?(subtype)
+
+          enum_type = EnumType.new(name, mapping.for_type(subtype), subtype, raise_on_invalid_values: !validate)
+          subtype.frozen? ? enum_type.freeze : enum_type
         end
 
         value_method_names = []
@@ -303,7 +341,6 @@ module ActiveRecord
           pairs = values.respond_to?(:each_pair) ? values.each_pair : values.each_with_index
           ActiveSupport::CodeGenerator.batch(self, __FILE__, __LINE__) do |code_generator|
             pairs.each do |label, value|
-              enum_values[label] = value
               label = label.to_s
 
               value_method_name = "#{prefix}#{label}#{suffix}"
@@ -314,14 +351,14 @@ module ActiveRecord
                 klass.send(:raise_conflict_error, name, "#{value_method_name}?", "an instance", source: "another enum")
               end
               value_method_names << value_method_name
-              define_enum_methods(code_generator, name, value_method_name, value, scopes, instance_methods)
+              define_enum_methods(code_generator, mapping, name, value_method_name, label, value, scopes, instance_methods)
 
               method_friendly_label = label.gsub(/[\W&&[:ascii:]]+/, "_")
               value_method_alias = "#{prefix}#{method_friendly_label}#{suffix}"
 
               if value_method_alias != value_method_name && !value_method_names.include?(value_method_alias)
                 value_method_names << value_method_alias
-                define_enum_methods(code_generator, name, value_method_alias, value, scopes, instance_methods)
+                define_enum_methods(code_generator, mapping, name, value_method_alias, label, value, scopes, instance_methods)
               end
             end
           end
@@ -330,15 +367,85 @@ module ActiveRecord
 
         if validate
           validation_options = Hash === validate ? validate : {}
-          validates_inclusion_of name, in: enum_values.keys, **validation_options
+          validates_inclusion_of name, in: mapping.labels, **validation_options
         end
-
-        enum_values.freeze
       end
 
       def inherited(base)
-        base.defined_enums = defined_enums.deep_dup
+        base._enum_mappings = _enum_mappings.deep_dup
         super
+      end
+
+      def build_enum_mapping(values)
+        if Hash === values
+          return FixedMapping.new(values: values.with_indifferent_access.freeze, declared_with_array: false)
+        end
+
+        labels = values.map { |label| -label.to_s }
+        positions = labels.each_with_index.to_h.with_indifferent_access.freeze
+
+        if ActiveRecord.enum_array_uses_column_type
+          ColumnTypeMapping.new(positions: positions, names: labels.index_with(&:itself).with_indifferent_access.freeze)
+        else
+          FixedMapping.new(values: positions, declared_with_array: true)
+        end
+      end
+
+      def deprecate_enum_array_on_string_column(name, labels)
+        # The decorator runs each time the attributes of this model or of a
+        # subclass are built, first on the main Ractor when the schema loads,
+        # so warn once per enum from there.
+        return unless ActiveSupport::Ractors.main?
+
+        @_deprecated_enum_arrays ||= Set.new
+        return unless @_deprecated_enum_arrays.add?(name)
+
+        positions = labels.each_with_index.map { |label, index| "#{label}: #{index}" }.join(", ")
+        names = labels.map { |label| "#{label}: #{label.dump}" }.join(", ")
+        ActiveRecord.deprecator.warn(<<~MSG.squish)
+          The `#{name}` enum of #{self.name} is declared with an Array on a column
+          that stores strings, so it stores the position of each value ("0", "1", ...)
+          instead of its name. This behavior is deprecated and in Rails 8.3 the
+          names will be stored. To opt in to the new behavior now, set
+          `config.active_record.enum_array_uses_column_type = true`. To keep
+          storing positions, declare the enum with a Hash: `enum :#{name}, { #{positions} }`.
+          To store names now, update the stored values and declare it with a Hash
+          of names: `enum :#{name}, { #{names} }`.
+        MSG
+      end
+
+      # The mapping of an enum declared with a Hash, or with an Array when
+      # `enum_array_uses_column_type` is disabled, which stores the positions.
+      FixedMapping = Data.define(:values, :declared_with_array) do # :nodoc:
+        def labels = values.keys
+        def for_type(subtype) = values
+        def for_model(model, name) = values
+        def deprecated_on?(subtype) = declared_with_array && STRING_COLUMN_TYPES.include?(subtype.type)
+
+        def method_key(name, label, value) = "#{name}\0#{value.inspect}"
+        def predicate_source(label, value) = "attribute.type.value_for_enum_predicate(attribute) == #{value.inspect}"
+        def stored_value_source(name, label, value) = value.inspect
+        def stored_value(model, name, label, value) = value
+
+        # Each subclass gets a copy of the values it can change, as it got when
+        # the mapping was a Hash.
+        def deep_dup = with(values: values.deep_dup)
+      end
+
+      # The mapping of an enum declared with an Array when
+      # `enum_array_uses_column_type` is enabled, which stores the names on a
+      # string column and the positions otherwise. The column type isn't known
+      # until the schema loads, so the generated methods choose at runtime.
+      ColumnTypeMapping = Data.define(:positions, :names) do # :nodoc:
+        def labels = names.keys
+        def for_type(subtype) = STRING_COLUMN_TYPES.include?(subtype.type) ? names : positions
+        def for_model(model, name) = model.enum_stores_names?(name) ? names : positions
+        def deprecated_on?(subtype) = false
+
+        def method_key(name, label, value) = "#{name}\0#{value.inspect}\0#{label}"
+        def predicate_source(label, value) = "value = attribute.type.value_for_enum_predicate(attribute);value == #{value.inspect} || value == #{label.dump}"
+        def stored_value_source(name, label, value) = "self.class.enum_stores_names?(#{name.dump}) ? #{label.dump} : #{value.inspect}"
+        def stored_value(model, name, label, value) = model.enum_stores_names?(name) ? label : value
       end
 
       class EnumMethods < Module # :nodoc:
@@ -349,7 +456,7 @@ module ActiveRecord
         private
           attr_reader :klass
 
-          def define_enum_methods(code_generator, name, value_method_name, value, scopes, instance_methods)
+          def define_enum_methods(code_generator, mapping, name, value_method_name, label, value, scopes, instance_methods)
             if instance_methods
               # Non-finite floats have no literal representation.
               compilable = !(Float === value && !value.finite?)
@@ -358,12 +465,20 @@ module ActiveRecord
               #   attribute = @attributes[resolve_alias("status")]
               #   attribute.type.value_for_enum_predicate(attribute) == 0
               # end
+              #
+              # or, mapped by the column type:
+              #
+              # def active?
+              #   attribute = @attributes[resolve_alias("status")]
+              #   value = attribute.type.value_for_enum_predicate(attribute)
+              #   value == 0 || value == "active"
+              # end
               klass.send(:detect_enum_conflict!, name, "#{value_method_name}?")
               if compilable
-                define_enum_method(code_generator, name, value, "?", as: "#{value_method_name}?") do |batch, method_name|
+                define_enum_method(code_generator, mapping, name, label, value, "?", as: "#{value_method_name}?") do |batch, method_name|
                   batch << "def #{method_name}" <<
                     "attribute = @attributes[resolve_alias(#{name.dump})]" <<
-                    "attribute.type.value_for_enum_predicate(attribute) == #{value.inspect}" <<
+                    mapping.predicate_source(label, value) <<
                     "end"
                 end
               else
@@ -374,10 +489,14 @@ module ActiveRecord
               end
 
               # def active!() update!(status: 0) end
+              #
+              # or, mapped by the column type:
+              #
+              # def active!() update!("status" => self.class.enum_stores_names?("status") ? "active" : 0) end
               klass.send(:detect_enum_conflict!, name, "#{value_method_name}!")
               if compilable
-                define_enum_method(code_generator, name, value, "!", as: "#{value_method_name}!") do |batch, method_name|
-                  batch << "def #{method_name}" << "update!(#{name.dump} => #{value.inspect})" << "end"
+                define_enum_method(code_generator, mapping, name, label, value, "!", as: "#{value_method_name}!") do |batch, method_name|
+                  batch << "def #{method_name}" << "update!(#{name.dump} => #{mapping.stored_value_source(name, label, value)})" << "end"
                 end
               else
                 define_method("#{value_method_name}!") { update!(name => value) }
@@ -387,19 +506,20 @@ module ActiveRecord
             if scopes
               # scope :active, -> { where(status: 0) }
               klass.send(:detect_enum_conflict!, name, value_method_name, true)
-              klass.scope value_method_name, -> { where(name => value) }
+              klass.scope value_method_name, -> { where(name => mapping.stored_value(model, name, label, value)) }
 
               # scope :not_active, -> { where.not(status: 0) }
               klass.send(:detect_enum_conflict!, name, "not_#{value_method_name}", true)
-              klass.scope "not_#{value_method_name}", -> { where(predicate_builder[name, value, :is_distinct_from]) }
+              klass.scope "not_#{value_method_name}", -> do
+                where(predicate_builder[name, mapping.stored_value(model, name, label, value), :is_distinct_from])
+              end
             end
           end
 
-          # The generated body only depends on the attribute name and value, so
-          # the canonical name encodes both and the method is shared by every
-          # model with the same enum value.
-          def define_enum_method(code_generator, name, value, suffix, as:)
-            method_name = "__temp__#{"#{name}\0#{value.inspect}".unpack1("h*")}#{suffix}"
+          # The generated body only depends on what the key encodes, so the
+          # method is shared by every model with the same enum value.
+          def define_enum_method(code_generator, mapping, name, label, value, suffix, as:)
+            method_name = "__temp__#{mapping.method_key(name, label, value).unpack1("h*")}#{suffix}"
             code_generator.define_cached_method(method_name, as: as, namespace: :active_record_enum) do |batch|
               yield batch, method_name
             end

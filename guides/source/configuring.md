@@ -70,6 +70,7 @@ Below are the default values associated with each target version. In cases of co
 - [`config.active_job.enqueue_after_transaction_commit`](#config-active-job-enqueue-after-transaction-commit): `true`
 - [`config.active_record.association_scope_keeps_owner_conditions`](#config-active-record-association-scope-keeps-owner-conditions): `true`
 - [`config.active_record.association_scope_keeps_sti_type_condition`](#config-active-record-association-scope-keeps-sti-type-condition): `true`
+- [`config.active_record.enum_array_uses_column_type`](#config-active-record-enum-array-uses-column-type): `true`
 - [`config.active_record.postgresql_adapter_decode_bytea`](#config-active-record-postgresql-adapter-decode-bytea): `true`
 - [`config.active_record.postgresql_adapter_decode_money`](#config-active-record-postgresql-adapter-decode-money): `true`
 - [`config.active_record.postgresql_adapter_unqualified_extension_names`](#config-active-record-postgresql-adapter-unqualified-extension-names): `true`
@@ -1797,6 +1798,32 @@ post.all_comments
 When `false`, the association scope can remove them as before, and a
 deprecation warning is shown. To load records of other classes, use the base
 class, e.g. `class_name: "Comment"`.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+#### `config.active_record.enum_array_uses_column_type`
+
+Specifies whether an enum declared with an Array stores the names of its
+values on a string, text or database enum column, instead of their positions.
+Other columns, like integer ones, store the positions either way.
+
+```ruby
+class Book < ActiveRecord::Base
+  enum :cover, [:hard, :soft] # `cover` is a string column
+end
+
+Book.create!(cover: :soft)
+# true:  INSERT INTO "books" ("cover") VALUES ('soft')
+# false: INSERT INTO "books" ("cover") VALUES ('1')
+```
+
+When `false`, a deprecation warning is shown for each such enum. Existing rows
+store the positions, so update them before enabling it.
 
 The default value depends on the `config.load_defaults` target version:
 

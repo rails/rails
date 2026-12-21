@@ -5488,6 +5488,31 @@ module ApplicationTests
       assert_true ActiveRecord.association_scope_keeps_sti_type_condition
     end
 
+    test "enum_array_uses_column_type is true in new apps" do
+      app "development"
+
+      assert_true ActiveRecord.enum_array_uses_column_type
+    end
+
+    test "enum_array_uses_column_type is false in upgrading apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app "development"
+
+      assert_false ActiveRecord.enum_array_uses_column_type
+    end
+
+    test "enum_array_uses_column_type can be set via framework defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        Rails.application.config.active_record.enum_array_uses_column_type = true
+      RUBY
+      app "development"
+
+      assert_true ActiveRecord.enum_array_uses_column_type
+    end
+
     test "run_after_transaction_callbacks_in_order_defined is true in new apps" do
       app "development"
 

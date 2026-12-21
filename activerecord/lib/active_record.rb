@@ -421,6 +421,14 @@ module ActiveRecord
   self.association_scope_keeps_owner_conditions = false
 
   ##
+  # :singleton-method: enum_array_uses_column_type
+  # Specifies whether an enum declared with an Array stores the names of its
+  # values on a string, text or database enum column, instead of their
+  # positions. When false, it stores their positions, which is deprecated.
+  singleton_class.attr_accessor :enum_array_uses_column_type
+  self.enum_array_uses_column_type = false
+
+  ##
   # :singleton-method: association_scope_keeps_sti_type_condition
   # Specifies whether an association always applies the STI type conditions
   # of the classes it loads and loads through, even when its scope removes
