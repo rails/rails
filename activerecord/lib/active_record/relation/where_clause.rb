@@ -27,6 +27,8 @@ module ActiveRecord
       end
 
       def merge(other)
+        return EMPTY if EMPTY.equal?(self) && EMPTY.equal?(other)
+
         predicates = empty? ? self.predicates : except_predicates(other.extract_attributes)
 
         WhereClause.new(predicates | other.predicates)
