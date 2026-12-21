@@ -212,8 +212,7 @@ module ActiveRecord
         def references_other_tables?(item)
           return false if item.joins_values.empty? && item.left_outer_joins_values.empty?
 
-          _, others = item.where_clause.partition_by_table(item.table)
-          !others.empty?
+          item.where_clause.references_other_tables?(item.table)
         end
 
         def redundant_join?(item, chain, join)
