@@ -130,6 +130,28 @@ module FailureRaisingBehavior
     end
   end
 
+  def test_increment_multi_failure_raises
+    key = SecureRandom.uuid
+    @cache.write(key, 1, raw: true)
+
+    assert_raise_redis_error do
+      emulating_unavailability do |cache|
+        cache.increment_multi(key => 1)
+      end
+    end
+  end
+
+  def test_decrement_multi_failure_raises
+    key = SecureRandom.uuid
+    @cache.write(key, 1, raw: true)
+
+    assert_raise_redis_error do
+      emulating_unavailability do |cache|
+        cache.decrement_multi(key => 1)
+      end
+    end
+  end
+
   def test_clear_failure_returns_nil
     assert_raise_redis_error do
       emulating_unavailability do |cache|
