@@ -143,7 +143,7 @@ module ActiveRecord
     def expand_from_hash(attributes, &block)
       return [NO_MATCH] if attributes.empty?
 
-      attributes.flat_map do |key, value|
+      flat_map_attributes(attributes) do |key, value|
         if key.is_a?(Array) && key.size == 1
           key = key.first
           value = value.flatten
@@ -231,6 +231,19 @@ module ActiveRecord
 
     private
       attr_reader :table
+
+      def flat_map_attributes(attributes)
+        predicates = []
+        attributes.each do |key, value|
+          predicate = yield key, value
+          if (array = Array.try_convert(predicate))
+            predicates.concat(array)
+          else
+            predicates << predicate
+          end
+        end
+        predicates
+      end
 
       def grouping_queries(queries)
         if queries.one?
