@@ -2,6 +2,7 @@
 
 require "cases/helper"
 require "active_model/attribute_set"
+require "active_model/attribute_mutation_tracker"
 require "active_support/testing/isolation"
 require "active_support/testing/ractors_assertions"
 require "json"
@@ -16,6 +17,56 @@ module ActiveModel
       assert_equal 2.2, attributes["bar"].value
       assert_equal "foo", attributes["foo"].name
       assert_equal "bar", attributes["bar"].name
+    end
+
+    test "checking an unread row for changes does not build attributes" do
+      builder = AttributeSet::Builder.new({ "a" => Type::String.new, "b" => Type::String.new }, AttributeSet.new(IndexedRow::Mutable[{}]), [])
+      set = builder.build_from_row(["one", nil], builder.indexes)
+      tracker = AttributeMutationTracker.new(set)
+
+      2.times { assert_not_predicate tracker, :any_changes? }
+      assert_empty set.instance_variable_get(:@attributes).compact
+
+      assert_nil set.fetch_value("b")
+      assert_equal ["b"], set.accessed
+
+      set.fetch_value("a") << "!"
+      assert_predicate tracker, :any_changes?
+      assert_equal({ "a" => ["one", "one!"] }, tracker.changes)
+    end
+
+    test "a concurrent dirty check keeps the attribute built on first read" do
+      builder = AttributeSet::Builder.new({ "a" => Type::String.new }, AttributeSet.new(IndexedRow::Mutable[{}]), [])
+      set = builder.build_from_row(["one"], builder.indexes)
+      tracker = AttributeMutationTracker.new(set)
+      assert_not_predicate tracker, :any_changes?
+
+      entered = Queue.new
+      resume = Queue.new
+      paused = false
+      set.define_singleton_method(:lookup) do |index|
+        attribute = super(index)
+        unless paused
+          paused = true
+          entered << true
+          resume.pop(timeout: 5) || raise("dirty check did not resume")
+        end
+        attribute
+      end
+
+      single_attribute_check = Thread.new { tracker.changed?("a") }
+      begin
+        assert entered.pop(timeout: 5), "dirty check did not reach the lookup"
+        value = set.fetch_value("a")
+      ensure
+        resume << true
+        single_attribute_check.join
+      end
+
+      assert_not single_attribute_check.value
+      value << "!"
+      assert_same value, set.fetch_value("a")
+      assert_equal({ "a" => ["one", "one!"] }, tracker.changes)
     end
 
     test "building with custom types" do
