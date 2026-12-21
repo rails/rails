@@ -282,6 +282,30 @@ class RelationMergingTest < ActiveRecord::TestCase
     assert_equal 1, relation.to_a.size
   end
 
+  def test_relation_merging_with_table_qualified_columns_does_not_modify_the_other_relation
+    [
+      Comment.joins(:post).select("posts.title"),
+      Comment.joins(:post).distinct_on("posts.title"),
+    ].each do |comments|
+      assert_no_changes -> { comments.references_values } do
+        Post.joins(:comments).merge(comments)
+      end
+    end
+  end
+
+  def test_relation_merging_with_table_qualified_select_of_a_loaded_relation
+    comments = Comment.joins(:post).select("posts.title")
+    expected = Post.joins(:comments).merge(comments).to_sql
+    assert_equal expected, Post.joins(:comments).merge(comments.load).to_sql
+  end
+
+  def test_relation_merging_with_table_qualified_select_twice_generates_the_same_query
+    comments = Comment.select("comments.body")
+    posts = Post.includes(:comments)
+
+    assert_equal posts.merge(comments).to_sql, posts.merge(comments).to_sql
+  end
+
   def test_relation_merging_into_itself_keeps_values_set_after_unscope
     relation = Post.unscope(:limit).limit(1)
     relation.merge!(relation)
