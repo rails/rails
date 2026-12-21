@@ -667,7 +667,8 @@ module ActiveRecord
           model.attribute_types
         else
           join_dependencies = nil
-          columns.map.with_index do |column, i|
+          Array.new(columns.size) do |i|
+            column = columns[i]
             column.try(:type_caster) { result.column_types[i] || Type.default_value } ||
               model.attribute_types.fetch(name = result.columns[i]) do
                 join_dependencies ||= build_join_dependencies
