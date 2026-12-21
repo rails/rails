@@ -1315,7 +1315,7 @@ module ActiveRecord
           # query, so verify and reconnect instead.
           return false if reconnectable && query_in_progress?
 
-          super(allow_retry: allow_retry, reconnectable: reconnectable)
+          super(allow_retry:, reconnectable:)
         end
 
         # Canonical spellings for PostgreSQL GUC names that use non-lowercase
