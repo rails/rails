@@ -1143,6 +1143,33 @@ class TestDefaultAutosaveAssociationOnAHasManyAssociation < ActiveRecord::TestCa
     assert_includes firm.clients, Client.find_by_name("New Client")
   end
 
+  def test_dup_inside_autosave_saves_its_own_records
+    owner = copy = nil
+
+    reference = Class.new(ActiveRecord::Base) do
+      self.table_name = "references"
+      def self.name; "Reference"; end
+
+      after_update do
+        copy = owner.dup
+        copy.references << self.class.new
+        copy.save!
+      end
+    end
+
+    person = Class.new(ActiveRecord::Base) do
+      self.table_name = "people"
+      def self.name; "Person"; end
+      has_many :references, autosave: true, anonymous_class: reference
+    end
+
+    owner = person.create!(first_name: "foo", references: [reference.new])
+    owner.references.first.favorite = true
+    owner.save!
+
+    assert_equal 1, copy.references.reload.size
+  end
+
   def test_should_not_load_the_associated_model
     firm = companies(:first_firm)
     firm.clients.reset
@@ -1840,6 +1867,21 @@ class TestAutosaveAssociationOnAHasOneAssociation < ActiveRecord::TestCase
     assert_no_difference "Pirate.count" do
       assert_no_difference "Ship.count" do
         assert_not pirate.save
+      end
+    end
+  end
+
+  def test_should_not_save_and_raise_record_invalid_if_a_callback_cancelled_saving
+    pirate = Pirate.new(catchphrase: "Arr")
+    ship = pirate.build_ship(name: "The Vile Serpent")
+    ship.cancel_save_from_callback = true
+
+    assert_no_difference "Pirate.count" do
+      assert_no_difference "Ship.count" do
+        error = assert_raises(ActiveRecord::RecordInvalid) do
+          pirate.save!
+        end
+        assert_same pirate, error.record
       end
     end
   end

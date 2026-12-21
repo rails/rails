@@ -106,7 +106,9 @@ module ActiveRecord
           end
 
           def middle_records
-            filter_by_source_type(through_records_by_owner.values.flatten)
+            # In the order the through query returned them, not grouped by
+            # owner, as an order on the source table orders that query.
+            filter_by_source_type(through_preloaders.flat_map(&:preloaded_records))
           end
 
           # Already loaded through records aren't filtered by `source_type`.

@@ -7,6 +7,238 @@
 
     *Roman Basinschi*
 
+*   Don't mark an encrypted serialized attribute as changed when reading a
+    `NULL` column returns the serializer's default value.
+
+    *Chris Oliver*
+
+*   Match `NULL` rows when a value in an array condition normalizes to `nil`.
+
+    With `normalizes :name, with: ->(name) { name.presence }`,
+    `where(name: ["", "Alice"])` now finds records whose name is `NULL`
+    as well as those named Alice.
+
+    *Andy Wang*
+
+*   Clear the previous `has_one` inverse when a `belongs_to` association is
+    changed to another record.
+
+    Previously the old owner kept returning the record from its `has_one`
+    association, as only assigning `nil` cleared the inverse:
+
+    ```ruby
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    post = jimmy.create_post!(title: "The silly medallion", body: "")
+
+    post.update!(author: david)
+    jimmy.post # => nil (was post)
+    ```
+
+    Fixes #43096.
+
+    *Jacopo Beschi*, *Ryuta Kamizono*
+
+*   Read a `has_one :through` association of a new record from the records it
+    was built with.
+
+    A new owner can't load the association from the database, so it used to
+    return `nil` even when the through record and its target were assigned:
+
+    ```ruby
+    class Member < ActiveRecord::Base
+      has_one :current_membership
+      has_one :club, through: :current_membership
+    end
+
+    club = Club.new
+    member = Member.new(current_membership: CurrentMembership.new(club: club))
+    member.club # => club, previously nil
+    ```
+
+    This applies only when no association in the chain has a scope, since
+    conditions can't be checked in memory.
+
+    Fixes #42387.
+
+    *Jacopo Beschi*, *Ryuta Kamizono*
+
+*   `bin/rails dbconsole` looks for `mariadb` before `mysql`, and no longer
+    looks for `mysql5`.
+
+    The structure dump and load already look for `mariadb-dump` and `mariadb`
+    before `mysqldump` and `mysql`. With `sslca` and no `ssl_mode`, `mariadb`
+    10.6 and 10.11 connect in plaintext to a server that offers no TLS, and
+    with `port` and `host: localhost`, `mariadb` connects over TCP where `mysql`
+    uses the Unix socket. To look for `mysql` first, set every
+    database system in `config.active_record.database_cli`, which replaces the
+    whole default:
+
+    ```ruby
+    config.active_record.database_cli = { postgresql: "psql", mysql: %w[mysql mariadb], sqlite: "sqlite3" }
+    ```
+
+    *Ryuta Kamizono*, *Yasuo Honda*
+
+*   Raise `ActiveRecord::RecordInvalid` from `save!` when an autosaved `has_one`
+    association fails to save.
+
+    `save!` used to return `nil` without raising when the associated record
+    was not saved, for example because one of its callbacks threw `:abort`:
+
+    ```ruby
+    class Supplier < ActiveRecord::Base
+      has_one :account, autosave: true
+    end
+
+    class Account < ActiveRecord::Base
+      before_save { throw(:abort) }
+    end
+
+    supplier = Supplier.new
+    supplier.build_account
+    supplier.save! # => nil
+    ```
+
+    It now raises `ActiveRecord::RecordInvalid` for the owner, as an autosaved
+    `has_many` association already does. `save` still returns `false`.
+
+    Fixes #36833, #48633.
+
+    *Kazuma Watanabe*, *Takayuki Nakata*
+
+*   Fix `becomes` to read and write attributes with the types of the new class.
+
+    The record returned by `becomes` shares its attributes with the original
+    one, and kept the original class's attribute types, so a type declared only
+    in the new class was ignored when saving:
+
+    ```ruby
+    class EncryptedUser < ActiveRecord::Base
+      self.table_name = "users"
+      encrypts :email
+    end
+
+    user.becomes(EncryptedUser).update!(email: "david@example.com")
+    # The email was saved in plain text.
+    ```
+
+    Attributes whose type differs between the two classes are now cast and
+    serialized with the new class's types, while still shared with the
+    original record. So reading an attribute the new class encrypts, but that
+    is not encrypted yet, needs `support_unencrypted_data`, as it does on a
+    record of the new class.
+
+    Fixes #49009.
+
+    *Ryuta Kamizono*
+
+*   Allow `where.associated` and `where.missing` to take a block, which narrows
+    the subquery they match the association with.
+
+    ```ruby
+    Post.where.associated(:comments) { where(approved: true) }
+    # SELECT "posts".* FROM "posts"
+    # WHERE EXISTS (
+    #   SELECT 1 FROM "comments"
+    #   WHERE "comments"."post_id" = "posts"."id" AND "comments"."approved" = TRUE
+    # )
+    ```
+
+    The block is evaluated on a relation of the associated model, so a scope of
+    its own can be called in it.
+
+    This is how conditions on the association are written when
+    `config.active_record.where_association_uses_subquery` leaves it unjoined,
+    and it replaces merging a scope of the associated model. A block matches
+    the association with the subquery whether that config is enabled or not,
+    since a condition it holds cannot be expressed as a join.
+
+    *Ryuta Kamizono*
+
+*   Fix `pluck` and `pick` of an aggregate with `includes` and `limit`.
+
+    With `includes` and `limit`, they first queried the ids of the records the
+    limit picked, and returned no row at all when there were none, though an
+    aggregate always returns one:
+
+    ```ruby
+    Schedule.includes(:user).joins(:user).limit(1).pluck(Arel.sql("MAX(updated_at), COUNT(*)"))
+    # => [] (was), [[nil, 0]] (now)
+    ```
+
+    An aggregate now reads the joined rows directly, as it does without `limit`.
+
+    Fixes #55582.
+
+    *Joshua Young*, *Ryuta Kamizono*
+
+*   Fix `where.associated` and `where.missing` to read the join they added.
+
+    Both name that join with a hash key, and the key is also the name the join
+    is aliased to. It stopped naming the join as soon as something else already
+    held that table, and the condition read another one:
+
+    ```ruby
+    # A post that has a comment, but no special comment, was left out.
+    Post.left_joins(:comments).where.missing(:special_comments)
+    ```
+
+    An association named after the model's own table was read the same way.
+
+    Fixes #57631.
+
+    *Sampo Kuokkanen*, *Ryuta Kamizono*
+
+*   Fix tuple `where` conditions on a joined table.
+
+    ```ruby
+    Comment.joins(:post).where(post: { [:id, :title] => [[1, "Welcome"]] })
+    ```
+
+    Previously the tuple key was stringified and treated as a single column name.
+
+    Fixes #58013.
+
+    *Irvan Eksa Mahendra*
+
+*   Fix a record duplicated during its original's autosave skipping that association.
+
+    `dup` copied the guard that the autosave callbacks use to avoid cycles,
+    so saving the copy silently skipped the association the original was
+    autosaving at the moment, and its records were never inserted.
+
+    *Anton Hetmanov*
+
+*   Use prepared statements for more queries.
+
+    Any SQL literal in a query used to disable prepared statements for the
+    whole query. Column aliases, the `*` in `COUNT(*)`, and the other fixed
+    SQL that Rails builds itself no longer do, so queries built by
+    `eager_load`, `count`, `exists?`, `lock`, an emulated `distinct_on`, and
+    `where.associated` with `where_association_uses_subquery` can be prepared.
+
+    *Quentin de Metz*, *Ryuta Kamizono*
+
+*   Apply `normalizes ..., apply_to_nil: true` when querying with `nil`.
+
+    `where(attr: nil)` always emitted `IS NULL`, even when the normalizer
+    turns `nil` into a non-nil value such as `""`. The query now uses that
+    normalized value, so `where(attr: nil)` and `where(attr: [nil])` match
+    `where(attr: "")`, and `where.not(attr: nil)` matches `where.not(attr: "")`.
+    A normalizer that maps blank values to `nil` still queries with `IS NULL`.
+
+    *Said Kaldybaev*
+
+*   Fix generated columns not being refreshed after updating a record with
+    optimistic locking.
+
+    On adapters that support `UPDATE ... RETURNING` (PostgreSQL), models with
+    optimistic locking enabled now refresh generated columns after `update`,
+    like models without optimistic locking already do.
+
+    *Kengo Johira*
+
 *   Fix `belongs_to` with `dependent: :destroy` not destroying the associated
     record when the association was read before the foreign key was set.
 
@@ -363,11 +595,10 @@
     ```
 
     The association is matched with a subquery instead, so the associated table
-    is no longer joined and conditions on it have to be combined with an
-    explicit join:
+    is no longer joined and conditions on it go in a block:
 
     ```ruby
-    Post.joins(:comments).where.associated(:comments).merge(Comment.where(approved: true))
+    Post.where.associated(:comments) { where(approved: true) }
     ```
 
     That incompatibility is why the fix is opt-in, with
@@ -2088,10 +2319,6 @@
 
     *Ryuta Kamizono*
 
-*   Replace the `mysql5` fallback in `ActiveRecord.database_cli` with `mariadb`.
-
-    *Ryuta Kamizono*
-
 *   Active Record schema caches can now be dumped in JSON format.
 
     Enabled by configuring `schema_cache_path` with a path ending in `.json`,
@@ -2844,7 +3071,7 @@
 
     ```ruby
     Book.new(status: "bogus")
-    # ArgumentError: 'bogus' is not a valid status. Valid values are: "proposed", "written", "published"
+    # ArgumentError: "bogus" is not a valid status. Valid values are: "proposed", "written", "published"
     ```
 
     *Hammad Khan*

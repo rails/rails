@@ -1230,7 +1230,11 @@ class MigrationTest < ActiveRecord::TestCase
     def clear_statement_cache(model)
       without_ractor_proxy do
         model.connection_handler.each_connection_pool do |pool|
-          pool.connections.each(&:clear_cache!)
+          # Avoid racing the pool reaper while it is performing maintenance.
+          pool.reaper_lock do
+            wait_for_pool_maintenance(pool)
+            pool.connections.each(&:clear_cache!)
+          end
         end
       end
     end

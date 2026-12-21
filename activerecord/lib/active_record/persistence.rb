@@ -496,13 +496,15 @@ module ActiveRecord
       return clone if self.class == klass
 
       became = klass.allocate
+      types = self.class.attribute_types
+      retyped = klass.attribute_types.reject { |name, type| types.fetch(name, type) == type }
 
       became.send(:initialize) do |becoming|
         becoming.instance_variable_set(
           :@attributes,
-          ActiveModel::ReindexedAttributeSet.new(@attributes, becoming.instance_variable_get(:@attributes))
+          ActiveModel::ReindexedAttributeSet.new(@attributes, becoming.instance_variable_get(:@attributes), retyped)
         )
-        becoming.instance_variable_set(:@mutations_from_database, @mutations_from_database ||= nil)
+        becoming.instance_variable_set(:@mutations_from_database, @mutations_from_database ||= nil) if retyped.empty?
         becoming.instance_variable_set(:@new_record, new_record?)
         becoming.instance_variable_set(:@previously_new_record, previously_new_record?)
         becoming.instance_variable_set(:@destroyed, destroyed?)
@@ -974,6 +976,10 @@ module ActiveRecord
       end
 
       def _update_row(attribute_names, attempted_action = "update")
+        _update_row_with_constraints(attribute_names, _query_constraints_hash)
+      end
+
+      def _update_row_with_constraints(attribute_names, constraints)
         returning_columns = self.class.with_connection do |c|
           if c.supports_update_returning?
             self.class._returning_columns_for_update(c)
@@ -985,24 +991,22 @@ module ActiveRecord
         if returning_columns.present?
           result = self.class._update_record_with_result(
             attributes_with_values(attribute_names),
-            _query_constraints_hash,
+            constraints,
             returning_columns
           )
 
           returning_values = result.rows.first
 
           returning_columns.zip(returning_values).each do |column, value|
-            _write_attribute(column, value)
+            _write_attribute(column, type_for_attribute(column).deserialize(value))
           end if returning_values.present?
 
           result.affected_rows
         else
-          result = self.class._update_record(
+          self.class._update_record(
             attributes_with_values(attribute_names),
-            _query_constraints_hash,
+            constraints
           )
-
-          result
         end
       end
 

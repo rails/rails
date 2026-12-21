@@ -151,7 +151,7 @@ module ActiveRecord
   #
   # conversation = Conversation.new
   #
-  # conversation.status = :unknown # 'unknown' is not a valid status (ArgumentError)
+  # conversation.status = :unknown # :unknown is not a valid status (ArgumentError)
   # ```
   #
   # If, instead, you want the enum value to be validated before saving, use the
@@ -235,7 +235,7 @@ module ActiveRecord
         return unless @_raise_on_invalid_values
 
         unless value.blank? || mapping.has_key?(value) || mapping.has_value?(value)
-          raise ArgumentError, "'#{value}' is not a valid #{name}. Valid values are: #{mapping.keys.map(&:inspect).join(", ")}"
+          raise ArgumentError, "#{value.inspect} is not a valid #{name}. Valid values are: #{mapping.keys.map(&:inspect).join(", ")}"
         end
       end
 
@@ -307,6 +307,12 @@ module ActiveRecord
               label = label.to_s
 
               value_method_name = "#{prefix}#{label}#{suffix}"
+              # The predicate methods are only defined when the batch is done,
+              # so a conflict with the alias of an earlier label is not seen
+              # by detect_enum_conflict!.
+              if instance_methods && value_method_names.include?(value_method_name)
+                klass.send(:raise_conflict_error, name, "#{value_method_name}?", "an instance", source: "another enum")
+              end
               value_method_names << value_method_name
               define_enum_methods(code_generator, name, value_method_name, value, scopes, instance_methods)
 

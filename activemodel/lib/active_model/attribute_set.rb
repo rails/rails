@@ -708,10 +708,12 @@ module ActiveModel
 
   # This is an adapter specifically for people using `becomes`.
   class ReindexedAttributeSet # :nodoc:
-    #: (ActiveModel::AttributeSet | ActiveModel::ReindexedAttributeSet, ActiveModel::AttributeSet | ActiveModel::ReindexedAttributeSet) -> void
-    def initialize(shared, own)
+    #: (ActiveModel::AttributeSet | ActiveModel::ReindexedAttributeSet, ActiveModel::AttributeSet | ActiveModel::ReindexedAttributeSet, ?Hash[String, ActiveModel::Type::Value]) -> void
+    def initialize(shared, own, types = {})
       @shared = shared
       @own = own
+      @types = types
+      @retyped = types.empty? ? nil : {}
       @to_shared = to_shared_indexes
     end
 
@@ -722,11 +724,22 @@ module ActiveModel
 
     #: (String) -> ActiveModel::Attribute
     def [](name)
-      set_for(name)[name]
+      attribute = set_for(name)[name]
+      return attribute unless (type = @types[name]) && shared?(name)
+
+      # Keep the retyped attribute while the shared one is unchanged, so
+      # that in-place changes to its value are not lost.
+      source, retyped = @retyped[name]
+      return retyped if source.equal?(attribute)
+
+      retyped = attribute.with_type(type)
+      @retyped[name] = [attribute, retyped]
+      retyped
     end
 
     #: (String, ActiveModel::Attribute) -> ActiveModel::Attribute
     def []=(name, attribute)
+      attribute = attribute.with_type(@shared[name].type) if @types.key?(name) && shared?(name)
       set_for(name)[name] = attribute
     end
 
@@ -743,16 +756,20 @@ module ActiveModel
 
     #: (String) ?{ (String) -> untyped } -> untyped
     def fetch_value(name, &block)
+      return self[name].value(&block) if @types.key?(name)
       set_for(name).fetch_value(name, &block)
     end
 
     #: (String) -> untyped
     def fetch_value!(name)
+      return self[name].value! if @types.key?(name)
       set_for(name).fetch_value!(name)
     end
 
     #: (Integer) ?{ (String) -> untyped } -> untyped
     def fetch_value_at(index, &block)
+      return self[name_at(index)].value(&block) unless @types.empty?
+
       if shared_index = @to_shared[index]
         @shared.fetch_value_at(shared_index, &block)
       else
@@ -762,6 +779,8 @@ module ActiveModel
 
     #: (Integer) -> untyped
     def fetch_value_at!(index)
+      return self[name_at(index)].value! unless @types.empty?
+
       if shared_index = @to_shared[index]
         @shared.fetch_value_at!(shared_index)
       else
@@ -813,7 +832,7 @@ module ActiveModel
 
     #: () -> Hash[String, untyped]
     def values_for_database
-      @shared.values_for_database.merge(own_only(@own.values_for_database))
+      keys.index_with { |name| self[name].value_for_database }
     end
 
     #: () -> Array[String]
@@ -838,18 +857,23 @@ module ActiveModel
 
     #: () { (ActiveModel::Attribute) -> ActiveModel::Attribute } -> ActiveModel::ReindexedAttributeSet
     def map(&block)
-      self.class.new(@shared.map(&block), @own.map(&block))
+      shared = @shared.map do |attribute|
+        next yield(attribute) unless @types.key?(attribute.name)
+        yield(self[attribute.name]).with_type(attribute.type)
+      end
+      self.class.new(shared, @own.map(&block), @types)
     end
 
     #: () -> ActiveModel::ReindexedAttributeSet
     def deep_dup
-      self.class.new(@shared.deep_dup, @own.deep_dup)
+      map(&:deep_dup)
     end
 
     #: (ActiveModel::ReindexedAttributeSet) -> void
     def initialize_dup(_)
       @shared = @shared.dup
       @own = @own.dup
+      @retyped = @retyped.dup
       super
     end
 
@@ -857,6 +881,7 @@ module ActiveModel
     def initialize_clone(_)
       @shared = @shared.clone
       @own = @own.clone
+      @retyped = @retyped.dup
       super
     end
 

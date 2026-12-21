@@ -271,9 +271,19 @@ module ActiveSupport
       end
 
       def groups_for(name) # :nodoc:
-        silenceable_groups, groups = @groups_for.compute_if_absent(name) do
-          listeners = all_listeners_for(name)
-          listeners.partition(&:silenceable).map { |l| group_listeners(l) }
+        silenceable_groups, groups, sole_silenceable, all_groups = @groups_for.compute_if_absent(name) do
+          silenceable, others = all_listeners_for(name).partition(&:silenceable)
+          grouped = [group_listeners(silenceable), group_listeners(others)]
+          if silenceable.size == 1
+            grouped.push(silenceable.first.delegate, group_listeners(others + silenceable))
+          end
+          grouped
+        end
+
+        # Few events have more than one silenceable subscriber. With only one,
+        # the result is either of two sets of groups, so both are built upfront.
+        if sole_silenceable
+          return sole_silenceable.silenced?(name) ? groups : all_groups
         end
 
         unless silenceable_groups.empty?

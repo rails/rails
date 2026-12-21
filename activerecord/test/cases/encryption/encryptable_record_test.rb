@@ -100,6 +100,38 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_encrypted_attribute(traffic_light, :state, states)
   end
 
+  test "reading a NULL serialized attribute doesn't mark the record changed, whichever is declared first" do
+    [EncryptedTrafficLight, EncryptedFirstTrafficLight].each do |klass|
+      traffic_light = klass.create!(long_state: ["green"]).reload
+
+      assert_equal [], traffic_light.state, klass.name
+      assert_not traffic_light.changed?, "#{klass.name} changes: #{traffic_light.changes}"
+
+      traffic_light.state << "green"
+      assert_predicate traffic_light, :state_changed?
+      traffic_light.save!
+      assert_equal ["green"], traffic_light.reload.state
+    end
+  end
+
+  test "does not deserialize a cached NULL write with a custom type" do
+    cast_type = Class.new(ActiveRecord::Type::String) do
+      def deserialize(value)
+        raise ArgumentError, "unexpected NULL" if value.nil?
+        super
+      end
+    end.new
+
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      attribute :name, cast_type, default: "Untitled"
+      encrypts :name
+    end
+
+    book = klass.new(name: nil)
+    2.times { assert_nil book.read_attribute_for_database(:name) }
+  end
+
   test "encrypts store attributes with accessors" do
     traffic_light = EncryptedTrafficLightWithStoreState.create!(color: "red", long_state: ["green", "red"])
     assert_equal "red", traffic_light.color
@@ -186,6 +218,13 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_equal "Dune", book.name
   end
 
+  test "encrypts the attributes of an unencrypted record that becomes an encrypted one" do
+    book = UnencryptedBook.create!(name: "Dune").becomes(EncryptedBook)
+    book.update!(name: "Children of Dune")
+
+    assert_encrypted_attribute(book, :name, "Children of Dune")
+  end
+
   test "encryption errors when saving records will raise the error and don't save anything" do
     assert_no_changes -> { BookThatWillFailToEncryptName.count } do
       assert_raises ActiveRecord::Encryption::Errors::Encryption do
@@ -207,7 +246,7 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
   end
 
   test "can't modify encrypted attributes when frozen_encryption is true" do
-    post = posts(:welcome).becomes(EncryptedPost)
+    post = EncryptedPost.create!(title: "The Starfleet is here!", body: "take cover!")
     post.title = "Some new title"
     assert_predicate post, :valid?
 
@@ -456,6 +495,18 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_encrypted_attribute EncryptedBookNormalizedSecond.create!(name: "Book"), :name, "book"
     assert_encrypted_attribute EncryptedBookNormalizedFirst.create!(logo: "Book"), :logo, "book"
     assert_encrypted_attribute EncryptedBookNormalizedSecond.create!(logo: "Book"), :logo, "book"
+  end
+
+  test "queries encrypted values normalized to nil" do
+    klass = Class.new(EncryptedBook) do
+      normalizes :name, with: ->(value) { value.presence }
+    end
+    unnamed = klass.create!(name: "")
+    book = klass.create!(name: "Book")
+    books = klass.where(id: [unnamed, book]).order(:id)
+
+    assert_equal [unnamed, book], books.where(name: ["", "Book"]).to_a
+    assert_equal [unnamed], books.where(name: [""]).to_a
   end
 
   test "encrypts attribute data" do

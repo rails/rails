@@ -5,12 +5,13 @@ require "models/topic"
 require "models/reply"
 require "models/author"
 require "models/post"
+require "models/comment"
 require "active_support/log_subscriber/test_helper"
 
 if ActiveRecord::Base.lease_connection.prepared_statements
   module ActiveRecord
     class BindParameterTest < ActiveRecord::TestCase
-      fixtures :topics, :authors, :author_addresses, :posts
+      fixtures :topics, :authors, :author_addresses, :posts, :comments
 
       class LogListener
         attr_accessor :calls
@@ -110,6 +111,63 @@ if ActiveRecord::Base.lease_connection.prepared_statements
         topics = Topic.where("topics.id = ?", 1)
         assert_equal [1], topics.map(&:id)
         assert_includes statement_cache, to_sql_key(topics.arel)
+      end
+
+      def test_statement_cache_with_eager_load
+        @connection.clear_cache!
+
+        authors = Author.eager_load(:posts).where(id: 1)
+        assert_equal [1], authors.map(&:id)
+        assert_includes statement_cache, sql_key_for(/\bt0_r0\b/)
+      end
+
+      def test_statement_cache_with_distinct_on
+        connection = Post.lease_connection
+        if connection.respond_to?(:supports_window_functions?) && !connection.supports_window_functions?
+          skip "DISTINCT ON needs window functions on this database"
+        end
+
+        @connection.clear_cache!
+
+        posts = Post.distinct_on(:author_id).order(:author_id).where(id: 1)
+        assert_equal [1], posts.map(&:id)
+        assert_includes statement_cache, sql_key_for(/__ar_distinct_on__|DISTINCT ON/)
+      end
+
+      def test_statement_cache_with_count
+        @connection.clear_cache!
+
+        assert_equal 1, Topic.where(id: 1).count
+        assert_includes statement_cache, sql_key_for(/\bCOUNT\(\*\)/)
+      end
+
+      def test_statement_cache_with_exists
+        @connection.clear_cache!
+
+        assert Topic.where(id: 1).exists?
+        assert_includes statement_cache, sql_key_for(/\ASELECT 1 AS one\b/)
+      end
+
+      def test_statement_cache_with_count_over_limit
+        @connection.clear_cache!
+
+        assert_equal 1, Topic.where(id: 1).limit(1).count
+        assert_includes statement_cache, sql_key_for(/\bsubquery_for_count\b/)
+
+        @connection.clear_cache!
+
+        assert_equal 1, Topic.where(id: 1).limit(1).count(:title)
+        assert_includes statement_cache, sql_key_for(/\bcount_column\b/)
+      end
+
+      def test_statement_cache_with_where_associated_subquery
+        @connection.clear_cache!
+
+        posts = ActiveRecord.with(where_association_uses_subquery: true) do
+          Post.where.associated(:comments).where(id: 1).to_a
+        end
+        assert_equal [1], posts.map(&:id)
+        assert_includes statement_cache, sql_key_for(/\bEXISTS \(SELECT 1 FROM\b/)
       end
 
       def test_too_many_binds
@@ -275,6 +333,12 @@ if ActiveRecord::Base.lease_connection.prepared_statements
             raise "#{klass} has no cached statement by #{key.inspect}"
           end
           cache.instance_variable_get(:@query_builder).instance_variable_get(:@sql)
+        end
+
+        def sql_key_for(pattern)
+          sql = @subscriber.calls.map { |args| args[4][:sql] }.grep(pattern).last
+          assert sql, "no query matching #{pattern.inspect}"
+          to_sql_key(sql)
         end
 
         def statement_cache

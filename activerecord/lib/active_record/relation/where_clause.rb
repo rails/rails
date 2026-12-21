@@ -111,6 +111,19 @@ module ActiveRecord
         end
       end
 
+      def references_other_tables?(table)
+        predicates.any? { |node| predicate_references_other_table?(node, table) }
+      end
+
+      # Splits into the predicates only on `table` and the others, such as the
+      # ones on other tables or SQL strings.
+      def partition_by_table(table)
+        return [self, WhereClause.empty] unless references_other_tables?(table)
+
+        others, own = predicates.partition { |node| predicate_references_other_table?(node, table) }
+        [WhereClause.new(own), WhereClause.new(others)]
+      end
+
       def extract_attributes
         attrs = []
         each_attributes { |attr, _| attrs << attr }
@@ -121,6 +134,10 @@ module ActiveRecord
         attr_reader :predicates
 
       private
+        def predicate_references_other_table?(node, table)
+          !node.eql?("") && !Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+        end
+
         def each_attributes
           predicates.each do |node|
             attr = extract_attribute(node) || begin

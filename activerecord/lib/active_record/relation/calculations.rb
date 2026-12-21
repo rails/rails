@@ -7,7 +7,7 @@ require "active_support/core_ext/enumerable"
 module ActiveRecord
   # = Active Record \Calculations
   module Calculations
-    COUNT_COLUMN_ALIAS = Arel.sql("count_column", retryable: true).freeze # :nodoc:
+    COUNT_COLUMN_ALIAS = Arel::Nodes::SqlLiteral.new("count_column", retryable: true, preparable: true).freeze # :nodoc:
     SUBQUERY_FOR_COUNT_ALIAS = Arel.sql("subquery_for_count", retryable: true).freeze # :nodoc:
     AGGREGATE_FUNCTION = /\b(?:COUNT|SUM|AVG|MIN|MAX|TOTAL|GROUP_CONCAT|\w+_AGG|JSON_ARRAYAGG|JSON_OBJECTAGG|BOOL_AND|BOOL_OR|BIT_AND|BIT_OR|BIT_XOR|EVERY|STDDEV\w*|VAR_POP|VAR_SAMP|VARIANCE)\s*\(/i # :nodoc:
     private_constant :AGGREGATE_FUNCTION
@@ -326,7 +326,10 @@ module ActiveRecord
       if distinct_on_values.any? && column_names.any? { |column_name| aggregate_function?(column_name) }
         distinct_on_aggregation.pluck(*column_names)
       elsif has_include?(column_names.first)
-        relation = apply_join_dependency
+        # An aggregate folds the joined rows into one, so the limit is not
+        # meant to pick records first.
+        eager_loading = group_values.empty? && column_names.none? { |column_name| aggregate_function?(column_name) }
+        relation = apply_join_dependency(eager_loading: eager_loading)
         relation.pluck(*column_names)
       else
         model.disallow_raw_sql!(flattened_args(column_names))
@@ -398,7 +401,7 @@ module ActiveRecord
     #   Person.joins(:company).ids # SELECT people.id FROM people INNER JOIN companies ON companies.id = people.company_id
     def ids
       if !loaded? && has_include?(primary_key)
-        return apply_join_dependency.group(*primary_key).pluck(*primary_key)
+        return apply_join_dependency(eager_loading: false).group(*primary_key).pluck(*primary_key)
       end
 
       pluck(*primary_key)

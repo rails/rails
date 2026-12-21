@@ -318,8 +318,14 @@ class EnumTest < ActiveRecord::TestCase
     e = assert_raises(ArgumentError) do
       @book.status = :unknown
     end
-    assert_match(/\A'unknown' is not a valid status\./, e.message)
+    assert_match(/\A:unknown is not a valid status\./, e.message)
     assert_match(/"proposed"/, e.message)
+  end
+
+  test "assign non existing value inspects the value in the error message" do
+    assert_raises(ArgumentError, match: /\A"\\e\[31mHello World!\\e\[0m" is not a valid status\./) do
+      @book.status = "\e[31mHello World!\e[0m"
+    end
   end
 
   test "validation with 'validate: true' option" do
@@ -1059,6 +1065,16 @@ class EnumTest < ActiveRecord::TestCase
     computer = klass.public_send(:"Etc/GMT+1").build
     assert_predicate computer, :"Etc/GMT+1?"
     assert_not_predicate computer, :"Etc/GMT-1?"
+  end
+
+  test "enum label conflicting with the method name alias of an earlier label" do
+    e = assert_raises(ArgumentError) do
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "computers"
+        enum :timezone, { "Etc-GMT" => 0, "Etc_GMT" => 1 }
+      end
+    end
+    assert_match(/will generate an instance method "Etc_GMT\?", which is already defined by another enum/, e.message)
   end
 
   test "deserialize enum value to original hash key" do

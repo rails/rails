@@ -245,6 +245,7 @@ class Author < ActiveRecord::Base
 
   has_many :author_favorites
   has_many :favorite_authors, -> { order("name") }, through: :author_favorites
+  has_many :favorite_non_bob_authors, -> { where.not(name: "Bob").order("name") }, through: :author_favorites, source: :favorite_author
 
   has_many :taggings,        through: :posts, source: :taggings
   has_many :taggings_2,      through: :posts, source: :tagging
@@ -285,6 +286,9 @@ class Author < ActiveRecord::Base
   has_many :essay_owners, through: :essays, source: :owner
 
   has_many :essays_2, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_many :general_essays, -> { general }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_one :general_essay, -> { general }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_many :general_essays_by_sql, -> { general_by_sql }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
   has_many :essay_categories_2, through: :essays_2, source: :category
 
   belongs_to :owned_essay, primary_key: :name, class_name: "Essay"

@@ -15,6 +15,7 @@ module ActiveRecord
         values = value.map { |x| x.respond_to?(:id) ? x.id : x }
         nils = values.compact!
         ranges = values.extract! { |v| v.is_a?(Range) } if values.any? { |v| v.is_a?(Range) }
+        blanks = values.extract! { |v| normalized_to_nil?(attribute, v) } if Type.normalized?(attribute.type_caster)
 
         values_predicate =
           case values.length
@@ -24,7 +25,13 @@ module ActiveRecord
           end
 
         if nils
-          values_predicate = values_predicate.or(attribute.eq(nil))
+          values_predicate = values_predicate.or(predicate_builder.build(attribute, nil))
+        end
+
+        # Values normalized to nil match only NULL, like a scalar blank value.
+        # A raw nil that is also normalized to nil has already added IS NULL.
+        if blanks.present? && !(nils && normalized_to_nil?(attribute, nil))
+          values_predicate = values_predicate.or(predicate_builder.build(attribute, blanks.first))
         end
 
         if ranges.nil?
@@ -39,6 +46,11 @@ module ActiveRecord
 
       private
         attr_reader :predicate_builder
+
+        def normalized_to_nil?(attribute, value)
+          !Arel.arel_node?(value) && !value.is_a?(Relation) &&
+            Relation::QueryAttribute.new(attribute.name, value, attribute.type_caster).nil?
+        end
 
         module NullPredicate # :nodoc:
           def self.or(other)

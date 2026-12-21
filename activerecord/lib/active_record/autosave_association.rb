@@ -298,6 +298,11 @@ module ActiveRecord
       new_record? || has_changes_to_save? || marked_for_destruction? || nested_records_changed_for_autosave?
     end
 
+    def initialize_dup(other) # :nodoc:
+      super
+      @_already_called = nil
+    end
+
     def validating_belongs_to_for?(association)
       @validating_belongs_to_for ||= {}
       @validating_belongs_to_for[association]
@@ -471,14 +476,24 @@ module ActiveRecord
               records -= records_to_destroy
             end
 
+            # Saving a record may save its siblings through another association,
+            # so set the inverse instance on all of them first.
+            if autosave != false
+              records.each do |record|
+                next if record.destroyed?
+
+                if new_record_before_save || record.new_record?
+                  association.set_inverse_instance(record)
+                end
+              end
+            end
+
             records.each do |record|
               next if record.destroyed?
 
               saved = true
 
               if autosave != false && (new_record_before_save || record.new_record?)
-                association.set_inverse_instance(record)
-
                 if autosave
                   saved = association.insert_record(record, false)
                 elsif !reflection.nested?
@@ -527,7 +542,7 @@ module ActiveRecord
           return if inverse_association && record.autosaving_belongs_to_for?(inverse_association)
 
           saved = record.save(validate: !autosave)
-          raise ActiveRecord::Rollback if !saved && autosave
+          raise(RecordInvalid.new(association.owner)) if !saved && autosave
           saved
         end
       end
