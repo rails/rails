@@ -201,6 +201,23 @@ class ShowExceptionsTest < ActionDispatch::IntegrationTest
     $stderr = old_stderr
   end
 
+  test "failsafe logs and responds even if error reporting raises" do
+    reporter = ActiveSupport::ErrorReporter.new
+    reporter.add_middleware(->(*) { raise "reporting failed" })
+    @app = build_app(->(_) { raise "exceptions_app failed" })
+
+    _, stderr = capture_io do
+      ActiveSupport.with(error_reporter: reporter) do
+        get "/", env: { "action_dispatch.show_exceptions" => :all }
+      end
+    end
+
+    assert_response 500
+    assert_match(/500 Internal Server Error/, body)
+    assert_includes stderr, "Error during failsafe response: exceptions_app failed"
+    assert_includes stderr, "Error reporting failsafe exception: reporting failed"
+  end
+
   private
     def build_app(exceptions_app = nil)
       exceptions_app ||= ActionDispatch::PublicExceptions.new("#{FIXTURE_LOAD_PATH}/public")
