@@ -291,6 +291,9 @@ module ActiveRecord
             self.class.mapped_table.nullable_default_function_columns.each do |name|
               names << name if user_provided_nil?(name) && !names.include?(name)
             end
+            self.class.mapped_table.non_null_columns_without_default.each do |name|
+              names << name if attribute_came_from_user?(name) && !names.include?(name)
+            end
             names
           else
             attribute_names.reject do |attr_name|
