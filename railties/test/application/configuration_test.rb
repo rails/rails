@@ -5184,6 +5184,19 @@ module ApplicationTests
       assert_equal 5, Regexp.timeout
     end
 
+    test "config.yjit leaves ZJIT enabled at boot alone" do
+      unless defined?(RubyVM::ZJIT.enabled?) && RubyVM::ZJIT.enabled? && defined?(RubyVM::YJIT.enable)
+        force_skip "requires ZJIT enabled before boot and YJIT available"
+      end
+
+      add_to_config "config.yjit = true"
+
+      _, err = capture_io { app "development" }
+
+      assert_no_match(/Only one JIT can be enabled/, err)
+      assert_not RubyVM::YJIT.enabled?
+    end
+
     test "action_controller.logger defaults to Rails.logger" do
       restore_default_config
       add_to_config "config.logger = Logger.new(STDOUT, level: Logger::INFO)"
