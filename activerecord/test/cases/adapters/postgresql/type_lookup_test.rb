@@ -59,8 +59,8 @@ class PostgresqlTypeLookupTest < ActiveRecord::PostgreSQLTestCase
     map = @connection.send(:type_map)
     assert_not map.key?(oid)
 
-    assert_equal ActiveRecord::Type.default_value, map.lookup(oid, -1, "")
-    assert_nil map.cached_result_type(oid, -1)
+    fallback = ActiveRecord::Type.default_value
+    assert_same fallback, map.fetch_result_type(oid, -1) { fallback }
 
     cold = @connection.select_all("SELECT 'draft'::result_type_lookup_status AS status")
     assert map.key?(oid)
@@ -72,6 +72,43 @@ class PostgresqlTypeLookupTest < ActiveRecord::PostgreSQLTestCase
     assert_equal [{ "status" => "published" }], warm.to_a
   ensure
     @connection.execute("DROP TYPE IF EXISTS result_type_lookup_status")
+    @connection.reload_type_map
+  end
+
+  test "nested queries use the same cached result type as the outer query" do
+    resolving = false
+    nested_type = ActiveRecord::Type::String.new
+    outer_type = ActiveRecord::Type::Decimal.new
+    @connection.send(:type_map).register_type(1700) do
+      if resolving
+        nested_type
+      else
+        resolving = true
+        nested = @connection.select_all("SELECT 1.25::numeric(6,2) AS amount")
+        assert_same nested_type, nested.column_types["amount"]
+        outer_type
+      end
+    end
+
+    cold = @connection.select_all("SELECT 4.25::numeric(6,2) AS amount")
+    warm = @connection.select_all("SELECT 5.25::numeric(6,2) AS amount")
+    assert_same outer_type, cold.column_types["amount"]
+    assert_same outer_type, warm.column_types["amount"]
+  ensure
+    @connection.reload_type_map
+  end
+
+  test "a factory mutating its lookup name does not change another result type" do
+    @connection.execute("CREATE TYPE result_type_lookup_text AS ENUM ('123')")
+    @connection.send(:type_map).register_type("result_type_lookup_text") do |name, *|
+      name.delete_prefix!("result_type_lookup_")
+      ActiveRecord::Type::Integer.new
+    end
+
+    assert_equal [123], @connection.select_all("SELECT '123'::result_type_lookup_text").cast_values
+    assert_equal ["456"], @connection.select_all("SELECT '456'::text").cast_values
+  ensure
+    @connection.execute("DROP TYPE IF EXISTS result_type_lookup_text")
     @connection.reload_type_map
   end
 end

@@ -212,6 +212,7 @@ module ActiveRecord
 
         assert_equal 'numeric(5, "")', type
         assert_same type, mapping.fetch("numeric", 5, "")
+        assert_same type, mapping.fetch("numeric", 5, ActiveSupport::SafeBuffer.new)
         assert_same type, mapping.fetch_result_type("numeric", 5)
         assert_equal 'numeric(6, "")', mapping.fetch_result_type("numeric", 6)
         assert_equal "fallback", mapping.fetch_result_type("missing", 5) { "fallback" }
@@ -313,6 +314,17 @@ module ActiveRecord
         type = mapping.fetch("numeric", 5, "")
         assert_same type, mapping.fetch_result_type("numeric", 5)
         assert_same type, mapping.cached_result_type("numeric", 5)
+      end
+
+      def test_fetch_passes_the_original_empty_sql_type_to_the_factory
+        mapping = HashLookupTypeMap.new
+        sql_type = +""
+        mapping.register_type(42) do |_, _, type|
+          assert_same sql_type, type
+          "text"
+        end
+
+        assert_equal "text", mapping.fetch(42, -1, sql_type)
       end
 
       def test_cached_result_type_lifecycle

@@ -16,8 +16,8 @@ module ActiveRecord
       end
 
       def fetch(lookup_key, *args, &block)
-        if args.size == 2 && args[1].instance_of?(::String) && args[1].empty? && @mapping.key?(lookup_key)
-          return fetch_result_type(lookup_key, args[0], &block)
+        if args.size == 2 && "".eql?(args[1]) && @mapping.key?(lookup_key)
+          return fetch_result_type_with_sql_type(lookup_key, *args, &block)
         end
 
         @cache[lookup_key].fetch_or_store(args) do
@@ -25,25 +25,10 @@ module ActiveRecord
         end
       end
 
-      # Same as <tt>fetch(lookup_key, modifier, "")</tt>, for lookups without a
+      # Same as `fetch(lookup_key, modifier, "")`, for lookups without a
       # SQL type, such as PostgreSQL result columns.
       def fetch_result_type(lookup_key, modifier, &block)
-        result_types = @result_types
-        unless @mapping.key?(lookup_key)
-          return @cache[lookup_key].fetch_or_store([modifier, ""]) do
-            perform_fetch(lookup_key, modifier, "", &block)
-          end
-        end
-
-        if (by_modifier = result_types[lookup_key])
-          return by_modifier.fetch_or_store(modifier) do
-            perform_fetch(lookup_key, modifier, "", &block)
-          end
-        end
-
-        type = perform_fetch(lookup_key, modifier, "", &block)
-        by_modifier = result_types.compute_if_absent(lookup_key) { Concurrent::Map.new }
-        by_modifier[modifier] = type
+        fetch_result_type_with_sql_type(lookup_key, modifier, "", &block)
       end
 
       def cached_result_type(lookup_key, modifier)
@@ -84,6 +69,28 @@ module ActiveRecord
       end
 
       private
+        # Capture the cache generation before a factory can re-register a type,
+        # and the cache key before it can mutate a String alias target.
+        def fetch_result_type_with_sql_type(lookup_key, modifier, sql_type, &block)
+          result_types = @result_types
+          unless @mapping.key?(lookup_key)
+            return @cache[lookup_key].fetch_or_store([modifier, sql_type]) do
+              perform_fetch(lookup_key, modifier, sql_type, &block)
+            end
+          end
+
+          if (by_modifier = result_types[lookup_key])
+            return by_modifier.fetch_or_store(modifier) do
+              perform_fetch(lookup_key, modifier, sql_type, &block)
+            end
+          end
+
+          cache_key = lookup_key.is_a?(::String) && !lookup_key.frozen? ? lookup_key.dup.freeze : lookup_key
+          type = perform_fetch(lookup_key, modifier, sql_type, &block)
+          by_modifier = result_types.compute_if_absent(cache_key) { Concurrent::Map.new }
+          by_modifier[modifier] = type
+        end
+
         def perform_fetch(type, *args, &block)
           @mapping.fetch(type, block).call(type, *args).freeze
         end
