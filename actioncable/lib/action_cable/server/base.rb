@@ -26,6 +26,7 @@ module ActionCable
 
       attr_reader :mutex
 
+      #: (?config: ActionCable::Configuration) -> void
       def initialize(config: self.class.config)
         @config = config
         @mutex = Monitor.new

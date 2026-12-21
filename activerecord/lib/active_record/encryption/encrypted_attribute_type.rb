@@ -20,6 +20,8 @@ module ActiveRecord
       # * `:scheme` - A `Scheme` with the encryption properties for this attribute.
       # * `:cast_type` - A type that will be used to serialize (before encrypting) and deserialize
       #   (after decrypting). ActiveModel::Type::String by default.
+      #
+      #: (scheme: ActiveRecord::Encryption::Scheme, ?cast_type: ActiveModel::Type::Value | ActiveRecord::Type::Serialized | ActiveModel::Attributes::Normalization::NormalizedValueType, ?previous_type: boolish, ?default: top) -> void
       def initialize(scheme:, cast_type: ActiveModel::Type::String.new, previous_type: false, default: nil)
         super()
         @scheme = scheme

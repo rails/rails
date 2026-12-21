@@ -73,6 +73,7 @@ module ActiveSupport
       end
     end
 
+    #: (Integer | Float) -> void
     def initialize(timeout)
       @timeout = timeout
       @started_at = now

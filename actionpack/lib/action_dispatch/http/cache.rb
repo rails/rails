@@ -74,6 +74,7 @@ module ActionDispatch
         # providing methods to access various cache control directives
         # Reference: https://www.rfc-editor.org/rfc/rfc9111.html#name-request-directives
         class CacheControlDirectives
+          #: (String?) -> void
           def initialize(cache_control_header)
             @only_if_cached = false
             @no_cache = false

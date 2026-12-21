@@ -338,6 +338,7 @@ module Mime
 
     class InvalidMimeType < StandardError; end
 
+    #: (String, ?Symbol?, ?Array[String]?) -> void
     def initialize(string, symbol = nil, synonyms = nil)
       unless MIME_REGEXP.match?(string)
         raise InvalidMimeType, "#{string.inspect} is not a valid MIME type"

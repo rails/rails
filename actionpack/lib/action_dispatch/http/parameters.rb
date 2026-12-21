@@ -17,6 +17,7 @@ module ActionDispatch
       # Raised when raw data from the request cannot be parsed by the parser defined
       # for request's content MIME type.
       class ParseError < StandardError
+        #: (?String) -> void
         def initialize(message = $!.message)
           super(message)
         end

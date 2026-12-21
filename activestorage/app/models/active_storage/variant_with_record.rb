@@ -12,6 +12,7 @@ class ActiveStorage::VariantWithRecord
   delegate :service, to: :blob
   delegate :content_type, to: :variation
 
+  #: (ActiveStorage::Blob, ActiveStorage::Variation) -> void
   def initialize(blob, variation)
     @blob, @variation = blob, ActiveStorage::Variation.wrap(variation)
   end

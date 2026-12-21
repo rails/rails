@@ -40,6 +40,7 @@ module ActiveStorage
         false
       end
 
+      #: (Hash[Symbol, top]) -> void
       def initialize(transformations)
         @transformations = transformations
       end
