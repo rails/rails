@@ -541,14 +541,14 @@ module ActiveRecord
           inverse_association = reflection.inverse_of && record.association(reflection.inverse_of.name)
           return if inverse_association && record.autosaving_belongs_to_for?(inverse_association)
 
+          was_new_record = record.new_record?
           saved = record.save(validate: !autosave)
-          if !saved && autosave != false
-            if autosave
-              raise RecordInvalid.new(association.owner)
-            elsif record.errors.empty?
-              raise RecordInvalid.new(record)
-            end
-          end
+
+          # Without `:autosave`, a record that could not be inserted is skipped.
+          # But if it failed after the insert, the owner has to fail as well to
+          # roll the insert back.
+          inserted = was_new_record && !record.new_record?
+          raise(RecordInvalid.new(association.owner)) if !saved && (autosave || inserted)
           saved
         end
       end
@@ -572,7 +572,8 @@ module ActiveRecord
             association.association_route(record).clear_reference(self, fixed_values: false)
             record.destroy
           elsif autosave != false
-            saved = if record.new_record? || (autosave && record.changed_for_autosave?)
+            was_new_record = record.new_record?
+            saved = if was_new_record || (autosave && record.changed_for_autosave?)
               begin
                 @autosaving_belongs_to_for ||= {}
                 @autosaving_belongs_to_for[association] = true
@@ -582,9 +583,9 @@ module ActiveRecord
               end
             end
 
-            if saved == false && autosave != false && record.errors.empty?
-              raise RecordInvalid.new(record)
-            end
+            # See the comment in `save_has_one_association`.
+            inserted = was_new_record && !record.new_record?
+            raise(RecordInvalid.new(association.owner)) if !saved && !autosave && inserted
 
             if association.updated?
               association.association_route(record).write(self, record, force: false)

@@ -1911,7 +1911,60 @@ class TestAutosaveAssociationOnAHasOneAssociation < ActiveRecord::TestCase
       pirate = pirate_class.new(catchphrase: "Arr")
       pirate.build_ship(name: "The Vile Serpent")
       error = assert_raises(ActiveRecord::RecordInvalid) { pirate.save! }
-      assert_same pirate.ship, error.record
+      assert_same pirate, error.record
+    end
+  end
+
+  def test_should_raise_record_invalid_when_a_callback_adds_errors_and_raises_after_inserting_the_associated_record
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      after_create do
+        errors.add(:base, "is broken")
+        raise ActiveRecord::RecordInvalid.new(self)
+      end
+    end
+
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      has_one :ship, anonymous_class: ship_class
+    end
+
+    assert_no_difference [-> { pirate_class.count }, -> { ship_class.count }] do
+      pirate = pirate_class.new(catchphrase: "Arr")
+      pirate.build_ship(name: "The Vile Serpent")
+      assert_not pirate.save
+
+      error = assert_raises(ActiveRecord::RecordInvalid) { pirate.save! }
+      assert_same pirate, error.record
+    end
+  end
+
+  def test_should_save_the_owner_when_a_callback_aborts_before_inserting_the_associated_record
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      before_save { throw(:abort) }
+    end
+
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      has_one :ship, anonymous_class: ship_class
+    end
+
+    pirate = pirate_class.new(catchphrase: "Arr")
+    pirate.build_ship(name: "The Vile Serpent")
+
+    assert_difference -> { pirate_class.count }, 1 do
+      assert_no_difference -> { ship_class.count } do
+        assert pirate.save!
+      end
     end
   end
 
@@ -2154,7 +2207,60 @@ class TestAutosaveAssociationOnABelongsToAssociation < ActiveRecord::TestCase
       ship = ship_class.new(name: "The Vile Serpent")
       ship.build_pirate(catchphrase: "Arr")
       error = assert_raises(ActiveRecord::RecordInvalid) { ship.save! }
-      assert_same ship.pirate, error.record
+      assert_same ship, error.record
+    end
+  end
+
+  def test_should_raise_record_invalid_when_a_callback_adds_errors_and_raises_after_inserting_the_associated_record
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      after_create do
+        errors.add(:base, "is broken")
+        raise ActiveRecord::RecordInvalid.new(self)
+      end
+    end
+
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      belongs_to :pirate, anonymous_class: pirate_class
+    end
+
+    assert_no_difference [-> { ship_class.count }, -> { pirate_class.count }] do
+      ship = ship_class.new(name: "The Vile Serpent")
+      ship.build_pirate(catchphrase: "Arr")
+      assert_not ship.save
+
+      error = assert_raises(ActiveRecord::RecordInvalid) { ship.save! }
+      assert_same ship, error.record
+    end
+  end
+
+  def test_should_save_the_owner_when_a_callback_aborts_before_inserting_the_associated_record
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      before_save { throw(:abort) }
+    end
+
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      belongs_to :pirate, anonymous_class: pirate_class
+    end
+
+    ship = ship_class.new(name: "The Vile Serpent")
+    ship.build_pirate(catchphrase: "Arr")
+
+    assert_difference -> { ship_class.count }, 1 do
+      assert_no_difference -> { pirate_class.count } do
+        assert ship.save!
+      end
     end
   end
 
