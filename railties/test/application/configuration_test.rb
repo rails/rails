@@ -5000,6 +5000,19 @@ module ApplicationTests
       assert_equal 5, Regexp.timeout
     end
 
+    test "config.yjit leaves ZJIT enabled at boot alone" do
+      unless defined?(RubyVM::ZJIT.enabled?) && RubyVM::ZJIT.enabled? && defined?(RubyVM::YJIT.enable)
+        force_skip "requires ZJIT enabled before boot and YJIT available"
+      end
+
+      add_to_config "config.yjit = true"
+
+      _, err = capture_io { app "development" }
+
+      assert_no_match(/Only one JIT can be enabled/, err)
+      assert_not RubyVM::YJIT.enabled?
+    end
+
     test "config.action_controller.live_streaming_excluded_keys configures ActionController::Live" do
       app_file "app/controllers/posts_controller.rb", <<-RUBY
       class PostsController < ActionController::Base
