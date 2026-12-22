@@ -274,6 +274,71 @@ module ActionCable::StreamTests
       end
     end
 
+    test "stop_all_streams stops every stream from the same broadcasting" do
+      run_in_eventmachine do
+        connection = TestConnection.new
+        channel = ChatChannel.new connection, "{id: 3}"
+        channel.subscribe_to_channel
+
+        channel.stream_from "room_one"
+        channel.stream_from "room_one"
+        wait_for_async
+
+        assert_equal 2, subscribers_of(connection)["room_one"].size
+
+        channel.stop_all_streams
+
+        assert_empty subscribers_of(connection)
+      end
+    end
+
+    test "stop_stream_from stops every stream from the same broadcasting" do
+      run_in_eventmachine do
+        connection = TestConnection.new
+        channel = ChatChannel.new connection, "{id: 3}"
+        channel.subscribe_to_channel
+
+        channel.stream_from "room_one"
+        channel.stream_from "room_one"
+        wait_for_async
+
+        assert_equal 2, subscribers_of(connection)["room_one"].size
+
+        channel.stop_stream_from "room_one"
+
+        assert_empty subscribers_of(connection)
+      end
+    end
+
+    %w[stop_stream_from stop_all_streams unsubscribe_from_channel].each do |action|
+      test "#{action} stops repeated streams still pending in the async adapter" do
+        connection = TestConnection.new(subscription_adapter: ActionCable::SubscriptionAdapter::Async)
+        channel = ChatChannel.new connection, "{id: 3}"
+        channel.subscribe_to_channel
+        tasks = []
+
+        connection.server.event_loop.stub(:post, ->(&task) { tasks << task }) do
+          channel.stream_from "room_one"
+          channel.stream_from "room_one"
+
+          # Run the stream_from jobs, leaving the async adapter's own jobs queued.
+          tasks.shift.call
+          tasks.shift.call
+
+          if action == "stop_stream_from"
+            channel.stop_stream_from "room_one"
+          else
+            channel.public_send(action)
+          end
+
+          tasks.shift.call until tasks.empty?
+        end
+
+        subscriber_map = connection.pubsub.send(:subscriber_map)
+        assert_empty subscriber_map.instance_variable_get(:@subscribers)
+      end
+    end
+
     test "stop_stream_for" do
       run_in_eventmachine do
         connection = TestConnection.new

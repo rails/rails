@@ -34,6 +34,10 @@ module ActionCable
         streams << broadcasting
       end
 
+      def stop_stream_from(broadcasting) # :nodoc:
+        streams.delete(broadcasting)
+      end
+
       def stop_all_streams
         @_streams = []
       end
