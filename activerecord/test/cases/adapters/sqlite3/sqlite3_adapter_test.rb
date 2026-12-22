@@ -1184,6 +1184,58 @@ module ActiveRecord
         assert_respond_to @conn, :disable_extension
       end
 
+      def test_cached_statement_reads_current_columns_after_another_connection_removes_a_column
+        Dir.mktmpdir do |dir|
+          database = File.join(dir, "test.sqlite3")
+          conn = SQLite3Adapter.new(adapter: "sqlite3", database: database)
+          other = SQLite3Adapter.new(adapter: "sqlite3", database: database)
+
+          conn.create_table(:ex) { |t| t.string :legacy; t.string :email; t.integer :balance }
+          conn.execute("INSERT INTO ex VALUES (1, 'old', 'a@example.com', 100)")
+
+          sql = "SELECT * FROM ex WHERE id = ?"
+          conn.exec_query(sql, "SQL", [1], prepare: true)
+          other.remove_column(:ex, :legacy)
+
+          2.times do
+            result = conn.exec_query(sql, "SQL", [1], prepare: true)
+            assert_equal [{ "id" => 1, "email" => "a@example.com", "balance" => 100 }], result.to_a
+          end
+        ensure
+          conn&.disconnect!
+          other&.disconnect!
+        end
+      end
+
+      def test_cached_statement_reads_current_columns_after_a_column_is_replaced
+        @conn.create_table(:ex) { |t| t.string :legacy; t.string :email }
+        @conn.execute("INSERT INTO ex VALUES (1, 'old', 'a@example.com')")
+
+        sql = "SELECT * FROM ex"
+        @conn.exec_query(sql, "SQL", [], prepare: true)
+        statement = @conn.instance_variable_get(:@statements)[sql]
+        @conn.remove_column(:ex, :legacy)
+        @conn.add_column(:ex, :plan, :string, default: "free")
+
+        result = @conn.exec_query(sql, "SQL", [], prepare: true)
+        assert_equal [{ "id" => 1, "email" => "a@example.com", "plan" => "free" }], result.to_a
+        assert_predicate statement, :closed?
+        assert_equal result.columns, @conn.instance_variable_get(:@statements)[sql].columns
+      end
+
+      def test_cached_statement_is_kept_when_sqlite_prepares_it_again_with_the_same_columns
+        with_example_table do
+          sql = "SELECT * FROM ex LIMIT ?"
+          @conn.exec_query(sql, "SQL", [1], prepare: true)
+          statement = @conn.instance_variable_get(:@statements)[sql]
+          @conn.add_index(:ex, :number)
+
+          @conn.exec_query(sql, "SQL", [2], prepare: true)
+          assert_operator statement.stat(:reprepares), :>, 0
+          assert_same statement, @conn.instance_variable_get(:@statements)[sql]
+        end
+      end
+
       def test_statement_closed
         db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
         db = ::SQLite3::Database.new(db_config.database)
