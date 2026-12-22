@@ -55,17 +55,18 @@ module ActiveRecord
                 declare r record;
               BEGIN
               FOR r IN (
-                SELECT FORMAT(
-                  'UPDATE pg_catalog.pg_constraint SET convalidated=false WHERE conname = ''%1$I'' AND connamespace::regnamespace = ''%2$I''::regnamespace AND conrelid::regclass = ''%2$I.%3$I''::regclass; ALTER TABLE %2$I.%3$I VALIDATE CONSTRAINT %1$I;',
-                  constraint_name,
-                  table_schema,
-                  table_name
-                ) AS constraint_check
+                SELECT c.oid, tc.table_schema, tc.table_name, tc.constraint_name
                 FROM information_schema.table_constraints tc
+                JOIN pg_catalog.pg_namespace n ON n.nspname = tc.table_schema
+                JOIN pg_catalog.pg_class t ON t.relnamespace = n.oid AND t.relname = tc.table_name
+                JOIN pg_catalog.pg_constraint c ON c.conrelid = t.oid AND c.conname = tc.constraint_name AND c.contype = 'f'
                 WHERE tc.constraint_type = 'FOREIGN KEY'
+                #{"AND #{not_referenced_partition_sql}" if database_version >= 11_00_00}
+                #{"AND c.conenforced" if database_version >= 18_00_00}
               )
                 LOOP
-                  EXECUTE (r.constraint_check);
+                  UPDATE pg_catalog.pg_constraint SET convalidated=false WHERE oid = r.oid;
+                  EXECUTE FORMAT('ALTER TABLE %I.%I VALIDATE CONSTRAINT %I', r.table_schema, r.table_name, r.constraint_name);
                 END LOOP;
               END;
               $$;
@@ -78,6 +79,12 @@ module ActiveRecord
         end
 
         private
+          # A foreign key to a partitioned table has a child constraint on the same table for each
+          # referenced partition. Validating a child alone rejects rows that reference another partition.
+          def not_referenced_partition_sql
+            "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint parent WHERE parent.oid = c.conparentid AND parent.conrelid = c.conrelid)"
+          end
+
           # conparentid = 0: a partition's child copy can't be ALTERed; the parent's ALTER cascades
           def enforced_foreign_keys(current_schemas_only: false)
             query_all(<<~SQL)

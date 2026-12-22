@@ -56,7 +56,9 @@ class PostgreSQLReferentialIntegrityTest < ActiveRecord::PostgreSQLTestCase
     @connection.drop_table :ri_test_parents, if_exists: true
     @connection.drop_table :ri_pp_children_0, if_exists: true
     @connection.drop_table :ri_pp_children, if_exists: true
+    @connection.drop_table "RiPpChildren", if_exists: true
     @connection.drop_table :ri_pp_parents_0, if_exists: true
+    @connection.drop_table :ri_pp_parents_1, if_exists: true
     @connection.drop_table :ri_pp_parents, if_exists: true
     @connection.drop_table :partitioned_table_with_foreign_key, if_exists: true, force: :cascade
     @connection.drop_table :table_referenced_by_partioned_table, if_exists: true
@@ -402,8 +404,10 @@ class PostgreSQLReferentialIntegrityTest < ActiveRecord::PostgreSQLTestCase
     parent_model.create!
     child_model.create!(parent_id: 999)
 
-    assert_nothing_raised do
-      @connection.check_all_foreign_keys_valid!
+    with_and_without_enforced_foreign_keys do
+      assert_nothing_raised do
+        @connection.check_all_foreign_keys_valid!
+      end
     end
   end
 
@@ -484,8 +488,6 @@ class PostgreSQLReferentialIntegrityTest < ActiveRecord::PostgreSQLTestCase
   end
 
   def test_check_all_foreign_keys_valid_detects_violation_in_partitioned_table
-    skip unless @connection.supports_enforced_foreign_keys?
-
     @connection.create_table :table_referenced_by_partioned_table
 
     @connection.create_table :partitioned_table_with_foreign_key, primary_key: :company_id,
@@ -498,9 +500,99 @@ class PostgreSQLReferentialIntegrityTest < ActiveRecord::PostgreSQLTestCase
     @connection.execute("INSERT INTO partitioned_table_with_foreign_key (company_id) VALUES (1)")
     @connection.execute("ALTER TABLE partitioned_table_with_foreign_key_1 ENABLE TRIGGER ALL")
 
-    assert_raises(ActiveRecord::InvalidForeignKey) do
-      @connection.check_all_foreign_keys_valid!
+    with_and_without_enforced_foreign_keys do
+      assert_raises(ActiveRecord::InvalidForeignKey) do
+        @connection.check_all_foreign_keys_valid!
+      end
     end
+  end if ActiveRecord::Base.lease_connection.database_version >= 11_00_00
+
+  def test_check_all_foreign_keys_valid_with_foreign_key_referencing_partitioned_table
+    create_foreign_key_referencing_partitioned_table(:ri_pp_children, name: :ri_pp_fk)
+
+    with_and_without_enforced_foreign_keys do
+      assert_nothing_raised do
+        @connection.check_all_foreign_keys_valid!
+      end
+    end
+
+    insert_without_triggers(:ri_pp_children, parent_id: 999)
+
+    with_and_without_enforced_foreign_keys do
+      assert_raises(ActiveRecord::InvalidForeignKey) do
+        @connection.check_all_foreign_keys_valid!
+      end
+    end
+  end if ActiveRecord::Base.lease_connection.database_version >= 12_00_00
+
+  def test_check_all_foreign_keys_valid_with_quoted_names_referencing_partitioned_table
+    create_foreign_key_referencing_partitioned_table("RiPpChildren", name: "RiPpFk")
+
+    with_and_without_enforced_foreign_keys do
+      assert_nothing_raised do
+        @connection.check_all_foreign_keys_valid!
+      end
+    end
+
+    insert_without_triggers("RiPpChildren", parent_id: 999)
+
+    with_and_without_enforced_foreign_keys do
+      assert_raises(ActiveRecord::InvalidForeignKey) do
+        @connection.check_all_foreign_keys_valid!
+      end
+    end
+  end if ActiveRecord::Base.lease_connection.database_version >= 12_00_00
+
+  def test_check_all_foreign_keys_valid_detects_violation_in_foreign_key_with_quoted_name
+    ["RiTestFk", "ri_test's_fk"].each do |name|
+      @connection.create_table :ri_test_parents, force: true
+      @connection.create_table :ri_test_children, force: true do |t|
+        t.bigint :parent_id, null: false
+        t.foreign_key :ri_test_parents, column: :parent_id, name: name
+      end
+
+      with_and_without_enforced_foreign_keys do
+        assert_nothing_raised do
+          @connection.check_all_foreign_keys_valid!
+        end
+      end
+
+      insert_without_triggers(:ri_test_children, parent_id: 999)
+
+      with_and_without_enforced_foreign_keys do
+        error = assert_raises(ActiveRecord::InvalidForeignKey) do
+          @connection.check_all_foreign_keys_valid!
+        end
+        assert_includes error.message, name
+      end
+
+      @connection.drop_table :ri_test_children
+    end
+  end
+
+  def test_check_all_foreign_keys_valid_detects_violation_with_apostrophes_in_schema_and_table_names
+    table_name = "ri_test's_schema.ri_test's_nodes"
+    @connection.create_schema "ri_test's_schema"
+    @connection.create_table table_name do |t|
+      t.bigint :parent_id
+      t.foreign_key table_name, column: :parent_id, name: :fk_parent_node
+    end
+
+    with_and_without_enforced_foreign_keys do
+      assert_nothing_raised do
+        @connection.check_all_foreign_keys_valid!
+      end
+    end
+
+    insert_without_triggers(table_name, parent_id: 999)
+
+    with_and_without_enforced_foreign_keys do
+      assert_raises(ActiveRecord::InvalidForeignKey) do
+        @connection.check_all_foreign_keys_valid!
+      end
+    end
+  ensure
+    @connection.drop_schema "ri_test's_schema", if_exists: true
   end
 
   def test_check_all_foreign_keys_valid_raises_for_invalid_fk_in_non_search_path_schema
@@ -569,6 +661,34 @@ class PostgreSQLReferentialIntegrityTest < ActiveRecord::PostgreSQLTestCase
       end
       ShadowedParent.reset_column_information
       ShadowedChild.reset_column_information
+    end
+
+    def create_foreign_key_referencing_partitioned_table(table, name:)
+      @connection.create_table :ri_pp_parents, options: "PARTITION BY RANGE (id)"
+      @connection.create_table :ri_pp_parents_0, id: false,
+        options: "PARTITION OF ri_pp_parents FOR VALUES FROM (0) TO (1000)"
+      @connection.create_table :ri_pp_parents_1, id: false,
+        options: "PARTITION OF ri_pp_parents FOR VALUES FROM (1000) TO (2000)"
+      @connection.create_table table do |t|
+        t.bigint :parent_id, null: false
+        t.foreign_key :ri_pp_parents, column: :parent_id, name: name
+      end
+
+      @connection.execute("INSERT INTO ri_pp_parents (id) VALUES (1), (1001)")
+      @connection.execute("INSERT INTO #{@connection.quote_table_name(table)} (parent_id) VALUES (1), (1001)")
+    end
+
+    def insert_without_triggers(table, parent_id:)
+      table = @connection.quote_table_name(table)
+      @connection.execute("ALTER TABLE #{table} DISABLE TRIGGER ALL")
+      @connection.execute("INSERT INTO #{table} (parent_id) VALUES (#{parent_id})")
+      @connection.execute("ALTER TABLE #{table} ENABLE TRIGGER ALL")
+    end
+
+    # Covers both implementations of check_all_foreign_keys_valid! on PostgreSQL 18.4 and later.
+    def with_and_without_enforced_foreign_keys(&block)
+      yield
+      @connection.stub(:supports_enforced_foreign_keys?, false, &block) if @connection.supports_enforced_foreign_keys?
     end
 
     def assert_transaction_is_not_broken
