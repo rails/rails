@@ -8,6 +8,19 @@ require "models/course"
 class MultipleDbTest < ActiveRecord::TestCase
   self.use_transactional_tests = false
 
+  class ScopedEntrant < ActiveRecord::Base
+    self.table_name = "entrants"
+
+    has_one :latest_course, -> { order(id: :desc) }, class_name: "ScopedCourse", primary_key: :course_id, foreign_key: :id
+    has_one :ruby_entrant, through: :latest_course
+  end
+
+  class ScopedCourse < ARUnit2Model
+    self.table_name = "courses"
+
+    has_one :ruby_entrant, -> { where(name: "Ruby Developer") }, class_name: "Entrant", foreign_key: :course_id
+  end
+
   def setup
     @courses  = create_fixtures("courses")
     @colleges = create_fixtures("colleges")
@@ -55,6 +68,13 @@ class MultipleDbTest < ActiveRecord::TestCase
     assert_equal 1, c2.entrants.count
     e3 = Entrant.find(3)
     assert_equal e3.course.id, c2.id
+  end
+
+  def test_preload_scoped_has_one_through_across_databases
+    entrant = ScopedEntrant.preload(:ruby_entrant).find(1)
+
+    assert_predicate entrant.association(:ruby_entrant), :loaded?
+    assert_equal "Ruby Developer", entrant.ruby_entrant.name
   end
 
   def test_course_connection_should_survive_reloads
