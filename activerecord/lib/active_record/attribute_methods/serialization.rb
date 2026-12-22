@@ -219,7 +219,12 @@ module ActiveRecord
               end
 
               cast_type = cast_type.subtype if Type::Serialized === cast_type
-              Type::Serialized.new(cast_type, column_serializer, comparable: comparable)
+              # Abstract classes have no columns: reading +columns_hash+ there
+              # broke serialized attributes declared on them (rails/rails#47482).
+              # +table_exists?+ isn't used as the guard because it reads state a
+              # non-main Ractor can't access when the types are built there.
+              default = columns_hash[attr_name.to_s]&.default unless abstract_class?
+              Type::Serialized.new(cast_type, column_serializer, comparable: comparable, default: default)
             end
           end
 
