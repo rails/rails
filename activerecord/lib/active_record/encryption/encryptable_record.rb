@@ -54,6 +54,20 @@ module ActiveRecord
           end
         end
 
+        def apply_pending_attribute_modifications(attributes) # :nodoc:
+          super
+
+          # Checked here, before the schema can be used, because by now the declarations of the whole hierarchy are
+          # known in whatever order they came.
+          registered_accessor_types.each_key do |name|
+            if [name, resolve_attribute_name(name)].any? { |attribute| attributes[attribute]&.type.respond_to?(:encrypted?) }
+              raise Errors::Configuration, "`#{name}` is stored inside another attribute of #{self} and can't be encrypted on its own. Encrypt that attribute instead"
+            end
+          end
+
+          attributes
+        end
+
         # Returns the list of deterministic encryptable attributes in the model class.
         def deterministic_encrypted_attributes
           @deterministic_encrypted_attributes ||= encrypted_attributes&.find_all do |attribute_name|

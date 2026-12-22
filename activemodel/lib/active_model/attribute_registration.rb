@@ -9,17 +9,16 @@ module ActiveModel
     extend ActiveSupport::Concern
 
     included do
+      class_attribute :registered_accessor_types, instance_accessor: false, default: {}.freeze # :nodoc:
       @pending_attribute_modifications = []
-      @has_delegated_attributes = false
-      @delegated_attribute_types = nil
+      @pending_accessor_modifications = []
     end
 
     module ClassMethods # :nodoc:
       def inherited(base)
         super
         base.instance_variable_set(:@pending_attribute_modifications, [])
-        base.instance_variable_set(:@has_delegated_attributes, false)
-        base.instance_variable_set(:@delegated_attribute_types, nil)
+        base.instance_variable_set(:@pending_accessor_modifications, [])
       end
 
       def attribute(name, type = nil, default: (no_default = true), **options)
@@ -33,21 +32,13 @@ module ActiveModel
         reset_default_attributes
       end
 
-      def delegated_attribute(name, type) # :nodoc:
-        @has_delegated_attributes = true
-        add_pending_attribute_modification(PendingDelegatedType.new(name.to_s, type))
-
-        reset_default_attributes
-      end
-
       # An +outermost+ decoration, like encryption, keeps wrapping the decorations declared after it. Its type
-      # exposes what it wraps with +cast_type+ and rewraps another type with +with_cast_type+. A +delegated+
-      # decoration also applies to delegated attribute types.
-      def decorate_attributes(names = nil, decorator = nil, outermost: false, delegated: false, &block) # :nodoc:
+      # exposes what it wraps with +cast_type+ and rewraps another type with +with_cast_type+.
+      def decorate_attributes(names = nil, decorator = nil, outermost: false, &block) # :nodoc:
         names = names&.map { |name| resolve_attribute_name(name) }
         decorator ||= block
 
-        add_pending_attribute_modification(PendingDecorator.new(names, decorator, outermost, delegated))
+        add_pending_attribute_modification(PendingDecorator.new(names, decorator, outermost))
 
         reset_default_attributes
       end
@@ -61,20 +52,7 @@ module ActiveModel
         @attribute_types ||= _default_attributes.cast_types.tap do |hash|
           hash.default = Type.default_value
           ActiveSupport::Ractors.try_make_shareable(hash)
-          delegated_attribute_types
         end
-      end
-
-      def delegated_attribute_types # :nodoc:
-        return {}.freeze unless has_delegated_attributes?
-
-        @delegated_attribute_types ||= build_delegated_attribute_types
-      end
-
-      def type_for_delegated_attribute(attribute_name) # :nodoc:
-        return unless has_delegated_attributes?
-
-        delegated_attribute_types[attribute_name.to_s]
       end
 
       def type_for_attribute(attribute_name, &block)
@@ -87,13 +65,39 @@ module ActiveModel
         end
       end
 
+      # Registers the types that accessors which aren't attributes cast with, like the keys of a JSON attribute.
+      # Modules can override it to reject names they don't support.
+      def register_accessor_types(types) # :nodoc:
+        add_pending_accessor_modifications(types.map { |name, type| PendingType.new(name.to_s, type) })
+      end
+
+      # Like +decorate_attributes+, but a name with a registered accessor type gets that type decorated instead
+      # of the attribute's.
+      def decorate_accessors(names, &decorator) # :nodoc:
+        accessors, attributes = names.partition { |name| registered_accessor_types.key?(resolve_attribute_name(name)) }
+
+        if accessors.any?
+          accessors.map! { |name| resolve_attribute_name(name) }
+          add_pending_accessor_modifications([PendingDecorator.new(accessors, decorator, false)])
+        end
+
+        decorate_attributes(attributes, decorator) if attributes.any?
+      end
+
+      # The type a value goes through when it's assigned with the accessor of that name.
+      def type_for_accessor(name) # :nodoc:
+        registered_accessor_types[resolve_attribute_name(name)] || type_for_attribute(name)
+      end
+
       # Applies this class's (and its ancestors') attribute declarations to
       # +attributes+, a hash of name => Attribute, and returns it.
       def apply_pending_attribute_modifications(attributes) # :nodoc:
-        if has_delegated_attributes?
-          apply_pending_attribute_modifications_with_delegated(attributes)
-        else
-          each_pending_attribute_modification { |modification| modification.apply_to(attributes) }
+        if superclass.respond_to?(:apply_pending_attribute_modifications, true)
+          superclass.send(:apply_pending_attribute_modifications, attributes)
+        end
+
+        pending_attribute_modifications.each do |modification|
+          modification.apply_to(attributes)
         end
 
         attributes
@@ -105,7 +109,7 @@ module ActiveModel
         end
 
         @pending_attribute_modifications = ActiveSupport::Ractors.try_make_shareable(@pending_attribute_modifications)
-        delegated_attribute_types
+        ActiveSupport::Ractors.try_make_shareable(registered_accessor_types)
       end
 
       private
@@ -133,18 +137,12 @@ module ActiveModel
           end
         end
 
-        PendingDelegatedType = Struct.new(:name, :type) # :nodoc:
-
-        PendingDecorator = Struct.new(:names, :decorator, :outermost, :delegated) do # :nodoc:
-          def apply_to(attributes, decorator_created: nil)
+        PendingDecorator = Struct.new(:names, :decorator, :outermost) do # :nodoc:
+          def apply_to(attributes)
             (names || attributes.keys.select { |name| attributes[name].initialized? }).each do |name|
-              existed = attributes.key?(name)
               attribute = attributes[name] || Attribute.null(name)
               type = outermost ? decorator.call(name, attribute.type) : decorate_under_outermost(name, attribute.type)
-              if type
-                attributes[name] = attribute.with_type(type)
-                decorator_created[name] = true if decorator_created && !existed
-              end
+              attributes[name] = attribute.with_type(type) if type
             end
           end
 
@@ -161,70 +159,27 @@ module ActiveModel
 
         attr_reader :pending_attribute_modifications
 
-        def each_pending_attribute_modification(&block)
-          if superclass.respond_to?(:each_pending_attribute_modification, true)
-            superclass.send(:each_pending_attribute_modification, &block)
-          end
-
-          pending_attribute_modifications.each(&block)
+        def add_pending_accessor_modifications(modifications)
+          @pending_accessor_modifications += modifications
+          reset_accessor_types
+          reset_default_attributes
         end
 
-        def has_delegated_attributes?
-          @has_delegated_attributes ||
-            (superclass.respond_to?(:has_delegated_attributes?, true) && superclass.send(:has_delegated_attributes?))
+        def reset_accessor_types
+          types = apply_pending_accessor_modifications({}).transform_values(&:type)
+          self.registered_accessor_types = ActiveSupport::Ractors.try_make_shareable(types.freeze)
+          subclasses.each { |subclass| subclass.send(:reset_accessor_types) }
         end
 
-        def apply_pending_attribute_modifications_with_delegated(attributes)
-          delegated = {}
-          decorator_created = {}
-
-          each_pending_attribute_modification do |modification|
-            case modification
-            when PendingDelegatedType
-              delegated[modification.name] = true
-            when PendingDecorator
-              modification.apply_to(attributes, decorator_created: decorator_created)
-            else
-              decorator_created.delete(modification.name) if modification.respond_to?(:name)
-              modification.apply_to(attributes)
-            end
+        # Replays the declarations from the parent down, so accessor types follow the same rules as attributes
+        # when a parent class declares something after its subclasses.
+        def apply_pending_accessor_modifications(accessors)
+          if superclass.respond_to?(:apply_pending_accessor_modifications, true)
+            superclass.send(:apply_pending_accessor_modifications, accessors)
           end
 
-          delegated.each_key do |name|
-            attributes.delete(name) if decorator_created[name]
-          end
-        end
-
-        def build_delegated_attribute_types
-          delegated_types = {}
-          effective_decorators = {}
-
-          each_pending_attribute_modification do |modification|
-            case modification
-            when PendingDelegatedType
-              name = modification.name
-              type = modification.type
-              effective_decorators.delete(name)&.each do |decorator|
-                type = decorator.call(name, type) || type
-              end
-              delegated_types[name] = type
-            when PendingDecorator
-              next unless modification.delegated && modification.names
-
-              modification.names.each do |name|
-                if delegated_types.key?(name)
-                  decorated = modification.decorator.call(name, delegated_types[name])
-                  delegated_types[name] = decorated if decorated
-                else
-                  (effective_decorators[name] ||= []) << modification.decorator
-                end
-              end
-            when PendingType
-              effective_decorators.delete(modification.name) if modification.type
-            end
-          end
-
-          ActiveSupport::Ractors.try_make_shareable(delegated_types.freeze)
+          @pending_accessor_modifications.each { |modification| modification.apply_to(accessors) }
+          accessors
         end
 
         def add_pending_attribute_modification(modification)
@@ -239,7 +194,6 @@ module ActiveModel
         def reset_default_attributes!
           @default_attributes = nil
           @attribute_types = nil
-          @delegated_attribute_types = nil
         end
 
         def resolve_attribute_name(name)

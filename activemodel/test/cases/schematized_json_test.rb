@@ -274,21 +274,6 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_equal({ "max_invites" => 10, "greeting" => "Hello!" }, child.new.settings.to_h)
     assert_equal({ "beta" => false }, child.new.flags.to_h)
   end
-
-  test "outermost decorator after has_delegated_json leaves no attribute slot" do
-    klass = Class.new do
-      include ActiveModel::Model
-      include ActiveModel::Attributes
-      include ActiveModel::SchematizedJson
-
-      attribute :flags
-      has_delegated_json :flags, nickname: :string
-      decorate_attributes([:nickname], outermost: true) { |_name, type| type }
-    end
-
-    assert_equal ["flags"], klass.attribute_names
-    assert_not klass.attribute_types.key?("nickname")
-  end
 end
 
 class AccountWithNormalization
@@ -352,8 +337,7 @@ class SchematizedJsonNormalizationTest < ActiveModel::TestCase
       end
 
       assert_ractor_shareable klass.attribute_types
-      assert_not_nil klass.instance_variable_get(:@delegated_attribute_types)
-      assert_ractor_shareable klass.instance_variable_get(:@delegated_attribute_types)
+      assert_ractor_shareable klass.registered_accessor_types
       assert_equal 5, klass.normalize_value_for(:count, "5")
       assert_equal "Bob", klass.normalize_value_for(:nickname, "  Bob  ")
 
@@ -367,22 +351,65 @@ class SchematizedJsonNormalizationTest < ActiveModel::TestCase
     end
   end
 
-  test "normalizes before has_delegated_json leaves no attribute slot" do
-    klass = normalized_model do
-      normalizes :nickname, with: -> nickname { nickname.strip }
+  test "normalizes before has_delegated_json raises" do
+    error = assert_raises(ArgumentError) do
+      normalized_model do
+        normalizes :nickname, with: -> nickname { nickname.strip }
+        has_delegated_json :flags, nickname: :string
+      end
+    end
+    assert_match(/Declare `normalizes :nickname` in .* after the accessor/, error.message)
+  end
+
+  test "normalizes before has_delegated_json raises when Normalization is included first" do
+    assert_raises(ArgumentError) do
+      Class.new do
+        include ActiveModel::Attributes::Normalization
+        include ActiveModel::Attributes
+        include ActiveModel::SchematizedJson
+
+        attribute :flags
+        normalizes :nickname, with: -> nickname { nickname.strip }
+        has_delegated_json :flags, nickname: :string
+      end
+    end
+  end
+
+  test "subclass normalizes before the parent's has_delegated_json raises" do
+    parent = normalized_model { }
+    children = [
+      Class.new(parent) { normalizes :nickname, with: -> nickname { nickname.strip } },
+      Class.new(parent) { alias_attribute :handle, :nickname; normalizes :handle, with: -> nickname { nickname.strip } }
+    ]
+
+    children.each { |child| assert_raises(ArgumentError) { child.has_delegated_json :flags, nickname: :string } }
+    assert_raises(ArgumentError) { parent.has_delegated_json :flags, nickname: :string }
+    assert_empty parent.registered_accessor_types
+  end
+
+  test "subclass redeclaring a normalized key replaces its type and normalization" do
+    parent = normalized_model do
       has_delegated_json :flags, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
     end
 
-    assert_not_includes klass.attribute_names, "nickname"
+    child = Class.new(parent) do
+      attribute :extras
+      has_delegated_json :extras, nickname: :integer
+    end
 
-    record = klass.new
-    record.nickname = "  Bob  "
-    assert_equal "Bob", record.nickname
-    assert_not_includes record.attributes.keys, "nickname"
+    assert_equal 5, child.new(nickname: "5").nickname
+    assert_equal "Bob", parent.new(nickname: " Bob ").nickname
+  end
 
-    copy = klass.new(record.attributes)
-    assert_equal "Bob", copy.nickname
-    assert_equal record.attributes, copy.attributes
+  test "normalize_value_for resolves an alias of a delegated key" do
+    klass = normalized_model do
+      has_delegated_json :flags, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
+      alias_attribute :handle, :nickname
+    end
+
+    assert_equal "Bob", klass.normalize_value_for(:handle, "  Bob  ")
   end
 
   test "parent normalizes after subclass delegated key reaches subclass" do
@@ -402,34 +429,6 @@ class SchematizedJsonNormalizationTest < ActiveModel::TestCase
     assert_equal "Bob", record.nickname
     assert_equal "Bob", child.normalize_value_for(:nickname, "  Bob  ")
     assert_equal "Bob", parent.normalize_value_for(:nickname, "  Bob  ")
-  end
-
-  test "subclass delegated key override survives later parent normalizes" do
-    parent = normalized_model do
-      has_delegated_json :flags, nickname: :string
-    end
-
-    child = Class.new(parent) do
-      attribute :extras
-      has_delegated_json :extras, nickname: :integer
-    end
-
-    parent.normalizes :nickname, with: -> nickname { nickname.to_s.strip }
-
-    assert_equal 5, child.normalize_value_for(:nickname, "5")
-    assert_equal "5", parent.normalize_value_for(:nickname, " 5 ")
-  end
-
-  test "assignment and normalize_value_for agree when normalizes precedes has_delegated_json" do
-    klass = normalized_model do
-      normalizes :nickname, with: -> nickname { "#{nickname}!" }
-      has_delegated_json :flags, nickname: :string
-    end
-
-    record = klass.new
-    record.nickname = 5
-    assert_equal "5!", record.nickname
-    assert_equal record.nickname, klass.normalize_value_for(:nickname, 5)
   end
 
   test "normalize_value_for prefers delegated key over retained attribute" do
@@ -461,20 +460,6 @@ class SchematizedJsonNormalizationTest < ActiveModel::TestCase
     assert_equal "bob", record.nickname
     assert_equal "bob", child.normalize_value_for(:nickname, "  BOB  ")
     assert_equal "BOB", parent.normalize_value_for(:nickname, "  BOB  ")
-  end
-
-  test "has_delegated_json skips normalizations replaced by typed attribute" do
-    klass = normalized_model do
-      attribute :nickname, :string
-      normalizes :nickname, with: -> nickname { nickname.strip }
-      attribute :nickname, :integer
-      has_delegated_json :flags, nickname: :integer
-    end
-
-    record = klass.new
-    record.nickname = 5
-    assert_equal 5, record.nickname
-    assert_equal 5, klass.normalize_value_for(:nickname, 5)
   end
 
   private

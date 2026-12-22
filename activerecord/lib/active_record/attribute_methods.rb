@@ -266,6 +266,14 @@ module ActiveRecord
         end
       end
 
+      def register_accessor_types(types) # :nodoc:
+        # These accessors aren't generated for an attribute, so check here that they don't replace a method like #save.
+        types.keys.product(["", "=", "?"]) do |key, suffix|
+          raise_dangerous_attribute_error("#{key}#{suffix}") if dangerous_attribute_method?("#{key}#{suffix}")
+        end
+        super
+      end
+
       # Raises an ActiveRecord::DangerousAttributeError exception when an
       # \Active \Record method is defined in the model, otherwise `false`.
       #
@@ -283,9 +291,7 @@ module ActiveRecord
       # # => false
       # ```
       def instance_method_already_implemented?(method_name)
-        if dangerous_attribute_method?(method_name)
-          raise DangerousAttributeError, "#{method_name} is defined by Active Record. Check to make sure that you don't have an attribute or method with the same name."
-        end
+        raise_dangerous_attribute_error(method_name) if dangerous_attribute_method?(method_name)
 
         if superclass == Base
           super
@@ -393,6 +399,10 @@ module ActiveRecord
       end
 
       private
+        def raise_dangerous_attribute_error(method_name)
+          raise DangerousAttributeError, "#{method_name} is defined by Active Record. Check to make sure that you don't have an attribute or method with the same name."
+        end
+
         def inherited(child_class)
           super
           child_class.initialize_generated_modules

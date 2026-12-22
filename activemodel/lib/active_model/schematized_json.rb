@@ -46,7 +46,8 @@ module ActiveModel
 
       # Like `has_json` but each schema key also becomes its own set of accessor methods.
       #
-      # Each key uses the schema's type, so `normalizes` applies to it however the key is assigned.
+      # The keys aren't attributes of the model, but a `normalizes` declared after them applies to a key however
+      # it is assigned.
       #
       # ```
       # class Account < ApplicationRecord
@@ -62,11 +63,13 @@ module ActiveModel
       # a.nickname # => "Bob"
       # ```
       def has_delegated_json(attr, **schema)
-        keys = schema.keys.map(&:to_s)
-        schema.each { |key, declaration| delegated_attribute key, SchematizedJson.type_for(declaration) }
+        types = schema.to_h { |key, declaration| [ key.to_s, SchematizedJson.type_for(declaration) ] }
+        keys = types.keys
 
-        # Looked up on read to pick up decorations declared later, like normalizes.
-        define_json_attribute(attr, schema) { self.class.delegated_attribute_types.slice(*keys) }
+        register_accessor_types(types)
+
+        # Looked up on read to pick up normalizations declared later.
+        define_json_attribute(attr, schema) { self.class.registered_accessor_types.slice(*keys) }
 
         keys.each do |key|
           define_method(key)       { public_send(attr).public_send(key) }
