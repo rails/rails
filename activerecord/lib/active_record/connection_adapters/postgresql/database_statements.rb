@@ -124,7 +124,12 @@ module ActiveRecord
 
         def tables_to_truncate # :nodoc:
           internal_tables = [pool.schema_migration.table_name, pool.internal_metadata.table_name]
-          search_path_tables.filter_map { |name, table| name unless internal_tables.include?(table) }
+          # With a schema in table_name_prefix, only the table in that schema is internal.
+          qualified_internal_tables = internal_tables.map { |name| extract_schema_qualified_name(name) }
+
+          search_path_tables.filter_map do |name, table, schema|
+            name unless internal_tables.include?(table) || qualified_internal_tables.include?([schema, table])
+          end
         end
 
         private
