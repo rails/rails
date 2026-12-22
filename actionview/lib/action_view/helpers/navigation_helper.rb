@@ -670,8 +670,9 @@ module ActionView
           when Hash
             attribute.each do |key, value|
               prefix = namespace ? "#{namespace}[#{key}]" : key
-              params.push(*to_form_params(value, prefix))
+              params.push(to_form_params(value, prefix))
             end
+            params = params.sort_by { |pairs| pairs.pick(:name).to_s }.flatten
           when Array
             array_prefix = "#{namespace}[]"
             attribute.each do |value|
@@ -681,7 +682,7 @@ module ActionView
             params << { name: namespace.to_s, value: attribute.to_param }
           end
 
-          params.sort_by { |pair| pair[:name] }
+          params
         end
 
         def remove_trailing_slash!(url_string)

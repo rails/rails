@@ -84,6 +84,70 @@ class NavigationHelperTest < ActiveSupport::TestCase
     )
   end
 
+  def test_to_form_params_with_array_of_hashes
+    params = { items: [{ name: "Pen", quantity: 1 }, { name: "Ink", quantity: 2 }] }
+
+    assert_equal(
+      [
+        { name: "items[][name]", value: "Pen" },
+        { name: "items[][quantity]", value: "1" },
+        { name: "items[][name]", value: "Ink" },
+        { name: "items[][quantity]", value: "2" }
+      ],
+      to_form_params(params)
+    )
+  end
+
+  def test_to_form_params_with_array_of_hashes_with_different_keys
+    params = { items: [{ address2: "Flat 2" }, { address: "1 High St", address2: "Flat 3" }] }
+
+    assert_equal(
+      [
+        { name: "items[][address2]", value: "Flat 2" },
+        { name: "items[][address2]", value: "Flat 3" },
+        { name: "items[][address]", value: "1 High St" }
+      ],
+      to_form_params(params)
+    )
+  end
+
+  def test_to_form_params_with_array_of_hashes_with_optional_key_sorted_first
+    params = { items: [{ id: 1 }, { id: 2, _destroy: 1 }] }
+
+    assert_equal(
+      [
+        { name: "items[][id]", value: "1" },
+        { name: "items[][_destroy]", value: "1" },
+        { name: "items[][id]", value: "2" }
+      ],
+      to_form_params(params),
+      "Expected `_destroy` before `id`, despite Rack parsing it into the first element"
+    )
+  end
+
+  def test_to_form_params_with_array_of_hashes_with_array_key_sorted_first
+    params = { items: [{ name: "Pen", colors: ["red", "green"] }, { name: "Ink", colors: ["blue"] }] }
+
+    assert_equal(
+      [
+        { name: "items[][colors][]", value: "red" },
+        { name: "items[][colors][]", value: "green" },
+        { name: "items[][name]", value: "Pen" },
+        { name: "items[][colors][]", value: "blue" },
+        { name: "items[][name]", value: "Ink" }
+      ],
+      to_form_params(params),
+      "Expected `colors` before `name`, despite Rack merging them into the first element"
+    )
+  end
+
+  def test_to_form_params_with_empty_collections
+    assert_equal(
+      [{ name: "name", value: "David" }],
+      to_form_params(countries: [], address: {}, name: "David")
+    )
+  end
+
   def test_to_form_params_with_namespace
     assert_equal(
       [{ name: "country[name]", value: "Denmark" }],
