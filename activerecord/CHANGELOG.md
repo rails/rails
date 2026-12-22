@@ -7,6 +7,30 @@
 
     *Roman Basinschi*
 
+*   Fix `save` and `save!` to roll back when a new record of a `has_one` or
+    `belongs_to` association without `:autosave` fails after being inserted.
+
+    ```ruby
+    class Supplier < ActiveRecord::Base
+      has_one :account
+    end
+
+    class Account < ActiveRecord::Base
+      after_create { raise ActiveRecord::RecordInvalid }
+    end
+
+    Supplier.create!(account: Account.new)
+    # Before: both records were saved and the exception was ignored.
+    # After: raises `ActiveRecord::RecordInvalid` and saves neither.
+    ```
+
+    A record that fails before being inserted, for example because it is
+    invalid, is still skipped without failing the owner.
+
+    Fixes #48908.
+
+    *Bindles*, *Ryuta Kamizono*
+
 *   Store the names of the values of an enum declared with an Array on a
     string, text or database enum column, instead of their positions.
 

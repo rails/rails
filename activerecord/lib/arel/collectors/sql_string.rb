@@ -18,8 +18,15 @@ module Arel # :nodoc: all
         self
       end
 
-      def add_binds(binds, proc_for_binds = nil, &block)
-        self << (@bind_index...@bind_index += binds.size).map(&block).join(", ")
+      def add_binds(binds, proc_for_binds = nil, &)
+        bind_count = binds.size
+        bind_index = @bind_index
+        @bind_index += bind_count
+
+        bind_count.times do |i|
+          self << ", " unless i == 0
+          self << yield(bind_index + i)
+        end
         self
       end
     end

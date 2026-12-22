@@ -84,7 +84,7 @@ module ActiveRecord
                 end
               end
 
-              @keys_to_load.subtract(already_loaded_records_by_key.keys)
+              @keys_to_load.subtract(already_loaded_records_by_key.keys) unless already_loaded_records_by_key.empty?
             end
 
             def load_records

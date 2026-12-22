@@ -113,7 +113,7 @@ module ActiveRecord
             relation.select_values |= other.select_values
           else
             relation.select_values |= other.instance_eval do
-              arel_columns(select_values)
+              arel_columns(select_values, references: false)
             end
           end
         end
@@ -125,7 +125,7 @@ module ActiveRecord
             relation.distinct_on_values |= other.distinct_on_values
           else
             relation.distinct_on_values |= other.instance_eval do
-              arel_columns(distinct_on_values)
+              arel_columns(distinct_on_values, references: false)
             end
           end
         end

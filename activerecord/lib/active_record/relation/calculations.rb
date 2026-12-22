@@ -241,7 +241,7 @@ module ActiveRecord
         relation = apply_join_dependency
 
         if operation == "count"
-          unless distinct_value || distinct_select?(column_name || select_for_count)
+          unless distinct_value || distinct_select?(column_name || select_for_count(references: false))
             relation.distinct!
             relation.select_values = Array(model.primary_key || table[Arel.star])
           end
@@ -253,6 +253,9 @@ module ActiveRecord
         end
 
         relation.calculate(operation, column_name)
+      elsif operation == "count" && select_values.any?
+        # Counting select_values can add to references_values, so don't do it on self.
+        spawn.send(:perform_calculation, operation, column_name)
       else
         perform_calculation(operation, column_name)
       end
@@ -667,7 +670,8 @@ module ActiveRecord
           model.attribute_types
         else
           join_dependencies = nil
-          columns.map.with_index do |column, i|
+          Array.new(columns.size) do |i|
+            column = columns[i]
             column.try(:type_caster) { result.column_types[i] || Type.default_value } ||
               model.attribute_types.fetch(name = result.columns[i]) do
                 join_dependencies ||= build_join_dependencies
@@ -697,12 +701,12 @@ module ActiveRecord
         end
       end
 
-      def select_for_count
+      def select_for_count(references: true)
         if select_values.empty?
           :all
         else
           with_connection do |conn|
-            arel_columns(select_values).map { |column| conn.visitor.compile(column) }.join(", ")
+            arel_columns(select_values, references: references).map { |column| conn.visitor.compile(column) }.join(", ")
           end
         end
       end
