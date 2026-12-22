@@ -1,7 +1,8 @@
-*   Give each parallel test worker its own root for `Disk` services.
+*   Give each parallel test worker its own directory for Disk services.
 
-    When tests run in parallel processes, the `root` of every `Disk` service is suffixed
-    with the worker number, for example `tmp/storage_0`.
+    When tests run in parallel processes, each worker uses a subdirectory of the
+    configured root, for example `tmp/storage/worker-0`. Move any uploads made
+    before the fork into `parallelize_setup` so workers can read them.
 
     *Shouichi Kamiya*
 

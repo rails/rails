@@ -1310,9 +1310,9 @@ local:
   root: <%= Rails.root.join("storage") %>
 ```
 
-When tests run in [parallel processes](testing.html#parallel-testing-with-processes),
-each worker stores its files in its own folder: `root` suffixed with the worker
-number, for example `storage_0`.
+Tests running in [parallel processes](testing.html#parallel-testing-with-processes)
+store each worker's files in a subdirectory of `root`, for example
+`tmp/storage/worker-0`.
 
 ### S3 Service (Amazon S3 and S3-compatible APIs)
 
