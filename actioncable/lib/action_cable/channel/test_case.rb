@@ -34,16 +34,16 @@ module ActionCable
         streams << broadcasting
       end
 
-      def stop_stream_from(broadcasting) # :nodoc:
-        streams.delete(broadcasting)
-      end
-
       def stop_all_streams
         @_streams = []
       end
 
       def streams
         @_streams ||= []
+      end
+
+      # The stub's streams are names, without handlers to unsubscribe.
+      def unsubscribe_stream_handlers(*) # :nodoc:
       end
 
       # Make periodic timers no-op
