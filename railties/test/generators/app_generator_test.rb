@@ -1284,13 +1284,16 @@ class AppGeneratorTest < Rails::Generators::TestCase
   end
 
   def test_package_manager_option_with_npm
-    run_generator [destination_root, "--javascript", "esbuild", "--package-manager", "npm"]
+    generator [destination_root], ["--javascript=esbuild", "--package-manager=npm", "--skip-git"]
+    run_generator_with_package_manager "npm install --package-lock-only --ignore-scripts", "package-lock.json", "javascript:install:esbuild"
+
     assert_gem "jsbundling-rails"
 
     assert_file "Dockerfile" do |content|
       assert_no_match(/ARG YARN_VERSION/, content)
       assert_match("COPY package.json package-lock.json", content)
       assert_match("RUN npm ci", content)
+      assert_match("RUN SKIP_YARN_INSTALL=1 SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile", content)
     end
 
     assert_file "bin/setup" do |content|
@@ -1302,15 +1305,25 @@ class AppGeneratorTest < Rails::Generators::TestCase
     end
   end
 
-  def test_package_manager_option_with_pnpm
-    run_generator [destination_root, "--javascript", "esbuild", "--package-manager", "pnpm"]
-    assert_gem "jsbundling-rails"
+  def test_package_manager_option_with_pnpm_and_css_bundling_without_javascript
+    generator [destination_root], ["-J", "--css=bootstrap", "--package-manager=pnpm", "--skip-git"]
+    run_generator_with_package_manager "pnpm install --lockfile-only --ignore-scripts", "pnpm-lock.yaml", "css:install:bootstrap"
+
+    assert_gem "cssbundling-rails"
+    assert_no_gem "jsbundling-rails"
+    assert_no_gem "importmap-rails"
 
     assert_file "Dockerfile" do |content|
       assert_no_match(/ARG YARN_VERSION/, content)
-      assert_match("npm install -g pnpm", content)
-      assert_match("COPY package.json pnpm-lock.yaml", content)
+      assert_match("ARG PNPM_VERSION=10.0.0", content)
+      assert_match("npm install -g pnpm@$PNPM_VERSION", content)
+      assert_match("COPY package.json pnpm-lock.yaml pnpm-workspace.yaml* ./", content)
       assert_match("RUN pnpm install --frozen-lockfile", content)
+    end
+
+    assert_file ".github/workflows/ci.yml" do |content|
+      assert_equal 2, content.scan("uses: pnpm/action-setup@").size
+      assert_equal 2, content.scan("version: 10.0.0").size
     end
 
     assert_file "bin/setup" do |content|
@@ -1323,30 +1336,72 @@ class AppGeneratorTest < Rails::Generators::TestCase
   end
 
   def test_package_manager_option_with_yarn
-    run_generator [destination_root, "--javascript", "esbuild", "--package-manager", "yarn"]
+    generator [destination_root], ["--javascript=esbuild", "--package-manager=yarn", "--skip-bundle"]
+    generator.stub :dockerfile_yarn_version, "1.22.22" do
+      run_generator_instance
+    end
+
     assert_gem "jsbundling-rails"
 
     assert_file "Dockerfile" do |content|
       assert_match(/ARG YARN_VERSION/, content)
       assert_match("COPY package.json yarn.lock", content)
-      assert_match("RUN yarn install --immutable", content)
+      assert_match("RUN yarn install --frozen-lockfile", content)
     end
 
-    assert_file "bin/setup" do |content|
-      assert_match('system!("yarn install")', content)
+    assert_file "bin/setup", /system\("yarn install --check-files"\)/
+    assert_file "config/ci.rb", /"Security: Yarn vulnerability audit", "yarn audit"/
+  end
+
+  def test_package_manager_option_with_a_missing_package_manager
+    generator [destination_root], ["--javascript=esbuild", "--package-manager=pnpm"]
+
+    error = assert_raises(Thor::Error) do
+      generator.stub :package_manager_version, nil do
+        run_generator_instance
+      end
     end
 
-    assert_file "config/ci.rb" do |content|
-      assert_match('"yarn audit"', content)
+    assert_match "Could not find pnpm", error.message
+    assert_no_file "Gemfile"
+  end
+
+  def test_package_manager_option_rejects_another_managers_lockfile
+    generator [destination_root], ["--javascript=esbuild", "--package-manager=npm", "--skip-git"]
+    File.write(File.join(destination_root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+
+    error = assert_raises(Thor::Error) do
+      generator.stub :package_manager_version, "11.19.0" do
+        run_generator_instance
+      end
     end
+
+    assert_match "Cannot use npm with existing pnpm-lock.yaml", error.message
+    assert_file "pnpm-lock.yaml", "lockfileVersion: '9.0'\n"
+    assert_no_file "package-lock.json"
+  end
+
+  def test_package_manager_option_needs_a_lockfile_in_the_app_directory
+    generator [destination_root], ["--javascript=esbuild", "--package-manager=pnpm", "--skip-git"]
+
+    error = assert_raises(Thor::Error) do
+      generator.stub :package_manager_version, "11.27.0" do
+        generator.stub :run, true do
+          run_generator_instance
+        end
+      end
+    end
+
+    assert_match "pnpm did not create pnpm-lock.yaml in the app", error.message
+    assert_empty @rails_commands
   end
 
   def test_package_manager_option_ignored_with_bun
     run_generator [destination_root, "--javascript", "bun", "--package-manager", "npm"]
     assert_gem "jsbundling-rails"
 
-    # Should use bun despite --package-manager=npm
     assert_file "Dockerfile" do |content|
+      assert_match("COPY package.json bun.lock* ./", content)
       assert_match("bun install --frozen-lockfile", content)
       assert_no_match(/npm ci/, content)
     end
@@ -2183,6 +2238,28 @@ class AppGeneratorTest < Rails::Generators::TestCase
       assert_file ".gitattributes" do |content|
         assert_no_match(/schema.rb/, content)
       end
+    end
+
+    def run_generator_with_package_manager(lockfile_command, lockfile, installer)
+      @rails_command_stub = -> (command, *) do
+        assert_file lockfile if command == installer
+        @rails_commands << command
+      end
+
+      create_lockfile = -> (command, options) do
+        assert_equal lockfile_command, command
+        assert options[:abort_on_failure]
+        assert File.exist?("package.json")
+        FileUtils.touch lockfile
+      end
+
+      generator.stub :package_manager_version, "10.0.0" do
+        generator.stub :run, create_lockfile do
+          run_generator_instance
+        end
+      end
+
+      assert_includes @rails_commands, installer
     end
 
     def assert_node_files

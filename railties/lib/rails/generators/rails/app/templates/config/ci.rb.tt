@@ -11,7 +11,7 @@ CI.run do
     step "Security: Gem audit", "bin/bundler-audit"
 <% end -%>
 <% if using_node? && package_audit_command -%>
-    step "Security: Package vulnerability audit", "<%= package_audit_command %>"
+    step "Security: <%= using_yarn? ? "Yarn" : package_manager %> vulnerability audit", "<%= package_audit_command %>"
 <% end -%>
 <% if using_importmap? -%>
     step "Security: Importmap vulnerability audit", "bin/importmap audit"

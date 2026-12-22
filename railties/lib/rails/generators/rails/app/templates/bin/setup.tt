@@ -16,7 +16,11 @@ FileUtils.chdir APP_ROOT do
 <% if using_js_runtime? -%>
 
   # Install JavaScript dependencies
+<% if using_yarn? -%>
+  system("yarn install --check-files")
+<% else -%>
   system!("<%= package_manager %> install")
+<% end -%>
 <% end -%>
 <% unless options.skip_active_record? -%>
 

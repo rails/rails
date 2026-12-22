@@ -21,8 +21,6 @@ module Rails
 
       JAVASCRIPT_OPTIONS = %w( importmap bun webpack esbuild rollup ).freeze
       CSS_OPTIONS = %w( tailwind bootstrap bulma postcss sass ).freeze
-      PACKAGE_MANAGER_OPTIONS = %w( yarn npm pnpm ).freeze
-      MANAGERS = JsPackageManager::MANAGERS
 
       attr_accessor :rails_template
       add_shebang_option!
@@ -527,15 +525,16 @@ module Rails
       end
 
       def using_js_runtime?
-        !options.skip_javascript? && (!using_importmap? || (options[:css] && !%w[tailwind sass].include?(options[:css])))
+        (!options.skip_javascript? && !using_importmap?) ||
+          (!options[:api] && options[:css] && !%w[tailwind sass].include?(options[:css]))
       end
 
       def using_node?
-        using_js_runtime? && !%w[bun].include?(options[:javascript])
+        using_js_runtime? && !using_bun?
       end
 
       def using_bun?
-        using_js_runtime? && %w[bun].include?(options[:javascript])
+        !options.skip_javascript? && options[:javascript] == "bun"
       end
 
       def package_manager
@@ -556,15 +555,15 @@ module Rails
       end
 
       def package_install_command
-        MANAGERS.dig(package_manager, :install)
+        JsPackageManager::MANAGERS.dig(package_manager, :install)
       end
 
       def package_lockfile
-        MANAGERS.dig(package_manager, :lockfile)
+        JsPackageManager::MANAGERS.dig(package_manager, :lockfile)
       end
 
       def package_audit_command
-        MANAGERS.dig(package_manager, :audit)
+        JsPackageManager::MANAGERS.dig(package_manager, :audit)
       end
 
       def using_css_bundling?
@@ -588,6 +587,10 @@ module Rails
             capture_command("node --version", /\d+\.\d+\.\d+/) || NODE_LTS_VERSION
           end
         end
+      end
+
+      def package_manager_version
+        @package_manager_version ||= capture_command("#{package_manager} --version", /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/)
       end
 
       def dockerfile_yarn_version
