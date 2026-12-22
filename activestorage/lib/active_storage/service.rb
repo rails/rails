@@ -152,9 +152,9 @@ module ActiveStorage
       {}
     end
 
-    #: () -> boolish
+    #: () -> bool
     def public?
-      @public
+      !!@public
     end
 
     def inspect # :nodoc:
