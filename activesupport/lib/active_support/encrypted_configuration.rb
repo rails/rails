@@ -37,6 +37,7 @@ module ActiveSupport
   #
   class EncryptedConfiguration < EncryptedFile
     class InvalidContentError < RuntimeError
+      #: (Pathname) -> void
       def initialize(content_path)
         super "Invalid YAML in '#{content_path}'."
       end
@@ -47,12 +48,14 @@ module ActiveSupport
     end
 
     class InvalidKeyError < RuntimeError
+      #: (Pathname, top) -> void
       def initialize(content_path, key)
         super "Key '#{key}' is invalid, it must respond to '#to_sym' from configuration in '#{content_path}'."
       end
     end
 
     class DecryptionError < RuntimeError
+      #: (Pathname) -> void
       def initialize(content_path)
         super "Couldn't decrypt #{content_path}. Perhaps you passed the wrong key?"
       end

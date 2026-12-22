@@ -215,6 +215,7 @@ module ActiveRecord
   end
 
   class EnvironmentMismatchError < ActiveRecordError
+    #: (?current: String?, ?stored: String?) -> void
     def initialize(current: nil, stored: nil)
       msg = +"You are attempting to modify a database that was last run in `#{ stored }` environment.\n"
       msg << "You are running in `#{ current }` environment. "

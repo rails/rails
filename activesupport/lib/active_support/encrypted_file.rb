@@ -15,6 +15,7 @@ module ActiveSupport
     end
 
     class MissingKeyError < RuntimeError
+      #: (key_path: Pathname, env_key: String) -> void
       def initialize(key_path:, env_key:)
         super \
           "Missing encryption key to decrypt file with. " +

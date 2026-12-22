@@ -360,6 +360,7 @@ module ActionController # :nodoc:
 
     module ProtectionMethods
       class NullSession
+        #: (ActionController::Metal & ActionController::RequestForgeryProtection) -> void
         def initialize(controller)
           @controller = controller
         end
@@ -402,6 +403,7 @@ module ActionController # :nodoc:
       end
 
       class ResetSession
+        #: (ActionController::Metal & ActionController::RequestForgeryProtection) -> void
         def initialize(controller)
           @controller = controller
         end
@@ -414,6 +416,7 @@ module ActionController # :nodoc:
       class Exception
         attr_accessor :warning_message
 
+        #: (ActionController::Metal & ActionController::RequestForgeryProtection) -> void
         def initialize(controller)
           @controller = controller
         end
@@ -439,6 +442,7 @@ module ActionController # :nodoc:
     end
 
     class CookieStore
+      #: (?Symbol) -> void
       def initialize(cookie = :csrf_token)
         @cookie_name = cookie
       end
