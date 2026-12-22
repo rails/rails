@@ -49,7 +49,10 @@ class Connection {
   }
 
   close({allowReconnect} = {allowReconnect: true}) {
-    if (!allowReconnect) { this.monitor.stop() }
+    if (!allowReconnect) {
+      clearTimeout(this.reopenTimeout)
+      this.monitor.stop()
+    }
     // Avoid closing websockets in a "connecting" state due to Safari 15.1+ bug. See: https://github.com/rails/rails/issues/43835#issuecomment-1002288478
     if (this.isOpen()) {
       return this.webSocket.close()
@@ -66,7 +69,8 @@ class Connection {
       }
       finally {
         logger.log(`Reopening WebSocket in ${this.constructor.reopenDelay}ms`)
-        setTimeout(this.open, this.constructor.reopenDelay)
+        clearTimeout(this.reopenTimeout)
+        this.reopenTimeout = setTimeout(this.open, this.constructor.reopenDelay)
       }
     } else {
       return this.open()
