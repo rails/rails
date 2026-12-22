@@ -1305,4 +1305,48 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
     assert_equal 1, p.lock_version
     assert_equal "after-tx", Person.find(@person.id).first_name
   end
+
+  def test_savepoint_rollback_after_save_and_destroy
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.update!(first_name: "outer-save")
+
+      assert_nothing_raised do
+        Person.transaction(requires_new: true) do
+          p.destroy!
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      # The savepoint restored the row as the outer save left it.
+      assert_equal 1, Person.find(@person.id).lock_version
+      assert_equal 1, p.lock_version
+    end
+
+    assert_equal "outer-save", Person.find(@person.id).first_name
+  end
+
+  def test_full_rollback_after_savepoint_rollback_of_save_and_destroy
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.update!(first_name: "outer-save")
+
+      Person.transaction(requires_new: true) do
+        p.update!(first_name: "savepoint-save")
+        p.destroy!
+        raise ActiveRecord::Rollback
+      end
+
+      raise ActiveRecord::Rollback
+    end
+
+    assert_not_predicate p, :destroyed?
+    assert_not_predicate p, :frozen?
+    assert_equal 0, p.lock_version
+
+    p.update!(first_name: "after-rollback")
+    assert_equal "after-rollback", Person.find(@person.id).first_name
+  end
 end
