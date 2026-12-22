@@ -1,3 +1,11 @@
+*   Report errors raised by `config.exceptions_app` to `Rails.error`.
+
+    Rails still returns the failsafe 500 response. Subscribers can now receive the
+    exceptions app's error with the original request error as its cause, instead
+    of a separate report for the original error.
+
+    *Nicholas Turner*
+
 *   Only redirect to a path on the same host from `ActionDispatch::ActionableExceptions`.
 
     The middleware accepted any `http` or `https` URL, as well as
