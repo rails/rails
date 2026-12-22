@@ -478,6 +478,10 @@ module ActiveRecord
             remote_dispatch(:valid_primary_key_options)
           end
 
+          def valid_table_definition_options
+            remote_dispatch(:valid_table_definition_options)
+          end
+
           def validate_table_length!(...)
             remote_dispatch(:validate_table_length!, ...)
           end

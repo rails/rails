@@ -121,6 +121,9 @@ module ActiveRecord
       #   self.create_unlogged_tables = true
       # end
       # ```
+      #
+      # To create individual unlogged tables, pass `unlogged: true` to
+      # `create_table` instead.
       class_attribute :create_unlogged_tables, default: false
 
       ##
