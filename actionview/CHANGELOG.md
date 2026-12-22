@@ -1,3 +1,8 @@
+*   Render numeric form placeholders as literal values, including floats and
+    `BigDecimal` values. Only `true` and symbols trigger placeholder translation.
+
+    *Said Kaldybaev*
+
 *   Allow `translate`'s (and `t`'s) `scope:` option to be resolved relative to
     the current template when it starts with a period, mirroring the existing
     behavior for the key argument.

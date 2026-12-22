@@ -1535,6 +1535,21 @@ class FormHelperTest < ActionView::TestCase
     assert_dom_equal(expected, number_field("order", "quantity", size: 30, in: 1...10))
   end
 
+  def test_number_field_with_integer_placeholder
+    expected = %{<input name="order[quantity]" placeholder="12" id="order_quantity" type="number" />}
+    assert_dom_equal(expected, number_field("order", "quantity", placeholder: 12))
+  end
+
+  def test_number_field_with_float_placeholder
+    expected = %{<input name="order[quantity]" placeholder="12.5" id="order_quantity" type="number" />}
+    assert_dom_equal(expected, number_field("order", "quantity", placeholder: 12.5))
+  end
+
+  def test_number_field_with_big_decimal_placeholder
+    expected = %{<input name="order[quantity]" placeholder="12.5" id="order_quantity" type="number" />}
+    assert_dom_equal(expected, number_field("order", "quantity", placeholder: BigDecimal("12.5")))
+  end
+
   def test_number_field_with_endless_range
     expected = %{<input name="order[quantity]" id="order_quantity" type="number" min="18" />}
     assert_dom_equal(expected, number_field("order", "quantity", in: 18..))
