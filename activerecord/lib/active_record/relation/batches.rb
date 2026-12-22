@@ -553,7 +553,7 @@ module ActiveRecord
 
           yield yielded_relation
 
-          break if values_size < batch_limit
+          break if values_size < batch_limit && !(load && relation.eager_loading?)
 
           if limit_value
             remaining -= values_size
