@@ -487,12 +487,6 @@ module ActiveRecord
         _trigger_destroy_callback && destroyed?
     end
 
-    def reset_association_on_rollback(name) # :nodoc:
-      if @_start_transaction_state
-        (@_start_transaction_state[:associations_to_reset] ||= Set.new) << name
-      end
-    end
-
     private
       attr_reader :_committed_already_called, :_trigger_update_callback, :_trigger_destroy_callback
 
@@ -534,8 +528,6 @@ module ActiveRecord
       # Restore the new record state and id of a record that was previously saved by a call to save_record_state.
       def restore_transaction_record_state(force_restore_state = false)
         if restore_state = @_start_transaction_state
-          reset_associations_on_rollback(restore_state, force_restore_state)
-
           if force_restore_state || restore_state[:level] <= 1
             @new_record = restore_state[:new_record]
             @previously_new_record = restore_state[:previously_new_record]
@@ -581,16 +573,6 @@ module ActiveRecord
             end
           end
         end
-      end
-
-      def reset_associations_on_rollback(restore_state, force_restore_state)
-        return unless names = restore_state[:associations_to_reset]
-
-        names.each { |name| association(name).reset if association_cached?(name) }
-
-        # After a savepoint rollback, the surrounding transaction can still be
-        # rolled back, so the associations are kept until then.
-        restore_state.delete(:associations_to_reset) if force_restore_state
       end
 
       # Determine if a transaction included an action for :create, :update, or :destroy. Used in filtering callbacks.

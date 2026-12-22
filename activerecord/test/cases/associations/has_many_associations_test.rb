@@ -1789,114 +1789,6 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     end
   end
 
-  def test_dependent_delete_all_does_not_leave_stale_cache_when_destroy_aborts
-    comment_class = Class.new(ActiveRecord::Base) do
-      self.table_name = "comments"
-      def self.name; "Comment"; end
-    end
-    post_class = Class.new(ActiveRecord::Base) do
-      self.table_name = "posts"
-      def self.name; "Post"; end
-    end
-    post_class.has_many :comments, dependent: :delete_all, anonymous_class: comment_class
-    post_class.before_destroy { throw(:abort) }
-
-    post = post_class.create!(title: "Post", body: "Body")
-    comment_class.create!(post_id: post.id, body: "Comment")
-    assert_equal 1, post.comments.size
-
-    assert_no_difference [-> { post_class.count }, -> { comment_class.count }] do
-      assert_not post.destroy
-    end
-
-    assert_equal 1, post.comments.size
-    assert_equal 1, comment_class.where(post_id: post.id).count
-  end
-
-  [:delete_all, :nullify, :destroy].each do |dependent|
-    define_method(:"test_dependent_#{dependent}_reloads_the_association_when_destroy_aborts") do
-      author_class = author_class_with_dependent_posts(dependent)
-      author_class.before_destroy { throw(:abort) }
-      author, post = create_author_with_post(author_class)
-
-      assert_not author.destroy
-
-      assert_equal [post], author.posts.to_a
-    end
-
-    define_method(:"test_dependent_#{dependent}_reloads_the_association_read_before_destroy_aborts") do
-      author_class = author_class_with_dependent_posts(dependent)
-      posts_in_callback = nil
-      author_class.before_destroy do
-        posts_in_callback = posts.reload.to_a
-        throw(:abort)
-      end
-      author, post = create_author_with_post(author_class)
-
-      assert_not author.destroy
-
-      assert_empty posts_in_callback
-      assert_equal [post], author.posts.to_a
-    end
-
-    define_method(:"test_dependent_#{dependent}_reloads_the_association_when_an_outer_transaction_rolls_back") do
-      author, post = create_author_with_post(author_class_with_dependent_posts(dependent))
-
-      author.class.transaction do
-        author.destroy!
-        assert_empty author.posts
-        raise ActiveRecord::Rollback
-      end
-
-      assert_equal [post], author.posts.to_a
-    end
-
-    define_method(:"test_dependent_#{dependent}_reloads_the_association_when_a_savepoint_rolls_back") do
-      author, post = create_author_with_post(author_class_with_dependent_posts(dependent))
-
-      author.class.transaction do
-        author.save!
-        author.class.transaction(requires_new: true) do
-          author.destroy!
-          raise ActiveRecord::Rollback
-        end
-
-        assert_equal [post], author.posts.to_a
-      end
-    end
-
-    define_method(:"test_dependent_#{dependent}_keeps_the_association_loaded_after_destroy") do
-      author, _ = create_author_with_post(author_class_with_dependent_posts(dependent))
-
-      author.destroy!
-
-      assert_no_queries { assert_empty author.posts.to_a }
-    end
-  end
-
-  def test_dependent_delete_all_does_not_reset_the_association_on_a_later_rollback
-    author_class = author_class_with_dependent_posts(:delete_all)
-    author_class.before_destroy { throw(:abort) }
-    author, post = create_author_with_post(author_class)
-    author.class.transaction do
-      author.save!
-      author.destroy
-      raise ActiveRecord::Rollback
-    end
-    built = author.posts.build(title: "Unsaved", body: "Body")
-
-    author.class.transaction do
-      author.touch
-      raise ActiveRecord::Rollback
-    end
-
-    assert_includes author.posts.to_a, built
-  ensure
-    post&.delete
-    author&.delete
-  end
-  uses_transaction :test_dependent_delete_all_does_not_reset_the_association_on_a_later_rollback
-
   def test_delete_all_with_not_yet_loaded_association_collection
     force_signal37_to_load_all_clients_of_firm
 
@@ -3779,23 +3671,6 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
   private
     def force_signal37_to_load_all_clients_of_firm
       companies(:first_firm).clients_of_firm.load_target
-    end
-
-    def author_class_with_dependent_posts(dependent)
-      post_class = Class.new(ActiveRecord::Base) do
-        self.table_name = "posts"
-        def self.name; "Post"; end
-      end
-      Class.new(ActiveRecord::Base) do
-        self.table_name = "authors"
-        def self.name; "Author"; end
-        has_many :posts, dependent: dependent, anonymous_class: post_class, foreign_key: :author_id
-      end
-    end
-
-    def create_author_with_post(author_class)
-      author = author_class.create!(name: "Author")
-      [author, author.posts.create!(title: "Post", body: "Body")]
     end
 end
 
