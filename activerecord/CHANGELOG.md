@@ -1,3 +1,18 @@
+*   Add the missing dirty tracking methods to store accessors.
+
+    `store_accessor` now also generates `will_save_change_to_key?`,
+    `key_change_to_be_saved`, `key_in_database`, `key_previously_changed?`,
+    `key_previous_change`, `key_previously_was` and `restore_key!`, and
+    `key_changed?` and `saved_change_to_key?` accept `from:` and `to:`.
+
+    ```ruby
+    user = User.create!(color: "black")
+    user.color = "red"
+    user.color_change_to_be_saved # => ["black", "red"]
+    ```
+
+    *Rafael Mendonça França*
+
 *   Apply `normalizes` to store accessors.
 
     A store key takes `normalizes` the way an attribute does, as long as the
