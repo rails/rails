@@ -636,6 +636,16 @@ module ActiveRecord
       end
 
       #: () -> bool
+      def supports_lateral_joins?
+        true
+      end
+
+      #: () -> bool
+      def supports_values_table?
+        true
+      end
+
+      #: () -> bool
       def supports_lazy_transactions?
         true
       end
@@ -1277,18 +1287,19 @@ module ActiveRecord
         # the statement key.
         def prepare_statement(sql, binds, conn)
           sql_key = sql_key(sql)
-          unless @statements.key? sql_key
-            nextkey = @statements.next_key
-            begin
-              conn.send_prepare(nextkey, sql)
-              result = get_result(conn)
-              result&.check
-            rescue => e
-              raise translate_exception_class(e, sql, binds)
-            end
-            @statements[sql_key] = nextkey
+          if (stmt = @statements[sql_key])
+            return stmt
           end
-          @statements[sql_key]
+
+          nextkey = @statements.next_key
+          begin
+            conn.send_prepare(nextkey, sql)
+            result = get_result(conn)
+            result&.check
+          rescue => e
+            raise translate_exception_class(e, sql, binds)
+          end
+          @statements[sql_key] = nextkey
         end
 
         # Connects to a PostgreSQL server and sets up the adapter depending on the

@@ -219,6 +219,33 @@ module ApplicationTests
       end
     end
 
+    test "reports the exceptions app failure with the original error as its cause" do
+      routes <<~'RUBY'
+        get "/boom" => ->(_) { raise "application failed" }
+      RUBY
+      add_to_config <<~'RUBY'
+        config.exceptions_app = ->(_) { raise "exceptions_app failed" }
+        config.enable_reloading = false
+        config.consider_all_requests_local = false
+        config.action_dispatch.show_exceptions = :all
+      RUBY
+
+      quietly do
+        app
+        { "/boom" => RuntimeError, "/does-not-exist" => ActionController::RoutingError }.each do |path, cause_class|
+          reports = capture_error_reports do
+            get path, {}, "HTTPS" => "on"
+          end
+
+          assert_equal 500, last_response.status
+          assert_includes last_response.body, "500 Internal Server Error"
+          assert_equal 1, reports.size
+          assert_equal "exceptions_app failed", reports.first.error.message
+          assert_instance_of cause_class, reports.first.error.cause
+        end
+      end
+    end
+
     test "URL generation error when action_dispatch.show_exceptions is set raises an exception" do
       routes <<~'RUBY'
         get "/foo" => "foo#index"

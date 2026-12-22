@@ -73,7 +73,7 @@ module ActiveRecord
     include SignedId::RelationMethods, TokenFor::RelationMethods
 
     attr_reader :table, :model, :loaded, :predicate_builder
-    attr_accessor :skip_preloading_value
+    attr_accessor :skip_preloading_value, :skip_limits_per_record_value
     alias :klass :model
     alias :loaded? :loaded
     alias :locked? :lock_value
@@ -1385,7 +1385,8 @@ module ActiveRecord
     end
 
     def alias_tracker(joins = FROZEN_EMPTY_ARRAY, aliases = nil) # :nodoc:
-      ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases)
+      ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases,
+        limits_per_record: !skip_limits_per_record_value)
     end
 
     class StrictLoadingScope # :nodoc:
@@ -1395,6 +1396,10 @@ module ActiveRecord
 
       def self.strict_loading_value
         true
+      end
+
+      def self.skip_limits_per_record_value
+        false
       end
     end
 
