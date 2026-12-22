@@ -2568,6 +2568,257 @@ class TestAutosaveAssociationValidationsOnAHasManyAssociation < ActiveRecord::Te
   end
 end
 
+class TestAutosaveAssociationUniquenessValidations < ActiveRecord::TestCase
+  class Memo < ActiveRecord::Base
+    self.table_name = "topics"
+    self.inheritance_column = nil
+
+    attr_accessor :before_saving, :after_creating
+    before_save { before_saving&.call }
+    after_create { after_creating&.call } # before the records of the associations below are saved
+
+    has_one :summary, class_name: "UniqueMemo", foreign_key: :parent_id, autosave: true
+    has_many :memos, class_name: "Memo", foreign_key: :parent_id, autosave: true
+    has_many :unique_memos, foreign_key: :parent_id, index_errors: true
+    accepts_nested_attributes_for :unique_memos, allow_destroy: true
+    has_many :unvalidated_memos, class_name: "UniqueMemo", foreign_key: :parent_id, autosave: true, validate: false
+    has_many :books, as: :format_record, autosave: true
+  end
+
+  class UniqueMemo < Memo
+    validates :title, uniqueness: { scope: :parent_id }, allow_nil: true
+    validates :author_name, uniqueness: true, allow_nil: true, on: :create, if: :approved?
+    validates :last_read, absence: true
+  end
+
+  class Reply < Memo
+    belongs_to :memo, foreign_key: :parent_id, autosave: true
+  end
+
+  class Writer < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_one :draft, class_name: "Book", foreign_key: :author_id
+    has_many :drafts, class_name: "Book", foreign_key: :author_id
+    has_many :books, foreign_key: :author_id
+    accepts_nested_attributes_for :books
+
+    validates :name, uniqueness: true
+  end
+
+  class Book < ActiveRecord::Base
+    self.table_name = "books" # with a unique index on author_id and name
+
+    belongs_to :illustrator, class_name: "Writer", foreign_key: :format_record_id
+    belongs_to :writer, foreign_key: :author_id, autosave: true
+
+    validates :name, uniqueness: { scope: :author_id }
+  end
+
+  class Booklet < Book
+  end
+
+  SAME_TITLE = [{ title: "Same" }, { title: "Same" }].freeze
+  SAME_NAME = [{ name: "Fires" }, { name: "Fires" }].freeze
+
+  def test_new_records_with_the_same_value_are_invalid
+    memo = Memo.new
+    memo.unique_memos.build([{ title: "First" }, *SAME_TITLE])
+
+    assert_predicate memo, :valid?
+    assert_not_saved memo, :"unique_memos[2].title"
+    assert_equal [[], [], ["has already been taken"]], memo.unique_memos.map { |unique_memo| unique_memo.errors[:title] }
+
+    memo.unique_memos.last.title = "Other"
+    assert_difference("Memo.count", 4) { assert memo.save }
+
+    memo.unique_memos.to_a.first.mark_for_destruction
+    memo.unique_memos.build([{ title: "New" }, { title: "New" }])
+    assert_not_saved memo, :"unique_memos[4].title"
+
+    memo.unique_memos.second.unique_memos.build(SAME_TITLE)
+    assert_not_saved memo, :"unique_memos[1].unique_memos[1].title"
+  end
+
+  def test_new_records_with_the_same_value_are_invalid_before_the_database_refuses_them
+    error = assert_raises(ActiveRecord::RecordInvalid) { Writer.create!(name: "Marguerite", books_attributes: SAME_NAME) }
+    assert_equal "Validation failed: Books name has already been taken", error.message
+
+    assert_not_saved Writer.new(name: "Marguerite", books: [Book.new(name: "Fires"), Booklet.new(name: "Fires")]), :"books.name"
+    assert_not_saved Writer.new(name: "Marguerite", drafts: [Book.new(name: "Fires")], books: [Book.new(name: "Fires")]), :"books.name"
+    assert_not_saved Writer.new(name: "Marguerite", draft: Book.new(name: "Fires"), books: [Book.new(name: "Fires")]), :"books.name"
+
+    writer = Writer.create!(name: "Marguerite", books_attributes: [{ name: "Alexis" }])
+    writer.books_attributes = [{ id: writer.books.first.id, name: "Fires" }, { name: "Fires" }]
+    assert_not_saved writer, :"books.name"
+  end
+
+  def test_new_records_with_the_same_value_are_invalid_at_any_depth
+    memo = Memo.new
+    memo.memos.build.memos.build.unique_memos.build(SAME_TITLE)
+    assert_not_saved memo, :"memos.memos.unique_memos[1].title"
+
+    memo = Memo.create!(memos: [Memo.new])
+    memo.memos.first.unique_memos.build(SAME_TITLE)
+    assert_not_saved memo, :"memos.unique_memos[1].title"
+
+    memo = Memo.new
+    memo.build_summary.unique_memos.build(SAME_TITLE)
+    assert_not_saved memo, :"summary.unique_memos[1].title"
+
+    reply = Reply.new(memo: Memo.new)
+    reply.memo.unique_memos.build(SAME_TITLE)
+    assert_not_saved reply, :"memo.unique_memos[1].title"
+
+    memo = Memo.new
+    memo.memos << memo
+    memo.unique_memos.build(SAME_TITLE)
+    assert_not_saved memo, :"unique_memos[1].title"
+  end
+
+  def test_new_records_with_the_same_value_are_invalid_across_associations
+    memo = UniqueMemo.new(author_name: "Same")
+    memo.build_summary(author_name: "Same")
+    assert_not_saved memo, :"summary.author_name"
+
+    book = Book.new(name: "Fires", illustrator: Writer.new(name: "Marguerite"), writer: Writer.new(name: "Marguerite"))
+    assert_not_saved book, :"writer.name"
+
+    memo = Memo.new
+    memo.books.build([{ name: "Fires" }, { name: "Alexis" }]).each { |book| book.build_writer(name: "Marguerite") }
+    assert_not_saved memo, :"books.writer.name"
+  end
+
+  def test_new_records_with_the_same_value_are_invalid_when_a_callback_builds_or_saves_them
+    memo = Memo.new
+    memo.unique_memos.build(title: "Same")
+    memo.before_saving = -> { memo.unique_memos.build(title: "Same") }
+    assert_not_saved memo, :"unique_memos[1].title"
+
+    memo = Memo.new
+    memo.unique_memos.build(SAME_TITLE)
+    memo.after_creating = -> { memo.update_attribute(:content, "Saved again") }
+    assert_not_saved memo, :"unique_memos[1].title"
+
+    memo = Memo.new
+    memo.unique_memos.build(SAME_TITLE)
+    memo.unique_memos.first.after_creating = -> { memo.update(content: "Validated again") }
+    assert_not_saved memo, :"unique_memos[1].title"
+    assert_equal ["Title has already been taken"], memo.unique_memos.last.errors.full_messages
+  end
+
+  def test_new_records_with_the_same_value_are_saved_without_validations
+    copy = nil
+    memo = Memo.new
+    memo.before_saving = -> { copy ||= memo.dup }
+    memo.memos.build.unique_memos.build(SAME_TITLE)
+    assert_not memo.save
+    assert_difference("Memo.count", 4) { assert memo.save(validate: false) }
+
+    copy.unique_memos.build(SAME_TITLE)
+    assert_difference("Memo.count", 3) { assert copy.save(validate: false) }
+
+    memo = Memo.new
+    memo.unvalidated_memos.build(SAME_TITLE)
+    assert_difference("Memo.count", 3) { assert memo.save }
+
+    memo = Memo.new
+    memo.after_creating = -> { 2.times { UniqueMemo.new(title: "Same").save!(validate: false) } }
+    assert_difference("Memo.count", 3) { assert memo.save }
+  end
+
+  def test_new_records_with_the_same_value_are_saved_when_it_is_valid_in_a_custom_context
+    memo = Memo.new
+    memo.unique_memos.build([{ author_name: "Same" }, { author_name: "Same" }])
+
+    assert_not memo.save
+    assert memo.save(context: :archive)
+  end
+
+  def test_existing_records_with_the_same_value_can_still_be_referenced
+    memos = Array.new(2) { UniqueMemo.new(title: "Same").tap { |memo| memo.save!(validate: false) } }
+
+    assert_equal memos, Memo.create!(unique_memos: memos).reload.unique_memos.sort_by(&:id)
+  end
+
+  def test_only_uniqueness_validations_run_again
+    memo = Memo.new
+    _, last = memo.unique_memos.build([{ author_name: "Same" }, { author_name: "Same" }])
+    memo.before_saving = -> do
+      last.assign_attributes(approved: false, last_read: Date.today)
+      last.errors.add(:base, "is a warning")
+    end
+
+    assert memo.save
+    assert_equal ["is a warning"], last.errors.full_messages
+    assert_nil last.validation_context
+  end
+
+  def test_all_the_errors_of_a_new_record_that_is_refused_are_applied_to_the_parent
+    memo = Memo.new
+    _, last = memo.unique_memos.build([{ title: "Same", author_name: "Same" }] * 2)
+    memo.before_saving = -> { last.errors.add(:base, "is a warning") }
+
+    assert_not memo.save
+    assert_equal ["is a warning", "Title has already been taken", "Author name has already been taken"], last.errors.full_messages
+    assert_equal %i[unique_memos[1].base unique_memos[1].title unique_memos[1].author_name], memo.errors.map(&:attribute)
+  end
+
+  def test_uniqueness_validations_run_again_only_after_a_write_to_the_same_table
+    assert_queries_match(/SELECT .*books/, count: 1) { Writer.create!(name: "Marguerite", books_attributes: [{ name: "Fires" }]) }
+    assert_queries_match(/SELECT .*books/, count: 3) { Writer.create!(name: "Virginia", books_attributes: [{ name: "Orlando" }, { name: "Flush" }]) }
+    assert_queries_match(/SELECT .*books/, count: 4) { Writer.create!(name: "Clarice", drafts: [Book.new(name: "Family Ties"), Book.new(name: "Near to the Wild Heart")]) }
+  end
+
+  def test_records_marked_for_destruction_are_still_there_after_a_new_record_is_refused
+    memo = Memo.create!(unique_memos_attributes: [{ title: "First" }, { title: "Second" }, { title: "Third" }])
+    unique_memos = memo.unique_memos.to_a
+    unique_memos.second.mark_for_destruction
+    unique_memos.concat(memo.unique_memos.build(SAME_TITLE))
+
+    assert_not_saved memo, :"unique_memos[4].title"
+    assert_equal unique_memos, memo.unique_memos.to_a
+    assert_equal [unique_memos.second], memo.unique_memos.select(&:marked_for_destruction?)
+
+    memo = Memo.find(memo.id)
+    memo.unique_memos_attributes = [{ id: unique_memos.first.id, _destroy: "1" }, *SAME_TITLE]
+    assert_not memo.save
+    assert_equal %w[First Same Same Second Third], memo.unique_memos.map(&:title).sort
+  end
+
+  def test_records_marked_for_destruction_in_other_associations_are_still_there_after_a_new_record_is_refused
+    reply = Reply.create!(memo: Memo.new, memos: [Memo.new])
+    marked = [reply.memo, *reply.memos].each(&:mark_for_destruction)
+    reply.unique_memos.build(SAME_TITLE)
+    reply.memos.build.after_creating = -> { reply.save }
+
+    assert_not_saved reply, :"unique_memos[1].title"
+    assert_equal marked, [reply.memo, *reply.memos].select(&:marked_for_destruction?)
+
+    Memo.transaction { assert_not reply.save }
+    assert_empty [reply.memo, *reply.memos].compact.select(&:marked_for_destruction?)
+  end
+
+  def test_records_marked_for_destruction_are_gone_when_only_a_savepoint_is_rolled_back
+    reply = Reply.create!(memo: Memo.new, memos: [Memo.new])
+    [reply.memo, *reply.memos].each(&:mark_for_destruction)
+    reply.unique_memos.build(SAME_TITLE)
+    reply.memos.build.after_creating = -> do
+      Memo.transaction(requires_new: true) { reply.save || raise(ActiveRecord::Rollback) }
+      reply.unique_memos.last.title = "Other"
+    end
+
+    assert reply.save
+    assert_empty [reply.memo, *reply.memos].compact.select(&:marked_for_destruction?)
+  end
+
+  private
+    def assert_not_saved(record, attribute)
+      assert_no_difference(%w[Memo.count Writer.count Book.count]) { assert_not record.save }
+      assert_equal [[attribute, "has already been taken"]], record.errors.map { |error| [error.attribute, error.message] }
+    end
+end
+
 class TestAutosaveAssociationValidationsOnAHasOneAssociation < ActiveRecord::TestCase
   def setup
     super
