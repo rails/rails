@@ -269,12 +269,15 @@ module ActiveRecord
         # The key is also the name the join asks to be aliased to, so it decides
         # which table the condition reads.
         #
-        # The association's table name is preferred, because it leaves the join
-        # unaliased and a scope merged from the associated model resolves
+        # An association with a custom `:class_name` is joined under its own
+        # name, which conditions on the association refer to.
+        #
+        # Otherwise the association's table name is preferred, because it leaves
+        # the join unaliased and a scope merged from the associated model resolves
         # against it. It only fails to name the join when something else already
         # holds that table, and the association name aliases the join apart.
         def association_where_key(reflection, association)
-          if association.to_s != @scope.table.name && association_table_taken?(reflection)
+          if association.to_s != @scope.table.name && (reflection.options[:class_name] || association_table_taken?(reflection))
             association
           else
             reflection.table_name
