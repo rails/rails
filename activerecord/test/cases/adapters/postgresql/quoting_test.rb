@@ -104,6 +104,24 @@ module ActiveRecord
           ActiveRecord.raise_int_wider_than_64bit = @raise_int_wider_than_64bit
         end
 
+        # A bare placeholder leaves the database nothing to read a column's
+        # type from, so the first row of a table of values casts to the type
+        # the keys are sent as, which is the one the column's own values are
+        # compared as.
+        def test_values_table_cast_type_names_the_type_without_its_modifier
+          assert_equal "bigint", @conn.values_table_cast_type("bigint")
+          assert_equal "numeric", @conn.values_table_cast_type("numeric(3,0)")
+          assert_equal "character varying", @conn.values_table_cast_type("character varying(3)")
+          assert_equal "timestamp without time zone", @conn.values_table_cast_type("timestamp(6) without time zone")
+        end
+
+        # `character` and `bit` stand for one character and one bit on their
+        # own, so what follows them is the type rather than a modifier.
+        def test_values_table_cast_type_keeps_the_parentheses_that_are_the_type
+          assert_equal "character(3)", @conn.values_table_cast_type("character(3)")
+          assert_equal "bit(3)", @conn.values_table_cast_type("bit(3)")
+        end
+
         def test_quoted_table_names_are_not_cached_when_the_name_is_too_large_but_its_quoted_form_is_not
           name = "\"users\".\"id\".#{"x" * 4_096}"
 

@@ -830,6 +830,21 @@ module ActiveRecord
         false
       end
 
+      # Does this adapter support +LATERAL+ subqueries in +JOIN+ clauses?
+      #
+      #: () -> bool
+      def supports_lateral_joins?
+        false
+      end
+
+      # Can this adapter write an Arel::Nodes::ValuesTable, a table of literal
+      # rows for a query to join against?
+      #
+      #: () -> bool
+      def supports_values_table?
+        false
+      end
+
       #: () -> bool
       def supports_lazy_transactions?
         false

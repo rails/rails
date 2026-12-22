@@ -1,3 +1,28 @@
+*   Add a `limits_per_record` option to apply an association scope's
+    `limit`/`offset` to each record's own associated records.
+
+    ```ruby
+    class Author < ApplicationRecord
+      has_many :top_posts, -> { order(score: :desc).limit(3) },
+        class_name: "Post", limits_per_record: true
+    end
+    ```
+
+    `preload` applied the `LIMIT` to one batched `IN` query covering every
+    owner, so at most that many rows came back in total and most owners ended
+    up with an incomplete or empty target, while `eager_load` dropped the
+    `limit`, the `offset` and the scope's `order` from its `LEFT OUTER JOIN`
+    and returned every associated record. The two disagreed about the same
+    association, and `includes` picked between them on its own.
+
+    With the option both run the scope once per owner with a `LATERAL`
+    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+).
+    Where there is no `LATERAL` subquery to run it in, or the `limit` is one
+    of a `has_many :through` chain, which belongs to the chain rather than to
+    a link of it, it goes on being ignored, and the log says so once.
+
+    *Ryuta Kamizono*
+
 *   Fix `save` and `save!` to roll back when a new record of a `has_one` or
     `belongs_to` association without `:autosave` fails after being inserted.
 

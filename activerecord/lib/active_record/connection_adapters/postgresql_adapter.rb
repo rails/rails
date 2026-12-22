@@ -636,6 +636,16 @@ module ActiveRecord
       end
 
       #: () -> bool
+      def supports_lateral_joins?
+        true
+      end
+
+      #: () -> bool
+      def supports_values_table?
+        true
+      end
+
+      #: () -> bool
       def supports_lazy_transactions?
         true
       end

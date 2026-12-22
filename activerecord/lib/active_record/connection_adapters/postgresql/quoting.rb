@@ -192,6 +192,18 @@ module ActiveRecord
           super(oid)
         end
 
+        # The column's type without its modifier, and the widest integer type
+        # where it is one: a key its column has no room for matches no row,
+        # where casting it to the column's own size would cut it short.
+        def values_table_cast_type(sql_type) # :nodoc:
+          sql_type = sql_type.sub(/
+            \A(?!(?:character|bit)\()  # the parentheses of those two are the type
+            [^(]*\K\([^)]*\)           # the modifier
+          /x, "")
+
+          /\A(?:small|big)?int(?:eger)?\z/.match?(sql_type) ? "bigint" : sql_type
+        end
+
         def type_casted_binds(binds) # :nodoc:
           update_typemap_for_default_timezone
           super
