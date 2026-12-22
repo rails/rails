@@ -49,6 +49,17 @@ class ActiveStorage::DiskControllerTest < ActionDispatch::IntegrationTest
   test "showing blob with invalid key" do
     get rails_disk_service_url(encoded_key: "Invalid key", filename: "hello.txt")
     assert_response :not_found
+    assert_empty response.body
+  end
+
+  test "showing file without a blob record" do
+    blob = create_blob
+    url = blob.url
+    ActiveStorage::Blob.where(id: blob.id).delete_all
+
+    get url
+    assert_response :ok
+    assert_equal "Hello world!", response.body
   end
 
   test "showing public blob" do
