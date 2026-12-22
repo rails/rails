@@ -231,6 +231,15 @@ module ActiveRecord
       end
     end
 
+    class UpdateInChangeMigration < SilentMigration
+      def change
+        create_table("horses") do |t|
+          t.string :name
+        end
+        update "UPDATE horses SET name = 'updated'"
+      end
+    end
+
     class RevertUniqueConstraintWithInvalidOption < SilentMigration
       def change
         add_unique_constraint :horses, :place_id, invalid: :option
@@ -270,6 +279,16 @@ module ActiveRecord
       assert_raises(IrreversibleMigration) do
         migration.migrate(:down)
       end
+    end
+
+    def test_update_in_change_is_irreversible
+      migration = UpdateInChangeMigration.new
+      migration.migrate(:up)
+
+      assert_raises(IrreversibleMigration) do
+        migration.migrate(:down)
+      end
+      assert migration.connection.table_exists?("horses")
     end
 
     def test_exception_on_removing_index_without_column_option

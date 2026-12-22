@@ -48,6 +48,18 @@ module ActiveRecord
         end
       end
 
+      def test_update_is_recorded
+        @recorder.update "UPDATE people SET first_name = 'changed'"
+
+        assert_equal [[:update, ["UPDATE people SET first_name = 'changed'"], {}, nil]], @recorder.commands
+      end
+
+      def test_update_is_irreversible
+        assert_raises(ActiveRecord::IrreversibleMigration) do
+          @recorder.revert { @recorder.update "UPDATE people SET first_name = 'changed'" }
+        end
+      end
+
       def test_record
         @recorder.create_table :system_settings
         assert_equal 1, @recorder.commands.length
