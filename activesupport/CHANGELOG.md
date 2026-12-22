@@ -1,3 +1,12 @@
+*   Check the files of an application faster in development when they are slow to read.
+
+    `ActiveSupport::FileUpdateChecker` reads when each file was modified before every
+    request. It takes a few microseconds a file on a local disk, but more than a
+    millisecond in a folder that Docker Desktop shares from Windows. There, up to 8
+    threads now read the files at the same time.
+
+    *Marcello Costagliola*
+
 *   Add `ActiveSupport::Cache::Store#increment_multi` and `#decrement_multi`.
 
     They take a hash of names to amounts and return a hash of names to the

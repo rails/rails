@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/enumerable"
 require "active_support/core_ext/time/calculations"
 
 module ActiveSupport
@@ -36,6 +37,9 @@ module ActiveSupport
   # end
   # ```
   class FileUpdateChecker
+    THREADS = 8 # :nodoc:
+    SLOW_READ = 0.0001 # :nodoc: seconds
+
     # It accepts two parameters on initialization. The first is an array
     # of files and the second is an optional hash of directories. The hash must
     # have directories as keys and the value is an array of extensions to be
@@ -131,6 +135,40 @@ module ActiveSupport
       # reloading is not triggered.
       def max_mtime(paths)
         time_now = Time.at(0, Process.clock_gettime(Process::CLOCK_REALTIME, :nanosecond), :nanosecond)
+        return max_mtime_until(time_now, paths) unless slow_to_read?(paths)
+
+        threads = []
+        paths.each_slice(paths.size.ceildiv(THREADS)) do |slice|
+          threads << Thread.new do
+            max_mtime_until(time_now, slice)
+          rescue => error
+            error # raised below, where the files are checked
+          end
+        end
+
+        mtimes = threads.filter_map(&:value)
+        mtimes.grep(StandardError) { |error| raise error }
+        mtimes.max
+      rescue ThreadError # no more threads can be created
+        max_mtime_until(time_now, paths)
+      ensure
+        threads&.each(&:kill)&.each(&:join)
+      end
+
+      # Reading a mtime takes a few microseconds on a local disk, where threads would
+      # only slow it down. It takes more than a millisecond in a folder that Docker
+      # Desktop shares from Windows, where threads can wait at the same time. Three
+      # files, from first to last, tell which one it is. One of them can be on another
+      # disk, or be read during a pause of the process, so two have to be slow.
+      def slow_to_read?(paths)
+        paths.size > THREADS && paths.values_at(0, paths.size / 2, -1).many? do |path|
+          start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          File.mtime(path)
+          Process.clock_gettime(Process::CLOCK_MONOTONIC) - start > SLOW_READ
+        end
+      end
+
+      def max_mtime_until(time_now, paths)
         max_mtime = nil
 
         # Time comparisons are performed with #compare_without_coercion because
