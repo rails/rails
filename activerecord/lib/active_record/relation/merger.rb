@@ -88,7 +88,7 @@ module ActiveRecord
             relation.select_values |= other.select_values
           else
             relation.select_values |= other.instance_eval do
-              arel_columns(select_values)
+              arel_columns(select_values, references: false)
             end
           end
         end
