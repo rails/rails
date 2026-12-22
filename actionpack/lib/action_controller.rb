@@ -31,6 +31,7 @@ module ActionController
     autoload :ConditionalGet
     autoload :ContentSecurityPolicy
     autoload :Cookies
+    autoload :CurrentTimeZone
     autoload :DataStreaming
     autoload :DefaultHeaders
     autoload :EtagWithTemplateDigest
@@ -47,7 +48,6 @@ module ActionController
     autoload :Logging
     autoload :MimeResponds
     autoload :ParamsWrapper
-    autoload :CurrentTimeZone
     autoload :RateLimiting
     autoload :Redirecting
     autoload :Renderers
