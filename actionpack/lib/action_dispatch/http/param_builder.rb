@@ -12,6 +12,7 @@ module ActionDispatch
 
     attr_reader :param_depth_limit
 
+    #: (Integer) -> void
     def initialize(param_depth_limit)
       @param_depth_limit = param_depth_limit
     end

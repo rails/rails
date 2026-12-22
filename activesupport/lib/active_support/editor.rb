@@ -45,6 +45,7 @@ module ActiveSupport
       end
     end
 
+    #: (String) -> void
     def initialize(url_pattern)
       @url_pattern = url_pattern
     end

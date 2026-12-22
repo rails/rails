@@ -1258,6 +1258,7 @@ module ActiveRecord
   class MigrationContext
     attr_reader :migrations_paths, :schema_migration, :internal_metadata
 
+    #: (String | Pathname | Array[String | Pathname], ?(ActiveRecord::SchemaMigration | ActiveRecord::SchemaMigration::NullSchemaMigration)?, ?(ActiveRecord::InternalMetadata | ActiveRecord::InternalMetadata::NullInternalMetadata)?) -> void
     def initialize(migrations_paths, schema_migration = nil, internal_metadata = nil)
       @migrations_paths = migrations_paths
       @schema_migration = schema_migration || SchemaMigration.new(connection_pool)

@@ -86,6 +86,7 @@ module ActionView
         klass.new(name, logical_name, template, [])
       end
 
+      #: (String, String?, ActionView::Template?, ?Array[ActionView::Digestor::Node]) -> void
       def initialize(name, logical_name, template, children = [])
         @name         = name
         @logical_name = logical_name
