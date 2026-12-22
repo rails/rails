@@ -1,3 +1,11 @@
+*   Fix `stop_stream_from` and `stop_all_streams` leaving a stream running when a
+    channel streamed from the same broadcasting more than once.
+
+    Only the last stream was stopped. The earlier ones kept sending broadcasts to
+    the client, and stayed subscribed after it disconnected.
+
+    *Andy Wang*
+
 *   Speed up unsubscribing from a stream with many subscribers.
 
     Removing a subscriber scanned every subscriber of the stream while holding
