@@ -142,6 +142,7 @@ module ActiveSupport
         super
       end
 
+      #: (String, String, ActiveSupport::Deprecation, ?message: String) -> void
       def initialize(old_const, new_const, deprecator, message: "#{old_const} is deprecated! Use #{new_const} instead.")
         Kernel.require "active_support/inflector/methods"
 

@@ -127,6 +127,7 @@ module Rails
 
       attr_accessor :glob
 
+      #: (Rails::Paths::Root, String, Array[String | Pathname], ?Hash[Symbol, top]) -> void
       def initialize(root, current, paths, options = {})
         @paths   = paths
         @current = current

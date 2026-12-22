@@ -58,6 +58,7 @@ module Rails
     # ```
     #
     class MiddlewareStackProxy
+      #: (?Array[^(ActionDispatch::MiddlewareStack) -> void], ?Array[^(ActionDispatch::MiddlewareStack) -> void]) -> void
       def initialize(operations = [], delete_operations = [])
         @operations = operations
         @delete_operations = delete_operations

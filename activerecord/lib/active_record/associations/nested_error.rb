@@ -5,6 +5,7 @@
 module ActiveRecord
   module Associations
     class NestedError < ::ActiveModel::NestedError
+      #: (ActiveRecord::Associations::Association, ActiveModel::Error) -> void
       def initialize(association, inner_error)
         @base = association.owner
         @association = association

@@ -11,6 +11,7 @@ module ActiveRecord
       # Threadsafe, fair, LIFO queue.  Meant to be used by ConnectionPool
       # with which it shares a Monitor.
       class Queue
+        #: (?(Monitor | MonitorMixin)) -> void
         def initialize(lock = Monitor.new)
           @lock = lock
           @cond = @lock.new_cond

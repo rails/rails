@@ -302,6 +302,8 @@ module ActiveSupport
       #
       # Any other specified options are treated as default options for the
       # relevant cache operations, such as #read, #write, and #fetch.
+      #
+      #: (?Hash[Symbol, top]?) -> void
       def initialize(options = nil)
         @options = options ? validate_options(normalize_options(options)) : {}
 

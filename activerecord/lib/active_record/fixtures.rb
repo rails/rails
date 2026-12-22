@@ -723,6 +723,7 @@ module ActiveRecord
 
     attr_reader :table_name, :name, :fixtures, :model_class, :ignored_fixtures, :config
 
+    #: (top, String, (Class | String)?, String, ?singleton(ActiveRecord::Base)) -> void
     def initialize(_, name, class_name, path, config = ActiveRecord::Base)
       @name     = name
       @path     = path

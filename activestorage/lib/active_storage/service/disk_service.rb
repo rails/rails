@@ -12,6 +12,7 @@ module ActiveStorage
   class Service::DiskService < Service
     attr_accessor :root
 
+    #: (root: String | Pathname, ?public: bool, **untyped) -> void
     def initialize(root:, public: false, **options)
       @root = root
       @public = public

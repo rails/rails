@@ -23,6 +23,7 @@ module ActionText
 
     delegate :deconstruct, to: "source.elements"
 
+    #: (Nokogiri::XML::DocumentFragment) -> void
     def initialize(source)
       @source = source
     end
