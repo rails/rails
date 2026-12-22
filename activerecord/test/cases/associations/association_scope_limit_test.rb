@@ -25,7 +25,6 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     end
   end
 
-
   class ThroughSourcePost < ActiveRecord::Base
     self.table_name = "posts"
     self.inheritance_column = nil
@@ -92,8 +91,6 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     has_many :plain_posts_by_name, -> { order(:id).limit(2) },
       class_name: "LowerTitlePost", primary_key: :name, foreign_key: :title
   end
-
-
 
   # A relation of none returns nothing, which it says for itself rather than
   # in the SQL it reads as.
@@ -225,7 +222,10 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       assert_equal ignored, applied
     end
 
-    def test_eager_load_falls_back_for_a_limit_on_a_through_association
+    # The links of a chain are joined to the owner's table, which is outside
+    # the subquery, so they are taken into it and the whole chain is correlated
+    # to the owner, picking the records loading the association picks.
+    def test_eager_load_a_limit_on_a_through_association
       klass = Class.new(Author) do
         has_many :top_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
           limits_per_record: true
@@ -235,17 +235,41 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
         end
       end
 
-      assert_falls_back klass.eager_load(:top_comments),
-        "the scope of ThroughLimitAuthor#top_comments is on a through association"
+      authors = klass.eager_load(:top_comments).to_a
+      assert_predicate authors, :any?
+
+      authors.each do |author|
+        assert_equal klass.find(author.id).top_comments.to_a, author.top_comments
+      end
     end
 
-    # The limit a link of the chain declares belongs to that link's own
-    # records, which the chain does not join the table of either.
+    def test_joins_a_limit_on_a_through_association_matches_the_rows_it_picks
+      klass = Class.new(Author) do
+        has_many :top_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
+          limits_per_record: true
+
+        def self.name
+          "ThroughLimitAuthor"
+        end
+      end
+
+      expected = klass.all.sum { |author| author.top_comments.size }
+      assert_predicate expected, :positive?
+      assert_equal expected, klass.joins(:top_comments).count
+    end
+
+    # A limit of a link of the chain, or of the source association, is merged
+    # into the same scope, but loading the association leaves it behind, so
+    # there is no record of the owner's it picks to match.
     def test_eager_load_falls_back_for_a_limit_on_a_link_of_a_through_association
       assert_falls_back LimitedAuthor.eager_load(:unordered_comments),
-        "the scope of LimitedAuthor#unordered_comments is on a through association"
+        "the limit of LimitedAuthor#unordered_comments is on a link of its chain"
     end
 
+    def test_eager_load_falls_back_for_a_limit_on_the_source_of_a_through_association
+      assert_falls_back ThroughSourceAuthor.eager_load(:late_first_comments),
+        "the limit of AssociationScopeLimitTest::ThroughSourceAuthor#late_first_comments is on a link of its chain"
+    end
 
     # An association joined through another shares its join, which is where
     # the limit of the other would be applied per record. Which of the two
@@ -256,11 +280,8 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
         "another association is joined through LimitedAuthor#posts_sorted_by_id_limited"
 
       assert_falls_back LimitedAuthor.eager_load(:unordered_comments, :posts_sorted_by_id_limited),
-        "the scope of LimitedAuthor#unordered_comments is on a through association"
+        "the limit of LimitedAuthor#unordered_comments is on a link of its chain"
     end
-
-
-
 
     # A plain join takes only the scope's `ON` clause, so the lock of a scope
     # has never reached the query here. The subquery leaves it behind as well,
@@ -284,8 +305,6 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
         assert_equal author.posts.order(:id).limit(2).to_a, author.locked_posts
       end
     end
-
-
   end
 
   # `preload` has no such table, so it builds one out of the owner keys.
@@ -677,7 +696,6 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       assert_equal preloaded.map { |author| author.posts_sorted_by_id_limited.map(&:id) },
         eager_loaded.map { |author| author.posts_sorted_by_id_limited.map(&:id) }
     end
-
   end
 
   def test_preload_association_with_limit_warns_without_lateral_joins
@@ -813,7 +831,6 @@ if ActiveRecord::Base.lease_connection.supports_lateral_joins? &&
       assert_equal [[], [999]], owners.map { |owner| owner.narrow_key_items.map { |item| item.owner_id.to_i } }
     end
   end
-
 end
 
 if ActiveRecord::Base.lease_connection.adapter_name == "PostgreSQL"
