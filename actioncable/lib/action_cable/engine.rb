@@ -35,6 +35,12 @@ module ActionCable
       }
     end
 
+    initializer "action_cable.exclude_broadcast_batches_from_live" do
+      ActiveSupport.on_load(:action_controller_live) do
+        exclude_execution_state_keys(:action_cable_broadcast_batches)
+      end
+    end
+
     initializer "action_cable.asset" do
       config.after_initialize do |app|
         if app.config.respond_to?(:assets) && app.config.action_cable.precompile_assets
