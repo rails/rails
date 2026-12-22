@@ -349,7 +349,7 @@ module ActiveRecord
 
           unless check_invalid.empty?
             remaining = StringIO.new
-            table_name = remove_prefix_and_suffix(table).inspect
+            table_name = relation_name(remove_prefix_and_suffix(table)).inspect
 
             add_check_constraint_statements = check_invalid.map do |check|
               "  add_check_constraint #{([table_name] + check_parts(check)).join(', ')}"

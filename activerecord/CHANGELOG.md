@@ -1,3 +1,23 @@
+*   Include the schema name of the table when dumping `NOT VALID` or
+    `NOT ENFORCED` check constraints of multiple PostgreSQL schemas.
+
+    ```ruby
+    # Before
+    create_table "test_schema.products", force: :cascade do |t|
+      # ...
+    end
+
+    add_check_constraint "products", "price > 0", name: "price_check", validate: false
+
+    # After
+    add_check_constraint "test_schema.products", "price > 0", name: "price_check", validate: false
+    ```
+
+    Previously, loading the schema could fail or add the constraint to a table
+    with the same name in another schema.
+
+    *Yasuo Honda*
+
 *   Fix a deadlock between the connection pool reaper and removing a pool.
 
     When a pool was removed, replaced or disconnected with
