@@ -162,17 +162,30 @@ module ActionCable
           @_streams ||= {}
         end
 
-        # Always wrap the outermost handler to invoke the user handler on the worker
-        # pool rather than blocking the event loop.
         def build_stream_handler(broadcasting, user_handler, coder: nil)
           handler = stream_handler(broadcasting, user_handler, coder: coder)
 
           if user_handler
+            # Run user callbacks on the worker pool rather than blocking the adapter.
             -> message do
               connection.perform_work handler, :call, message
             end
           else
-            handler
+            # Default handlers run where the adapter calls them. Log errors that
+            # make it past any application-provided handler decoration.
+            wrapped = -> message do
+              handler.call(message)
+            rescue StandardError => error
+              logger.error "There was an exception - #{error.class}(#{error.message})"
+              logger.error error.backtrace.join("\n")
+            end
+
+            if handler.is_a?(SubscriptionAdapter::SubscriberMap::BroadcastSubscriber)
+              # Keep sharing the encoded broadcast across subscribers.
+              SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new(&wrapped)
+            else
+              wrapped
+            end
           end
         end
 

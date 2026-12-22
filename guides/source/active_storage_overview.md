@@ -1310,6 +1310,10 @@ local:
   root: <%= Rails.root.join("storage") %>
 ```
 
+Tests running in [parallel processes](testing.html#parallel-testing-with-processes)
+store each worker's files in a subdirectory of `root`, for example
+`tmp/storage/worker-0`.
+
 ### S3 Service (Amazon S3 and S3-compatible APIs)
 
 Active Storage’s built-in S3 service adapter relies on the official AWS SDK to

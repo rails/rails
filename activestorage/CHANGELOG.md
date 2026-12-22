@@ -1,3 +1,11 @@
+*   Give each parallel test worker its own directory for Disk services.
+
+    When tests run in parallel processes, each worker uses a subdirectory of the
+    configured root, for example `tmp/storage/worker-0`. Move any uploads made
+    before the fork into `parallelize_setup` so workers can read them.
+
+    *Shouichi Kamiya*
+
 *   Add ability to define named variant transformations dynamically.
 
     Transformation values given as a `Proc` are called with the record when the variant is generated.

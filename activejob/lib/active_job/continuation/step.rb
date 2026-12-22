@@ -23,6 +23,7 @@ module ActiveJob
       # The cursor for the step.
       attr_reader :cursor
 
+      #: (Symbol | String, top, job: ActiveJob::Base, resumed: bool) -> void
       def initialize(name, cursor, job:, resumed:)
         @name = name.to_sym
         @initial_cursor = cursor

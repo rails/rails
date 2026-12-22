@@ -12,6 +12,10 @@ class ActiveStorage::Service::DiskServiceTest < ActiveSupport::TestCase
     assert_equal :tmp, @service.name
   end
 
+  test "is not public by default" do
+    assert_false @service.public?
+  end
+
   test "url_for_direct_upload" do
     original_url_options = Rails.application.routes.default_url_options.dup
     Rails.application.routes.default_url_options.merge!(protocol: "http", host: "test.example.com", port: 3001)

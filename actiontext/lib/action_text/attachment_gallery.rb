@@ -49,6 +49,7 @@ module ActionText
 
     attr_reader :node
 
+    #: (Nokogiri::XML::Element, ?Hash[String, top]) -> void
     def initialize(node, attachables_by_sgid = {})
       @node = node
       @attachables_by_sgid = attachables_by_sgid

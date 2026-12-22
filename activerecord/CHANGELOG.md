@@ -7,6 +7,23 @@
 
     *Roman Basinschi*
 
+*   Allow creating individual unlogged tables on PostgreSQL.
+
+    `create_table` now accepts an `unlogged:` option, so specific tables (such
+    as import staging tables or caches) can be unlogged in any environment,
+    not just when `create_unlogged_tables` is enabled globally:
+
+    ```ruby
+    create_table :import_rows, unlogged: true do |t|
+      t.jsonb :payload
+    end
+    ```
+
+    Unlogged tables are dumped to `schema.rb` with `unlogged: true`, unless
+    `create_unlogged_tables` is enabled.
+
+    *Bart de Water*
+
 *   Fix `find_each` and `find_in_batches` skipping records when eager loading
     matches several rows per record.
 

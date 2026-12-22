@@ -73,6 +73,7 @@ module ActiveSupport
           end
       end
 
+      #: (?Hash[Symbol, top]?) -> void
       def initialize(options = nil)
         options ||= {}
         options[:coder] = DupCoder unless options.key?(:coder) || options.key?(:serializer)

@@ -9,6 +9,7 @@ module ActiveRecord
 
       # Buffers instrumentation events during background execution for later publishing
       class EventBuffer
+        #: (ActiveRecord::ConnectionAdapters::QueryIntent, ActiveSupport::Notifications::Instrumenter) -> void
         def initialize(intent, instrumenter)
           @intent = intent
           @instrumenter = instrumenter

@@ -9,6 +9,7 @@ module ActiveSupport
     class InstrumentationSubscriberError < RuntimeError
       attr_reader :exceptions
 
+      #: (Array[Exception]) -> void
       def initialize(exceptions)
         @exceptions = exceptions
         exception_class_names = exceptions.map { |e| e.class.name }

@@ -32,6 +32,7 @@ module Rails
     class ActiveModel
       attr_reader :name
 
+      #: (String) -> void
       def initialize(name)
         @name = name
       end

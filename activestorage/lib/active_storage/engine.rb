@@ -231,6 +231,12 @@ module ActiveStorage
       end
     end
 
+    initializer "active_storage.parallel_testing" do
+      ActiveSupport.on_load(:active_support_test_case) do
+        require "active_storage/test_disk_services"
+      end
+    end
+
     initializer "active_storage.queues" do
       config.after_initialize do |app|
         ActiveStorage.queues = app.config.active_storage.queues || {}

@@ -2617,17 +2617,10 @@ class ActionDispatch::IntegrationTest
 end
 ```
 
-If you're using [parallel tests][] and the Disk service, you can configure
-each process to use its own folder for Active Storage. This way, the `teardown`
-callback will only delete files from the relevant process' tests.
-
-```ruby
-class ActionDispatch::IntegrationTest
-  parallelize_setup do |i|
-    ActiveStorage::Blob.service.root = "#{ActiveStorage::Blob.service.root}-#{i}"
-  end
-end
-```
+Each process running [parallel tests][] uses its own subdirectory of each Disk
+service's root. The example above cleans up only the default service; repeat
+the cleanup for any other named services your tests write to. Rails does not
+remove these directories automatically.
 
 If your tests verify the deletion of a model with attachments and you're
 using Active Job, you will need to set your test environment to use the inline
@@ -3023,9 +3016,18 @@ databases will be suffixed with the number corresponding to the worker. For
 example, if you have 2 workers the tests will create `test-database-0` and
 `test-database-1` respectively.
 
+Active Storage gives each process its own subdirectory of each Disk service's
+root, such as `tmp/storage/worker-0` and `tmp/storage/worker-1`. Other services
+are not affected. If you already set the Disk service's `root` in
+`parallelize_setup` to isolate workers, you can remove that assignment.
+
+Files uploaded to a Disk service before the fork (for example while
+`test_helper.rb` loads) are not visible to workers. Move those uploads into
+`parallelize_setup` so each worker can read the files it needs.
+
 If the number of workers passed is 1 or fewer the processes will not be forked
 and the tests will not be parallelized and they will use the original
-`test-database` database.
+`test-database` database and the original Active Storage `root`.
 
 Two hooks are provided, one runs when the process is forked, and one runs before
 the forked process is closed. These can be useful if your app uses multiple
