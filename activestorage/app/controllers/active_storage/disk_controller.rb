@@ -64,7 +64,7 @@ class ActiveStorage::DiskController < ActiveStorage::BaseController
     end
 
     def http_conditional_check!
-      if (key = decode_verified_key) && (blob = ActiveStorage::Blob.find_by(key: key[:key]))
+      if (key = decode_verified_key) && (blob = ActiveStorage::Blob.select(:checksum, :created_at, :service_name).find_by(key: key[:key]))
         fresh_when(strong_etag: blob.checksum, last_modified: blob.created_at)
       end
     end
