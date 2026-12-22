@@ -2853,12 +2853,11 @@ Setting the value to `:none` configures Action Pack to raise all exceptions.
 * `:rescuable` - render error pages for exceptions declared by [`config.action_dispatch.rescue_responses`](/configuring.html#config-action-dispatch-rescue-responses)
 * `:none` - raise all exceptions
 
-Any other value, including `true` and `false`, raises an `ArgumentError` when the application boots.
+The only other accepted value is `nil`, which is treated as unset and behaves like
+`:all`. Other values, including `true` and `false`, raise an `ArgumentError` at boot.
 
-| Starting with version | The default value is  |
-| --------------------- | --------------------- |
-| (original)            | `true`                |
-| 7.1                   | `:all`                |
+The default is `:all`, regardless of the version passed to `config.load_defaults`.
+New applications set `:rescuable` in `config/environments/test.rb`.
 
 #### `config.action_dispatch.strict_freshness`
 

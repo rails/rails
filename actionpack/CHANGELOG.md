@@ -4,8 +4,8 @@
     still booted, and every value other than `:rescuable` and `:none` was
     treated as `:all`. An app that kept `show_exceptions = false` from an older
     `config/environments/test.rb` silently got error pages instead of raised
-    exceptions. `true`, `false` and any other value now raise, naming the
-    supported values `:all`, `:rescuable` and `:none`.
+    exceptions. Values other than `:all`, `:rescuable`, `:none`, and `nil` now
+    raise at boot. `nil` is still treated as unset.
 
     *Vikash Agarwal*
 

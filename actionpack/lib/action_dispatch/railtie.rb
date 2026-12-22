@@ -99,7 +99,7 @@ module ActionDispatch
       ActionDispatch.test_app = app
     end
 
-    initializer "action_dispatch.show_exceptions" do |app|
+    config.after_initialize do |app|
       case show_exceptions = app.config.action_dispatch.show_exceptions
       when :all, :rescuable, :none, nil
       when true, false

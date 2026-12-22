@@ -109,6 +109,12 @@ If you embed a JSON response in a `<script>` tag in HTML, pass the `:escape` opt
 render json: @post, escape: true
 ```
 
+### Invalid `config.action_dispatch.show_exceptions` values raise at boot
+
+Replace `true` with `:all` and `false` with `:none` in your application configuration.
+Check `config/environments/test.rb` in particular if the app was generated before Rails 7.1.
+The corresponding string values are not accepted; use symbols.
+
 ### `:controller` and `:action` may no longer be used as dynamic route segments
 
 Routes such as the "default route" that older applications still carry in
