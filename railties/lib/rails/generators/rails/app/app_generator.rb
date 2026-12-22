@@ -322,6 +322,7 @@ module Rails
       class_option :minimal, type: :boolean, desc: "Preconfigure a minimal rails app"
       class_option :javascript, type: :string, aliases: ["-j", "--js"], default: "importmap", enum: JAVASCRIPT_OPTIONS, desc: "Choose JavaScript approach"
       class_option :css, type: :string, aliases: "-c", enum: CSS_OPTIONS, desc: "Choose CSS processor. Check https://github.com/rails/cssbundling-rails for more options"
+      class_option :package_manager, type: :string, default: "yarn", enum: %w( yarn npm pnpm ), desc: "Choose the package manager for Node.js dependencies"
       class_option :skip_bundle, type: :boolean, aliases: "-B", default: nil, desc: "Don't run bundle install"
       class_option :skip_decrypted_diffs, type: :boolean, default: nil, desc: "Don't configure git to show decrypted diffs of encrypted credentials"
 
@@ -377,6 +378,14 @@ module Rails
       end
 
       public_task :report_implied_options
+
+      def check_package_manager
+        return unless bundle_install? && using_node? && !using_yarn?
+        return if package_manager_version
+
+        raise Thor::Error, "Could not find #{package_manager}. Install it or run with --skip-bundle."
+      end
+
       public_task :set_default_accessors!
       public_task :create_root
       public_task :target_rails_prerelease
@@ -603,6 +612,32 @@ module Rails
       public_task :apply_rails_template
       public_task :run_bundle
       public_task :add_bundler_platforms
+
+      def create_javascript_lockfile
+        return unless bundle_install? && using_node? && !using_yarn?
+
+        in_root do
+          check_for_conflicting_package_manager
+          # The JavaScript and CSS installers use the lockfile to choose a package manager.
+          unless File.exist?("package.json")
+            create_file "package.json", <<~JSON
+              {
+                "name": "app",
+                "private": true
+              }
+            JSON
+          end
+
+          unless File.exist?(package_lockfile)
+            install = using_npm? ? "npm install --package-lock-only" : "pnpm install --lockfile-only"
+            run "#{install} --ignore-scripts", abort_on_failure: true
+            unless File.exist?(package_lockfile)
+              raise Thor::Error, "#{package_manager} did not create #{package_lockfile} in the app. Configure it to write a lockfile in the app directory."
+            end
+          end
+        end
+      end
+
       public_task :run_javascript
       public_task :run_hotwire
       public_task :run_css
@@ -620,6 +655,13 @@ module Rails
     # :startdoc:
 
     private
+      def check_for_conflicting_package_manager
+        lockfiles = JsPackageManager::MANAGERS.except(package_manager).values.map { |config| config.fetch(:lockfile) }
+        if conflict = (lockfiles + %w(bun.lock bun.config.js)).find { |path| File.exist?(path) }
+          raise Thor::Error, "Cannot use #{package_manager} with existing #{conflict}. Choose the matching package manager or migrate the app first."
+        end
+      end
+
       def remove_new_framework_defaults?(target_version, current_version)
         Gem::Version.new(target_version.to_s) >= Gem::Version.new(current_version.to_s)
       end

@@ -38,9 +38,13 @@ RUN apt-get update -qq && \
 <% if using_node? -%>
 # Install JavaScript dependencies
 ARG NODE_VERSION=<%= node_version %>
+<% if using_yarn? -%>
 ARG YARN_VERSION=<%= dockerfile_yarn_version %>
+<% elsif using_pnpm? -%>
+ARG PNPM_VERSION=<%= package_manager_version || "latest" %>
+<% end -%>
 ENV PATH=/usr/local/node/bin:$PATH
-<% if yarn_through_corepack? -%>
+<% if using_yarn? && yarn_through_corepack? -%>
 RUN curl -sL https://github.com/nodenv/node-build/archive/master.tar.gz | tar xz -C /tmp/ && \
     /tmp/node-build-master/bin/node-build "${NODE_VERSION}" /usr/local/node && \
     rm -rf /tmp/node-build-master
@@ -48,7 +52,11 @@ RUN corepack enable && yarn set version $YARN_VERSION
 <% else -%>
 RUN curl -sL https://github.com/nodenv/node-build/archive/master.tar.gz | tar xz -C /tmp/ && \
     /tmp/node-build-master/bin/node-build "${NODE_VERSION}" /usr/local/node && \
+<% if using_yarn? -%>
     npm install -g yarn@$YARN_VERSION && \
+<% elsif using_pnpm? -%>
+    npm install -g pnpm@$PNPM_VERSION && \
+<% end -%>
     rm -rf /tmp/node-build-master
 <% end -%>
 
@@ -69,16 +77,14 @@ RUN bundle install && \
     # -j 1 disable parallel compilation to avoid a QEMU bug: https://github.com/rails/bootsnap/issues/495
     bundle exec bootsnap precompile -j 1 --gemfile<% end %>
 
-<% if using_node? -%>
+<% if using_js_runtime? -%>
 # Install node modules
-COPY package.json yarn.lock ./
+COPY package.json <%= using_bun? ? "bun.lock*" : package_lockfile %><%= " pnpm-workspace.yaml*" if using_pnpm? %> ./
+<% if using_yarn? -%>
 RUN yarn install --<%= yarn_through_corepack? ? "immutable" : "frozen-lockfile" %>
-
+<% else -%>
+RUN <%= package_install_command %>
 <% end -%>
-<% if using_bun? -%>
-# Install node modules
-COPY package.json bun.lock* ./
-RUN bun install --frozen-lockfile
 
 <% end -%>
 # Copy application code
@@ -97,7 +103,11 @@ RUN bundle exec bootsnap precompile -j 1 app/ lib/
 <% end -%>
 <% unless options.api? || skip_asset_pipeline? -%>
 # Precompiling assets for production without requiring secret RAILS_MASTER_KEY
-<% if using_node? || using_bun? -%>
+<% if using_node? && !using_yarn? -%>
+# Reuse the node modules installed above, including development dependencies.
+RUN SKIP_YARN_INSTALL=1 SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile && \
+    rm -rf node_modules
+<% elsif using_node? || using_bun? -%>
 RUN SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile && \
     rm -rf node_modules
 <% else -%>

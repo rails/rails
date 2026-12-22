@@ -167,10 +167,10 @@ a number of bundlers such as [ESBuild](https://esbuild.github.io/),
 `jsbundling-rails` requires a JavaScript runtime. For all bundlers
 except Bun, you'll need Node.js. For Bun, you'll just
 need to install that as it is both a JavaScript runtime and a bundler.
-`jsbundling-rails` will automatically detect the JavaScript bundler, so
-you may use alternatives such as Yarn without additional configuration.
+For bundlers that use Node.js, Rails uses Yarn by default. You can choose npm
+or pnpm when creating the application.
 
-### Installing Node.js and Yarn
+### Installing Node.js and a Package Manager
 
 Find the installation instructions on the
 [Node.js website](https://nodejs.org/en/download/) and verify it’s installed
@@ -189,6 +189,9 @@ installed using:
 $ yarn --version
 1.22.19
 ```
+
+npm comes with Node.js. To use pnpm instead, follow the
+[pnpm installation instructions](https://pnpm.io/installation).
 
 ### Installing Bun
 
@@ -212,6 +215,16 @@ $ rails new my_new_app -j esbuild
 ```bash
 $ rails new my_new_app --javascript=esbuild
 ```
+
+To choose a different package manager for an application that uses Node.js for
+JavaScript or CSS bundling, pass `--package-manager`:
+
+```bash
+$ rails new my_new_app --javascript=esbuild --package-manager=pnpm
+```
+
+This option has no effect when the application does not use Node.js, including
+when using Bun.
 
 Add the `jsbundling-rails` gem in an existing Rails app using:
 
@@ -310,7 +323,7 @@ $ bun add ahoy.js
 See the [Bun documentation](https://bun.com/docs/pm/cli/install) for more
 information.
 
-For all other bundlers, use Yarn to manage your dependencies:
+For other bundlers, use your application's package manager. For example, with Yarn:
 
 ```bash
 $ yarn add ahoy.js
