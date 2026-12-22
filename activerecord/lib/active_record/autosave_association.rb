@@ -30,6 +30,11 @@ module ActiveRecord
   #
   # Child records are validated unless `:validate` is `false`.
   #
+  # They're validated along with the parent, before any of them is saved. If two new
+  # ones have the same value for an attribute with a uniqueness validation, `valid?`
+  # returns `true`, but the second one is refused when it's about to be inserted, and
+  # then `save` returns `false`.
+  #
   # \Callbacks
   # ----------
   #
@@ -301,6 +306,7 @@ module ActiveRecord
     def initialize_dup(other) # :nodoc:
       super
       @_already_called = nil
+      @_save_progress = nil
     end
 
     def validating_belongs_to_for?(association)
@@ -313,10 +319,62 @@ module ActiveRecord
       @autosaving_belongs_to_for[association]
     end
 
+    # Runs the block, which saves the record as a part of another save. `progress` is what
+    # that save has done since its validation: the tables that it has got to, how to put
+    # back the records that it has destroyed, and whether it has refused a new one.
+    def with_save_progress(progress) # :nodoc:
+      previous_progress, @_save_progress = @_save_progress, progress
+      yield
+    ensure
+      @_save_progress = previous_progress
+    end
+
     private
       def init_internals
         super
         @_already_called = nil
+        @_save_progress = nil
+      end
+
+      # Autosaved records are validated along with the parent, before any of them is saved.
+      # When a new one is inserted, its value can have been taken by another one that was
+      # written to the same table since then.
+      def create_or_update(validate: true, context: nil, **)
+        progress = @_save_progress
+        progress ||= { tables: Set.new, undo: [], refused: false } unless validate == false || context
+        return super unless progress
+
+        table = self.class.table_name
+        if validate == false && new_record? && progress[:tables].include?(table) && !run_uniqueness_validations!
+          progress[:refused] = true
+          progress[:undo].each(&:call)
+          return false
+        end
+
+        progress[:tables] << table
+        with_save_progress(progress) { super }
+      end
+
+      # Runs the uniqueness validations again, and no other one. Returns whether they pass.
+      def run_uniqueness_validations!
+        current_context, errors_size = validation_context, errors.size
+        context_for_validation.context = default_validation_context
+        environment = ActiveSupport::Callbacks::Filters::Environment.new(self, false, nil)
+
+        _validate_callbacks.each do |callback|
+          callback.compiled.call(environment) if callback.filter.is_a?(Validations::UniquenessValidator)
+        end
+
+        errors.size == errors_size
+      ensure
+        context_for_validation.context = current_context
+      end
+
+      # Runs the block when this save is rolled back because a record was refused. The
+      # records that it has destroyed are in the database again, still marked for
+      # destruction, and the block puts them back in their association.
+      def put_back_if_refused(&block)
+        @_save_progress[:undo] << -> { self.class.current_transaction.after_rollback(&block) } if @_save_progress
       end
 
       def _call_non_cyclic(name, association_name, method)
@@ -439,6 +497,22 @@ module ActiveRecord
         errors.any?
       end
 
+      # Runs the block, which saves an associated record as a part of this save. If the
+      # record is refused, its errors are applied to the parent, `self`, with its index in
+      # `target`: the association before this save destroyed some of its records.
+      def save_record_for_autosave(association, record, target = nil, &block)
+        autosave = association.options[:autosave]
+        progress = @_save_progress unless autosave && !association.reflection.validate?
+        saved = record.with_save_progress(progress, &block)
+
+        if !saved && autosave && progress&.fetch(:refused) && !equal?(record)
+          errors.objects.concat(record.errors.map { |error| Associations::NestedError.new(association, error, target) })
+          errors.uniq!
+        end
+
+        saved
+      end
+
       # Is used as an around_save callback to check while saving a collection
       # association whether or not the parent was a new record before saving.
       def around_save_collection_association
@@ -471,9 +545,16 @@ module ActiveRecord
 
           if records = associated_records_to_validate_or_save(association, new_record_before_save, autosave)
             if autosave
+              target = association.target
               records_to_destroy = records.select(&:marked_for_destruction?)
               records_to_destroy.each { |record| association.destroy(record) }
               records -= records_to_destroy
+
+              put_back_if_refused do
+                (records_to_destroy.reject(&:destroyed?) - association.target).each do |record|
+                  association.target.insert([target.index(record), association.target.size].min, record)
+                end
+              end
             end
 
             # Saving a record may save its siblings through another association,
@@ -495,9 +576,9 @@ module ActiveRecord
 
               if autosave != false && (new_record_before_save || record.new_record?)
                 if autosave
-                  saved = association.insert_record(record, false)
+                  saved = save_record_for_autosave(association, record, target) { association.insert_record(record, false) }
                 elsif !reflection.nested?
-                  association_saved = association.insert_record(record)
+                  association_saved = save_record_for_autosave(association, record) { association.insert_record(record) }
 
                   if reflection.validate?
                     errors.add(reflection.name) unless association_saved
@@ -505,7 +586,7 @@ module ActiveRecord
                   end
                 end
               elsif autosave
-                saved = record.save(validate: false)
+                saved = save_record_for_autosave(association, record, target) { record.save(validate: false) }
               end
 
               raise(RecordInvalid.new(association.owner)) unless saved
@@ -542,7 +623,7 @@ module ActiveRecord
           return if inverse_association && record.autosaving_belongs_to_for?(inverse_association)
 
           was_new_record = record.new_record?
-          saved = record.save(validate: !autosave)
+          saved = save_record_for_autosave(association, record) { record.save(validate: !autosave) }
 
           # Without `:autosave`, a record that could not be inserted is skipped.
           # But if it failed after the insert, the owner has to fail as well to
@@ -571,13 +652,14 @@ module ActiveRecord
           if autosave && record.marked_for_destruction?
             association.association_route(record).clear_reference(self, fixed_values: false)
             record.destroy
+            put_back_if_refused { association.writer(record) unless record.destroyed? }
           elsif autosave != false
             was_new_record = record.new_record?
             saved = if was_new_record || (autosave && record.changed_for_autosave?)
               begin
                 @autosaving_belongs_to_for ||= {}
                 @autosaving_belongs_to_for[association] = true
-                record.save(validate: !autosave)
+                save_record_for_autosave(association, record) { record.save(validate: !autosave) }
               ensure
                 @autosaving_belongs_to_for[association] = false
               end

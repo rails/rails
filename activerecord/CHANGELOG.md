@@ -1,3 +1,35 @@
+*   Fix uniqueness validations of records saved through
+    `accepts_nested_attributes_for` or an association with `autosave: true`.
+
+    These records are all validated before the first one is saved, so two new
+    records with the same value were both valid. They were saved as duplicates,
+    or raised `ActiveRecord::RecordNotUnique` when the database has a unique
+    index. Now the uniqueness validations of a new record run again before it's
+    saved, if the same save has already got to its table:
+
+    ```ruby
+    class Project < ActiveRecord::Base
+      has_many :tasks
+      accepts_nested_attributes_for :tasks
+    end
+
+    class Task < ActiveRecord::Base
+      validates :name, uniqueness: { scope: :project_id }
+    end
+
+    project = Project.new(tasks_attributes: [{ name: "Paint" }, { name: "Paint" }])
+    project.save
+    # Before: => true
+    # After:  => false
+
+    project.errors.full_messages
+    # => ["Tasks name has already been taken"]
+    ```
+
+    Fixes #20676.
+
+    *Marcello Costagliola*
+
 *   Add a `limits_per_record` option to apply an association scope's
     `limit`/`offset` to each record's own associated records.
 

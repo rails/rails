@@ -5,10 +5,11 @@
 module ActiveRecord
   module Associations
     class NestedError < ::ActiveModel::NestedError
-      def initialize(association, inner_error)
+      def initialize(association, inner_error, target = nil)
         @base = association.owner
         @association = association
         @inner_error = inner_error
+        @target = target || association.target
         super(@base, inner_error, { attribute: compute_attribute(inner_error) })
       end
 
@@ -37,7 +38,7 @@ module ActiveRecord
         def ordered_records
           case index_errors_setting
           when true # default is association order
-            association.target
+            @target
           when :nested_attributes_order
             association.nested_attributes_target
           end
