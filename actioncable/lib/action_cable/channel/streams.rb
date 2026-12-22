@@ -102,7 +102,7 @@ module ActionCable
         # Build a stream handler by wrapping the user-provided callback with a decoder
         # or defaulting to a JSON-decoding retransmitter.
         handler = build_stream_handler(broadcasting, callback || block, coder: coder)
-        streams[broadcasting] = handler
+        (streams[broadcasting] ||= []) << handler
 
         pubsub.subscribe(broadcasting, handler, lambda do
           ensure_confirmation_sent
@@ -125,9 +125,9 @@ module ActionCable
       def stop_stream_from(broadcasting)
         broadcasting = String(broadcasting)
 
-        callback = streams.delete(broadcasting)
-        if callback
-          pubsub.unsubscribe(broadcasting, callback)
+        callbacks = streams.delete(broadcasting)
+        if callbacks
+          callbacks.each { |callback| pubsub.unsubscribe(broadcasting, callback) }
           logger.info "#{self.class.name} stopped streaming from #{broadcasting}"
         end
       end
@@ -139,8 +139,8 @@ module ActionCable
 
       # Unsubscribes all streams associated with this channel from the pubsub queue.
       def stop_all_streams
-        streams.each do |broadcasting, callback|
-          pubsub.unsubscribe broadcasting, callback
+        streams.each do |broadcasting, callbacks|
+          callbacks.each { |callback| pubsub.unsubscribe broadcasting, callback }
           logger.info "#{self.class.name} stopped streaming from #{broadcasting}"
         end.clear
       end
