@@ -29,6 +29,15 @@ module Arel
         assert_equal "", @visitor.accept(node, Collectors::SQLString.new).value
       end
 
+      test "Nodes::Or should group long lists of conditions" do
+        id = Table.new(name: :users)[:id]
+        conditions = Array.new(250) { |i| id.eq(i) }
+        groups = conditions.each_slice(100).map { |nodes| "(#{nodes.map { |node| compile(node) }.join(" OR ")})" }
+
+        assert_equal groups.first.delete("()"), compile(Nodes::Or.new(conditions.first(100)))
+        assert_equal groups.join(" OR "), compile(Nodes::Or.new(conditions))
+      end
+
       test "Nodes::IsNotDistinctFrom should construct a valid generic SQL statement" do
         test = Table.new(name: :users)[:name].is_not_distinct_from "Aaron Patterson"
         assert_like %{

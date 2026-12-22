@@ -2164,7 +2164,43 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal book, Cpk::Order.eager_load(:book).find_by(id: order.id).book
   end
 
+  test "eager loading has_many with limit and offset with cpk" do
+    books = create_cpk_books_with_chapters
+    relation = Cpk::Book.where(author_id: [900, 901]).eager_load(:chapters).order(:author_id, :id)
+
+    assert_equal books.first(4), relation.limit(4).to_a
+    assert_equal books.last(2), relation.limit(4).offset(4).to_a
+    assert_equal 2, relation.limit(4).first.chapters.size
+    assert_equal 4, relation.limit(4).count
+  end
+
+  test "eager loading has_many with limit with cpk matches ids of the same author in one list" do
+    create_cpk_books_with_chapters
+    relation = Cpk::Book.where(author_id: [900, 901]).eager_load(:chapters).order(:author_id, :id)
+
+    assert_equal 0, capture_sql { relation.limit(3).to_a }.last.scan(" OR ").size
+    assert_equal 1, capture_sql { relation.limit(6).to_a }.last.scan(" OR ").size
+  end
+
+  test "updating and deleting eager loaded has_many with limit with cpk" do
+    create_cpk_books_with_chapters
+    books = Cpk::Book.where(author_id: [900, 901])
+
+    assert_equal 5, books.eager_load(:chapters).limit(5).update_all(title: "updated")
+    assert_equal 5, books.where(title: "updated").count
+    assert_equal 5, books.eager_load(:chapters).limit(5).delete_all
+    assert_equal 1, books.count
+  end
+
   private
+    def create_cpk_books_with_chapters
+      [[900, 1], [900, 2], [900, 3], [901, 1], [901, 2], [901, 3]].each_with_index.map do |id, index|
+        book = Cpk::Book.create!(id: id)
+        2.times { |i| Cpk::Chapter.create!(id: [id.first, 9000 + index * 2 + i], book: book) }
+        book
+      end
+    end
+
     def find_all_ordered(klass, include = nil)
       klass.order("#{klass.table_name}.#{klass.primary_key}").includes(include).to_a
     end

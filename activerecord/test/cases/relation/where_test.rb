@@ -141,6 +141,13 @@ module ActiveRecord
       assert_empty Cpk::Book.where([:author_id, :id] => [[1, 4], [3, 2]])
     end
 
+    def test_where_with_tuple_syntax_and_lists_in_more_than_1000_tuples
+      book = Cpk::Book.create!(id: [1, 2])
+      tuples = Array.new(1_100) { |i| [10_000 + i, [1, 2]] } << [1, [2, 3]]
+
+      assert_equal [book], Cpk::Book.where(Cpk::Book.primary_key => tuples)
+    end
+
     def test_where_with_tuple_syntax_and_composite_records
       book_one = Cpk::Book.create!(id: [1, 2])
       book_two = Cpk::Book.create!(id: [3, 4])

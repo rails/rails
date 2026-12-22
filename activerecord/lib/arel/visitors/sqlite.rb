@@ -3,6 +3,12 @@
 module Arel # :nodoc: all
   module Visitors
     class SQLite < Arel::Visitors::ToSql
+      # SQLite rejects expressions deeper than 1,000 levels by default, and each
+      # `OR` adds a level. When split into groups, only the number of groups and
+      # the size of one group add up, so keep both far below the limit.
+      MAX_OR_CHAIN = 100
+      private_constant :MAX_OR_CHAIN
+
       private
         def visit_Arel_Nodes_UpdateStatement(o, collector)
           collector.retryable = false
@@ -47,6 +53,13 @@ module Arel # :nodoc: all
           collector = visit o.relation, collector
           collector << " AS "
           collector << quote_table_name(o.name)
+        end
+
+        def visit_Arel_Nodes_Or(o, collector)
+          return super if o.children.size <= MAX_OR_CHAIN
+
+          groups = o.children.each_slice(MAX_OR_CHAIN).map { |nodes| Nodes::Grouping.new(Nodes::Or.new(nodes)) }
+          visit Nodes::Or.new(groups), collector
         end
 
         # Locks are not supported in SQLite
