@@ -9,6 +9,7 @@ module ActionMailer
     include AbstractController::Collector
     attr_reader :responses
 
+    #: (ActionView::LookupContext) { () -> String } -> void
     def initialize(context, &block)
       @context = context
       @responses = []

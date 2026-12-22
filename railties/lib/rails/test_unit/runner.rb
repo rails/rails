@@ -10,6 +10,7 @@ require "rails/test_unit/test_parser"
 module Rails
   module TestUnit
     class InvalidTestError < ArgumentError
+      #: (String, String) -> void
       def initialize(path, suggestion)
         super(<<~MESSAGE.rstrip)
           Could not load test file: #{path}.

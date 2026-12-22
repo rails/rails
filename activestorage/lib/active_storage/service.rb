@@ -152,6 +152,7 @@ module ActiveStorage
       {}
     end
 
+    #: () -> boolish
     def public?
       @public
     end

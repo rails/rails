@@ -253,6 +253,11 @@ if SERVICE_CONFIGURATIONS[:s3]
       assert_raises(ActiveStorage::IntegrityError, "Digest type invalid_digest is not supported") { build_service(default_digest_type: :invalid_digest) }
     end
 
+    test "default digest type can be a string, case-insensitively" do
+      assert_equal :sha256, build_service(default_digest_type: "sha256").default_digest_type
+      assert_equal :sha256, build_service(default_digest_type: "SHA256").default_digest_type
+    end
+
     private
       def build_service(configuration)
         ActiveStorage::Service.configure :s3, SERVICE_CONFIGURATIONS.deep_merge(s3: configuration)
