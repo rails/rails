@@ -1,3 +1,23 @@
+*   Run `has_many` add callbacks when a record is added through its inverse
+    `belongs_to` association.
+
+    With `has_many_inversing` enabled, assigning or building the owner from the
+    `belongs_to` side adds the record to the owner's `has_many` target, but
+    the `before_add` and `after_add` callbacks were skipped:
+
+    ```ruby
+    class Bar < ActiveRecord::Base
+      has_many :foos, inverse_of: :bar, after_add: :track
+    end
+
+    Foo.new(bar: bar) # now calls `Bar#track`, like `bar.foos.build` does
+    ```
+
+    Setting the inverse of a record loaded from the database still doesn't run
+    them.
+
+    *Irvan Eksa Mahendra*
+
 *   Add a `limits_per_record` option to apply an association scope's
     `limit`/`offset` to each record's own associated records.
 
