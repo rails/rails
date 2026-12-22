@@ -98,7 +98,9 @@ module ActiveRecord
           def through_scope_filters_source?
             !reflection.options[:disable_joins] &&
               through_reflection.klass.table_name != klass.table_name &&
-              !reflection_scope.where_clause.empty? && !source_query_filters?
+              through_reflection.klass.connection_specification_name == klass.connection_specification_name &&
+              !reflection_scope.where_clause.empty? &&
+              !source_query_filters?
           end
 
         private
