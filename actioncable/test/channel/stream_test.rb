@@ -456,6 +456,8 @@ module ActionCable::StreamTests
         -> message do
           self.class.received << message
           handler.(message)
+        rescue JSON::ParserError
+          transmit({ "recovered" => true })
         end
       end
   end
@@ -488,7 +490,7 @@ module ActionCable::StreamTests
 
   class FailingTransmitChannel < ActionCable::Channel::Base
     def subscribed
-      stream_from "failing_transmit"
+      stream_from params.fetch(:broadcasting, "failing_transmit")
     end
 
     private
@@ -646,21 +648,23 @@ module ActionCable::StreamTests
     end
 
     test "broadcasts to the default handler are encoded once per channel identifier" do
-      run_in_eventmachine do
-        open_connection
-        receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
-        wait_for_async
+      @server = TestServer.new(subscription_adapter: ActionCable::SubscriptionAdapter::Inline)
+      open_connection
+      other_socket = TestSocket.new
+      other_connection = Connection.new(server, other_socket)
+      receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
+      receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {}, connection: other_connection)
 
-        assert_not_called socket, :transmit do
-          server.broadcast "main_room", { foo: "bar" }
-          wait_for_async
-        end
+      message = { "foo" => "bar" }
+      expected = { "identifier" => { channel: MultiChatChannel.name }.to_json, "message" => message }
+      payload = message.to_json
 
-        assert_equal(
-          { "identifier" => { channel: MultiChatChannel.name }.to_json, "message" => { "foo" => "bar" } },
-          socket.last_transmission
-        )
+      assert_called ActiveSupport::JSON, :encode, returns: expected.to_json do
+        server.pubsub.broadcast "main_room", payload
       end
+
+      assert_equal expected, socket.last_transmission
+      assert_equal expected, other_socket.last_transmission
     end
 
     test "broadcasts to the default handler emit transmit.action_cable for each subscriber" do
@@ -756,6 +760,41 @@ module ActionCable::StreamTests
       end
 
       assert_equal({ "foo" => "bar" }, socket.last_transmission.fetch("message"))
+    end
+
+    test "a stream_handler override can rescue errors from the default handler" do
+      @server = TestServer.new(subscription_adapter: ActionCable::SubscriptionAdapter::Inline)
+
+      log = log_of_connection do
+        receive(command: "subscribe", channel: WrappedStreamHandlerChannel.name, identifiers: {})
+        server.pubsub.broadcast "main_room", "{not json"
+      end
+
+      assert_equal({ "recovered" => true }, socket.last_transmission.fetch("message"))
+      assert_not_includes log, "There was an exception"
+    end
+
+    test "an inline broadcast reaches later subscribers after a default handler raises" do
+      @server = TestServer.new(subscription_adapter: ActionCable::SubscriptionAdapter::Inline)
+
+      log = log_of_connection do
+        receive(command: "subscribe", channel: FailingTransmitChannel.name, identifiers: { broadcasting: "main_room" })
+        receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
+        server.broadcast "main_room", { foo: "bar" }
+      end
+
+      assert_includes log, "There was an exception - RuntimeError(Could not transmit)"
+      assert_equal({ "foo" => "bar" }, socket.last_transmission.fetch("message"))
+    end
+
+    test "an inline broadcast does not swallow Interrupt" do
+      @server = TestServer.new(subscription_adapter: ActionCable::SubscriptionAdapter::Inline)
+      open_connection
+      receive(command: "subscribe", channel: MultiChatChannel.name, identifiers: {})
+
+      socket.stub(:raw_transmit, ->(_message) { raise Interrupt }) do
+        assert_raises(Interrupt) { server.broadcast "main_room", { foo: "bar" } }
+      end
     end
 
     test "user handler receives a plain String broadcast from an adapter without SubscriberMap" do

@@ -162,23 +162,29 @@ module ActionCable
           @_streams ||= {}
         end
 
-        # Always wrap the outermost handler to invoke the user handler on the worker
-        # pool rather than blocking the event loop. The other handlers run where the
-        # adapter calls them, where nothing reports what they raise, so they log it
-        # as the worker pool does.
         def build_stream_handler(broadcasting, user_handler, coder: nil)
           handler = stream_handler(broadcasting, user_handler, coder: coder)
 
           if user_handler
+            # Run user callbacks on the worker pool rather than blocking the adapter.
             -> message do
               connection.perform_work handler, :call, message
             end
-          elsif handler.is_a?(SubscriptionAdapter::SubscriberMap::BroadcastSubscriber)
-            # It logs its own exceptions, as the adapter has to be given this object.
-            handler
           else
-            -> message do
-              log_stream_exceptions { handler.(message) }
+            # Default handlers run where the adapter calls them. Log errors that
+            # make it past any application-provided handler decoration.
+            wrapped = -> message do
+              handler.call(message)
+            rescue StandardError => error
+              logger.error "There was an exception - #{error.class}(#{error.message})"
+              logger.error error.backtrace.join("\n")
+            end
+
+            if handler.is_a?(SubscriptionAdapter::SubscriberMap::BroadcastSubscriber)
+              # Keep sharing the encoded broadcast across subscribers.
+              SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new(&wrapped)
+            else
+              wrapped
             end
           end
         end
@@ -214,19 +220,10 @@ module ActionCable
           via = "streamed from #{broadcasting}"
 
           SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new do |message|
-            log_stream_exceptions do
-              instrument_transmit(message.decoded, via) do
-                connection.raw_transmit message.encoded_for(@identifier)
-              end
+            instrument_transmit(message.decoded, via) do
+              connection.raw_transmit message.encoded_for(@identifier)
             end
           end
-        end
-
-        def log_stream_exceptions
-          yield
-        rescue Exception => e
-          logger.error "There was an exception - #{e.class}(#{e.message})"
-          logger.error e.backtrace.join("\n")
         end
 
         def stream_decoder(handler = nil, coder:)
