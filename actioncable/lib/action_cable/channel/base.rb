@@ -176,6 +176,7 @@ module ActionCable
         @subscription_confirmation_sent = nil
         @subscription_confirmation_claimed = Concurrent::AtomicBoolean.new
         @unsubscribed = false
+        @streams_mutex = Mutex.new
 
         delegate_connection_identifiers
       end

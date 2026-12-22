@@ -88,18 +88,35 @@ module ActionCable
 
         broadcasting = String(broadcasting)
 
-        # Don't send the confirmation until pubsub#subscribe is successful
-        defer_subscription_confirmation!
-
         # Build a stream handler by wrapping the user-provided callback with a decoder
         # or defaulting to a JSON-decoding retransmitter.
         handler = worker_pool_stream_handler(broadcasting, callback || block, coder: coder)
-        streams[broadcasting] = handler
 
-        connection.server.event_loop.post do
+        @streams_mutex.synchronize do
+          return if unsubscribed?
+
+          # Don't send the confirmation until pubsub#subscribe is successful
+          defer_subscription_confirmation!
+          (streams[broadcasting] ||= []) << handler
+        end
+
+        event_loop = connection.server.event_loop
+        event_loop.post do
+          unless stream_active?(broadcasting, handler)
+            ensure_confirmation_sent unless unsubscribed?
+            next
+          end
+
           pubsub.subscribe(broadcasting, handler, lambda do
-            ensure_confirmation_sent
-            logger.info "#{self.class.name} is streaming from #{broadcasting}"
+            if stream_active?(broadcasting, handler)
+              ensure_confirmation_sent
+              logger.info "#{self.class.name} is streaming from #{broadcasting}"
+            else
+              # The adapter may have added this handler after it was stopped. Don't
+              # unsubscribe inside the callback, which may hold the adapter's lock.
+              event_loop.post { pubsub.unsubscribe(broadcasting, handler) }
+              ensure_confirmation_sent unless unsubscribed?
+            end
           end)
         end
       end
@@ -117,9 +134,9 @@ module ActionCable
 
       # Unsubscribes streams from the named `broadcasting`.
       def stop_stream_from(broadcasting)
-        callback = streams.delete(broadcasting)
-        if callback
-          pubsub.unsubscribe(broadcasting, callback)
+        callbacks = @streams_mutex.synchronize { streams.delete(broadcasting) }
+        if callbacks
+          callbacks.each { |callback| pubsub.unsubscribe(broadcasting, callback) }
           logger.info "#{self.class.name} stopped streaming from #{broadcasting}"
         end
       end
@@ -131,8 +148,12 @@ module ActionCable
 
       # Unsubscribes all streams associated with this channel from the pubsub queue.
       def stop_all_streams
-        streams.each do |broadcasting, callback|
-          pubsub.unsubscribe broadcasting, callback
+        stopped_streams = @streams_mutex.synchronize do
+          streams.tap { @_streams = {} }
+        end
+
+        stopped_streams.each do |broadcasting, callbacks|
+          callbacks.each { |callback| pubsub.unsubscribe broadcasting, callback }
           logger.info "#{self.class.name} stopped streaming from #{broadcasting}"
         end.clear
       end
@@ -152,6 +173,10 @@ module ActionCable
 
         def streams
           @_streams ||= {}
+        end
+
+        def stream_active?(broadcasting, handler)
+          @streams_mutex.synchronize { streams[broadcasting]&.include?(handler) }
         end
 
         # Always wrap the outermost handler to invoke the user handler on the worker
