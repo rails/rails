@@ -11,6 +11,7 @@ class Rails::Command::DevcontainerTest < ActiveSupport::TestCase
   test "generates devcontainer for default app with solid gems" do
     build_app
 
+    require "bootsnap"
     require "solid_cable"
     require "solid_queue"
 
@@ -31,6 +32,9 @@ class Rails::Command::DevcontainerTest < ActiveSupport::TestCase
     assert_match "system_test: true", output
     assert_match "node: false", output
     assert_match "kamal: false", output
+    assert_match "bootsnap: true", output
+
+    assert_match %("target": "${containerWorkspaceFolder}/tmp/cache"), read_file(".devcontainer/devcontainer.json")
 
     assert_compose_file do |content|
       assert_equal "app_template", content["name"]
@@ -65,6 +69,17 @@ class Rails::Command::DevcontainerTest < ActiveSupport::TestCase
     output = rails "devcontainer"
 
     assert_match "redis: true", output
+  end
+
+  test "generates dev container for app without Bootsnap" do
+    build_app
+    remove_from_file app_path("config/boot.rb"), 'require "bootsnap/setup".*'
+
+    output = rails "devcontainer"
+
+    assert_match "bootsnap: false", output
+
+    assert_no_match "tmp/cache", read_file(".devcontainer/devcontainer.json")
   end
 
   test "generates dev container for using mysql2 app" do

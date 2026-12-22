@@ -330,6 +330,30 @@ module Rails
         end
       end
 
+      def test_bootsnap_option_default
+        run_generator ["--no-skip-bootsnap"]
+
+        assert_devcontainer_json_file do |devcontainer_json|
+          mount = devcontainer_json["mounts"].sole
+
+          assert_equal "volume", mount["type"]
+          assert_equal "${devcontainerId}-tmp-cache", mount["source"]
+          assert_equal "${containerWorkspaceFolder}/tmp/cache", mount["target"]
+          assert_equal "mkdir -p tmp/cache || exit 0", devcontainer_json["initializeCommand"]
+          assert_equal "sudo chown -R vscode tmp/cache && bin/setup --skip-server", devcontainer_json["postCreateCommand"]
+        end
+      end
+
+      def test_bootsnap_option_skip
+        run_generator ["--skip-bootsnap"]
+
+        assert_devcontainer_json_file do |devcontainer_json|
+          assert_nil devcontainer_json["mounts"]
+          assert_nil devcontainer_json["initializeCommand"]
+          assert_equal "bin/setup --skip-server", devcontainer_json["postCreateCommand"]
+        end
+      end
+
       def test_system_test_option_default
         copy_application_system_test_case
 

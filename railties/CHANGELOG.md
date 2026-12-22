@@ -5,6 +5,15 @@
 
     *David Lowenfels*
 
+*   Keep Bootsnap's cache in a volume in dev containers.
+
+    `rails new --devcontainer` and `bin/rails devcontainer` now mount a volume at
+    the application's `tmp/cache` when it uses Bootsnap. The application's folder
+    is slow to read when Docker Desktop shares it from Windows, and every boot
+    reads more than a thousand files from the cache.
+
+    *Marcello Costagliola*
+
 *   Apply the `shared` section of `config/database.yml` to environments left empty.
 
     An environment with no value, such as `development:`, now gets the

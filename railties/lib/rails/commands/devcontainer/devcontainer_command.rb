@@ -29,6 +29,7 @@ module Rails
             system_test: File.exist?("test/application_system_test_case.rb"),
             node: File.exist?(".node-version"),
             kamal: File.exist?("config/deploy.yml"),
+            bootsnap: !!defined?(Bootsnap),
           }
         end
 

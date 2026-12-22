@@ -32,6 +32,9 @@ module Rails
       class_option :kamal, type: :boolean, default: true,
                     desc: "Include configuration for Kamal"
 
+      class_option :bootsnap, type: :boolean, default: true,
+                    desc: "Include configuration for Bootsnap"
+
       class_option :skip_solid, type: :boolean, default: nil,
                     desc: "Skip Solid Cache, Queue, and Cable setup"
 
@@ -132,6 +135,7 @@ module Rails
           @mounts = []
 
           @mounts << local_rails_mount if options[:dev]
+          @mounts << tmp_cache_mount if options[:bootsnap]
 
           @mounts
         end
@@ -162,6 +166,21 @@ module Rails
             source: Rails::Generators::RAILS_DEV_PATH,
             target: Rails::Generators::RAILS_DEV_PATH
           }
+        end
+
+        # Bootsnap reads its cache at every boot, and the application's folder is slow to read when Docker Desktop
+        # shares it from Windows. `devcontainerId` is different for each folder on the host.
+        def tmp_cache_mount
+          {
+            type: "volume",
+            source: "${devcontainerId}-tmp-cache",
+            target: "${containerWorkspaceFolder}/tmp/cache"
+          }
+        end
+
+        def post_create_command
+          # Docker creates the volume as root, and it outlives a container that was connected to as root.
+          [("sudo chown -R vscode tmp/cache" if options[:bootsnap]), "bin/setup --skip-server"].compact.join(" && ")
         end
 
         def system_test_configuration
