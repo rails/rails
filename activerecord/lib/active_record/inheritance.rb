@@ -250,7 +250,13 @@ module ActiveRecord
       #
       #: () -> String
       def polymorphic_name
-        class_name = descends_from_active_record? ? name : base_class.name
+        class_name = if base_class == self || table_name == base_class.table_name
+          base_class.name
+        elsif descends_from_active_record?
+          name
+        else
+          base_class.name
+        end
         store_full_class_name ? class_name : class_name.demodulize
       end
 

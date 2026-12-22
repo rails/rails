@@ -784,6 +784,14 @@ class PolymorphicNameTest < ActiveRecord::TestCase
     self.abstract_class = true
   end
 
+  class Staff < ActiveRecord::Base
+    self.table_name = "humans"
+  end
+
+  class Guard < Staff
+    self.table_name = "humans"
+  end
+
   def test_polymorphic_name_uses_base_class_for_sti_subclasses
     assert_equal "PolymorphicNameTest::Firm", Firm.polymorphic_name
     assert_equal "PolymorphicNameTest::Firm", Startup.polymorphic_name
@@ -791,6 +799,10 @@ class PolymorphicNameTest < ActiveRecord::TestCase
 
   def test_polymorphic_name_uses_own_class_when_subclass_is_not_sti
     assert_equal "PolymorphicNameTest::Organization", Organization.polymorphic_name
+  end
+
+  def test_polymorphic_name_uses_base_class_for_same_table_subclass_without_sti_column
+    assert_equal "PolymorphicNameTest::Staff", Guard.polymorphic_name
   end
 
   def test_polymorphic_name_for_abstract_class
