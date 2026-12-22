@@ -45,9 +45,6 @@ class PostgresqlHstoreTest < ActiveRecord::PostgreSQLTestCase
     assert_not @connection.extension_enabled?("hstore")
     @connection.enable_extension "hstore"
     assert @connection.extension_enabled?("hstore")
-  ensure
-    # Restore column(s) dropped by `drop extension hstore cascade;`
-    load_schema
   end
 
   def test_column
@@ -149,7 +146,7 @@ class PostgresqlHstoreTest < ActiveRecord::PostgreSQLTestCase
     assert_equal "GMT", x.timezone
 
     payload = YAML.dump(x)
-    y = YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(payload) : YAML.load(payload)
+    y = YAML.unsafe_load(payload)
     assert_equal "fr", y.language
     assert_equal "GMT", y.timezone
   end

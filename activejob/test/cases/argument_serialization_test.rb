@@ -8,8 +8,10 @@ require "active_support/core_ext/hash/indifferent_access"
 require "active_support/core_ext/integer/time"
 require "active_support/duration"
 require "jobs/kwargs_job"
+require "jobs/mixed_arguments_job"
 require "jobs/arguments_round_trip_job"
-require "support/stubs/strong_parameters"
+require "active_support/core_ext/string/output_safety"
+require "active_support/testing/ractors_assertions"
 
 class ArgumentSerializationTest < ActiveSupport::TestCase
   module ModuleArgument
@@ -17,11 +19,6 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
   end
 
   class ClassArgument; end
-
-  class MyClassWithPermitted
-    def self.permitted?
-    end
-  end
 
   class MyString < String
   end
@@ -111,22 +108,6 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
 
   test "should maintain string and symbol keys" do
     assert_arguments_roundtrip([a: 1, "b" => 2])
-  end
-
-  test "serialize a ActionController::Parameters" do
-    ActiveJob::Serializers.add_serializers ActiveJob::Serializers::ActionControllerParametersSerializer
-
-    parameters = Parameters.new(a: 1)
-
-    assert_equal(
-      { "a" => 1, "_aj_hash_with_indifferent_access" => true },
-      ActiveJob::Arguments.serialize([parameters]).first
-    )
-  end
-
-  # Regression test to #48561
-  test "serialize a class with permitted? defined" do
-    assert_arguments_unchanged MyClassWithPermitted
   end
 
   test "serialize a String subclass object" do
@@ -222,6 +203,35 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
     assert_equal 2.years, duration + 1.year
   end
 
+  test "should maintain a functional duration with a BigDecimal value through JSON" do
+    [BigDecimal("1.5").seconds, BigDecimal("2").days, 1.day * BigDecimal("1.5") + 1.month].each do |duration|
+      serialized = ActiveJob::Arguments.serialize([duration])
+      deserialized = ActiveJob::Arguments.deserialize(JSON.load(JSON.dump(serialized))).first
+
+      assert_equal duration, deserialized
+      assert_instance_of BigDecimal, deserialized.value
+      assert_equal duration.parts, deserialized.parts
+      assert_equal duration + 1.second, deserialized + 1.second
+    end
+  end
+
+  test "should serialize the value of durations the way older versions read it" do
+    assert_equal 86400, ActiveJob::Arguments.serialize([1.day]).first["value"]
+    assert_equal 1.5, ActiveJob::Arguments.serialize([1.5.seconds]).first["value"]
+    assert_equal BigDecimal("129600").to_s, ActiveJob::Arguments.serialize([BigDecimal("1.5").days]).first["value"]
+  end
+
+  test "should deserialize a duration with a BigDecimal value enqueued by older versions" do
+    serialized = ActiveJob::Arguments.serialize([BigDecimal("1.5").days]).first
+
+    [BigDecimal("129600"), "129600.0", "0.1296e6"].each do |value|
+      duration = ActiveJob::Arguments.deserialize([serialized.merge("value" => value)]).first
+
+      assert_equal BigDecimal("129600"), duration.value
+      assert_equal 1.5.days + 1.hour, duration + 1.hour
+    end
+  end
+
   test "should disallow non-string/symbol hash keys" do
     assert_raises ActiveJob::SerializationError do
       ActiveJob::Arguments.serialize [ { 1 => 2 } ]
@@ -259,11 +269,139 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
     assert_equal "Job with argument: 2", JobBuffer.last_value
   end
 
+  test "serializes keyword arguments as the last argument, marked apart from a positional Hash" do
+    assert_equal(
+      [1, { "keyword" => 2, "_aj_ruby2_keywords" => ["keyword"] }],
+      MixedArgumentsJob.new(1, keyword: 2).serialize["arguments"]
+    )
+    assert_equal(
+      [{ "keyword" => 2, "_aj_symbol_keys" => ["keyword"] }],
+      MixedArgumentsJob.new({ keyword: 2 }).serialize["arguments"]
+    )
+  end
+
+  test "keeps keyword arguments as the last of arguments" do
+    assert_equal [1, { keyword: 2 }], MixedArgumentsJob.new(1, keyword: 2).arguments
+    assert_equal [1, { keyword: 2 }], ActiveJob::Arguments.deserialize(MixedArgumentsJob.new(1, keyword: 2).serialize["arguments"])
+  end
+
+  test "performs a deserialized job with its keyword arguments as keywords" do
+    ActiveJob::Base.deserialize(MixedArgumentsJob.new(1, keyword: 2).serialize).perform_now
+    assert_equal [1, 2], JobBuffer.last_value
+
+    ActiveJob::Base.deserialize(KwargsJob.new(argument: 2).serialize).perform_now
+    assert_equal "Job with argument: 2", JobBuffer.last_value
+  end
+
+  test "performs a deserialized job with a positional Hash as a positional argument" do
+    ActiveJob::Base.deserialize(MixedArgumentsJob.new({ keyword: 2 }).serialize).perform_now
+    assert_equal [{ keyword: 2 }, nil], JobBuffer.last_value
+  end
+
+  test "deserializes the keyword arguments of a job enqueued by an older release as keywords" do
+    arguments = ActiveJob::Arguments.deserialize([1, { "keyword" => 2, "_aj_ruby2_keywords" => ["keyword"] }])
+
+    assert_equal [1, { keyword: 2 }], arguments
+    assert_kind_of ActiveJob::Arguments::KeywordArguments, arguments.last
+    assert_equal [{ keyword: 2 }, [1]], [arguments.extract_options!, arguments]
+    assert_not_kind_of ActiveJob::Arguments::KeywordArguments, ActiveJob::Arguments.deserialize([{ "keyword" => 2, "_aj_symbol_keys" => ["keyword"] }]).last
+  end
+
   test "raises a friendly SerializationError for records without ids" do
     err = assert_raises ActiveJob::SerializationError do
       ActiveJob::Arguments.serialize [Person.new(nil)]
     end
     assert_match "Unable to serialize Person without an id.", err.message
+  end
+
+  test "wraps a missing record referenced by a Global ID in a DeserializationError::RecordNotFound" do
+    serialized = ActiveJob::Arguments.serialize [Person.new(404)]
+
+    error = assert_raises ActiveJob::DeserializationError::RecordNotFound do
+      ActiveJob::Arguments.deserialize serialized
+    end
+    assert_kind_of ActiveJob::DeserializationError, error
+    assert_instance_of GlobalID::Locator::RecordNotFound, error.cause
+  end
+
+  test "wraps other errors raised during deserialization in a plain DeserializationError" do
+    serialized = ActiveJob::Arguments.serialize [Person.new(500)]
+
+    error = assert_raises ActiveJob::DeserializationError do
+      ActiveJob::Arguments.deserialize serialized
+    end
+    assert_instance_of ActiveJob::DeserializationError, error
+    assert_instance_of GlobalID::Locator::RecordUnavailable, error.cause
+  end
+
+  test "preserves a missing record error raised by a nested serializer" do
+    serialized = ActiveJob::Arguments.serialize([Person.new(404)..])
+
+    error = assert_raises ActiveJob::DeserializationError::RecordNotFound do
+      ActiveJob::Arguments.deserialize(serialized)
+    end
+    assert_instance_of GlobalID::Locator::RecordNotFound, error.cause
+  end
+
+  test "preserves the original cause of a nested serializer failure" do
+    serialized = ActiveJob::Arguments.serialize([Person.new(500)..])
+
+    error = assert_raises ActiveJob::DeserializationError do
+      ActiveJob::Arguments.deserialize(serialized)
+    end
+    assert_instance_of ActiveJob::DeserializationError, error
+    assert_instance_of GlobalID::Locator::RecordUnavailable, error.cause
+  end
+
+  test "locates an Array of records referenced by Global IDs together" do
+    people = [Person.new(1), Person.new(2), Person.new(1)]
+    deserialized = ActiveJob::Arguments.deserialize(ActiveJob::Arguments.serialize([people])).first
+
+    assert_equal people, deserialized
+    assert_same deserialized.first, deserialized.last
+  end
+
+  test "deserializes an Array mixing records and other values" do
+    assert_arguments_unchanged [Person.new(1), 2, Person.new(3)]
+  end
+
+  test "wraps a missing record in an Array of records in a DeserializationError::RecordNotFound" do
+    serialized = ActiveJob::Arguments.serialize [[Person.new(1), Person.new(404)]]
+
+    error = assert_raises ActiveJob::DeserializationError::RecordNotFound do
+      ActiveJob::Arguments.deserialize serialized
+    end
+    assert_instance_of GlobalID::Locator::RecordNotFound, error.cause
+  end
+
+  test "wraps other errors raised while locating an Array of records in a plain DeserializationError" do
+    serialized = ActiveJob::Arguments.serialize [[Person.new(1), Person.new(500)]]
+
+    error = assert_raises ActiveJob::DeserializationError do
+      ActiveJob::Arguments.deserialize serialized
+    end
+    assert_instance_of ActiveJob::DeserializationError, error
+    assert_instance_of GlobalID::Locator::RecordUnavailable, error.cause
+    assert_instance_of RuntimeError, error.cause.cause
+    assert_equal "Connection error", error.cause.cause.message
+  end
+
+  class RactorTest < ActiveSupport::TestCase
+    include ActiveSupport::Testing::Isolation
+    include ActiveSupport::Testing::RactorsAssertions
+
+    test "arguments are serialized and deserialized from a non-main Ractor" do
+      ActiveSupport::Ractors.with(unshareable_proc_action: :raise) { ActiveJob::Serializers.make_shareable! }
+
+      arguments = [
+        :a, 1.day, BigDecimal(5), Date.new(2001, 2, 3), Time.utc(2002, 10, 31, 2, 2, 2), DateTime.new(2001, 2, 3, 4, 5, 6), 1..5,
+        ClassArgument, { a: 1, "b" => 2 }, { "c" => 3 }.with_indifferent_access, "d".html_safe,
+      ]
+      round_tripped = on_ractor(arguments) do |arguments|
+        ActiveJob::Arguments.deserialize(ActiveJob::Arguments.serialize(arguments))
+      end
+      assert_equal arguments, round_tripped
+    end
   end
 
   private

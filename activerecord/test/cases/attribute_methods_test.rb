@@ -20,6 +20,8 @@ require "models/book_identifier"
 class AttributeMethodsTest < ActiveRecord::TestCase
   include InTimeZone
 
+  skip_under_ractor_proxy :"test_time_zone-aware_custom_attributes"
+
   class EpochTimestamp < ActiveRecord::Type::DateTime
     def deserialize(time_or_int)
       Time.at(time_or_int).utc if time_or_int
@@ -41,18 +43,58 @@ class AttributeMethodsTest < ActiveRecord::TestCase
   end
 
   teardown do
-    ActiveRecord::Base.send(:attribute_method_patterns).clear
-    ActiveRecord::Base.send(:attribute_method_patterns).concat(@old_matchers)
+    ActiveRecord::Base.attribute_method_patterns = @old_matchers
   end
 
-  test "#id_value alias is defined if id column exist" do
+  test "#id_value reader and writer are defined without alias resolution if id column exist" do
     new_topic_model = Class.new(ActiveRecord::Base) do
       self.table_name = "topics"
     end
 
     new_topic_model.define_attribute_methods
     assert_includes new_topic_model.attribute_names, "id"
+    assert new_topic_model.method_defined?(:id_value)
+    assert new_topic_model.method_defined?(:id_value=)
+    assert_equal "id", new_topic_model.attribute_aliases["id_value"]
+    assert_not new_topic_model.include?(ActiveRecord::AttributeMethods::AliasResolution)
+  end
+
+  test "#id_value alias is defined if id column exist for a CPK model" do
+    new_book_model = Class.new(ActiveRecord::Base) do
+      self.table_name = "cpk_books"
+    end
+
+    new_book_model.define_attribute_methods
+    assert_includes new_book_model.attribute_aliases, "id_value"
+    assert new_book_model.include?(ActiveRecord::AttributeMethods::AliasResolution)
+  end
+
+  test "#id_value alias is defined when the primary key becomes composite" do
+    new_topic_model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+    end
+
+    new_topic_model.define_attribute_methods
+    new_topic_model.primary_key = [:id, :title]
+
+    new_topic_model.define_attribute_methods
     assert_includes new_topic_model.attribute_aliases, "id_value"
+    assert_equal 1, new_topic_model.where(id_value: 1).count
+  end
+
+  test "#id_value alias does not accumulate duplicates when table_name is reassigned" do
+    klass = Class.new(ActiveRecord::Base)
+
+    klass.table_name = "cpk_books"
+    klass.define_attribute_methods
+
+    klass.table_name = "cpk_chapters"
+    klass.define_attribute_methods
+
+    klass.table_name = "cpk_books"
+    klass.define_attribute_methods
+
+    assert_equal ["id_value"], klass.send(:aliases_by_attribute_name)["id"]
   end
 
   test "#id_value alias is not defined if id_value column exist" do
@@ -70,6 +112,32 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     topic = Topic.create(id: 123_456, title: "title").becomes(TitlePrimaryKeyTopic)
 
     assert_equal(123_456, topic.id_value)
+  end
+
+  test "#id_value= writes the id column for a model without a composite primary key" do
+    topic = Topic.new(title: "title")
+    topic.id_value = 123_456
+    topic.save!
+
+    assert_equal 123_456, topic.id
+    assert_equal "title", Topic.find(123_456).title
+  end
+
+  test "#id_value= writes the id column when the primary key is not id" do
+    title_keyed_topic = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.primary_key = :title
+    end
+    topic = title_keyed_topic.new(title: "title")
+    topic.id_value = 123_456
+
+    assert_equal 123_456, topic.id_value
+    assert_equal "title", topic.id
+  end
+
+  test "where(id_value:) queries the id column for a model without a composite primary key" do
+    assert_equal [topics(:second)], Topic.where(id_value: topics(:second).id).to_a
+    assert_equal [topics(:second).id], Topic.where(id_value: topics(:second).id).pluck(:id_value)
   end
 
   test "aliasing `id` attribute allows reading the column value for a CPK model" do
@@ -151,6 +219,15 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert t.attribute_present?("written_on")
     assert_not t.attribute_present?("content")
     assert_not t.attribute_present?("author_name")
+  end
+
+  test "query_attribute accepts the attribute name as a string or a symbol" do
+    topic = Topic.new(title: "hello there!", author_name: nil)
+
+    assert_true topic.query_attribute(:title)
+    assert_true topic.query_attribute("title")
+    assert_false topic.query_attribute(:author_name)
+    assert_false topic.query_attribute("author_name")
   end
 
   test "attribute_present with booleans" do
@@ -312,6 +389,35 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_equal topic.attributes, db_attributes
   end
 
+  test "attributes_for_database follows column order for attributes assigned on a new record" do
+    topic = Topic.new(content: "content", title: "title", author_name: "David")
+
+    assert_equal Topic.column_names, topic.attributes_for_database.keys
+    assert_equal Topic.column_names, topic.attributes_before_type_cast.keys
+    assert_equal Topic.column_names, Topic.instantiate(topic.attributes_for_database).attributes.keys
+  end
+
+  test "attributes_for_database serializes the attributes the record had when it was called" do
+    topic = Topic.new(title: "title", author_name: "David")
+    title = Object.new
+    title.define_singleton_method(:to_s) { topic.author_name = "Mary"; "title" }
+    topic.title = title
+
+    assert_equal "David", topic.attributes_for_database["author_name"]
+    assert_equal "Mary", topic.author_name
+  end
+
+  test "attributes_before_type_cast returns the attributes the record had when it was called" do
+    topic = nil
+    klass = Class.new(Topic) do
+      attribute :title, default: -> { topic.author_name = "Mary"; "title" }
+    end
+    topic = klass.new(author_name: "David")
+
+    assert_equal "David", topic.attributes_before_type_cast["author_name"]
+    assert_equal "Mary", topic.author_name
+  end
+
   test "read attributes after type cast on a date" do
     tz = "Pacific Time (US & Canada)"
 
@@ -459,8 +565,75 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_raises(ActiveModel::MissingAttributeError, match: /attribute 'developer' for Computer/) do
       computer[:developer]
     end
+    assert_raises(ActiveModel::MissingAttributeError, match: /attribute 'system' for Computer/) do
+      computer.system
+    end
     assert_nothing_raised { computer[:extendedWarranty] }
     assert_nothing_raised { computer[:no_column_exists] }
+  end
+
+  test "generated reader raises from the caller when the attribute isn't selected" do
+    topic = Topic.select(:id).first
+
+    line = __LINE__ + 2
+    error = assert_raises(ActiveModel::MissingAttributeError, match: "missing attribute 'title' for Topic") do
+      topic.title
+    end
+
+    assert_includes error.backtrace.find { |frame| frame.start_with?(__FILE__) }, "#{__FILE__}:#{line}:in"
+  end
+
+  test "generated reader preserves a missing attribute error raised by the type" do
+    type = Class.new(ActiveRecord::Type::String) do
+      def deserialize(value)
+        raise ActiveModel::MissingAttributeError, "raised by the type" unless value.nil?
+        super
+      end
+    end.new
+
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      attribute :title, type
+    end
+
+    record = model.instantiate("title" => "Hello")
+    error = assert_raises(ActiveModel::MissingAttributeError) { record.title }
+    assert_equal "raised by the type", error.message
+  end
+
+  test "read_attr reads attributes and aliased attributes by String name" do
+    topic = Topic.new(title: "Don't change the topic")
+
+    assert_equal "Don't change the topic", topic.read_attr("title")
+    assert_equal "Don't change the topic", topic.read_attr("heading")
+    assert_nil topic.read_attr("no_column_exists")
+  end
+
+  test "read_attr returns nil when the attribute isn't selected" do
+    computer = Computer.select(:id, :extendedWarranty).first
+
+    assert_nil computer.read_attr("developer")
+    assert_equal computer.extendedWarranty, computer.read_attr("extendedWarranty")
+  end
+
+  test "internal readers preserve a missing attribute error raised by the type" do
+    type = Class.new(ActiveRecord::Type::String) do
+      def deserialize(value)
+        raise ActiveModel::MissingAttributeError, "raised by the type" unless value.nil?
+        super
+      end
+    end.new
+
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      attribute :title, type
+      alias_attribute :heading, :title
+    end
+
+    record = model.instantiate("title" => "Hello")
+    assert_raises(ActiveModel::MissingAttributeError, match: "raised by the type") { record.read_attr("title") }
+    assert_raises(ActiveModel::MissingAttributeError, match: "raised by the type") { record.read_attr("heading") }
+    assert_raises(ActiveModel::MissingAttributeError, match: "raised by the type") { record._read_attribute("title") }
   end
 
   test "read_attribute when false" do
@@ -545,10 +718,10 @@ class AttributeMethodsTest < ActiveRecord::TestCase
 
   test "string attribute predicate" do
     [nil, "", " "].each do |value|
-      assert_equal false, Topic.new(author_name: value).author_name?
+      assert_false Topic.new(author_name: value).author_name?
     end
 
-    assert_equal true, Topic.new(author_name: "Name").author_name?
+    assert_true Topic.new(author_name: "Name").author_name?
 
     ActiveModel::Type::Boolean::FALSE_VALUES.each do |value|
       assert_predicate Topic.new(author_name: value), :author_name?
@@ -557,20 +730,20 @@ class AttributeMethodsTest < ActiveRecord::TestCase
 
   test "number attribute predicate" do
     [nil, 0, "0"].each do |value|
-      assert_equal false, Developer.new(salary: value).salary?
+      assert_false Developer.new(salary: value).salary?
     end
 
-    assert_equal true, Developer.new(salary: 1).salary?
-    assert_equal true, Developer.new(salary: "1").salary?
+    assert_true Developer.new(salary: 1).salary?
+    assert_true Developer.new(salary: "1").salary?
   end
 
   test "boolean attribute predicate" do
     [nil, "", false, "false", "f", 0].each do |value|
-      assert_equal false, Topic.new(approved: value).approved?
+      assert_false Topic.new(approved: value).approved?
     end
 
     [true, "true", "1", 1].each do |value|
-      assert_equal true, Topic.new(approved: value).approved?
+      assert_true Topic.new(approved: value).approved?
     end
   end
 
@@ -883,7 +1056,7 @@ class AttributeMethodsTest < ActiveRecord::TestCase
       record = Topic.new(id: 1)
       record.written_on = "Jan 01 00:00:00 2014"
       payload = YAML.dump(record)
-      assert_equal record, YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(payload) : YAML.load(payload)
+      assert_equal record, YAML.unsafe_load(payload)
     end
   ensure
     # NOTE: Reset column info because global topics
@@ -1124,16 +1297,11 @@ class AttributeMethodsTest < ActiveRecord::TestCase
 
     topic = topic_class.new(title: "New topic")
     assert_equal("New topic", topic.subject_to_be_undefined)
-    assert_equal true, topic_class.method_defined?(:subject_to_be_undefined)
     topic_class.undefine_attribute_methods
-    assert_equal false, topic_class.method_defined?(:subject_to_be_undefined)
 
-    topic.subject_to_be_undefined
-    assert_equal true, topic_class.method_defined?(:subject_to_be_undefined)
-
-    topic_class.undefine_attribute_methods
-    assert_equal true, topic.respond_to?(:subject_to_be_undefined)
-    assert_equal true, topic_class.method_defined?(:subject_to_be_undefined)
+    assert_raises(NoMethodError, match: /undefined method [`']subject_to_be_undefined'/) do
+      topic.subject_to_be_undefined
+    end
   end
 
   test "#define_attribute_methods brings back undefined aliases" do
@@ -1147,11 +1315,11 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_equal("New topic", topic.title_alias_to_be_undefined)
     topic_class.undefine_attribute_methods
 
-    assert_equal false, topic_class.method_defined?(:title_alias_to_be_undefined)
+    assert_false topic_class.method_defined?(:title_alias_to_be_undefined)
 
     topic_class.define_attribute_methods
 
-    assert_equal true, topic_class.method_defined?(:title_alias_to_be_undefined)
+    assert_true topic_class.method_defined?(:title_alias_to_be_undefined)
     assert_equal "New topic", topic.title_alias_to_be_undefined
   end
 
@@ -1182,58 +1350,22 @@ class AttributeMethodsTest < ActiveRecord::TestCase
 
   test "define_attribute_method works with both symbol and string" do
     klass = Class.new(ActiveRecord::Base)
-    klass.table_name = "foo"
+    klass.table_name = "topics"
 
-    assert_nothing_raised { klass.define_attribute_method(:foo) }
-    assert_nothing_raised { klass.define_attribute_method("bar") }
+    assert_nothing_raised { klass.define_attribute_method(:title) }
+    assert_nothing_raised { klass.define_attribute_method("content") }
+
+    topic = klass.new(title: "a", content: "b")
+    assert_equal "a", topic.title
+    assert_equal "b", topic.content
   end
 
-  test "#method_missing define methods on the fly in a thread safe way" do
-    topic_class = Class.new(ActiveRecord::Base) do
-      self.table_name = "topics"
-    end
+  test "define_attribute_method raises for a name that isn't an attribute" do
+    klass = Class.new(ActiveRecord::Base)
+    klass.table_name = "topics"
 
-    topic = topic_class.new(title: "New topic")
-    topic_class.undefine_attribute_methods
-    def topic.method_missing(...)
-      sleep 0.1 # required to cause a race condition
-      super
-    end
-
-    threads = 5.times.map do
-      Thread.new do
-        assert_equal "New topic", topic.title
-      end
-    end
-    threads.each(&:join)
-  ensure
-    threads&.each(&:kill)
-  end
-
-  test "#method_missing define methods on the fly in a thread safe way, even when decorated" do
-    topic_class = Class.new(ActiveRecord::Base) do
-      self.table_name = "topics"
-
-      def title
-        "title:#{super}"
-      end
-    end
-
-    topic = topic_class.new(title: "New topic")
-    topic_class.undefine_attribute_methods
-    def topic.method_missing(...)
-      sleep 0.1 # required to cause a race condition
-      super
-    end
-
-    threads = 5.times.map do
-      Thread.new do
-        assert_equal "title:New topic", topic.title
-      end
-    end
-    threads.each(&:join)
-  ensure
-    threads&.each(&:kill)
+    error = assert_raises(ArgumentError) { klass.define_attribute_method(:not_an_attribute) }
+    assert_match(/no attribute `not_an_attribute`/, error.message)
   end
 
   test "read_attribute with nil should not asplode" do
@@ -1399,6 +1531,26 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_equal("hey", obj.subject)
   end
 
+  test "#alias_attribute added to a parent can be queried on a subclass that defined its own alias first" do
+    parent = Class.new(ActiveRecord::Base) { self.table_name = "customers" }
+    child = Class.new(parent) { alias_attribute :street, :address_street }
+    parent.alias_attribute :full_name, :name
+
+    customer = child.create!(name: "Aliased")
+    assert_equal [customer], child.where(full_name: "Aliased").to_a
+    assert_equal "Aliased", customer.full_name
+  end
+
+  test "#alias_attribute added to an abstract class can be queried on a model whose attribute methods were generated first" do
+    parent = Class.new(ActiveRecord::Base) { self.abstract_class = true }
+    child = Class.new(parent) { self.table_name = "customers" }
+    child.define_attribute_methods
+    parent.alias_attribute :full_name, :name
+
+    customer = child.create!(name: "Aliased")
+    assert_equal [customer], child.where(full_name: "Aliased").to_a
+  end
+
   test "aliases to the same attribute name do not conflict with each other" do
     first_model_object = ToBeLoadedFirst.new(author_name: "author 1")
     assert_equal("author 1", first_model_object.subject)
@@ -1506,6 +1658,40 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_equal 123_456, object.id_value
   end
 
+  test "#alias_attribute on an abstract class reads the right slot in each subclass" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.abstract_class = true
+      alias_attribute :heading, :title
+    end
+    topic_class = Class.new(superclass) { self.table_name = "topics" }
+    post_class = Class.new(superclass) { self.table_name = "posts" }
+    assert_not_equal topic_class.columns_hash["title"].slot, post_class.columns_hash["title"].slot
+
+    assert_equal "a topic", topic_class.new(title: "a topic").heading
+    assert_equal "a post", post_class.new(title: "a post", body: "").heading
+  end
+
+  test "#alias_attribute on an abstract class after a subclass generated its methods" do
+    superclass = Class.new(ActiveRecord::Base) { self.abstract_class = true }
+    subclass = Class.new(superclass) { self.table_name = "topics" }
+    subclass.new.title
+
+    superclass.alias_attribute :heading, :title
+
+    assert_equal "hey", subclass.new(title: "hey").heading
+  end
+
+  test "#alias_attribute on an abstract class skips subclasses without the attribute" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.abstract_class = true
+      alias_attribute :heading, :title
+    end
+    subclass = Class.new(superclass) { self.table_name = "authors" }
+
+    assert_nothing_raised { subclass.define_attribute_methods }
+    assert_not_respond_to subclass.new, :heading
+  end
+
   test "#alias_attribute with an _in_database method issues raises an error" do
     class_with_generated_attribute_method_target = Class.new(ActiveRecord::Base) do
       def self.name
@@ -1596,6 +1782,235 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_equal "Text", comment.text
   end
 
+  test "STI subclasses use the attribute methods generated by their superclass" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+    end
+    subclass = Class.new(superclass) do
+      attribute :virtual_body, :string
+    end
+
+    comment = subclass.build(body: "Text", virtual_body: "Virtual")
+    comment.changes_applied
+    comment.body = "Changed"
+
+    assert_equal "Changed", comment.body
+    assert_equal "Text", comment.body_was
+    assert_equal "Virtual", comment.virtual_body
+
+    generated = subclass.send(:generated_attribute_methods).instance_methods(false)
+    assert_not_includes generated, :body
+    assert_not_includes generated, :body_was
+    assert_includes generated, :virtual_body
+  end
+
+  test "STI subclasses regenerate their attribute methods after their superclass undefines its own" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+    end
+    subclass = Class.new(superclass)
+    subclass.define_attribute_methods
+
+    superclass.undefine_attribute_methods
+    assert_not_predicate subclass, :attribute_methods_generated?
+
+    assert_equal "Text", subclass.build(body: "Text").body
+    assert_predicate subclass, :attribute_methods_generated?
+  end
+
+  test "STI subclasses use their superclass's attribute methods once they no longer differ" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+    end
+    subclass = Class.new(superclass) do
+      attr_readonly :body
+    end
+    subclass.define_attribute_methods
+    assert_includes subclass.send(:generated_attribute_methods).instance_methods(false), :body=
+
+    superclass.attr_readonly :body
+    comment = subclass.create!(post_id: 1, body: "Text")
+
+    assert_not_includes subclass.send(:generated_attribute_methods).instance_methods(false), :body=
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { comment.body = "Changed" }
+    assert_equal "Text", comment.body
+  end
+
+  test "STI subclasses call the attribute methods their superclass overrides" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+
+      def body
+        super.upcase
+      end
+    end
+    subclass = Class.new(superclass) do
+      def post_id
+        super + 1
+      end
+    end
+
+    comment = subclass.build(body: "Text", post_id: 1)
+    assert_equal "TEXT", comment.body
+    assert_equal 2, comment.post_id
+    assert_equal 1, superclass.build(post_id: 1).post_id
+  end
+
+  test "STI subclasses that add attribute method patterns define their own attribute methods" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+    end
+    subclass = Class.new(superclass) do
+      attribute_method_suffix "_shouted"
+
+      private
+        def attribute_shouted(name)
+          _read_attribute(name).upcase
+        end
+    end
+
+    comment = subclass.build(body: "Text")
+    assert_equal "TEXT", comment.body_shouted
+    assert_equal "Text", comment.body
+    assert_not_respond_to superclass.build(body: "Text"), :body_shouted
+  end
+
+  test "a superclass keeps reading by slot for subclasses that only add attributes" do
+    superclass = Class.new(ActiveRecord::Base) { self.table_name = "comments" }
+    subclass = Class.new(superclass) { attribute :extra, :string }
+
+    comment = subclass.new(body: "Text", extra: "More")
+
+    assert_equal "Text", comment.body
+    assert_equal "More", comment.extra
+    assert_kind_of Hash, superclass.attribute_method_layout
+  end
+
+  test "STI subclasses define their own readers when their superclass reads attributes by name" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+    end
+    superclass.define_attribute_methods
+    superclass.attribute :extra, :string
+    superclass.define_attribute_methods
+    assert_equal false, superclass.attribute_method_layout
+
+    subclass = Class.new(superclass)
+    comment = subclass.build(body: "Text", extra: "More")
+
+    assert_equal "Text", comment.body
+    assert_equal "More", comment.extra
+    assert_includes subclass.send(:generated_attribute_methods).instance_methods(false), :body
+  end
+
+  test "attribute methods for different attributes at the same slot share their code" do
+    topic_class = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    post_class = Class.new(ActiveRecord::Base) { self.table_name = "posts" }
+    slot = topic_class.columns_hash["title"].slot
+    post_name = post_class.columns.find { |column| column.slot == slot }.name
+    assert_not_equal "title", post_name
+
+    topic = topic_class.new(title: "a topic")
+    post = post_class.new(title: "a post")
+
+    assert_equal [nil, "a topic"], topic.title_change
+    assert_equal [nil, "a post"], post.title_change
+    assert_nil post.public_send(:"#{post_name}_change")
+    assert_equal topic_class.instance_method(:title_change).original_name,
+      post_class.instance_method(:"#{post_name}_change").original_name
+  end
+
+  test "writers for different attributes at the same slot share their code" do
+    topic_class = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    post_class = Class.new(ActiveRecord::Base) { self.table_name = "posts" }
+    slot = topic_class.columns_hash["title"].slot
+    post_name = post_class.columns.find { |column| column.slot == slot }.name
+    assert_not_equal "title", post_name
+
+    topic = topic_class.new
+    topic.title = "a topic"
+    post = post_class.new
+    post.public_send(:"#{post_name}=", 1)
+
+    assert_equal "a topic", topic.title
+    assert_equal 1, post.public_send(post_name)
+    assert_predicate post, :"#{post_name}_changed?"
+    assert_not_predicate post, :title_changed?
+    assert_equal topic_class.instance_method(:title=).original_name,
+      post_class.instance_method(:"#{post_name}=").original_name
+  end
+
+  test "an alias of a generated writer writes the same attribute" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      define_attribute_methods
+      alias_method :original_title=, :title=
+    end
+
+    topic = klass.new
+    topic.original_title = "new"
+
+    assert_equal "new", topic.title
+  end
+
+  test "writers write the right attribute after the attribute layout changes" do
+    klass = Class.new(ActiveRecord::Base) { self.table_name = "comments" }
+    klass.define_attribute_methods
+    klass.attribute :extra, :string
+    klass.define_attribute_methods
+    assert_equal false, klass.attribute_method_layout
+
+    comment = klass.new
+    comment.body = "Text"
+    comment.extra = "More"
+
+    assert_equal "Text", comment.body
+    assert_equal "More", comment.extra
+  end
+
+  test "an alias of a generated attribute method reads the same attribute" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      define_attribute_methods
+      alias_method :original_title_was, :title_was
+    end
+
+    topic = klass.new(title: "old")
+    topic.changes_applied
+    topic.title = "new"
+
+    assert_equal "old", topic.original_title_was
+  end
+
+  test "attribute methods with the same pattern and different parameters at the same slot" do
+    without_value = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      attribute_method_affix prefix: "check_", suffix: "!", parameters: false
+      def check_attribute!(name) = [name]
+    end
+    with_value = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      attribute_method_affix prefix: "check_", suffix: "!", parameters: "value"
+      def check_attribute!(name, value) = [name, value]
+    end
+
+    assert_equal ["title"], without_value.new.check_title!
+    assert_equal ["title", 1], with_value.new.check_title!(1)
+  end
+
+  test "attribute methods read the right attribute after the attribute layout changes" do
+    klass = Class.new(ActiveRecord::Base) { self.table_name = "comments" }
+    klass.define_attribute_methods
+    klass.attribute :extra, :string
+    klass.define_attribute_methods
+    assert_equal false, klass.attribute_method_layout
+
+    comment = klass.new(body: "Text", extra: "More")
+
+    assert_equal [nil, "Text"], comment.body_change
+    assert_equal [nil, "More"], comment.extra_change
+  end
+
   test "#alias_attribute with a manually defined method raises an error" do
     class_with_aliased_manually_defined_method = Class.new(ActiveRecord::Base) do
       def self.name
@@ -1649,4 +2064,231 @@ class AttributeMethodsTest < ActiveRecord::TestCase
         end
       private_method
     end
+end
+
+class AttributeMethodsWithDifferentTablesTest < ActiveRecord::TestCase
+  # Creates tables, which only the main Ractor can do.
+  skip_under_ractor_proxy
+
+  self.use_transactional_tests = false
+
+  setup do
+    connection = ActiveRecord::Base.lease_connection
+    connection.create_table(:parents, force: true) { |t| t.string :title; t.string :body }
+    connection.create_table(:children, force: true) { |t| t.string :extra; t.string :other; t.string :title; t.string :body }
+  end
+
+  teardown do
+    connection = ActiveRecord::Base.lease_connection
+    connection.drop_table(:parents, if_exists: true)
+    connection.drop_table(:children, if_exists: true)
+  end
+
+  test "a superclass's overridden attribute methods use the right attribute for a subclass with a different layout" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      alias_attribute :headline, :title
+
+      def title
+        super
+      end
+
+      def title=(value)
+        super
+      end
+
+      def title_was
+        super
+      end
+
+      def title_changed?(**)
+        super
+      end
+
+      def title?
+        super
+      end
+
+      def title_before_type_cast
+        super
+      end
+
+      def restore_title!
+        super
+      end
+    end
+    subclass = Class.new(superclass) { self.table_name = "children" }
+
+    child = subclass.new(title: "old", extra: "Extra")
+    child.changes_applied
+    child.title = "new"
+
+    assert_equal "new", child.title
+    assert_equal "new", child.headline
+    assert_equal "old", child.title_was
+    assert_equal "old", child.headline_was
+    assert_predicate child, :title_changed?
+    assert_predicate child, :headline_changed?
+    assert_predicate child, :title?
+    assert_equal "new", child.title_before_type_cast
+    assert_equal "Extra", child.extra
+    assert_equal "Title", superclass.new(title: "Title").title
+
+    child.extra = "Changed"
+    child.restore_title!
+    assert_equal "old", child.title
+    assert_equal "Changed", child.extra
+  end
+
+  test "a superclass's writers switch to writing by name in place for a subclass with a different layout" do
+    superclass = Class.new(ActiveRecord::Base) { self.table_name = "parents" }
+    superclass.define_attribute_methods
+    writer = superclass.instance_method(:title=)
+    assert_match(/\A_slot_\d+=\z/, writer.original_name.to_s)
+
+    subclass = Class.new(superclass) { self.table_name = "children" }
+    subclass.define_attribute_methods
+    assert_equal false, superclass.attribute_method_layout
+
+    child = subclass.new
+    superclass.instance_method(:title=).bind_call(child, "Title")
+    child.extra = "Extra"
+
+    assert_equal "Title", child.title
+    assert_equal "Extra", child.extra
+    assert_no_match(/\A_slot_\d+=\z/, superclass.instance_method(:title=).original_name.to_s)
+  end
+
+  test "a superclass's overridden reader uses the right attribute for a subclass below an abstract class" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+
+      def title
+        super
+      end
+    end
+    abstract_class = Class.new(superclass) { self.abstract_class = true }
+    subclass = Class.new(abstract_class) { self.table_name = "children" }
+    other_subclass = Class.new(abstract_class) { self.table_name = "children" }
+
+    # Generated before its superclass
+    subclass.define_attribute_methods
+    assert_equal "Title", superclass.new(title: "Title").title
+    assert_equal "Title", subclass.new(title: "Title", extra: "Extra").title
+
+    # Generated after its superclass
+    assert_equal "Title", other_subclass.new(title: "Title", extra: "Extra").title
+  end
+
+  test "a superclass's attribute methods generated one at a time use the right attribute for a subclass below an abstract class" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      define_attribute_method :title
+
+      def title
+        super
+      end
+
+      def title=(value)
+        super
+      end
+    end
+    abstract_class = Class.new(superclass) { self.abstract_class = true }
+    subclass = Class.new(abstract_class) { self.table_name = "children" }
+    subclass.define_attribute_methods
+
+    child = subclass.new
+    child.title = "Title"
+    child.extra = "Extra"
+
+    assert_equal "Title", child.title
+    assert_equal "Title", child.read_attribute(:title)
+    assert_equal "Extra", child.read_attribute(:extra)
+  end
+
+  test "a superclass's overridden reader uses the right attribute after the superclass's columns changed" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      alias_attribute :headline, :title
+
+      def title
+        super
+      end
+    end
+    superclass.define_attribute_methods
+    superclass.ignored_columns = [:body]
+    subclass = Class.new(superclass) { self.table_name = "children" }
+
+    child = subclass.new(title: "Title", extra: "Extra")
+    assert_equal "Title", child.title
+    assert_equal "Title", child.headline
+    assert_equal [nil, "Title"], child.headline_change
+  end
+
+  test "a superclass's attribute methods generated one by one use the right attribute for a subclass after they were undefined" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      define_attribute_method :title
+      undefine_attribute_methods
+
+      def title_was
+        super
+      end
+    end
+    subclass = Class.new(superclass) { self.table_name = "children" }
+
+    child = subclass.new(title: "Title", extra: "Extra")
+    child.changes_applied
+    assert_equal "Title", child.title
+    assert_equal "Title", child.title_was
+  end
+
+  test "a superclass's attribute methods use the right attribute for a subclass whose columns changed" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+
+      def title_was
+        super
+      end
+    end
+    subclass = Class.new(superclass) { self.ignored_columns = [:title] }
+    subclass.new
+    subclass.ignored_columns = []
+    subclass.reset_column_information
+
+    record = subclass.new(title: "old")
+    record.changes_applied
+    record.title = "new"
+    assert_equal "old", record.title_was
+  end
+
+  test "a superclass's alias of a column it exposed after generating its methods uses the right attribute for a subclass" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      self.ignored_columns = [:body]
+    end
+    superclass.define_attribute_methods
+    superclass.ignored_columns = []
+    superclass.alias_attribute :contents, :body
+    subclass = Class.new(superclass) { self.table_name = "children" }
+
+    child = subclass.new(extra: "Extra", other: "Other", title: "Title", body: "Body")
+    assert_equal "Body", child.contents
+    assert_equal "Body", superclass.new(body: "Body").contents
+  end
+
+  test "a subclass with a different layout leaves the methods of its superclass's other subclasses alone" do
+    superclass = Class.new(ActiveRecord::Base) do
+      self.table_name = "parents"
+      alias_attribute :summary, :title
+    end
+    sibling = Class.new(superclass) { alias_attribute :summary, :body }
+    record = sibling.new(title: "Title", body: "Body")
+    assert_equal "Body", record.summary
+
+    Class.new(superclass) { self.table_name = "children" }.new
+
+    assert_equal "Body", record.summary
+    assert_includes sibling.send(:generated_attribute_methods).instance_methods(false), :summary
+  end
 end

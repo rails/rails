@@ -36,17 +36,7 @@ module Arel # :nodoc: all
           # Sqlite need to be built with the SQLITE_ENABLE_UPDATE_DELETE_LIMIT compile-time option
           # to support LIMIT/OFFSET/ORDER in UPDATE and DELETE statements.
           if o.key && has_join_sources?(o) && !has_group_by_and_having?(o) && !has_limit_or_offset_or_orders?(o)
-            # Join clauses cannot reference the target table, so alias the
-            # updated table, place the entire relation in the FROM clause, and
-            # add a self-join (which requires the primary key)
-            stmt = o.clone
-            stmt.relation, stmt.wheres = o.relation.clone, o.wheres.clone
-            stmt.relation.right = [stmt.relation.left, *stmt.relation.right]
-            stmt.relation.left = stmt.relation.left.alias("__active_record_update_alias")
-            Array.wrap(o.key).each do |key|
-              stmt.wheres << key.eq(stmt.relation.left[key.name])
-            end
-            stmt
+            prepare_update_statement_with_self_join(o)
           else
             super
           end
@@ -90,7 +80,7 @@ module Arel # :nodoc: all
           collector = if left.class == o.class
             infix_value_with_paren(left, collector, value, true)
           else
-            grouping_parentheses left, collector, false
+            visit left, collector
           end
 
           collector << value
@@ -99,7 +89,7 @@ module Arel # :nodoc: all
           collector = if right.class == o.class
             infix_value_with_paren(right, collector, value, true)
           else
-            grouping_parentheses right, collector, false
+            visit right, collector
           end
 
           collector << " )" unless suppress_parens

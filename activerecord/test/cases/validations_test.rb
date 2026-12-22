@@ -56,7 +56,7 @@ class ValidationsTest < ActiveRecord::TestCase
 
   def test_invalid_using_multiple_contexts
     r = WrongReply.new(title: "Wrong Create")
-    assert r.invalid?([:special_case, :create])
+    assert_true r.invalid?([:special_case, :create])
     assert_equal "Invalid", r.errors[:author_name].join
     assert_equal "is Wrong Create", r.errors[:title].join
   end
@@ -157,6 +157,20 @@ class ValidationsTest < ActiveRecord::TestCase
     klass.validates_acceptance_of(:approved)
     topic = klass.create("approved" => true)
     assert topic["approved"]
+  end
+
+  def test_validating_a_column_that_was_not_selected_raises
+    Topic.validates_presence_of :title
+    topic = Topic.select(:id, :content).first
+
+    assert_raises(ActiveModel::MissingAttributeError) { topic.valid? }
+  end
+
+  def test_errors_on_an_attribute_that_is_not_a_column
+    topic = Topic.select(:id).first
+    topic.errors.add(:foo_bar, :invalid)
+
+    assert_equal ["Foo bar is invalid"], topic.errors.full_messages
   end
 
   def test_validators

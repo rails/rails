@@ -644,7 +644,7 @@ class FilterTest < ActionController::TestCase
 
   def test_skipping_class_actions
     test_process(ClassController)
-    assert_equal true, @controller.instance_variable_get(:@ran_class_action)
+    assert_true @controller.instance_variable_get(:@ran_class_action)
 
     skipping_class_controller = Class.new(ClassController) do
       skip_before_action ConditionalClassFilter

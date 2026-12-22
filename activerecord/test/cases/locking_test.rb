@@ -28,6 +28,26 @@ class ReadonlyNameShip < Ship
   attr_readonly :name
 end
 
+class PersonWithAliasedLockVersion < ActiveRecord::Base
+  self.table_name = :people
+  alias_attribute :aliased_lock_version, :lock_version
+end
+
+class PersonWithLockVersionQueryConstraints < ActiveRecord::Base
+  self.table_name = :people
+  query_constraints :first_name, :lock_version
+end
+
+class PersonWithLockVersionInCompositePrimaryKey < ActiveRecord::Base
+  self.table_name = :people
+  self.primary_key = [:first_name, :lock_version]
+end
+
+class PersonWithLockVersionDefaultScope < ActiveRecord::Base
+  self.table_name = :people
+  default_scope -> { where(lock_version: 0) }, all_queries: true
+end
+
 class OptimisticLockingTest < ActiveRecord::TestCase
   fixtures :people, :legacy_things, :references, :string_key_objects, :peoples_treasures
 
@@ -39,6 +59,19 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     p1.save!
 
     assert_equal 1, p1.lock_version
+  end
+
+  def test_update_all_with_lock_column_set_through_an_alias
+    person = PersonWithAliasedLockVersion.create!(first_name: "aliased")
+    assert_equal 0, person.lock_version
+
+    # Setting the locking column through an alias must not also auto-increment
+    # it: two assignments to the same column would silently drop the value on
+    # SQLite/MySQL and raise on PostgreSQL.
+    affected = PersonWithAliasedLockVersion.where(id: person.id).update_all(aliased_lock_version: 10)
+
+    assert_equal 1, affected
+    assert_equal 10, person.reload.lock_version
   end
 
   def test_non_integer_lock_existing
@@ -69,7 +102,7 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_raise(ActiveRecord::StaleObjectError) { s2.destroy }
 
     assert s1.destroy
-    assert_predicate s1, :frozen?
+    assert_true s1.frozen?
     assert_predicate s1, :destroyed?
     assert_raises(ActiveRecord::RecordNotFound) { StringKeyObject.find("record1") }
   end
@@ -104,7 +137,7 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_raises(ActiveRecord::StaleObjectError) { p2.destroy }
 
     assert p1.destroy
-    assert_predicate p1, :frozen?
+    assert_true p1.frozen?
     assert_predicate p1, :destroyed?
     assert_raises(ActiveRecord::RecordNotFound) { Person.find(1) }
   end
@@ -163,6 +196,26 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_same error.record, p2
   end
 
+  def test_dup_resets_lock_version_after_checking_changes
+    person = Person.find(1)
+    person.update!(first_name: "anika2")
+    assert_not_predicate person, :changed?
+
+    copy = person.dup
+    assert_equal 0, copy.lock_version
+    assert_not_includes copy.changed, "lock_version"
+    assert_equal 1, person.lock_version
+  end
+
+  def test_dup_keeps_lock_version_change_of_original
+    person = Person.find(1)
+    person.lock_version = 5
+    assert_predicate person, :changed?
+
+    person.dup
+    assert_equal [0, 5], person.lock_version_change
+  end
+
   def test_lock_new_when_explicitly_passing_nil
     p1 = Person.new(first_name: "anika", lock_version: nil)
     p1.save!
@@ -197,6 +250,41 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     end
 
     assert_not_predicate stale_person, :saved_changes?
+  end
+
+  def test_preserve_lock_version_on_touch_skips_lock_version_bump
+    p1 = Person.find(1)
+    original_lock_version = p1.lock_version
+
+    travel 1.second do
+      ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch do
+        p1.touch
+      end
+    end
+
+    assert_equal original_lock_version, p1.lock_version
+    assert_equal original_lock_version, Person.find(1).lock_version
+    assert_equal ["updated_at"], p1.saved_changes.keys
+  end
+
+  def test_preserve_lock_version_on_touch_does_not_raise_on_stale_object
+    person = Person.create!(first_name: "Mehmet Emin")
+    stale_person = Person.find(person.id)
+    person.update!(gender: "M")
+
+    assert_nothing_raised do
+      ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch do
+        stale_person.touch
+      end
+    end
+  end
+
+  def test_preserve_lock_version_on_touch_only_affects_block_scope
+    p1 = Person.find(1)
+    ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch { p1.touch }
+    p1.touch
+
+    assert_equal 1, p1.lock_version
   end
 
   def test_update_with_dirty_primary_key
@@ -556,6 +644,121 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_nothing_raised { car.update(name: "herbie") }
   end
 
+  def test_increment_bang_with_stale_lock_version_still_increments_counter
+    first = Person.find(people(:michael).id)
+    second = Person.find(people(:michael).id)
+
+    first.increment!(:followers_count)
+    second.increment!(:followers_count)
+
+    assert_equal 3, Person.find(first.id).followers_count
+    assert_equal second.lock_version + 1, Person.find(first.id).lock_version
+    assert_raises(ActiveRecord::StaleObjectError) do
+      second.update!(first_name: "stale")
+    end
+  end
+
+  def test_decrement_bang_with_stale_lock_version_still_decrements_counter
+    first = Person.find(people(:michael).id)
+    second = Person.find(people(:michael).id)
+
+    first.decrement!(:followers_count)
+    second.decrement!(:followers_count)
+
+    assert_equal(-1, Person.find(first.id).followers_count)
+    assert_equal second.lock_version + 1, Person.find(first.id).lock_version
+    assert_raises(ActiveRecord::StaleObjectError) do
+      second.update!(first_name: "stale")
+    end
+  end
+
+  def test_increment_bang_keeps_lock_version_from_query_constraints
+    target = PersonWithLockVersionQueryConstraints.create!(first_name: "tenant", lock_version: 0)
+    other = PersonWithLockVersionQueryConstraints.create!(first_name: "tenant", lock_version: 5)
+
+    target.increment!(:followers_count)
+
+    assert_equal 1, Person.find(target.id).followers_count
+    assert_equal 0, Person.find(other.id).followers_count
+  end
+
+  def test_decrement_bang_keeps_lock_version_from_query_constraints
+    target = PersonWithLockVersionQueryConstraints.create!(first_name: "tenant", lock_version: 0)
+    other = PersonWithLockVersionQueryConstraints.create!(first_name: "tenant", lock_version: 5)
+
+    target.decrement!(:followers_count)
+
+    assert_equal(-1, Person.find(target.id).followers_count)
+    assert_equal 0, Person.find(other.id).followers_count
+  end
+
+  def test_increment_bang_keeps_lock_version_from_composite_primary_key
+    target = PersonWithLockVersionInCompositePrimaryKey.create!(first_name: "tenant", lock_version: 0)
+    PersonWithLockVersionInCompositePrimaryKey.create!(first_name: "tenant", lock_version: 5)
+
+    target.increment!(:followers_count)
+
+    assert_equal [1, 0], Person.where(first_name: "tenant").order(:lock_version).pluck(:followers_count)
+  end
+
+  def test_decrement_bang_keeps_lock_version_from_composite_primary_key
+    target = PersonWithLockVersionInCompositePrimaryKey.create!(first_name: "tenant", lock_version: 0)
+    PersonWithLockVersionInCompositePrimaryKey.create!(first_name: "tenant", lock_version: 5)
+
+    target.decrement!(:followers_count)
+
+    assert_equal [-1, 0], Person.where(first_name: "tenant").order(:lock_version).pluck(:followers_count)
+  end
+
+  def test_increment_bang_keeps_all_queries_default_scope_on_lock_version
+    person = PersonWithLockVersionDefaultScope.unscoped.create!(first_name: "outside", lock_version: 1)
+
+    person.increment!(:followers_count)
+
+    assert_equal 0, Person.find(person.id).followers_count
+    assert_equal 1, Person.find(person.id).lock_version
+  end
+
+  def test_decrement_bang_keeps_all_queries_default_scope_on_lock_version
+    person = PersonWithLockVersionDefaultScope.unscoped.create!(first_name: "outside", lock_version: 1)
+
+    person.decrement!(:followers_count)
+
+    assert_equal 0, Person.find(person.id).followers_count
+    assert_equal 1, Person.find(person.id).lock_version
+  end
+
+  def test_increment_bang_does_not_advance_in_memory_lock_version_when_no_rows_are_updated
+    person = PersonWithLockVersionDefaultScope.unscoped.create!(first_name: "outside", lock_version: 1)
+
+    person.increment!(:followers_count)
+
+    assert_equal 1, person.lock_version
+    assert_not_predicate person, :lock_version_changed?
+  end
+
+  def test_increment_bang_does_not_advance_in_memory_lock_version_when_query_constraints_do_not_match
+    person = PersonWithLockVersionQueryConstraints.create!(first_name: "tenant", lock_version: 0)
+    PersonWithLockVersionQueryConstraints.where(id: person.id).update_all(lock_version: 5)
+
+    person.increment!(:followers_count)
+
+    assert_equal 0, person.lock_version
+    assert_equal 0, Person.find(person.id).followers_count
+    assert_equal 5, Person.find(person.id).lock_version
+  end
+
+  def test_increment_bang_advances_in_memory_lock_version_when_the_row_is_updated
+    person = Person.find(people(:michael).id)
+    assert_equal 0, person.lock_version
+
+    person.increment!(:followers_count)
+
+    assert_equal 1, person.lock_version
+    assert_not_predicate person, :lock_version_changed?
+    assert_equal 1, Person.find(person.id).lock_version
+  end
+
   def test_polymorphic_destroy_with_dependencies_and_lock_version
     car = Car.create!
 
@@ -580,7 +783,7 @@ class OptimisticLockingTest < ActiveRecord::TestCase
   def test_yaml_dumping_with_lock_column
     t1 = LockWithoutDefault.new
     payload = YAML.dump(t1)
-    t2 = YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(payload) : YAML.load(payload)
+    t2 = YAML.unsafe_load(payload)
 
     assert_equal t1.attributes, t2.attributes
   end
@@ -636,7 +839,7 @@ class OptimisticLockingWithSchemaChangeTest < ActiveRecord::TestCase
     p1.reload
     assert_equal 1, p1.personal_legacy_things_count
     assert p1.destroy
-    assert_equal true, p1.frozen?
+    assert_true p1.frozen?
     assert_raises(ActiveRecord::RecordNotFound) { Person.find(p1.id) }
     assert_raises(ActiveRecord::RecordNotFound) { PersonalLegacyThing.find(t.id) }
   ensure
@@ -718,6 +921,40 @@ class PessimisticLockingTest < ActiveRecord::TestCase
       end
     end
 
+    def test_find_with_lock_strength_symbol
+      assert_nothing_raised do
+        Person.transaction do
+          Person.lock(:update).find(1)
+        end
+      end
+    end
+
+    if current_adapter?(:PostgreSQLAdapter)
+      def test_find_with_no_key_update_lock_strength
+        assert_match(/FOR NO KEY UPDATE\z/, Person.lock(:no_key_update).to_sql)
+
+        assert_nothing_raised do
+          Person.transaction do
+            Person.lock(:no_key_update).find(1)
+          end
+        end
+      end
+
+      def test_lock_bang_with_lock_strength_symbol
+        person = Person.find 1
+        assert_queries_match(/FOR NO KEY UPDATE/) do
+          Person.transaction { person.lock!(:no_key_update) }
+        end
+      end
+
+      def test_with_lock_with_lock_strength_symbol
+        person = Person.find 1
+        assert_queries_match(/FOR NO KEY UPDATE/) do
+          person.with_lock(:no_key_update) { }
+        end
+      end
+    end
+
     # PostgreSQL protests SELECT ... FOR UPDATE on an outer join.
     unless current_adapter?(:PostgreSQLAdapter)
       # Test locked eager find.
@@ -780,11 +1017,11 @@ class PessimisticLockingTest < ActiveRecord::TestCase
       person = Person.find 1
       Person.transaction do
         outer_transaction = Person.lease_connection.transaction_manager.current_transaction
-        assert_equal true, outer_transaction.joinable?
+        assert_true outer_transaction.joinable?
         person.with_lock(requires_new: true, joinable: false) do
           current_transaction = Person.lease_connection.transaction_manager.current_transaction
           assert_not_equal outer_transaction, current_transaction
-          assert_equal false, current_transaction.joinable?
+          assert_false current_transaction.joinable?
         end
       end
     end
@@ -812,6 +1049,13 @@ class PessimisticLockingTest < ActiveRecord::TestCase
         assert_queries_match(/LIMIT \$?\d FOR UPDATE/i) do
           person.with_lock do
           end
+        end
+      end
+
+      def test_with_lock_yields_transaction
+        person = Person.find 1
+        person.with_lock do |transaction|
+          assert_equal Person.current_transaction, transaction
         end
       end
     end
@@ -972,5 +1216,137 @@ class PessimisticLockingWhilePreventingWritesTest < ActiveRecord::TestCase
         Person.lock(CUSTOM_LOCK).find_by id: 1
       end
     end
+  end
+end
+
+class OptimisticLockingRollbackTest < ActiveRecord::TestCase
+  self.use_transactional_tests = false
+
+  def setup
+    @person = Person.create!(first_name: "Michael")
+  end
+
+  def teardown
+    @person.delete
+  end
+
+  def test_lock_version_restored_after_full_transaction_rollback
+    p = Person.find(@person.id)
+    assert_equal 0, p.lock_version
+
+    Person.transaction do
+      p.update!(first_name: "rollback-target")
+      assert_equal 1, p.lock_version
+      raise ActiveRecord::Rollback
+    end
+
+    # The transaction rolled back lock_version to 0 in the database. The in-memory
+    # record should match, not be left in a stale-but-dirty state that would
+    # trigger StaleObjectError on the next save without an explicit reload.
+    assert_equal 0, Person.find(@person.id).lock_version
+    assert_equal 0, p.lock_version
+    assert_false p.will_save_change_to_attribute?(:lock_version)
+    assert_nothing_raised do
+      p.update!(first_name: "after-rollback")
+    end
+    assert_equal 1, p.lock_version
+    assert_equal "after-rollback", Person.find(@person.id).first_name
+  end
+
+  def test_lock_version_restored_after_savepoint_rollback
+    p = Person.find(@person.id)
+    assert_equal 0, p.lock_version
+
+    Person.transaction do
+      Person.transaction(requires_new: true) do
+        p.update!(first_name: "savepoint-target")
+        assert_equal 1, p.lock_version
+        raise ActiveRecord::Rollback
+      end
+
+      # The savepoint rolled back lock_version to 0 in the database. The in-memory
+      # record should match so the next save inside the surrounding transaction
+      # doesn't raise `StaleObjectError` against a row the savepoint just reverted.
+      assert_equal 0, Person.find(@person.id).lock_version
+      assert_equal 0, p.lock_version
+      assert_false p.will_save_change_to_attribute?(:lock_version)
+      assert_nothing_raised do
+        p.update!(first_name: "after-savepoint-rollback")
+      end
+      assert_equal 1, p.lock_version
+    end
+
+    assert_equal 1, Person.find(@person.id).lock_version
+    assert_equal "after-savepoint-rollback", Person.find(@person.id).first_name
+  end
+
+  def test_lock_version_restored_after_savepoint_rollback_when_outer_commits
+    p = Person.find(@person.id)
+    assert_equal 0, p.lock_version
+
+    Person.transaction do
+      Person.transaction(requires_new: true) do
+        p.update!(first_name: "savepoint-target")
+        assert_equal 1, p.lock_version
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    # After the savepoint rolled back and the outer transaction committed without
+    # touching the record again, the database row is back to lock_version 0.
+    # The in-memory record should match so the next save outside the transaction
+    # doesn't raise `StaleObjectError`.
+    assert_equal 0, Person.find(@person.id).lock_version
+    assert_equal 0, p.lock_version
+    assert_false p.will_save_change_to_attribute?(:lock_version)
+    assert_nothing_raised do
+      p.update!(first_name: "after-tx")
+    end
+    assert_equal 1, p.lock_version
+    assert_equal "after-tx", Person.find(@person.id).first_name
+  end
+
+  def test_savepoint_rollback_after_save_and_destroy
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.update!(first_name: "outer-save")
+
+      assert_nothing_raised do
+        Person.transaction(requires_new: true) do
+          p.destroy!
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      # The savepoint restored the row as the outer save left it.
+      assert_equal 1, Person.find(@person.id).lock_version
+      assert_equal 1, p.lock_version
+    end
+
+    assert_equal "outer-save", Person.find(@person.id).first_name
+  end
+
+  def test_full_rollback_after_savepoint_rollback_of_save_and_destroy
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.update!(first_name: "outer-save")
+
+      Person.transaction(requires_new: true) do
+        p.update!(first_name: "savepoint-save")
+        p.destroy!
+        raise ActiveRecord::Rollback
+      end
+
+      raise ActiveRecord::Rollback
+    end
+
+    assert_not_predicate p, :destroyed?
+    assert_not_predicate p, :frozen?
+    assert_equal 0, p.lock_version
+
+    p.update!(first_name: "after-rollback")
+    assert_equal "after-rollback", Person.find(@person.id).first_name
   end
 end

@@ -2,6 +2,7 @@
 
 require "concurrent/map"
 require "monitor"
+require "active_support/weak_key_map"
 
 require "active_record/connection_adapters/abstract/connection_pool/queue"
 require "active_record/connection_adapters/abstract/connection_pool/reaper"
@@ -18,12 +19,12 @@ module ActiveRecord
 
       def initialize
         super()
-        @mutex = Mutex.new
+        @monitor = Monitor.new
         @server_version = nil
       end
 
       def server_version(connection) # :nodoc:
-        @server_version || @mutex.synchronize { @server_version ||= connection.get_database_version }
+        @server_version || @monitor.synchronize { @server_version ||= connection.get_database_version }
       end
 
       def schema_reflection
@@ -51,12 +52,14 @@ module ActiveRecord
       end
     end
 
-    # = Active Record Connection Pool
+    # Active Record Connection Pool
+    # =============================
     #
     # Connection pool base class for managing Active Record database
     # connections.
     #
-    # == Introduction
+    # Introduction
+    # ------------
     #
     # A connection pool synchronizes thread access to a limited number of
     # database connections. The basic idea is that each thread checks out a
@@ -67,23 +70,24 @@ module ActiveRecord
     # handle cases in which there are more threads than connections: if all
     # connections have been checked out, and a thread tries to checkout a
     # connection anyway, then ConnectionPool will wait until some other thread
-    # has checked in a connection, or the +checkout_timeout+ has expired.
+    # has checked in a connection, or the `checkout_timeout` has expired.
     #
-    # == Obtaining (checking out) a connection
+    # Obtaining (checking out) a connection
+    # -------------------------------------
     #
     # Connections can be obtained and used from a connection pool in several
     # ways:
     #
-    # 1. Simply use {ActiveRecord::Base.lease_connection}[rdoc-ref:ConnectionHandling#lease_connection].
+    # 1. Simply use [ActiveRecord::Base.lease_connection](rdoc-ref:ConnectionHandling#lease_connection).
     #    When you're done with the connection(s) and wish it to be returned to the pool, you call
-    #    {ActiveRecord::Base.connection_handler.clear_active_connections!}[rdoc-ref:ConnectionAdapters::ConnectionHandler#clear_active_connections!].
+    #    [ActiveRecord::Base.connection_handler.clear_active_connections!](rdoc-ref:ConnectionAdapters::ConnectionHandler#clear_active_connections!).
     #    This is the default behavior for Active Record when used in conjunction with
     #    Action Pack's request handling cycle.
     # 2. Manually check out a connection from the pool with
-    #    {ActiveRecord::Base.connection_pool.checkout}[rdoc-ref:#checkout]. You are responsible for
+    #    [ActiveRecord::Base.connection_pool.checkout](rdoc-ref:#checkout). You are responsible for
     #    returning this connection to the pool when finished by calling
-    #    {ActiveRecord::Base.connection_pool.checkin(connection)}[rdoc-ref:#checkin].
-    # 3. Use {ActiveRecord::Base.connection_pool.with_connection(&block)}[rdoc-ref:#with_connection], which
+    #    [ActiveRecord::Base.connection_pool.checkin(connection)](rdoc-ref:#checkin).
+    # 3. Use [ActiveRecord::Base.connection_pool.with_connection(&block)](rdoc-ref:#with_connection), which
     #    obtains a connection, yields it as the sole argument to the block,
     #    and returns it to the pool after the block completes.
     #
@@ -96,26 +100,27 @@ module ActiveRecord
     # explicitly pass the checked out connection to \Rails models or queries, for
     # example.
     #
-    # == Options
+    # Options
+    # -------
     #
     # There are several connection-pooling-related options that you can add to
     # your database connection configuration:
     #
-    # * +checkout_timeout+: number of seconds to wait for a connection to
+    # * `checkout_timeout`: number of seconds to wait for a connection to
     #   become available before giving up and raising a timeout error (default
     #   5 seconds).
-    # * +idle_timeout+: number of seconds that a connection will be kept
+    # * `idle_timeout`: number of seconds that a connection will be kept
     #   unused in the pool before it is automatically disconnected (default
     #   300 seconds). Set this to zero to keep connections forever.
-    # * +keepalive+: number of seconds between keepalive checks if the
+    # * `keepalive`: number of seconds between keepalive checks if the
     #   connection has been idle (default 600 seconds).
-    # * +max_age+: number of seconds the pool will allow the connection to
+    # * `max_age`: number of seconds the pool will allow the connection to
     #   exist before retiring it at next checkin. (default Float::INFINITY).
-    # * +max_connections+: maximum number of connections the pool may manage (default 5).
-    #   Set to +nil+ or -1 for unlimited connections.
-    # * +min_connections+: minimum number of connections the pool will open and maintain (default 0).
-    # * +pool_jitter+: maximum reduction factor to apply to +max_age+ and
-    #   +keepalive+ intervals (default 0.2; range 0.0-1.0).
+    # * `max_connections`: maximum number of connections the pool may manage (default 5).
+    #   Set to `nil` or -1 for unlimited connections.
+    # * `min_connections`: minimum number of connections the pool will open and maintain (default 0).
+    # * `pool_jitter`: maximum reduction factor to apply to `max_age` and
+    #   `keepalive` intervals (default 0.2; range 0.0-1.0).
     #
     #--
     # Synchronization policy:
@@ -127,39 +132,58 @@ module ActiveRecord
     # * private methods that require being called in a +synchronize+ blocks
     #   are now explicitly documented
     class ConnectionPool
-      # Prior to 3.3.5, WeakKeyMap had a use after free bug
-      # https://bugs.ruby-lang.org/issues/20688
-      if ObjectSpace.const_defined?(:WeakKeyMap) && RUBY_VERSION >= "3.3.5"
-        WeakThreadKeyMap = ObjectSpace::WeakKeyMap
-      else
-        class WeakThreadKeyMap # :nodoc:
-          # FIXME: On 3.3 we could use ObjectSpace::WeakKeyMap
-          # but it currently causes GC crashes: https://github.com/byroot/rails/pull/3
-          def initialize
-            @map = {}
-          end
+      # The pools that an execution context has used.
+      class UsedPoolSet # :nodoc:
+        def initialize(query_caches = ObjectSpace::WeakKeyMap.new)
+          @query_caches = query_caches
+          # The above WeakKeyMap can't be iterated, so we need a separate (also
+          # weak) list of its keys.
+          @pools = ActiveSupport::WeakSet.new
+        end
 
-          def clear
-            @map.clear
-          end
+        def query_cache_for(pool)
+          add(pool)
+          @query_caches[pool] ||= pool.build_query_cache
+        end
 
-          def [](key)
-            @map[key]
-          end
+        def add(pool)
+          return if @pools.include?(pool)
 
-          def []=(key, value)
-            @map.select! { |c, _| c&.alive? }
-            @map[key] = value
+          @pools << pool
+          if (cache = @query_caches[pool])
+            pool.prepare_query_cache(cache)
           end
+        end
+
+        def include?(pool)
+          @pools.include?(pool)
+        end
+
+        def each_pool(&block)
+          @pools.each(&block)
+        end
+
+        def initialize_copy(other)
+          super
+          @pools = @pools.dup
+        end
+
+        def without_pools
+          self.class.new(@query_caches)
         end
       end
 
       class Lease # :nodoc:
         attr_accessor :connection, :sticky
 
-        def initialize
+        def initialize(terminated_flag)
           @connection = nil
           @sticky = nil
+          @terminated_flag = terminated_flag
+        end
+
+        def terminated?
+          @terminated_flag.true?
         end
 
         def release
@@ -180,30 +204,28 @@ module ActiveRecord
         end
       end
 
-      if RUBY_ENGINE == "ruby"
-        # Thanks to the GVL, the LeaseRegistry doesn't need to be synchronized on MRI
-        class LeaseRegistry < WeakThreadKeyMap # :nodoc:
-          def [](context)
-            super || (self[context] = Lease.new)
+      class LeaseRegistry < ActiveSupport::WeakKeyMap # :nodoc:
+        def initialize
+          super()
+          @terminated_flag = Concurrent::AtomicBoolean.new(false)
+          @lease_mutex = Mutex.new
+        end
+
+        def lease(context)
+          self[context] || @lease_mutex.synchronize do
+            fetch_or_store(context) do
+              Lease.new(@terminated_flag)
+            end
           end
         end
-      else
-        class LeaseRegistry # :nodoc:
-          def initialize
-            @mutex = Mutex.new
-            @map = WeakThreadKeyMap.new
-          end
 
-          def [](context)
-            @mutex.synchronize do
-              @map[context] ||= Lease.new
-            end
-          end
-
-          def clear
-            @mutex.synchronize do
-              @map.clear
-            end
+        def clear
+          @lease_mutex.synchronize do
+            result = super
+            old_flag = @terminated_flag
+            @terminated_flag = Concurrent::AtomicBoolean.new(false)
+            old_flag.make_true
+            result
           end
         end
       end
@@ -211,18 +233,31 @@ module ActiveRecord
       module ExecutorHooks # :nodoc:
         class << self
           def run
-            # noop
+            outer = ConnectionPool.used_pools
+            ConnectionPool.used_pools = outer&.dup
+            outer
           end
 
-          def complete(_)
-            ActiveRecord::Base.connection_handler.each_connection_pool do |pool|
+          def complete(outer)
+            kept = nil
+
+            ConnectionPool.each_used_pool do |pool|
               if (connection = pool.active_connection?)
                 transaction = connection.current_transaction
-                if transaction.closed? || !transaction.joinable?
+                # An open transaction on a borrowed connection is the pinning
+                # thread's, not ours.
+                if transaction.closed? || !transaction.joinable? || connection.borrowed?
                   pool.release_connection
+                else
+                  (kept ||= []) << pool
                 end
               end
             end
+
+            inner = ConnectionPool.used_pools
+            ConnectionPool.used_pools = outer || inner&.without_pools
+
+            kept&.each { |pool| ConnectionPool.used_pools.add(pool) }
           end
         end
       end
@@ -230,6 +265,24 @@ module ActiveRecord
       class << self
         def install_executor_hooks(executor = ActiveSupport::Executor)
           executor.register_hook(ExecutorHooks)
+        end
+
+        def used_pools # :nodoc:
+          ActiveSupport::IsolatedExecutionState[:active_record_used_pools]
+        end
+
+        def used_pools! # :nodoc:
+          ActiveSupport::IsolatedExecutionState[:active_record_used_pools] ||= UsedPoolSet.new
+        end
+
+        def used_pools=(used_pools) # :nodoc:
+          ActiveSupport::IsolatedExecutionState[:active_record_used_pools] = used_pools
+        end
+
+        def each_used_pool # :nodoc:
+          used_pools&.each_pool do |pool|
+            yield pool unless pool.discarded?
+          end
         end
       end
 
@@ -242,7 +295,7 @@ module ActiveRecord
 
       delegate :schema_reflection, :server_version, to: :pool_config
 
-      # Creates a new ConnectionPool object. +pool_config+ is a PoolConfig
+      # Creates a new ConnectionPool object. `pool_config` is a PoolConfig
       # object which describes database connection information (e.g. adapter,
       # host name, username, password, etc), as well as the maximum size for
       # this ConnectionPool.
@@ -284,10 +337,11 @@ module ActiveRecord
         @now_connecting = 0
 
         # Sometimes otherwise-idle connections are temporarily held by the Reaper for
-        # maintenance. This variable tracks the number of connections currently in that
-        # state -- if a thread requests a connection and there are none available, it
-        # will await any in-maintenance connections in preference to creating a new one.
-        @maintaining = 0
+        # maintenance. This variable maps the connections currently in that state to
+        # when their maintenance started -- if a thread requests a connection and there
+        # are none available, it will await any in-maintenance connections that haven't
+        # stalled in preference to creating a new one.
+        @maintaining = {}.compare_by_identity
 
         @threads_blocking_new_connections = 0
 
@@ -347,14 +401,14 @@ module ActiveRecord
         @activated
       end
 
-      # Retrieve the connection associated with the current thread, or call
-      # #checkout to obtain one if necessary.
+      # Retrieve the connection associated with the current thread, or call #checkout
+      # to obtain one if necessary.
       #
       # #lease_connection can be called any number of times; the connection is
       # held in a cache keyed by a thread.
       def lease_connection
         lease = connection_lease
-        lease.connection ||= checkout
+        lease = checkout_lease(lease) unless lease.connection
         lease.sticky = true
         lease.connection
       end
@@ -363,48 +417,55 @@ module ActiveRecord
         connection_lease.sticky.nil?
       end
 
+      # Pins the connection so that every checkout returns the same connection.
+      # Transaction management on the pinned connection is the caller's
+      # responsibility.
       def pin_connection!(lock_thread) # :nodoc:
-        @pinned_connection ||= (connection_lease&.connection || checkout)
-        @pinned_connections_depth += 1
+        connection = @pinned_connection || connection_lease&.connection || checkout
 
         # Any leased connection must be in @connections otherwise
         # some methods like #connected? won't behave correctly
-        unless @connections.include?(@pinned_connection)
-          @connections << @pinned_connection
+        unless @connections.include?(connection)
+          @connections << connection
         end
 
-        @pinned_connection.lock_thread = ActiveSupport::IsolatedExecutionState.context if lock_thread
-        @pinned_connection.pinned = true
-        @pinned_connection.verify! # eagerly validate the connection
-        @pinned_connection.begin_transaction joinable: false, _lazy: false
+        # A nested pin keeps the lock an outer one installed: another thread
+        # may hold it mid-statement. A pin without a lock shares the
+        # connection on purpose, so it turns the check for concurrent use off.
+        unlocked = connection.lock.equal?(ActiveSupport::Concurrency::NullLock) ||
+          connection.lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
+        if lock_thread && unlocked
+          connection.lock_thread = ActiveSupport::IsolatedExecutionState.context
+        elsif !lock_thread && connection.lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
+          connection.lock_thread = false
+        end
+        connection.pinned = true
+
+        # Pin the connection only once its lock is in place: #checkout hands
+        # the pinned connection to other threads under that lock.
+        @pinned_connection = connection
+        @pinned_connections_depth += 1
       end
 
       def unpin_connection! # :nodoc:
         raise "There isn't a pinned connection #{object_id}" unless @pinned_connection
 
-        clean = true
+        # Unpin under the monitor as well: a group action reads the pinned
+        # connection more than once while it holds the monitor.
         @pinned_connection.lock.synchronize do
-          @pinned_connections_depth -= 1
-          connection = @pinned_connection
-          @pinned_connection = nil if @pinned_connections_depth.zero?
+          synchronize do
+            @pinned_connections_depth -= 1
+            connection = @pinned_connection
+            @pinned_connection = nil if @pinned_connections_depth.zero?
 
-          if connection.transaction_open?
-            connection.rollback_transaction
-          else
-            # Something committed or rolled back the transaction
-            clean = false
-            connection.reset!
-          end
-
-          if @pinned_connection.nil?
-            connection.pinned = false
-            connection.steal!
-            connection.lock_thread = nil
-            checkin(connection)
+            if @pinned_connection.nil?
+              connection.pinned = false
+              connection.steal!
+              connection.lock_thread = nil
+              checkin(connection)
+            end
           end
         end
-
-        clean
       end
 
       def connection_descriptor # :nodoc:
@@ -413,21 +474,21 @@ module ActiveRecord
 
       # Returns true if there is an open connection being used for the current thread.
       #
-      # This method only works for connections that have been obtained through
-      # #lease_connection or #with_connection methods. Connections obtained through
-      # #checkout will not be detected by #active_connection?
+      # This method only works for connections that have been obtained through #lease_connection
+      # or #with_connection methods. Connections obtained through #checkout
+      # will not be detected by #active_connection?
       def active_connection?
         connection_lease.connection
       end
       alias_method :active_connection, :active_connection? # :nodoc:
 
-      # Signal that the thread is finished with the current connection.
-      # #release_connection releases the connection-thread association
+      # Signal that the thread is finished with the current connection. #release_connection
+      # releases the connection-thread association
       # and returns the connection to the pool.
       #
-      # This method only works for connections that have been obtained through
-      # #lease_connection or #with_connection methods, connections obtained through
-      # #checkout will not be automatically released.
+      # This method only works for connections that have been obtained through #lease_connection
+      # or #with_connection methods, connections obtained through #checkout
+      # will not be automatically released.
       def release_connection(existing_lease = nil)
         return if self.discarded?
 
@@ -456,13 +517,15 @@ module ActiveRecord
           begin
             yield lease.connection
           ensure
-            lease.sticky = sticky_was if prevent_permanent_checkout && !sticky_was
+            lease.sticky = sticky_was if prevent_permanent_checkout
           end
         else
           begin
-            yield lease.connection = checkout
+            lease = checkout_lease(lease)
+            lease.sticky = false if prevent_permanent_checkout
+            yield lease.connection
           ensure
-            lease.sticky = sticky_was if prevent_permanent_checkout && !sticky_was
+            lease.sticky = sticky_was if prevent_permanent_checkout
             release_connection(lease) unless lease.sticky
           end
         end
@@ -470,12 +533,13 @@ module ActiveRecord
 
       def with_pool_transaction_isolation_level(isolation_level, transaction_open, &block) # :nodoc:
         if !ActiveRecord.default_transaction_isolation_level.nil?
+          old_level = self.pool_transaction_isolation_level
+
           begin
-            if transaction_open && self.pool_transaction_isolation_level != ActiveRecord.default_transaction_isolation_level
+            if transaction_open && old_level != ActiveRecord.default_transaction_isolation_level
               raise ActiveRecord::TransactionIsolationError, "cannot set default isolation level while transaction is open"
             end
 
-            old_level = self.pool_transaction_isolation_level
             self.pool_transaction_isolation_level = isolation_level
             yield
           ensure
@@ -486,7 +550,9 @@ module ActiveRecord
         end
       end
 
-      # Returns true if a connection has already been opened.
+      # Returns `true` if a connection has already been opened.
+      #
+      #: () -> bool
       def connected?
         synchronize { @connections.any?(&:connected?) }
       end
@@ -509,24 +575,36 @@ module ActiveRecord
       # Disconnects all connections in the pool, and clears the pool.
       #
       # Raises:
+      #
       # - ActiveRecord::ExclusiveConnectionTimeoutError if unable to gain ownership of all
       #   connections in the pool within a timeout interval (default duration is
-      #   <tt>spec.db_config.checkout_timeout * 2</tt> seconds).
+      #   `spec.db_config.checkout_timeout * 2` seconds).
       def disconnect(raise_on_acquisition_timeout = true)
+        pinned_connection = nil
+
         @reaper_lock.synchronize do
           return if self.discarded?
 
           with_exclusively_acquired_all_connections(raise_on_acquisition_timeout) do
             synchronize do
               return if self.discarded?
+              pinned_connection = @pinned_connection
               @connections.each do |conn|
                 if conn.in_use?
                   conn.steal!
-                  checkin conn
+
+                  ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+                    checkin conn
+                  end
                 end
-                conn.disconnect!
+
+                next if conn.equal?(pinned_connection)
+
+                ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+                  conn.disconnect!
+                end
               end
-              @connections = []
+              @connections = pinned_connection ? [pinned_connection] : []
               @leases.clear
               @available.clear
 
@@ -535,13 +613,19 @@ module ActiveRecord
             end
           end
         end
+
+        if pinned_connection
+          ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+            disconnect_pinned_connection(pinned_connection)
+          end
+        end
       end
 
       # Disconnects all connections in the pool, and clears the pool.
       #
       # The pool first tries to gain ownership of all connections. If unable to
       # do so within a timeout interval (default duration is
-      # <tt>spec.db_config.checkout_timeout * 2</tt> seconds), then the pool is forcefully
+      # `spec.db_config.checkout_timeout * 2` seconds), then the pool is forcefully
       # disconnected without any regard for other connection owning threads.
       def disconnect!
         disconnect(false)
@@ -556,7 +640,11 @@ module ActiveRecord
         @reaper_lock.synchronize do
           synchronize do
             return if self.discarded?
+            Reaper.discard_pool(self)
             @connections.each do |conn|
+              # In a forked child, a fiber of the parent that was inside the
+              # connection is still alive, and the check would raise.
+              conn.lock_thread = false if conn.lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
               conn.discard!
             end
             @connections = @available = @leases = nil
@@ -582,23 +670,29 @@ module ActiveRecord
       # require reloading.
       #
       # Raises:
+      #
       # - ActiveRecord::ExclusiveConnectionTimeoutError if unable to gain ownership of all
       #   connections in the pool within a timeout interval (default duration is
-      #   <tt>spec.db_config.checkout_timeout * 2</tt> seconds).
+      #   `spec.db_config.checkout_timeout * 2` seconds).
       def clear_reloadable_connections(raise_on_acquisition_timeout = true)
+        pinned_connection = nil
+
         with_exclusively_acquired_all_connections(raise_on_acquisition_timeout) do
           synchronize do
+            pinned_connection = @pinned_connection
             @connections.each do |conn|
               if conn.in_use?
                 conn.steal!
                 checkin conn
               end
-              conn.disconnect! if conn.requires_reloading?
+              conn.disconnect! if conn.requires_reloading? && !conn.equal?(pinned_connection)
             end
-            @connections.delete_if(&:requires_reloading?)
+            @connections.delete_if { |conn| conn.requires_reloading? && !conn.equal?(pinned_connection) }
             @available.clear
           end
         end
+
+        disconnect_pinned_connection(pinned_connection) if pinned_connection&.requires_reloading?
       end
 
       # Clears reloadable connections from the pool and re-connects connections that
@@ -606,7 +700,7 @@ module ActiveRecord
       #
       # The pool first tries to gain ownership of all connections. If unable to
       # do so within a timeout interval (default duration is
-      # <tt>spec.db_config.checkout_timeout * 2</tt> seconds), then the pool forcefully
+      # `spec.db_config.checkout_timeout * 2` seconds), then the pool forcefully
       # clears the cache and reloads connections without any regard for other
       # connection owning threads.
       def clear_reloadable_connections!
@@ -626,34 +720,41 @@ module ActiveRecord
       # Returns: an AbstractAdapter object.
       #
       # Raises:
+      #
       # - ActiveRecord::ConnectionTimeoutError no connection can be obtained from the pool.
       def checkout(checkout_timeout = @checkout_timeout)
-        return checkout_and_verify(acquire_connection(checkout_timeout)) unless @pinned_connection
+        ConnectionPool.used_pools!.add(self)
 
-        @pinned_connection.lock.synchronize do
-          synchronize do
-            # The pinned connection may have been cleaned up before we synchronized, so check if it is still present
-            if @pinned_connection
-              @pinned_connection.verify!
+        while (connection = @pinned_connection)
+          lock = connection.lock
+          # Only a connection no one pins has the check for concurrent use: it
+          # was unpinned since it was read, and another thread may use it.
+          next if lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
 
-              # Any leased connection must be in @connections otherwise
-              # some methods like #connected? won't behave correctly
-              unless @connections.include?(@pinned_connection)
-                @connections << @pinned_connection
+          lock.synchronize do
+            synchronize do
+              if @pinned_connection.equal?(connection) && connection.lock.equal?(lock)
+                connection.verify
+
+                # Any leased connection must be in @connections otherwise
+                # some methods like #connected? won't behave correctly
+                unless @connections.include?(connection)
+                  @connections << connection
+                end
+
+                return connection
               end
-
-              @pinned_connection
-            else
-              checkout_and_verify(acquire_connection(checkout_timeout))
             end
           end
         end
+
+        checkout_and_verify(acquire_connection(checkout_timeout))
       end
 
       # Check-in a database connection back into the pool, indicating that you
       # no longer need this connection.
       #
-      # +conn+: an AbstractAdapter object, which was obtained by earlier by
+      # `conn`: an AbstractAdapter object, which was obtained by earlier by
       # calling #checkout on this pool.
       def checkin(conn)
         return if @pinned_connection.equal?(conn)
@@ -687,7 +788,15 @@ module ActiveRecord
           # that are "stuck" there are helpless. They have no way of creating
           # new connections and are completely reliant on us feeding available
           # connections into the Queue.
-          needs_new_connection = @available.num_waiting > @maintaining
+          upcoming = upcoming_maintenance(@checkout_timeout, Process.clock_gettime(Process::CLOCK_MONOTONIC))
+          needs_new_connection = @available.num_waiting > upcoming.size
+
+          # The threads left to that maintenance may be waiting for room in a
+          # full pool, and the maintenance may stall: tell them there is room now.
+          # As in +try_to_checkout_new_connection+, not while a group action blocks
+          # new connections: there is no room then, and waking the threads up would
+          # let them get ahead of it.
+          @available.wake_all if upcoming.any? && can_establish_new_connection?
         end
 
         # This is intentionally done outside of the synchronized section as we
@@ -704,8 +813,10 @@ module ActiveRecord
       def reap
         stale_connections = synchronize do
           return if self.discarded?
+          # The pinned connection is never returned to the pool, and resetting it
+          # would take its lock under the monitor.
           @connections.select do |conn|
-            conn.in_use? && !conn.owner.alive?
+            conn.in_use? && !conn.owner.alive? && !conn.equal?(@pinned_connection)
           end.each do |conn|
             conn.steal!
           end
@@ -713,20 +824,38 @@ module ActiveRecord
 
         stale_connections.each do |conn|
           if conn.active?
-            conn.reset!
-            checkin conn
+            returned = ActiveSupport.error_reporter.handle(source: "active_record.connection_pool", fallback: -> { false }) do
+              conn.reset!
+              checkin conn
+              true
+            end
+
+            unless returned
+              remove conn
+
+              ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+                conn.disconnect!
+              end
+            end
           else
             remove conn
+
+            # A connection with a query in progress is not active but still
+            # connected: close it.
+            ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+              conn.disconnect!
+            end
           end
         end
       end
 
       # Disconnect all connections that have been idle for at least
-      # +minimum_idle+ seconds. Connections currently checked out, or that were
-      # checked in less than +minimum_idle+ seconds ago, are unaffected.
+      # `minimum_idle` seconds. Connections currently checked out, or that were
+      # checked in less than `minimum_idle` seconds ago, are unaffected.
       def flush(minimum_idle = @idle_timeout)
         return if minimum_idle.nil?
 
+        new_connections_needed = 0
         removed_connections = synchronize do
           return if self.discarded?
 
@@ -753,11 +882,22 @@ module ActiveRecord
             @available.delete conn
             @connections.delete conn
           end
+
+          # As in #remove: a checkin may have signaled a waiting thread for one of
+          # these connections, and that thread can't establish a new one itself.
+          upcoming = upcoming_maintenance(@checkout_timeout, Process.clock_gettime(Process::CLOCK_MONOTONIC))
+          new_connections_needed = [idle_connections.size, @available.num_waiting - upcoming.size].min
+
+          idle_connections
         end
 
         removed_connections.each do |conn|
-          conn.disconnect!
+          ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+            conn.disconnect!
+          end
         end
+
+        bulk_make_new_connections(new_connections_needed) if new_connections_needed > 0
       end
 
       # Disconnect all currently idle connections. Connections currently checked
@@ -788,6 +928,7 @@ module ActiveRecord
 
         if need_new_connections
           while new_conn = try_to_checkout_new_connection { @connections.size < @min_connections }
+            new_conn.allow_preconnect = true
             checkin(new_conn)
           end
         end
@@ -807,13 +948,15 @@ module ActiveRecord
       # having to wait for a connection to be established when first using it
       # after checkout.
       def preconnect
-        sequential_maintenance -> c { (!c.connected? || !c.verified?) && c.allow_preconnect } do |conn|
-          conn.connect!
-        rescue
-          # Wholesale rescue: there's nothing we can do but move on. The
-          # connection will go back to the pool, and the next consumer will
-          # presumably try to connect again -- which will either work, or
-          # fail and they'll be able to report the exception.
+        reaper_lock do
+          sequential_maintenance -> c { (!c.connected? || !c.verified?) && c.allow_preconnect } do |conn|
+            conn.connect!
+          rescue
+            # Wholesale rescue: there's nothing we can do but move on. The
+            # connection will go back to the pool, and the next consumer will
+            # presumably try to connect again -- which will either work, or
+            # fail and they'll be able to report the exception.
+          end
         end
       end
 
@@ -835,8 +978,8 @@ module ActiveRecord
       end
 
       # Immediately mark all current connections as due for replacement,
-      # equivalent to them having reached +max_age+ -- even if there is
-      # no +max_age+ configured.
+      # equivalent to them having reached `max_age` -- even if there is
+      # no `max_age` configured.
       def recycle!
         synchronize do
           return if self.discarded?
@@ -859,7 +1002,9 @@ module ActiveRecord
 
       # Returns the connection pool's usage statistic.
       #
-      #    ActiveRecord::Base.connection_pool.stat # => { size: 15, connections: 1, busy: 1, dead: 0, idle: 0, waiting: 0, checkout_timeout: 5 }
+      # ```
+      # ActiveRecord::Base.connection_pool.stat # => { size: 15, connections: 1, busy: 1, dead: 0, idle: 0, waiting: 0, checkout_timeout: 5 }
+      # ```
       def stat
         synchronize do
           {
@@ -899,7 +1044,15 @@ module ActiveRecord
 
       private
         def connection_lease
-          @leases[ActiveSupport::IsolatedExecutionState.context]
+          @leases.lease(ActiveSupport::IsolatedExecutionState.context)
+        end
+
+        def checkout_lease(lease)
+          connection = checkout
+          # A disconnect while checkout waited may have invalidated this lease.
+          lease = connection_lease if lease.terminated?
+          lease.connection = connection
+          lease
         end
 
         def build_async_executor
@@ -921,10 +1074,10 @@ module ActiveRecord
         end
 
         # Perform maintenance work on pool connections. This method will
-        # select a connection to work on by calling the +candidate_selector+
+        # select a connection to work on by calling the `candidate_selector`
         # proc while holding the pool lock. If a connection is selected, it
         # will be checked out for maintenance and passed to the
-        # +maintenance_work+ proc. The connection will always be returned to
+        # `maintenance_work` proc. The connection will always be returned to
         # the pool after the proc completes.
         #
         # If the pool has async threads, all work will be scheduled there.
@@ -981,11 +1134,11 @@ module ActiveRecord
 
         # Directly check a specific connection out of the pool. Skips callbacks.
         #
-        # The connection must later either #return_from_maintenance or
-        # #remove_from_maintenance, or the pool will hang.
+        # The connection must later be returned with #return_from_maintenance, or
+        # the pool will hang.
         def checkout_for_maintenance(conn)
           synchronize do
-            @maintaining += 1
+            @maintaining[conn] = Process.clock_gettime(Process::CLOCK_MONOTONIC)
             @available.delete(conn)
             conn.lease
             conn
@@ -1004,66 +1157,95 @@ module ActiveRecord
           synchronize do
             conn.expire(false)
             @available.add_back(conn)
-            @maintaining -= 1
+          ensure
+            @maintaining.delete(conn)
           end
         end
 
-        # Remove a connection from the pool after it has been checked out for
-        # maintenance. It will be automatically replaced with a new connection if
-        # necessary.
-        def remove_from_maintenance(conn)
-          synchronize do
-            @maintaining -= 1
-            remove conn
-          end
+        # Start times of the connections in maintenance that, at +now+, have been
+        # running for less than +limit+ seconds. Longer-running maintenance is
+        # assumed to be stalled (e.g. a connect attempt to an unresponsive server).
+        #
+        # Must be called in a +synchronize+ block.
+        def upcoming_maintenance(limit, now)
+          @maintaining.values.select { |started_at| now - started_at < limit }
         end
+
 
         #--
         # this is unfortunately not concurrent
-        def bulk_make_new_connections(num_new_conns_needed)
-          num_new_conns_needed.times do
-            # try_to_checkout_new_connection will not exceed pool's @max_connections limit
-            if new_conn = try_to_checkout_new_connection
-              # make the new_conn available to the starving threads stuck @available Queue
-              checkin(new_conn)
+        def bulk_make_new_connections(new_connections_needed)
+          new_connections_needed.times do
+            ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+              # try_to_checkout_new_connection will not exceed pool's @max_connections limit
+              if new_conn = try_to_checkout_new_connection
+                # make the new_conn available to the starving threads stuck @available Queue
+                checkin(new_conn)
+              end
+            end
+          end
+        end
+
+        # Disconnects the pinned connection for a group action, once the action has
+        # released both of the pool's locks, as the connection's lock is taken
+        # before either of them:
+        #
+        # - #checkout and #unpin_connection! take it before the monitor.
+        # - A thread inside a transaction on the pinned connection holds it, and
+        #   may call a group action from there, which takes <tt>@reaper_lock</tt>.
+        #
+        # The connection may have been unpinned since the action read it, and
+        # checked out by another thread: it is only disconnected while it is
+        # still pinned, under the lock of the same pin.
+        def disconnect_pinned_connection(connection)
+          lock = connection.lock
+          # Only a connection no one pins has the check for concurrent use.
+          return if lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
+
+          lock.synchronize do
+            synchronize do
+              connection.disconnect! if @pinned_connection.equal?(connection) && connection.lock.equal?(lock)
             end
           end
         end
 
         # Take control of all existing connections so a "group" action such as
         # reload/disconnect can be performed safely. It is no longer enough to
-        # wrap it in +synchronize+ because some pool's actions are allowed
-        # to be performed outside of the main +synchronize+ block.
+        # wrap it in `synchronize` because some pool's actions are allowed
+        # to be performed outside of the main `synchronize` block.
         def with_exclusively_acquired_all_connections(raise_on_acquisition_timeout = true)
           @reaper_lock.synchronize do
             with_new_connections_blocked do
-              attempt_to_checkout_all_existing_connections(raise_on_acquisition_timeout)
-              yield
+              # Hold the monitor until the action is done, so that the connections
+              # it acquired, and the pinned one, stay as it found them; it is only
+              # released while waiting for a connection.
+              synchronize do
+                attempt_to_checkout_all_existing_connections(raise_on_acquisition_timeout)
+                yield
+              end
             end
           end
         end
 
         def attempt_to_checkout_all_existing_connections(raise_on_acquisition_timeout = true)
-          collected_conns = synchronize do
+          synchronize do
             reap # No need to wait for dead owners
-
-            # account for our own connections
-            @connections.select { |conn| conn.owner == ActiveSupport::IsolatedExecutionState.context }
           end
 
           newly_checked_out = []
           timeout_time      = Process.clock_gettime(Process::CLOCK_MONOTONIC) + (@checkout_timeout * 2)
+          context           = ActiveSupport::IsolatedExecutionState.context
 
-          @available.with_a_bias_for(ActiveSupport::IsolatedExecutionState.context) do
+          @available.with_a_bias_for(context) do
             loop do
               synchronize do
-                return if collected_conns.size == @connections.size && @now_connecting == 0
+                # Done once every connection is ours, or the pinned one, which
+                # every checkout would return again.
+                return if @now_connecting == 0 && @connections.all? { |conn| conn.owner == context || conn.equal?(@pinned_connection) }
 
                 remaining_timeout = timeout_time - Process.clock_gettime(Process::CLOCK_MONOTONIC)
                 remaining_timeout = 0 if remaining_timeout < 0
-                conn = checkout_for_exclusive_access(remaining_timeout)
-                collected_conns   << conn
-                newly_checked_out << conn
+                newly_checked_out << checkout_for_exclusive_access(remaining_timeout)
               end
             end
           end
@@ -1093,7 +1275,8 @@ module ActiveRecord
         #--
         # Must be called in a synchronize block.
         def checkout_for_exclusive_access(checkout_timeout)
-          checkout(checkout_timeout)
+          # Bypass the pinned connection: we need the connections other threads hold.
+          checkout_and_verify(acquire_connection(checkout_timeout))
         rescue ConnectionTimeoutError
           # this block can't be easily moved into attempt_to_checkout_all_existing_connections's
           # rescue block, because doing so would put it outside of synchronize section, without
@@ -1147,31 +1330,43 @@ module ActiveRecord
         # queue for a connection to become available.
         #
         # Raises:
+        #
         # - ActiveRecord::ConnectionTimeoutError if a connection could not be acquired
+        # - ActiveRecord::DeadlineExceededError if a connection could not be acquired before the executor deadline is exceeded
         #
         #--
         # Implementation detail: the connection returned by +acquire_connection+
         # will already be "+connection.lease+ -ed" to the current thread.
-        def acquire_connection(checkout_timeout)
+        def acquire_connection(max_checkout_timeout)
+          executor_deadline = ActiveSupport.deadline
+          checkout_timeout = executor_deadline.clamp(max_checkout_timeout, error: DeadlineExceededError)
+
           # NOTE: we rely on <tt>@available.poll</tt> and +try_to_checkout_new_connection+ to
           # +conn.lease+ the returned connection (and to do this in a +synchronized+
           # section). This is not the cleanest implementation, as ideally we would
           # <tt>synchronize { conn.lease }</tt> in this method, but by leaving it to <tt>@available.poll</tt>
           # and +try_to_checkout_new_connection+ we can piggyback on +synchronize+ sections
           # of the said methods and avoid an additional +synchronize+ overhead.
-          if conn = @available.poll || try_to_queue_for_background_connection(checkout_timeout) || try_to_checkout_new_connection
+          #
+          # The waits behind maintenance and for a checkin share one deadline, so the
+          # whole checkout stays within +checkout_timeout+.
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + checkout_timeout
+          if conn = @available.poll || try_to_queue_for_background_connection(checkout_timeout, deadline) || try_to_checkout_new_connection
             conn
           else
             reap
             # Retry after reaping, which may return an available connection,
             # remove an inactive connection, or both
-            if conn = @available.poll || try_to_queue_for_background_connection(checkout_timeout) || try_to_checkout_new_connection
+            if conn = @available.poll || try_to_queue_for_background_connection(checkout_timeout, deadline) || try_to_checkout_new_connection
               conn
             else
-              @available.poll(checkout_timeout)
+              ActiveSupport::Notifications.instrument("checkout_wait.active_record", connection_pool: self, checkout_timeout: checkout_timeout) do
+                try_to_checkout_new_connection([deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max)
+              end
             end
           end
         rescue ConnectionTimeoutError => ex
+          executor_deadline.check!(error: DeadlineExceededError) # raise DeadlineExceededError instead if it applies.
           raise ex.set_pool(self)
         end
 
@@ -1184,19 +1379,30 @@ module ActiveRecord
         # too (because at least some of the time it takes to establish a new
         # connection must have already passed).
         #
+        # Maintenance that has already run longer than +checkout_timeout+ is
+        # assumed to be stalled, and is not waited on: otherwise a single stuck
+        # connection would hold up every checkout, even with room in the pool.
+        #
         # If background connections are available, this method will block and
-        # return a connection. If no background connections are available, it
-        # will immediately return +nil+.
-        def try_to_queue_for_background_connection(checkout_timeout)
-          return unless @maintaining > 0
+        # return a connection, or +nil+ once they have stalled. If no background
+        # connections are available, it will immediately return +nil+.
+        def try_to_queue_for_background_connection(checkout_timeout, deadline)
+          return if @maintaining.empty?
 
           synchronize do
-            return unless @maintaining > @available.num_waiting
+            now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            upcoming = upcoming_maintenance(checkout_timeout, now)
+            return unless upcoming.size > @available.num_waiting
 
-            # We are guaranteed the "maintaining" thread will return its promised
-            # connection within one maintenance-unit of time. Thus we can safely
-            # do a blocking wait with (functionally) no timeout.
-            @available.poll(100)
+            # Maintenance work (e.g. a keepalive ping) can stall for reasons outside
+            # our control, such as a slow or unresponsive database server, so only
+            # wait until the newest maintenance would count as stalled, then let the
+            # caller try to open a new connection instead. The same +now+ keeps the
+            # wait positive, unless the checkout's own deadline has passed.
+            timeout = [upcoming.max + checkout_timeout, deadline].min - now
+            @available.poll(timeout) if timeout > 0
+          rescue ConnectionTimeoutError
+            nil
           end
         end
 
@@ -1204,12 +1410,12 @@ module ActiveRecord
         # if owner_thread param is omitted, this must be called in synchronize block
         def remove_connection_from_thread_cache(conn, owner_thread = conn.owner)
           if owner_thread
-            @leases[owner_thread].clear(conn)
+            @leases[owner_thread]&.clear(conn)
           end
         end
         alias_method :release, :remove_connection_from_thread_cache
 
-        # If the pool is not at a <tt>@max_connections</tt> limit, establish new connection. Connecting
+        # If the pool is not at a `@max_connections` limit, establish new connection. Connecting
         # to the DB is done outside main synchronized section.
         #
         # If a block is supplied, it is an additional constraint (checked while holding the
@@ -1217,14 +1423,29 @@ module ActiveRecord
         #--
         # Implementation constraint: a newly established connection returned by this
         # method must be in the +.leased+ state.
-        def try_to_checkout_new_connection
+        #
+        # If +checkout_timeout+ is given and no new connection can be established,
+        # waits up to +checkout_timeout+ seconds for a connection to be checked in,
+        # or for room to establish one.
+        def try_to_checkout_new_connection(checkout_timeout = nil)
           # first in synchronized section check if establishing new conns is allowed
           # and increment @now_connecting, to prevent overstepping this pool's @max_connections
           # constraint
           do_checkout = synchronize do
             return if self.discarded?
 
-            if @threads_blocking_new_connections.zero? && (@max_connections.nil? || (@connections.size + @now_connecting) < @max_connections) && (!block_given? || yield)
+            if checkout_timeout && !can_establish_new_connection?
+              # Start waiting in the same synchronized section, so that whoever makes
+              # room in the pool next (the end of +with_new_connections_blocked+,
+              # +remove+) counts this thread as waiting.
+              #
+              # A connection another thread fails to establish makes room without
+              # checking anything in: the thread is woken up to establish its own.
+              conn = @available.poll(checkout_timeout) { self.discarded? || can_establish_new_connection? }
+              return conn if conn || self.discarded?
+            end
+
+            if can_establish_new_connection? && (!block_given? || yield)
               if @connections.size > 0 || @original_context != ActiveSupport::IsolatedExecutionState.context
                 @activated = true
               end
@@ -1248,10 +1469,21 @@ module ActiveRecord
                     # returned conn needs to be already leased
                     conn.lease
                   end
+                elsif !self.discarded? && can_establish_new_connection?
+                  # There is room for the connection this thread failed to establish.
+                  # While a group action blocks new connections there is none, and
+                  # waking the threads up would let them get ahead of it.
+                  @available.wake_all
                 end
               end
             end
           end
+        end
+
+        #--
+        # Must be called in a synchronize block.
+        def can_establish_new_connection?
+          @threads_blocking_new_connections.zero? && (@max_connections.nil? || (@connections.size + @now_connecting) < @max_connections)
         end
 
         def adopt_connection(conn)

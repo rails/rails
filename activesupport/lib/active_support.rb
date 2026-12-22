@@ -30,18 +30,21 @@ require "active_support/deprecator"
 require "active_support/logger"
 require "active_support/broadcast_logger"
 require "active_support/lazy_load_hooks"
-require "active_support/core_ext/date_and_time/compatibility"
+require "active_support/core_ext/symbol/to_s"
 
-# :include: ../README.rdoc
+# :include: ../README.md
 module ActiveSupport
   extend ActiveSupport::Autoload
 
   autoload :Concern
   autoload :CodeGenerator
   autoload :ActionableError
+  autoload :ConnectionPool
   autoload :ConfigurationFile
   autoload :ContinuousIntegration
   autoload :CurrentAttributes
+  autoload :DateFormats
+  autoload :Deadline
   autoload :Dependencies
   autoload :DescendantsTracker
   autoload :Editor
@@ -56,8 +59,12 @@ module ActiveSupport
   autoload :StructuredEventSubscriber
   autoload :IsolatedExecutionState
   autoload :Notifications
+  autoload :ProxyLogger
   autoload :Reloader
   autoload :SecureCompareRotator
+  autoload :TimeFormats
+  autoload :WeakKeyMap
+  autoload :WeakSet
 
   eager_autoload do
     autoload :BacktraceCleaner
@@ -65,7 +72,7 @@ module ActiveSupport
     autoload :Benchmarkable
     autoload :Cache
     autoload :Callbacks
-    autoload :Configurable
+    autoload :ColorizeLogging
     autoload :ClassAttribute
     autoload :Deprecation
     autoload :Delegation
@@ -89,15 +96,12 @@ module ActiveSupport
     autoload :TaggedLogging
     autoload :XmlMini
     autoload :ArrayInquirer
+    autoload :Ractors
   end
 
   autoload :Rescuable
   autoload :SafeBuffer, "active_support/core_ext/string/output_safety"
   autoload :TestCase
-
-  include Deprecation::DeprecatedConstantAccessor
-
-  deprecate_constant :Configurable, "class_attribute :config, default: {}", deprecator: ActiveSupport.deprecator
 
   def self.eager_load!
     super
@@ -105,9 +109,13 @@ module ActiveSupport
     NumberHelper.eager_load!
   end
 
-  cattr_accessor :test_order # :nodoc:
-  cattr_accessor :test_parallelization_threshold, default: 50 # :nodoc:
-  cattr_accessor :parallelize_test_databases, default: true # :nodoc:
+  singleton_class.attr_accessor :test_order # :nodoc:
+
+  @test_parallelization_threshold = 50
+  singleton_class.attr_accessor :test_parallelization_threshold # :nodoc:
+
+  @parallelize_test_databases = true
+  singleton_class.attr_accessor :parallelize_test_databases # :nodoc:
 
   @error_reporter = ActiveSupport::ErrorReporter.new
   singleton_class.attr_accessor :error_reporter # :nodoc:
@@ -117,6 +125,9 @@ module ActiveSupport
 
   cattr_accessor :filter_parameters, default: [] # :nodoc:
 
+  @colorize_logging = true
+  singleton_class.attr_accessor :colorize_logging
+
   def self.cache_format_version
     Cache.format_version
   end
@@ -125,32 +136,57 @@ module ActiveSupport
     Cache.format_version = value
   end
 
-  def self.to_time_preserves_timezone
-    DateAndTime::Compatibility.preserve_timezone
+  # Change the output of `ActiveSupport::TimeZone.utc_to_local`.
+  #
+  # When `true`, it returns local times with a UTC offset, with `false` local
+  # times are returned as UTC.
+  #
+  # ```
+  # # Given this zone:
+  # zone = ActiveSupport::TimeZone["Eastern Time (US & Canada)"]
+  #
+  # # With `utc_to_local_returns_utc_offset_times = false`, local time is converted to UTC:
+  # zone.utc_to_local(Time.utc(2000, 1)) # => 1999-12-31 19:00:00 UTC
+  #
+  # # With `utc_to_local_returns_utc_offset_times = true`, local time is returned with UTC offset:
+  # zone.utc_to_local(Time.utc(2000, 1)) # => 1999-12-31 19:00:00 -0500
+  # ```
+  singleton_class.attr_accessor :utc_to_local_returns_utc_offset_times
+  @utc_to_local_returns_utc_offset_times = false
+
+  # Specifies whether ActiveSupport::TimeZone#parse raises `ArgumentError` for
+  # any invalid string, instead of returning `nil` for strings that contain no
+  # recognizable date information.
+  singleton_class.attr_accessor :raise_on_invalid_time_zone_parse
+  @raise_on_invalid_time_zone_parse = false
+
+  singleton_class.attr_accessor :executor # :nodoc:
+
+  # Returns the ActiveSupport::Deadline of the current unit of work (request or job),
+  # as configured by `config.action_dispatch.request_timeout` or
+  # `config.active_job.execution_timeout`, or a null deadline that never expires.
+  #
+  # Clients that Rails doesn't integrate with can use it to respect the deadline:
+  #
+  # ```
+  # http = Net::HTTP.new(host, port)
+  # http.read_timeout = ActiveSupport.deadline.clamp(5)
+  # http.request(request)
+  # ```
+  #
+  # Once the deadline is exceeded, `clamp` raises ActiveSupport::Deadline::Exceeded.
+  def self.deadline
+    IsolatedExecutionState[:active_support_deadline] || @executor&.deadline || Deadline::Null
   end
 
-  def self.to_time_preserves_timezone=(value)
-    if !value
-      ActiveSupport.deprecator.warn(
-        "`to_time` will always preserve the receiver timezone rather than system local time in Rails 8.1. " \
-        "To opt in to the new behavior, set `config.active_support.to_time_preserves_timezone = :zone`."
-      )
-    elsif value != :zone
-      ActiveSupport.deprecator.warn(
-        "`to_time` will always preserve the full timezone rather than offset of the receiver in Rails 8.1. " \
-        "To opt in to the new behavior, set `config.active_support.to_time_preserves_timezone = :zone`."
-      )
-    end
-
-    DateAndTime::Compatibility.preserve_timezone = value
-  end
-
-  def self.utc_to_local_returns_utc_offset_times
-    DateAndTime::Compatibility.utc_to_local_returns_utc_offset_times
-  end
-
-  def self.utc_to_local_returns_utc_offset_times=(value)
-    DateAndTime::Compatibility.utc_to_local_returns_utc_offset_times = value
+  # Makes `deadline` the current deadline for the duration of the block, for work
+  # done outside of the unit of work's execution context, like in a background thread.
+  def self.with_deadline(deadline) # :nodoc:
+    previous = IsolatedExecutionState[:active_support_deadline]
+    IsolatedExecutionState[:active_support_deadline] = deadline
+    yield
+  ensure
+    IsolatedExecutionState[:active_support_deadline] = previous
   end
 end
 

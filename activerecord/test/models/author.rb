@@ -10,9 +10,13 @@ class Author < ActiveRecord::Base
   has_many :posts_with_comments_sorted_by_comment_id, -> { includes(:comments).order("comments.id") }, class_name: "Post"
   has_many :posts_sorted_by_id, -> { order(:id) }, class_name: "Post"
   has_many :posts_sorted_by_id_limited, -> { order("posts.id").limit(1) }, class_name: "Post"
+  has_many :posts_with_fallback_order, class_name: "Post", fallback_order: "posts.id DESC"
+  has_many :posts_with_ascending_fallback_order, class_name: "Post", fallback_order: "posts.id ASC"
+  has_many :posts_with_fallback_order_overriding_scope, -> { fallback_order(id: :desc) }, class_name: "Post", fallback_order: "posts.id ASC"
   has_many :posts_with_categories, -> { includes(:categories) }, class_name: "Post"
   has_many :posts_with_comments_and_categories, -> { includes(:comments, :categories).order("posts.id") }, class_name: "Post"
   has_many :posts_with_special_categorizations, class_name: "PostWithSpecialCategorization"
+  has_many :posts_with_aliased_author_id, class_name: "PostWithAliasedAuthorId", foreign_key: :writer_id, inverse_of: :author
   has_one  :post_about_thinking, -> { where("posts.title like '%thinking%'") }, class_name: "Post"
   has_one  :post_about_thinking_with_last_comment, -> { where("posts.title like '%thinking%'").includes(:last_comment) }, class_name: "Post"
 
@@ -27,6 +31,10 @@ class Author < ActiveRecord::Base
 
   has_many :comments_with_foreign_key, through: :posts, source: :comments, foreign_key: :post_id
   has_many :no_joins_comments_with_foreign_key, through: :posts, disable_joins: :true, source: :comments, foreign_key: :post_id
+
+  has_many :posts_with_unscoped_where, -> { unscope(:where) }, class_name: "Post"
+  has_many :comments_on_posts_with_unscoped_where, through: :posts_with_unscoped_where, source: :comments
+  has_many :no_joins_comments_on_posts_with_unscoped_where, through: :posts_with_unscoped_where, source: :comments, disable_joins: true
 
   has_many :members,
     through: :comments_with_order,
@@ -52,11 +60,62 @@ class Author < ActiveRecord::Base
     source_type: "Member",
     disable_joins: true
 
+  has_many :posts_ordered_by_default, -> { fallback_order(id: :desc) }, class_name: "Post"
+
+  has_many :comments_of_posts_ordered_by_default,
+    through: :posts_ordered_by_default,
+    source: :comments
+
+  has_many :no_joins_comments_of_posts_ordered_by_default,
+    through: :posts_ordered_by_default,
+    source: :comments,
+    disable_joins: true
+
+  has_many :scoped_comments,
+    -> { select(:id, :post_id, :body).includes(:ratings).order(id: :desc).limit(2).readonly.strict_loading },
+    through: :posts,
+    source: :comments
+
+  has_many :no_joins_scoped_comments,
+    -> { select(:id, :post_id, :body).includes(:ratings).order(id: :desc).limit(2).readonly.strict_loading },
+    through: :posts,
+    source: :comments,
+    disable_joins: true
+
+  has_many :no_joins_scoped_comments_of_posts_ordered_by_default,
+    -> { select(:id, :body).includes(:ratings).readonly.strict_loading },
+    through: :posts_ordered_by_default,
+    source: :comments,
+    disable_joins: true
+
+  has_many :no_joins_comments_of_posts_ordered_by_default_with_unscoped_key,
+    -> { unscope(where: :post_id) },
+    through: :posts_ordered_by_default,
+    source: :comments,
+    disable_joins: true
+
+  has_many :fallback_ordered_comments_of_posts_ordered_by_default,
+    -> { fallback_order(id: :asc) },
+    through: :posts_ordered_by_default,
+    source: :comments
+
+  has_many :no_joins_fallback_ordered_comments_of_posts_ordered_by_default,
+    -> { fallback_order(id: :asc) },
+    through: :posts_ordered_by_default,
+    source: :comments,
+    disable_joins: true
+
   has_many :ratings, through: :comments
+  has_many :post_comment_ratings, through: :posts, source: :comment_ratings
+  has_many :ratings_desc, -> { order(value: :desc) }, through: :posts, source: :comment_ratings
+  has_many :readonly_plain_comment_ratings, -> { readonly }, through: :posts, source: :plain_comment_ratings
   has_many :good_ratings,
     -> { where("ratings.value > 5").order(:id) },
     through: :comments,
     source: :ratings
+  has_many :welcome_post_comments, -> { where("posts.title = 'Welcome to the weblog'") }, through: :posts, source: :comments
+  has_many :readonly_welcome_post_comments, -> { where("posts.title = 'Welcome to the weblog'").readonly }, through: :posts, source: :comments
+  has_many :good_welcome_post_ratings, -> { where("ratings.value > 5") }, through: :welcome_post_comments, source: :ratings
 
   has_many :no_joins_ratings, through: :no_joins_comments, disable_joins: :true, source: :ratings
   has_many :no_joins_good_ratings,
@@ -65,9 +124,24 @@ class Author < ActiveRecord::Base
     source: :ratings,
     disable_joins: true
 
+  has_many :ratings_ordered_by_default,
+    -> { fallback_order(value: :desc) },
+    through: :comments,
+    source: :ratings
+
+  has_many :no_joins_ratings_ordered_by_default,
+    -> { fallback_order(value: :desc) },
+    through: :comments,
+    source: :ratings,
+    disable_joins: true
+
   has_many :comments_containing_the_letter_e, through: :posts, source: :comments
   has_many :comments_with_order_and_conditions, -> { order("comments.body").where("comments.body like 'Thank%'") }, through: :posts, source: :comments
   has_many :comments_with_include, -> { includes(:post).where(posts: { type: "Post" }) }, through: :posts, source: :comments
+  has_many :comments_with_preload, -> { preload(:ratings).where(posts: { type: "Post" }) }, through: :posts, source: :comments
+  has_many :comments_with_eager_load, -> { eager_load(:ratings).where(posts: { type: "Post" }) }, through: :posts, source: :comments
+  has_many :good_ratings_of_comments_with_preload, -> { where("ratings.value > 5") }, through: :comments_with_preload, source: :ratings
+  has_many :good_ratings_of_comments_with_eager_load, -> { where("ratings.value > 5") }, through: :comments_with_eager_load, source: :ratings
   has_many :comments_for_first_author, -> { for_first_author }, through: :posts, source: :comments
 
   has_many :first_posts
@@ -97,8 +171,13 @@ class Author < ActiveRecord::Base
   has_many :special_post_comments, through: :special_posts, source: :comments
   has_many :special_posts_with_default_scope, class_name: "SpecialPostWithDefaultScope"
 
+  has_many :posts_with_where_default_scope, class_name: "PostWithWhereDefaultScope"
+  has_many :comments_on_posts_with_where_default_scope, through: :posts_with_where_default_scope, source: :comments
+
   has_many :sti_posts, class_name: "StiPost"
   has_many :sti_post_comments, through: :sti_posts, source: :comments
+  has_many :sub_sti_posts, -> { where(type: "SubStiPost") }, class_name: "StiPost"
+  has_many :sub_sti_post_special_comments, through: :sub_sti_posts, source: :special_comments
 
   has_many :special_nonexistent_posts, -> { where("posts.body = 'nonexistent'") }, class_name: "SpecialPost"
   has_many :special_nonexistent_post_comments, -> { where("comments.post_id" => 0) }, through: :special_nonexistent_posts, source: :comments
@@ -144,22 +223,37 @@ class Author < ActiveRecord::Base
 
   has_many :special_categories_with_conditions, -> { where(categorizations: { special: true }) }, through: :categorizations, source: :category
   has_many :nonspecial_categories_with_conditions, -> { where(categorizations: { special: false }) }, through: :categorizations, source: :category
+  has_many :special_categories_by_name, -> { where(categorizations: { special: true }).order(:name) }, through: :categorizations, source: :category
+  has_many :special_categories_except_general_by_name, -> { where(categorizations: { special: true }).where.not(name: "General").order(:name) }, through: :categorizations, source: :category
 
   has_many :categories_like_general, -> { where(name: "General") }, through: :categorizations, source: :category, class_name: "Category"
 
   has_many :categorized_posts, through: :categorizations, source: :post
   has_many :unique_categorized_posts, -> { distinct }, through: :categorizations, source: :post
+  has_many :categorized_posts_desc, -> { order(id: :desc) }, through: :categorizations, source: :post
+  has_many :commented_categorized_posts, -> { joins(:comments).distinct }, through: :categorizations, source: :post
+  has_many :readonly_categorized_posts, -> { readonly }, through: :categorizations, source: :post
+  has_many :first_categorized_posts, -> { order(:id).limit(1) }, through: :categorizations, source: :post
+  has_many :categorized_posts_by_default_desc, -> { fallback_order(id: :desc) }, through: :categorizations, source: :post
+  has_many :popular_categorized_posts_by_default_desc, -> { where(legacy_comments_count: 2..).fallback_order(id: :desc) }, through: :categorizations, source: :post
+  has_many :popular_categorized_posts_reordered_by_default_desc, -> { where(legacy_comments_count: 2..).reorder(nil).fallback_order(id: :desc) }, through: :categorizations, source: :post
+  has_many :categorized_posts_with_fallback_order_scope, through: :categorizations, source: :post_with_fallback_order_scope
+  has_many :ordered_categorizations, -> { order(:id) }, class_name: "Categorization"
+  has_many :ordered_categorized_posts_by_default_desc, -> { fallback_order(id: :desc) }, through: :ordered_categorizations, source: :post
 
   has_many :nothings, through: :kateggorizatons, class_name: "Category"
 
   has_many :author_favorites
   has_many :favorite_authors, -> { order("name") }, through: :author_favorites
+  has_many :favorite_non_bob_authors, -> { where.not(name: "Bob").order("name") }, through: :author_favorites, source: :favorite_author
 
   has_many :taggings,        through: :posts, source: :taggings
   has_many :taggings_2,      through: :posts, source: :tagging
   has_many :tags,            through: :posts
   has_many :ordered_tags,    through: :posts
   has_many :post_categories, through: :posts, source: :categories
+  has_many :post_categories_desc, -> { order(id: :desc) }, through: :posts, source: :categories
+  has_many :readonly_post_categories, -> { readonly.order(:id) }, through: :posts, source: :categories
   has_many :tagging_tags,    through: :taggings, source: :tag
 
   has_many :similar_posts, -> { distinct }, through: :tags, source: :tagged_posts
@@ -178,6 +272,8 @@ class Author < ActiveRecord::Base
   has_many :subscribers, -> { order("subscribers.nick") }, through: :subscriptions
   has_many :distinct_subscribers, -> { select("DISTINCT subscribers.*").order("subscribers.nick") }, through: :subscriptions, source: :subscriber
 
+  has_many :polymorphic_comments, as: :person, primary_key: :author_code
+
   has_one :essay, primary_key: :name, as: :writer
   has_one :essay_category, through: :essay, source: :category
   has_one :essay_owner, through: :essay, source: :owner
@@ -190,6 +286,9 @@ class Author < ActiveRecord::Base
   has_many :essay_owners, through: :essays, source: :owner
 
   has_many :essays_2, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_many :general_essays, -> { general }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_one :general_essay, -> { general }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_many :general_essays_by_sql, -> { general_by_sql }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
   has_many :essay_categories_2, through: :essays_2, source: :category
 
   belongs_to :owned_essay, primary_key: :name, class_name: "Essay"
@@ -197,6 +296,8 @@ class Author < ActiveRecord::Base
 
   belongs_to :author_address,       dependent: :destroy
   belongs_to :author_address_extra, dependent: :delete, class_name: "AuthorAddress"
+
+  belongs_to :published_author, class_name: "PublishedAuthor", foreign_key: :published_author_id, optional: true
 
   has_many :category_post_comments, through: :categories, source: :post_comments
 
@@ -229,8 +330,6 @@ class Author < ActiveRecord::Base
   has_many :other_top_posts, -> { order(id: :asc) }, class_name: "Post"
 
   has_many :topics, primary_key: "name", foreign_key: "author_name"
-  has_many :topics_without_type, -> { select(:id, :title, :author_name) },
-    class_name: "Topic", primary_key: "name", foreign_key: "author_name"
 
   has_many :lazy_readers_skimmers_or_not, through: :posts
   has_many :lazy_readers_skimmers_or_not_2, through: :posts_with_no_comments, source: :lazy_readers_skimmers_or_not
@@ -317,4 +416,9 @@ class AuthorFavoriteWithScope < ActiveRecord::Base
 
   belongs_to :author
   belongs_to :favorite_author, class_name: "Author"
+end
+
+class PublishedAuthor < ActiveRecord::Base
+  self.table_name = "authors"
+  has_many :books, class_name: "PublishedBook", foreign_key: :author_id
 end

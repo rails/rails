@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "action_dispatch/journey/gtg/transition_table"
 
 module ActionDispatch
@@ -10,7 +8,7 @@ module ActionDispatch
       class Builder # :nodoc:
         DUMMY_END_NODE = Nodes::Dummy.new
 
-        attr_reader :root, :ast, :endpoints
+        attr_reader :root, :ast
 
         def initialize(root)
           @root      = root
@@ -19,44 +17,39 @@ module ActionDispatch
         end
 
         def transition_table
-          dtrans   = TransitionTable.new
-          marked   = {}.compare_by_identity
-          state_id = Hash.new { |h, k| h[k] = h.length }.compare_by_identity
-          dstates  = [firstpos(root)]
+          dtrans  = TransitionTable.new
+          start   = firstpos(root)
+          states  = { start => 0 }
+          pending = [start, 0]
 
-          until dstates.empty?
-            s = dstates.shift
-            next if marked[s]
-            marked[s] = true # mark s
+          until pending.empty?
+            positions = pending.shift
+            from = pending.shift
 
-            s.group_by { |state| symbol(state) }.each do |sym, ps|
-              u = ps.flat_map { |l| @followpos[l] }.uniq
-              next if u.empty?
+            positions.group_by { |pos| symbol(pos) }.each do |sym, matching|
+              following = matching.flat_map { |pos| @followpos[pos] }
+              following.uniq!
+              next if following.empty?
 
-              from = state_id[s]
-
-              if u.all? { |pos| pos == DUMMY_END_NODE }
-                to = state_id[Object.new]
-                dtrans[from, to] = sym
-                dtrans.add_accepting(to)
-
-                ps.each { |state| dtrans.add_memo(to, state.memo) }
-              else
-                to = state_id[u]
-                dtrans[from, to] = sym
-
-                if u.include?(DUMMY_END_NODE)
-                  ps.each do |state|
-                    if @followpos[state].include?(DUMMY_END_NODE)
-                      dtrans.add_memo(to, state.memo)
-                    end
-                  end
-
-                  dtrans.add_accepting(to)
+              # Different paths can lead to the same positions but accept
+              # different routes. Keep the memos in their original order.
+              if following.delete(DUMMY_END_NODE)
+                memos = []
+                matching.each do |pos|
+                  memos << pos.memo if @followpos[pos].include?(DUMMY_END_NODE)
                 end
+                key = [following, memos.map(&:object_id)]
+              else
+                key = following
               end
 
-              dstates << u
+              unless to = states[key]
+                to = states[key] = states.size
+                memos&.each { |memo| dtrans.add_memo(to, memo) }
+                pending << following << to unless following.empty?
+              end
+
+              dtrans[from, to] = sym
             end
           end
 
@@ -128,13 +121,12 @@ module ActionDispatch
 
         private
           def build_followpos
-            table = Hash.new { |h, k| h[k] = [] }.compare_by_identity
+            table = Hash.new(EMPTY_ARRAY).compare_by_identity
             @ast.each do |n|
               case n
               when Nodes::Cat
-                lastpos(n.left).each do |i|
-                  table[i] += firstpos(n.right)
-                end
+                following = firstpos(n.right)
+                lastpos(n.left).each { |i| table[i] += following }
               end
             end
             table

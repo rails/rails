@@ -74,7 +74,7 @@ class LengthValidationTest < ActiveRecord::TestCase
 
       pet.nickname = ""
 
-      assert_predicate pet, :invalid?
+      assert_true pet.invalid?
     end
   end
 end

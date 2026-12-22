@@ -24,12 +24,12 @@ module ActiveModel
         type = Type::String.new
 
         s = +"foo"
-        assert_equal false, type.cast(s).frozen?
-        assert_equal false, s.frozen?
+        assert_false type.cast(s).frozen?
+        assert_false s.frozen?
 
         f = -"foo"
-        assert_equal false, type.cast(f).frozen?
-        assert_equal true, f.frozen?
+        assert_false type.cast(f).frozen?
+        assert_true f.frozen?
       end
 
       test "values are duped coming out" do

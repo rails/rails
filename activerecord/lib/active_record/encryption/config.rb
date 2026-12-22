@@ -11,13 +11,16 @@ module ActiveRecord
                     :excluded_from_filter_parameters, :extend_queries, :previous_schemes, :forced_encoding_for_deterministic_encryption,
                     :compressor
 
+      #: () -> void
       def initialize
         set_defaults
       end
 
       # Configure previous encryption schemes.
       #
-      #   config.active_record.encryption.previous = [ { key_provider: MyOldKeyProvider.new } ]
+      # ```
+      # config.active_record.encryption.previous = [ { key_provider: MyOldKeyProvider.new } ]
+      # ```
       def previous=(previous_schemes_properties)
         previous_schemes_properties.each do |properties|
           add_previous_scheme(**properties)

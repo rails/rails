@@ -3,8 +3,15 @@
 require "pp"
 require_relative "abstract_unit"
 require "active_support/ordered_options"
+require "active_support/testing/ractors_assertions"
 
 class OrderedOptionsTest < ActiveSupport::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
+  def test_extractable_options
+    assert_true ActiveSupport::OrderedOptions.new.extractable_options?
+  end
+
   def test_usage
     a = ActiveSupport::OrderedOptions.new
 
@@ -174,6 +181,32 @@ class OrderedOptionsTest < ActiveSupport::TestCase
     assert_equal({ one: "first value", two: "second value", three: "third value" }, object.to_h)
   end
 
+  def test_nested_inheritable_options_to_h
+    options = ActiveSupport::InheritableOptions.new(one: "first value")
+    options[:two] = "second value"
+
+    nested = options.inheritable_copy
+
+    assert_equal({ one: "first value", two: "second value" }, nested.to_h)
+  end
+
+  def test_inheritable_options_equality
+    object = ActiveSupport::InheritableOptions.new(one: "first value")
+
+    assert object == ActiveSupport::InheritableOptions.new(one: "first value")
+    assert object == { one: "first value" }
+    assert_not object == { one: "other value" }
+  end
+
+  def test_inheritable_options_equality_with_non_hash_returns_false
+    object = ActiveSupport::InheritableOptions.new(one: "first value")
+    empty  = ActiveSupport::InheritableOptions.new
+
+    assert_not object == "first value"
+    assert_not object == nil
+    assert_not empty == nil
+  end
+
   def test_ordered_options_dup
     object = ActiveSupport::OrderedOptions.new
     object.one = "first value"
@@ -215,13 +248,21 @@ class OrderedOptionsTest < ActiveSupport::TestCase
     object[:two] = "second value"
     object["three"] = "third value"
 
-    assert object.key?(:one)
-    assert_not object.key?("one")
-    assert object.key?(:two)
-    assert_not object.key?("two")
-    assert object.key?(:three)
-    assert_not object.key?("three")
-    assert_not object.key?(:four)
+    assert_true object.key?(:one)
+    assert_false object.key?("one")
+    assert_true object.key?(:two)
+    assert_false object.key?("two")
+    assert_true object.key?(:three)
+    assert_false object.key?("three")
+    assert_false object.key?(:four)
+  end
+
+  def test_inheritable_options_keys
+    object = ActiveSupport::InheritableOptions.new(one: "first value")
+    object[:two] = "second value"
+    object["three"] = "third value"
+
+    assert_equal [:one, :two, :three], object.keys
   end
 
   def test_inheritable_options_overridden
@@ -229,11 +270,11 @@ class OrderedOptionsTest < ActiveSupport::TestCase
     object["one"] = "first value override"
     object[:two] = "second value override"
 
-    assert object.overridden?(:one)
+    assert_true object.overridden?(:one)
     assert_equal "first value override", object.one
-    assert object.overridden?(:two)
+    assert_true object.overridden?(:two)
     assert_equal "second value override", object.two
-    assert_not object.overridden?(:three)
+    assert_false object.overridden?(:three)
     assert_equal "third value", object.three
   end
 
@@ -242,9 +283,9 @@ class OrderedOptionsTest < ActiveSupport::TestCase
     object["one"] = "first value override"
     object[:two] = "second value override"
 
-    assert_not object.overridden?(:one)
+    assert_false object.overridden?(:one)
     assert_equal "first value override", object.one
-    assert_not object.overridden?(:two)
+    assert_false object.overridden?(:two)
     assert_equal "second value override", object.two
   end
 
@@ -255,12 +296,25 @@ class OrderedOptionsTest < ActiveSupport::TestCase
 
     count = 0
     keys = []
-    object.each do |key, value|
+    result = object.each do |key, value|
       count += 1
       keys << key
     end
+    assert_same object, result
     assert_equal 3, count
     assert_equal [:one, :two, :three], keys
+  end
+
+  def test_inheritable_options_each_without_a_block
+    object = ActiveSupport::InheritableOptions.new(one: 1, two: 2)
+    object[:two] = 22
+
+    enumerator = object.each
+    assert_instance_of Enumerator, enumerator
+
+    object[:three] = 3
+    assert_equal 3, enumerator.size
+    assert_equal [[:one, 1], [:two, 22], [:three, 3]], enumerator.to_a
   end
 
   def test_inheritable_options_to_a
@@ -320,5 +374,39 @@ class OrderedOptionsTest < ActiveSupport::TestCase
     io = StringIO.new
     PP.pp(object, io)
     assert_equal({ one: "first value", two: "second value", three: "third value" }.inspect, io.string.strip)
+  end
+
+  def test_inheritable_options_ractor_shareable
+    object = ActiveSupport::InheritableOptions.new(one: "first value")
+    object[:two] = "second value"
+    object["three"] = "third value"
+
+    assert_ractor_make_shareable(object)
+
+    assert_equal "first value", object[:one]
+    assert_equal "second value", object[:two]
+    assert_equal "third value", object[:three]
+  end
+
+  def test_overridden_works_when_frozen
+    object = ActiveSupport::InheritableOptions.new(one: "first value", two: "second value")
+    object[:two] = "second value"
+    object["three"] = "third value"
+
+    object.freeze
+
+    assert_true object.overridden?(:two)
+    assert_false object.overridden?(:one)
+    assert_false object.overridden?(:three)
+  end
+
+  def test_new_child_over_a_frozen_parent
+    parent = ActiveSupport::InheritableOptions.new(one: "first value")
+    parent.freeze
+    child = ActiveSupport::InheritableOptions.new(parent)
+    child.two = "second value"
+
+    assert_equal "first value", child.one
+    assert_equal "second value", child.two
   end
 end

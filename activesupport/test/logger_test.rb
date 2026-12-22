@@ -9,7 +9,9 @@ require "tmpdir"
 require "concurrent/atomics"
 
 class LoggerTest < ActiveSupport::TestCase
-  include MultibyteTestHelpers
+  # We use Symbol#to_s to create these strings so warnings are emitted if they are mutated
+  UNICODE_STRING = :"こにちわ".to_s
+  BYTE_STRING = "\270\236\010\210\245".b.freeze
 
   Logger = ActiveSupport::Logger
 
@@ -21,33 +23,33 @@ class LoggerTest < ActiveSupport::TestCase
   end
 
   def test_log_outputs_to
-    assert Logger.logger_outputs_to?(@logger, @output),            "Expected logger_outputs_to? @output to return true but was false"
-    assert Logger.logger_outputs_to?(@logger, @output, STDOUT),    "Expected logger_outputs_to? @output or STDOUT to return true but was false"
+    assert_true Logger.logger_outputs_to?(@logger, @output),            "Expected logger_outputs_to? @output to return true but was false"
+    assert_true Logger.logger_outputs_to?(@logger, @output, STDOUT),    "Expected logger_outputs_to? @output or STDOUT to return true but was false"
 
-    assert_not Logger.logger_outputs_to?(@logger, STDOUT),         "Expected logger_outputs_to? to STDOUT to return false, but was true"
-    assert_not Logger.logger_outputs_to?(@logger, STDOUT, STDERR), "Expected logger_outputs_to? to STDOUT or STDERR to return false, but was true"
-    assert_not Logger.logger_outputs_to?(@logger, "log/production.log")
+    assert_false Logger.logger_outputs_to?(@logger, STDOUT),         "Expected logger_outputs_to? to STDOUT to return false, but was true"
+    assert_false Logger.logger_outputs_to?(@logger, STDOUT, STDERR), "Expected logger_outputs_to? to STDOUT or STDERR to return false, but was true"
+    assert_false Logger.logger_outputs_to?(@logger, "log/production.log")
   end
 
   def test_log_outputs_to_with_a_broadcast_logger
     logger = ActiveSupport::BroadcastLogger.new(Logger.new(STDOUT))
 
-    assert(Logger.logger_outputs_to?(logger, STDOUT))
-    assert_not(Logger.logger_outputs_to?(logger, STDERR))
+    assert_true(Logger.logger_outputs_to?(logger, STDOUT))
+    assert_false(Logger.logger_outputs_to?(logger, STDERR))
 
     logger.broadcast_to(Logger.new(STDERR))
-    assert(Logger.logger_outputs_to?(logger, STDERR))
+    assert_true(Logger.logger_outputs_to?(logger, STDERR))
   end
 
   def test_log_outputs_to_with_a_filename
     t = Tempfile.new ["development", "log"]
     logger = ActiveSupport::BroadcastLogger.new(Logger.new(t.path))
 
-    assert Logger.logger_outputs_to?(logger, t)
-    assert Logger.logger_outputs_to?(logger, t.path)
-    assert Logger.logger_outputs_to?(logger, File.join(File.dirname(t.path), ".", File.basename(t.path)))
-    assert_not Logger.logger_outputs_to?(logger, "log/production.log")
-    assert_not Logger.logger_outputs_to?(logger, STDOUT)
+    assert_true Logger.logger_outputs_to?(logger, t)
+    assert_true Logger.logger_outputs_to?(logger, t.path)
+    assert_true Logger.logger_outputs_to?(logger, File.join(File.dirname(t.path), ".", File.basename(t.path)))
+    assert_false Logger.logger_outputs_to?(logger, "log/production.log")
+    assert_false Logger.logger_outputs_to?(logger, STDOUT)
   ensure
     logger.close
     t.close true
@@ -182,6 +184,19 @@ class LoggerTest < ActiveSupport::TestCase
 
     assert_not_includes @output.string, "NOT THERE"
     assert_includes @output.string, "THIS IS HERE"
+  end
+
+  def test_silencer_can_be_disabled_from_an_instance
+    @logger.silencer = false
+
+    assert_false ActiveSupport::Logger.silencer
+    @logger.silence do
+      @logger.debug "NOT SILENCED"
+    end
+
+    assert_includes @output.string, "NOT SILENCED"
+  ensure
+    ActiveSupport::Logger.silencer = true
   end
 
   def test_unsilencing
@@ -380,6 +395,15 @@ class LoggerTest < ActiveSupport::TestCase
     assert_level(Logger::DEBUG)
   ensure
     ActiveSupport::IsolatedExecutionState.isolation_level = previous_isolation_level
+  end
+
+  def test_copied_logger_has_an_independent_local_level
+    copy = @logger.clone
+
+    copy.log_at(:fatal) do
+      assert_equal Logger::FATAL, copy.level
+      assert_equal Logger::DEBUG, @logger.level
+    end
   end
 
   def test_logger_freeze

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-require "active_record"
 require "rails"
+require "active_record"
 require "active_support/core_ext/object/try"
 require "active_model/railtie"
 
@@ -12,7 +12,8 @@ require "active_model/railtie"
 require "action_controller/railtie"
 
 module ActiveRecord
-  # = Active Record Railtie
+  # Active Record Railtie
+  # =====================
   class Railtie < Rails::Railtie # :nodoc:
     config.active_record = ActiveSupport::OrderedOptions.new
     config.active_record.encryption = ActiveSupport::OrderedOptions.new
@@ -21,10 +22,11 @@ module ActiveRecord
                                               timestamps: true
 
     config.action_dispatch.rescue_responses.merge!(
-      "ActiveRecord::RecordNotFound"   => :not_found,
-      "ActiveRecord::StaleObjectError" => :conflict,
-      "ActiveRecord::RecordInvalid"    => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
-      "ActiveRecord::RecordNotSaved"   => ActionDispatch::Constants::UNPROCESSABLE_CONTENT
+      "ActiveRecord::RecordNotFound"        => :not_found,
+      "ActiveRecord::StaleObjectError"      => :conflict,
+      "ActiveRecord::RecordInvalid"         => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
+      "ActiveRecord::RecordNotSaved"        => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
+      "ActiveRecord::DeadlineExceededError" => :service_unavailable,
     )
 
     config.active_record.use_schema_cache_dump = true
@@ -37,14 +39,24 @@ module ActiveRecord
     config.active_record.cache_query_log_tags = false
     config.active_record.query_log_tags_prepend_comment = false
     config.active_record.raise_on_assign_to_attr_readonly = false
+    config.active_record.shuffle_unordered_selects = false
+    config.active_record.where_association_uses_subquery = false
     config.active_record.belongs_to_required_validates_foreign_key = true
     config.active_record.generate_secure_token_on = :create
     config.active_record.use_legacy_signed_id_verifier = :generate_and_verify
     config.active_record.deprecated_associations_options = { mode: :warn, backtrace: false }
+    config.active_record.dump_schema_migrations = false
+    config.active_record.dump_schema_migrations_sort_by = :reverse
 
     config.active_record.queues = ActiveSupport::InheritableOptions.new
 
     config.eager_load_namespaces << ActiveRecord
+
+    guard_load_hooks(
+      :active_record, :active_record_encryption, :active_record_fixture_set, :active_record_fixtures,
+      :active_record_mysql2adapter, :active_record_postgresqladapter, :active_record_sqlite3adapter,
+      :active_record_trilogyadapter,
+    )
 
     rake_tasks do
       namespace :db do
@@ -92,7 +104,7 @@ module ActiveRecord
     initializer "active_record.postgresql_time_zone_aware_types" do
       ActiveSupport.on_load(:active_record_postgresqladapter) do
         ActiveSupport.on_load(:active_record) do
-          ActiveRecord::Base.time_zone_aware_types << :timestamptz
+          (ActiveRecord::Base.time_zone_aware_types += [:timestamptz]).freeze
         end
       end
     end
@@ -197,12 +209,26 @@ To keep using the current cache store, you can turn off cache versioning entirel
       end
     end
 
-    initializer "active_record.postgresql_adapter_decode_dates" do
+    initializer "active_record.postgresql_adapter_decodes" do
       config.after_initialize do
-        if config.active_record.postgresql_adapter_decode_dates
-          ActiveSupport.on_load(:active_record_postgresqladapter) do
-            self.decode_dates = true
-          end
+        decode_bytea = config.active_record.postgresql_adapter_decode_bytea
+        decode_dates = config.active_record.postgresql_adapter_decode_dates
+        decode_money = config.active_record.postgresql_adapter_decode_money
+
+        ActiveSupport.on_load(:active_record_postgresqladapter) do
+          self.decode_bytea = true if decode_bytea
+          self.decode_dates = true if decode_dates
+          self.decode_money = true if decode_money
+        end
+      end
+    end
+
+    initializer "active_record.postgresql_adapter_unqualified_extension_names" do
+      config.after_initialize do
+        unqualified_extension_names = config.active_record.postgresql_adapter_unqualified_extension_names
+
+        ActiveSupport.on_load(:active_record_postgresqladapter) do
+          self.unqualified_extension_names = true if unqualified_extension_names
         end
       end
     end
@@ -237,6 +263,9 @@ To keep using the current cache store, you can turn off cache versioning entirel
           :check_schema_cache_dump_version,
           :use_schema_cache_dump,
           :postgresql_adapter_decode_dates,
+          :postgresql_adapter_decode_money,
+          :postgresql_adapter_decode_bytea,
+          :postgresql_adapter_unqualified_extension_names,
           :use_legacy_signed_id_verifier,
         )
 
@@ -303,6 +332,12 @@ To keep using the current cache store, you can turn off cache versioning entirel
       ActiveRecord::ConnectionAdapters::ConnectionPool.install_executor_hooks
     end
 
+    initializer "active_record.exclude_query_cache_from_live" do
+      ActiveSupport.on_load(:action_controller_live) do
+        exclude_execution_state_keys(:active_record_used_pools, :active_record_query_cache_enabled)
+      end
+    end
+
     initializer "active_record.add_watchable_files" do |app|
       path = app.paths["db"].first
       config.watchable_files.concat ["#{path}/schema.rb", "#{path}/structure.sql"]
@@ -339,12 +374,12 @@ To keep using the current cache store, you can turn off cache versioning entirel
       ActiveRecord.message_verifiers = app.message_verifiers
 
       use_legacy_signed_id_verifier = app.config.active_record.use_legacy_signed_id_verifier
-      legacy_options = { digest: "SHA256", serializer: JSON, url_safe: true }
+      legacy_options = { digest: "SHA256", serializer: JSON, url_safe: true }.freeze
 
       if use_legacy_signed_id_verifier == :generate_and_verify
-        app.message_verifiers.prepend { |salt| legacy_options if salt == "active_record/signed_id" }
+        app.message_verifiers.prepend(&ActiveSupport::Ractors.shareable_proc { |salt| legacy_options if salt == "active_record/signed_id" })
       elsif use_legacy_signed_id_verifier == :verify
-        app.message_verifiers.rotate { |salt| legacy_options if salt == "active_record/signed_id" }
+        app.message_verifiers.rotate(&ActiveSupport::Ractors.shareable_proc { |salt| legacy_options if salt == "active_record/signed_id" })
       elsif use_legacy_signed_id_verifier
         raise ArgumentError, "Unrecognized value for config.active_record.use_legacy_signed_id_verifier: #{use_legacy_signed_id_verifier.inspect}"
       end
@@ -361,9 +396,9 @@ To keep using the current cache store, you can turn off cache versioning entirel
     initializer "active_record_encryption.configuration" do |app|
       ActiveSupport.on_load(:active_record_encryption) do
         ActiveRecord::Encryption.configure(
-          primary_key: app.credentials.dig(:active_record_encryption, :primary_key),
-          deterministic_key: app.credentials.dig(:active_record_encryption, :deterministic_key),
-          key_derivation_salt: app.credentials.dig(:active_record_encryption, :key_derivation_salt),
+          primary_key: app.creds.option(:active_record_encryption, :primary_key),
+          deterministic_key: app.creds.option(:active_record_encryption, :deterministic_key),
+          key_derivation_salt: app.creds.option(:active_record_encryption, :key_derivation_salt),
           **app.config.active_record.encryption
         )
 
@@ -399,7 +434,7 @@ To keep using the current cache store, you can turn off cache versioning entirel
             database:     ->(context) { context[:connection].pool.db_config.database },
             source_location: -> { QueryLogs.query_source_location }
           )
-          ActiveRecord.disable_prepared_statements = true
+          ActiveRecord.disable_prepared_statements = true if config.active_record.disable_prepared_statements.nil?
 
           if app.config.active_record.query_log_tags.present?
             ActiveRecord::QueryLogs.tags = app.config.active_record.query_log_tags
@@ -439,6 +474,20 @@ To keep using the current cache store, you can turn off cache versioning entirel
         ActiveSupport.on_load(:active_record) do
           require "active_record/message_pack"
           ActiveRecord::MessagePack::Extensions.install(ActiveSupport::MessagePack::CacheSerializer)
+        end
+      end
+    end
+
+    initializer "active_record.ractorize" do
+      ActiveSupport.on_load(:before_ractorize) do
+        ActiveRecord::Base.descendants.each(&:make_reflections_shareable!)
+
+        ActiveSupport::Ractors.make_shareable(ActiveRecord.query_transformers)
+        ActiveSupport::Ractors.make_shareable(ActiveRecord.schema_ignored_tables)
+
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.time_zone_aware_types.freeze
+          ActiveRecord::Base.skip_time_zone_conversion_for_attributes.freeze
         end
       end
     end

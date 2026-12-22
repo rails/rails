@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "action_dispatch/journey/visitors"
 
 module ActionDispatch
@@ -82,7 +80,11 @@ module ActionDispatch
         end
 
         def to_s
-          @to_s ||= Visitors::String::INSTANCE.accept(self, "".dup).freeze
+          return @to_s if @to_s
+
+          string = Visitors::String::INSTANCE.accept(self, "".dup).freeze
+          @to_s = string unless frozen?
+          string
         end
 
         def to_dot
@@ -105,7 +107,6 @@ module ActionDispatch
         def literal?; false; end
         def terminal?; false; end
         def star?; false; end
-        def cat?; false; end
         def group?; false; end
       end
 
@@ -191,7 +192,6 @@ module ActionDispatch
       end
 
       class Cat < Binary # :nodoc:
-        def cat?; true; end
         def type; :CAT; end
       end
 

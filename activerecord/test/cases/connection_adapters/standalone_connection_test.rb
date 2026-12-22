@@ -18,6 +18,12 @@ module ActiveRecord
         assert_equal [[1]], result.rows
       end
 
+      def test_database_version_with_null_pool
+        assert_nothing_raised do
+          @connection.database_version
+        end
+      end
+
       def test_async_fallback
         result = @connection.select_all("SELECT 1", async: true)
         assert_instance_of FutureResult::Complete, result
@@ -27,6 +33,7 @@ module ActiveRecord
       def test_can_throw_away
         @connection.throw_away!
         assert_not @connection.active?
+        assert_equal [[1]], @connection.select_all("SELECT 1").rows
       end
 
       def test_can_close

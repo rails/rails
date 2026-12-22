@@ -10,9 +10,20 @@ module ActiveSupport
     Null = Object.new # :nodoc:
     def Null.complete! # :nodoc:
     end
+    Null.freeze
 
     define_callbacks :run
     define_callbacks :complete
+
+    class << self
+      attr_reader :active_key # :nodoc:
+    end
+
+    attr_reader :deadline # :nodoc:
+
+    def self.inherited(subclass)
+      subclass.class_eval { @active_key = :"active_execution_wrapper_#{object_id}" }
+    end
 
     def self.to_run(*args, &block)
       set_callback(:run, *args, &block)
@@ -39,13 +50,13 @@ module ActiveSupport
       alias after before
     end
 
-    # Register an object to be invoked during both the +run+ and
-    # +complete+ steps.
+    # Register an object to be invoked during both the `run` and
+    # `complete` steps.
     #
-    # +hook.complete+ will be passed the value returned from +hook.run+,
-    # and will only be invoked if +run+ has previously been called.
+    # `hook.complete` will be passed the value returned from `hook.run`,
+    # and will only be invoked if `run` has previously been called.
     # (Mostly, this means it won't be invoked if an exception occurs in
-    # a preceding +to_run+ block; all ordinary +to_complete+ blocks are
+    # a preceding `to_run` block; all ordinary `to_complete` blocks are
     # invoked in that situation.)
     def self.register_hook(hook, outer: false)
       if outer
@@ -59,11 +70,11 @@ module ActiveSupport
 
     # Run this execution.
     #
-    # Returns an instance, whose +complete!+ method *must* be invoked
+    # Returns an instance, whose `complete!` method **must** be invoked
     # after the work has been performed.
     #
-    # Where possible, prefer +wrap+.
-    def self.run!(reset: false)
+    # Where possible, prefer `wrap`.
+    def self.run!(reset: false, timeout: nil)
       if reset
         lost_instance = IsolatedExecutionState.delete(active_key)
         lost_instance&.complete!
@@ -74,7 +85,7 @@ module ActiveSupport
       new.tap do |instance|
         success = nil
         begin
-          instance.run!
+          instance.run!(timeout: timeout)
           success = true
         ensure
           instance.complete! unless success
@@ -83,10 +94,14 @@ module ActiveSupport
     end
 
     # Perform the work in the supplied block as an execution.
-    def self.wrap(source: "application.active_support")
-      return yield if active?
+    #
+    # `timeout` is the number of seconds the execution is given to complete,
+    # exposed through ActiveSupport.deadline. Defaults to `nil`, no limit.
+    # When nested in another execution, `timeout` can only shorten the current deadline.
+    def self.wrap(source: "application.active_support", timeout: nil, &block)
+      return with_nested_timeout(timeout, &block) if active?
 
-      instance = run!
+      instance = run!(timeout: timeout)
       begin
         yield
       rescue Exception => error
@@ -95,6 +110,15 @@ module ActiveSupport
       ensure
         instance.complete!
       end
+    end
+
+    def self.with_nested_timeout(timeout, &block) # :nodoc:
+      return yield unless timeout
+
+      deadline = Deadline.new([timeout, ActiveSupport.deadline.remaining].min)
+      ActiveSupport.with_deadline(deadline, &block)
+    ensure
+      deadline&.close
     end
 
     def self.perform # :nodoc:
@@ -111,15 +135,16 @@ module ActiveSupport
       ActiveSupport.error_reporter
     end
 
-    def self.active_key # :nodoc:
-      @active_key ||= :"active_execution_wrapper_#{object_id}"
-    end
-
     def self.active? # :nodoc:
       IsolatedExecutionState.key?(active_key)
     end
 
-    def run! # :nodoc:
+    def self.deadline # :nodoc:
+      IsolatedExecutionState[active_key]&.deadline
+    end
+
+    def run!(timeout: nil) # :nodoc:
+      @deadline = timeout ? Deadline.new(timeout) : Deadline::Null
       IsolatedExecutionState[self.class.active_key] = self
       run
     end
@@ -128,13 +153,14 @@ module ActiveSupport
       run_callbacks(:run)
     end
 
-    # Complete this in-flight execution. This method *must* be called
-    # exactly once on the result of any call to +run!+.
+    # Complete this in-flight execution. This method **must** be called
+    # exactly once on the result of any call to `run!`.
     #
-    # Where possible, prefer +wrap+.
+    # Where possible, prefer `wrap`.
     def complete!
       complete
     ensure
+      @deadline.close
       IsolatedExecutionState.delete(self.class.active_key)
     end
 

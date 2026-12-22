@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "active_support/core_ext/object/try"
 require "active_support/core_ext/integer/time"
 
@@ -217,7 +215,7 @@ module ActionController
     #       @article = Article.find(params[:id])
     #
     #       if stale?(@article, public: true, cache_control: { no_cache: true })
-    #         @statistics = @articles.really_expensive_call
+    #         @statistics = @article.really_expensive_call
     #         respond_to do |format|
     #           # all the supported formats
     #         end
@@ -288,7 +286,9 @@ module ActionController
     #     # => Cache-Control: max-age=3600, public, s-maxage=10800, no-transform=true
     #
     def expires_in(seconds, options = {})
+      options = options.except(:private)
       response.cache_control.delete(:no_store)
+      response.cache_control.delete(:no_cache)
       response.cache_control.merge!(
         max_age: seconds,
         public: options.delete(:public),
@@ -297,7 +297,6 @@ module ActionController
         stale_if_error: options.delete(:stale_if_error),
         immutable: options.delete(:immutable),
       )
-      options.delete(:private)
 
       response.cache_control[:extras] = options.map { |k, v| "#{k}=#{v}" }
       response.date = Time.now unless response.date?
@@ -318,11 +317,13 @@ module ActionController
     # *   `public`: By default, HTTP responses are private, cached only on the
     #     user's web browser. To allow proxies to cache the response, set `true` to
     #     indicate that they can serve the cached response to all users.
-    def http_cache_forever(public: false)
+    # *   `last_modified`: Default to a fixed date in the past, but can be passed to
+    #     a more relevant time.
+    def http_cache_forever(public: false, last_modified: nil, &block)
       expires_in 100.years, public: public, immutable: true
 
       yield if stale?(etag: request.fullpath,
-                      last_modified: Time.new(2011, 1, 1).utc,
+                      last_modified: (last_modified || Time.new(2011, 1, 1)).getutc,
                       public: public)
     end
 

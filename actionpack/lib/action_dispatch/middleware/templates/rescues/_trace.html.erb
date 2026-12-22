@@ -6,14 +6,16 @@
 <div id="traces-<%= error_index %>">
   <% names.each do |name| %>
     <%
-      show = "show('#{name.gsub(/\s/, '-')}-#{error_index}');"
-      hide = (names - [name]).collect {|hide_name| "hide('#{hide_name.gsub(/\s/, '-')}-#{error_index}');"}
+      trace_toggle_actions = {
+        show: "#{name.gsub(/\s/, '-')}-#{error_index}",
+        hide: (names - [name]).collect {|hide_name| "#{hide_name.gsub(/\s/, '-')}-#{error_index}"}
+      }
     %>
-    <a href="#" onclick="<%= hide.join %><%= show %>; return false;"><%= name %></a> <%= '|' unless names.last == name %>
+    <a href="#" data-toggle-traces="<%= trace_toggle_actions.to_json %>"><%= name %></a> <%= '|' unless names.last == name %>
   <% end %>
 
   <% traces.each do |name, trace| %>
-    <div id="<%= "#{name.gsub(/\s/, '-')}-#{error_index}" %>" class="trace-container" style="display: <%= (name == trace_to_show) ? 'block' : 'none' %>;">
+    <div id="<%= "#{name.gsub(/\s/, '-')}-#{error_index}" %>" class="trace-container<%= (name == trace_to_show) ? '' : ' hidden' %>">
       <code class="traces">
         <% trace.each do |frame| %>
           <div class="trace">
@@ -29,7 +31,7 @@
     </div>
   <% end %>
 
-  <script>
+  <script nonce="<%= content_security_policy_nonce %>">
     (function() {
       var traceFrames = document.getElementsByClassName('trace-frames-<%= error_index %>');
       var selectedFrame, currentSource = document.getElementById('frame-source-<%= error_index %>-0');

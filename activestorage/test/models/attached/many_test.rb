@@ -257,7 +257,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       @user.highlights.attach old_blobs
 
       @user.highlights = []
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
 
       perform_enqueued_jobs do
         @user.highlights.attach create_blob(filename: "whenever.jpg"), create_blob(filename: "wherever.jpg")
@@ -276,7 +276,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     @user.vlogs.attach create_blob(filename: "funky.mp4"), create_blob(filename: "town.mp4")
 
     @user.vlogs = []
-    assert_not @user.vlogs.attached?
+    assert_false @user.vlogs.attached?
 
     assert_no_enqueued_jobs only: ActiveStorage::PurgeJob do
       @user.vlogs.attach create_blob(filename: "whenever.mp4"), create_blob(filename: "wherever.mp4")
@@ -359,6 +359,26 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     end
   end
 
+  test "updating an existing record to keep one of several previously-attached blobs" do
+    blobs = [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg"), create_blob(filename: "racecar.jpg") ]
+    @user.highlights.attach blobs.reverse
+    attachment_id = @user.highlights_attachments.find { |attachment| attachment.blob_id == blobs.first.id }.id
+
+    @user.update! highlights: [ create_blob(filename: "video.mp4"), blobs.first ]
+
+    assert_equal %w[ funky.jpg video.mp4 ], @user.reload.highlights.map { |attachment| attachment.filename.to_s }.sort
+    assert_equal attachment_id, @user.highlights_attachments.find_by!(blob: blobs.first).id
+  end
+
+  test "assigning new blobs to an existing record does not load its attachments" do
+    @user.highlights.attach create_blob(filename: "funky.jpg")
+    @user.reload
+
+    @user.highlights = [ fixture_file_upload("racecar.jpg") ]
+
+    assert_not_predicate @user.highlights_attachments, :loaded?
+  end
+
   test "updating an existing record to remove dependent attachments" do
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       @user.highlights.attach blobs
@@ -369,7 +389,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
         end
       end
 
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
     end
   end
 
@@ -381,7 +401,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
         @user.update! vlogs: []
       end
 
-      assert_not @user.vlogs.attached?
+      assert_false @user.vlogs.attached?
     end
   end
 
@@ -517,13 +537,13 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
   test "detaching" do
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       @user.highlights.attach blobs
-      assert_predicate @user.highlights, :attached?
+      assert_true @user.highlights.attached?
 
       perform_enqueued_jobs do
         @user.highlights.detach
       end
 
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
       assert ActiveStorage::Blob.exists?(blobs.first.id)
       assert ActiveStorage::Blob.exists?(blobs.second.id)
       assert ActiveStorage::Blob.service.exist?(blobs.first.key)
@@ -535,13 +555,13 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       user = User.new
       user.highlights.attach blobs
-      assert_predicate user.highlights, :attached?
+      assert_true user.highlights.attached?
 
       perform_enqueued_jobs do
         user.highlights.detach
       end
 
-      assert_not user.highlights.attached?
+      assert_false user.highlights.attached?
       assert ActiveStorage::Blob.exists?(blobs.first.id)
       assert ActiveStorage::Blob.exists?(blobs.second.id)
       assert ActiveStorage::Blob.service.exist?(blobs.first.key)
@@ -552,12 +572,12 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
   test "purging" do
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       @user.highlights.attach blobs
-      assert_predicate @user.highlights, :attached?
+      assert_true @user.highlights.attached?
 
       assert_changes -> { @user.updated_at } do
         @user.highlights.purge
       end
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert_not ActiveStorage::Blob.exists?(blobs.second.id)
       assert_not ActiveStorage::Blob.service.exist?(blobs.first.key)
@@ -572,15 +592,15 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       create_blob(filename: "worm.jpg")
     ].tap do |blobs|
       @user.highlights.attach blobs
-      assert_predicate @user.highlights, :attached?
+      assert_true @user.highlights.attached?
 
       another_user = User.create!(name: "John")
       shared_blobs = [blobs.second, blobs.third]
       another_user.highlights.attach shared_blobs
-      assert_predicate another_user.highlights, :attached?
+      assert_true another_user.highlights.attached?
 
       @user.highlights.purge
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
 
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert ActiveStorage::Blob.exists?(blobs.second.id)
@@ -596,12 +616,12 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       user = User.new
       user.highlights.attach blobs
-      assert_predicate user.highlights, :attached?
+      assert_true user.highlights.attached?
 
       attachments = user.highlights.attachments
       user.highlights.purge
 
-      assert_not user.highlights.attached?
+      assert_false user.highlights.attached?
       assert attachments.all?(&:destroyed?)
       blobs.each do |blob|
         assert_not ActiveStorage::Blob.exists?(blob.id)
@@ -619,10 +639,23 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_nil user.attachment_changes["highlights"]
   end
 
+  test "purge attached blobs now when the record is destroyed" do
+    @user.favorites.attach create_blob(filename: "funky.jpg"), create_blob(filename: "wonky.jpg")
+    favorite_keys = @user.favorites.collect(&:key)
+
+    @user.reload.destroy
+
+    assert_nil ActiveStorage::Blob.find_by(key: favorite_keys.first)
+    assert_not ActiveStorage::Blob.service.exist?(favorite_keys.first)
+
+    assert_nil ActiveStorage::Blob.find_by(key: favorite_keys.second)
+    assert_not ActiveStorage::Blob.service.exist?(favorite_keys.second)
+  end
+
   test "purging later" do
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       @user.highlights.attach blobs
-      assert_predicate @user.highlights, :attached?
+      assert_true @user.highlights.attached?
 
       perform_enqueued_jobs do
         assert_changes -> { @user.updated_at } do
@@ -630,7 +663,7 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
         end
       end
 
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert_not ActiveStorage::Blob.exists?(blobs.second.id)
       assert_not ActiveStorage::Blob.service.exist?(blobs.first.key)
@@ -645,18 +678,18 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       create_blob(filename: "worm.jpg")
     ].tap do |blobs|
       @user.highlights.attach blobs
-      assert_predicate @user.highlights, :attached?
+      assert_true @user.highlights.attached?
 
       another_user = User.create!(name: "John")
       shared_blobs = [blobs.second, blobs.third]
       another_user.highlights.attach shared_blobs
-      assert_predicate another_user.highlights, :attached?
+      assert_true another_user.highlights.attached?
 
       perform_enqueued_jobs do
         @user.highlights.purge_later
       end
 
-      assert_not @user.highlights.attached?
+      assert_false @user.highlights.attached?
       assert_not ActiveStorage::Blob.exists?(blobs.first.id)
       assert ActiveStorage::Blob.exists?(blobs.second.id)
       assert ActiveStorage::Blob.exists?(blobs.third.id)
@@ -671,13 +704,13 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ].tap do |blobs|
       user = User.new
       user.highlights.attach blobs
-      assert_predicate user.highlights, :attached?
+      assert_true user.highlights.attached?
 
       perform_enqueued_jobs do
         user.highlights.purge_later
       end
 
-      assert_not user.highlights.attached?
+      assert_false user.highlights.attached?
       blobs.each do |blob|
         assert_not ActiveStorage::Blob.exists?(blob.id)
         assert_not ActiveStorage::Blob.service.exist?(blob.key)
@@ -726,10 +759,10 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
 
   test "clearing change on reload" do
     @user.highlights = [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ]
-    assert_predicate @user.highlights, :attached?
+    assert_true @user.highlights.attached?
 
     @user.reload
-    assert_not @user.highlights.attached?
+    assert_false @user.highlights.attached?
   end
 
   test "overriding attached reader" do
@@ -789,6 +822,17 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_equal :disk_mirror_2, @user.signatures.first.service.name
   end
 
+  test "passing other options to the attachment association" do
+    extra_attached = Class.new(User) do
+      def self.name; superclass.name; end
+
+      has_many_attached :signatures, deprecated: true
+    end
+
+    assert_predicate(extra_attached.reflect_on_association(:signatures_attachments), :deprecated?)
+    assert_not_predicate(extra_attached.reflect_on_association(:signatures_blobs), :deprecated?)
+  end
+
   test "attaching blobs to a persisted, unchanged, and valid record, returns the attachments" do
     @user.highlights.attach create_blob(filename: "racecar.jpg")
     return_value = @user.highlights.attach create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg")
@@ -802,6 +846,15 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     @user.highlights.attach create_blob(filename: "racecar.jpg")
     return_value = @user.highlights.attach create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg")
     assert_nil return_value
+  end
+
+  test "raises error when calling attach! to attach blobs to a persisted, unchanged, and invalid record" do
+    @user.update_attribute(:name, nil)
+    assert_not @user.valid?
+
+    assert_raises(ActiveRecord::RecordNotSaved) do
+      @user.highlights.attach! create_blob(filename: "racecar.jpg"), create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg")
+    end
   end
 
   test "attaching blobs to a changed record, returns the attachments" do
@@ -866,6 +919,51 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_equal 67, image.height
   end
 
+  test "creating variation with dynamic transformations" do
+    extra_attached = Class.new(User) do
+      def self.name; superclass.name; end
+
+      attr_accessor :thumb_size
+
+      has_many_attached :highlights_with_dynamic do |attachable|
+        attachable.variant :thumb, resize_to_limit: :thumb_size.to_proc
+        attachable.variant :thumb_lambda, resize_to_limit: ->(user) { user.thumb_size }
+      end
+    end
+
+    @user = @user.becomes(extra_attached)
+    @user.thumb_size = [100, 100]
+
+    @user.highlights_with_dynamic.attach fixture_file_upload("racecar.jpg")
+
+    highlight = @user.highlights_with_dynamic.first
+
+    assert_equal({ format: "jpg", resize_to_limit: [100, 100] }, highlight.variant(:thumb).variation.transformations)
+    assert_equal({ format: "jpg", resize_to_limit: [100, 100] }, highlight.variant(:thumb_lambda).variation.transformations)
+
+    @user.thumb_size = [200, 200]
+
+    assert_equal({ format: "jpg", resize_to_limit: [200, 200] }, highlight.variant(:thumb).variation.transformations)
+    assert_equal({ format: "jpg", resize_to_limit: [200, 200] }, highlight.variant(:thumb_lambda).variation.transformations)
+  end
+
+  test "creating variation does not evaluate symbol transformation values" do
+    extra_attached = Class.new(User) do
+      def self.name; superclass.name; end
+
+      has_many_attached :highlights_as_png do |attachable|
+        attachable.variant :thumb, resize_to_limit: [100, 100], format: :png
+      end
+    end
+
+    @user = @user.becomes(extra_attached)
+    @user.highlights_as_png.attach fixture_file_upload("racecar.jpg")
+
+    variation = @user.highlights_as_png.first.variant(:thumb).variation
+
+    assert_equal({ format: :png, resize_to_limit: [100, 100] }, variation.transformations)
+  end
+
   test "raises error when unknown variant name is used to generate variant" do
     @user.highlights_with_variants.attach fixture_file_upload("racecar.jpg")
 
@@ -916,50 +1014,6 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_match(/Cannot find variant :unknown for User#highlights_with_variants/, error.message)
   end
 
-  test "transforms variants later" do
-    blob = create_file_blob(filename: "racecar.jpg")
-
-    assert_enqueued_with job: ActiveStorage::TransformJob, args: [blob, resize_to_limit: [1, 1]] do
-      @user.highlights_with_preprocessed.attach blob
-    end
-  end
-
-  test "transforms variants later conditionally via proc" do
-    assert_no_enqueued_jobs only: [ ActiveStorage::TransformJob, ActiveStorage::PreviewImageJob ] do
-      @user.highlights_with_conditional_preprocessed.attach create_file_blob(filename: "racecar.jpg")
-    end
-
-    blob = create_file_blob(filename: "racecar.jpg")
-    @user.update(name: "transform via proc")
-
-    assert_enqueued_with job: ActiveStorage::TransformJob, args: [blob, resize_to_limit: [2, 2]] do
-      @user.highlights_with_conditional_preprocessed.attach blob
-    end
-  end
-
-  test "transforms variants later conditionally via method" do
-    assert_no_enqueued_jobs only: [ ActiveStorage::TransformJob, ActiveStorage::PreviewImageJob ] do
-      @user.highlights_with_conditional_preprocessed.attach create_file_blob(filename: "racecar.jpg")
-    end
-
-    blob = create_file_blob(filename: "racecar.jpg")
-    @user.update(name: "transform via method")
-
-    assert_enqueued_with job: ActiveStorage::TransformJob, args: [blob, resize_to_limit: [3, 3]] do
-      assert_no_enqueued_jobs only: ActiveStorage::PreviewImageJob do
-        @user.highlights_with_conditional_preprocessed.attach blob
-      end
-    end
-  end
-
-  test "avoids enqueuing transform later and create preview job job when blob is not representable" do
-    unrepresentable_blob = create_blob(filename: "hello.txt")
-
-    assert_no_enqueued_jobs only: [ ActiveStorage::TransformJob, ActiveStorage::PreviewImageJob ] do
-      @user.highlights_with_preprocessed.attach unrepresentable_blob
-    end
-  end
-
   test "successfully attaches new blobs and destroys attachments marked for destruction via nested attributes" do
     town_blob = create_blob(filename: "town.jpg")
     @user.highlights.attach(town_blob)
@@ -972,8 +1026,43 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
       highlights_attachments_attributes: [{ id: attachment_id, _destroy: true }]
     )
 
-    assert_predicate @user.reload.highlights, :attached?
+    assert_true @user.reload.highlights.attached?
     assert_equal 1, @user.highlights.count
     assert_equal "racecar.jpg", @user.highlights.blobs.first.filename.to_s
+  end
+
+  test "getting the combined byte size of persisted attachments" do
+    blobs = [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ]
+    @user.highlights.attach(blobs)
+
+    assert_equal blobs.sum(&:byte_size), @user.highlights.byte_size
+  end
+
+  test "getting the combined byte size of non persisted attachments" do
+    blobs = [ create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg") ]
+    @user.highlights = blobs
+
+    assert_equal blobs.sum(&:byte_size), @user.highlights.byte_size
+  end
+
+  test "as_json returns an empty array when no attachments are present" do
+    assert_equal [], @user.highlights.as_json
+  end
+
+  test "as_json returns the attachment records when attached" do
+    @user.highlights.attach(create_blob(filename: "funky.jpg"))
+    assert_equal @user.highlights_attachments.as_json, @user.highlights.as_json
+  end
+
+  test "to_json on the record does not stack overflow when an attribute shadows the many-attached name" do
+    @user.highlights.attach(create_blob(filename: "funky.jpg"))
+    user = User.select("name AS highlights").find(@user.id)
+    assert_nothing_raised { user.to_json }
+  end
+
+  test "preserves attachment changes when using STI" do
+    user = User.new(name: "John", highlights: [create_blob(filename: "funky.jpg")])
+    special_user = user.becomes(SpecialUser)
+    assert_true special_user.highlights.attached?
   end
 end

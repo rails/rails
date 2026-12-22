@@ -42,9 +42,9 @@ class ClassAttributeTest < ActiveSupport::TestCase
   end
 
   test "predicate method" do
-    assert_equal false, @klass.setting?
+    assert_false @klass.setting?
     @klass.setting = 1
-    assert_equal true, @klass.setting?
+    assert_true @klass.setting?
   end
 
   test "instance reader delegates to class" do
@@ -64,9 +64,9 @@ class ClassAttributeTest < ActiveSupport::TestCase
 
   test "instance predicate" do
     object = @klass.new
-    assert_equal false, object.setting?
+    assert_false object.setting?
     object.setting = 1
-    assert_equal true, object.setting?
+    assert_true object.setting?
   end
 
   test "disabling instance writer" do
@@ -81,6 +81,16 @@ class ClassAttributeTest < ActiveSupport::TestCase
     assert_not_respond_to object, :setting
     assert_raise(NoMethodError) { object.setting? }
     assert_not_respond_to object, :setting?
+  end
+
+  test "disabling instance reader is not bypassed by assigning on the singleton class" do
+    klass = Class.new { class_attribute :setting, instance_reader: false }
+    object = klass.new
+
+    object.singleton_class.setting = "foo"
+
+    assert_raise(NoMethodError) { object.setting }
+    assert_not_respond_to object, :setting
   end
 
   test "disabling both instance writer and reader" do
@@ -221,8 +231,75 @@ class ClassAttributeTest < ActiveSupport::TestCase
   test "can check if value is set on a sub class" do
     # Note: this isn't a public API test and it's OK to break it.
     # However if it's broken make sure to update ActiveSupport::Callbacks::ClassMethods#set_callbacks
-    assert_equal false, @sub.singleton_class.private_method_defined?(:__class_attr_setting, false)
+    assert_false @sub.singleton_class.private_method_defined?(:__class_attr_setting_owner, false)
     @sub.setting = true
-    assert_equal true, @sub.singleton_class.private_method_defined?(:__class_attr_setting, false)
+    assert_true @sub.singleton_class.private_method_defined?(:__class_attr_setting_owner, false)
+  end
+
+  test "same attribute name declared with and without an instance reader" do
+    with_reader = Class.new { class_attribute :shared_setting }
+    without_reader = Class.new { class_attribute :shared_setting, instance_reader: false }
+    with_reader_sub = Class.new(with_reader)
+    without_reader_sub = Class.new(without_reader)
+
+    with_reader_sub.shared_setting = 1
+    without_reader_sub.shared_setting = 2
+
+    assert_equal 1, with_reader_sub.new.shared_setting
+    assert_nil with_reader.shared_setting
+    assert_equal 2, without_reader_sub.shared_setting
+    assert_nil without_reader.shared_setting
+    assert_not_respond_to without_reader_sub.new, :shared_setting
+  end
+
+  test "same attribute name declared on a class and on a singleton class" do
+    klass = Class.new { class_attribute :shared_setting }
+    object = klass.new
+    object.singleton_class.class_attribute :shared_setting
+
+    klass.shared_setting = 1
+    object.singleton_class.shared_setting = 2
+
+    assert_equal 1, klass.new.shared_setting
+    assert_equal 2, object.shared_setting
+  end
+
+  test "ClassAttribute.update writes the new value on the class and on descendants holding their own" do
+    child = Class.new(@klass) { self.setting = [:child] }
+    grandchild = Class.new(child)
+    great_grandchild = Class.new(grandchild) { self.setting = [:great_grandchild] }
+    @klass.setting = [:parent]
+
+    ActiveSupport::ClassAttribute.update(@klass, :setting) { |setting| setting + [:added] }
+
+    assert_equal [:parent, :added], @klass.setting
+    assert_equal [:parent, :added], @sub.setting
+    assert_equal [:child, :added], child.setting
+    assert_equal [:child, :added], grandchild.setting
+    assert_equal [:great_grandchild, :added], great_grandchild.setting
+  end
+
+  test "ClassAttribute.update keeps the value the block returns unchanged for a descendant" do
+    child = Class.new(@klass) { self.setting = { name: :child } }
+    @klass.setting = {}
+
+    ActiveSupport::ClassAttribute.update(@klass, :setting) do |setting, klass|
+      next setting if klass != @klass && setting.key?(:name)
+
+      setting.merge(name: :parent)
+    end
+
+    assert_equal({ name: :parent }, @klass.setting)
+    assert_equal({ name: :parent }, @sub.setting)
+    assert_equal({ name: :child }, child.setting)
+  end
+
+  test "ClassAttribute.update leaves the ancestors of the class alone" do
+    @klass.setting = [:parent]
+
+    ActiveSupport::ClassAttribute.update(@sub, :setting) { |setting| setting + [:added] }
+
+    assert_equal [:parent], @klass.setting
+    assert_equal [:parent, :added], @sub.setting
   end
 end

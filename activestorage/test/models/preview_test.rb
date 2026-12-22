@@ -8,7 +8,7 @@ class ActiveStorage::PreviewTest < ActiveSupport::TestCase
     blob = create_file_blob(filename: "report.pdf", content_type: "application/pdf")
     preview = blob.preview(resize_to_limit: [640, 280]).processed
 
-    assert_predicate preview.image, :attached?
+    assert_true preview.image.attached?
     assert_equal "report.png", preview.image.filename.to_s
     assert_equal "image/png", preview.image.content_type
 
@@ -21,7 +21,7 @@ class ActiveStorage::PreviewTest < ActiveSupport::TestCase
     blob = create_file_blob(filename: "cropped.pdf", content_type: "application/pdf")
     preview = blob.preview(resize_to_limit: [640, 280]).processed
 
-    assert_predicate preview.image, :attached?
+    assert_true preview.image.attached?
     assert_equal "cropped.png", preview.image.filename.to_s
     assert_equal "image/png", preview.image.content_type
 
@@ -34,7 +34,7 @@ class ActiveStorage::PreviewTest < ActiveSupport::TestCase
     blob = create_file_blob(fixture: "report.pdf", filename: "file.ai", content_type: "application/illustrator")
     preview = blob.preview(resize_to_limit: [640, 280]).processed
 
-    assert_predicate preview.image, :attached?
+    assert_true preview.image.attached?
     assert_equal "file.png", preview.image.filename.to_s
     assert_equal "image/png", preview.image.content_type
 
@@ -47,7 +47,7 @@ class ActiveStorage::PreviewTest < ActiveSupport::TestCase
     blob = create_file_blob(filename: "video.mp4", content_type: "video/mp4")
     preview = blob.preview(resize_to_limit: [640, 280]).processed
 
-    assert_predicate preview.image, :attached?
+    assert_true preview.image.attached?
     assert_equal "video.jpg", preview.image.filename.to_s
     assert_equal "image/jpeg", preview.image.content_type
 
@@ -71,7 +71,7 @@ class ActiveStorage::PreviewTest < ActiveSupport::TestCase
       blob.preview(resize_to_limit: [640, 280]).processed
     end
 
-    assert_predicate blob.reload.preview_image, :attached?
+    assert_true blob.reload.preview_image.attached?
   end
 
   test "#processed also processes the preview's image variant" do
@@ -79,7 +79,7 @@ class ActiveStorage::PreviewTest < ActiveSupport::TestCase
     transformations = { resize_to_limit: [640, 280] }
     preview = blob.preview(transformations)
 
-    assert_changes -> { !!preview.image.variant(transformations)&.send(:processed?) }, to: true do
+    assert_changes -> { !!preview.image.variant(transformations)&.processed? }, to: true do
       preview.processed
     end
   end

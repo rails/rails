@@ -213,6 +213,18 @@ class StringInflectionsTest < ActiveSupport::TestCase
     end
   end
 
+  def test_string_parameterized_nil_separator
+    StringToParameterizeWithNoSeparator.each do |normal, slugged|
+      assert_equal(slugged, normal.parameterize(separator: nil))
+    end
+  end
+
+  def test_string_parameterized_nil_separator_preserve_case
+    StringToParameterizePreserveCaseWithNoSeparator.each do |normal, slugged|
+      assert_equal(slugged, normal.parameterize(separator: nil, preserve_case: true))
+    end
+  end
+
   def test_string_parameterized_underscore
     StringToParameterizeWithUnderscore.each do |normal, slugged|
       assert_equal(slugged, normal.parameterize(separator: "_"))
@@ -297,11 +309,21 @@ class StringInflectionsTest < ActiveSupport::TestCase
     assert_equal "Hello Wor...", "Hello World!!".truncate(12)
   end
 
+  def test_truncate_with_omission_longer_than_truncate_to
+    assert_equal "[truncated]", "Hello World!".truncate(3, omission: "[truncated]")
+    assert_equal "[...]", "Hello World!".truncate(2, omission: "[...]")
+  end
+
   def test_truncate_with_omission_and_separator
     assert_equal "Hello[...]", "Hello World!".truncate(10, omission: "[...]")
     assert_equal "Hello[...]", "Hello Big World!".truncate(13, omission: "[...]", separator: " ")
     assert_equal "Hello Big[...]", "Hello Big World!".truncate(14, omission: "[...]", separator: " ")
     assert_equal "Hello Big[...]", "Hello Big World!".truncate(15, omission: "[...]", separator: " ")
+  end
+
+  def test_truncate_with_separator_and_omission_longer_than_truncate_to
+    assert_equal "[...]", "Hello Big World!".truncate(2, omission: "[...]", separator: " ")
+    assert_equal "[...]", "Hello Big World!".truncate(2, omission: "[...]", separator: /\s/)
   end
 
   def test_truncate_with_omission_and_regexp_separator
@@ -396,6 +418,15 @@ class StringInflectionsTest < ActiveSupport::TestCase
     assert_equal "Hello Big[...]", "Hello Big World!".truncate_words(2, omission: "[...]")
   end
 
+  def test_truncate_words_with_zero_count
+    assert_equal "Hello Big World", "Hello Big World".truncate_words(0)
+    assert_equal "Hello Big World", "Hello Big World".truncate_words(0, omission: "[...]")
+  end
+
+  def test_truncate_words_with_negative_count
+    assert_equal "Hello Big World", "Hello Big World".truncate_words(-1)
+  end
+
   def test_truncate_words_with_separator
     assert_equal "Hello<br>Big<br>World!...", "Hello<br>Big<br>World!<br>".truncate_words(3, separator: "<br>")
     assert_equal "Hello<br>Big<br>World!", "Hello<br>Big<br>World!".truncate_words(3, separator: "<br>")
@@ -425,6 +456,19 @@ class StringInflectionsTest < ActiveSupport::TestCase
     assert_not_predicate "Hello World!".truncate(12), :html_safe?
   end
 
+  def test_truncate_of_html_safe_string_should_not_be_html_safe
+    assert_not_predicate "Hello World!".html_safe.truncate(8), :html_safe?
+    assert_not_predicate "<b>Hello</b> World!".html_safe.truncate(8), :html_safe?
+  end
+
+  def test_truncate_bytes_of_html_safe_string_should_not_escape_or_be_html_safe
+    truncated = "<b>hello world</b>".html_safe.truncate_bytes(10)
+
+    assert_equal "<b>hell…", truncated
+    assert_operator truncated.bytesize, :<=, 10
+    assert_not_predicate truncated, :html_safe?
+  end
+
   def test_remove
     original = "This is a good day to die"
     assert_equal "This is a good day", original.remove(" to die")
@@ -444,6 +488,22 @@ class StringInflectionsTest < ActiveSupport::TestCase
     assert_equal "This is a good day to die", original
     assert_equal "This is a good day", original.remove!(" to ", /die/)
     assert_equal "This is a good day", original
+  end
+
+  def test_remove_with_no_patterns_returns_unchanged_copy
+    original = "This is a good day to die"
+    result = original.remove
+
+    assert_equal original, result
+    assert_not_same original, result
+  end
+
+  def test_remove_bang_with_no_patterns_returns_self
+    original = +"This is a good day to die"
+    result = original.remove!
+
+    assert_equal "This is a good day to die", result
+    assert_same original, result
   end
 
   def test_constantize
@@ -611,17 +671,10 @@ class StringConversionsTest < ActiveSupport::TestCase
 
   def test_string_to_time_utc_offset
     with_env_tz "US/Eastern" do
-      if ActiveSupport.to_time_preserves_timezone
-        assert_equal 0, "2005-02-27 23:50".to_time(:utc).utc_offset
-        assert_equal(-18000, "2005-02-27 23:50".to_time.utc_offset)
-        assert_equal 0, "2005-02-27 22:50 -0100".to_time(:utc).utc_offset
-        assert_equal(-3600, "2005-02-27 22:50 -0100".to_time.utc_offset)
-      else
-        assert_equal 0, "2005-02-27 23:50".to_time(:utc).utc_offset
-        assert_equal(-18000, "2005-02-27 23:50".to_time.utc_offset)
-        assert_equal 0, "2005-02-27 22:50 -0100".to_time(:utc).utc_offset
-        assert_equal(-18000, "2005-02-27 22:50 -0100".to_time.utc_offset)
-      end
+      assert_equal 0, "2005-02-27 23:50".to_time(:utc).utc_offset
+      assert_equal(-18000, "2005-02-27 23:50".to_time.utc_offset)
+      assert_equal 0, "2005-02-27 22:50 -0100".to_time(:utc).utc_offset
+      assert_equal(-3600, "2005-02-27 22:50 -0100".to_time.utc_offset)
     end
   end
 
@@ -790,21 +843,11 @@ class CoreExtStringMultibyteTest < ActiveSupport::TestCase
   EUC_JP_STRING = "さよなら".encode("EUC-JP")
   INVALID_UTF8_STRING = "\270\236\010\210\245"
 
-  def test_core_ext_adds_mb_chars
-    assert_respond_to UTF8_STRING, :mb_chars
-  end
-
   def test_string_should_recognize_utf8_strings
     assert_predicate UTF8_STRING, :is_utf8?
     assert_predicate ASCII_STRING, :is_utf8?
     assert_not_predicate EUC_JP_STRING, :is_utf8?
     assert_not_predicate INVALID_UTF8_STRING, :is_utf8?
-  end
-
-  def test_mb_chars_returns_instance_of_proxy_class
-    assert_deprecated ActiveSupport.deprecator do
-      assert_kind_of ActiveSupport::Multibyte.proxy_class, UTF8_STRING.mb_chars
-    end
   end
 end
 
@@ -1147,8 +1190,8 @@ end
 
 class StringExcludeTest < ActiveSupport::TestCase
   test "inverse of #include" do
-    assert_equal false, "foo".exclude?("o")
-    assert_equal true, "foo".exclude?("p")
+    assert_false "foo".exclude?("o")
+    assert_true "foo".exclude?("p")
   end
 end
 

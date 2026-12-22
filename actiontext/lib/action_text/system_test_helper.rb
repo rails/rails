@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionText
   module SystemTestHelper
     # Locates a Trix editor and fills it in with the given HTML.
@@ -41,6 +39,7 @@ module ActionText
         } else {
           this.editor.loadHTML(arguments[0])
         }
+        this.focus()
       JS
     end
     alias_method :fill_in_rich_text_area, :fill_in_rich_textarea

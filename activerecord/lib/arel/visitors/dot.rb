@@ -120,6 +120,7 @@ module Arel # :nodoc: all
           visit_edge o, "columns"
           visit_edge o, "values"
           visit_edge o, "select"
+          visit_edge o, "returning"
         end
 
         def visit_Arel_Nodes_SelectCore(o)
@@ -152,6 +153,7 @@ module Arel # :nodoc: all
           visit_edge o, "offset"
           visit_edge o, "comment"
           visit_edge o, "key"
+          visit_edge o, "returning"
         end
 
         def visit_Arel_Nodes_DeleteStatement(o)
@@ -162,10 +164,17 @@ module Arel # :nodoc: all
           visit_edge o, "offset"
           visit_edge o, "comment"
           visit_edge o, "key"
+          visit_edge o, "returning"
         end
 
         def visit_Arel_Table(o)
           visit_edge o, "name"
+        end
+
+        def visit_Arel_Nodes_ValuesTable(o)
+          visit_edge o, "name"
+          visit_edge o, "columns"
+          visit_edge o, "rows"
         end
 
         def visit_Arel_Nodes_Casted(o)

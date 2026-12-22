@@ -3,6 +3,7 @@
 require_relative "../abstract_unit"
 require "active_support/core_ext/array"
 require "active_support/core_ext/enumerable"
+require "active_support/hash_with_indifferent_access"
 
 Payment = Struct.new(:price)
 ExpandedPayment = Struct.new(:dollars, :cents)
@@ -176,6 +177,13 @@ class EnumerableTests < ActiveSupport::TestCase
     assert_typed_equal 5.0, (10..0).sum(5.0), Float
   end
 
+  def test_range_sum_falsey_initial_value
+    assert_raises(NoMethodError) { (1..4).sum(nil) }
+    assert_raises(NoMethodError) { (1..4).sum(false) }
+    assert_nil (10..0).sum(nil)
+    assert_false (10..0).sum(false)
+  end
+
   def test_array_sums
     enum = [5, 15, 10]
     assert_equal 30, enum.sum
@@ -268,29 +276,46 @@ class EnumerableTests < ActiveSupport::TestCase
     assert_equal({ Payment.new(5) => 5, Payment.new(15) => 15, Payment.new(10) => 10 }, payments.index_with.each(&:price))
   end
 
-  def test_many
-    assert_equal false, GenericEnumerable.new([]).many?
-    assert_equal false, GenericEnumerable.new([ 1 ]).many?
-    assert_equal true,  GenericEnumerable.new([ 1, 2 ]).many?
+  def test_index_with_indexes_what_each_yields
+    hash = { a: 1, b: 2 }
+    assert_equal({ [:a, 1] => 1, [:b, 2] => 2 }, hash.index_with { |pair| pair.last })
+    assert_equal({ [:a, 1] => "a1", [:b, 2] => "b2" }, hash.index_with { |key, value| "#{key}#{value}" })
+    assert_equal({ [:a, 1] => 0, [:b, 2] => 0 }, hash.index_with(0))
+    assert_equal({ ["a", 1] => 1 }, ActiveSupport::HashWithIndifferentAccess.new(a: 1).index_with(&:last))
 
-    assert_equal false, GenericEnumerable.new([]).many? { |x| x > 1 }
-    assert_equal false, GenericEnumerable.new([ 2 ]).many? { |x| x > 1 }
-    assert_equal false, GenericEnumerable.new([ 1, 2 ]).many? { |x| x > 1 }
-    assert_equal true,  GenericEnumerable.new([ 1, 2, 2 ]).many? { |x| x > 1 }
-    assert_equal true,  GenericEnumerable.new([ 1, 2, 3]).each_with_index.many? { |x, i| x == i + 1 }
-    assert_equal true,  GenericEnumerable.new([ [1, 2], [3, 4] ]).many? { |x| x.sum > 1 }
+    point = Struct.new(:x, :y).new(3, 4)
+    assert_equal({ 3 => 6, 4 => 8 }, point.index_with { |value| value * 2 })
+    assert_equal({ [:x, 3] => 0, [:y, 4] => 0 }, point.each_pair.index_with(0))
+  end
+
+  def test_many
+    assert_false GenericEnumerable.new([]).many?
+    assert_false GenericEnumerable.new([ 1 ]).many?
+    assert_true GenericEnumerable.new([ 1, 2 ]).many?
+
+    assert_false GenericEnumerable.new([]).many? { |x| x > 1 }
+    assert_false GenericEnumerable.new([ 2 ]).many? { |x| x > 1 }
+    assert_false GenericEnumerable.new([ 1, 2 ]).many? { |x| x > 1 }
+    assert_true GenericEnumerable.new([ 1, 2, 2 ]).many? { |x| x > 1 }
+    assert_true GenericEnumerable.new([ 1, 2, 3]).each_with_index.many? { |x, i| x == i + 1 }
+    assert_true GenericEnumerable.new([ [1, 2], [3, 4] ]).many? { |x| x.sum > 1 }
   end
 
   def test_many_iterates_only_on_what_is_needed
     infinity = 1.0 / 0.0
     very_long_enum = 0..infinity
-    assert_equal true, very_long_enum.many?
-    assert_equal true, very_long_enum.many? { |x| x > 100 }
+    assert_true very_long_enum.many?
+    assert_true very_long_enum.many? { |x| x > 100 }
+  end
+
+  def test_many_with_truthy_and_falsey_block_results
+    assert_true GenericEnumerable.new([0, "", nil, false]).many? { |value| value }
+    assert_false GenericEnumerable.new([0, nil, false]).many? { |value| value }
   end
 
   def test_exclude?
-    assert_equal true,  GenericEnumerable.new([ 1 ]).exclude?(2)
-    assert_equal false, GenericEnumerable.new([ 1 ]).exclude?(1)
+    assert_true GenericEnumerable.new([ 1 ]).exclude?(2)
+    assert_false GenericEnumerable.new([ 1 ]).exclude?(1)
   end
 
   def test_excluding
@@ -322,6 +347,14 @@ class EnumerableTests < ActiveSupport::TestCase
     assert_equal [], [].pluck(:dollars, :cents)
   end
 
+  def test_pluck_with_a_key_missing_from_some_elements
+    assert_equal ["David", nil], [{ name: "David" }, { age: 9 }].pluck(:name)
+  end
+
+  def test_pluck_with_multiple_keys_missing_from_some_elements
+    assert_equal [[5, 99], [10, nil]], [{ dollars: 5, cents: 99 }, { dollars: 10 }].pluck(:dollars, :cents)
+  end
+
   def test_pick
     payments = GenericEnumerable.new([ Payment.new(5), Payment.new(15), Payment.new(10) ])
     assert_equal 5, payments.pick(:price)
@@ -337,10 +370,22 @@ class EnumerableTests < ActiveSupport::TestCase
     assert_nil [].pick(:dollars, :cents)
   end
 
+  def test_pick_with_keys_missing_from_the_first_element
+    assert_nil [{ age: 9 }].pick(:name)
+    assert_equal [5, nil], [{ dollars: 5 }].pick(:dollars, :cents)
+  end
+
   def test_compact_blank
     values = GenericEnumerable.new([1, "", nil, 2, " ", [], {}, false, true])
 
     assert_equal [1, 2, true], values.compact_blank
+  end
+
+  def test_compact_blank_on_a_set_returns_an_array
+    result = Set.new([nil, "", 1, false, 2]).compact_blank
+
+    assert_equal [1, 2], result
+    assert_instance_of Array, result
   end
 
   def test_array_compact_blank!
@@ -389,6 +434,16 @@ class EnumerableTests < ActiveSupport::TestCase
   def test_in_order_of_with_filter_false
     values = [ Payment.new(5), Payment.new(3), Payment.new(1) ]
     assert_equal [ Payment.new(1), Payment.new(5), Payment.new(3) ], values.in_order_of(:price, [ 1, 5 ], filter: false)
+  end
+
+  def test_in_order_of_with_filter_false_preserves_nil_elements
+    values = [ 3, nil, 1, 2 ]
+    assert_equal [ 1, 2, 3, nil ], values.in_order_of(:itself, [ 1, 2, 3 ], filter: false)
+  end
+
+  def test_in_order_of_preserves_nil_elements_named_in_series
+    values = [ 3, nil, 1, 2 ]
+    assert_equal [ 1, nil, 2, 3 ], values.in_order_of(:itself, [ 1, nil, 2, 3 ])
   end
 
   def test_sole

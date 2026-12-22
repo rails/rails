@@ -32,6 +32,7 @@ require "models/cpk"
 require "concurrent/atomic/count_down_latch"
 require "active_support/core_ext/enumerable"
 require "active_support/core_ext/kernel/reporting"
+require "active_support/testing/ractors_assertions"
 
 class FirstAbstractClass < ActiveRecord::Base
   self.abstract_class = true
@@ -77,13 +78,16 @@ class ReadonlyTitlePostWithAbstractParent < ReadonlyTitleAbstractPost
   self.table_name = "posts"
 end
 
-previous_value, ActiveRecord.raise_on_assign_to_attr_readonly = ActiveRecord.raise_on_assign_to_attr_readonly, false
+previous_value, ActiveRecord._raise_on_assign_to_attr_readonly = ActiveRecord._raise_on_assign_to_attr_readonly, false
 
 class NonRaisingPost < Post
   attr_readonly :title
+  alias_attribute :headline, :title
+
+  define_attribute_methods
 end
 
-ActiveRecord.raise_on_assign_to_attr_readonly = previous_value
+ActiveRecord._raise_on_assign_to_attr_readonly = previous_value
 
 class ReadonlyAuthorPost < Post
   attr_readonly :author_id
@@ -102,6 +106,8 @@ class LintTest < ActiveRecord::TestCase
 end
 
 class BasicsTest < ActiveRecord::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
   fixtures :topics, :companies, :developers, :projects, :computers, :accounts,
     :minimalistics, "warehouse-things", :authors, :author_addresses, :categorizations, :categories,
     :posts, :cpk_books
@@ -143,7 +149,7 @@ class BasicsTest < ActiveRecord::TestCase
 
   def test_column_names_are_escaped
     conn      = ActiveRecord::Base.lease_connection
-    classname = conn.class.name[/[^:]*$/]
+    classname = main_ractor_connection(conn).class.name[/[^:]*$/]
     badchar   = {
       "SQLite3Adapter"    => '"',
       "Mysql2Adapter"     => "`",
@@ -193,6 +199,12 @@ class BasicsTest < ActiveRecord::TestCase
   def test_invalid_limit
     assert_raises(ArgumentError) do
       Topic.limit("asdfadf")
+    end
+  end
+
+  def test_invalid_offset
+    assert_raises(ArgumentError) do
+      Topic.offset("asdfadf")
     end
   end
 
@@ -266,6 +278,12 @@ class BasicsTest < ActiveRecord::TestCase
     assert_equal 223300, Topic.find(1).written_on.usec
     assert_equal 9900, Topic.find(2).written_on.usec
     assert_equal 129346, Topic.find(3).written_on.usec
+  end
+
+  def test_default_values_ractor_shareable
+    skip unless defined?(Ractor)
+    assert_predicate Default._default_attributes, :frozen?
+    assert Ractor.shareable?(Default._default_attributes)
   end
 
   def test_preserving_time_objects_with_local_time_conversion_to_default_timezone_utc
@@ -371,13 +389,13 @@ class BasicsTest < ActiveRecord::TestCase
   def test_create_after_initialize_without_block
     cb = CustomBulb.create(name: "Dude")
     assert_equal("Dude", cb.name)
-    assert_equal(true, cb.frickinawesome)
+    assert_true(cb.frickinawesome)
   end
 
   def test_create_after_initialize_with_block
     cb = CustomBulb.create { |c| c.name = "Dude" }
     assert_equal("Dude", cb.name)
-    assert_equal(true, cb.frickinawesome)
+    assert_true(cb.frickinawesome)
   end
 
   def test_create_after_initialize_with_array_param
@@ -401,7 +419,7 @@ class BasicsTest < ActiveRecord::TestCase
     assert_equal(topics(:second).title, topics.first.title)
   end
 
-  GUESSED_CLASSES = [Category, Smarts, CreditCard, CreditCard::PinNumber, CreditCard::PinNumber::CvvCode, CreditCard::SubPinNumber, CreditCard::Brand, MasterCreditCard]
+  GUESSED_CLASSES = [Category, Smarts, CreditCard, CreditCard::PinNumber, CreditCard::PinNumber::CvvCode, CreditCard::SubPinNumber, CreditCard::Brand, MasterCreditCard].freeze
 
   def test_table_name_guesses
     assert_equal "topics", Topic.table_name
@@ -600,7 +618,7 @@ class BasicsTest < ActiveRecord::TestCase
 
   def test_equality_of_new_records
     assert_not_equal Topic.new, Topic.new
-    assert_equal false, Topic.new == Topic.new
+    assert_false Topic.new == Topic.new
   end
 
   def test_equality_of_destroyed_records
@@ -795,48 +813,84 @@ class BasicsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_readonly_attributes_added_to_parent_reach_subclass_that_defined_its_own_first
+    parent = Class.new(ActiveRecord::Base) { self.table_name = "customers" }
+    child = Class.new(parent) { attr_readonly :address_street }
+    parent.attr_readonly :name
+
+    assert_equal [ "address_street", "name" ], child.readonly_attributes
+    assert_equal [ "name" ], parent.readonly_attributes
+
+    customer = child.create!(name: "cannot change this")
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.name = "changed" }
+  end
+
+  def test_readonly_attributes_added_to_parent_raise_on_subclass_whose_attribute_methods_were_generated_first
+    parent = Class.new(ActiveRecord::Base) { self.table_name = "customers" }
+    child = Class.new(parent)
+    child.define_attribute_methods
+    parent.attr_readonly :name
+
+    customer = child.create!(name: "cannot change this")
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.name = "changed" }
+  end
+
   def test_readonly_attributes_when_configured_to_not_raise
-    assert_equal [ "title" ], NonRaisingPost.readonly_attributes
+    with_raise_on_assign_to_attr_readonly_disabled do
+      assert_equal [ "title" ], NonRaisingPost.readonly_attributes
 
-    post = NonRaisingPost.create(title: "cannot change this", body: "changeable")
-    assert_equal "cannot change this", post.title
-    assert_equal "changeable", post.body
+      post = NonRaisingPost.create(title: "cannot change this", body: "changeable")
+      assert_equal "cannot change this", post.title
+      assert_equal "changeable", post.body
 
-    post = Post.find(post.id)
-    assert_equal "cannot change this", post.title
-    assert_equal "changeable", post.body
+      post = Post.find(post.id)
+      assert_equal "cannot change this", post.title
+      assert_equal "changeable", post.body
 
-    post.title = "changed via assignment"
-    post.body = "changed via assignment"
-    post.save!
-    post.reload
-    assert_equal "cannot change this", post.title
-    assert_equal "changed via assignment", post.body
+      post.title = "changed via assignment"
+      post.body = "changed via assignment"
+      post.save!
+      post.reload
+      assert_equal "cannot change this", post.title
+      assert_equal "changed via assignment", post.body
 
-    post.write_attribute(:title, "changed via write_attribute")
-    post.write_attribute(:body, "changed via write_attribute")
-    post.save!
-    post.reload
-    assert_equal "cannot change this", post.title
-    assert_equal "changed via write_attribute", post.body
+      post.write_attribute(:title, "changed via write_attribute")
+      post.write_attribute(:body, "changed via write_attribute")
+      post.save!
+      post.reload
+      assert_equal "cannot change this", post.title
+      assert_equal "changed via write_attribute", post.body
 
-    post.assign_attributes(body: "changed via assign_attributes", title: "changed via assign_attributes")
-    post.save!
-    post.reload
-    assert_equal "cannot change this", post.title
-    assert_equal "changed via assign_attributes", post.body
+      post.assign_attributes(body: "changed via assign_attributes", title: "changed via assign_attributes")
+      post.save!
+      post.reload
+      assert_equal "cannot change this", post.title
+      assert_equal "changed via assign_attributes", post.body
 
-    post.update(title: "changed via update", body: "changed via update")
-    post.reload
-    assert_equal "cannot change this", post.title
-    assert_equal "changed via update", post.body
+      post.update(title: "changed via update", body: "changed via update")
+      post.reload
+      assert_equal "cannot change this", post.title
+      assert_equal "changed via update", post.body
 
-    post[:title] = "changed via []="
-    post[:body] = "changed via []="
-    post.save!
-    post.reload
-    assert_equal "cannot change this", post.title
-    assert_equal "changed via []=", post.body
+      post[:title] = "changed via []="
+      post[:body] = "changed via []="
+      post.save!
+      post.reload
+      assert_equal "cannot change this", post.title
+      assert_equal "changed via []=", post.body
+    end
+  end
+
+  def test_update_attribute_raises_for_a_readonly_aliased_attribute_when_configured_to_not_raise
+    with_raise_on_assign_to_attr_readonly_disabled do
+      post = NonRaisingPost.create!(title: "cannot change this", body: "changeable")
+
+      assert_raises(ActiveRecord::ActiveRecordError) { post.update_attribute(:headline, "changed") }
+      assert_raises(ActiveRecord::ActiveRecordError) { post.update_attribute!(:headline, "changed") }
+
+      post.reload
+      assert_equal "cannot change this", post.title
+    end
   end
 
   def test_readonly_attributes_on_belongs_to_association
@@ -864,6 +918,14 @@ class BasicsTest < ActiveRecord::TestCase
     assert_raises(ActiveRecord::ReadonlyAttributeError) do
       post_without_reload2.update(author: author2)
     end
+  end
+
+  def test_readonly_attributes_are_ractor_safe
+    assert_ractor_shareable ReadonlyAuthorPost._attr_readonly
+  end
+
+  def test_table_name_is_ractor_safe
+    assert_ractor_shareable Topic.table_name
   end
 
   def test_unicode_column_name
@@ -939,14 +1001,14 @@ class BasicsTest < ActiveRecord::TestCase
   end
 
   def test_new_record_returns_boolean
-    assert_equal false, Topic.new.persisted?
-    assert_equal true, Topic.find(1).persisted?
+    assert_false Topic.new.persisted?
+    assert_true Topic.find(1).persisted?
   end
 
   def test_previously_new_record_returns_boolean
-    assert_equal false, Topic.new.previously_new_record?
-    assert_equal true, Topic.create.previously_new_record?
-    assert_equal false, Topic.find(1).previously_new_record?
+    assert_false Topic.new.previously_new_record?
+    assert_true Topic.create.previously_new_record?
+    assert_false Topic.find(1).previously_new_record?
   end
 
   def test_previously_new_record_on_destroyed_record
@@ -958,11 +1020,11 @@ class BasicsTest < ActiveRecord::TestCase
   end
 
   def test_previously_persisted_returns_boolean
-    assert_equal false, Topic.new.previously_persisted?
-    assert_equal false, Topic.new.destroy.previously_persisted?
-    assert_equal false, Topic.first.previously_persisted?
-    assert_equal true, Topic.first.destroy.previously_persisted?
-    assert_equal true, Topic.first.delete.previously_persisted?
+    assert_false Topic.new.previously_persisted?
+    assert_false Topic.new.destroy.previously_persisted?
+    assert_false Topic.first.previously_persisted?
+    assert_true Topic.first.destroy.previously_persisted?
+    assert_true Topic.first.delete.previously_persisted?
   end
 
   def test_dup
@@ -1176,6 +1238,20 @@ class BasicsTest < ActiveRecord::TestCase
       end
     end
 
+    def test_switching_default_time_zone_with_find_by_sql
+      with_env_tz do
+        with_timezone_config default: :utc do
+          default = Default.create!
+          assert_equal Time.utc(2004, 1, 1, 0, 0, 0, 0), default.fixed_time
+
+          ActiveRecord.default_timezone = :local
+
+          time = Default.find_by_sql("SELECT * FROM defaults WHERE id = #{default.id}").first.fixed_time
+          assert_equal Time.local(2004, 1, 1, 0, 0, 0, 0), time
+        end
+      end
+    end
+
     def test_mutating_time_objects
       with_env_tz do
         with_timezone_config default: :local do
@@ -1377,16 +1453,16 @@ class BasicsTest < ActiveRecord::TestCase
   end
 
   def test_count_with_join
-    res = Post.count_by_sql "SELECT COUNT(*) FROM posts LEFT JOIN comments ON posts.id=comments.post_id WHERE posts.#{QUOTED_TYPE} = 'Post'"
-    res2 = Post.where("posts.#{QUOTED_TYPE} = 'Post'").joins("LEFT JOIN comments ON posts.id=comments.post_id").count
+    res = Post.count_by_sql "SELECT COUNT(*) FROM posts LEFT JOIN comments ON posts.id=comments.post_id WHERE posts.#{ARTest::QUOTED_TYPE} = 'Post'"
+    res2 = Post.where("posts.#{ARTest::QUOTED_TYPE} = 'Post'").joins("LEFT JOIN comments ON posts.id=comments.post_id").count
     assert_equal res, res2
 
-    res4 = Post.count_by_sql "SELECT COUNT(p.id) FROM posts p, comments co WHERE p.#{QUOTED_TYPE} = 'Post' AND p.id=co.post_id"
-    res5 = Post.where("p.#{QUOTED_TYPE} = 'Post' AND p.id=co.post_id").joins("p, comments co").select("p.id").count
+    res4 = Post.count_by_sql "SELECT COUNT(p.id) FROM posts p, comments co WHERE p.#{ARTest::QUOTED_TYPE} = 'Post' AND p.id=co.post_id"
+    res5 = Post.where("p.#{ARTest::QUOTED_TYPE} = 'Post' AND p.id=co.post_id").joins("p, comments co").select("p.id").count
     assert_equal res4, res5
 
-    res6 = Post.count_by_sql "SELECT COUNT(DISTINCT p.id) FROM posts p, comments co WHERE p.#{QUOTED_TYPE} = 'Post' AND p.id=co.post_id"
-    res7 = Post.where("p.#{QUOTED_TYPE} = 'Post' AND p.id=co.post_id").joins("p, comments co").select("p.id").distinct.count
+    res6 = Post.count_by_sql "SELECT COUNT(DISTINCT p.id) FROM posts p, comments co WHERE p.#{ARTest::QUOTED_TYPE} = 'Post' AND p.id=co.post_id"
+    res7 = Post.where("p.#{ARTest::QUOTED_TYPE} = 'Post' AND p.id=co.post_id").joins("p, comments co").select("p.id").distinct.count
     assert_equal res6, res7
   end
 
@@ -1528,7 +1604,7 @@ class BasicsTest < ActiveRecord::TestCase
     assert_predicate post, :new_record?, "should be a new record"
   end
 
-  def test_marshalling_with_associations_6_1
+  def test_marshalling_with_associations
     post = Post.new
     post.comments.build
 
@@ -1536,21 +1612,6 @@ class BasicsTest < ActiveRecord::TestCase
     post       = Marshal.load(marshalled)
 
     assert_equal 1, post.comments.length
-  end
-
-  def test_marshalling_with_associations_7_1
-    previous_format_version = ActiveRecord::Marshalling.format_version
-    ActiveRecord::Marshalling.format_version = 7.1
-
-    post = Post.new
-    post.comments.build
-
-    marshalled = Marshal.dump(post)
-    post       = Marshal.load(marshalled)
-
-    assert_equal 1, post.comments.length
-  ensure
-    ActiveRecord::Marshalling.format_version = previous_format_version
   end
 
   if Process.respond_to?(:fork) && !in_memory_db?
@@ -1681,6 +1742,13 @@ class BasicsTest < ActiveRecord::TestCase
     assert_equal "t.lo", topic.author_name
   end
 
+  def test_loading_casts_selected_columns_unknown_to_the_model_with_the_result_types
+    topic = Topic.select("topics.*, topics.written_on AS written_copy").order(:id).first
+
+    assert_kind_of Time, topic.written_copy
+    assert_equal topic.written_on, topic.written_copy
+  end
+
   if current_adapter?(:PostgreSQLAdapter)
     def test_column_types_on_queries_on_postgresql
       result = ActiveRecord::Base.lease_connection.exec_query("SELECT 1 AS test")
@@ -1744,7 +1812,7 @@ class BasicsTest < ActiveRecord::TestCase
 
     assert_equal handler, orig_handler
     assert_equal klass.connection_handler, orig_handler
-    assert_equal klass.default_connection_handler, orig_handler
+    assert_equal klass.default_connection_handler, orig_handler unless ractor_proxy?
   end
 
   test "changing a connection handler in a main thread does not poison the other threads" do
@@ -1896,6 +1964,16 @@ class BasicsTest < ActiveRecord::TestCase
     assert query.include?("name")
   end
 
+  test "only columns are enumerated in SELECT" do
+    query = OnlyColumnsDeveloper.all.to_sql.downcase
+
+    # not in only_columns
+    assert_not query.include?("first_name")
+
+    # in only_columns
+    assert query.include?("name")
+  end
+
   test "column names are quoted when using #from clause and model has ignored columns" do
     assert_not_empty Developer.ignored_columns
     query = Developer.from("developers").to_sql
@@ -1909,15 +1987,53 @@ class BasicsTest < ActiveRecord::TestCase
   end
 
   test "protected environments by default is an array with production" do
-    assert_equal ["production"], ActiveRecord::Base.protected_environments
+    assert_equal ["production"], ActiveRecord.protected_environments
+
+    assert_deprecated(ActiveRecord.deprecator) do
+      assert_equal ["production"], ActiveRecord::Base.protected_environments
+    end
   end
 
   def test_protected_environments_are_stored_as_an_array_of_string
-    previous_protected_environments = ActiveRecord::Base.protected_environments
-    ActiveRecord::Base.protected_environments = [:staging, "production"]
-    assert_equal ["staging", "production"], ActiveRecord::Base.protected_environments
+    previous_protected_environments = ActiveRecord.protected_environments
+
+    ActiveRecord.protected_environments = [:staging, "production"]
+
+    assert_equal ["staging", "production"], ActiveRecord.protected_environments
+    assert_deprecated(ActiveRecord.deprecator) do
+      assert_equal ["staging", "production"], ActiveRecord::Base.protected_environments
+    end
+
+    assert_deprecated(ActiveRecord.deprecator) do
+      ActiveRecord::Base.protected_environments = [:prod, :staging]
+    end
+
+    assert_equal ["prod", "staging"], ActiveRecord.protected_environments
+    assert_deprecated(ActiveRecord.deprecator) do
+      assert_equal ["prod", "staging"], ActiveRecord::Base.protected_environments
+    end
   ensure
-    ActiveRecord::Base.protected_environments = previous_protected_environments
+    ActiveRecord.protected_environments = previous_protected_environments
+  end
+
+  def test_deprecated_protected_environments_on_subclasses
+    model = Class.new(ActiveRecord::Base)
+
+    assert_deprecated(ActiveRecord.deprecator) do
+      assert_equal ["production"], model.protected_environments
+    end
+
+    assert_deprecated(ActiveRecord.deprecator) do
+      model.protected_environments = [:prod]
+    end
+
+    assert_deprecated(ActiveRecord.deprecator) do
+      assert_equal ["prod"], model.protected_environments
+    end
+
+    assert_deprecated(ActiveRecord.deprecator) do
+      assert_equal ["production"], ActiveRecord::Base.protected_environments
+    end
   end
 
   test "#present? and #blank? on ActiveRecord::Base classes" do
@@ -1942,7 +2058,7 @@ class BasicsTest < ActiveRecord::TestCase
     assert_equal "`connects_to` can only be called on ActiveRecord::Base or abstract classes", error.message
   end
 
-  test "cannot call connected_to with role and shard on non-abstract classes" do
+  test "cannot call #connected_to with role and shard on non-abstract classes" do
     error = assert_raises(NotImplementedError) do
       Bird.connected_to(role: :reading, shard: :default) { }
     end
@@ -1950,13 +2066,13 @@ class BasicsTest < ActiveRecord::TestCase
     assert_equal "calling `connected_to` is only allowed on ActiveRecord::Base or abstract classes.", error.message
   end
 
-  test "can call connected_to with role and shard on abstract classes" do
+  test "can call #connected_to with role and shard on abstract classes" do
     SecondAbstractClass.connected_to(role: :reading, shard: :default) do
-      assert SecondAbstractClass.connected_to?(role: :reading, shard: :default)
+      assert_true SecondAbstractClass.connected_to?(role: :reading, shard: :default)
     end
   end
 
-  test "cannot call connected_to on the abstract class that did not establish the connection" do
+  test "cannot call #connected_to on the abstract class that did not establish the connection" do
     error = assert_raises(NotImplementedError) do
       ThirdAbstractClass.connected_to(role: :reading) { }
     end
@@ -1964,10 +2080,28 @@ class BasicsTest < ActiveRecord::TestCase
     assert_equal "calling `connected_to` is only allowed on the abstract class that established the connection.", error.message
   end
 
+  test "#connected_to sets prevent_writes if role is reading" do
+    assert_false SecondAbstractClass.connected_to?(role: :reading)
+    assert_not SecondAbstractClass.current_preventing_writes
+
+    SecondAbstractClass.connected_to(role: :reading) do
+      assert_true SecondAbstractClass.connected_to?(role: :reading)
+      assert SecondAbstractClass.current_preventing_writes
+    end
+  end
+
+  test "#connected_to cannot be called with the reading role and prevent_writes: false" do
+    error = assert_raises ArgumentError do
+      SecondAbstractClass.connected_to(role: :reading, prevent_writes: false) { }
+    end
+
+    assert_equal "cannot set `prevent_writes` to false when `role` is `reading`.", error.message
+  end
+
   test "#connecting_to with role" do
     SecondAbstractClass.connecting_to(role: :reading)
 
-    assert SecondAbstractClass.connected_to?(role: :reading)
+    assert_true SecondAbstractClass.connected_to?(role: :reading)
     assert SecondAbstractClass.current_preventing_writes
   ensure
     ActiveRecord::Base.connected_to_stack.pop
@@ -1976,7 +2110,7 @@ class BasicsTest < ActiveRecord::TestCase
   test "#connecting_to with role and shard" do
     SecondAbstractClass.connecting_to(role: :reading, shard: :default)
 
-    assert SecondAbstractClass.connected_to?(role: :reading, shard: :default)
+    assert_true SecondAbstractClass.connected_to?(role: :reading, shard: :default)
   ensure
     ActiveRecord::Base.connected_to_stack.pop
   end
@@ -1984,10 +2118,30 @@ class BasicsTest < ActiveRecord::TestCase
   test "#connecting_to with prevent_writes" do
     SecondAbstractClass.connecting_to(role: :writing, prevent_writes: true)
 
-    assert SecondAbstractClass.connected_to?(role: :writing)
+    assert_true SecondAbstractClass.connected_to?(role: :writing)
     assert SecondAbstractClass.current_preventing_writes
   ensure
     ActiveRecord::Base.connected_to_stack.pop
+  end
+
+  test "#connecting_to sets prevent_writes if role is reading" do
+    assert_false SecondAbstractClass.connected_to?(role: :reading)
+    assert_not SecondAbstractClass.current_preventing_writes
+
+    SecondAbstractClass.connecting_to(role: :reading)
+
+    assert_true SecondAbstractClass.connected_to?(role: :reading)
+    assert SecondAbstractClass.current_preventing_writes
+  ensure
+    ActiveRecord::Base.connected_to_stack.pop
+  end
+
+  test "#connecting_to cannot be called with the reading role and prevent_writes: false" do
+    error = assert_raises ArgumentError do
+      SecondAbstractClass.connecting_to(role: :reading, prevent_writes: false)
+    end
+
+    assert_equal "cannot set `prevent_writes` to false when `role` is `reading`.", error.message
   end
 
   test "#connected_to_many cannot be called on anything but ActiveRecord::Base" do
@@ -2003,28 +2157,121 @@ class BasicsTest < ActiveRecord::TestCase
   end
 
   test "#connected_to_many sets prevent_writes if role is reading" do
+    assert_not SecondAbstractClass.current_preventing_writes
+    assert_not ActiveRecord::Base.current_preventing_writes
+
     ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: :reading) do
       assert SecondAbstractClass.current_preventing_writes
       assert_not ActiveRecord::Base.current_preventing_writes
     end
   end
 
+  test "#connected_to_many keeps enclosing prevent_writes when role is nil" do
+    SecondAbstractClass.connected_to(role: :reading) do
+      assert SecondAbstractClass.current_preventing_writes
+
+      ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: nil, shard: :default) do
+        assert SecondAbstractClass.current_preventing_writes
+      end
+
+      ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: nil, shard: :default, prevent_writes: false) do
+        assert_not SecondAbstractClass.current_preventing_writes
+      end
+    end
+
+    ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: nil, shard: :default) do
+      assert_not SecondAbstractClass.current_preventing_writes
+    end
+  end
+
+  test "#connected_to_many cannot be called with the reading role and prevent_writes: false" do
+    error = assert_raises ArgumentError do
+      ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: :reading, prevent_writes: false) { }
+    end
+
+    assert_equal "cannot set `prevent_writes` to false when `role` is `reading`.", error.message
+  end
+
   test "#connected_to_many with a single argument for classes" do
     ActiveRecord::Base.connected_to_many(SecondAbstractClass, role: :reading) do
-      assert SecondAbstractClass.current_preventing_writes
-      assert_not ActiveRecord::Base.current_preventing_writes
+      assert_true SecondAbstractClass.connected_to?(role: :reading)
+      assert_false ActiveRecord::Base.connected_to?(role: :reading)
     end
   end
 
   test "#connected_to_many with a multiple classes without brackets works" do
     ActiveRecord::Base.connected_to_many(FirstAbstractClass, SecondAbstractClass, role: :reading) do
-      assert FirstAbstractClass.current_preventing_writes
-      assert SecondAbstractClass.current_preventing_writes
-      assert_not ActiveRecord::Base.current_preventing_writes
+      assert_true FirstAbstractClass.connected_to?(role: :reading)
+      assert_true SecondAbstractClass.connected_to?(role: :reading)
+      assert_false ActiveRecord::Base.connected_to?(role: :reading)
+    end
+  end
+
+  test "leaving #connected_to does not change the stack of a thread sharing the execution state" do
+    context = ActiveSupport::IsolatedExecutionState.context
+    state_shared = Concurrent::CountDownLatch.new
+    parent_left = Concurrent::CountDownLatch.new
+    thread = nil
+
+    SecondAbstractClass.connected_to(role: :reading) do
+      ActiveRecord::Base.connected_to_many(FirstAbstractClass, role: :reading) do
+        thread = Thread.new do
+          ActiveSupport::IsolatedExecutionState.share_with(context) do
+            state_shared.count_down
+            parent_left.wait
+
+            [FirstAbstractClass.connected_to?(role: :reading), SecondAbstractClass.connected_to?(role: :reading)]
+          end
+        end
+
+        state_shared.wait
+      end
+    end
+
+    assert_false SecondAbstractClass.connected_to?(role: :reading)
+    parent_left.count_down
+    assert_equal [true, true], thread.value
+  ensure
+    parent_left.count_down
+    thread&.join
+  end
+
+  test "#connected_to in a thread sharing the execution state does not change the parent's stack" do
+    context = ActiveSupport::IsolatedExecutionState.context
+    child_connected = Concurrent::CountDownLatch.new
+    child_release = Concurrent::CountDownLatch.new
+    thread = nil
+
+    SecondAbstractClass.connected_to(role: :writing) do
+      thread = Thread.new do
+        ActiveSupport::IsolatedExecutionState.share_with(context) do
+          SecondAbstractClass.connected_to(role: :reading) do
+            child_connected.count_down
+            child_release.wait
+          end
+        end
+      end
+
+      child_connected.wait
+
+      assert_equal :writing, SecondAbstractClass.current_role
+      assert_not SecondAbstractClass.current_preventing_writes
+    ensure
+      child_release.count_down
+      thread&.join
     end
   end
 
   private
+    def with_raise_on_assign_to_attr_readonly_disabled
+      previous_value, ActiveRecord._raise_on_assign_to_attr_readonly = ActiveRecord._raise_on_assign_to_attr_readonly, false
+      NonRaisingPost.undefine_attribute_methods
+      yield
+    ensure
+      ActiveRecord._raise_on_assign_to_attr_readonly = previous_value
+      NonRaisingPost.undefine_attribute_methods
+    end
+
     def with_timezone_config(cfg, &block)
       super(cfg) do
         Default.reset_column_information

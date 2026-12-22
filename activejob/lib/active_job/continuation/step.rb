@@ -2,7 +2,8 @@
 
 module ActiveJob
   class Continuation
-    # = Active Job Continuation Step
+    # Active Job Continuation Step
+    # ============================
     #
     # Represents a step within a continuable job.
     #
@@ -22,6 +23,7 @@ module ActiveJob
       # The cursor for the step.
       attr_reader :cursor
 
+      #: (Symbol | String, top, job: ActiveJob::Base, resumed: bool) -> void
       def initialize(name, cursor, job:, resumed:)
         @name = name.to_sym
         @initial_cursor = cursor
@@ -44,26 +46,29 @@ module ActiveJob
 
       # Advance the cursor from the current or supplied value
       #
-      # The cursor will be advanced by calling the +succ+ method on the cursor.
-      # An UnadvanceableCursorError error will be raised if the cursor does not implement +succ+.
+      # The cursor will be advanced by calling the `succ` method on the cursor.
+      # An UnadvanceableCursorError error will be raised if the cursor does not implement `succ`.
       def advance!(from: nil)
         from = cursor if from.nil?
 
-        begin
-          to = from.succ
-        rescue NoMethodError
+        unless from.respond_to?(:succ)
           raise UnadvanceableCursorError, "Cursor class '#{from.class}' does not implement 'succ'"
         end
 
+        to = from.succ
         set! to
       end
 
       # Has this step been resumed from a previous job execution?
+      #
+      #: () -> bool
       def resumed?
         @resumed
       end
 
       # Has the cursor been advanced during this job execution?
+      #
+      #: () -> bool
       def advanced?
         initial_cursor != cursor
       end

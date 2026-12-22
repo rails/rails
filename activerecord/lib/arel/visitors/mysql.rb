@@ -1,9 +1,72 @@
 # frozen_string_literal: true
 
+require "arel/nodes/sql_literal"
+
 module Arel # :nodoc: all
   module Visitors
     class MySQL < Arel::Visitors::ToSql
+      # LOCK IN SHARE MODE rather than FOR SHARE: identical semantics on
+      # MySQL 8.0+, and it also works on MySQL 5.7 and MariaDB.
+      LOCK_CLAUSES = {
+        update: "FOR UPDATE",
+        share: "LOCK IN SHARE MODE",
+      }.freeze
+
+      DUAL = Nodes::SqlLiteral.new("DUAL", retryable: true).freeze
+
       private
+        def visit_Arel_Nodes_ValuesTable(o, collector)
+          if supports_table_value_constructor?
+            super
+          else
+            # The first `SELECT` names the columns and the rest follow it,
+            # which works where the column alias list on a derived table
+            # does not.
+            collector << "("
+            o.rows.each_with_index do |row, i|
+              collector << " UNION ALL " unless i == 0
+              collector << "SELECT "
+              row.each_with_index do |value, k|
+                collector << ", " unless k == 0
+                collector = visit(value, collector)
+                collector << " AS #{quote_column_name(o.columns[k])}" if i == 0
+              end
+            end
+            collector << ") AS "
+            collector << quote_table_name(o.name)
+          end
+        end
+
+        # Naming a table value constructor's columns takes both the
+        # constructor and the column alias list on a derived table. MySQL has
+        # had the list since 8.0.1 and the constructor since 8.0.19; MariaDB
+        # has had the constructor since 10.3.3 and the list only since 11.7.
+        def supports_table_value_constructor?
+          if @connection.mariadb?
+            @connection.database_version >= "11.7"
+          else
+            @connection.database_version >= "8.0.19"
+          end
+        end
+
+        # MySQL spells each row `ROW(...)`, which leaves the columns unnamed
+        # (`column_0`, `column_1`, ...) until the alias names them. MariaDB
+        # takes the rows bare, the way the generic visitor writes them.
+        def values_table_rows(o, collector)
+          return super if @connection.mariadb?
+
+          o.rows.each_with_index do |row, i|
+            collector << ", " unless i == 0
+            collector << "ROW("
+            row.each_with_index do |value, k|
+              collector << ", " unless k == 0
+              collector = visit(value, collector)
+            end
+            collector << ")"
+          end
+          collector
+        end
+
         def visit_Arel_Nodes_Bin(o, collector)
           collector << "CAST("
           visit o.expr, collector
@@ -26,8 +89,15 @@ module Arel # :nodoc: all
           super
         end
 
+        def emulate_distinct_on(o)
+          unless @connection.supports_window_functions?
+            raise NotImplementedError, "DISTINCT ON requires window functions, which this version of MySQL does not support"
+          end
+          super
+        end
+
         def visit_Arel_Nodes_SelectCore(o, collector)
-          o.froms ||= Arel.sql("DUAL", retryable: true)
+          o.froms ||= DUAL
           super
         end
 
@@ -97,7 +167,7 @@ module Arel # :nodoc: all
           # to work with MySQL 5.7.6 which sets optimizer_switch='derived_merge=on'
           unless has_limit_or_offset_or_orders?(subselect)
             core = subselect.cores.last
-            core.set_quantifier = Arel::Nodes::Distinct.new
+            core.set_quantifier = Arel::SelectManager::DISTINCT
           end
 
           Nodes::SelectStatement.new.tap do |stmt|

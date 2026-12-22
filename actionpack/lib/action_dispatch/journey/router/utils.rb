@@ -1,26 +1,29 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionDispatch
   module Journey # :nodoc:
     class Router # :nodoc:
       class Utils # :nodoc:
         # Normalizes URI path.
         #
-        # Strips off trailing slash and ensures there is a leading slash. Also converts
-        # downcase URL encoded string to uppercase.
+        # Strips off trailing slash, ensures there is a leading slash, and collapses
+        # repeated slashes into one. Also converts downcase URL encoded string to
+        # uppercase.
         #
-        #     normalize_path("/foo")  # => "/foo"
-        #     normalize_path("/foo/") # => "/foo"
-        #     normalize_path("foo")   # => "/foo"
-        #     normalize_path("")      # => "/"
-        #     normalize_path("/%ab")  # => "/%AB"
+        #     normalize_path("/foo")      # => "/foo"
+        #     normalize_path("/foo/")     # => "/foo"
+        #     normalize_path("//foo")     # => "/foo"
+        #     normalize_path("/foo//bar") # => "/foo/bar"
+        #     normalize_path("foo")       # => "/foo"
+        #     normalize_path("")          # => "/"
+        #     normalize_path("/%ab")      # => "/%AB"
         def self.normalize_path(path)
           return "/".dup unless path
 
-          # Fast path for the overwhelming majority of paths that don't need to be normalized
-          if path == "/" || (path.start_with?("/") && !path.end_with?("/") && !path.match?(%r{%|//}))
+          # Fast path for the overwhelming majority of paths that don't need
+          # to be normalized. Callers may mutate the result (the route mapper
+          # does), so the input is still copied.
+          if normalized_path?(path)
             return path.dup
           end
 
@@ -31,26 +34,34 @@ module ActionDispatch
 
           unless path == "/"
             path.delete_suffix!("/")
-            path.gsub!(/(%[a-f0-9]{2})/) { $1.upcase }
+            path.gsub!(/(%[a-f0-9]{2})/i) { $1.upcase }
           end
 
           path.force_encoding(encoding)
+        end
+
+        # Whether normalize_path's fast path applies: the path is already in
+        # normalized form and would come back unchanged, apart from the copy,
+        # so hot paths can skip the call and the copy entirely. Conservative
+        # by design: a path with percent escapes is reported as not normalized
+        # even when they are already uppercase.
+        def self.normalized_path?(path)
+          return false unless path
+
+          path == "/" || (path.start_with?("/") && !path.end_with?("/") && !path.match?(%r{%|//}))
         end
 
         # URI path and fragment escaping https://tools.ietf.org/html/rfc3986
         class UriEncoder # :nodoc:
           ENCODE   = "%%%02X"
           US_ASCII = Encoding::US_ASCII
-          UTF_8    = Encoding::UTF_8
           EMPTY    = (+"").force_encoding(US_ASCII).freeze
-          DEC2HEX  = (0..255).map { |i| (ENCODE % i).force_encoding(US_ASCII) }
+          DEC2HEX  = (0..255).map { |i| (ENCODE % i).force_encoding(US_ASCII).freeze }.freeze
 
           ALPHA = "a-zA-Z"
           DIGIT = "0-9"
-          UNRESERVED = "#{ALPHA}#{DIGIT}\\-\\._~"
+          UNRESERVED = "#{ALPHA}#{DIGIT}\\-\\._~".freeze
           SUB_DELIMS = "!\\$&'\\(\\)\\*\\+,;="
-
-          ESCAPED  = /%[a-zA-Z0-9]{2}/
 
           FRAGMENT = /[^#{UNRESERVED}#{SUB_DELIMS}:@\/?]/
           SEGMENT  = /[^#{UNRESERVED}#{SUB_DELIMS}:@]/
@@ -70,6 +81,8 @@ module ActionDispatch
 
           private
             def escape(component, pattern)
+              return component unless component.match?(pattern)
+
               component.gsub(pattern) { |unsafe| percent_encode(unsafe) }.force_encoding(US_ASCII)
             end
 
@@ -80,7 +93,7 @@ module ActionDispatch
             end
         end
 
-        ENCODER = UriEncoder.new
+        ENCODER = UriEncoder.new.freeze
 
         def self.escape_path(path)
           ENCODER.escape_path(path.to_s)

@@ -84,6 +84,12 @@ module ActiveRecord
         end
 
         assert_equal "reading", relation.first.connection_role
+
+        relation = ActiveRecord::Base.connected_to_many(SecondaryBase, role: :secondary) do
+          MultiConnectionTestModel.where(connection_role: "reading")
+        end
+
+        assert_equal "reading", relation.first.connection_role
       end
 
       unless in_memory_db?
@@ -128,15 +134,15 @@ module ActiveRecord
 
           ActiveRecord::Base.connected_to(role: :reading) do
             assert_equal :reading, ActiveRecord::Base.current_role
-            assert ActiveRecord::Base.connected_to?(role: :reading)
-            assert_not ActiveRecord::Base.connected_to?(role: :writing)
+            assert_true ActiveRecord::Base.connected_to?(role: :reading)
+            assert_false ActiveRecord::Base.connected_to?(role: :writing)
             assert_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
           end
 
           ActiveRecord::Base.connected_to(role: :writing) do
             assert_equal :writing, ActiveRecord::Base.current_role
-            assert ActiveRecord::Base.connected_to?(role: :writing)
-            assert_not ActiveRecord::Base.connected_to?(role: :reading)
+            assert_true ActiveRecord::Base.connected_to?(role: :writing)
+            assert_false ActiveRecord::Base.connected_to?(role: :reading)
             assert_not_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
           end
         ensure
@@ -175,7 +181,7 @@ module ActiveRecord
 
           ActiveRecord::Base.connects_to(database: { writing: "postgres://localhost/bar" })
           assert_equal :writing, ActiveRecord::Base.current_role
-          assert ActiveRecord::Base.connected_to?(role: :writing)
+          assert_true ActiveRecord::Base.connected_to?(role: :writing)
 
           handler = ActiveRecord::Base.connection_handler
           assert_equal handler, ActiveRecord::Base.connection_handler
@@ -194,7 +200,7 @@ module ActiveRecord
 
           ActiveRecord::Base.connects_to(database: { writing: config })
           assert_equal :writing, ActiveRecord::Base.current_role
-          assert ActiveRecord::Base.connected_to?(role: :writing)
+          assert_true ActiveRecord::Base.connected_to?(role: :writing)
 
           handler = ActiveRecord::Base.connection_handler
           assert_equal handler, ActiveRecord::Base.connection_handler
@@ -226,7 +232,7 @@ module ActiveRecord
 
           ActiveRecord::Base.connects_to(database: { writing: :animals })
           assert_equal :writing, ActiveRecord::Base.current_role
-          assert ActiveRecord::Base.connected_to?(role: :writing)
+          assert_true ActiveRecord::Base.connected_to?(role: :writing)
 
           handler = ActiveRecord::Base.connection_handler
           assert_equal handler, ActiveRecord::Base.connection_handler
@@ -252,7 +258,7 @@ module ActiveRecord
 
           ActiveRecord::Base.connects_to(database: { writing: :primary })
           assert_equal :writing, ActiveRecord::Base.current_role
-          assert ActiveRecord::Base.connected_to?(role: :writing)
+          assert_true ActiveRecord::Base.connected_to?(role: :writing)
 
           handler = ActiveRecord::Base.connection_handler
           assert_equal handler, ActiveRecord::Base.connection_handler
@@ -275,7 +281,7 @@ module ActiveRecord
 
           assert_equal ActiveRecord::Base.connection_handler, ActiveRecord::Base.connection_handler
           assert_equal :writing, ActiveRecord::Base.current_role
-          assert ActiveRecord::Base.connected_to?(role: :writing)
+          assert_true ActiveRecord::Base.connected_to?(role: :writing)
         ensure
           ActiveRecord::Base.configurations = @prev_configs
           ActiveRecord::Base.establish_connection(:arunit)
@@ -332,20 +338,20 @@ module ActiveRecord
       end
 
       def test_active_connections?
-        assert_not_predicate @handler, :active_connections?
+        assert_false @handler.active_connections?
 
         assert @handler.retrieve_connection(@connection_name)
         assert @handler.retrieve_connection(@connection_name, role: :reading)
 
-        assert_predicate @handler, :active_connections?
+        assert_true @handler.active_connections?
 
         @handler.clear_active_connections!(:writing)
 
-        assert_predicate @handler, :active_connections?
+        assert_true @handler.active_connections?
 
         @handler.clear_active_connections!(:all)
 
-        assert_not_predicate @handler, :active_connections?
+        assert_false @handler.active_connections?
       end
 
       def test_retrieve_connection_pool

@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionDispatch
   # This is a class that abstracts away an asserted response. It purposely does
   # not inherit from Response because it doesn't need it. That means it does not
@@ -14,11 +12,13 @@ module ActionDispatch
       missing: "404",
       redirect: "3XX",
       error: "5XX"
-    }
+    }.freeze
 
     # Accepts a specific response status code as an Integer (404) or String ('404')
     # or a response status range as a Symbol pseudo-code (:success, indicating any
     # 200-299 status code).
+    #
+    #: (Integer | String | Symbol) -> void
     def initialize(code_or_name)
       if code_or_name.is_a?(Symbol)
         @name = code_or_name

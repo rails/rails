@@ -40,12 +40,12 @@ class ModuleAttributeAccessorTest < ActiveSupport::TestCase
   end
 
   def test_mattr_can_default_to_false
-    assert_equal false, @module.def_false
-    assert_equal false, @module.deff
+    assert_false @module.def_false
+    assert_false @module.deff
   end
 
   def test_mattr_default_priority
-    assert_equal false, @module.def_priority
+    assert_false @module.def_priority
   end
 
   def test_should_set_mattr_value

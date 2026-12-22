@@ -1,8 +1,10 @@
 namespace :<%= file_name %> do
-<% actions.each do |action| -%>
+<% actions.each_with_index do |action, index| -%>
+<% if index > 0 -%>
+
+<% end -%>
   desc "TODO"
   task <%= action %>: :environment do
   end
-
 <% end -%>
 end

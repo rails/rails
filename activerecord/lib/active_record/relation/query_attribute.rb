@@ -34,10 +34,20 @@ module ActiveRecord
         QueryAttribute.new(name, value, type)
       end
 
+      def serializable?(&)
+        # A substitute is a placeholder for a value that is bound later, so the
+        # type (and any normalizer) must not see it.
+        !value_before_type_cast.is_a?(StatementCache::Substitute) && super
+      end
+
       def nil?
-        unless value_before_type_cast.is_a?(StatementCache::Substitute)
+        # A normalizer can turn nil into a non-nil database value when
+        # apply_to_nil is set, so a raw nil must not short-circuit to IS NULL.
+        if Type.normalized?(type) && serializable?
+          value_for_database.nil?
+        else
           value_before_type_cast.nil? ||
-            (type.respond_to?(:subtype) || type.respond_to?(:normalizer)) && serializable? && value_for_database.nil?
+            type.respond_to?(:subtype) && serializable? && value_for_database.nil?
         end
       end
 
@@ -58,7 +68,7 @@ module ActiveRecord
       alias eql? ==
 
       def hash
-        [self.class, name, value_for_database, type].hash
+        @hash ||= [self.class, name, value_for_database, type].hash
       end
 
       private

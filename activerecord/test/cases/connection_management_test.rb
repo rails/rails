@@ -27,7 +27,7 @@ module ActiveRecord
 
         # make sure we have an active connection
         assert ActiveRecord::Base.lease_connection
-        assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+        assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
       end
 
       def test_app_delegation
@@ -47,27 +47,49 @@ module ActiveRecord
       def test_connections_are_cleared_after_body_close
         _, _, body = @management.call(@env)
         body.close
-        assert_not ActiveRecord::Base.connection_handler.active_connections?(:all)
+        assert_false ActiveRecord::Base.connection_handler.active_connections?(:all)
       end
 
       test "connections are cleared even if inside a non-joinable transaction" do
         ActiveRecord::Base.connection_pool.pin_connection!(Thread.current)
+        ActiveRecord::Base.lease_connection.begin_transaction(joinable: false, _lazy: false)
         Thread.new do
           assert ActiveRecord::Base.lease_connection
-          assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+          assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
           _, _, body = @management.call(@env)
           body.close
-          assert_not ActiveRecord::Base.connection_handler.active_connections?(:all)
+          assert_false ActiveRecord::Base.connection_handler.active_connections?(:all)
         end.join
       ensure
+        connection = ActiveRecord::Base.lease_connection
+        connection.rollback_transaction if connection.transaction_open?
         ActiveRecord::Base.connection_pool.unpin_connection!
+      end
+
+      test "a borrowed pinned connection is cleared even inside the pinning thread's joinable transaction" do
+        pool = ActiveRecord::Base.connection_pool
+        pool.pin_connection!(Thread.current)
+        connection = pool.lease_connection
+        connection.begin_transaction(joinable: false, _lazy: false)
+        connection.begin_transaction(_lazy: false)
+
+        Thread.new do
+          executor.wrap { assert_same connection, ActiveRecord::Base.lease_connection }
+          assert_false ActiveRecord::Base.connection_handler.active_connections?(:all)
+        end.join
+
+        executor.wrap { ActiveRecord::Base.lease_connection }
+        assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
+      ensure
+        connection.rollback_transaction while connection.transaction_open?
+        pool.unpin_connection!
       end
 
       def test_active_connections_are_not_cleared_on_body_close_during_transaction
         ActiveRecord::Base.transaction do
           _, _, body = @management.call(@env)
           body.close
-          assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+          assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
         end
       end
 
@@ -75,7 +97,7 @@ module ActiveRecord
         app       = Class.new(App) { def call(env); raise NotImplementedError; end }.new
         explosive = middleware(app)
         assert_raises(NotImplementedError) { explosive.call(@env) }
-        assert_not ActiveRecord::Base.connection_handler.active_connections?(:all)
+        assert_false ActiveRecord::Base.connection_handler.active_connections?(:all)
       end
 
       def test_connections_not_closed_if_exception_inside_transaction
@@ -83,7 +105,7 @@ module ActiveRecord
           app               = Class.new(App) { def call(env); raise RuntimeError; end }.new
           explosive         = middleware(app)
           assert_raises(RuntimeError) { explosive.call(@env) }
-          assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+          assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
         end
       end
 
@@ -112,7 +134,58 @@ module ActiveRecord
       test "doesn't clear active connections when running in a test case" do
         executor.wrap do
           @management.call(@env)
-          assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+          assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
+        end
+      end
+
+      test "a transaction the unit of work leaves open is seen after it" do
+        in_new_thread_with_temporary_pool do
+          executor.wrap { ActiveRecord::Base.lease_connection.begin_transaction }
+          assert_equal 1, ActiveRecord.all_open_transactions.size
+        ensure
+          ActiveRecord::Base.lease_connection.rollback_transaction
+        end
+      end
+
+      test "a unit of work only consults the pools it has used" do
+        in_new_thread_with_temporary_pool do |pool_config|
+          other_pool = ConnectionPool.new(pool_config)
+          executor.wrap { other_pool.lease_connection }
+
+          executor.wrap do
+            ActiveRecord::Base.lease_connection
+            used_pools = ConnectionPool.enum_for(:each_used_pool).to_a
+            assert_includes used_pools, ActiveRecord::Base.connection_pool
+            assert_not_includes used_pools, other_pool
+          end
+        ensure
+          other_pool&.disconnect!
+        end
+      end
+
+      test "a pool used again in a later unit of work has its query cache enabled again" do
+        in_new_thread_with_temporary_pool do
+          2.times do
+            executor.wrap do
+              ActiveRecord::Base.connection_pool.with_connection do |connection|
+                assert_queries_count(1) { 2.times { connection.select_all("SELECT 1") } }
+              end
+            end
+          end
+        end
+      end
+
+      test "a query cache enabled before the unit of work is left alone by it" do
+        in_new_thread_with_temporary_pool do
+          pool = ActiveRecord::Base.connection_pool
+          pool.enable_query_cache!
+          pool.with_connection { |connection| connection.select_all("SELECT 1") }
+
+          executor.wrap do
+            assert_no_queries { pool.with_connection { |connection| connection.select_all("SELECT 1") } }
+          end
+
+          assert_no_queries { pool.with_connection { |connection| connection.select_all("SELECT 1") } }
         end
       end
 
@@ -132,6 +205,19 @@ module ActiveRecord
       end
 
       private
+        # Runs the block in a new execution context, against a temporary pool:
+        # with an in-memory database, any extra connection the thread left in the
+        # real pool would be to an empty database.
+        def in_new_thread_with_temporary_pool
+          with_temporary_connection_pool do |pool_config|
+            Thread.new do
+              yield pool_config
+            ensure
+              ActiveRecord::Base.connection_handler.clear_active_connections!(:all)
+            end.join
+          end
+        end
+
         def executor
           @executor ||= Class.new(ActiveSupport::Executor).tap do |exe|
             ActiveRecord::QueryCache.install_executor_hooks(exe)

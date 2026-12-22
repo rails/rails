@@ -12,6 +12,10 @@ module Rails
         desc: "Generate API-only controller and tests, with no view templates"
       class_option :resource_route, type: :boolean
 
+      hook_for :resource_route, required: true do |route|
+        invoke_scaffold_resource_route(route)
+      end
+
       hook_for :scaffold_controller, required: true
     end
   end

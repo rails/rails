@@ -16,6 +16,7 @@ module Rails
         @name, @before, @after, @context, @block = name, before, after, context, block
       end
 
+      #: (Symbol) -> bool
       def belongs_to?(group)
         @group == group || @group == :all
       end
@@ -40,11 +41,23 @@ module Rails
 
       delegate_missing_to :@collection
 
+      #: (?Array[Rails::Initializable::Initializer]?) -> void
       def initialize(initializers = nil)
         @order = Hash.new { |hash, key| hash[key] = Set.new }
         @resolve = Hash.new { |hash, key| hash[key] = Set.new }
         @collection = []
         concat(initializers) if initializers
+      end
+
+      def freeze
+        return self if frozen?
+
+        @order.default_proc = nil
+        @resolve.default_proc = nil
+        @order.freeze
+        @resolve.freeze
+        @collection.freeze
+        super
       end
 
       def to_a

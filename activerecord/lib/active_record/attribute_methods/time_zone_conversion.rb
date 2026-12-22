@@ -5,9 +5,18 @@ require "active_support/core_ext/object/try"
 module ActiveRecord
   module AttributeMethods
     module TimeZoneConversion
-      class TimeZoneConverter < DelegateClass(Type::Value) # :nodoc:
+      class TimeZoneConverter < ActiveSupport::Delegation::DelegateClass(Type::Value) # :nodoc:
+        include Type::QueryPredicates::Decorator
+
         def self.new(subtype)
-          self === subtype ? subtype : super
+          return subtype if self === subtype
+
+          converter = super
+          converter.instance_of?(TimeZoneConverter) && subtype.frozen? ? converter.freeze : converter
+        end
+
+        def subtype
+          __getobj__
         end
 
         def deserialize(value)
@@ -17,11 +26,11 @@ module ActiveRecord
         def cast(value)
           return if value.nil?
 
-          if value.is_a?(Hash)
+          if value.is_a?(::Hash)
             set_time_zone_without_conversion(super)
           elsif value.respond_to?(:in_time_zone)
             begin
-              result = super(user_input_in_time_zone(value)) || super
+              result = super(__getobj__.user_input_in_time_zone(value)) || super
               if result && type == :time
                 result = result.change(year: 2000, month: 1, day: 1)
               end

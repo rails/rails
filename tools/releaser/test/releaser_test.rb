@@ -48,10 +48,10 @@ class TestReleaser < Minitest::Test
 
   def test_knows_if_the_release_is_a_pre_release
     releaser = Releaser.new(__dir__, "2.0.0.beta1")
-    assert_equal true, releaser.pre_release?
+    assert_same true, releaser.pre_release?
 
     releaser = Releaser.new(__dir__, "2.0.0.1")
-    assert_equal false, releaser.pre_release?
+    assert_same false, releaser.pre_release?
   end
 
   def test_npm_tag_returns_the_pre_tag_for_a_pre_release
@@ -143,7 +143,7 @@ class TestReleaser < Minitest::Test
       releaser = Releaser.new(root, "5.0.0")
       releaser.update_versions("rails")
 
-      assert_equal false, File.exist?("#{root}/rails/lib/rails/gem_version.rb")
+      assert_same false, File.exist?("#{root}/rails/lib/rails/gem_version.rb")
     end
   end
 
@@ -230,4 +230,34 @@ class TestReleaser < Minitest::Test
     assert_equal "Active Record", releaser.framework_name("activerecord")
     assert_equal "Railties", releaser.framework_name("railties")
   end
+
+  def test_checksum_line_returns_sha256_and_path_when_not_in_github_actions
+    releaser = Releaser.new(__dir__, "5.0.0")
+    sha = "abcdef"
+    path = "pkg/activesupport-5.0.0.gem"
+
+    with_env("GITHUB_ACTIONS" => "false") do
+      assert_equal "abcdef  pkg/activesupport-5.0.0.gem", releaser.checksum_line(sha, path)
+    end
+  end
+
+  def test_checksum_line_returns_a_notice_annotation_when_in_github_actions
+    releaser = Releaser.new(__dir__, "5.0.0")
+    sha = "abcdef"
+    path = "pkg/activesupport-5.0.0.gem"
+
+    with_env("GITHUB_ACTIONS" => "true") do
+      expected = "::notice file=#{File.expand_path(path)},title=SHA-256::#{sha}  #{path}"
+      assert_equal expected, releaser.checksum_line(sha, path)
+    end
+  end
+
+  private
+    def with_env(kv)
+      old_values = {}
+      kv.each { |key, value| old_values[key], ENV[key] = ENV[key], value }
+      yield
+    ensure
+      old_values.each { |key, value| ENV[key] = value }
+    end
 end

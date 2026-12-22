@@ -9,7 +9,7 @@ module ApplicationTests
 
       def setup
         build_app(multi_db: true)
-        FileUtils.rm_rf("#{app_path}/config/environments")
+        reset_environment_configs
         add_to_config("config.active_record.timestamped_migrations = false")
       end
 
@@ -106,7 +106,7 @@ module ApplicationTests
             assert_match(/CREATE TABLE (?:IF NOT EXISTS )?"dogs"/, schema_dump_animals)
           end
 
-          rails "db:schema:load"
+          rails "db:drop", "db:create", "db:schema:load"
 
           ar_tables = lambda { rails("runner", "p ActiveRecord::Base.lease_connection.tables.sort").strip }
           animals_tables = lambda { rails("runner", "p AnimalsBase.lease_connection.tables.sort").strip }
@@ -146,7 +146,7 @@ module ApplicationTests
             end
           end
 
-          rails "db:schema:load:#{database}"
+          rails "db:drop:#{database}", "db:create:#{database}", "db:schema:load:#{database}"
 
           ar_tables = lambda { rails("runner", "p ActiveRecord::Base.lease_connection.tables.sort").strip }
           animals_tables = lambda { rails("runner", "p AnimalsBase.lease_connection.tables.sort").strip }
@@ -263,13 +263,13 @@ module ApplicationTests
 
       def db_setup_namespaced(namespace, expected_database)
         Dir.chdir(app_path) do
-         rails "db:migrate"
-         rails "db:drop:#{namespace}"
-         output = rails("db:setup:#{namespace}")
-         assert_match(/Created database/, output)
-         assert_match_namespace(namespace, output)
-         assert File.exist?(expected_database)
-       end
+          rails "db:migrate"
+          rails "db:drop:#{namespace}"
+          output = rails("db:setup:#{namespace}")
+          assert_match(/Created database/, output)
+          assert_match_namespace(namespace, output)
+          assert File.exist?(expected_database)
+        end
       end
 
       def db_reset
@@ -916,16 +916,16 @@ module ApplicationTests
 
       test "db:prepare setup the database even if schema does not exist" do
         Dir.chdir(app_path) do
-          use_postgresql(multi_db: true) # bug doesn't exist with sqlite3
-          output = rails("db:drop")
-          assert_match(/Dropped database/, output)
+          # bug doesn't exist with sqlite3
+          use_postgresql(multi_db: true) do
+            output = rails("db:drop")
+            assert_match(/Dropped database/, output)
 
-          rails "generate", "model", "recipe", "title:string"
-          output = rails("db:prepare")
-          assert_match(/CreateRecipes: migrated/, output)
+            rails "generate", "model", "recipe", "title:string"
+            output = rails("db:prepare")
+            assert_match(/CreateRecipes: migrated/, output)
+          end
         end
-      ensure
-        rails "db:drop" rescue nil
       end
 
       test "schema_cache is loaded on all connection db in multi-db app if it exists for the connection" do
@@ -1073,41 +1073,40 @@ module ApplicationTests
         require "#{app_path}/config/environment"
         Dir.chdir(app_path) do
           # Bug not visible on SQLite3. Can be simplified when https://github.com/rails/rails/issues/36383 resolved
-          use_postgresql(multi_db: true)
-          generate_models_for_animals
+          use_postgresql(multi_db: true) do
+            generate_models_for_animals
 
-          rails "db:create:animals", "db:migrate:animals", "db:create:primary", "db:migrate:primary", "db:schema:dump"
-          rails "db:drop:primary"
-          Dog.create!
-          output = rails("db:prepare")
+            rails "db:create:animals", "db:migrate:animals", "db:create:primary", "db:migrate:primary", "db:schema:dump"
+            rails "db:drop:primary"
+            Dog.create!
+            output = rails("db:prepare")
 
-          assert_match(/Created database/, output)
-          assert_equal 1, Dog.count
-        ensure
-          Dog.lease_connection.disconnect!
-          rails "db:drop" rescue nil
+            assert_match(/Created database/, output)
+            assert_equal 1, Dog.count
+          ensure
+            Dog.lease_connection.disconnect!
+          end
         end
       end
 
       test "db:prepare runs seeds once" do
         require "#{app_path}/config/environment"
         Dir.chdir(app_path) do
-          use_postgresql(multi_db: true)
+          use_postgresql(multi_db: true) do
+            rails "db:drop"
+            generate_models_for_animals
+            rails "generate", "model", "recipe", "title:string"
 
-          rails "db:drop"
-          generate_models_for_animals
-          rails "generate", "model", "recipe", "title:string"
+            app_file "db/seeds.rb", <<-RUBY
+              Dog.create!
+            RUBY
 
-          app_file "db/seeds.rb", <<-RUBY
-            Dog.create!
-          RUBY
+            rails("db:prepare")
 
-          rails("db:prepare")
-
-          assert_equal 1, Dog.count
-        ensure
-          Dog.lease_connection.disconnect!
-          rails "db:drop" rescue nil
+            assert_equal 1, Dog.count
+          ensure
+            Dog.lease_connection.disconnect!
+          end
         end
       end
 
@@ -1128,6 +1127,35 @@ module ApplicationTests
       ensure
         ENV["RAILS_ENV"] = @old_rails_env
         ENV["RACK_ENV"] = @old_rack_env
+      end
+
+      test "db:migrate:namespace for a database a nil environment inherits from shared" do
+        app_file "config/database.yml", <<~EOS
+          shared:
+            primary:
+              adapter: sqlite3
+              database: storage/development.sqlite3
+            animals:
+              adapter: sqlite3
+              database: storage/development_animals.sqlite3
+              migrations_paths: db/animals_migrate
+
+          development:
+        EOS
+
+        app_file "db/animals_migrate/01_create_dogs.rb", <<~MIGRATION
+          class CreateDogs < ActiveRecord::Migration::Current
+            def change
+              create_table :dogs
+            end
+          end
+        MIGRATION
+
+        Dir.chdir(app_path) do
+          output = rails("db:migrate:animals")
+          assert_match(/CreateDogs: migrated/, output)
+          assert File.exist?("storage/development_animals.sqlite3")
+        end
       end
 
       test "db:create and db:drop don't raise errors when loading YAML with multiline ERB" do

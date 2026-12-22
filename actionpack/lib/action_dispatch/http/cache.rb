@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionDispatch
   module Http
     module Cache
@@ -13,7 +11,11 @@ module ActionDispatch
 
         def if_modified_since
           if since = get_header(HTTP_IF_MODIFIED_SINCE)
-            Time.rfc2822(since) rescue nil
+            # `If-Modified-Since` carries an HTTP-date, which per RFC 9110 may be in
+            # any of the three legal formats (IMF-fixdate, RFC 850, or asctime).
+            # `Time.httpdate` accepts all three; it also matches how the response side
+            # parses `Last-Modified`/`Date`. `Time.rfc2822` only accepted IMF-fixdate.
+            Time.httpdate(since) rescue nil
           end
         end
 
@@ -72,6 +74,7 @@ module ActionDispatch
         # providing methods to access various cache control directives
         # Reference: https://www.rfc-editor.org/rfc/rfc9111.html#name-request-directives
         class CacheControlDirectives
+          #: (String?) -> void
           def initialize(cache_control_header)
             @only_if_cached = false
             @no_cache = false
@@ -123,12 +126,16 @@ module ActionDispatch
           # When max-stale is not present, returns nil.
           attr_reader :max_stale
 
-          # Returns true if max-stale directive is present (with or without a value)
+          # Returns `true` if max-stale directive is present (with or without a value)
+          #
+          #: () -> bool
           def max_stale?
             !@max_stale.nil?
           end
 
-          # Returns true if max-stale directive is present without a value (unlimited staleness)
+          # Returns `true` if max-stale directive is present without a value (unlimited staleness)
+          #
+          #: () -> bool
           def max_stale_unlimited?
             @max_stale == true
           end
@@ -182,6 +189,7 @@ module ActionDispatch
           end
         end
 
+        #: () -> bool
         def last_modified?
           has_header? LAST_MODIFIED
         end
@@ -196,6 +204,7 @@ module ActionDispatch
           end
         end
 
+        #: () -> bool
         def date?
           has_header? DATE
         end
@@ -333,7 +342,11 @@ module ActionDispatch
             options << MUST_UNDERSTAND if control[:must_understand]
             options << NO_STORE
           elsif control[:no_cache]
-            options << PUBLIC if control[:public]
+            if control[:public]
+              options << PUBLIC
+            elsif control[:private]
+              options << PRIVATE
+            end
             options << NO_CACHE
             options.concat(control[:extras]) if control[:extras]
           else

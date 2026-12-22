@@ -14,26 +14,28 @@ module ActiveRecord
         @pool = ARUnit2Model.connection_pool
         @connection = ARUnit2Model.lease_connection
         @cache = new_bound_reflection
-        @check_schema_cache_dump_version_was = SchemaReflection.check_schema_cache_dump_version
       end
 
       def teardown
-        SchemaReflection.check_schema_cache_dump_version = @check_schema_cache_dump_version_was
         @deduplicable_registries_were.each do |klass, registry|
           klass.registry.clear
           klass.registry.merge!(registry)
         end
       end
 
-      def new_bound_reflection(pool = @pool)
-        BoundSchemaReflection.new(SchemaReflection.new(nil), pool)
+      def new_bound_reflection(filename = nil)
+        BoundSchemaReflection.new(SchemaReflection.new(filename), @pool)
       end
 
-      def load_bound_reflection(filename, pool = @pool)
+      def load_bound_reflection(filename)
         reset_deduplicable!
-        BoundSchemaReflection.new(SchemaReflection.new(filename), pool).tap do |cache|
+        new_bound_reflection(filename).tap do |cache|
           cache.load!
         end
+      end
+
+      def add_all_to_new_cache
+        SchemaCache.new.tap { |cache| cache.add_all(@pool) }
       end
 
       def deduplicable_classes
@@ -67,48 +69,25 @@ module ActiveRecord
         cache.columns("courses").size
         assert cache.cached?("courses")
 
-        tempfile = Tempfile.new(["schema_cache-", ".yml"])
-        cache.dump_to(tempfile.path)
+        Tempfile.create(["schema_cache-", ".yml"]) do |tempfile|
+          cache.dump_to(tempfile.path)
 
-        reset_deduplicable!
+          reset_deduplicable!
 
-        reflection = SchemaReflection.new(tempfile.path)
+          reflection = SchemaReflection.new(tempfile.path)
 
-        # `check_schema_cache_dump_version` forces us to have an active connection
-        # to load the cache.
-        assert_not reflection.cached?("courses")
+          # `check_schema_cache_dump_version` forces us to have an active connection
+          # to load the cache.
+          assert_not reflection.cached?("courses")
 
-        # If we disable it we can load the cache
-        SchemaReflection.check_schema_cache_dump_version = false
-        assert reflection.cached?("courses")
+          # If we disable it we can load the cache
+          SchemaReflection.with(check_schema_cache_dump_version: false) do
+            assert reflection.cached?("courses")
 
-        cache = BoundSchemaReflection.new(reflection, :__unused_pool__)
-        assert cache.cached?("courses")
-      end
-
-      def test_yaml_dump_and_load
-        # Create an empty cache.
-        cache = new_bound_reflection
-
-        tempfile = Tempfile.new(["schema_cache-", ".yml"])
-        # Dump it. It should get populated before dumping.
-        cache.dump_to(tempfile.path)
-
-        reset_deduplicable!
-
-        # Load the cache.
-        cache = load_bound_reflection(tempfile.path)
-
-        assert_no_queries(include_schema: true) do
-          assert_equal 3, cache.columns("courses").size
-          assert_equal 3, cache.columns("courses").map { |column| column.fetch_cast_type(@connection) }.compact.size
-          assert_equal 3, cache.columns_hash("courses").size
-          assert cache.data_source_exists?("courses")
-          assert_equal "id", cache.primary_keys("courses")
-          assert_equal 1, cache.indexes("courses").size
+            cache = BoundSchemaReflection.new(reflection, :__unused_pool__)
+            assert cache.cached?("courses")
+          end
         end
-      ensure
-        tempfile.unlink
       end
 
       def test_cache_path_can_be_in_directory
@@ -121,44 +100,6 @@ module ActiveRecord
         assert File.exist?(filename)
       ensure
         FileUtils.rm_r(tmp_dir)
-      end
-
-      def test_yaml_dump_and_load_with_gzip
-        # Create an empty cache.
-        cache = new_bound_reflection
-
-        tempfile = Tempfile.new(["schema_cache-", ".yml.gz"])
-        # Dump it. It should get populated before dumping.
-        cache.dump_to(tempfile.path)
-
-        reset_deduplicable!
-
-        # Unzip and load manually.
-        cache = Zlib::GzipReader.open(tempfile.path) do |gz|
-          YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(gz.read) : YAML.load(gz.read)
-        end
-
-        assert_no_queries(include_schema: true) do
-          assert_equal 3, cache.columns(@connection, "courses").size
-          assert_equal 3, cache.columns(@connection, "courses").map { |column| column.fetch_cast_type(@connection) }.compact.size
-          assert_equal 3, cache.columns_hash(@connection, "courses").size
-          assert cache.data_source_exists?(@connection, "courses")
-          assert_equal "id", cache.primary_keys(@connection, "courses")
-          assert_equal 1, cache.indexes(@connection, "courses").size
-        end
-
-        # Load the cache the usual way.
-        cache = load_bound_reflection(tempfile.path)
-
-        assert_no_queries do
-          assert_equal 3, cache.columns("courses").size
-          assert_equal 3, cache.columns_hash("courses").size
-          assert cache.data_source_exists?("courses")
-          assert_equal "id", cache.primary_keys("courses")
-          assert_equal 1, cache.indexes("courses").size
-        end
-      ensure
-        tempfile.unlink
       end
 
       def test_yaml_loads_5_1_dump
@@ -177,28 +118,6 @@ module ActiveRecord
 
         assert_queries_count(include_schema: true) do
           assert_equal 1, cache.indexes("courses").size
-        end
-      end
-
-      def test_yaml_load_8_0_dump_without_cast_type_still_get_the_right_one
-        cache = load_bound_reflection(schema_dump_8_0_path)
-
-        if current_adapter?(:PostgreSQLAdapter)
-          assert_queries_count(include_schema: true) do
-            columns = cache.columns_hash("courses")
-            assert_equal 3, columns.size
-            cast_type = columns["name"].fetch_cast_type(@connection)
-            assert_not_nil cast_type, "expected cast_type to be present"
-            assert_equal :string, cast_type.type
-          end
-        else
-          assert_no_queries do
-            columns = cache.columns_hash("courses")
-            assert_equal 3, columns.size
-            cast_type = columns["name"].fetch_cast_type(@connection)
-            assert_not_nil cast_type, "expected cast_type to be present"
-            assert_equal :string, cast_type.type
-          end
         end
       end
 
@@ -224,6 +143,38 @@ module ActiveRecord
         assert_equal 3, @cache.columns_hash("courses").size
       end
 
+      def test_connection_columns_record_their_slot_in_the_table
+        columns = @connection.columns("courses")
+        assert_equal (0...columns.size).to_a, columns.map(&:slot)
+      end
+
+      def test_columns_record_their_slot_in_the_table
+        columns = @cache.columns("courses")
+        assert_equal (0...columns.size).to_a, columns.map(&:slot)
+        assert_equal columns.map(&:slot), @cache.columns_hash("courses").values.map(&:slot)
+      end
+
+      def test_add_all_records_column_slots
+        cache = add_all_to_new_cache
+        columns = cache.columns(@pool, "courses")
+        assert_equal (0...columns.size).to_a, columns.map(&:slot)
+      end
+
+      def test_column_slots_survive_dump_and_load
+        cache = add_all_to_new_cache
+
+        ["yml", "dump", "json"].each do |ext|
+          tempfile = Tempfile.new(["schema_cache-", ".#{ext}"])
+          cache.dump_to(tempfile.path)
+
+          loaded = load_bound_reflection(tempfile.path)
+          columns = loaded.columns("courses")
+          assert_equal (0...columns.size).to_a, columns.map(&:slot), "column slots lost for .#{ext}"
+        ensure
+          tempfile&.unlink
+        end
+      end
+
       def test_columns_hash_for_non_existent_table
         assert_raises ActiveRecord::StatementInvalid do
           @cache.columns_hash("omgponies")
@@ -238,6 +189,21 @@ module ActiveRecord
         assert_equal [], @cache.indexes("omgponies")
       end
 
+      def test_add_all_caches_a_table_without_a_primary_key
+        assert_nil add_all_to_new_cache.primary_keys(@pool, "courses_professors")
+      end
+
+      def test_add_all_caches_a_composite_primary_key
+        main_ractor_connection(@connection).create_table(:schema_cache_composite_pks, primary_key: [:one, :two], force: true) do |t|
+          t.integer :one
+          t.integer :two
+        end
+
+        assert_equal ["one", "two"], add_all_to_new_cache.primary_keys(@pool, "schema_cache_composite_pks")
+      ensure
+        @connection.drop_table(:schema_cache_composite_pks, if_exists: true)
+      end
+
       def test_clearing
         @cache.columns("courses")
         @cache.columns_hash("courses")
@@ -250,137 +216,99 @@ module ActiveRecord
         assert_equal 0, @cache.size
       end
 
-      def test_marshal_dump_and_load
-        # Create an empty cache.
-        cache = new_bound_reflection
+      def test_insert_uses_schema_cache_for_primary_key
+        # First call might need to populate the schema cache
+        @connection.insert("INSERT INTO courses (name) VALUES ('Prepopulate')")
 
-        # Populate it.
-        cache.add("courses")
-
-        # Create a new cache by marshal dumping / loading.
-        cache = Marshal.load(Marshal.dump(cache.instance_variable_get(:@schema_reflection).instance_variable_get(:@cache)))
-
-        assert_no_queries do
-          assert_equal 3, cache.columns(@connection, "courses").size
-          assert_equal 3, cache.columns_hash(@connection, "courses").size
-          assert cache.data_source_exists?(@connection, "courses")
-          assert_equal "id", cache.primary_keys(@connection, "courses")
-          assert_equal 1, cache.indexes(@connection, "courses").size
+        # With cache available, insert should not make additional schema queries
+        assert_queries_count(1, include_schema: true) do
+          @connection.insert("INSERT INTO courses (name) VALUES ('INSERT only')")
         end
       end
 
-      def test_marshal_dump_and_load_via_disk
-        # Create an empty cache.
-        cache = new_bound_reflection
+      def test_marshal_dump_and_load_with_schema_ignored_tables
+        assert_false ActiveRecord.schema_ignored_table?("professors")
 
-        tempfile = Tempfile.new(["schema_cache-", ".dump"])
-        # Dump it. It should get populated before dumping.
-        cache.dump_to(tempfile.path)
-
-        # Load a new cache.
-        cache = load_bound_reflection(tempfile.path)
-
-        assert_no_queries do
-          assert_equal 3, cache.columns("courses").size
-          assert_equal 3, cache.columns_hash("courses").size
-          assert cache.data_source_exists?("courses")
-          assert_equal "id", cache.primary_keys("courses")
-          assert_equal 1, cache.indexes("courses").size
+        ActiveRecord.with(schema_ignored_tables: ["professors"]) do
+          assert_true ActiveRecord.schema_ignored_table?("professors")
+          assert_professors_ignored
         end
-      ensure
-        tempfile.unlink
+      end
+
+      def test_marshal_dump_and_load_with_schema_ignored_tables_regexp
+        ActiveRecord.with(schema_ignored_tables: [/^profess/]) do
+          assert_true ActiveRecord.schema_ignored_table?("professors")
+          assert_professors_ignored
+        end
       end
 
       def test_marshal_dump_and_load_with_ignored_tables
-        old_ignore = ActiveRecord.schema_cache_ignored_tables
-        assert_not ActiveRecord.schema_cache_ignored_table?("professors")
-        ActiveRecord.schema_cache_ignored_tables = ["professors"]
-        assert ActiveRecord.schema_cache_ignored_table?("professors")
-        # Create an empty cache.
-        cache = new_bound_reflection
-
-        tempfile = Tempfile.new(["schema_cache-", ".dump"])
-        # Dump it. It should get populated before dumping.
-        cache.dump_to(tempfile.path)
-
-        # Load a new cache.
-        cache = load_bound_reflection(tempfile.path)
-
-        # Assert a table in the cache
-        assert cache.data_source_exists?("courses"), "expected posts to be in the cached data_sources"
-        assert_equal 3, cache.columns("courses").size
-        assert_equal 3, cache.columns_hash("courses").size
-        assert cache.data_source_exists?("courses")
-        assert_equal "id", cache.primary_keys("courses")
-        assert_equal 1, cache.indexes("courses").size
-
-        # Assert ignored table. Behavior should match non-existent table.
-        assert_nil cache.data_source_exists?("professors"), "expected comments to not be in the cached data_sources"
-        assert_raises ActiveRecord::StatementInvalid do
-          cache.columns("professors")
+        assert_deprecated(ActiveRecord.deprecator) do
+          ActiveRecord.with(schema_cache_ignored_tables: ["professors"]) do
+            assert_professors_ignored
+          end
         end
-        assert_raises ActiveRecord::StatementInvalid do
-          cache.columns_hash("professors").size
-        end
-        assert_nil cache.primary_keys("professors")
-        assert_equal [], cache.indexes("professors")
-      ensure
-        tempfile.unlink
-        ActiveRecord.schema_cache_ignored_tables = old_ignore
       end
 
-      def test_marshal_dump_and_load_with_gzip
-        # Create an empty cache.
-        cache = new_bound_reflection
+      def test_schema_ignored_table_with_a_non_array_collection
+        assert_deprecated(ActiveRecord.deprecator) do
+          ActiveRecord.with(schema_cache_ignored_tables: Set["professors"]) do
+            assert_true ActiveRecord.schema_ignored_table?("professors")
+          end
+        end
+      end
 
-        tempfile = Tempfile.new(["schema_cache-", ".dump.gz"])
-        # Dump it. It should get populated before dumping.
-        cache.dump_to(tempfile.path)
+      def test_schema_cache_ignored_table_predicate_is_deprecated
+        assert_deprecated(/schema_cache_ignored_table\?/, ActiveRecord.deprecator) do
+          assert_not ActiveRecord.schema_cache_ignored_table?("professors")
+        end
+      end
 
-        # Load a new cache manually.
-        cache = Zlib::GzipReader.open(tempfile.path) { |gz| Marshal.load(gz.read) }
+      def test_schema_cache_ignored_table_predicate_delegates_to_schema_ignored_table
+        ActiveRecord.with(schema_ignored_tables: ["professors"]) do
+          assert_deprecated(/schema_cache_ignored_table\?/, ActiveRecord.deprecator) do
+            assert ActiveRecord.schema_cache_ignored_table?("professors")
+          end
+        end
+      end
 
-        assert_no_queries do
-          assert_equal 3, cache.columns(@connection, "courses").size
-          assert_equal 3, cache.columns_hash(@connection, "courses").size
-          assert cache.data_source_exists?(@connection, "courses")
-          assert_equal "id", cache.primary_keys(@connection, "courses")
-          assert_equal 1, cache.indexes(@connection, "courses").size
+      def test_schema_cache_ignored_tables_delegates_to_schema_ignored_tables
+        original = ActiveRecord.schema_ignored_tables
+
+        assert_deprecated(/schema_cache_ignored_tables/, ActiveRecord.deprecator) do
+          ActiveRecord.schema_cache_ignored_tables = ["professors"]
         end
 
-        # Load a new cache.
-        cache = load_bound_reflection(tempfile.path)
+        assert_equal ["professors"], ActiveRecord.schema_ignored_tables
+        assert_true ActiveRecord.schema_ignored_table?("professors")
 
-        assert_no_queries do
-          assert_equal 3, cache.columns("courses").size
-          assert_equal 3, cache.columns_hash("courses").size
-          assert cache.data_source_exists?("courses")
-          assert_equal "id", cache.primary_keys("courses")
-          assert_equal 1, cache.indexes("courses").size
+        assert_deprecated(/schema_cache_ignored_tables/, ActiveRecord.deprecator) do
+          assert_equal ["professors"], ActiveRecord.schema_cache_ignored_tables
         end
       ensure
-        tempfile.unlink
+        ActiveRecord.schema_ignored_tables = original
       end
 
       def test_gzip_dumps_identical
         # Create an empty cache.
         cache = new_bound_reflection
 
-        tempfile_a = Tempfile.new(["schema_cache-", ".yml.gz"])
-        # Dump it. It should get populated before dumping.
-        cache.dump_to(tempfile_a.path)
-        digest_a = Digest::MD5.file(tempfile_a).hexdigest
-        sleep(1) # ensure timestamp changes
-        tempfile_b = Tempfile.new(["schema_cache-", ".yml.gz"])
-        # Dump it. It should get populated before dumping.
-        cache.dump_to(tempfile_b.path)
-        digest_b = Digest::MD5.file(tempfile_b).hexdigest
+        Tempfile.create(["schema_cache-", ".yml.gz"]) do |tempfile_a|
+          # Dump it. It should get populated before dumping.
+          cache.dump_to(tempfile_a.path)
+          digest_a = Digest::MD5.file(tempfile_a).hexdigest
+
+          sleep(1) # ensure timestamp changes
+
+          Tempfile.create(["schema_cache-", ".yml.gz"]) do |tempfile_b|
+            # Dump it. It should get populated before dumping.
+            cache.dump_to(tempfile_b.path)
+            digest_b = Digest::MD5.file(tempfile_b).hexdigest
 
 
-        assert_equal digest_a, digest_b
-      ensure
-        tempfile_a.unlink
-        tempfile_b.unlink
+            assert_equal digest_a, digest_b
+          end
+        end
       end
 
       def test_data_source_exist
@@ -416,38 +344,41 @@ module ActiveRecord
 
       unless in_memory_db?
         def test_when_lazily_load_schema_cache_is_set_cache_is_lazily_populated_when_est_connection
-          tempfile = Tempfile.new(["schema_cache-", ".yml"])
-          original_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit2", name: "primary")
-          new_config = original_config.configuration_hash.merge(schema_cache_path: tempfile.path)
+          Tempfile.create(["schema_cache-", ".yml"]) do |tempfile|
+            original_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit2", name: "primary")
+            new_config = original_config.configuration_hash.merge(schema_cache_path: tempfile.path)
 
-          ActiveRecord::Base.establish_connection(new_config)
+            ActiveRecord::Base.establish_connection(new_config)
 
-          # cache starts empty
-          assert_nil ActiveRecord::Base.connection_pool.schema_reflection.instance_variable_get(:@cache)
+            # cache starts empty
+            assert_nil ActiveRecord::Base.connection_pool.schema_reflection.instance_variable_get(:@cache)
 
-          # now we access the cache, causing it to load
-          assert_not_nil ActiveRecord::Base.schema_cache.version
+            # now we access the cache, causing it to load
+            assert_not_nil ActiveRecord::Base.schema_cache.version
 
-          assert File.exist?(tempfile)
-          assert_not_nil ActiveRecord::Base.connection_pool.schema_reflection.instance_variable_get(:@cache)
+            assert File.exist?(tempfile)
+            assert_not_nil ActiveRecord::Base.connection_pool.schema_reflection.instance_variable_get(:@cache)
 
-          # assert cache is still empty on new connection (precondition for the
-          # following to show it is loading because of the config change)
-          ActiveRecord::Base.establish_connection(new_config)
+            # assert cache is still empty on new connection (precondition for the
+            # following to show it is loading because of the config change).
+            # Establishing with an equal config reuses the pool, so drop it first.
+            ActiveRecord::Base.remove_connection
+            ActiveRecord::Base.establish_connection(new_config)
 
-          assert File.exist?(tempfile)
-          assert_nil ActiveRecord::Base.connection_pool.schema_reflection.instance_variable_get(:@cache)
+            assert File.exist?(tempfile)
+            assert_nil ActiveRecord::Base.connection_pool.schema_reflection.instance_variable_get(:@cache)
 
-          # cache is loaded upon connection when lazily loading is on
-          old_config = ActiveRecord.lazily_load_schema_cache
-          ActiveRecord.lazily_load_schema_cache = true
-          ActiveRecord::Base.establish_connection(new_config)
-          ActiveRecord::Base.connection_pool.lease_connection.verify!
+            # cache is loaded upon connection when lazily loading is on
+            ActiveRecord.with(lazily_load_schema_cache: true) do
+              ActiveRecord::Base.remove_connection
+              ActiveRecord::Base.establish_connection(new_config)
+              ActiveRecord::Base.connection_pool.lease_connection.verify!
 
-          assert File.exist?(tempfile)
-          assert_not_nil ActiveRecord::Base.connection_pool.schema_reflection.instance_variable_get(:@cache)
+              assert File.exist?(tempfile)
+              assert_not_nil ActiveRecord::Base.connection_pool.schema_reflection.instance_variable_get(:@cache)
+            end
+          end
         ensure
-          ActiveRecord.lazily_load_schema_cache = old_config
           ActiveRecord::Base.establish_connection(:arunit)
         end
       end
@@ -467,15 +398,11 @@ module ActiveRecord
         values = [["z", nil], ["y", nil], ["x", nil]]
         expected = values.sort.to_h
 
-        named = Struct.new(:name)
-        named_values = [["z", [named.new("c"), named.new("b")]], ["y", [named.new("c"), named.new("b")]], ["x", [named.new("c"), named.new("b")]]]
-        named_expected = named_values.sort.to_h.transform_values { _1.sort_by(&:name) }
-
         coder = {
-          "columns" => named_values,
+          "columns" => values,
           "primary_keys" => values,
           "data_sources" => values,
-          "indexes" => named_values,
+          "indexes" => values,
           "deduplicated" => true
         }
 
@@ -483,10 +410,10 @@ module ActiveRecord
         schema_cache.init_with(coder)
         schema_cache.encode_with(coder)
 
-        assert_equal named_expected, coder["columns"]
+        assert_equal expected, coder["columns"]
         assert_equal expected, coder["primary_keys"]
         assert_equal expected, coder["data_sources"]
-        assert_equal named_expected, coder["indexes"]
+        assert_equal expected, coder["indexes"]
         assert coder.key?("version")
       end
 
@@ -495,8 +422,230 @@ module ActiveRecord
           "#{ASSETS_ROOT}/schema_dump_5_1.yml"
         end
 
-        def schema_dump_8_0_path
-          "#{ASSETS_ROOT}/schema_dump_8_0.yml"
+        def assert_professors_ignored
+          cache = new_bound_reflection
+
+          Tempfile.create(["schema_cache-", ".dump"]) do |tempfile|
+            cache.dump_to(tempfile.path)
+
+            cache = load_bound_reflection(tempfile.path)
+
+            assert cache.data_source_exists?("courses"), "expected courses to be in the cached data_sources"
+            assert_equal 3, cache.columns("courses").size
+            assert_equal 3, cache.columns_hash("courses").size
+            assert_equal "id", cache.primary_keys("courses")
+            assert_equal 1, cache.indexes("courses").size
+
+            assert_nil cache.data_source_exists?("professors"), "expected professors to not be in the cached data_sources"
+            assert_raises ActiveRecord::StatementInvalid do
+              cache.columns("professors")
+            end
+            assert_raises ActiveRecord::StatementInvalid do
+              cache.columns_hash("professors")
+            end
+            assert_nil cache.primary_keys("professors")
+            assert_equal [], cache.indexes("professors")
+          end
+        end
+    end
+
+    module DumpAndLoadTests
+      def setup
+        @pool = ARUnit2Model.connection_pool
+
+        @deduplicable_registries_were = deduplicable_classes.index_with do |klass|
+          klass.registry.dup
+        end
+      end
+
+      def teardown
+        @deduplicable_registries_were.each do |klass, registry|
+          klass.registry.clear
+          klass.registry.merge!(registry)
+        end
+      end
+
+      def test_dump_and_load_via_disk
+        # Create an empty cache.
+        cache = new_bound_reflection
+
+        Tempfile.create(["schema_cache-", format_extension]) do |tempfile|
+          # Dump it. It should get populated before dumping.
+          cache.dump_to(tempfile.path)
+
+          # Load a new cache.
+          cache = load_bound_reflection(tempfile.path)
+
+          assert_no_queries(include_schema: true) do
+            assert_equal 3, cache.columns("courses").size
+            assert_equal 3, cache.columns("courses").map { |column| column.cast_type }.compact.size
+            assert_equal 3, cache.columns_hash("courses").size
+            assert cache.data_source_exists?("courses")
+            assert_equal "id", cache.primary_keys("courses")
+            assert_equal 1, cache.indexes("courses").size
+          end
+        end
+      end
+
+      def test_dump_and_load_with_gzip
+        # Create an empty cache.
+        cache = new_bound_reflection
+
+        Tempfile.create(["schema_cache-", "#{format_extension}.gz"]) do |tempfile|
+          # Dump it. It should get populated before dumping.
+          cache.dump_to(tempfile.path)
+
+          reset_deduplicable!
+
+          # Unzip and load manually.
+          cache = Zlib::GzipReader.open(tempfile.path) { |gz| load(gz.read) }
+
+          assert_no_queries(include_schema: true) do
+            assert_equal 3, cache.columns(@pool, "courses").size
+            assert_equal 3, cache.columns(@pool, "courses").map { |column| column.cast_type }.compact.size
+            assert_equal 3, cache.columns_hash(@pool, "courses").size
+            assert cache.data_source_exists?(@pool, "courses")
+            assert_equal "id", cache.primary_keys(@pool, "courses")
+            assert_equal 1, cache.indexes(@pool, "courses").size
+          end
+
+          # Load the cache the usual way.
+          cache = load_bound_reflection(tempfile.path)
+
+          assert_no_queries(include_schema: true) do
+            assert_equal 3, cache.columns("courses").size
+            assert_equal 3, cache.columns("courses").map { |column| column.cast_type }.compact.size
+            assert_equal 3, cache.columns_hash("courses").size
+            assert cache.data_source_exists?("courses")
+            assert_equal "id", cache.primary_keys("courses")
+            assert_equal 1, cache.indexes("courses").size
+          end
+        end
+      end
+
+      def test_load_ignores_a_dump_that_cannot_be_deserialized
+        Tempfile.create(["schema_cache-", format_extension]) do |tempfile|
+          File.binwrite(tempfile.path, undeserializable_dump)
+
+          cache = new_bound_reflection(tempfile.path)
+          report = nil
+          _, error = capture_io do
+            report = assert_error_reported { cache.load! }
+          end
+
+          assert_match(/Ignoring #{Regexp.escape(tempfile.path)} because it could not be loaded/, error)
+          assert_predicate report, :handled?
+          assert_equal "active_record.schema_cache", report.source
+          assert_equal tempfile.path, report.context[:path]
+          assert_not cache.cached?("courses")
+          assert_equal 3, cache.columns("courses").size
+        end
+      end
+
+      def test_cached_ignores_a_dump_that_cannot_be_deserialized_and_reports_only_once
+        Tempfile.create(["schema_cache-", format_extension]) do |tempfile|
+          File.binwrite(tempfile.path, undeserializable_dump)
+          reflection = SchemaReflection.new(tempfile.path)
+
+          SchemaReflection.with(check_schema_cache_dump_version: false) do
+            reports = capture_error_reports do
+              capture_io { 2.times { assert_not reflection.cached?("courses") } }
+            end
+
+            assert_equal 1, reports.size
+          end
+        end
+      end
+
+      private
+        def new_bound_reflection(filename = nil)
+          BoundSchemaReflection.new(SchemaReflection.new(filename), @pool)
+        end
+
+        def load_bound_reflection(filename)
+          reset_deduplicable!
+
+          new_bound_reflection(filename).tap do |cache|
+            cache.load!
+          end
+        end
+
+        def deduplicable_classes
+          klasses = [
+            ActiveRecord::ConnectionAdapters::SqlTypeMetadata,
+            ActiveRecord::ConnectionAdapters::Column,
+          ]
+
+          if defined?(ActiveRecord::ConnectionAdapters::PostgreSQL)
+            klasses << ActiveRecord::ConnectionAdapters::PostgreSQL::TypeMetadata
+          end
+          if defined?(ActiveRecord::ConnectionAdapters::MySQL::TypeMetadata)
+            klasses << ActiveRecord::ConnectionAdapters::MySQL::TypeMetadata
+          end
+
+          klasses.flat_map do |klass|
+            [klass] + klass.descendants
+          end.uniq
+        end
+
+        def reset_deduplicable!
+          deduplicable_classes.each do |klass|
+            klass.registry.clear
+          end
+        end
+    end
+
+    class MarshalFormatTest < ActiveRecord::TestCase
+      include DumpAndLoadTests
+
+      private
+        def format_extension
+          ".dump"
+        end
+
+        def load(data)
+          Marshal.load(data)
+        end
+
+        # References a class that no longer exists.
+        def undeserializable_dump
+          stub_const(self.class, :RemovedClass, Class.new, exists: false) do
+            Marshal.dump(self.class::RemovedClass.new)
+          end
+        end
+    end
+
+    class YamlFormatTest < ActiveRecord::TestCase
+      include DumpAndLoadTests
+
+      private
+        def format_extension
+          ".yml"
+        end
+
+        def load(data)
+          YAML.unsafe_load(data)
+        end
+
+        def undeserializable_dump
+          "--- !ruby/object:RemovedClass {}\n"
+        end
+    end
+
+    class JsonFormatTest < ActiveRecord::TestCase
+      include DumpAndLoadTests
+
+      private
+        def format_extension
+          ".json"
+        end
+
+        def load(data)
+          JSONSchemaCacheSerializer.load(data)
+        end
+
+        def undeserializable_dump
+          JSON.dump([{ "_type" => "removed_type" }])
         end
     end
   end

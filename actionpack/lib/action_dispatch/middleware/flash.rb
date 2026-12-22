@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "active_support/core_ext/hash/keys"
 
 module ActionDispatch
@@ -51,7 +49,7 @@ module ActionDispatch
     KEY = "action_dispatch.request.flash_hash"
 
     module RequestMethods
-      # Access the contents of the flash. Returns a ActionDispatch::Flash::FlashHash.
+      # Access the contents of the flash. Returns an ActionDispatch::Flash::FlashHash.
       #
       # See ActionDispatch::Flash for example usage.
       def flash
@@ -95,14 +93,13 @@ module ActionDispatch
       end
 
       def []=(k, v)
-        k = k.to_s
         @flash[k] = v
         @flash.discard(k)
         v
       end
 
       def [](k)
-        @flash[k.to_s]
+        @flash[k]
       end
 
       # Convenience accessor for `flash.now[:alert]=`.
@@ -180,6 +177,7 @@ module ActionDispatch
         @flashes.keys
       end
 
+      #: (String | Symbol) -> bool
       def key?(name)
         @flashes.key? name.to_s
       end
@@ -197,6 +195,7 @@ module ActionDispatch
         @flashes.dup
       end
 
+      #: () -> bool
       def empty?
         @flashes.empty?
       end
@@ -304,7 +303,7 @@ module ActionDispatch
       private
         def stringify_array(array) # :doc:
           array.map do |item|
-            item.kind_of?(Symbol) ? item.to_s : item
+            item.kind_of?(Symbol) ? item.name : item
           end
         end
     end
@@ -312,7 +311,7 @@ module ActionDispatch
     def self.new(app) app; end
   end
 
-  class Request
+  ActiveSupport.on_load(:action_dispatch_request) do
     prepend Flash::RequestMethods
   end
 end

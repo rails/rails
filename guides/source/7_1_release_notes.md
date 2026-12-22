@@ -278,7 +278,7 @@ config.autoload_lib(ignore: %w(assets tasks generators))
 The [`config.autoload_lib_once` method](https://github.com/rails/rails/pull/48610) is similar to
 `config.autoload_lib`, except that it adds `lib` to `config.autoload_once_paths` instead.
 
-Please, see more details in the [autoloading guide](autoloading_and_reloading_constants.html#config-autoload-lib-ignore)
+Please, see more details in the [autoloading guide](autoloading_and_reloading_constants.html#autoloading-lib)
 
 ### Active Record API for general async queries
 

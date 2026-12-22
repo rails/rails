@@ -172,14 +172,14 @@ class CallbacksWithMethodNamesShouldBeCalled < ActiveModel::TestCase
     d = DogBeforeValidatorThrowingAbort.new
     output = d.valid?
     assert_equal [], d.history
-    assert_equal false, output
+    assert_false output
   end
 
   def test_further_callbacks_should_be_called_if_before_validation_returns_false
     d = DogBeforeValidatorReturningFalse.new
     output = d.valid?
     assert_equal ["before_validation_marker2"], d.history
-    assert_equal true, output
+    assert_true output
   end
 
   def test_further_callbacks_should_be_called_if_after_validation_returns_false
@@ -192,7 +192,7 @@ class CallbacksWithMethodNamesShouldBeCalled < ActiveModel::TestCase
     d = DogWithMissingName.new
     output = d.valid?
     assert_equal ["before_validation_marker"], d.history
-    assert_equal false, output
+    assert_false output
   end
 
   def test_before_validation_does_not_mutate_the_if_options_array

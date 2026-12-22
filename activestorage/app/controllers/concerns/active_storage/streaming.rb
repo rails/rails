@@ -14,7 +14,8 @@ module ActiveStorage::Streaming
     def send_blob_byte_range_data(blob, range_header, disposition: nil)
       ranges = Rack::Utils.get_byte_ranges(range_header, blob.byte_size)
 
-      return head(:range_not_satisfiable) if ranges.blank? || ranges.all?(&:blank?)
+      return head(:range_not_satisfiable) unless ranges_valid?(ranges)
+      return head(:range_not_satisfiable) if ranges.length > ActiveStorage.streaming_max_ranges
 
       if ranges.length == 1
         range = ranges.first
@@ -44,31 +45,47 @@ module ActiveStorage::Streaming
 
       send_data(
         data,
-        disposition: blob.forced_disposition_for_serving || disposition || DEFAULT_BLOB_STREAMING_DISPOSITION,
+        disposition: blob_disposition_for_serving(blob, disposition),
         filename: blob.filename.sanitized,
         status: :partial_content,
         type: content_type
       )
     end
 
-    # Stream the blob from storage directly to the response. The disposition can be controlled by setting +disposition+.
-    # The content type and filename is set directly from the +blob+.
+    def blob_disposition_for_serving(blob, disposition)
+      blob.forced_disposition_for_serving || disposition.to_s.presence_in(%w( attachment inline )) || DEFAULT_BLOB_STREAMING_DISPOSITION
+    end
+
+    def ranges_valid?(ranges)
+      return false if ranges.blank? || ranges.all?(&:blank?)
+
+      ranges.sum { |range| range.end - range.begin } < ActiveStorage.streaming_chunk_max_size
+    end
+
+    # Stream the blob from storage directly to the response. The disposition can be controlled by setting `disposition`
+    # to `:attachment` or `:inline`; any other value falls back to `inline`.
+    # The content type and filename is set directly from the `blob`.
     def send_blob_stream(blob, disposition: nil) # :doc:
       send_stream(
           filename: blob.filename.sanitized,
-          disposition: blob.forced_disposition_for_serving || disposition || DEFAULT_BLOB_STREAMING_DISPOSITION,
+          disposition: blob_disposition_for_serving(blob, disposition),
           type: blob.content_type_for_serving) do |stream|
         blob.download do |chunk|
           stream.write chunk
         end
       rescue ActiveStorage::FileNotFoundError
-        expires_now
+        raise if response.committed?
+
+        no_store
         head :not_found
       rescue
-        # Status and caching headers are already set, but not committed.
-        # Change the status to 500 manually.
-        expires_now
-        head :internal_server_error
+        # Until the first chunk is written, status and caching headers are set
+        # but not committed. Change the status to 500 manually.
+        unless response.committed?
+          no_store
+          head :internal_server_error
+        end
+
         raise
       end
     end

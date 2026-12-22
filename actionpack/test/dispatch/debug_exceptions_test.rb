@@ -3,6 +3,7 @@
 require "abstract_unit"
 
 class DebugExceptionsTest < ActionDispatch::IntegrationTest
+  CSP_NONCE = "iyhD0Yc0W+c="
   InterceptedErrorInstance = StandardError.new
 
   class CustomActionableError < StandardError
@@ -128,10 +129,19 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
         rescue Exception
           raise ActionView::Template::Error.new(template)
         end
+      when "/xss_error"
+        raise "x</script><script>alert(1)</script>"
       else
         raise "puke!"
       end
     end
+  end
+
+  def csp_nonce_headers(generator = ->(_) { CSP_NONCE })
+    {
+      "action_dispatch.show_exceptions" => :all,
+      "action_dispatch.content_security_policy_nonce_generator" => generator
+    }
   end
 
   def self.build_app(app, *args)
@@ -145,6 +155,11 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
   Interceptor = proc { |request, exception| request.set_header("int", exception) }
   BadInterceptor = proc { |request, exception| raise "bad" }
   RoutesApp = Struct.new(:routes).new(SharedTestRoutes)
+
+  # Gives the "displays routes in a table" test below something to find.
+  append_routes(SharedTestRoutes) do
+    get "/debug_exceptions/routing_table(/:id)(.:format)", to: "debug_exceptions#routing_table"
+  end
   ProductionApp  = build_app(Boomer.new(false), RoutesApp)
   DevelopmentApp = build_app(Boomer.new(true), RoutesApp)
   InterceptedApp = build_app(Boomer.new(true), RoutesApp, :default, [Interceptor])
@@ -194,8 +209,8 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     @app = DevelopmentApp
     get "/pass", headers: { "action_dispatch.show_exceptions" => :all }
     routing_table = body[/route_table.*<.table>/m]
-    assert_match "/:controller(/:action)(.:format)", routing_table
-    assert_match ":controller#:action", routing_table
+    assert_match "/debug_exceptions/routing_table(/:id)(.:format)", routing_table
+    assert_match "debug_exceptions#routing_table", routing_table
     assert_no_match "&lt;|&gt;", routing_table, "there should not be escaped HTML in the output"
   end
 
@@ -226,7 +241,7 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     assert_match(/<body>/, body)
     assert_match(/ActionController::MethodNotAllowed/, body)
 
-    get "/unknown_http_method", headers: { "action_dispatch.show_exceptions" => :all }
+    process :unknown, "/unknown_http_method", headers: { "action_dispatch.show_exceptions" => :all }
     assert_response 405
     assert_match(/<body>/, body)
     assert_match(/ActionController::UnknownHttpMethod/, body)
@@ -278,7 +293,7 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     assert_equal "text/plain", response.media_type
     assert_match(/ActionController::MethodNotAllowed/, body)
 
-    get "/unknown_http_method", headers: xhr_request_env
+    process :unknown, "/unknown_http_method", headers: xhr_request_env
     assert_response 405
     assert_no_match(/<body>/, body)
     assert_equal "text/plain", response.media_type
@@ -294,6 +309,47 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     assert_response 400
     assert_no_match(/<body>/, body)
     assert_equal "text/plain", response.media_type
+    assert_match(/ActionController::ParameterMissing/, body)
+  end
+
+  test "rescue with text error and markdown format when text/markdown is preferred" do
+    @app = DevelopmentApp
+
+    get "/", headers: { "Accept" => "text/markdown", "action_dispatch.show_exceptions" => :all }
+    assert_response 500
+    assert_no_match(/<body>/, body)
+    assert_equal "text/markdown", response.media_type
+    assert_match(/RuntimeError/, body)
+    assert_match(/puke/, body)
+
+    get "/not_found", headers: { "Accept" => "text/markdown", "action_dispatch.show_exceptions" => :all }
+    assert_response 404
+    assert_no_match(/<body>/, body)
+    assert_equal "text/markdown", response.media_type
+    assert_match(/#{AbstractController::ActionNotFound.name}/, body)
+
+    get "/method_not_allowed", headers: { "Accept" => "text/markdown", "action_dispatch.show_exceptions" => :all }
+    assert_response 405
+    assert_no_match(/<body>/, body)
+    assert_equal "text/markdown", response.media_type
+    assert_match(/ActionController::MethodNotAllowed/, body)
+
+    process :unknown, "/unknown_http_method", headers: { "Accept" => "text/markdown", "action_dispatch.show_exceptions" => :all }
+    assert_response 405
+    assert_no_match(/<body>/, body)
+    assert_equal "text/markdown", response.media_type
+    assert_match(/ActionController::UnknownHttpMethod/, body)
+
+    get "/bad_request", headers: { "Accept" => "text/markdown", "action_dispatch.show_exceptions" => :all }
+    assert_response 400
+    assert_no_match(/<body>/, body)
+    assert_equal "text/markdown", response.media_type
+    assert_match(/ActionController::BadRequest/, body)
+
+    get "/parameter_missing", headers: { "Accept" => "text/markdown", "action_dispatch.show_exceptions" => :all }
+    assert_response 400
+    assert_no_match(/<body>/, body)
+    assert_equal "text/markdown", response.media_type
     assert_match(/ActionController::ParameterMissing/, body)
   end
 
@@ -319,7 +375,7 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     assert_equal "application/json", response.media_type
     assert_match(/ActionController::MethodNotAllowed/, body)
 
-    get "/unknown_http_method", headers: { "action_dispatch.show_exceptions" => :all }, as: :json
+    process :unknown, "/unknown_http_method", headers: { "action_dispatch.show_exceptions" => :all }, as: :json
     assert_response 405
     assert_no_match(/<body>/, body)
     assert_equal "application/json", response.media_type
@@ -414,7 +470,7 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     assert_match %r{Showing <i>.*test/dispatch/debug_exceptions_test.rb</i>}, body
   end
 
-  test "show the last exception and cause even when the cause is mapped to resque_responses" do
+  test "show the last exception and cause even when the cause is mapped to rescue_responses" do
     @app = DevelopmentApp
 
     get "/cause_mapped_to_rescue_responses", headers: { "action_dispatch.show_exceptions" => :all }
@@ -583,7 +639,7 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     assert_equal 3, log.lines.count
   end
 
-  test "doesn't log the framework backtrace when error type is a invalid mime type" do
+  test "doesn't log the framework backtrace when error type is an invalid mime type" do
     @app = ProductionApp
 
     output = StringIO.new
@@ -876,6 +932,18 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "editor can handle syntax errors" do
+    @app = DevelopmentApp
+    ActiveSupport::Editor.stub(:current, ActiveSupport::Editor.find("atom")) do
+      get "/syntax_error_into_view"
+
+      assert_response 500
+      assert_select "#Application-Trace-0" do
+        assert_select "code", /syntax error, unexpected|syntax errors found/
+      end
+    end
+  end
+
   test "shows a buttons for every action in an actionable error" do
     @app = DevelopmentApp
     Rails.stub :root, Pathname.new(".") do
@@ -925,14 +993,24 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
     assert_select "#container code", /undefined local variable or method ['`]string”'/
   end
 
+  test "exception message is escaped in copy-to-clipboard script tag" do
+    @app = DevelopmentApp
+
+    get "/xss_error", headers: { "action_dispatch.show_exceptions" => :all }
+    assert_response 500
+
+    assert_no_match "<script>alert(1)</script>", body
+    assert_match "&lt;script&gt;alert(1)&lt;/script&gt;", body
+  end
+
   test "includes copy button in error pages" do
     @app = DevelopmentApp
 
     get "/", headers: { "action_dispatch.show_exceptions" => :all }
     assert_response 500
 
-    assert_match %r{<button onclick="copyAsText\.bind\(this\)\(\)">Copy as text</button>}, body
-    assert_match %r{<script type="text/plain" id="exception-message-for-copy">.*RuntimeError \(puke}m, body
+    assert_match %r{<button data-copy-on-click>Copy as text</button>}, body
+    assert_match %r{<textarea hidden id="exception-message-for-copy">.*RuntimeError \(puke}m, body
   end
 
   test "copy button not shown for XHR requests" do
@@ -945,7 +1023,7 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
 
     assert_response 500
     assert_no_match %r{<button}, body
-    assert_no_match %r{<script}, body
+    assert_no_match %r{<textarea}, body
   end
 
   test "exception message includes causes for nested exceptions" do
@@ -953,8 +1031,162 @@ class DebugExceptionsTest < ActionDispatch::IntegrationTest
 
     get "/nested_exceptions", headers: { "action_dispatch.show_exceptions" => :all }
 
-    script_content = body[%r{<script type="text/plain" id="exception-message-for-copy">(.*?)</script>}m, 1]
-    assert_match %r{Third error}, script_content
-    assert_match %r{Caused by:.*Second error}m, script_content
+    content = body[%r{<textarea hidden id="exception-message-for-copy">(.*?)</textarea>}m, 1]
+    assert_match %r{Third error}, content
+    assert_match %r{Caused by:.*Second error}m, content
+  end
+
+  test "translate_path_for_editor returns original path when RAILS_HOST_APP_PATH is not set" do
+    debug_view = ActionDispatch::DebugView.new({})
+    path = "/workspaces/rails/app/models/user.rb"
+
+    stub_const(ActionDispatch::DebugView, :HOST_APP_PATH, nil) do
+      result = debug_view.send(:translate_path_for_editor, path)
+      assert_equal path, result
+    end
+  end
+
+  test "translate_path_for_editor returns original path when RAILS_HOST_APP_PATH is empty string" do
+    debug_view = ActionDispatch::DebugView.new({})
+    path = "/workspaces/rails/app/models/user.rb"
+
+    stub_const(ActionDispatch::DebugView, :HOST_APP_PATH, "") do
+      result = debug_view.send(:translate_path_for_editor, path)
+      assert_equal path, result
+    end
+  end
+
+  test "translate_path_for_editor translates paths within Rails.root when RAILS_HOST_APP_PATH is set" do
+    debug_view = ActionDispatch::DebugView.new({})
+
+    Rails.stub :root, Pathname.new("/workspaces/rails") do
+      path = "/workspaces/rails/app/models/user.rb"
+
+      stub_const(ActionDispatch::DebugView, :HOST_APP_PATH, "/host/myapp") do
+        result = debug_view.send(:translate_path_for_editor, path)
+        assert_equal "/host/myapp/app/models/user.rb", result
+      end
+    end
+  end
+
+  test "translate_path_for_editor handles paths with trailing separator in Rails.root" do
+    debug_view = ActionDispatch::DebugView.new({})
+
+    Rails.stub :root, Pathname.new("/workspaces/rails/") do
+      path = "/workspaces/rails/app/controllers/application_controller.rb"
+
+      stub_const(ActionDispatch::DebugView, :HOST_APP_PATH, "/host/myapp") do
+        result = debug_view.send(:translate_path_for_editor, path)
+        assert_equal "/host/myapp/app/controllers/application_controller.rb", result
+      end
+    end
+  end
+
+  test "translate_path_for_editor returns original path for files outside Rails.root" do
+    debug_view = ActionDispatch::DebugView.new({})
+
+    Rails.stub :root, Pathname.new("/workspaces/rails") do
+      path = "/usr/lib/ruby/some_gem.rb"
+
+      stub_const(ActionDispatch::DebugView, :HOST_APP_PATH, "/host/myapp") do
+        result = debug_view.send(:translate_path_for_editor, path)
+        assert_equal path, result
+      end
+    end
+  end
+
+  test "translate_path_for_editor returns original path when path is similar but not child of Rails.root" do
+    debug_view = ActionDispatch::DebugView.new({})
+
+    Rails.stub :root, Pathname.new("/workspaces/app") do
+      # Path starts with Rails.root but isn't actually a child
+      path = "/workspaces/app2/models/user.rb"
+
+      stub_const(ActionDispatch::DebugView, :HOST_APP_PATH, "/host/myapp") do
+        result = debug_view.send(:translate_path_for_editor, path)
+        assert_equal path, result
+      end
+    end
+  end
+
+  test "translate_path_for_editor handles nested paths correctly" do
+    debug_view = ActionDispatch::DebugView.new({})
+
+    Rails.stub :root, Pathname.new("/workspaces/rails") do
+      path = "/workspaces/rails/app/views/layouts/application.html.erb"
+
+      stub_const(ActionDispatch::DebugView, :HOST_APP_PATH, "/Users/developer/projects/myapp") do
+        result = debug_view.send(:translate_path_for_editor, path)
+        assert_equal "/Users/developer/projects/myapp/app/views/layouts/application.html.erb", result
+      end
+    end
+  end
+
+  test "translate_path_for_editor returns original path when Rails is not defined" do
+    debug_view = ActionDispatch::DebugView.new({})
+    path = "/workspaces/rails/app/models/user.rb"
+
+    # Temporarily hide Rails constant
+    rails_backup = Rails
+    Object.send(:remove_const, :Rails)
+
+    stub_const(ActionDispatch::DebugView, :HOST_APP_PATH, "/host/myapp") do
+      result = debug_view.send(:translate_path_for_editor, path)
+      assert_equal path, result
+    end
+  ensure
+    ::Rails = rails_backup
+  end
+
+  test "translate_path_for_editor returns original path when Rails.root is nil" do
+    debug_view = ActionDispatch::DebugView.new({})
+    path = "/workspaces/rails/app/models/user.rb"
+
+    Rails.stub :root, nil do
+      stub_const(ActionDispatch::DebugView, :HOST_APP_PATH, "/host/myapp") do
+        result = debug_view.send(:translate_path_for_editor, path)
+        assert_equal path, result
+      end
+    end
+  end
+
+  test "applies CSP nonce to inline scripts and styles" do
+    @app = DevelopmentApp
+
+    get "/nested_exceptions", headers: csp_nonce_headers
+
+    assert_match %(<meta name="csp-nonce" content="#{CSP_NONCE}">), body
+    assert_no_match %r{<(script|style)>}, body
+  end
+
+  test "applies CSP nonce to the routes table when a RoutingError occurs" do
+    @app = DevelopmentApp
+
+    get "/pass", headers: csp_nonce_headers
+
+    assert_no_match %r{<script>}, body
+  end
+
+  test "renders when the CSP nonce generator raises" do
+    @app = DevelopmentApp
+
+    get "/", headers: csp_nonce_headers(->(_) { raise "nonce boom" })
+
+    assert_response 500
+    assert_match "puke", body
+  end
+
+  test "does not use inline event handlers or style attributes" do
+    @app = DevelopmentApp
+
+    %w[/nested_exceptions /pass].each do |path|
+      get path, headers: { "action_dispatch.show_exceptions" => :all }
+
+      assert_select "[style]", false, "inline style attribute on #{path}"
+      assert_empty(
+        css_select("*").select { |el| el.attribute_nodes.any? { _1.name.start_with?("on") } },
+        "inline event handler on #{path}"
+      )
+    end
   end
 end

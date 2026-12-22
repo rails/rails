@@ -88,8 +88,19 @@ if ActiveRecord::Base.lease_connection.supports_exclusion_constraints?
           constraint = exclusion_constraints.first
           assert_equal "invoices", constraint.table_name
           assert_equal "excl_rails_74c9160f55", constraint.name
-          assert_equal false, constraint.deferrable
+          assert_false constraint.deferrable
           assert_equal "daterange(start_date, end_date) WITH &&", constraint.expression
+        end
+
+        def test_add_exclusion_constraint_with_multiline_expression
+          @connection.add_exclusion_constraint :invoices,
+            "daterange(start_date, CASE WHEN end_date IS NULL THEN 'infinity'::date ELSE end_date END, '[]') WITH &&",
+            using: :gist
+
+          constraint = @connection.exclusion_constraints("invoices").first
+
+          assert_includes constraint.expression, "CASE"
+          assert_includes constraint.expression, "WITH &&"
         end
 
         def test_add_exclusion_constraint_deferrable_false
@@ -101,7 +112,7 @@ if ActiveRecord::Base.lease_connection.supports_exclusion_constraints?
           constraint = exclusion_constraints.first
           assert_equal "invoices", constraint.table_name
           assert_equal "excl_rails_74c9160f55", constraint.name
-          assert_equal false, constraint.deferrable
+          assert_false constraint.deferrable
           assert_equal "daterange(start_date, end_date) WITH &&", constraint.expression
         end
 
@@ -172,6 +183,23 @@ if ActiveRecord::Base.lease_connection.supports_exclusion_constraints?
           end
         end
 
+        def test_exclusion_constraint_exists
+          @connection.add_exclusion_constraint :invoices, "daterange(start_date, end_date) WITH &&", using: :gist, name: "invoices_date_overlap", deferrable: :deferred
+
+          assert_true @connection.exclusion_constraint_exists?(:invoices, name: "invoices_date_overlap")
+          assert_true @connection.exclusion_constraint_exists?(:invoices, name: "invoices_date_overlap", deferrable: :deferred)
+          assert_false @connection.exclusion_constraint_exists?(:non_invoices, name: "invoices_date_overlap")
+          assert_false @connection.exclusion_constraint_exists?(:invoices, name: "other_check")
+          assert_false @connection.exclusion_constraint_exists?(:invoices, name: "invoices_date_overlap", deferrable: :immediate)
+        end
+
+        def test_exclusion_constraint_exists_accepts_a_string_table_name
+          @connection.add_exclusion_constraint :invoices, "daterange(start_date, end_date) WITH &&", using: :gist, name: "invoices_date_overlap"
+
+          assert_true @connection.exclusion_constraint_exists?("invoices", name: "invoices_date_overlap")
+          assert_false @connection.exclusion_constraint_exists?("non_invoices", name: "invoices_date_overlap")
+        end
+
         def test_remove_exclusion_constraint
           assert_equal 0, @connection.exclusion_constraints("invoices").size
 
@@ -179,6 +207,29 @@ if ActiveRecord::Base.lease_connection.supports_exclusion_constraints?
           assert_equal 1, @connection.exclusion_constraints("invoices").size
           @connection.remove_exclusion_constraint :invoices, name: "invoices_date_overlap"
           assert_equal 0, @connection.exclusion_constraints("invoices").size
+        end
+
+        def test_remove_exclusion_constraint_with_the_options_it_was_added_with
+          @connection.add_exclusion_constraint :invoices, "daterange(start_date, end_date) WITH &&", using: :gist, where: "start_date IS NOT NULL AND end_date IS NOT NULL"
+          assert_equal 1, @connection.exclusion_constraints("invoices").size
+
+          @connection.remove_exclusion_constraint :invoices, "daterange(start_date, end_date) WITH &&", using: :gist, where: "start_date IS NOT NULL AND end_date IS NOT NULL"
+
+          assert_empty @connection.exclusion_constraints("invoices")
+        end
+
+        def test_exclusion_constraints_are_combined_in_bulk_change_table
+          @connection.add_exclusion_constraint :invoices, "daterange(start_date, end_date) WITH &&", using: :gist, name: "invoices_date_overlap"
+
+          assert_queries_count(1) do
+            @connection.change_table(:invoices, bulk: true) do |t|
+              t.integer :amount
+              t.exclusion_constraint "daterange(start_date, end_date) WITH &&", using: :gist, name: "invoices_date_overlap_2"
+              t.remove_exclusion_constraint name: "invoices_date_overlap"
+            end
+          end
+
+          assert_equal ["invoices_date_overlap_2"], @connection.exclusion_constraints("invoices").map(&:name)
         end
 
         def test_remove_non_existing_exclusion_constraint

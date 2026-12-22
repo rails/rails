@@ -42,10 +42,27 @@ module ApplicationTests
 
     test "generators default values" do
       with_bare_config do |c|
-        assert_equal(true, c.generators.colorize_logging)
+        assert_true(c.generators.colorize_logging)
         assert_equal({}, c.generators.aliases)
         assert_equal({}, c.generators.options)
         assert_equal({}, c.generators.fallbacks)
+      end
+    end
+
+    test "engine generators can extend frozen application defaults" do
+      with_bare_config do |c|
+        c.generators.hide_namespace("shared")
+        c.generators.after_generate { :shared }
+        c.generators.freeze
+
+        generators = Rails::Engine::Configuration.new.generators
+        generators.hide_namespace("engine")
+        generators.after_generate { :engine }
+
+        assert_equal ["shared", "engine"], generators.hidden_namespaces
+        assert_equal [:shared, :engine], generators.after_generate_callbacks.map(&:call)
+        assert_equal ["shared"], c.generators.hidden_namespaces
+        assert_equal [:shared], c.generators.after_generate_callbacks.map(&:call)
       end
     end
 
@@ -120,7 +137,7 @@ module ApplicationTests
     test "generators with string and hash for options should generate symbol keys" do
       with_bare_config do |c|
         c.generators do |g|
-          g.orm    "data_mapper", migration: false
+          g.orm "data_mapper", migration: false
         end
 
         expected = {
@@ -146,8 +163,8 @@ module ApplicationTests
       assert_includes Rails::Generators.hidden_namespaces, "js"
       assert_includes Rails::Generators.hidden_namespaces, "css"
       assert Rails::Generators.options[:rails][:api]
-      assert_equal false, Rails::Generators.options[:rails][:assets]
-      assert_equal false, Rails::Generators.options[:rails][:helper]
+      assert_false Rails::Generators.options[:rails][:assets]
+      assert_false Rails::Generators.options[:rails][:helper]
       assert_nil Rails::Generators.options[:rails][:template_engine]
     end
 
@@ -266,24 +283,22 @@ module ApplicationTests
       assert_match(/# Add comment to model/, File.read(model_file))
     end
 
-    if RUBY_VERSION < "3.4" # Revisit when 3.4 is added to the matrix
-      test "generators with apply_rubocop_autocorrect_after_generate!" do
-        with_config do |c|
-          c.generators.apply_rubocop_autocorrect_after_generate!
-        end
-
-        output = rails("generate", "model", "post", "title:string", "body:string")
-        assert_no_match(/3 files inspected, no offenses detected/, output)
+    test "generators with apply_rubocop_autocorrect_after_generate!" do
+      with_config do |c|
+        c.generators.apply_rubocop_autocorrect_after_generate!
       end
 
-      test "generators with apply_rubocop_autocorrect_after_generate! and pretend" do
-        with_config do |c|
-          c.generators.apply_rubocop_autocorrect_after_generate!
-        end
+      output = rails("generate", "model", "post", "title:string", "body:string")
+      assert_no_match(/3 files inspected, no offenses detected/, output)
+    end
 
-        assert_nothing_raised do
-          rails("generate", "model", "post", "title:string", "body:string", "--pretend")
-        end
+    test "generators with apply_rubocop_autocorrect_after_generate! and pretend" do
+      with_config do |c|
+        c.generators.apply_rubocop_autocorrect_after_generate!
+      end
+
+      assert_nothing_raised do
+        rails("generate", "model", "post", "title:string", "body:string", "--pretend")
       end
     end
   end

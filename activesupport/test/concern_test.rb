@@ -109,7 +109,7 @@ class ConcernTest < ActiveSupport::TestCase
 
   def test_included_block_is_ran
     @klass.include(Baz)
-    assert_equal true, @klass.included_ran
+    assert_true @klass.included_ran
   end
 
   def test_included_block_is_not_ran_when_prepended
@@ -119,7 +119,7 @@ class ConcernTest < ActiveSupport::TestCase
 
   def test_prepended_block_is_ran
     @klass.prepend(Baz)
-    assert_equal true, @klass.prepended_ran
+    assert_true @klass.prepended_ran
   end
 
   def test_prepended_block_is_not_ran_when_included

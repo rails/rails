@@ -170,6 +170,13 @@ module ActiveRecord
           end
         end
 
+        def test_exclusion_constraint_exists
+          with_change_table do |t|
+            expect :exclusion_constraint_exists?, false, [:delete_me], name: "date_overlap"
+            assert_false t.exclusion_constraint_exists?(name: "date_overlap")
+          end
+        end
+
         def test_remove_exclusion_constraint_removes_exclusion_constraint
           with_change_table do |t|
             expect :remove_exclusion_constraint, nil, [:delete_me], name: "date_overlap"
@@ -181,6 +188,13 @@ module ActiveRecord
           with_change_table do |t|
             expect :add_unique_constraint, nil, [:delete_me, :foo], deferrable: :deferred, name: "unique_constraint"
             t.unique_constraint :foo, deferrable: :deferred, name: "unique_constraint"
+          end
+        end
+
+        def test_unique_constraint_exists
+          with_change_table do |t|
+            expect :unique_constraint_exists?, false, [:delete_me], name: "unique_constraint"
+            assert_false t.unique_constraint_exists?(name: "unique_constraint")
           end
         end
 
@@ -261,15 +275,32 @@ module ActiveRecord
 
       def test_index_exists
         with_change_table do |t|
-          expect :index_exists?, nil, [:delete_me, :bar]
-          t.index_exists?(:bar)
+          expect :index_exists?, false, [:delete_me, :bar]
+          assert_false t.index_exists?(:bar)
         end
       end
 
       def test_index_exists_with_options
         with_change_table do |t|
-          expect :index_exists?, nil, [:delete_me, :bar], unique: true
-          t.index_exists?(:bar, unique: true)
+          expect :index_exists?, false, [:delete_me, :bar], unique: true
+          assert_false t.index_exists?(:bar, unique: true)
+        end
+      end
+
+      def test_index_exists_accepts_a_string_and_a_list_of_columns
+        with_change_table do |t|
+          expect :index_exists?, false, [:delete_me, "bar"]
+          assert_false t.index_exists?("bar")
+
+          expect :index_exists?, false, [:delete_me, [:foo, :bar]]
+          assert_false t.index_exists?([:foo, :bar])
+        end
+      end
+
+      def test_foreign_key_exists_accepts_a_string_table_name
+        with_change_table do |t|
+          expect :foreign_key_exists?, false, [:delete_me, "users"]
+          assert_false t.foreign_key_exists?("users")
         end
       end
 
@@ -358,8 +389,8 @@ module ActiveRecord
 
       def test_check_constraint_exists
         with_change_table do |t|
-          expect :check_constraint_exists?, nil, [:delete_me], name: "price_check"
-          assert_not t.check_constraint_exists?(name: "price_check")
+          expect :check_constraint_exists?, false, [:delete_me], name: "price_check"
+          assert_false t.check_constraint_exists?(name: "price_check")
         end
       end
 
@@ -402,6 +433,30 @@ module ActiveRecord
         assert_raises(ArgumentError) do
           with_change_table do |t|
             t.string :nickname, if_not_exists: true
+          end
+        end
+      end
+
+      def test_remove_timestamps_with_if_exists_raises_error
+        assert_raises(ArgumentError) do
+          with_change_table do |t|
+            t.remove_timestamps if_exists: true
+          end
+        end
+      end
+
+      def test_check_constraint_with_if_not_exists_raises_error
+        assert_raises(ArgumentError) do
+          with_change_table do |t|
+            t.check_constraint "price > 0", name: "price_check", if_not_exists: true
+          end
+        end
+      end
+
+      def test_remove_check_constraint_with_if_exists_raises_error
+        assert_raises(ArgumentError) do
+          with_change_table do |t|
+            t.remove_check_constraint name: "price_check", if_exists: true
           end
         end
       end

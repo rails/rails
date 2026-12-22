@@ -16,6 +16,21 @@ class TaskGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_task_separates_actions_without_trailing_empty_line
+    run_generator
+    assert_file "lib/tasks/feeds.rake", <<~RUBY
+      namespace :feeds do
+        desc "TODO"
+        task foo: :environment do
+        end
+
+        desc "TODO"
+        task bar: :environment do
+        end
+      end
+    RUBY
+  end
+
   def test_task_on_revoke
     task_path = "lib/tasks/feeds.rake"
     run_generator

@@ -612,6 +612,15 @@ class EnqueuedJobsTest < ActiveJob::TestCase
       end
     end
 
+    def test_assert_enqueued_with_checks_args_before_calling_at_matcher
+      at_matcher = ->(at) { at.future? }
+
+      assert_enqueued_with(job: HelloJob, args: ["scheduled"], at: at_matcher) do
+        HelloJob.perform_later("immediate")
+        HelloJob.set(wait: 1.day).perform_later("scheduled")
+      end
+    end
+
     def test_assert_enqueued_with_time
       now = Time.now
       args = [{ argument1: [now] }]
@@ -675,6 +684,23 @@ class EnqueuedJobsTest < ActiveJob::TestCase
 
     def test_assert_enqueued_with_with_no_block_with_at_option
       HelloJob.set(wait_until: Date.tomorrow.noon).perform_later
+      assert_enqueued_with(job: HelloJob, at: Date.tomorrow.noon)
+    end
+
+    def test_assert_enqueued_with_with_at_option_one_second_off
+      at = Time.utc(2030, 1, 1, 12, 0, 1, 100_000)
+      HelloJob.set(wait_until: at + 1).perform_later
+      HelloJob.set(wait_until: at - 1).perform_later
+
+      assert_raise ActiveSupport::TestCase::Assertion do
+        assert_enqueued_with(job: HelloJob, at: at)
+      end
+    end
+
+    def test_assert_enqueued_with_with_at_option_skips_jobs_without_scheduled_time
+      HelloJob.perform_later
+      HelloJob.set(wait_until: Date.tomorrow.noon).perform_later
+
       assert_enqueued_with(job: HelloJob, at: Date.tomorrow.noon)
     end
 
@@ -755,6 +781,50 @@ class EnqueuedJobsTest < ActiveJob::TestCase
 
       assert_match("No enqueued job found with #{{ job: HelloJob, args: [wilma] }}", error.message)
       assert_match(/Potential matches: {.*?HelloJob,.*\[#<Person.* @id="9">\].*?}/, error.message)
+    end
+
+    def test_assert_enqueued_with_does_not_deserialize_arguments_of_jobs_of_other_classes
+      assert_enqueued_with(job: HelloJob, args: ["Owl"]) do
+        LoggingJob.perform_later(Person.new(404))
+        HelloJob.perform_later("Owl")
+      end
+    end
+
+    def test_assert_enqueued_with_does_not_deserialize_arguments_of_jobs_on_other_queues
+      assert_enqueued_with(job: HelloJob, queue: "other", args: ["Owl"]) do
+        HelloJob.set(queue: "default").perform_later(Person.new(404))
+        HelloJob.set(queue: "other").perform_later("Owl")
+      end
+    end
+
+    def test_assert_enqueued_with_does_not_deserialize_arguments_of_jobs_with_other_priorities_or_times
+      scheduled_at = 1.day.from_now
+
+      assert_enqueued_with(job: HelloJob, args: ["Owl"], at: scheduled_at, priority: 5) do
+        HelloJob.set(wait: 2.days, priority: 5).perform_later(Person.new(404))
+        HelloJob.set(wait_until: scheduled_at, priority: 1).perform_later(Person.new(404))
+        HelloJob.set(wait_until: scheduled_at, priority: 5).perform_later("Owl")
+      end
+    end
+
+    def test_assert_enqueued_with_failure_does_not_deserialize_arguments_of_jobs_on_other_queues
+      error = assert_raise ActiveSupport::TestCase::Assertion do
+        assert_enqueued_with(job: HelloJob, queue: "other", args: ["Owl"]) do
+          HelloJob.set(queue: "default").perform_later(Person.new(404))
+        end
+      end
+
+      assert_match(/Potential matches:.*HelloJob.*default/, error.message)
+    end
+
+    def test_assert_enqueued_with_failure_does_not_deserialize_arguments_of_jobs_of_other_classes
+      error = assert_raise ActiveSupport::TestCase::Assertion do
+        assert_enqueued_with(job: HelloJob, args: ["Owl"]) do
+          LoggingJob.perform_later(Person.new(404))
+        end
+      end
+
+      assert_match(/No jobs of class HelloJob were enqueued, job classes enqueued: LoggingJob/, error.message)
     end
 
     def test_assert_enqueued_with_does_not_change_jobs_count
@@ -1902,6 +1972,18 @@ class PerformedJobsTest < ActiveJob::TestCase
       end
     end
 
+    def test_assert_performed_with_with_at_option_with_second_level_precision
+      assert_performed_with(job: HelloJob, at: Date.tomorrow.noon) do
+        HelloJob.set(wait_until: Date.tomorrow.noon).perform_later
+      end
+
+      assert_raise ActiveSupport::TestCase::Assertion do
+        assert_performed_with(job: HelloJob, at: Time.new("1989-12-31T12:00:01")) do
+          HelloJob.set(wait_until: Time.new("1989-12-31T12:00:02")).perform_later
+        end
+      end
+    end
+
     def test_assert_performed_with_with_relative_at_option
       assert_performed_with(job: HelloJob, at: 5.minutes.from_now) do
         HelloJob.set(wait: 5.minutes).perform_later
@@ -1956,6 +2038,15 @@ class PerformedJobsTest < ActiveJob::TestCase
         assert_raises ActiveSupport::TestCase::Assertion do
           assert_performed_with(**{ facet => refuser })
         end
+      end
+    end
+
+    def test_assert_performed_with_checks_args_before_calling_at_matcher
+      at_matcher = ->(at) { at.future? }
+
+      assert_performed_with(job: HelloJob, args: ["scheduled"], at: at_matcher) do
+        HelloJob.perform_later("immediate")
+        HelloJob.set(wait: 1.day).perform_later("scheduled")
       end
     end
 
@@ -2025,6 +2116,15 @@ class PerformedJobsTest < ActiveJob::TestCase
       assert_match(/Potential matches:.*Person.* @id="9"/, error.message)
     end
 
+    def test_assert_performed_with_does_not_deserialize_arguments_of_jobs_of_other_classes
+      perform_enqueued_jobs do
+        RetryJob.perform_later(Person.new(404), 1)
+        HelloJob.perform_later("Owl")
+      end
+
+      assert_performed_with(job: HelloJob, args: ["Owl"])
+    end
+
     def test_assert_performed_says_no_jobs_performed
       error = assert_raise ActiveSupport::TestCase::Assertion do
         assert_performed_with(job: HelloJob, args: [])
@@ -2089,6 +2189,16 @@ class PerformedJobsTest < ActiveJob::TestCase
       end
 
       assert_equal 2, queue_adapter.performed_jobs.count
+    end
+
+    test "retrying a job doesn't change the job data of its earlier executions" do
+      job = RetryJob.new("DefaultsError", 3)
+      job.enqueue
+      3.times { perform_enqueued_jobs }
+
+      assert_equal({}, job.exception_executions)
+      assert_equal [{}, { "[DefaultsError]" => 1 }, { "[DefaultsError]" => 2 }],
+        queue_adapter.performed_jobs.map { |job_data| job_data["exception_executions"] }
     end
   end
 end

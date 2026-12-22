@@ -77,6 +77,42 @@ module ActionDispatch
           assert_equal 1, memos.length
         end
 
+        def test_optional_groups_share_accepting_states
+          root = ast ["/search(/a)(/b)(/c)"]
+          memo = root.children.first.memo
+          table = Builder.new(root).transition_table
+          sim = Simulator.new table
+
+          # One accepting state for /search and one for each possible last group.
+          assert_equal 4, table.accepting_states.size
+          assert_equal [memo], sim.memos("/search/b")
+          assert_equal [memo], sim.memos("/search/a/b")
+          assert_equal [memo], sim.memos("/search/c")
+          assert_equal [memo], sim.memos("/search/a/b/c")
+          assert_empty sim.memos("/search/c/a") { [] }
+        end
+
+        def test_optional_prefix_shares_transitions_and_preserves_route_order
+          root = ast ["(/:locale)/posts/:id/edit", "(/:locale)/posts/:id/edit"]
+          table = Builder.new(root).transition_table
+          sim = Simulator.new table
+
+          assert_equal 1, table.transitions.count { |_, sym, _| sym == "edit" }
+          assert_equal root.children.map(&:memo), sim.memos("/posts/1/edit")
+          assert_equal root.children.map(&:memo), sim.memos("/en/posts/1/edit")
+        end
+
+        def test_same_following_positions_can_accept_different_routes
+          root = ast ["(/a)/b(/c)", "/a/b", "/b"]
+          shared, with_a, without_a = root.children.map(&:memo)
+          sim = Simulator.new Builder.new(root).transition_table
+
+          assert_equal [shared, with_a], sim.memos("/a/b")
+          assert_equal [shared, without_a], sim.memos("/b")
+          assert_equal [shared], sim.memos("/a/b/c")
+          assert_equal [shared], sim.memos("/b/c")
+        end
+
         private
           def ast(strings)
             parser = Journey::Parser.new

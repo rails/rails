@@ -55,13 +55,13 @@ module ActiveRecord
         add_column "test_models", "salary", :integer, default: 70000
 
         default_before = connection.columns("test_models").find { |c| c.name == "salary" }.default
-        assert_equal 70000, default_before
+        assert_equal "70000", default_before
 
         rename_column "test_models", "salary", "annual_salary"
 
         assert_includes TestModel.column_names, "annual_salary"
         default_after = connection.columns("test_models").find { |c| c.name == "annual_salary" }.default
-        assert_equal 70000, default_after
+        assert_equal "70000", default_after
       end
 
       if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
@@ -159,7 +159,7 @@ module ActiveRecord
         change_column "test_models", "updated_at", :datetime, null: false
 
         TestModel.reset_column_information
-        assert_equal false, TestModel.columns_hash["updated_at"].null
+        assert_false TestModel.columns_hash["updated_at"].null
       ensure
         change_column "test_models", "updated_at", :datetime, null: true
       end
@@ -195,7 +195,7 @@ module ActiveRecord
 
         old_columns = connection.columns(TestModel.table_name)
         assert old_columns.find { |c|
-          default = c.fetch_cast_type(connection).deserialize(c.default)
+          default = c.cast_type.deserialize(c.default)
           c.name == "approved" && c.type == :boolean && default == true
         }
 
@@ -203,11 +203,11 @@ module ActiveRecord
         new_columns = connection.columns(TestModel.table_name)
 
         assert_not new_columns.find { |c|
-          default = c.fetch_cast_type(connection).deserialize(c.default)
+          default = c.cast_type.deserialize(c.default)
           c.name == "approved" && c.type == :boolean && default == true
         }
         assert new_columns.find { |c|
-          default = c.fetch_cast_type(connection).deserialize(c.default)
+          default = c.cast_type.deserialize(c.default)
           c.name == "approved" && c.type == :boolean && default == false
         }
         change_column :test_models, :approved, :boolean, default: true
@@ -240,6 +240,15 @@ module ActiveRecord
         change_column "test_models", "administrator", :boolean, default: false
         TestModel.reset_column_information
         assert_not_predicate TestModel.new, :administrator?
+      end
+
+      def test_change_column_preserves_old_attributes
+        add_column "test_models", "user_id", :integer, default: 0, null: false
+        change_column "test_models", "user_id", :bigint
+
+        new_column = connection.columns("test_models").find { |c| c.name == "user_id" }
+        assert_equal "0", new_column.default
+        assert_false new_column.null
       end
 
       def test_change_column_with_custom_index_name
@@ -383,7 +392,7 @@ module ActiveRecord
           t.string :item_number, index: true
         end
 
-        assert connection.index_exists?("my_table", :item_number, name: :index_my_table_on_item_number)
+        assert_true connection.index_exists?("my_table", :item_number, name: :index_my_table_on_item_number)
       ensure
         connection.drop_table(:my_table) rescue nil
       end
@@ -395,7 +404,7 @@ module ActiveRecord
             t.column "col_two", :bigint, index: { enabled: false }
           end
 
-          assert connection.index_exists?("my_table", :col_two, enabled: false)
+          assert_true connection.index_exists?("my_table", :col_two, enabled: false)
         ensure
           connection.drop_table(:my_table) rescue nil
         end

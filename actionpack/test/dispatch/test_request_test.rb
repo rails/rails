@@ -51,7 +51,7 @@ class TestRequestTest < ActiveSupport::TestCase
 
   test "does not complain when there is no application config" do
     req = ActionDispatch::TestRequest.create({})
-    assert_equal false, req.env.empty?
+    assert_false req.env.empty?
   end
 
   test "default remote address is 0.0.0.0" do
@@ -82,6 +82,25 @@ class TestRequestTest < ActiveSupport::TestCase
   test "allows user agent to be overridden" do
     req = ActionDispatch::TestRequest.create("HTTP_USER_AGENT" => "GoogleBot")
     assert_equal "GoogleBot", req.user_agent
+  end
+
+  test "host and port setters take effect after the host was read" do
+    req = ActionDispatch::TestRequest.create
+    assert_equal "test.host", req.host
+
+    req.host = "example.com:8080"
+    assert_equal "example.com", req.host
+    assert_equal 8080, req.port
+    assert_equal "example.com:8080", req.host_with_port
+
+    req.host = "example.com"
+    req.port = 8443
+    assert_equal "example.com", req.host
+    assert_equal 80, req.port
+
+    req.delete_header("HTTP_HOST")
+    req.port = 8443
+    assert_equal 8443, req.port
   end
 
   test "request_method getter and setter" do

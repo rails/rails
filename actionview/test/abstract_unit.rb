@@ -7,6 +7,7 @@ $:.unshift File.expand_path("lib", __dir__)
 ENV["TMPDIR"] = File.expand_path("tmp", __dir__)
 
 require "active_support/core_ext/kernel/reporting"
+require "active_support/core_ext/object/with"
 
 # These are the normal settings that will be set up by Railties
 # TODO: Have these tests support other combinations of these values
@@ -39,7 +40,9 @@ ActionViewTestSuiteUtils.require_helpers("#{__dir__}/fixtures/alternate_helpers"
 Thread.abort_on_exception = true
 
 # Show backtraces for deprecated behavior for quicker cleanup.
-ActionView.deprecator.debug = true
+ActionView.deprecator.behavior = :raise
+ActionController.deprecator.behavior = :raise
+ActiveModel.deprecator.behavior = :raise
 
 # Disable available locale checks to avoid warnings running the test suite.
 I18n.enforce_available_locales = false

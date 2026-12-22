@@ -317,6 +317,13 @@ class TestNestedAttributesOnAHasOneAssociation < ActiveRecord::TestCase
     assert_equal "Couldn't find Ship with ID=1234567890 for Pirate with ID=#{@pirate.id}", exception.message
   end
 
+  def test_should_inspect_the_id_in_the_RecordNotFound_message
+    exception = assert_raise ActiveRecord::RecordNotFound do
+      @pirate.ship_attributes = { id: "\e[31mHello World!\e[0m" }
+    end
+    assert_equal "Couldn't find Ship with ID=\"\\e[31mHello World!\\e[0m\" for Pirate with ID=#{@pirate.id}", exception.message
+  end
+
   def test_should_take_a_hash_with_string_keys_and_update_the_associated_model
     @pirate.reload.ship_attributes = { "id" => @ship.id, "name" => "Davy Jones Gold Dagger" }
 
@@ -390,7 +397,7 @@ class TestNestedAttributesOnAHasOneAssociation < ActiveRecord::TestCase
     @pirate.attributes = { ship_attributes: { id: @ship.id, _destroy: "1" } }
 
     assert_not_predicate @pirate.ship, :destroyed?
-    assert_predicate @pirate.ship, :marked_for_destruction?
+    assert_true @pirate.ship.marked_for_destruction?
 
     @pirate.save
 
@@ -717,7 +724,7 @@ module NestedAttributesOnACollectionAssociationTests
   def test_should_not_remove_scheduled_destroys_when_loading_association
     @pirate.reload
     @pirate.public_send(association_setter, [{ id: @child_1.id, _destroy: "1" }])
-    assert_predicate @pirate.public_send(@association_name).load_target.find { |r| r.id == @child_1.id }, :marked_for_destruction?
+    assert_true @pirate.public_send(@association_name).load_target.find { |r| r.id == @child_1.id }.marked_for_destruction?
   end
 
   def test_should_take_a_hash_with_composite_id_keys_and_assign_the_attributes_to_the_associated_models
@@ -982,6 +989,13 @@ module NestedAttributesLimitTests
                                                       "bar" => { name: "Blown Away" },
                                                       "car" => { name: "The Happening" } } }
     end
+  end
+
+  def test_limit_does_not_count_the_attributes_of_a_single_record_hash
+    parrot = @pirate.parrots.create!(name: "Polly")
+
+    @pirate.attributes = { parrots_attributes: { "id" => parrot.id, "name" => "New Name", "color" => "green", "breed" => 1 } }
+    assert_equal "New Name", parrot.name
   end
 end
 

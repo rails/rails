@@ -72,6 +72,30 @@ module ActiveRecord
           coder.load(missing_class_yaml)
         end
       end
+
+      def test_coder_fallback_defers_to_use_yaml_unsafe_load
+        # A pre-+@coder+ Marshal dump has no +@coder+, so #coder rebuilds the SafeCoder from the restored ivars.
+        ActiveRecord.with(use_yaml_unsafe_load: false, yaml_column_permitted_classes: []) do
+          coder = YAMLColumn.allocate
+          coder.instance_variable_set(:@attr_name, "attr_name")
+          coder.instance_variable_set(:@object_class, Object)
+          coder.instance_variable_set(:@unsafe_load, nil)
+
+          assert_raises(Psych::DisallowedClass) do
+            coder.load(YAML.dump(Time.new))
+          end
+        end
+      end
+
+      def test_coder_fallback_without_unsafe_load_defers_to_use_yaml_unsafe_load
+        ActiveRecord.with(use_yaml_unsafe_load: true, yaml_column_permitted_classes: []) do
+          coder = YAMLColumn.allocate
+          coder.instance_variable_set(:@attr_name, "attr_name")
+          coder.instance_variable_set(:@object_class, Object)
+
+          assert_instance_of Time, coder.load(YAML.dump(Time.new))
+        end
+      end
     end
 
     class YAMLColumnTestWithSafeLoad < YAMLColumnTest

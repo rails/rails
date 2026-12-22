@@ -27,6 +27,6 @@ class ActiveStorage::EngineTest < ActiveSupport::TestCase
   end
 
   test "true is the default touch_attachment_records value" do
-    assert_equal true, ActiveStorage.touch_attachment_records
+    assert_true ActiveStorage.touch_attachment_records
   end
 end

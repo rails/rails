@@ -44,6 +44,10 @@ module ActionController
         def raise_error
           raise StandardError, "Something went wrong"
         end
+
+        def open_redirector
+          redirect_to "example.com"
+        end
       end
     end
 
@@ -128,13 +132,64 @@ module ActionController
       assert event[:payload][:duration_ms].is_a?(Numeric)
     end
 
+    class SilencedEventSubscriber
+      def emit(event)
+        raise "no event should have been emitted"
+      end
+
+      def consumes?(name)
+        false
+      end
+    end
+
+    def test_fragment_cache_events_are_not_built_when_no_subscriber_consumes_them
+      key = Object.new
+      def key.cache_key
+        raise "the fragment_cache payload should not have been built"
+      end
+      event = ActiveSupport::Notifications::Event.new("read_fragment.action_controller", nil, nil, "abc", { key: key })
+
+      reporter = ActiveSupport::EventReporter.new(SilencedEventSubscriber.new, raise_on_error: true)
+      ActiveSupport.with(event_reporter: reporter) do
+        assert_nothing_raised do
+          ActionController::StructuredEventSubscriber.new.read_fragment(event)
+        end
+      end
+    end
+
+    def test_request_events_are_not_built_when_no_subscriber_consumes_them
+      params = Object.new
+      def params.each_pair
+        raise "the request_started payload should not have been built"
+      end
+      payload = { controller: "PostsController", action: "show", params: params, status: 200 }
+      event = ActiveSupport::Notifications::Event.new("process_action.action_controller", nil, nil, "abc", payload)
+      event.record { }
+
+      reporter = ActiveSupport::EventReporter.new(SilencedEventSubscriber.new, raise_on_error: true)
+      ActiveSupport.with(event_reporter: reporter) do
+        subscriber = ActionController::StructuredEventSubscriber.new
+        assert_nothing_raised do
+          subscriber.start_processing(event)
+          subscriber.process_action(event)
+        end
+      end
+    end
+
     def test_unpermitted_parameters
       with_debug_event_reporting do
         assert_event_reported("action_controller.unpermitted_parameters", payload: {
-          controller: Another::StructuredEventSubscribersController.name,
-          action: "unpermitted_parameters",
           unpermitted_keys: ["age"],
-          params: { "name" => "John", "age" => "30" }
+          context: {
+            params: {
+              "name" => "John",
+              "age" => "30",
+              "controller" => "action_controller/structured_event_subscriber_test/another/structured_event_subscribers",
+              "action" => "unpermitted_parameters",
+            },
+            controller: Another::StructuredEventSubscribersController.name,
+            action: "unpermitted_parameters"
+          }
         }) do
           post :unpermitted_parameters, params: { name: "John", age: 30 }
         end
@@ -144,9 +199,22 @@ module ActionController
     def test_rescue_from_callback
       assert_event_reported("action_controller.rescue_from_handled", payload: {
         exception_class: "StandardError",
-        exception_message: "Something went wrong"
+        exception_message: "Something went wrong",
+        exception_backtrace: /structured_event_subscriber_test.rb.*raise_error/
       }) do
         get :raise_error
+      end
+    end
+
+    def test_rescue_from_callback_with_exception_backtrace
+      ActionController::StructuredEventSubscriber.with(_rescue_from_event_backtrace: :array) do
+        assert_event_reported("action_controller.rescue_from_handled", payload: {
+          exception_class: "StandardError",
+          exception_message: "Something went wrong",
+          exception_backtrace: /structured_event_subscriber_test.rb.*raise_error/
+        }) do
+          get :raise_error
+        end
       end
     end
 
@@ -170,6 +238,21 @@ module ActionController
     ensure
       ActionController::Base.enable_fragment_cache_logging = original_enable_fragment_cache_logging
       FileUtils.rm_rf(cache_path)
+    end
+
+    def test_open_redirect
+      ActionController::Base.with(action_on_open_redirect: :notify) do
+        event = assert_event_reported("action_controller.open_redirect", payload: {
+          location: "http://test.hostexample.com",
+          request_method: "GET",
+          request_path: "/action_controller/structured_event_subscriber_test/another/structured_event_subscribers/open_redirector"
+        }) do
+          get :open_redirector
+        end
+
+        lineno = Another::StructuredEventSubscribersController.instance_method(:open_redirector).source_location.last + 1
+        assert(event[:payload][:stacktrace].find { |line| line.include?("structured_event_subscriber_test.rb:#{lineno}") })
+      end
     end
   end
 end

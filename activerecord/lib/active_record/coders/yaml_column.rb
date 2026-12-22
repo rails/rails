@@ -3,9 +3,9 @@
 require "yaml"
 
 module ActiveRecord
-  module Coders # :nodoc:
+  module Coders
     class YAMLColumn < ColumnSerializer # :nodoc:
-      class SafeCoder
+      class SafeCoder # :nodoc:
         def initialize(permitted_classes: [], unsafe_load: nil)
           @permitted_classes = permitted_classes
           @unsafe_load = unsafe_load
@@ -29,29 +29,15 @@ module ActiveRecord
           end
         end
 
-        if YAML.respond_to?(:unsafe_load)
-          def load(payload)
-            if @unsafe_load.nil? ? ActiveRecord.use_yaml_unsafe_load : @unsafe_load
-              YAML.unsafe_load(payload)
-            else
-              YAML.safe_load(
-                payload,
-                permitted_classes: @permitted_classes + ActiveRecord.yaml_column_permitted_classes,
-                aliases: true,
-              )
-            end
-          end
-        else
-          def load(payload)
-            if @unsafe_load.nil? ? ActiveRecord.use_yaml_unsafe_load : @unsafe_load
-              YAML.load(payload)
-            else
-              YAML.safe_load(
-                payload,
-                permitted_classes: @permitted_classes + ActiveRecord.yaml_column_permitted_classes,
-                aliases: true,
-              )
-            end
+        def load(payload)
+          if @unsafe_load.nil? ? ActiveRecord.use_yaml_unsafe_load : @unsafe_load
+            YAML.unsafe_load(payload)
+          else
+            YAML.safe_load(
+              payload,
+              permitted_classes: @permitted_classes + ActiveRecord.yaml_column_permitted_classes,
+              aliases: true,
+            )
           end
         end
       end
@@ -79,7 +65,7 @@ module ActiveRecord
         # from a previous version of Rails.
         @coder ||= begin
           permitted_classes = defined?(@permitted_classes) ? @permitted_classes : []
-          unsafe_load = defined?(@unsafe_load) && @unsafe_load.nil?
+          unsafe_load = defined?(@unsafe_load) ? @unsafe_load : nil
           SafeCoder.new(permitted_classes: permitted_classes, unsafe_load: unsafe_load)
         end
       end

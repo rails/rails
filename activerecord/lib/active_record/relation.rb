@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# :markup: rdoc
+
 module ActiveRecord
   # = Active Record \Relation
   class Relation
@@ -52,24 +54,26 @@ module ActiveRecord
     end
 
     MULTI_VALUE_METHODS  = [:includes, :eager_load, :preload, :select, :group,
-                            :order, :joins, :left_outer_joins, :references,
-                            :extending, :unscope, :optimizer_hints, :annotate,
-                            :with]
+                            :order, :fallback_order, :joins, :left_outer_joins,
+                            :references, :extending, :unscope, :optimizer_hints,
+                            :annotate,
+                            :with, :distinct_on].freeze
 
     SINGLE_VALUE_METHODS = [:limit, :offset, :lock, :readonly, :reordering, :strict_loading,
-                            :reverse_order, :distinct, :create_with, :skip_query_cache]
+                            :reverse_order, :distinct, :create_with, :skip_query_cache,
+                            :with_recursive].freeze
 
-    CLAUSE_METHODS = [:where, :having, :from]
-    INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL = [:distinct, :with, :with_recursive]
+    CLAUSE_METHODS = [:where, :having, :from].freeze
+    INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL = [:distinct, :distinct_on, :with, :with_recursive].freeze
 
-    VALUE_METHODS = MULTI_VALUE_METHODS + SINGLE_VALUE_METHODS + CLAUSE_METHODS
+    VALUE_METHODS = (MULTI_VALUE_METHODS + SINGLE_VALUE_METHODS + CLAUSE_METHODS).freeze
 
     include Enumerable
     include FinderMethods, Calculations, SpawnMethods, QueryMethods, Batches, Explain, Delegation
     include SignedId::RelationMethods, TokenFor::RelationMethods
 
     attr_reader :table, :model, :loaded, :predicate_builder
-    attr_accessor :skip_preloading_value
+    attr_accessor :skip_preloading_value, :skip_limits_per_record_value
     alias :klass :model
     alias :loaded? :loaded
     alias :locked? :lock_value
@@ -101,12 +105,13 @@ module ActiveRecord
 
     def bind_attribute(name, value) # :nodoc:
       if reflection = model._reflect_on_association(name)
-        name = reflection.foreign_key
-        value = value.read_attribute(reflection.association_primary_key) unless value.nil?
+        route = reflection.association_route(origin_class: model, destination_class: value&.class)
+        name = route.reference_origin_key.name
+        value = route.reference_destination_key.map_value { |column| value.read_attribute(column) } unless value.nil?
       end
 
-      attr = table[name]
-      bind = predicate_builder.build_bind_attribute(attr.name, value)
+      attr = predicate_builder.predicate_attribute(table[name])
+      bind = predicate_builder.build_bind_attribute(attr, value)
       yield attr, bind
     end
 
@@ -144,7 +149,7 @@ module ActiveRecord
     #   users.create # => #<User id: 3, name: "Oscar", ...>
     #
     #   users.create(name: 'fxn')
-    #   users.create # => #<User id: 4, name: "fxn", ...>
+    #   # => #<User id: 4, name: "fxn", ...>
     #
     #   users.create { |user| user.name = 'tenderlove' }
     #   # => #<User id: 5, name: "tenderlove", ...>
@@ -280,9 +285,9 @@ module ActiveRecord
         record
       rescue ActiveRecord::RecordNotUnique
         if connection.transaction_open?
-          where(attributes).lock.find_by!(attributes)
+          rewhere(attributes).lock(connection.create_or_find_by_lock).take!
         else
-          find_by!(attributes)
+          rewhere(attributes).take!
         end
       end
     end
@@ -300,9 +305,9 @@ module ActiveRecord
         record
       rescue ActiveRecord::RecordNotUnique
         if connection.transaction_open?
-          where(attributes).lock.find_by!(attributes)
+          rewhere(attributes).lock(connection.create_or_find_by_lock).take!
         else
-          find_by!(attributes)
+          rewhere(attributes).take!
         end
       end
     end
@@ -368,7 +373,9 @@ module ActiveRecord
       end
     end
 
-    # Returns true if there are no records.
+    # Returns `true` if there are no records.
+    #
+    #: () -> bool
     def empty?
       return true if @none
 
@@ -381,10 +388,11 @@ module ActiveRecord
 
     # Returns true if there are no records.
     #
-    # When a pattern argument is given, this method checks whether elements in
-    # the Enumerable match the pattern via the case-equality operator (<tt>===</tt>).
+    # When an argument is given, returns true if no records match the argument
+    # via the case-equality operator (<tt>===</tt>).
     #
-    #   posts.none?(Comment) # => true or false
+    #   posts.none?(Post)    # => true if posts is empty
+    #   posts.none?(Comment) # => true
     def none?(*args)
       return true if @none
 
@@ -394,10 +402,11 @@ module ActiveRecord
 
     # Returns true if there are any records.
     #
-    # When a pattern argument is given, this method checks whether elements in
-    # the Enumerable match the pattern via the case-equality operator (<tt>===</tt>).
+    # When an argument is given, returns true if at least one record matches
+    # the argument via the case-equality operator (<tt>===</tt>).
     #
-    #    posts.any?(Post) # => true or false
+    #    posts.any?(Post)    # => true if at least one record
+    #    posts.any?(Comment) # => false
     def any?(*args)
       return false if @none
 
@@ -407,10 +416,11 @@ module ActiveRecord
 
     # Returns true if there is exactly one record.
     #
-    # When a pattern argument is given, this method checks whether elements in
-    # the Enumerable match the pattern via the case-equality operator (<tt>===</tt>).
+    # When an argument is given, returns true if exactly one record matches the
+    # argument via the case-equality operator (<tt>===</tt>).
     #
-    #    posts.one?(Post) # => true or false
+    #    posts.one?(Post)    # => true if exactly one record
+    #    posts.one?(Comment) # => false
     def one?(*args)
       return false if @none
 
@@ -485,10 +495,18 @@ module ActiveRecord
       if loaded?
         size = records.size
         if size > 0
-          timestamp = records.map { |record| record.read_attribute(timestamp_column) }.max
+          timestamp = records.filter_map { |record| record.read_attribute(timestamp_column) }.max
         end
       else
-        collection = eager_loading? ? apply_join_dependency : self
+        collection = if distinct_on_values.any?
+          # The timestamp column doesn't have to be in a custom select, and
+          # the select doesn't change which rows DISTINCT ON keeps.
+          except(:select).distinct_on_subquery
+        elsif eager_loading?
+          apply_join_dependency
+        else
+          self
+        end
 
         with_connection do |c|
           column = c.visitor.compile(table[timestamp_column])
@@ -501,7 +519,7 @@ module ActiveRecord
             subquery_column = "#{subquery_alias}.collection_cache_key_timestamp"
             arel = query.build_subquery(subquery_alias, select_values % subquery_column)
           else
-            query = collection.unscope(:order)
+            query = collection.except(:order, :fallback_order)
             query.select_values = [select_values % column]
             arel = query.arel
           end
@@ -602,24 +620,19 @@ module ActiveRecord
 
       invalid_methods = INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL.select do |method|
         value = @values[method]
-        method == :distinct ? value : value&.any?
+        Array === value ? value.any? : value
       end
+      invalid_methods |= [:distinct_on] if from_distinct_on?
       if invalid_methods.any?
-        ActiveRecord.deprecator.warn <<~MESSAGE
-          `#{invalid_methods.join(', ')}` is not supported by `update_all` and was never included in the generated query.
-
-          Calling `#{invalid_methods.join(', ')}` with `update_all` will raise an error in Rails 8.2.
-        MESSAGE
+        raise ActiveRecordError.new("update_all doesn't support #{invalid_methods.join(', ')}")
       end
 
       if updates.is_a?(Hash)
-        if model.locking_enabled? &&
-            !updates.key?(model.locking_column) &&
-            !updates.key?(model.locking_column.to_sym)
-          attr = table[model.locking_column]
-          updates[attr.name] = _increment_attribute(attr)
-        end
         values = _substitute_values(updates)
+        if model.locking_enabled? && values.none? { |attr, _| attr.name == model.locking_column }
+          attr = table[model.locking_column]
+          values << [attr, _increment_attribute(attr)]
+        end
       else
         values = Arel.sql(model.sanitize_sql_for_assignment(updates, table.name))
       end
@@ -628,29 +641,57 @@ module ActiveRecord
         arel = eager_loading? ? apply_join_dependency.arel : arel()
         arel.source.left = table
 
-        key = if model.composite_primary_key?
-          primary_key.map { |pk| table[pk] }
-        else
-          table[primary_key]
-        end
+        key = model.primary_key_definition.arel_columns(table)
         stmt = arel.compile_update(values, key)
         c.update(stmt, "#{model} Update All").tap { reset }
       end
     end
 
     def update(id = :all, attributes) # :nodoc:
-      if id == :all
+      if model.primary_key_definition.expects_multiple_ids?(id)
+        if id.any?(ActiveRecord::Base)
+          raise ArgumentError,
+            "You are passing an array of ActiveRecord::Base instances to `update`. " \
+            "Please pass the ids of the objects by calling `pluck(:id)` or `map(&:id)`."
+        end
+        id.map { |one_id| find(one_id) }.each_with_index { |object, idx|
+          object.update(attributes[idx])
+        }
+      elsif id == :all
         each { |record| record.update(attributes) }
       else
-        model.update(id, attributes)
+        if ActiveRecord::Base === id
+          raise ArgumentError,
+            "You are passing an instance of ActiveRecord::Base to `update`. " \
+            "Please pass the id of the object by calling `.id`."
+        end
+        object = find(id)
+        object.update(attributes)
+        object
       end
     end
 
     def update!(id = :all, attributes) # :nodoc:
-      if id == :all
+      if model.primary_key_definition.expects_multiple_ids?(id)
+        if id.any?(ActiveRecord::Base)
+          raise ArgumentError,
+            "You are passing an array of ActiveRecord::Base instances to `update!`. " \
+            "Please pass the ids of the objects by calling `pluck(:id)` or `map(&:id)`."
+        end
+        id.map { |one_id| find(one_id) }.each_with_index { |object, idx|
+          object.update!(attributes[idx])
+        }
+      elsif id == :all
         each { |record| record.update!(attributes) }
       else
-        model.update!(id, attributes)
+        if ActiveRecord::Base === id
+          raise ArgumentError,
+            "You are passing an instance of ActiveRecord::Base to `update!`. " \
+            "Please pass the id of the object by calling `.id`."
+        end
+        object = find(id)
+        object.update!(attributes)
+        object
       end
     end
 
@@ -750,8 +791,8 @@ module ActiveRecord
     # go through Active Record's type casting and serialization.
     #
     # See #insert_all! for more.
-    def insert!(attributes, returning: nil, record_timestamps: nil)
-      insert_all!([ attributes ], returning: returning, record_timestamps: record_timestamps)
+    def insert!(attributes, returning: nil, unique_by: nil, record_timestamps: nil)
+      insert_all!([ attributes ], returning: returning, unique_by: unique_by, record_timestamps: record_timestamps)
     end
 
     # Inserts multiple records into the database in a single SQL INSERT
@@ -782,6 +823,18 @@ module ActiveRecord
     #   You can also pass an SQL string if you need more control on the return values
     #   (for example, <tt>returning: Arel.sql("id, name as new_name")</tt>).
     #
+    # [:unique_by]
+    #   (PostgreSQL and SQLite only) By default rows are considered to be unique
+    #   by every unique index on the table.
+    #
+    #   To check uniqueness according to just one unique index pass <tt>:unique_by</tt>.
+    #
+    #   Unique indexes can be identified by columns or name:
+    #
+    #     unique_by: :isbn
+    #     unique_by: %i[ author_id name ]
+    #     unique_by: :index_books_on_isbn
+    #
     # [:record_timestamps]
     #   By default, automatic setting of timestamp columns is controlled by
     #   the model's <tt>record_timestamps</tt> config, matching typical
@@ -807,8 +860,8 @@ module ActiveRecord
     #     { id: 1, title: "Rework", author: "David" },
     #     { id: 1, title: "Eloquent Ruby", author: "Russ" }
     #   ])
-    def insert_all!(attributes, returning: nil, record_timestamps: nil)
-      InsertAll.execute(self, attributes, on_duplicate: :raise, returning: returning, record_timestamps: record_timestamps)
+    def insert_all!(attributes, returning: nil, unique_by: nil, record_timestamps: nil)
+      InsertAll.execute(self, attributes, on_duplicate: :raise, returning: returning, unique_by: unique_by, record_timestamps: record_timestamps)
     end
 
     # Updates or inserts (upserts) a single record into the database in a
@@ -869,7 +922,9 @@ module ActiveRecord
     # Active Record's schema_cache.
     #
     # [:on_duplicate]
-    #   Configure the SQL update sentence that will be used in case of conflict.
+    #   Configure the behavior that will be used in case of conflict. Use +:skip+
+    #   to ignore any conflicts or provide a safe SQL fragment wrapped with
+    #   +Arel.sql+.
     #
     #   NOTE: If you use this option you must provide all the columns you want to update
     #   by yourself.
@@ -937,7 +992,7 @@ module ActiveRecord
     #
     # * +counter+ - A Hash containing the names of the fields to update as keys and the amount to update as values.
     # * <tt>:touch</tt> option - Touch the timestamp columns when updating.
-    # * If attributes names are passed, they are updated along with update_at/on attributes.
+    # * If attributes names are passed, they are updated along with updated_at/on attributes.
     #
     # ==== Examples
     #
@@ -968,24 +1023,25 @@ module ActiveRecord
     # This method can be passed attribute names and an optional time argument.
     # If attribute names are passed, they are updated along with +updated_at+/+updated_on+ attributes.
     # If no time argument is passed, the current time is used as default.
+    # Returns the number of rows affected.
     #
     # ==== Examples
     #
     #   # Touch all records
-    #   Person.all.touch_all
-    #   # => "UPDATE \"people\" SET \"updated_at\" = '2018-01-04 22:55:23.132670'"
+    #   Person.all.touch_all # => 42
     #
     #   # Touch multiple records with a custom attribute
-    #   Person.all.touch_all(:created_at)
-    #   # => "UPDATE \"people\" SET \"updated_at\" = '2018-01-04 22:55:23.132670', \"created_at\" = '2018-01-04 22:55:23.132670'"
+    #   Person.all.touch_all(:created_at) # => 42
     #
     #   # Touch multiple records with a specified time
-    #   Person.all.touch_all(time: Time.new(2020, 5, 16, 0, 0, 0))
-    #   # => "UPDATE \"people\" SET \"updated_at\" = '2020-05-16 00:00:00'"
+    #   Person.all.touch_all(time: Time.new(2020, 5, 16, 0, 0, 0)) # => 42
     #
     #   # Touch records with scope
-    #   Person.where(name: 'David').touch_all
-    #   # => "UPDATE \"people\" SET \"updated_at\" = '2018-01-04 22:55:23.132670' WHERE \"people\".\"name\" = 'David'"
+    #   Person.where(name: 'David').touch_all # => 1
+    #
+    # The first example above generates an SQL statement like:
+    #
+    #   UPDATE "people" SET "updated_at" = '2018-01-04 22:55:23.132670'
     def touch_all(*names, time: nil)
       update_all model.touch_attributes_with_time(*names, time: time)
     end
@@ -1020,7 +1076,7 @@ module ActiveRecord
     #
     #   Post.where(person_id: 5).where(category: ['Something', 'Else']).delete_all
     #
-    # Both calls delete the affected posts all at once with a single DELETE statement.
+    # This call deletes the affected posts all at once with a single DELETE statement.
     # If you need to destroy dependent associations or call your <tt>before_*</tt> or
     # +after_destroy+ callbacks, use the #destroy_all method instead.
     #
@@ -1033,8 +1089,9 @@ module ActiveRecord
 
       invalid_methods = INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL.select do |method|
         value = @values[method]
-        method == :distinct ? value : value&.any?
+        Array === value ? value.any? : value
       end
+      invalid_methods |= [:distinct_on] if from_distinct_on?
       if invalid_methods.any?
         raise ActiveRecordError.new("delete_all doesn't support #{invalid_methods.join(', ')}")
       end
@@ -1043,11 +1100,7 @@ module ActiveRecord
         arel = eager_loading? ? apply_join_dependency.arel : arel()
         arel.source.left = table
 
-        key = if model.composite_primary_key?
-          primary_key.map { |pk| table[pk] }
-        else
-          table[primary_key]
-        end
+        key = model.primary_key_definition.arel_columns(table)
         stmt = arel.compile_delete(key)
 
         c.delete(stmt, "#{model} Delete All").tap { reset }
@@ -1075,6 +1128,10 @@ module ActiveRecord
     def delete(id_or_array)
       return 0 if id_or_array.nil? || (id_or_array.is_a?(Array) && id_or_array.empty?)
 
+      if model.composite_primary_key? && !id_or_array.first.is_a?(Array)
+        id_or_array = [id_or_array]
+      end
+
       where(model.primary_key => id_or_array).delete_all
     end
 
@@ -1099,13 +1156,7 @@ module ActiveRecord
     #   todos = [1,2,3]
     #   Todo.destroy(todos)
     def destroy(id)
-      multiple_ids = if model.composite_primary_key?
-        id.first.is_a?(Array)
-      else
-        id.is_a?(Array)
-      end
-
-      if multiple_ids
+      if model.primary_key_definition.expects_multiple_ids?(id)
         find(id).each(&:destroy)
       else
         find(id).destroy
@@ -1182,8 +1233,10 @@ module ActiveRecord
       end
     end
 
-    # Returns <tt>true</tt> if the relation was scheduled on the background
+    # Returns `true` if the relation was scheduled on the background
     # thread pool.
+    #
+    #: () -> bool
     def scheduled?
       !!@future_result
     end
@@ -1196,6 +1249,9 @@ module ActiveRecord
     #   Post.where(published: true).load # => #<ActiveRecord::Relation>
     def load(&block)
       if !loaded? || scheduled?
+        # A scheduled relation is already marked as loaded; reset that, so that
+        # it is queried again if the query fails.
+        @loaded = nil
         @records = exec_queries(&block)
         @loaded = true
       end
@@ -1228,6 +1284,7 @@ module ActiveRecord
     def to_sql
       @to_sql ||= if eager_loading?
         apply_join_dependency do |relation, join_dependency|
+          relation = eager_load_distinct_on_rows(relation)
           relation = join_dependency.apply_column_aliases(relation)
           relation.to_sql
         end
@@ -1252,20 +1309,19 @@ module ActiveRecord
       hash
     end
 
-    # Returns true if relation needs eager loading.
+    # Returns `true` if relation needs eager loading.
+    #
+    #: () -> bool
     def eager_loading?
       @should_eager_load ||=
         eager_load_values.any? ||
-        includes_values.any? && (joined_includes_values.any? || references_eager_loaded_tables?)
+        includes_values.any? && (includes_joined_associations? || references_eager_loaded_tables?)
     end
 
-    # Joins that are also marked for preloading. In which case we should just eager load them.
-    # Note that this is a naive implementation because we could have strings and symbols which
-    # represent the same association, but that aren't matched by this. Also, we could have
-    # nested hashes which partially match, e.g. <tt>{ a: :b } & { a: [:b, :c] }</tt>
-    def joined_includes_values
+    def joined_includes_values # :nodoc:
       includes_values & joins_values
     end
+    deprecate :joined_includes_values, deprecator: ActiveRecord.deprecator
 
     # Compares two relations for equality.
     def ==(other)
@@ -1289,6 +1345,7 @@ module ActiveRecord
     end
 
     # Returns true if relation is blank.
+    #: () -> bool
     def blank?
       records.blank?
     end
@@ -1297,8 +1354,13 @@ module ActiveRecord
       readonly_value
     end
 
-    def values
+    def values # :nodoc:
       @values.dup
+    end
+
+    # Like #values, but without the copy. The caller must not mutate it.
+    def values_for_merge # :nodoc:
+      @values
     end
 
     def values_for_queries # :nodoc:
@@ -1322,8 +1384,9 @@ module ActiveRecord
       limit_value || offset_value
     end
 
-    def alias_tracker(joins = [], aliases = nil) # :nodoc:
-      ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases)
+    def alias_tracker(joins = FROZEN_EMPTY_ARRAY, aliases = nil) # :nodoc:
+      ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases,
+        limits_per_record: !skip_limits_per_record_value)
     end
 
     class StrictLoadingScope # :nodoc:
@@ -1334,11 +1397,15 @@ module ActiveRecord
       def self.strict_loading_value
         true
       end
+
+      def self.skip_limits_per_record_value
+        false
+      end
     end
 
     def preload_associations(records) # :nodoc:
       preload = preload_values
-      preload += includes_values unless eager_loading?
+      preload += includes_values unless includes_values.empty? || eager_loading?
       scope = strict_loading_value ? StrictLoadingScope : nil
       preload.each do |associations|
         ActiveRecord::Associations::Preloader.new(records: records, associations: associations, scope: scope).call
@@ -1405,14 +1472,14 @@ module ActiveRecord
             end
           else
             type = model.type_for_attribute(attr.name)
-            value = predicate_builder.build_bind_attribute(attr.name, type.cast(value))
+            value = predicate_builder.build_bind_attribute(attr, type.cast(value))
           end
           [attr, value]
         end
       end
 
       def _increment_attribute(attribute, value = 1)
-        bind = predicate_builder.build_bind_attribute(attribute.name, value.abs)
+        bind = predicate_builder.build_bind_attribute(attribute, value.abs)
         expr = table.coalesce(attribute, 0)
         expr = value < 0 ? expr - bind : expr + bind
         expr.expr
@@ -1460,6 +1527,7 @@ module ActiveRecord
                 if relation.null_relation?
                   [].freeze
                 else
+                  relation = eager_load_distinct_on_rows(relation)
                   relation = join_dependency.apply_column_aliases(relation)
                   @_join_dependency = join_dependency
                   c.select_all(relation.arel, "#{model.name} Eager Load", async: async)
@@ -1468,10 +1536,20 @@ module ActiveRecord
             end
           else
             model.with_connection do |c|
-              model._query_by_sql(c, arel, async: async)
+              model._query_by_sql(c, arel, FROZEN_EMPTY_ARRAY, async: async)
             end
           end
         end
+      end
+
+      # DISTINCT ON over the joined rows keeps one associated record per group.
+      # Pick the records it keeps in a subquery, then load them with all of
+      # their associated records.
+      def eager_load_distinct_on_rows(relation)
+        return relation if distinct_on_values.empty?
+
+        kept = model.unscoped.from(relation.reselect(primary_key), model.table_name).select(primary_key)
+        relation.except(:distinct_on, :limit, :offset).where!(primary_key => kept)
       end
 
       def instantiate_records(rows, &block)
@@ -1491,6 +1569,14 @@ module ActiveRecord
         else
           yield
         end
+      end
+
+      # Joins that are also marked for preloading. In which case we should just eager load them.
+      # Note that this is a naive implementation because we could have strings and symbols which
+      # represent the same association, but that aren't matched by this. Also, we could have
+      # nested hashes which partially match, e.g. <tt>{ a: :b } & { a: [:b, :c] }</tt>
+      def includes_joined_associations?
+        includes_values.intersect?(joins_values)
       end
 
       def references_eager_loaded_tables?
@@ -1518,7 +1604,17 @@ module ActiveRecord
       end
 
       def limited_count
-        limit_value ? count : limit(2).count
+        result = limit_value ? count(:all) : limit(2).count(:all)
+        # A grouped count returns a hash with one entry per group, and each
+        # group is one record of the relation.
+        result.is_a?(Hash) ? result.size : result
+      end
+
+      def from_distinct_on?
+        # Batches and reverse_order query the rows DISTINCT ON keeps from a
+        # subquery, which delete_all and update_all would replace with the table.
+        subquery = from_clause.value
+        Relation === subquery && subquery.distinct_on_values.any?
       end
   end
 end

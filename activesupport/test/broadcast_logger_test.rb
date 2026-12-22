@@ -178,70 +178,70 @@ module ActiveSupport
       @log1.level = Logger::DEBUG
       @log2.level = Logger::FATAL
 
-      assert_predicate(@logger, :debug?)
+      assert_true(@logger.debug?)
     end
 
     test "#debug? is false when all loggers are below DEBUG level" do
       @log1.level = Logger::ERROR
       @log2.level = Logger::FATAL
 
-      assert_not_predicate(@logger, :debug?)
+      assert_false(@logger.debug?)
     end
 
     test "#info? is true when at least one logger's level is at or above INFO level" do
       @log1.level = Logger::DEBUG
       @log2.level = Logger::FATAL
 
-      assert_predicate(@logger, :info?)
+      assert_true(@logger.info?)
     end
 
     test "#info? is false when all loggers are below INFO" do
       @log1.level = Logger::ERROR
       @log2.level = Logger::FATAL
 
-      assert_not_predicate(@logger, :info?)
+      assert_false(@logger.info?)
     end
 
     test "#warn? is true when at least one logger's level is at or above WARN level" do
       @log1.level = Logger::DEBUG
       @log2.level = Logger::FATAL
 
-      assert_predicate(@logger, :warn?)
+      assert_true(@logger.warn?)
     end
 
     test "#warn? is false when all loggers are below WARN" do
       @log1.level = Logger::ERROR
       @log2.level = Logger::FATAL
 
-      assert_not_predicate(@logger, :warn?)
+      assert_false(@logger.warn?)
     end
 
     test "#error? is true when at least one logger's level is at or above ERROR level" do
       @log1.level = Logger::DEBUG
       @log2.level = Logger::FATAL
 
-      assert_predicate(@logger, :error?)
+      assert_true(@logger.error?)
     end
 
     test "#error? is false when all loggers are below ERROR" do
       @log1.level = Logger::FATAL
       @log2.level = Logger::FATAL
 
-      assert_not_predicate(@logger, :error?)
+      assert_false(@logger.error?)
     end
 
     test "#fatal? is true when at least one logger's level is at or above FATAL level" do
       @log1.level = Logger::DEBUG
       @log2.level = Logger::FATAL
 
-      assert_predicate(@logger, :fatal?)
+      assert_true(@logger.fatal?)
     end
 
     test "#fatal? is false when all loggers are below FATAL" do
       @log1.level = Logger::UNKNOWN
       @log2.level = Logger::UNKNOWN
 
-      assert_not_predicate(@logger, :fatal?)
+      assert_false(@logger.fatal?)
     end
 
     test "calling a method that no logger in the broadcast have implemented" do
@@ -317,8 +317,8 @@ module ActiveSupport
     end
 
     test "logging always returns true" do
-      assert_equal true, @logger.info("Hello")
-      assert_equal true, @logger.error("Hello")
+      assert_true @logger.info("Hello")
+      assert_true @logger.error("Hello")
     end
 
     Logger::Severity.constants.each do |level_name|
@@ -338,6 +338,67 @@ module ActiveSupport
 
       logger.add(::Logger::INFO, "Hello", foo: "bar")
       assert_equal [[::Logger::INFO, "#{{ foo: "bar" }} Hello", nil]], logger.broadcasts.sole.adds
+    end
+
+    test "#tagged without a block returns a usable logger when broadcasting to multiple tagging loggers" do
+      io1, io2 = StringIO.new, StringIO.new
+      logger = BroadcastLogger.new(
+        ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new(io1)),
+        ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new(io2))
+      )
+
+      tagged_logger = logger.tagged("BCX")
+
+      assert_kind_of BroadcastLogger, tagged_logger
+      tagged_logger.info("Hello")
+
+      assert_includes io1.string, "[BCX] Hello"
+      assert_includes io2.string, "[BCX] Hello"
+    end
+
+    test "#tagged with a block yields once and applies the tags to every tagging logger" do
+      io1, io2 = StringIO.new, StringIO.new
+      logger = BroadcastLogger.new(
+        ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new(io1)),
+        ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new(io2))
+      )
+
+      yielded = 0
+      logger.tagged("BCX") do |log|
+        yielded += 1
+        log.info("Hello")
+      end
+
+      assert_equal 1, yielded
+      assert_includes io1.string, "[BCX] Hello"
+      assert_includes io2.string, "[BCX] Hello"
+    end
+
+    test "#tagged pops the tags from every logger when the block raises" do
+      io1, io2 = StringIO.new, StringIO.new
+      logger = BroadcastLogger.new(
+        ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new(io1)),
+        ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new(io2))
+      )
+
+      assert_raises(RuntimeError) do
+        logger.tagged("BCX") { raise "boom" }
+      end
+
+      logger.info("After")
+      assert_not_includes io1.string, "[BCX] After"
+      assert_not_includes io2.string, "[BCX] After"
+    end
+
+    test "#tagged keeps broadcasting to loggers that do not support tagging" do
+      io = StringIO.new
+      plain = FakeLogger.new
+      logger = BroadcastLogger.new(ActiveSupport::TaggedLogging.new(ActiveSupport::Logger.new(io)), plain)
+
+      logger.tagged("BCX").info("Hello")
+
+      assert_includes io.string, "[BCX] Hello"
+      assert_equal [::Logger::INFO, "Hello", nil], plain.adds.first
     end
 
     class CustomLogger

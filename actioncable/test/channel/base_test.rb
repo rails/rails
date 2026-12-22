@@ -2,7 +2,7 @@
 
 require "test_helper"
 require "minitest/mock"
-require "stubs/test_connection"
+require "stubs/test_socket"
 require "stubs/room"
 
 class ActionCable::Channel::BaseTest < ActionCable::TestCase
@@ -63,6 +63,10 @@ class ActionCable::Channel::BaseTest < ActionCable::TestCase
       @subscribed
     end
 
+    def after_subscribed_ran?
+      @after_subscribed_ran
+    end
+
     def get_latest
       transmit({ data: "latest" })
     end
@@ -87,7 +91,7 @@ class ActionCable::Channel::BaseTest < ActionCable::TestCase
 
   setup do
     @user = User.new "lifo"
-    @connection = TestConnection.new(@user)
+    @connection = TestSocket.new(@user)
     @channel = ChatChannel.new @connection, "{id: 1}", id: 1
   end
 
@@ -198,7 +202,7 @@ class ActionCable::Channel::BaseTest < ActionCable::TestCase
   end
 
   test "actions available on Channel" do
-    available_actions = %w(room last_action subscribed unsubscribed toggle_subscribed leave speak subscribed? get_latest receive chatters topic error_action).to_set
+    available_actions = %w(room last_action subscribed unsubscribed toggle_subscribed leave speak subscribed? after_subscribed_ran? get_latest receive chatters topic error_action).to_set
     assert_equal available_actions, ChatChannel.action_methods
   end
 
@@ -233,15 +237,47 @@ class ActionCable::Channel::BaseTest < ActionCable::TestCase
   test "notification for transmit_subscription_confirmation" do
     expected_payload = { channel_class: "ActionCable::Channel::BaseTest::ChatChannel", identifier: "{id: 1}" }
 
-    @channel.subscribe_to_channel
-
     assert_notifications_count("transmit_subscription_confirmation.action_cable", 1) do
       assert_notification("transmit_subscription_confirmation.action_cable", expected_payload) do
-        @channel.stub(:subscription_confirmation_sent?, false) do
-          @channel.send(:transmit_subscription_confirmation)
-        end
+        @channel.send(:transmit_subscription_confirmation)
       end
     end
+  end
+
+  test "subscription confirmation is sent once when a stream ends a new deferral while it is being sent" do
+    sending = Concurrent::CountDownLatch.new
+    finish_sending = Concurrent::CountDownLatch.new
+    confirmations = Concurrent::AtomicFixnum.new
+
+    @connection.define_singleton_method(:transmit) do |message|
+      if message[:type] == "confirm_subscription" && confirmations.increment == 1
+        sending.count_down
+        finish_sending.wait(5)
+      end
+      super(message)
+    end
+
+    @channel.send(:defer_subscription_confirmation!) # stream_from in #subscribed
+    @channel.send(:ensure_confirmation_sent)         # end of #subscribe_to_channel
+
+    # The stream's pubsub callback starts sending the confirmation on another thread.
+    first = Thread.new { @channel.send(:ensure_confirmation_sent) }
+    assert sending.wait(5), "confirmation was not sent"
+
+    # An action streams from another broadcasting, and its callback runs meanwhile.
+    @channel.send(:defer_subscription_confirmation!)
+    @channel.send(:ensure_confirmation_sent)
+    assert_equal 1, confirmations.value, "confirmation sent again while the first was still being sent"
+    assert_not @channel.send(:subscription_confirmation_sent?), "confirmation reported as sent before it was written"
+
+    finish_sending.count_down
+    first.join
+
+    assert_equal 1, confirmations.value
+    assert_predicate @channel, :subscription_confirmation_sent?
+  ensure
+    finish_sending&.count_down
+    first&.join
   end
 
   test "notification for transmit_subscription_rejection" do
@@ -257,6 +293,17 @@ class ActionCable::Channel::BaseTest < ActionCable::TestCase
   test "behaves like rescuable" do
     @channel.perform_action "action" => :error_action
     assert_equal [ :error_action ], @channel.last_action
+  end
+
+  class RejectBeforeSubscribeChannel < ChatChannel
+    before_subscribe { reject }
+  end
+
+  test "#reject in before_subscribe" do
+    channel = RejectBeforeSubscribeChannel.new @connection, "{id: 1}", id: 1
+    channel.subscribe_to_channel
+    assert_nil channel.room
+    assert_not channel.subscribed?
   end
 
   private

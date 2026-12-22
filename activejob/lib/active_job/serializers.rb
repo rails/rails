@@ -1,9 +1,10 @@
 # frozen_string_literal: true
 
 module ActiveJob
-  # = Active Job \Serializers
+  # Active Job \Serializers
+  # =======================
   #
-  # The +ActiveJob::Serializers+ module is used to store a list of known serializers
+  # The `ActiveJob::Serializers` module is used to store a list of known serializers
   # and to add new ones. It also has helpers to serialize/deserialize objects.
   module Serializers # :nodoc:
     extend ActiveSupport::Autoload
@@ -36,9 +37,9 @@ module ActiveJob
 
       # Returns deserialized object.
       # Will look up through all known serializers.
-      # If no serializer found will raise <tt>ArgumentError</tt>.
+      # If no serializer found will raise `ArgumentError`.
       def deserialize(argument)
-        serializer_name = argument[Arguments::OBJECT_SERIALIZER_KEY]
+        serializer_name = argument[OBJECT_SERIALIZER_KEY]
         raise ArgumentError, "Serializer name is not present in the argument: #{argument.inspect}" unless serializer_name
 
         serializer = serializer_name.safe_constantize
@@ -51,50 +52,48 @@ module ActiveJob
       attr_reader :serializers
 
       def serializers=(serializers)
-        @serializers = serializers
-        index_serializers
+        @serializers_index.clear
+        @serializers = Set.new
+        add_new_serializers(serializers)
       end
 
       # Adds new serializers to a list of known serializers.
       def add_serializers(*new_serializers)
         new_serializers = new_serializers.flatten
-        new_serializers.map! do |s|
-          if s.is_a?(Class) && s < ObjectSerializer
-            s.instance
-          else
-            s
-          end
-        end
+        add_new_serializers(new_serializers)
+      end
 
-        @serializers += new_serializers
-        index_serializers
-        @serializers
+      def make_shareable! # :nodoc:
+        require "active_job/arguments"
+
+        ActiveSupport::Ractors.try_make_shareable(@serializers)
+        ActiveSupport::Ractors.try_make_shareable(@serializers_index)
       end
 
       private
-        def index_serializers
-          @serializers_index.clear
-          serializers.each do |s|
-            if s.respond_to?(:klass)
-              @serializers_index[s.klass] = s
-            elsif s.respond_to?(:klass, true)
-              klass = s.send(:klass)
-              ActiveJob.deprecator.warn(<<~MSG.squish)
-                #{s.class.name}#klass method should be public.
-                This will raise an error in Rails 8.2.
-              MSG
-              @serializers_index[klass] = s
+        def add_new_serializers(new_serializers)
+          new_serializers.map! do |s|
+            if s.is_a?(Class) && s < ObjectSerializer
+              s.instance
             else
-              ActiveJob.deprecator.warn(
-                <<~MSG.squish
-                  #{s.class.name} should implement a public #klass method.
-                  This will raise an error in Rails 8.2.
-                MSG
-              )
+              s
             end
           end
+
+          new_serializers.each do |s|
+            unless s.respond_to?(:klass)
+              raise NotImplementedError, "#{s.class.name} should implement a public #klass method"
+            end
+          end
+
+          @serializers += new_serializers
+          new_serializers.each { |s| @serializers_index[s.klass] = s }
+          @serializers
         end
     end
+
+    # :nodoc:
+    OBJECT_SERIALIZER_KEY = "_aj_serialized"
 
     add_serializers SymbolSerializer.instance,
       DurationSerializer.instance,

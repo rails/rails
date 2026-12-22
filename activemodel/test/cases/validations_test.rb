@@ -21,7 +21,7 @@ class ValidationsTest < ActiveModel::TestCase
   def test_single_field_validation
     r = Reply.new
     r.title = "There's no content!"
-    assert_predicate r, :invalid?, "A reply without content should be invalid"
+    assert_true r.invalid?, "A reply without content should be invalid"
     assert r.after_validation_performed, "after_validation callback should be called"
 
     r.content = "Messa content!"
@@ -32,7 +32,7 @@ class ValidationsTest < ActiveModel::TestCase
   def test_single_attr_validation_and_error_msg
     r = Reply.new
     r.title = "There's no content!"
-    assert_predicate r, :invalid?
+    assert_true r.invalid?
     assert_predicate r.errors[:content], :any?, "A reply without content should mark that attribute as invalid"
     assert_equal ["is Empty"], r.errors["content"], "A reply without content should contain an error"
     assert_equal 1, r.errors.count
@@ -40,7 +40,7 @@ class ValidationsTest < ActiveModel::TestCase
 
   def test_double_attr_validation_and_error_msg
     r = Reply.new
-    assert_predicate r, :invalid?
+    assert_true r.invalid?
 
     assert_predicate r.errors[:title], :any?, "A reply without title should mark that attribute as invalid"
     assert_equal ["is Empty"], r.errors["title"], "A reply without title should contain an error"
@@ -101,6 +101,22 @@ class ValidationsTest < ActiveModel::TestCase
     assert_equal 2, r.errors.count
   end
 
+  def test_errors_on_custom_attribute
+    r = Reply.new
+
+    r.errors.add(:foo_bar, "is invalid")
+
+    assert_equal ["Foo bar is invalid"], r.errors.full_messages
+  end
+
+  def test_errors_on_custom_attribute_with_symbol_message
+    r = Reply.new
+
+    r.errors.add(:foo_bar, :invalid)
+
+    assert_equal ["Foo bar is invalid"], r.errors.full_messages
+  end
+
   def test_errors_empty_after_errors_on_check
     t = Topic.new
     assert_empty t.errors[:id]
@@ -114,7 +130,7 @@ class ValidationsTest < ActiveModel::TestCase
       hits += 1
     end
     t = Topic.new("title" => "valid", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal 4, hits
     assert_equal %w(gotcha gotcha), t.errors[:title]
     assert_equal %w(gotcha gotcha), t.errors[:content]
@@ -127,7 +143,7 @@ class ValidationsTest < ActiveModel::TestCase
       hits += 1
     end
     t = CustomReader.new("title" => "valid", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal 4, hits
     assert_equal %w(gotcha gotcha), t.errors[:title]
     assert_equal %w(gotcha gotcha), t.errors[:content]
@@ -138,7 +154,7 @@ class ValidationsTest < ActiveModel::TestCase
   def test_validate_block
     Topic.validate { errors.add("title", "will never be valid") }
     t = Topic.new("title" => "Title", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["will never be valid"], t.errors["title"]
   end
@@ -146,7 +162,7 @@ class ValidationsTest < ActiveModel::TestCase
   def test_validate_block_with_params
     Topic.validate { |topic| topic.errors.add("title", "will never be valid") }
     t = Topic.new("title" => "Title", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["will never be valid"], t.errors["title"]
   end
@@ -212,7 +228,7 @@ class ValidationsTest < ActiveModel::TestCase
   def test_errors_to_json
     Topic.validates_presence_of %w(title content)
     t = Topic.new
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
 
     hash = {}
     hash[:title] = ["can't be blank"]
@@ -225,14 +241,14 @@ class ValidationsTest < ActiveModel::TestCase
     Topic.validates_length_of :title, minimum: 2
 
     t = Topic.new("title" => "")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal "can't be blank", t.errors["title"].first
     Topic.validates_presence_of :title, :author_name
     Topic.validate { errors.add("author_email_address", "will never be valid") }
     Topic.validates_length_of :title, :content, minimum: 2
 
     t = Topic.new title: ""
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
 
     assert_equal :title, key = t.errors.attribute_names[0]
     assert_equal "can't be blank", t.errors[key][0]
@@ -255,7 +271,7 @@ class ValidationsTest < ActiveModel::TestCase
     assert_nil t.author_name
 
     # If block should fire
-    assert t.invalid?(:update)
+    assert_true t.invalid?(:update)
     assert t.author_name == "bad"
   end
 
@@ -263,18 +279,18 @@ class ValidationsTest < ActiveModel::TestCase
     Topic.validates_presence_of :title
 
     t = Topic.new
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
 
     t.title = "Things are going to change"
-    assert_not_predicate t, :invalid?
+    assert_false t.invalid?
   end
 
   def test_validation_with_message_as_proc
     Topic.validates_presence_of(:title, message: proc { "no blanks here".upcase })
 
     t = Topic.new
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["NO BLANKS HERE"], t.errors[:title]
   end
 
@@ -324,7 +340,7 @@ class ValidationsTest < ActiveModel::TestCase
     Topic.validates :content, length: { minimum: 10 }
 
     topic = Topic.new
-    assert_predicate topic, :invalid?
+    assert_true topic.invalid?
     assert_equal 3, topic.errors.size
 
     topic.title = "Some Title"
@@ -352,6 +368,18 @@ class ValidationsTest < ActiveModel::TestCase
     assert_raise(ActiveModel::ValidationError) do
       Topic.new.validate!
     end
+  end
+
+  def test_validate_with_bang_exposes_model_and_message
+    Topic.validates :title, presence: true
+
+    topic = Topic.new
+    error = assert_raise(ActiveModel::ValidationError) do
+      topic.validate!
+    end
+
+    assert_same topic, error.model
+    assert_equal "Validation failed: Title can't be blank", error.message
   end
 
   def test_validate_with_bang_and_context
@@ -432,11 +460,11 @@ class ValidationsTest < ActiveModel::TestCase
 
     duped = topic.dup
     duped.title = nil
-    assert_predicate duped, :invalid?
+    assert_true duped.invalid?
 
     topic.title = nil
     duped.title = "Mathematics"
-    assert_predicate topic, :invalid?
+    assert_true topic.invalid?
     assert_predicate duped, :valid?
   end
 
@@ -444,7 +472,7 @@ class ValidationsTest < ActiveModel::TestCase
     Topic.validates_presence_of(:title, message: proc { |record| "You have failed me for the last time, #{record.author_name}." })
 
     t = Topic.new(author_name: "Admiral")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["You have failed me for the last time, Admiral."], t.errors[:title]
   end
 
@@ -452,7 +480,7 @@ class ValidationsTest < ActiveModel::TestCase
     Topic.validates_presence_of(:title, message: proc { |record, data| "#{data[:attribute]} is missing. You have failed me for the last time, #{record.author_name}." })
 
     t = Topic.new(author_name: "Admiral")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["Title is missing. You have failed me for the last time, Admiral."], t.errors[:title]
   end
 
@@ -470,8 +498,11 @@ class ValidationsTest < ActiveModel::TestCase
     topic.validate
 
     assert_equal ["can't be blank"], topic.errors[:title]
+    assert topic.errors.added?(:title, :blank)
+    assert_equal({ title: [{ error: :blank }] }, topic.errors.details)
 
     assert topic.validate(:custom_context)
+    assert_empty topic.errors
   end
 
   def test_validations_some_with_except

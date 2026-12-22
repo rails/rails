@@ -5,6 +5,8 @@ require "cases/helper"
 module ActiveRecord
   class Migration
     class ChangeSchemaTest < ActiveRecord::TestCase
+      skip_under_ractor_proxy
+
       attr_reader :connection, :table_name
 
       def setup
@@ -70,9 +72,9 @@ module ActiveRecord
         five = columns.detect { |c| c.name == "five" } unless mysql
 
         assert_equal "hello", one.default
-        assert_equal true, two.fetch_cast_type(connection).deserialize(two.default)
-        assert_equal false, three.fetch_cast_type(connection).deserialize(three.default)
-        assert_equal 1, four.default
+        assert_true two.cast_type.deserialize(two.default)
+        assert_false three.cast_type.deserialize(three.default)
+        assert_equal "1", four.default
         assert_equal "hello", five.default unless mysql
       end
 
@@ -357,40 +359,40 @@ module ActiveRecord
         person_klass.lease_connection.add_column "testings", "wealth", :integer, null: false, default: 99
         person_klass.reset_column_information
         assert_equal 99, person_klass.column_defaults["wealth"]
-        assert_equal false, person_klass.columns_hash["wealth"].null
+        assert_false person_klass.columns_hash["wealth"].null
         assert_nothing_raised { person_klass.lease_connection.execute("insert into testings (title) values ('tester')") }
 
         # change column default to see that column doesn't lose its not null definition
         person_klass.lease_connection.change_column_default "testings", "wealth", 100
         person_klass.reset_column_information
         assert_equal 100, person_klass.column_defaults["wealth"]
-        assert_equal false, person_klass.columns_hash["wealth"].null
+        assert_false person_klass.columns_hash["wealth"].null
 
         # rename column to see that column doesn't lose its not null and/or default definition
         person_klass.lease_connection.rename_column "testings", "wealth", "money"
         person_klass.reset_column_information
         assert_nil person_klass.columns_hash["wealth"]
         assert_equal 100, person_klass.column_defaults["money"]
-        assert_equal false, person_klass.columns_hash["money"].null
+        assert_false person_klass.columns_hash["money"].null
 
         # change column
         person_klass.lease_connection.change_column "testings", "money", :integer, null: false, default: 1000
         person_klass.reset_column_information
         assert_equal 1000, person_klass.column_defaults["money"]
-        assert_equal false, person_klass.columns_hash["money"].null
+        assert_false person_klass.columns_hash["money"].null
 
         # change column, make it nullable and clear default
         person_klass.lease_connection.change_column "testings", "money", :integer, null: true, default: nil
         person_klass.reset_column_information
         assert_nil person_klass.columns_hash["money"].default
-        assert_equal true, person_klass.columns_hash["money"].null
+        assert_true person_klass.columns_hash["money"].null
 
         # change_column_null, make it not nullable and set null values to a default value
         person_klass.lease_connection.execute("UPDATE testings SET money = NULL")
         person_klass.lease_connection.change_column_null "testings", "money", false, 2000
         person_klass.reset_column_information
         assert_nil person_klass.columns_hash["money"].default
-        assert_equal false, person_klass.columns_hash["money"].null
+        assert_false person_klass.columns_hash["money"].null
         assert_equal 2000, connection.select_values("SELECT money FROM testings").first.to_i
       end
 
@@ -403,7 +405,7 @@ module ActiveRecord
           end
           notnull_migration.new.suppress_messages do
             notnull_migration.migrate(:up)
-            assert_equal false, connection.columns(:testings).find { |c| c.name == "foo" }.null
+            assert_false connection.columns(:testings).find { |c| c.name == "foo" }.null
             notnull_migration.migrate(:down)
             assert connection.columns(:testings).find { |c| c.name == "foo" }.null
           end
@@ -415,8 +417,8 @@ module ActiveRecord
           t.column :foo, :string
         end
 
-        assert connection.column_exists?(:testings, :foo)
-        assert_not connection.column_exists?(:testings, :bar)
+        assert_true connection.column_exists?(:testings, :foo)
+        assert_false connection.column_exists?(:testings, :bar)
       end
 
       def test_column_exists_with_type
@@ -425,11 +427,11 @@ module ActiveRecord
           t.column :bar, :decimal, precision: 8, scale: 2
         end
 
-        assert connection.column_exists?(:testings, :foo, :string)
-        assert_not connection.column_exists?(:testings, :foo, :integer)
+        assert_true connection.column_exists?(:testings, :foo, :string)
+        assert_false connection.column_exists?(:testings, :foo, :integer)
 
-        assert connection.column_exists?(:testings, :bar, :decimal)
-        assert_not connection.column_exists?(:testings, :bar, :integer)
+        assert_true connection.column_exists?(:testings, :bar, :decimal)
+        assert_false connection.column_exists?(:testings, :bar, :integer)
       end
 
       def test_column_exists_with_definition
@@ -440,14 +442,14 @@ module ActiveRecord
           t.column :taggable_type, :string, default: "Photo"
         end
 
-        assert connection.column_exists?(:testings, :foo, :string, limit: 100)
-        assert_not connection.column_exists?(:testings, :foo, :string, limit: nil)
-        assert connection.column_exists?(:testings, :bar, :decimal, precision: 8, scale: 2)
-        assert_not connection.column_exists?(:testings, :bar, :decimal, precision: nil, scale: nil)
-        assert connection.column_exists?(:testings, :taggable_id, :integer, null: false)
-        assert_not connection.column_exists?(:testings, :taggable_id, :integer, null: true)
-        assert connection.column_exists?(:testings, :taggable_type, :string, default: "Photo")
-        assert_not connection.column_exists?(:testings, :taggable_type, :string, default: nil)
+        assert_true connection.column_exists?(:testings, :foo, :string, limit: 100)
+        assert_false connection.column_exists?(:testings, :foo, :string, limit: nil)
+        assert_true connection.column_exists?(:testings, :bar, :decimal, precision: 8, scale: 2)
+        assert_false connection.column_exists?(:testings, :bar, :decimal, precision: nil, scale: nil)
+        assert_true connection.column_exists?(:testings, :taggable_id, :integer, null: false)
+        assert_false connection.column_exists?(:testings, :taggable_id, :integer, null: true)
+        assert_true connection.column_exists?(:testings, :taggable_type, :string, default: "Photo")
+        assert_false connection.column_exists?(:testings, :taggable_type, :string, default: nil)
       end
 
       def test_column_exists_on_table_with_no_options_parameter_supplied
@@ -455,8 +457,8 @@ module ActiveRecord
           t.string :foo
         end
         connection.change_table :testings do |t|
-          assert t.column_exists?(:foo)
-          assert_not (t.column_exists?(:bar))
+          assert_true t.column_exists?(:foo)
+          assert_false t.column_exists?(:bar)
         end
       end
 
@@ -485,6 +487,30 @@ module ActiveRecord
         assert_nothing_raised { connection.drop_table(:nonexistent, :nonexistent_sobrinho, if_exists: true) }
       end
 
+      if current_adapter?(:PostgreSQLAdapter)
+        def test_create_table_uses_batched_statements
+          connection.create_table :testings do |t|
+            t.column :foo, :string
+          end
+
+          assert_queries_count(1, include_schema: true) do
+            connection.create_table :testings, comment: "This is a table", force: true do |t|
+              t.column :foo, :string, comment: "This is a column"
+              t.column :bar, :string
+              t.index :foo, comment: "This is an index"
+              t.index :bar
+            end
+          end
+
+          assert connection.table_exists?(:testings)
+          assert_true connection.index_exists?(:testings, :foo)
+          assert_true connection.index_exists?(:testings, :bar)
+          assert_equal "This is a table", connection.table_comment(:testings)
+          assert_equal "This is a column", connection.columns(:testings).find { |c| c.name == "foo" }.comment
+          assert_equal "This is an index", connection.indexes(:testings).find { |i| i.columns == ["foo"] }.comment
+        end
+      end
+
       private
         def testing_table_with_only_foo_attribute
           connection.create_table :testings, id: false do |t|
@@ -497,6 +523,8 @@ module ActiveRecord
 
     if ActiveRecord::Base.lease_connection.supports_foreign_keys?
       class ChangeSchemaWithDependentObjectsTest < ActiveRecord::TestCase
+        skip_under_ractor_proxy
+
         self.use_transactional_tests = false
 
         setup do

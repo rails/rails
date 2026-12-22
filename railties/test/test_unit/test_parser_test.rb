@@ -45,6 +45,12 @@ class TestParserTestFixture < ActiveSupport::TestCase
   end
 
   my_testing_alias("method_alias") { assert true }
+
+  test "declarative w/ a method call in the #{"NAME".downcase}" do
+    assert true
+
+    assert true
+  end
 end
 
 class TestParserTest < ActiveSupport::TestCase
@@ -66,6 +72,7 @@ class TestParserTest < ActiveSupport::TestCase
       [:test_declarative_oneline_do, __FILE__, 35..35],
       [:"test_declarative_multiline_w/_braces", __FILE__, 37..40],
       [:"test_method_alias", __FILE__, 47..47],
+      [:"test_declarative_w/_a_method_call_in_the_name", __FILE__, 49..53],
     ]
 
     assert_equal expected, actual

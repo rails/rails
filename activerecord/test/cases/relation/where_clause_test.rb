@@ -60,7 +60,7 @@ class ActiveRecord::Relation
     end
 
     test "merge allows for columns with the same name from different tables" do
-      table2 = Arel::Table.new("table2")
+      table2 = Arel::Table.new(name: "table2")
       a = WhereClause.new(
         [table["id"].eq(bind_param(1)), table2["id"].eq(bind_param(2))],
       )
@@ -104,6 +104,25 @@ class ActiveRecord::Relation
     test "a clause knows if it is empty" do
       assert_empty WhereClause.empty
       assert_not_empty WhereClause.new([Arel.sql("anything")])
+    end
+
+    test "contradiction? recognizes empty IN and unboundable predicates through grouping" do
+      unboundable = ActiveRecord::Relation::QueryAttribute.new("id", 2**100, ActiveRecord::Type::Integer.new)
+
+      [table["id"].in([]), table["id"].eq(unboundable)].each do |predicate|
+        assert_predicate WhereClause.new([predicate]), :contradiction?
+
+        2.times do
+          predicate = Arel::Nodes::Grouping.new(predicate)
+          assert_predicate WhereClause.new([predicate]), :contradiction?
+        end
+      end
+    end
+
+    test "contradiction? does not mistake a grouped satisfiable alternative for a contradiction" do
+      predicate = table["id"].in([]).or(table["id"].eq(1))
+
+      assert_not_predicate WhereClause.new([Arel::Nodes::Grouping.new(predicate)]), :contradiction?
     end
 
     test "invert cannot handle nil" do
@@ -200,6 +219,14 @@ class ActiveRecord::Relation
       assert_equal expected, where_clause.ast
     end
 
+    test "ast of a single predicate" do
+      predicate = table["id"].in([1, 2, 3])
+
+      assert_same predicate, WhereClause.new([predicate]).ast
+      assert_equal Arel::Nodes::Grouping.new(Arel.sql("foo = bar")), WhereClause.new([Arel.sql("foo = bar")]).ast
+      assert_equal Arel::Nodes::And.new([]), WhereClause.new([""]).ast
+    end
+
     test "ast removes any empty strings" do
       where_clause = WhereClause.new([table["id"].in([1, 2, 3])])
       where_clause_with_empty = WhereClause.new([table["id"].in([1, 2, 3]), Arel.sql("")])
@@ -285,9 +312,39 @@ class ActiveRecord::Relation
       assert_equal expected, h
     end
 
+    test "to_h for a table skips equalities on expressions" do
+      where_clause = WhereClause.new([table["name"].lower.eq("sean"), table["id"].eq(1)])
+
+      assert_equal({ "id" => 1 }, where_clause.to_h(table.name))
+    end
+
+    test "references_other_tables?" do
+      other_table = Arel::Table.new(name: "other")
+
+      assert_not WhereClause.empty.references_other_tables?(table)
+      assert_not WhereClause.new([""]).references_other_tables?(table)
+      assert_not WhereClause.new([table["id"].eq(bind_param(1))]).references_other_tables?(table)
+      assert WhereClause.new([other_table["id"].eq(bind_param(1))]).references_other_tables?(table)
+      assert WhereClause.new([table["id"].eq(bind_param(1)), Arel.sql("other.id = 1")]).references_other_tables?(table)
+    end
+
+    test "partition_by_table" do
+      own = table["id"].eq(bind_param(1))
+      other = Arel::Table.new(name: "other")["id"].eq(bind_param(2))
+
+      where_clause = WhereClause.new([own])
+      own_clause, others_clause = where_clause.partition_by_table(table)
+      assert_same where_clause, own_clause
+      assert_same WhereClause.empty, others_clause
+
+      own_clause, others_clause = WhereClause.new([own, other]).partition_by_table(table)
+      assert_equal WhereClause.new([own]), own_clause
+      assert_equal WhereClause.new([other]), others_clause
+    end
+
     private
       def table
-        Arel::Table.new("table")
+        Arel::Table.new(name: "table")
       end
 
       def bind_param(value)

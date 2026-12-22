@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 module ActionView
-  # = Action View \TemplatePath
+  # Action View \TemplatePath
+  # =========================
   #
   # Represents a template path within ActionView's lookup and rendering system,
   # like "users/show"
@@ -44,6 +45,7 @@ module ActionView
       new name, prefix, partial, virtual(name, prefix, partial)
     end
 
+    #: (String, String, boolish, String) -> void
     def initialize(name, prefix, partial, virtual)
       @name    = name
       @prefix  = prefix

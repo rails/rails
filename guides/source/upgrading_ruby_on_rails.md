@@ -20,9 +20,10 @@ The best way to be sure that your application still works after upgrading is to 
 
 Rails generally stays close to the latest released Ruby version when it's released:
 
-* Rails 8.0 requires Ruby 3.2.0 or newer.
+* Rails 8.2 requires Ruby 3.3.5 or newer.
+* Rails 8.0 and 8.1 require Ruby 3.2.0 or newer.
 * Rails 7.2 requires Ruby 3.1.0 or newer.
-* Rails 7.0 and 7.1 requires Ruby 2.7.0 or newer.
+* Rails 7.0 and 7.1 require Ruby 2.7.0 or newer.
 * Rails 6 requires Ruby 2.5.0 or newer.
 * Rails 5 requires Ruby 2.2.2 or newer.
 
@@ -77,14 +78,356 @@ The new Rails version might have different configuration defaults than the previ
 
 To allow you to upgrade to new defaults one by one, the update task has created a file `config/initializers/new_framework_defaults_X_Y.rb` (with the desired Rails version in the filename). You should enable the new configuration defaults by uncommenting them in the file; this can be done gradually over several deployments. Once your application is ready to run with new defaults, you can remove this file and flip the `config.load_defaults` value.
 
+Upgrading from Rails 8.1 to Rails 8.2
+-------------------------------------
+
+For more information on changes made to Rails 8.2 please see the [release notes](8_2_release_notes.html).
+
+### HTML+ERB templates compile through Herb
+
+With the 8.2 framework defaults, ERB templates with the HTML format compile through [Herb](https://github.com/marcoroth/herb), an ERB implementation that parses HTML+ERB. Valid templates render the same output as before. Templates with structural problems, such as an unclosed tag, now fail to compile and report the problem with its template location. All other template formats keep compiling through [Erubi](https://github.com/jeremyevans/erubi).
+
+Run `bin/rails herb:check` to find the templates that fail to compile through Herb. When it reports none, the application is ready for the new default.
+
+To upgrade without migrating your templates right away, keep compiling HTML templates through Erubi:
+
+```ruby
+Rails.application.config.action_view.erb_implementation = :erubi
+```
+
+Applications with a custom ERB implementation should set it through `config.action_view.erb_implementation`, since the framework default replaces an `ActionView::Base.erb_implementation` assignment made in an initializer.
+
+### JSON responses are no longer HTML-escaped
+
+`render json:` no longer escapes HTML entities and the Unicode characters `U+2028` and `U+2029` in the JSON document,
+which was the behavior for applications that did not load the Rails 8.1 framework defaults.
+`config.action_controller.escape_json_responses` has no effect, and setting it to `true` is deprecated.
+
+If you embed a JSON response in a `<script>` tag in HTML, pass the `:escape` option where needed:
+
+```ruby
+render json: @post, escape: true
+```
+
+### `:controller` and `:action` may no longer be used as dynamic route segments
+
+Routes such as the "default route" that older applications still carry in
+`config/routes.rb` picked the controller and the action out of the URL at request
+time:
+
+```ruby
+Rails.application.routes.draw do
+  get ":controller(/:action(/:id))"
+end
+```
+
+This has been deprecated since Rails 5.0 and now raises an `ArgumentError` when the
+route is drawn. Replace such a route with the routes your application actually
+serves:
+
+```ruby
+Rails.application.routes.draw do
+  get "photos", to: "photos#index"
+  get "photos/:id", to: "photos#show"
+end
+```
+
+`bin/rails routes` lists what an application currently exposes, and
+`bin/rails unused_routes` reports routes that no longer point at an action, which
+helps when converting a catch-all into explicit routes.
+
+Passing a controller class without an action relied on the same mechanism, so the
+action now has to be given explicitly:
+
+```ruby
+# Before
+get ":action", to: PhotosController
+
+# After
+get "show", to: PhotosController, action: "show"
+```
+
+A `Regexp` for `:controller` or `:action` is rejected for the same reason:
+`get "photos", controller: /photos/, action: "index"` now raises rather than drawing
+a route that can never match.
+
+### Routes to missing controllers are logged on boot when eager loading
+
+When `config.eager_load` is enabled (the default in production), Rails now
+resolves the controller of every route once the routes are loaded, and logs a
+warning naming each route whose controller does not exist. Such routes used to
+go unnoticed until a request matched them. Check the boot log for
+`references a missing controller` and fix or remove the routes it lists.
+
+### `Rack::Sendfile` is omitted when `x_sendfile_header` is unset
+
+The default middleware stack now includes `Rack::Sendfile` only when
+`config.action_dispatch.x_sendfile_header` is configured. When it is unset, code
+that positions middleware relative to `Rack::Sendfile`, such as
+`config.middleware.insert_before Rack::Sendfile, Rack::ContentLength`, raises
+`No such middleware to insert before: Rack::Sendfile` on boot.
+
+To keep sending files through the web server, configure the header your server
+expects:
+
+```ruby
+config.action_dispatch.x_sendfile_header = "X-Sendfile" # or "X-Accel-Redirect" for NGINX
+```
+
+If your middleware doesn't depend on `Rack::Sendfile`, insert it relative to
+another middleware, for example `ActionDispatch::Executor`, which is always in
+the default stack. Choose the insertion point by which requests your middleware
+needs to see: `ActionDispatch::Executor` comes after `ActionDispatch::Static`,
+so a middleware inserted before it no longer wraps static file responses.
+
+```ruby
+config.middleware.insert_before ActionDispatch::Executor, Rack::ContentLength
+```
+
+### Action Mailer no longer loads Active Job
+
+`require "action_mailer/railtie"` used to load the Active Job railtie too. It no
+longer does, so an application that lists its frameworks in `config/application.rb`
+and requires `action_mailer/railtie` without `active_job/railtie` no longer has
+`config.active_job`: setting it raises a `NoMethodError` on boot, and
+`deliver_later` enqueues to Active Job's default adapter. Require the Active Job
+railtie explicitly:
+
+```ruby
+require "active_job/railtie"
+require "action_mailer/railtie"
+```
+
+Applications that require `rails/all` are not affected.
+
+### Enums declared with an Array store names on string columns
+
+With `config.active_record.enum_array_uses_column_type`, the default for new
+applications, an enum declared with an Array on a string, text or database enum
+column stores the names of its values instead of their positions:
+
+```ruby
+class Book < ActiveRecord::Base
+  enum :cover, [:hard, :soft] # `cover` is a string column
+end
+
+Book.create!(cover: :soft)
+# Before: stores "1"
+# After:  stores "soft"
+```
+
+Before, these enums stored "0", "1", ... and read them back as `nil`.
+Integer columns and enums declared with a Hash are not affected.
+
+The option applies to all enums at once, and a deprecation warning names each
+one it changes. A Hash pins one enum to either behavior whatever the option is,
+so the enums can be moved one at a time. For each of them, either keep the
+positions:
+
+```ruby
+enum :cover, { hard: 0, soft: 1 }
+```
+
+Or update its rows and store the names. While the enum stores positions, its
+type turns `cover: "hard"` back into `"0"`, so update the column with SQL:
+
+```ruby
+Book.where(cover: "0").update_all("cover = 'hard'")
+Book.where(cover: "1").update_all("cover = 'soft'")
+```
+
+```ruby
+enum :cover, { hard: "hard", soft: "soft" }
+```
+
+Once no warning is left, enable the option, and the enums storing names can go
+back to `enum :cover, [:hard, :soft]`.
+
+### `default_url_options` is frozen by default
+
+`default_url_options` is now a frozen empty Hash in integration tests and any
+class that includes `Rails.application.routes.url_helpers`, and in controllers
+and mailers unless the application configures them. Code that changes it in
+place raises:
+
+```ruby
+ActionMailer::Base.default_url_options[:host] = "example.com"
+# => FrozenError: can't modify frozen Hash: {}
+```
+
+Configure the options, assign a new Hash, or override the
+`default_url_options` method instead:
+
+```ruby
+# config/environments/production.rb
+config.action_mailer.default_url_options = { host: "example.com" }
+config.action_controller.default_url_options = { host: "example.com" }
+
+# or at runtime
+ActionMailer::Base.default_url_options = { host: "example.com" }
+
+# app/mailers/application_mailer.rb
+class ApplicationMailer < ActionMailer::Base
+  def default_url_options
+    { host: "example.com" }
+  end
+end
+```
+
+`Rails.application.routes.default_url_options` is not affected.
+
+### The old Active Record 6.1 marshalling format was removed.
+
+If your application still sets `active_record.marshalling_format_version = 6.1`, which may
+be done by not calling `config.load_defaults` or calling it with a version older or equal to `6.1`,
+you MUST opt-in to the newer `7.1` marshal format before upgrading, and ensure all caches were
+either flushed or upgraded.
+
+### Loading fixtures on PostgreSQL 18.4+ acquires more locks
+
+On PostgreSQL 18.4 and later, Active Record turns off foreign key checks while it
+loads fixtures or empties tables through `truncate_tables` by switching enforced
+foreign keys on tables whose owner the connection can use, in the current
+schemas, to `NOT ENFORCED` and back, instead of disabling triggers. This no longer
+requires a superuser, but switching off drops the constraint triggers and
+switching back recreates them, and the locks this takes on the triggers,
+constraints, tables and indexes are held until the transaction ends. That can
+be substantially more locks than disabling triggers took.
+
+PostgreSQL keeps object locks in one server-wide shared table. Its capacity
+depends on `max_locks_per_transaction` (64 by default), the configured number of
+server processes (mostly `max_connections`) and prepared transactions.
+Concurrent fixture loading by parallel test workers can exhaust this shared lock
+table, causing intermittent failures such as:
+
+```
+PG::OutOfMemory: ERROR:  out of shared memory
+HINT:  You might need to increase "max_locks_per_transaction".
+```
+
+If fixture loading fails with this error, increase the setting on the
+PostgreSQL server that runs the tests, for example in `postgresql.conf`, and
+restart the server:
+
+```
+max_locks_per_transaction = 256
+```
+
+The value you need depends on your schema, mostly its number of foreign keys,
+and on the number of test workers that load fixtures at the same time.
+
+### PostgreSQL integer primary keys are identity columns
+
+On PostgreSQL, migrations written for Rails 8.2 create integer primary keys as
+`GENERATED BY DEFAULT AS IDENTITY` columns instead of `bigserial` ones.
+Migrations written for Rails 8.1 or older, and `schema.rb` files that declare
+those versions, keep creating `serial` primary keys. Existing primary keys are
+not converted.
+
+Since a `bigserial` primary key is no longer the default, the next schema dump
+adds `id: :bigserial` to existing tables in `db/schema.rb`:
+
+```ruby
+create_table "posts", id: :bigserial, force: :cascade do |t|
+  # ...
+end
+```
+
+This is expected: it keeps the tables as they are when the schema is loaded.
+
+### The negative scopes for enums now include records with `nil` values.
+
+Active Record negative scopes for enums now include records with `nil` values.
+
+```ruby
+class Book < ApplicationRecord
+  enum :status, [:proposed, :written, :published]
+end
+
+book1 = Book.create!(status: :published)
+book2 = Book.create!(status: :written)
+book3 = Book.create!(status: nil)
+
+# Before
+
+Book.not_published # => [book2]
+
+# After
+
+Book.not_published # => [book2, book3]
+```
+
+### Upgrade Sidekiq to 8.0.3 or later
+
+The `sidekiq` adapter that Rails 8.1 deprecated has been removed, so the adapter
+now comes from the `sidekiq` gem. Older Sidekiq releases can fail to load it, and
+an application that sets
+
+```ruby
+config.active_job.queue_adapter = :sidekiq
+```
+
+then raises a `NameError` for `ActiveJob::QueueAdapters::SidekiqAdapter` during
+boot or when `ActiveJob::Base` loads. Tests configured to use `:test` can miss
+this failure. Some of these releases raise it even when another adapter is
+configured. The Sidekiq 7.3.3 or later that the Rails 8.1 deprecation message
+recommends isn't enough; Sidekiq 8.0.3 and later load the adapter correctly.
+
+Sidekiq must be required before Rails initializes, normally through Bundler.
+If its Gemfile entry uses `require: false`, require `"sidekiq"` in
+`config/application.rb` before initialization.
+
+### Custom Active Job serializers must define a public `klass` method
+
+Adding a custom Active Job serializer whose `klass` method is private or missing
+now raises `NotImplementedError` instead of printing a deprecation warning. The
+Rails 8.0 guide defined `klass` as a private method, so serializers written from
+it need to make the method public:
+
+```ruby
+class MoneySerializer < ActiveJob::Serializers::ObjectSerializer
+  # ...
+
+  def klass
+    Money
+  end
+end
+```
+
+### Bulk inserts on an association drop its unpersisted records
+
+`insert`, `insert_all`, `insert!`, `insert_all!`, `upsert` and `upsert_all` called on a
+collection association now always reset the association, as Rails 8.1 warned. Records
+built on the association but not saved yet are lost:
+
+```ruby
+author.books.build(title: "Draft")
+author.books.insert_all([{ title: "Published" }])
+author.books # => only the books in the database; "Draft" is gone
+```
+
+Save those records before the bulk call, or keep a reference to them.
+
+### Removed Active Record deprecations
+
+* `update_all` on a relation with `distinct`, `with` or `with_recursive` raises
+  `ActiveRecord::ActiveRecordError`, like `delete_all`. These were never part of the
+  generated query; remove them from the relation.
+* `config.active_record.raise_on_missing_required_finder_order_columns` is removed:
+  order dependent finder methods (e.g. `#first`, `#last`) called without `order` on a
+  model with no `implicit_order_column`, `query_constraints` or `primary_key` always
+  raise `ActiveRecord::MissingRequiredOrderError`. Remove the setting from your
+  configuration.
+* `ActiveRecord::Base.signed_id_verifier_secret` is removed. Configure
+  `Rails.application.message_verifiers` (or `ActiveRecord.message_verifiers`) with the
+  secret, or set `Model.signed_id_verifier` for a model-specific one.
+* `ActiveRecord::DatabaseConfigurations::HashConfig#pool` is removed; use
+  `#max_connections`. The `pool` key in `config/database.yml` keeps working.
+
 Upgrading from Rails 8.0 to Rails 8.1
 -------------------------------------
 
 For more information on changes made to Rails 8.1 please see the [release notes](8_1_release_notes.html).
-
-### The table columns inside `schema.rb` are now sorted alphabetically.
-
-Active Record now alphabetically sorts table columns in `schema.rb` by default, so dumps are consistent across machines and don’t flip-flop with migration order -- meaning fewer noisy diffs. `structure.sql` can still be leveraged to preserve exact column order. [See #53281 for more details on alphabetizing schema changes.](https://github.com/rails/rails/pull/53281)
 
 Upgrading from Rails 7.2 to Rails 8.0
 -------------------------------------
@@ -177,6 +520,14 @@ Failure to do so will cause Rails to generate a new secret key in the new file `
 This will invalidate all existing sessions/cookies in development and test environments, and also cause other signatures derived from `secret_key_base` to break, such as Active Storage/Action Text attachments.
 
 Production and other environments are not affected.
+
+### New ActiveSupport::Cache serialization format
+
+A new 7.1 cache format is available which includes an optimization for bare string values such as view fragments.
+
+The 7.1 cache format is used by default for new apps, and existing apps can enable the format by setting `config.load_defaults 7.1` or by setting `config.active_support.cache_format_version = 7.1` in `config/application.rb` or a `config/environments/*.rb` file.
+
+Cache entries written using the 6.1 or 7.0 cache formats can be read when using the 7.1 format. To perform a rolling deploy of a Rails 7.1 upgrade, wherein servers that have not yet been upgraded must be able to read caches from upgraded servers, leave the cache format unchanged on the first deploy, then enable the 7.1 cache format on a subsequent deploy.
 
 ### Autoloaded paths are no longer in $LOAD_PATH
 
@@ -422,7 +773,7 @@ versions, there are two scenarios to consider:
     config.active_record.encryption.hash_digest_class = OpenSSL::Digest::SHA1
     ```
 
-    If all of your data was encrypted non-deterministicly (the default unless `encrypts` is passed `deterministic: true`, you can instead configure SHA-256 for Active Record Encryption as in scenario 2 below and also allow columns previously encrypted with SHA-1 to be decrypted by setting:
+    If all of your data was encrypted non-deterministically (the default unless `encrypts` is passed `deterministic: true`, you can instead configure SHA-256 for Active Record Encryption as in scenario 2 below and also allow columns previously encrypted with SHA-1 to be decrypted by setting:
 
     ```ruby
     config.active_record.encryption.support_sha1_for_non_deterministic_encryption = true
@@ -456,7 +807,7 @@ config.active_record.encryption.support_sha1_for_non_deterministic_encryption = 
 
 The `config.action_dispatch.show_exceptions` configuration controls how Action Pack handles exceptions raised while responding to requests.
 
-Prior to Rails 7.1, setting `config.action_dispatch.show_exceptions = true` configured Action Pack to rescue exceptions and render appropriate HTML error pages, like rendering `public/404.html` with a `404 Not found` status code instead of raising an `ActiveRecord::RecordNotFound` exception. Setting `config.action_dispatch.show_exceptions = false` configured Action Pack to not rescue the exception. Prior to Rails 7.1, new applications were generated with a line in `config/environments/test.rb` that set `config.action_dispatch.show_exceptions = false`.
+Prior to Rails 7.1, setting `config.action_dispatch.show_exceptions = true` configured Action Pack to rescue exceptions and render appropriate HTML error pages, like rendering `public/404.html` with a `404 Not Found` status code instead of raising an `ActiveRecord::RecordNotFound` exception. Setting `config.action_dispatch.show_exceptions = false` configured Action Pack to not rescue the exception. Prior to Rails 7.1, new applications were generated with a line in `config/environments/test.rb` that set `config.action_dispatch.show_exceptions = false`.
 
 Rails 7.1 changes the acceptable values from `true` and `false` to `:all`, `:rescuable`, and `:none`.
 
@@ -521,7 +872,7 @@ In Rails 7 there is no configuration point to set the autoloading mode, `config.
 
 The private API of `ActiveSupport::Dependencies` has been deleted. That includes methods like `hook!`, `unhook!`, `depend_on`, `require_or_load`, `mechanism`, and many others.
 
-A few of highlights:
+A few of the highlights:
 
 * If you used `ActiveSupport::Dependencies.constantize` or `ActiveSupport::Dependencies.safe_constantize`, just change them to `String#constantize` or `String#safe_constantize`.
 
@@ -580,7 +931,7 @@ If you configured this setting after the environments configuration has been pro
 ### `ActionDispatch::Request#content_type` now returns Content-Type header as it is.
 
 Previously, `ActionDispatch::Request#content_type` returned value does NOT contain charset part.
-This behavior changed to returned Content-Type header containing charset part as it is.
+This behavior changed to return the Content-Type header containing charset part as it is.
 
 If you want just MIME type, please use `ActionDispatch::Request#media_type` instead.
 
@@ -609,7 +960,7 @@ In order to be able to read messages using the old digest class it is necessary
 to register a rotator. Failing to do so may result in users having their sessions
 invalidated during the upgrade.
 
-The following is an example for rotator for the encrypted and the signed cookies.
+The following is an example of a rotator for encrypted and signed cookies.
 
 ```ruby
 # config/initializers/cookie_rotator.rb
@@ -884,7 +1235,7 @@ get("my_action.csv")
 ```
 
 Previous behavior was returning a `text/csv` response's Content-Type which is inaccurate since a JSON response is being rendered.
-Current behavior correctly returns a `application/json` response's Content-Type.
+Current behavior correctly returns an `application/json` response's Content-Type.
 
 If your application relies on the previous incorrect behavior, you are encouraged to specify
 which formats your action accepts, i.e.
@@ -1009,7 +1360,7 @@ To improve security, Rails embeds the purpose and expiry metadata inside encrypt
 Rails can then thwart attacks that attempt to copy the signed/encrypted value
 of a cookie and use it as the value of another cookie.
 
-This new embed metadata make those cookies incompatible with versions of Rails older than 6.0.
+This new embedded metadata makes those cookies incompatible with versions of Rails older than 6.0.
 
 If you require your cookies to be read by Rails 5.2 and older, or you are still validating your 6.0 deploy and want
 to be able to rollback set
@@ -1154,7 +1505,7 @@ All is good!
 
 All known use cases of `require_dependency` have been eliminated, you should grep the project and delete them.
 
-If your application uses Single Table Inheritance, please see the [Single Table Inheritance section](autoloading_and_reloading_constants.html#single-table-inheritance) of the Autoloading and Reloading Constants (Zeitwerk Mode) guide.
+If your application uses Single Table Inheritance, please see the [Single Table Inheritance section](autoloading_and_reloading_constants.html#loading-constants-to-allow-single-table-inheritance of the Autoloading and Reloading Constants (Zeitwerk Mode) guide.
 
 #### Qualified names in class and module definitions
 
@@ -1335,7 +1686,7 @@ config.autoload_paths << "#{config.root}/lib"
 
 #### Eager loading and autoloading are consistent
 
-In `classic` mode, if `app/models/foo.rb` defines `Bar`, you won't be able to autoload that file, but eager loading will work because it loads files recursively blindly. This can be a source of errors if you test things first eager loading, execution may fail later autoloading.
+In `classic` mode, if `app/models/foo.rb` defines `Bar`, you won't be able to autoload that file, but eager loading will work because it loads files recursively blindly. This can be a source of errors if you test things first with eager loading, execution may fail later with autoloading.
 
 In `zeitwerk` mode both loading modes are consistent, they fail and err in the same files.
 
@@ -1398,7 +1749,7 @@ user.highlights.second.filename # => "town.jpg"
 
 Existing applications can opt in to this new behavior by setting [`config.active_storage.replace_on_assign_to_many`][] to `true`. The old behavior will be deprecated in Rails 7.0 and removed in Rails 7.1.
 
-[`config.active_storage.replace_on_assign_to_many`]: configuring.html#config-active-storage-replace-on-assign-to-many
+[`config.active_storage.replace_on_assign_to_many`]: https://guides.rubyonrails.org/v6.0/configuring.html#configuring-active-storage
 
 ### Custom exception handling applications
 
@@ -2138,7 +2489,7 @@ leaving this line in your helper is not harmful in any way.
 
 ### Cookies serializer
 
-Applications created before Rails 4.1 uses `Marshal` to serialize cookie values into
+Applications created before Rails 4.1 use `Marshal` to serialize cookie values into
 the signed and encrypted cookie jars. If you want to use the new `JSON`-based format
 in your application, you can add an initializer file with the following content:
 
@@ -2472,7 +2823,7 @@ set_callback :save, :around, ->(r, block) { stuff; result = block.call; stuff }
 Upgrading from Rails 3.2 to Rails 4.0
 -------------------------------------
 
-If your application is currently on any version of Rails older than 3.2.x, you should upgrade to Rails 3.2 before attempting one to Rails 4.0.
+If your application is currently on any version of Rails older than 3.2.x, you should upgrade to Rails 3.2 before attempting an upgrade to Rails 4.0.
 
 The following changes are meant for upgrading your application to Rails 4.0.
 
@@ -2641,7 +2992,7 @@ Rails 4.0 no longer supports loading plugins from `vendor/plugins`. You must rep
 
 * To re-enable the old finders, you can use the [activerecord-deprecated_finders gem](https://github.com/rails/activerecord-deprecated_finders).
 
-* Rails 4.0 has changed to default join table for `has_and_belongs_to_many` relations to strip the common prefix off the second table name. Any existing `has_and_belongs_to_many` relationship between models with a common prefix must be specified with the `join_table` option. For example:
+* Rails 4.0 has changed the default join table for `has_and_belongs_to_many` relations to strip the common prefix off the second table name. Any existing `has_and_belongs_to_many` relationship between models with a common prefix must be specified with the `join_table` option. For example:
 
     ```ruby
     class CatalogCategory < ActiveRecord::Base

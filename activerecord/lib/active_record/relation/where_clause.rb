@@ -12,6 +12,9 @@ module ActiveRecord
       end
 
       def +(other)
+        return other if empty?
+        return self if other.empty?
+
         WhereClause.new(predicates + other.predicates)
       end
 
@@ -24,7 +27,9 @@ module ActiveRecord
       end
 
       def merge(other)
-        predicates = except_predicates(other.extract_attributes)
+        return EMPTY if EMPTY.equal?(self) && EMPTY.equal?(other)
+
+        predicates = empty? ? self.predicates : except_predicates(other.extract_attributes)
 
         WhereClause.new(predicates | other.predicates)
       end
@@ -47,20 +52,14 @@ module ActiveRecord
           right = right.ast
           right = right.expr if right.is_a?(Arel::Nodes::Grouping)
 
-          or_clause = if left.is_a?(Arel::Nodes::Or)
-            Arel::Nodes::Or.new(left.children + [right])
-          else
-            Arel::Nodes::Or.new([left, right])
-          end
-
-          common.predicates << Arel::Nodes::Grouping.new(or_clause)
+          common.predicates << left.or(right)
           common
         end
       end
 
       def to_h(table_name = nil, equality_only: false)
         equalities(predicates, equality_only).each_with_object({}) do |node, hash|
-          next if table_name&.!= node.left.relation.name
+          next if table_name&.!= node.left.try(:relation)&.name
           name = node.left.name.to_s
           value = extract_node_value(node.right)
           hash[name] = value
@@ -68,8 +67,12 @@ module ActiveRecord
       end
 
       def ast
-        predicates = predicates_with_wrapped_sql_literals
-        predicates.one? ? predicates.first : Arel::Nodes::And.new(predicates)
+        if predicates.size == 1 && (node = predicates.first) && !node.eql?("")
+          wrap_sql_literal(node)
+        else
+          nodes = predicates_with_wrapped_sql_literals
+          nodes.one? ? nodes.first : Arel::Nodes::And.new(nodes)
+        end
       end
 
       def ==(other)
@@ -93,18 +96,34 @@ module ActiveRecord
       end
 
       def self.empty
-        @empty ||= new([]).freeze
+        EMPTY
       end
 
       def contradiction?
         predicates.any? do |x|
+          x = x.expr while x.is_a?(Arel::Nodes::Grouping)
           case x
           when Arel::Nodes::In
             Array === x.right && x.right.empty?
           when Arel::Nodes::Equality
             x.right.respond_to?(:unboundable?) && x.right.unboundable?
+          when Arel::Nodes::Or
+            x.children.empty?
           end
         end
+      end
+
+      def references_other_tables?(table)
+        predicates.any? { |node| predicate_references_other_table?(node, table) }
+      end
+
+      # Splits into the predicates only on `table` and the others, such as the
+      # ones on other tables or SQL strings.
+      def partition_by_table(table)
+        return [self, WhereClause.empty] unless references_other_tables?(table)
+
+        others, own = predicates.partition { |node| predicate_references_other_table?(node, table) }
+        [WhereClause.new(own), WhereClause.new(others)]
       end
 
       def extract_attributes
@@ -116,13 +135,11 @@ module ActiveRecord
       protected
         attr_reader :predicates
 
-        def referenced_columns
-          hash = {}
-          each_attributes { |attr, node| hash[attr] = node }
-          hash
+      private
+        def predicate_references_other_table?(node, table)
+          !node.eql?("") && !Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
         end
 
-      private
         def each_attributes
           predicates.each do |node|
             attr = extract_attribute(node) || begin
@@ -176,13 +193,13 @@ module ActiveRecord
         end
 
         def except_predicates(columns)
-          return predicates if columns.empty?
+          return predicates if columns.empty? || predicates.empty?
 
           attrs = columns.extract! { |node| node.is_a?(Arel::Attribute) }
-          non_attrs = columns.extract! { |node| node.is_a?(Arel::Predications) }
+          non_attrs = columns.extract! { |node| node.is_a?(Arel::Predications) } unless columns.empty?
 
           predicates.reject do |node|
-            if !non_attrs.empty? && node.equality? && node.left.is_a?(Arel::Predications)
+            if non_attrs && !non_attrs.empty? && equality_node?(node) && node.left.is_a?(Arel::Predications)
               non_attrs.include?(node.left)
             end || Arel.fetch_attribute(node) do |attr|
               attrs.include?(attr) || columns.include?(attr.name.to_s)
@@ -191,19 +208,24 @@ module ActiveRecord
         end
 
         def predicates_with_wrapped_sql_literals
-          non_empty_predicates.map do |node|
-            case node
-            when Arel::Nodes::SqlLiteral, ::String
-              Arel::Nodes::Grouping.new(node)
-            else node
-            end
+          nodes = []
+          predicates.each do |node|
+            next if node.eql?("")
+
+            nodes << wrap_sql_literal(node)
+          end
+          nodes
+        end
+
+        def wrap_sql_literal(node)
+          case node
+          when Arel::Nodes::SqlLiteral, Arel::Nodes::BoundSqlLiteral, ::String
+            Arel::Nodes::Grouping.new(node)
+          else node
           end
         end
 
-        ARRAY_WITH_EMPTY_STRING = [""]
-        def non_empty_predicates
-          predicates - ARRAY_WITH_EMPTY_STRING
-        end
+        EMPTY = new([].freeze).freeze
 
         def extract_node_value(node)
           if node.respond_to?(:value_before_type_cast)

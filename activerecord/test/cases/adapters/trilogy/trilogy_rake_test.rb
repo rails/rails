@@ -2,6 +2,7 @@
 
 require "cases/helper"
 require "active_record/tasks/database_tasks"
+require "support/client_binaries_helper"
 
 module ActiveRecord
   class TrilogyDBCreateTest < ActiveRecord::TestCase
@@ -259,11 +260,18 @@ module ActiveRecord
   end
 
   class MySQLStructureDumpTest < ActiveRecord::TestCase
+    include ClientBinariesHelper
+
     def setup
       @configuration = {
         "adapter"  => "trilogy",
         "database" => "test-db"
       }
+      stub_path
+    end
+
+    def teardown
+      restore_path
     end
 
     def test_structure_dump
@@ -272,6 +280,52 @@ module ActiveRecord
         Kernel,
         :system,
         ["mysqldump", "--result-file", filename, "--no-data", "--routines", "--skip-comments", "test-db", {}],
+        returns: true
+      ) do
+        ActiveRecord::Tasks::DatabaseTasks.structure_dump(@configuration, filename)
+      end
+    end
+
+    # Runs a real dump, since structure_load relies on it disabling foreign key checks.
+    def test_structure_dump_output_disables_foreign_key_checks
+      restore_path
+      # mysqldump from MySQL 8.0 to 9.3 queries information_schema tables that
+      # MariaDB does not have.
+      if ActiveRecord::Base.lease_connection.mariadb? && incompatible_mysqldump?
+        skip "mysqldump from MySQL 8.0 to 9.3 fails on MariaDB with Unknown table 'COLUMN_STATISTICS' or 'LIBRARIES' in information_schema"
+      end
+
+      config = ARTest.config["connections"]["trilogy"]["arunit"]
+
+      Dir.mktmpdir do |dir|
+        filename = File.join(dir, "awesome-file.sql")
+
+        ActiveRecord::Tasks::DatabaseTasks.structure_dump(config, filename)
+
+        assert_match(/FOREIGN_KEY_CHECKS\s*=\s*0/, File.read(filename))
+      end
+    end
+
+    def test_structure_dump_prefers_mariadb_dump
+      put_on_path("mariadb-dump", "mysqldump")
+      filename = "awesome-file.sql"
+      assert_called_with(
+        Kernel,
+        :system,
+        [client_path("mariadb-dump"), "--result-file", filename, "--no-data", "--routines", "--skip-comments", "test-db", {}],
+        returns: true
+      ) do
+        ActiveRecord::Tasks::DatabaseTasks.structure_dump(@configuration, filename)
+      end
+    end
+
+    def test_structure_dump_falls_back_to_mysqldump
+      put_on_path("mysqldump")
+      filename = "awesome-file.sql"
+      assert_called_with(
+        Kernel,
+        :system,
+        [client_path("mysqldump"), "--result-file", filename, "--no-data", "--routines", "--skip-comments", "test-db", {}],
         returns: true
       ) do
         ActiveRecord::Tasks::DatabaseTasks.structure_dump(@configuration, filename)
@@ -313,8 +367,8 @@ module ActiveRecord
 
     def test_structure_dump_with_ignore_tables
       filename = "awesome-file.sql"
-      ActiveRecord::Base.lease_connection.stub(:data_sources, ["foo", "bar", "prefix_foo", "ignored_foo"]) do
-        ActiveRecord::SchemaDumper.stub(:ignore_tables, [/^prefix_/, "ignored_foo"]) do
+      stub_dumped_database_connection(["foo", "bar", "prefix_foo", "ignored_foo"]) do
+        ActiveRecord.stub(:schema_ignored_tables, [/^prefix_/, "ignored_foo"]) do
           assert_called_with(
             Kernel,
             :system,
@@ -325,6 +379,34 @@ module ActiveRecord
           end
         end
       end
+    end
+
+    def test_structure_dump_reads_ignored_tables_from_the_database_being_dumped
+      filename = "awesome-file.sql"
+      dumped_config = nil
+      connection = Minitest::Mock.new
+      connection.expect(:data_sources, ["prefix_in_dumped_database"])
+      connection.expect(:disconnect!, nil)
+
+      # A matching table in whichever database ActiveRecord::Base happens to be
+      # connected to must not be what gets excluded.
+      ActiveRecord::Base.lease_connection.stub(:data_sources, ["prefix_in_ambient_database"]) do
+        ActiveRecord.stub(:schema_ignored_tables, [/^prefix_/]) do
+          adapter_class.stub(:new, ->(config) { dumped_config = config; connection }) do
+            assert_called_with(
+              Kernel,
+              :system,
+              ["mysqldump", "--result-file", filename, "--no-data", "--routines", "--skip-comments", "--ignore-table=test-db.prefix_in_dumped_database", "test-db", {}],
+              returns: true
+            ) do
+              ActiveRecord::Tasks::DatabaseTasks.structure_dump(@configuration, filename)
+            end
+          end
+        end
+      end
+
+      assert_equal "test-db", dumped_config[:database]
+      connection.verify
     end
 
     def test_warn_when_external_structure_dump_command_execution_fails
@@ -339,6 +421,24 @@ module ActiveRecord
           ActiveRecord::Tasks::DatabaseTasks.structure_dump(@configuration, filename)
         }
         assert_match(/^failed to execute:\nmysqldump/, e.message)
+      end
+    end
+
+    def test_structure_dump_command_failure_does_not_leak_the_password
+      filename = "awesome-file.sql"
+      assert_called_with(
+        Kernel,
+        :system,
+        ["mysqldump", "--user=pat", "--password=wossname", "--result-file", filename, "--no-data", "--routines", "--skip-comments", "test-db", {}],
+        returns: false
+      ) do
+        e = assert_raise(RuntimeError) {
+          ActiveRecord::Tasks::DatabaseTasks.structure_dump(
+            @configuration.merge("username" => "pat", "password" => "wossname"),
+            filename)
+        }
+        assert_no_match(/wossname/, e.message)
+        assert_match("--password=[FILTERED]", e.message)
       end
     end
 
@@ -361,16 +461,43 @@ module ActiveRecord
       assert_called_with(
         Kernel,
         :system,
-        ["mysqldump", "--ssl-ca=ca.crt", "--result-file", filename, "--no-data", "--routines", "--skip-comments", "test-db", {}],
+        ["mysqldump", "--ssl-mode=VERIFY_CA", "--ssl-ca=ca.crt", "--ssl-crl=crl.pem", "--result-file", filename, "--no-data", "--routines", "--skip-comments", "test-db", {}],
         returns: true
       ) do
-          ActiveRecord::Tasks::DatabaseTasks.structure_dump(
-            @configuration.merge("sslca" => "ca.crt"),
-            filename)
-        end
+        ActiveRecord::Tasks::DatabaseTasks.structure_dump(
+          @configuration.merge("ssl_ca" => "ca.crt", "ssl_crl" => "crl.pem", "ssl_mode" => "VERIFY_CA"),
+          filename)
+      end
+    end
+
+    def test_structure_dump_ignores_ssl_options_trilogy_does_not_accept
+      filename = "awesome-file.sql"
+      assert_called_with(
+        Kernel,
+        :system,
+        ["mysqldump", "--result-file", filename, "--no-data", "--routines", "--skip-comments", "test-db", {}],
+        returns: true
+      ) do
+        ActiveRecord::Tasks::DatabaseTasks.structure_dump(
+          @configuration.merge("sslca" => "ca.crt"),
+          filename)
+      end
     end
 
     private
+      def adapter_class
+        ActiveRecord::Base.configurations.resolve(@configuration).adapter_class
+      end
+
+      def stub_dumped_database_connection(data_sources, &block)
+        connection = Minitest::Mock.new
+        connection.expect(:data_sources, data_sources)
+        connection.expect(:disconnect!, nil)
+
+        adapter_class.stub(:new, connection, &block)
+        connection.verify
+      end
+
       def with_structure_dump_flags(flags)
         old = ActiveRecord::Tasks::DatabaseTasks.structure_dump_flags
         ActiveRecord::Tasks::DatabaseTasks.structure_dump_flags = flags
@@ -381,16 +508,25 @@ module ActiveRecord
   end
 
   class MySQLStructureLoadTest < ActiveRecord::TestCase
+    include ClientBinariesHelper
+
+    self.use_transactional_tests = false
+
     def setup
       @configuration = {
         "adapter"  => "trilogy",
         "database" => "test-db"
       }
+      stub_path
+    end
+
+    def teardown
+      restore_path
     end
 
     def test_structure_load
       filename = "awesome-file.sql"
-      expected_command = ["mysql", "--noop", "--execute", %{SET FOREIGN_KEY_CHECKS = 0; SOURCE #{filename}; SET FOREIGN_KEY_CHECKS = 1}, "--database", "test-db", {}]
+      expected_command = ["mysql", "--noop", "--database", "test-db", { in: filename }]
 
       assert_called_with(Kernel, :system, expected_command, returns: true) do
         with_structure_load_flags(["--noop"]) do
@@ -399,9 +535,57 @@ module ActiveRecord
       end
     end
 
+    def test_structure_load_prefers_mariadb
+      put_on_path("mariadb", "mysql")
+      filename = "awesome-file.sql"
+      expected_command = [client_path("mariadb"), "--database", "test-db", { in: filename }]
+
+      assert_called_with(Kernel, :system, expected_command, returns: true) do
+        ActiveRecord::Tasks::DatabaseTasks.structure_load(@configuration, filename)
+      end
+    end
+
+    def test_structure_load_falls_back_to_mysql
+      put_on_path("mysql")
+      filename = "awesome-file.sql"
+      expected_command = [client_path("mysql"), "--database", "test-db", { in: filename }]
+
+      assert_called_with(Kernel, :system, expected_command, returns: true) do
+        ActiveRecord::Tasks::DatabaseTasks.structure_load(@configuration, filename)
+      end
+    end
+
+    def test_structure_load_reads_the_file_from_standard_input
+      restore_path
+      config = ARTest.config["connections"]["trilogy"]["arunit"]
+
+      Dir.mktmpdir do |dir|
+        filename = File.join(dir, "awesome-file.sql")
+        File.write(filename, "CREATE TABLE structure_load_test (id int);\n")
+
+        ActiveRecord::Tasks::DatabaseTasks.structure_load(config, filename)
+      end
+
+      assert ActiveRecord::Base.lease_connection.table_exists?("structure_load_test")
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table("structure_load_test", if_exists: true)
+    end
+
+    def test_structure_load_command_failure_names_the_file
+      filename = "awesome-file.sql"
+      expected_command = ["mysql", "--database", "test-db", { in: filename }]
+
+      assert_called_with(Kernel, :system, expected_command, returns: false) do
+        e = assert_raise(RuntimeError) {
+          ActiveRecord::Tasks::DatabaseTasks.structure_load(@configuration, filename)
+        }
+        assert_match("failed to execute:\nmysql --database test-db < awesome-file.sql", e.message)
+      end
+    end
+
     def test_structure_load_with_hash_extra_flags_for_a_different_driver
       filename = "awesome-file.sql"
-      expected_command = ["mysql", "--execute", %{SET FOREIGN_KEY_CHECKS = 0; SOURCE #{filename}; SET FOREIGN_KEY_CHECKS = 1}, "--database", "test-db", {}]
+      expected_command = ["mysql", "--database", "test-db", { in: filename }]
 
       assert_called_with(Kernel, :system, expected_command, returns: true) do
         with_structure_load_flags({ postgresql: ["--noop"] }) do
@@ -412,7 +596,7 @@ module ActiveRecord
 
     def test_structure_load_with_hash_extra_flags_for_the_correct_driver
       filename = "awesome-file.sql"
-      expected_command = ["mysql", "--noop", "--execute", %{SET FOREIGN_KEY_CHECKS = 0; SOURCE #{filename}; SET FOREIGN_KEY_CHECKS = 1}, "--database", "test-db", {}]
+      expected_command = ["mysql", "--noop", "--database", "test-db", { in: filename }]
 
       assert_called_with(Kernel, :system, expected_command, returns: true) do
         with_structure_load_flags({ trilogy: ["--noop"] }) do

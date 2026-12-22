@@ -14,5 +14,8 @@ class ActiveStorage::Representations::BaseController < ActiveStorage::BaseContro
       @representation = @blob.representation(params[:variation_key]).processed
     rescue ActiveSupport::MessageVerifier::InvalidSignature
       head :not_found
+    rescue ActiveStorage::FileNotFoundError
+      no_store
+      head :not_found
     end
 end

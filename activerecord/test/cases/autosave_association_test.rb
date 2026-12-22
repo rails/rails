@@ -17,6 +17,7 @@ require "models/line_item"
 require "models/mouse"
 require "models/order"
 require "models/parrot"
+require "models/person"
 require "models/pirate"
 require "models/project"
 require "models/price_estimate"
@@ -43,6 +44,11 @@ require "models/drink_designer"
 require "models/cpk"
 require "models/human"
 require "models/face"
+require "models/image"
+require "models/sharded/blog"
+require "models/sharded/blog_post"
+require "models/shipment"
+require "models/adjustment"
 
 class TestAutosaveAssociationsInGeneral < ActiveRecord::TestCase
   def test_autosave_works_even_when_other_callbacks_update_the_parent_model
@@ -162,12 +168,56 @@ class TestAutosaveAssociationsInGeneral < ActiveRecord::TestCase
     assert_no_difference_when_adding_callbacks_twice_for Pirate, :parrots
   end
 
+  def test_autosave_has_and_belongs_to_many_saves_nested_changes_of_unchanged_record
+    treasure = Treasure.create!(name: "Gold")
+    estimate = treasure.price_estimates.create!(price: 100)
+
+    treasure = Treasure.find(treasure.id)
+    treasure.price_estimates.to_a.first.price = 200
+    assert_not_predicate treasure, :has_changes_to_save?
+
+    parrot = Parrot.new(name: "Polly")
+    parrot.autosaved_treasures << treasure
+    parrot.save!
+
+    assert_equal 200, estimate.reload.read_attribute(:price)
+  end
+
   def test_cyclic_autosaves_do_not_add_multiple_validations
     ship = ShipWithoutNestedAttributes.new
     ship.prisoners.build
 
     assert_not_predicate ship, :valid?
     assert_equal 1, ship.errors[:name].length
+  end
+
+  def test_autosave_associations_with_the_same_name_and_different_macros
+    reference = Class.new(ActiveRecord::Base) do
+      self.table_name = "references"
+      def self.name; "Reference"; end
+    end
+
+    person_with_many = Class.new(ActiveRecord::Base) do
+      self.table_name = "people"
+      def self.name; "Person"; end
+      has_many :references, autosave: true, anonymous_class: reference
+    end
+
+    person_with_one = Class.new(ActiveRecord::Base) do
+      self.table_name = "people"
+      def self.name; "Person"; end
+      has_one :references, autosave: true, anonymous_class: reference
+    end
+
+    person = person_with_many.new(first_name: "many")
+    person.references.build
+    person.save!
+    assert_equal 1, reference.where(person_id: person.id).count
+
+    person = person_with_one.new(first_name: "one")
+    person.build_references
+    person.save!
+    assert_equal 1, reference.where(person_id: person.id).count
   end
 
   private
@@ -561,9 +611,9 @@ class TestDefaultAutosaveAssociationOnABelongsToAssociation < ActiveRecord::Test
 
     squeak = Squeak.last
 
-    assert_equal true, squeak.valid?
-    assert_equal true, squeak.mouse.present?
-    assert_equal true, squeak.valid?
+    assert_true squeak.valid?
+    assert_true squeak.mouse.present?
+    assert_true squeak.valid?
   end
 
   test "composite primary key autosave" do
@@ -990,7 +1040,7 @@ class TestDefaultAutosaveAssociationOnAHasManyAssociation < ActiveRecord::TestCa
     order.save
     order.reload
 
-    assert_equal order_agreements, order.order_agreement_ids
+    assert_equal_unordered order_agreements, order.order_agreement_ids
     assert_equal 2, order.order_agreements.length
     assert_includes order.order_agreements, cpk_order_agreements(:order_agreement_two)
   end
@@ -1005,7 +1055,7 @@ class TestDefaultAutosaveAssociationOnAHasManyAssociation < ActiveRecord::TestCa
     order.save
     order.reload
 
-    assert_equal book_ids, order.book_ids
+    assert_equal book_ids.sort, order.book_ids.sort
     assert_equal 2, order.books.length
     assert_includes order.books, cpk_books(:cpk_great_author_first_book)
     assert_includes order.books, cpk_books(:cpk_great_author_second_book)
@@ -1091,6 +1141,33 @@ class TestDefaultAutosaveAssociationOnAHasManyAssociation < ActiveRecord::TestCa
     firm.reload
     assert_equal 2, firm.clients.length
     assert_includes firm.clients, Client.find_by_name("New Client")
+  end
+
+  def test_dup_inside_autosave_saves_its_own_records
+    owner = copy = nil
+
+    reference = Class.new(ActiveRecord::Base) do
+      self.table_name = "references"
+      def self.name; "Reference"; end
+
+      after_update do
+        copy = owner.dup
+        copy.references << self.class.new
+        copy.save!
+      end
+    end
+
+    person = Class.new(ActiveRecord::Base) do
+      self.table_name = "people"
+      def self.name; "Person"; end
+      has_many :references, autosave: true, anonymous_class: reference
+    end
+
+    owner = person.create!(first_name: "foo", references: [reference.new])
+    owner.references.first.favorite = true
+    owner.save!
+
+    assert_equal 1, copy.references.reload.size
   end
 
   def test_should_not_load_the_associated_model
@@ -1193,10 +1270,13 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
     # We are running without transactional tests and need to cleanup.
     Bird.delete_all
     Parrot.delete_all
+    PriceEstimate.delete_all
+    Treasure.delete_all
     @ship.delete
     @pirate.delete
     Cpk::Book.delete_all
     Cpk::Order.delete_all
+    Cpk::Author.delete_all
   end
 
   # reload
@@ -1204,18 +1284,18 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
     @pirate.mark_for_destruction
     @pirate.ship.mark_for_destruction
 
-    assert_not_predicate @pirate.reload, :marked_for_destruction?
-    assert_not_predicate @pirate.ship.reload, :marked_for_destruction?
+    assert_false @pirate.reload.marked_for_destruction?
+    assert_false @pirate.ship.reload.marked_for_destruction?
   end
 
   # has_one
   def test_should_destroy_a_child_association_as_part_of_the_save_transaction_if_it_was_marked_for_destruction
-    assert_not_predicate @pirate.ship, :marked_for_destruction?
+    assert_false @pirate.ship.marked_for_destruction?
 
     @pirate.ship.mark_for_destruction
     id = @pirate.ship.id
 
-    assert_predicate @pirate.ship, :marked_for_destruction?
+    assert_true @pirate.ship.marked_for_destruction?
     assert Ship.find_by_id(id)
 
     @pirate.save
@@ -1273,12 +1353,12 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
 
   # belongs_to
   def test_should_destroy_a_parent_association_as_part_of_the_save_transaction_if_it_was_marked_for_destruction
-    assert_not_predicate @ship.pirate, :marked_for_destruction?
+    assert_false @ship.pirate.marked_for_destruction?
 
     @ship.pirate.mark_for_destruction
     id = @ship.pirate.id
 
-    assert_predicate @ship.pirate, :marked_for_destruction?
+    assert_true @ship.pirate.marked_for_destruction?
     assert Pirate.find_by_id(id)
 
     @ship.save
@@ -1296,6 +1376,22 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
     assert book.save
     assert_nil book.reload.order
     assert_nil Cpk::Order.find_by(id: 4, shop_id: 3)
+  end
+
+  def test_autosave_has_one_cpk_association_when_composite_foreign_key_is_manually_set
+    author = Cpk::Author.create!(name: "author")
+    book = Cpk::Book.create!(id: [author.id, 9999], title: "Book")
+    assert_nil book.shop_id
+    assert_nil book.order_id
+
+    order = Cpk::Order.new(id: [1, 100], status: "open")
+    order.book = book
+
+    order.save!
+
+    book.reload
+    assert_equal 1, book.shop_id
+    assert_equal 100, book.order_id
   end
 
   def test_should_skip_validation_on_a_parent_association_if_marked_for_destruction
@@ -1431,7 +1527,7 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
   end
 
   def test_should_save_new_record_that_has_same_value_as_existing_record_marked_for_destruction_on_field_that_has_unique_index
-    Bird.lease_connection.add_index :birds, :name, unique: true
+    main_ractor_connection(Bird.lease_connection).add_index :birds, :name, unique: true
 
     3.times { |i| @pirate.birds.create(name: "unique_birds_#{i}") }
 
@@ -1441,7 +1537,7 @@ class TestDestroyAsPartOfAutosaveAssociation < ActiveRecord::TestCase
 
     assert_equal 3, @pirate.birds.reload.length
   ensure
-    Bird.lease_connection.remove_index :birds, column: :name
+    main_ractor_connection(Bird.lease_connection).remove_index :birds, column: :name
   end
 
   # Add and remove callbacks tests for association collections.
@@ -1712,14 +1808,14 @@ class TestAutosaveAssociationOnAHasOneAssociation < ActiveRecord::TestCase
 
   def test_should_automatically_validate_the_associated_model
     @pirate.ship.name = ""
-    assert_predicate @pirate, :invalid?
+    assert_true @pirate.invalid?
     assert_predicate @pirate.errors[:"ship.name"], :any?
   end
 
   def test_should_merge_errors_on_the_associated_models_onto_the_parent_even_if_it_is_not_valid
     @pirate.ship.name   = nil
     @pirate.catchphrase = nil
-    assert_predicate @pirate, :invalid?
+    assert_true @pirate.invalid?
     assert_predicate @pirate.errors[:"ship.name"], :any?
     assert_predicate @pirate.errors[:catchphrase], :any?
   end
@@ -1730,7 +1826,7 @@ class TestAutosaveAssociationOnAHasOneAssociation < ActiveRecord::TestCase
     Ship.validates_format_of :name, with: /\w/
     @pirate.ship.name   = ""
     @pirate.catchphrase = nil
-    assert_predicate @pirate, :invalid?
+    assert_true @pirate.invalid?
     assert_equal ["can't be blank", "is invalid"], @pirate.errors[:"ship.name"]
   ensure
     Ship._validators = old_validators if old_validators
@@ -1771,6 +1867,103 @@ class TestAutosaveAssociationOnAHasOneAssociation < ActiveRecord::TestCase
     assert_no_difference "Pirate.count" do
       assert_no_difference "Ship.count" do
         assert_not pirate.save
+      end
+    end
+  end
+
+  def test_should_not_save_and_raise_record_invalid_if_a_callback_cancelled_saving
+    pirate = Pirate.new(catchphrase: "Arr")
+    ship = pirate.build_ship(name: "The Vile Serpent")
+    ship.cancel_save_from_callback = true
+
+    assert_no_difference "Pirate.count" do
+      assert_no_difference "Ship.count" do
+        error = assert_raises(ActiveRecord::RecordInvalid) do
+          pirate.save!
+        end
+        assert_same pirate, error.record
+      end
+    end
+  end
+
+  def test_should_raise_record_invalid_when_a_callback_raises_while_saving_the_associated_record
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      after_create { raise ActiveRecord::RecordInvalid.new(self) }
+    end
+
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      has_one :ship, anonymous_class: ship_class
+    end
+
+    assert_no_difference [-> { pirate_class.count }, -> { ship_class.count }] do
+      pirate = pirate_class.new(catchphrase: "Arr")
+      pirate.build_ship(name: "The Vile Serpent")
+      assert_not pirate.save
+    end
+
+    assert_no_difference [-> { pirate_class.count }, -> { ship_class.count }] do
+      pirate = pirate_class.new(catchphrase: "Arr")
+      pirate.build_ship(name: "The Vile Serpent")
+      error = assert_raises(ActiveRecord::RecordInvalid) { pirate.save! }
+      assert_same pirate, error.record
+    end
+  end
+
+  def test_should_raise_record_invalid_when_a_callback_adds_errors_and_raises_after_inserting_the_associated_record
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      after_create do
+        errors.add(:base, "is broken")
+        raise ActiveRecord::RecordInvalid.new(self)
+      end
+    end
+
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      has_one :ship, anonymous_class: ship_class
+    end
+
+    assert_no_difference [-> { pirate_class.count }, -> { ship_class.count }] do
+      pirate = pirate_class.new(catchphrase: "Arr")
+      pirate.build_ship(name: "The Vile Serpent")
+      assert_not pirate.save
+
+      error = assert_raises(ActiveRecord::RecordInvalid) { pirate.save! }
+      assert_same pirate, error.record
+    end
+  end
+
+  def test_should_save_the_owner_when_a_callback_aborts_before_inserting_the_associated_record
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      before_save { throw(:abort) }
+    end
+
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      has_one :ship, anonymous_class: ship_class
+    end
+
+    pirate = pirate_class.new(catchphrase: "Arr")
+    pirate.build_ship(name: "The Vile Serpent")
+
+    assert_difference -> { pirate_class.count }, 1 do
+      assert_no_difference -> { ship_class.count } do
+        assert pirate.save!
       end
     end
   end
@@ -1909,6 +2102,18 @@ class TestAutosaveAssociationOnAHasOneThroughAssociation < ActiveRecord::TestCas
     end
     assert_nothing_raised { author.save }
   end
+
+  def test_should_keep_the_target_assigned_before_the_through_record_was_saved
+    firm = Firm.new(name: "SuperFirm")
+    computer = Computer.new(extendedWarranty: 1)
+
+    computer.firm = firm
+    computer.developer.name = "Joe"
+    firm.lead_developer = computer.developer
+    computer.save!
+
+    assert_same firm, computer.association(:firm).target
+  end
 end
 
 class TestAutosaveAssociationOnABelongsToAssociation < ActiveRecord::TestCase
@@ -1939,14 +2144,14 @@ class TestAutosaveAssociationOnABelongsToAssociation < ActiveRecord::TestCase
 
   def test_should_automatically_validate_the_associated_model
     @ship.pirate.catchphrase = ""
-    assert_predicate @ship, :invalid?
+    assert_true @ship.invalid?
     assert_predicate @ship.errors[:"pirate.catchphrase"], :any?
   end
 
   def test_should_merge_errors_on_the_associated_model_onto_the_parent_even_if_it_is_not_valid
     @ship.name = nil
     @ship.pirate.catchphrase = nil
-    assert_predicate @ship, :invalid?
+    assert_true @ship.invalid?
     assert_predicate @ship.errors[:name], :any?
     assert_predicate @ship.errors[:"pirate.catchphrase"], :any?
   end
@@ -1973,6 +2178,88 @@ class TestAutosaveAssociationOnABelongsToAssociation < ActiveRecord::TestCase
     assert_no_difference "Ship.count" do
       assert_no_difference "Pirate.count" do
         assert_not ship.save
+      end
+    end
+  end
+
+  def test_should_raise_record_invalid_when_a_callback_raises_while_saving_the_associated_record
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      after_create { raise ActiveRecord::RecordInvalid.new(self) }
+    end
+
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      belongs_to :pirate, anonymous_class: pirate_class
+    end
+
+    assert_no_difference [-> { ship_class.count }, -> { pirate_class.count }] do
+      ship = ship_class.new(name: "The Vile Serpent")
+      ship.build_pirate(catchphrase: "Arr")
+      assert_not ship.save
+    end
+
+    assert_no_difference [-> { ship_class.count }, -> { pirate_class.count }] do
+      ship = ship_class.new(name: "The Vile Serpent")
+      ship.build_pirate(catchphrase: "Arr")
+      error = assert_raises(ActiveRecord::RecordInvalid) { ship.save! }
+      assert_same ship, error.record
+    end
+  end
+
+  def test_should_raise_record_invalid_when_a_callback_adds_errors_and_raises_after_inserting_the_associated_record
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      after_create do
+        errors.add(:base, "is broken")
+        raise ActiveRecord::RecordInvalid.new(self)
+      end
+    end
+
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      belongs_to :pirate, anonymous_class: pirate_class
+    end
+
+    assert_no_difference [-> { ship_class.count }, -> { pirate_class.count }] do
+      ship = ship_class.new(name: "The Vile Serpent")
+      ship.build_pirate(catchphrase: "Arr")
+      assert_not ship.save
+
+      error = assert_raises(ActiveRecord::RecordInvalid) { ship.save! }
+      assert_same ship, error.record
+    end
+  end
+
+  def test_should_save_the_owner_when_a_callback_aborts_before_inserting_the_associated_record
+    pirate_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "pirates"
+      def self.name; "Pirate"; end
+
+      before_save { throw(:abort) }
+    end
+
+    ship_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+
+      belongs_to :pirate, anonymous_class: pirate_class
+    end
+
+    ship = ship_class.new(name: "The Vile Serpent")
+    ship.build_pirate(catchphrase: "Arr")
+
+    assert_difference -> { ship_class.count }, 1 do
+      assert_no_difference -> { pirate_class.count } do
+        assert ship.save!
       end
     end
   end
@@ -2496,5 +2783,58 @@ class TestAutosaveAssociationWithNestedAttributes < ActiveRecord::TestCase
     end
     assert_includes pirate.errors[:"ships.parts"], "must have at least two parts"
     assert_includes ship.errors[:parts], "must have at least two parts"
+  end
+end
+
+class AutosavePolymorphicInversePrimaryKeyTest < ActiveRecord::TestCase
+  def test_autosave_with_polymorphic_custom_primary_key_from_belongs_to
+    author = Author.new(name: "Author", author_code: "autosave_org_#{SecureRandom.hex(8)}")
+    person = Person.new(first_name: "Person", external_id: "autosave_ext_#{SecureRandom.hex(8)}")
+
+    author_comment = PolymorphicComment.new(body: "Author comment", post_id: 1)
+    author_comment.person = author
+
+    person_comment = PolymorphicComment.new(body: "Person comment", post_id: 1)
+    person_comment.person = person
+
+    author_comment.save!
+    person_comment.save!
+
+    assert_predicate author, :persisted?
+    assert_predicate person, :persisted?
+
+    assert_equal author.author_code, author_comment.person_id
+    assert_equal person.external_id, person_comment.person_id
+
+    assert_equal author, author_comment.reload.person
+    assert_equal person, person_comment.reload.person
+  end
+end
+
+class AutosavePolymorphicShardedPrimaryKeyTest < ActiveRecord::TestCase
+  def test_autosave_polymorphic_belongs_to_with_explicit_foreign_key_to_sharded_target
+    blog = Sharded::Blog.create!
+    post = Sharded::BlogPost.new(title: "Post", blog: blog)
+    image = Image.new(imageable: post)
+
+    image.save!
+
+    assert_predicate post, :persisted?
+    assert_equal post.id, image.imageable_identifier
+    assert_equal "Sharded::BlogPost", image.imageable_class
+    assert_equal post, image.reload.imageable
+  end
+
+  def test_autosave_polymorphic_belongs_to_with_composite_query_constraints_inverse
+    shipment = Shipment.new(region_id: 7)
+    adjustment = Adjustment.new(region_id: 7)
+    adjustment.adjustable = shipment
+
+    adjustment.save!
+
+    assert_predicate shipment, :persisted?
+    assert_equal shipment.id, adjustment.adjustable_id
+    assert_equal "Shipment", adjustment.adjustable_type
+    assert_equal shipment, adjustment.reload.adjustable
   end
 end

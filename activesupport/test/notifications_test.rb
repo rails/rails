@@ -2,6 +2,7 @@
 
 require_relative "abstract_unit"
 require "active_support/core_ext/module/delegation"
+require "active_support/testing/ractors_assertions"
 
 module Notifications
   class TestCase < ActiveSupport::TestCase
@@ -49,6 +50,27 @@ module Notifications
       ActiveSupport::Notifications.instrument("foo") do |payload|
         payload[:my_key] = "success!"
       end
+    end
+
+    def test_prepend_subscribe
+      calls = []
+      @notifier.subscribe("foo") do |event|
+        calls << :first
+      end
+
+      @notifier.subscribe("foo") do |event|
+        calls << :second
+      end
+
+      @notifier.subscribe("foo", prepend: true) do |event|
+        calls << :prepended
+      end
+
+      ActiveSupport::Notifications.instrument("foo") do |payload|
+        payload[:my_key] = "success!"
+      end
+
+      assert_equal([:prepended, :first, :second], calls)
     end
 
     def test_subscribe_to_events_can_handle_nested_hashes_in_the_paylaod
@@ -535,5 +557,259 @@ module Notifications
       def random_id
         @random_id ||= SecureRandom.hex(10)
       end
+  end
+
+  class NotificationSubscriptionTest < TestCase
+    include ActiveSupport::Testing::RactorsAssertions
+
+    def setup
+      super
+
+      ActiveSupport::Notifications.unsubscribe(@subscription)
+      ActiveSupport::Notifications.unsubscribe(@named_subscription)
+      @old_proc_action = ActiveSupport::Ractors.unshareable_proc_action
+      ActiveSupport::Ractors.unshareable_proc_action = :raise
+    end
+
+    def teardown
+      ActiveSupport::Ractors.unshareable_proc_action = @old_proc_action
+
+      super
+    end
+
+    test "instrumenting an event with no subscribers inside a Ractor" do
+      ActiveSupport::Notifications.subscribe("subscribed.event") { }
+
+      value = on_ractor do
+        ActiveSupport::Notifications.instrument("unsubscribed.event") { :ran }
+      end
+
+      assert_equal :ran, value
+    end
+
+    test "record and set subscriptions" do
+      ActiveSupport::Notifications.subscribe("active_record.sql") { |event| event.payload[:called] = true }
+
+      value = on_ractor do
+        payload = {}
+        ActiveSupport::Notifications.instrument("active_record.sql", payload)
+        payload
+      end
+
+      assert_equal({ called: true }, value)
+    end
+
+    test "record and set subscriptions when using a regexp" do
+      ActiveSupport::Notifications.subscribe("active_record.sql") { }
+      ActiveSupport::Notifications.subscribe(/.*/) { |event| event.payload[:called] = true }
+
+      value = on_ractor do
+        payload = {}
+        ActiveSupport::Notifications.instrument("active_record.sql", payload)
+        payload
+      end
+
+      assert_equal({ called: true }, value)
+    end
+
+    if RUBY_VERSION >= "4.0"
+      test "creating a subscription that's not ractor shareable raises an error" do
+        outer = []
+
+        assert_raises(Ractor::IsolationError) do
+          ActiveSupport::Notifications.subscribe("active_record.sql") { outer }
+        end
+      end
+    end
+  end
+
+  class CustomNotifierTest < ActiveSupport::TestCase
+    class MinimalNotifier
+      attr_reader :published
+
+      def initialize
+        @published = []
+      end
+
+      def listening?(name); true; end
+      def subscribe(pattern = nil, callable = nil, monotonic: false, prepend: false, &block); end
+      def start(name, id, payload); end
+      def finish(name, id, payload, listener_state = nil); @published << name; end
+    end
+
+    def setup
+      @old_notifier = ActiveSupport::Notifications.notifier
+    end
+
+    def teardown
+      ActiveSupport::Notifications.notifier = @old_notifier
+    end
+
+    test "assigning a notifier that does not implement the snapshot protocol does not raise" do
+      notifier = MinimalNotifier.new
+      assert_nothing_raised do
+        ActiveSupport::Notifications.notifier = notifier
+      end
+      assert_same notifier, ActiveSupport::Notifications.notifier
+    end
+
+    test "instrumenting through a notifier without the snapshot protocol works" do
+      notifier = MinimalNotifier.new
+      ActiveSupport::Notifications.notifier = notifier
+
+      ActiveSupport::Notifications.instrument("custom.event") { }
+
+      assert_equal ["custom.event"], notifier.published
+    end
+
+    test "subscribe on a notifier without the snapshot protocol does not raise" do
+      ActiveSupport::Notifications.notifier = MinimalNotifier.new
+      assert_nothing_raised do
+        ActiveSupport::Notifications.subscribe("custom.event") { }
+      end
+    end
+  end
+  class SilencedSubscribersTest < TestCase
+    class SilenceableSubscriber
+      attr_accessor :silenced
+      attr_reader :events
+
+      def initialize
+        @silenced = true
+        @events = []
+      end
+
+      def call(event)
+        @events << event
+      end
+
+      def silenced?(name)
+        @silenced
+      end
+    end
+
+    def test_silenced_subscribers_are_skipped_without_affecting_the_others
+      silenceable = SilenceableSubscriber.new
+      @notifier.subscribe("silence.me", silenceable)
+
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_empty silenceable.events
+      assert_equal 1, @events.count { |event| event.name == "silence.me" }
+
+      silenceable.silenced = false
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_equal ["silence.me"], silenceable.events.map(&:name)
+      assert_equal 2, @events.count { |event| event.name == "silence.me" }
+    end
+
+    def test_nobody_is_listening_when_every_subscriber_is_silenced
+      notifier = ActiveSupport::Notifications::Fanout.new
+      silenceable = SilenceableSubscriber.new
+      notifier.subscribe("silence.me", silenceable)
+
+      assert_false notifier.listening?("silence.me")
+      assert_empty notifier.listeners_for("silence.me")
+
+      silenceable.silenced = false
+      assert_true notifier.listening?("silence.me")
+      assert_equal 1, notifier.listeners_for("silence.me").size
+    end
+
+    def test_groups_are_not_rebuilt_for_a_single_silenceable_subscriber
+      silenceable = SilenceableSubscriber.new
+      @notifier.subscribe("silence.me", silenceable)
+
+      silenced_groups = @notifier.groups_for("silence.me")
+      assert_same silenced_groups, @notifier.groups_for("silence.me")
+
+      silenceable.silenced = false
+      active_groups = @notifier.groups_for("silence.me")
+      assert_not_equal silenced_groups, active_groups
+      assert_same active_groups, @notifier.groups_for("silence.me")
+
+      silenceable.silenced = true
+      assert_same silenced_groups, @notifier.groups_for("silence.me")
+    end
+
+    def test_silenceable_subscribers_are_called_after_the_others_of_their_kind
+      notifier = ActiveSupport::Notifications.notifier = ActiveSupport::Notifications::Fanout.new
+      calls = []
+      silenceable = SilenceableSubscriber.new
+      silenceable.define_singleton_method(:call) { |event| calls << :silenceable }
+
+      notifier.subscribe("silence.me", silenceable)
+      notifier.subscribe("silence.me") { |*args| calls << :timed }
+      notifier.subscribe("silence.me") { |event| calls << :event_object }
+
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_equal [:timed, :event_object], calls
+
+      calls.clear
+      silenceable.silenced = false
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_equal [:timed, :event_object, :silenceable], calls
+    end
+
+    def test_silenceable_subscribers_are_silenced_independently
+      first, second = SilenceableSubscriber.new, SilenceableSubscriber.new
+      @notifier.subscribe("silence.me", first)
+      ActiveSupport::Notifications.instrument("silence.me")
+      second_subscription = @notifier.subscribe("silence.me", second)
+
+      [true, false].repeated_permutation(2) do |silenced|
+        first.silenced, second.silenced = silenced
+        [first, second].each { |subscriber| subscriber.events.clear }
+
+        ActiveSupport::Notifications.instrument("silence.me")
+        assert_equal silenced, [first.events.empty?, second.events.empty?]
+      end
+
+      @notifier.unsubscribe(second_subscription)
+      first.silenced = false
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_equal [2, 1], [first.events.size, second.events.size]
+    end
+
+    def test_silencing_is_decided_when_the_event_starts
+      silenceable = SilenceableSubscriber.new
+      @notifier.subscribe("silence.me", silenceable)
+
+      ActiveSupport::Notifications.instrument("silence.me") { silenceable.silenced = false }
+      assert_empty silenceable.events
+
+      ActiveSupport::Notifications.instrument("silence.me") { silenceable.silenced = true }
+      assert_equal 1, silenceable.events.size
+    end
+
+    def test_unsubscribing_a_silenceable_subscriber_while_instrumenting
+      silenceable = SilenceableSubscriber.new
+      silenceable.silenced = false
+      subscription = @notifier.subscribe("silence.me", silenceable)
+
+      ActiveSupport::Notifications.instrument("silence.me") { @notifier.unsubscribe(subscription) }
+      assert_equal 1, silenceable.events.size
+
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_equal 1, silenceable.events.size
+    end
+
+    def test_nested_events_with_a_silenceable_subscriber
+      silenceable = SilenceableSubscriber.new
+      silenceable.silenced = false
+      @notifier.subscribe("silence.me", silenceable)
+
+      assert_raises(RuntimeError) do
+        ActiveSupport::Notifications.instrument("silence.me", level: :outer) do
+          ActiveSupport::Notifications.instrument("silence.me", level: :inner) { }
+          raise "FAIL"
+        end
+      end
+
+      inner, outer = silenceable.events
+      assert_equal({ level: :inner }, inner.payload)
+      assert_equal :outer, outer.payload[:level]
+      assert_equal ["RuntimeError", "FAIL"], outer.payload[:exception]
+      assert_operator outer.duration, :>=, inner.duration
+    end
   end
 end

@@ -9,6 +9,10 @@ class NullStoreTest < ActiveSupport::TestCase
     @cache = ActiveSupport::Cache.lookup_store(:null_store)
   end
 
+  def test_supports_cache_versioning
+    assert_true @cache.class.supports_cache_versioning?
+  end
+
   def test_clear
     @cache.write("name", "value")
     @cache.clear
@@ -22,7 +26,7 @@ class NullStoreTest < ActiveSupport::TestCase
   end
 
   def test_write
-    assert_equal true, @cache.write("name", "value")
+    assert_true @cache.write("name", "value")
   end
 
   def test_read
@@ -32,7 +36,7 @@ class NullStoreTest < ActiveSupport::TestCase
 
   def test_delete
     @cache.write("name", "value")
-    assert_equal false, @cache.delete("name")
+    assert_false @cache.delete("name")
   end
 
   def test_increment
@@ -66,6 +70,13 @@ class NullStoreTest < ActiveSupport::TestCase
     @cache.write("name", "value")
     @cache.delete_matched(/name/)
     assert_nil @cache.read("name")
+  end
+
+  def test_inspect_shows_options
+    expected_options = @cache.options.inspect
+
+    assert_match(/\A#<ActiveSupport::Cache::NullStore:0x[0-9a-f]+/, @cache.inspect)
+    assert_match("@options=#{expected_options}", @cache.inspect)
   end
 
   def test_local_store_strategy

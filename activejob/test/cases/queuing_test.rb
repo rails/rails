@@ -4,6 +4,7 @@ require "helper"
 require "jobs/hello_job"
 require "jobs/enqueue_error_job"
 require "jobs/multiple_kwargs_job"
+require "active_support/core_ext/integer/time"
 require "active_support/core_ext/numeric/time"
 require "minitest/mock"
 
@@ -41,11 +42,34 @@ class QueuingTest < ActiveSupport::TestCase
     pass
   end
 
+  test "set with a calendar duration wait schedules the job by the calendar" do
+    travel_to Time.utc(2026, 1, 15, 12) do
+      assert_equal Time.utc(2026, 2, 15, 12), HelloJob.new.set(wait: 1.month).scheduled_at
+      assert_equal Time.utc(2027, 1, 15, 12), HelloJob.new.set(wait: 1.year).scheduled_at
+    end
+  end
+
+  test "set with a day wait schedules the job by the calendar across a DST change" do
+    Time.use_zone("America/New_York") do
+      travel_to Time.zone.local(2026, 3, 7, 12) do
+        assert_equal Time.zone.local(2026, 3, 8, 12), HelloJob.new.set(wait: 1.day).scheduled_at
+      end
+    end
+  end
+
+  test "set with a numeric wait schedules the job that many seconds later" do
+    travel_to Time.utc(2026, 1, 15, 12) do
+      assert_equal Time.utc(2026, 1, 15, 12, 0, 10), HelloJob.new.set(wait: 10).scheduled_at
+      assert_equal Time.utc(2026, 1, 15, 12, 0, 2.5), HelloJob.new.set(wait: 2.5).scheduled_at
+      assert_equal Time.utc(2026, 1, 15, 12, 5), HelloJob.new.set(wait: 5.minutes).scheduled_at
+    end
+  end
+
   test "job is yielded to block after enqueue with successfully_enqueued property set" do
     HelloJob.perform_later "John" do |job|
       assert_equal "John says hello", JobBuffer.last_value
       assert_equal [ "John" ], job.arguments
-      assert_equal true, job.successfully_enqueued?
+      assert_true job.successfully_enqueued?
       assert_nil job.enqueue_error
     end
   end
@@ -55,15 +79,29 @@ class QueuingTest < ActiveSupport::TestCase
       assert_equal "John says hello", JobBuffer.last_value
       assert_equal [ "John" ], job.arguments
       assert_equal "some_queue", job.queue_name
-      assert_equal true, job.successfully_enqueued?
+      assert_true job.successfully_enqueued?
     end
   end
 
   test "when enqueuing raises an EnqueueError job is yielded to block with error set on job" do
     EnqueueErrorJob.perform_later do |job|
-      assert_equal false, job.successfully_enqueued?
+      assert_false job.successfully_enqueued?
       assert_equal ActiveJob::EnqueueError, job.enqueue_error.class
     end
+  end
+
+  test "enqueue_error is cleared when the same job is successfully re-enqueued" do
+    EnqueueErrorJob::EnqueueErrorAdapter.should_raise_sequence = [ true, false ]
+    job = EnqueueErrorJob.new
+
+    assert_false job.enqueue
+    assert_equal ActiveJob::EnqueueError, job.enqueue_error.class
+
+    assert_equal job, job.enqueue
+    assert job.successfully_enqueued?
+    assert_nil job.enqueue_error
+  ensure
+    EnqueueErrorJob::EnqueueErrorAdapter.should_raise_sequence = []
   end
 
   test "run multiple queued jobs" do
@@ -102,5 +140,20 @@ class QueuingTest < ActiveSupport::TestCase
     end
 
     assert notification.payload[:adapter]
+  end
+
+  test "perform_all_later clears a stale enqueue_error when the job is successfully enqueued" do
+    EnqueueErrorJob::EnqueueErrorAdapter.should_raise_sequence = [ true, false ]
+    job = EnqueueErrorJob.new
+
+    assert_false job.enqueue
+    assert_equal ActiveJob::EnqueueError, job.enqueue_error.class
+
+    ActiveJob.perform_all_later(job)
+
+    assert job.successfully_enqueued?
+    assert_nil job.enqueue_error
+  ensure
+    EnqueueErrorJob::EnqueueErrorAdapter.should_raise_sequence = []
   end
 end

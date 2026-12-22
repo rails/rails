@@ -117,7 +117,7 @@ module Rails
       end
     end
 
-    DUMMY_IGNORE_OPTIONS = %i[dev edge master template]
+    DUMMY_IGNORE_OPTIONS = %i[dev edge master template].freeze
 
     def generate_test_dummy(force = false)
       opts = options.transform_keys(&:to_sym).except(*DUMMY_IGNORE_OPTIONS)
@@ -201,6 +201,10 @@ module Rails
   module Generators
     class PluginGenerator < AppBase # :nodoc:
       add_shared_options_for "plugin"
+
+      # Keep accepting these generator options for compatibility.
+      class_option :skip_namespace, type: :boolean, default: false, hide: true
+      class_option :skip_collision_check, type: :boolean, default: false, hide: true
 
       alias_method :plugin_path, :app_path
 

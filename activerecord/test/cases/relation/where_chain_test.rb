@@ -14,6 +14,12 @@ module ActiveRecord
   class WhereChainTest < ActiveRecord::TestCase
     fixtures :posts, :comments, :authors, :humans, :essays, :author_addresses, :books
 
+    class AuthorWithTableNameMatchingAssociation < ActiveRecord::Base
+      self.table_name = "authors"
+
+      has_many :authors, class_name: "::Post", foreign_key: :author_id
+    end
+
     def test_associated_with_association
       Post.where.associated(:author).tap do |relation|
         assert_includes     relation, posts(:welcome)
@@ -121,9 +127,87 @@ module ActiveRecord
       assert_predicate Cpk::Author.where.associated(:books), :any?
     end
 
+    def test_associated_with_association_matching_the_model_table_name
+      author_without_posts = AuthorWithTableNameMatchingAssociation.create!(name: "Shy")
+
+      relation = AuthorWithTableNameMatchingAssociation.left_joins(:authors).where.associated(:authors)
+      assert_includes     relation.ids, authors(:david).id
+      assert_not_includes relation.ids, author_without_posts.id
+    end
+
+    def test_associated_with_the_same_table_joined_before
+      Post.left_joins(:comments, :special_comments).where.associated(:special_comments).tap do |relation|
+        assert_includes     relation, posts(:thinking)
+        assert_not_includes relation, posts(:welcome)
+      end
+    end
+
+    def test_associated_with_class_name_and_condition_on_the_association
+      author = authors(:david)
+      expected = author.posts.ids.sort
+
+      assert_equal expected, Post.where.associated(:author_with_address).where(author_with_address: { name: author.name }).ids.sort
+      assert_equal expected, Post.joins(:author_with_address).where(author_with_address: { name: author.name }).where.associated(:author_with_address).ids.sort
+    end
+
     def test_missing_with_association
       assert_predicate posts(:authorless).author, :blank?
       assert_equal [posts(:authorless)], Post.where.missing(:author).to_a
+    end
+
+    def test_missing_with_association_matching_the_model_table_name
+      author_without_posts = AuthorWithTableNameMatchingAssociation.create!(name: "Shy")
+
+      relation = AuthorWithTableNameMatchingAssociation.where.missing(:authors)
+      assert_includes     relation.ids, author_without_posts.id
+      assert_not_includes relation.ids, authors(:david).id
+    end
+
+    def test_missing_with_the_same_table_joined_before
+      Post.left_joins(:comments).where.missing(:special_comments).tap do |relation|
+        assert_includes     relation, posts(:welcome)
+        assert_not_includes relation, posts(:thinking)
+      end
+    end
+
+    def test_missing_with_class_name_and_the_same_table_joined_by_a_nested_association
+      post = posts(:authorless)
+      post.standard_categorizations.create!(author: authors(:david))
+
+      assert_equal [post], Post.joins(standard_categorizations: :author).where.missing(:author_with_address)
+      assert_equal [post], Post.where.missing(:author_with_address).joins(standard_categorizations: :author)
+    end
+
+    def test_missing_with_class_name_and_the_same_table_joined_by_a_string
+      post = posts(:authorless)
+      post.standard_categorizations.create!(author: authors(:david))
+
+      relation = Post.joins(<<~SQL).where.missing(:author_with_address)
+        INNER JOIN categorizations ON categorizations.post_id = posts.id
+        INNER JOIN authors ON authors.id = categorizations.author_id
+      SQL
+
+      assert_equal [post], relation
+    end
+
+    def test_missing_with_an_included_instance_dependent_association
+      relation = author_with_writings.includes(:titled_writings).where.missing(:writings)
+
+      assert_not_predicate relation, :eager_loading?
+      assert_equal Author.where.missing(:posts).ids.sort, relation.map(&:id).sort
+    end
+
+    def test_associated_with_an_included_instance_dependent_association
+      relation = author_with_writings.includes(:titled_writings).where.associated(:writings)
+
+      assert_not_predicate relation, :eager_loading?
+      assert_equal Author.where.associated(:posts).ids.uniq.sort, relation.map(&:id).uniq.sort
+    end
+
+    def test_where_on_a_joined_table_with_an_included_instance_dependent_association
+      relation = author_with_writings.includes(:titled_writings).left_joins(:writings).where(posts: { id: nil })
+
+      assert_equal Author.where.missing(:posts).ids.sort, relation.map(&:id).sort
     end
 
     def test_missing_with_child_association
@@ -324,5 +408,15 @@ module ActiveRecord
 
       assert_equal expected.to_a, relation.to_a
     end
+
+    private
+      def author_with_writings
+        Class.new(ActiveRecord::Base) do
+          self.table_name = "authors"
+          def self.name = "AuthorWithWritings"
+          has_many :writings, class_name: "Post", foreign_key: :author_id
+          has_many :titled_writings, ->(author) { where(title: author.name) }, class_name: "Post", foreign_key: :author_id
+        end
+      end
   end
 end

@@ -58,10 +58,10 @@ class AttributesDirtyTest < ActiveModel::TestCase
 
   test "be consistent with symbols arguments after the changes are applied" do
     @model.name = "David"
-    assert @model.attribute_changed?(:name)
+    assert_true @model.attribute_changed?(:name)
     @model.save
     @model.name = "Rafael"
-    assert @model.attribute_changed?(:name)
+    assert_true @model.attribute_changed?(:name)
   end
 
   test "attribute mutation" do
@@ -190,12 +190,12 @@ class AttributesDirtyTest < ActiveModel::TestCase
     @model.save
     @model.size = "2.1"
 
-    assert_equal false, @model.changed?
+    assert_false @model.changed?
 
     @model.size = "5.1"
 
-    assert_equal true, @model.changed?
-    assert_equal true, @model.size_changed?
+    assert_true @model.changed?
+    assert_true @model.size_changed?
     assert_equal({ "size" => [2, 5] }, @model.changes)
   end
 end

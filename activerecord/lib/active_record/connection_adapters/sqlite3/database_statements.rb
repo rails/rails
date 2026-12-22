@@ -15,9 +15,10 @@ module ActiveRecord
           !READ_QUERY.match?(sql.b)
         end
 
-        def explain(arel, binds = [], _options = [])
-          sql    = "EXPLAIN QUERY PLAN " + to_sql(arel, binds)
-          result = internal_exec_query(sql, "EXPLAIN", [])
+        def explain(arel_or_sql, binds = [], _options = [])
+          sql, _ = to_sql_and_binds(arel_or_sql, binds)
+          sql = "EXPLAIN QUERY PLAN " + sql
+          result = query_rows(sql, "EXPLAIN")
           SQLite3::ExplainPrettyPrinter.new.pp(result)
         end
 
@@ -34,11 +35,19 @@ module ActiveRecord
         end
 
         def commit_db_transaction # :nodoc:
-          internal_execute("COMMIT TRANSACTION", "TRANSACTION", allow_retry: true, materialize_transactions: false)
+          query_command("COMMIT TRANSACTION", "TRANSACTION", allow_retry: true, materialize_transactions: false)
         end
 
         def exec_rollback_db_transaction # :nodoc:
-          internal_execute("ROLLBACK TRANSACTION", "TRANSACTION", allow_retry: true, materialize_transactions: false)
+          return if connected? && !@raw_connection.transaction_active?
+
+          query_command("ROLLBACK TRANSACTION", "TRANSACTION", allow_retry: true, materialize_transactions: false)
+        end
+
+        def exec_rollback_to_savepoint(name = current_savepoint_name) # :nodoc:
+          return if connected? && !@raw_connection.transaction_active?
+
+          super
         end
 
         # https://stackoverflow.com/questions/17574784
@@ -57,7 +66,7 @@ module ActiveRecord
         end
 
         def reset_isolation_level # :nodoc:
-          internal_execute("PRAGMA read_uncommitted=#{@previous_read_uncommitted}", "TRANSACTION", allow_retry: true, materialize_transactions: false)
+          query_command("PRAGMA read_uncommitted=#{@previous_read_uncommitted}", "TRANSACTION", allow_retry: true, materialize_transactions: false)
           @previous_read_uncommitted = nil
         end
 
@@ -69,6 +78,23 @@ module ActiveRecord
           end
         end
 
+        def execute_batch(statements, name = nil, **kwargs) # :nodoc:
+          sql = combine_multi_statements(statements)
+          intent = QueryIntent.new(
+            adapter: self,
+            processed_sql: sql,
+            name: name,
+            batch: true,
+            binds: kwargs[:binds] || [],
+            prepare: kwargs[:prepare] || false,
+            allow_async: kwargs[:async] || false,
+            allow_retry: kwargs[:allow_retry] || false,
+            materialize_transactions: kwargs[:materialize_transactions] != false
+          )
+          intent.execute!
+          intent.finish
+        end
+
         private
           def internal_begin_transaction(mode, isolation)
             if isolation
@@ -76,30 +102,31 @@ module ActiveRecord
               raise StandardError, "You need to enable the shared-cache mode in SQLite mode before attempting to change the transaction isolation level" unless shared_cache?
             end
 
-            internal_execute("BEGIN #{mode} TRANSACTION", "TRANSACTION", allow_retry: true, materialize_transactions: false)
+            query_command("BEGIN #{mode} TRANSACTION", "TRANSACTION", allow_retry: true, materialize_transactions: false)
             if isolation
-              @previous_read_uncommitted = query_value("PRAGMA read_uncommitted")
-              internal_execute("PRAGMA read_uncommitted=ON", "TRANSACTION", allow_retry: true, materialize_transactions: false)
+              @previous_read_uncommitted = query_value("PRAGMA read_uncommitted", "TRANSACTION")
+              query_command("PRAGMA read_uncommitted=ON", "TRANSACTION", allow_retry: true, materialize_transactions: false)
             end
           end
 
-          def perform_query(raw_connection, sql, binds, type_casted_binds, prepare:, notification_payload:, batch: false)
+          def perform_query(raw_connection, intent)
+            check_deadline!(intent)
+
             total_changes_before_query = raw_connection.total_changes
             affected_rows = nil
 
-            if batch
-              raw_connection.execute_batch2(sql)
+            if intent.batch
+              raw_connection.execute_batch2(intent.processed_sql)
             else
-              stmt = if prepare
-                @statements[sql] ||= raw_connection.prepare(sql)
-                @statements[sql].reset!
+              stmt = if intent.prepare
+                (@statements[intent.processed_sql] ||= raw_connection.prepare(intent.processed_sql)).reset!
               else
                 # Don't cache statements if they are not prepared.
-                raw_connection.prepare(sql)
+                raw_connection.prepare(intent.processed_sql)
               end
               begin
-                unless binds.nil? || binds.empty?
-                  stmt.bind_params(type_casted_binds)
+                if intent.has_binds?
+                  stmt.bind_params(intent.type_casted_binds)
                 end
                 result = if stmt.column_count.zero? # No return
                   stmt.step
@@ -120,16 +147,17 @@ module ActiveRecord
                     0
                   end
 
-                  ActiveRecord::Result.new(stmt.columns, rows, stmt.types.map { |t| type_map.lookup(t) }, affected_rows: affected_rows)
+                  result_type_map = type_map
+                  ActiveRecord::Result.new(stmt.columns, rows, stmt.types.map { |t| result_type_map.lookup(t) }, affected_rows: affected_rows)
                 end
               ensure
-                stmt.close unless prepare
+                stmt.close unless intent.prepare
               end
             end
             verified!
 
-            notification_payload[:affected_rows] = affected_rows
-            notification_payload[:row_count] = result&.length || 0
+            intent.notification_payload[:affected_rows] = affected_rows
+            intent.notification_payload[:row_count] = result&.length || 0
             result
           end
 
@@ -140,20 +168,11 @@ module ActiveRecord
           end
 
           def affected_rows(result)
-            result.affected_rows
-          end
-
-          def execute_batch(statements, name = nil, **kwargs)
-            sql = combine_multi_statements(statements)
-            raw_execute(sql, name, batch: true, **kwargs)
+            result&.affected_rows
           end
 
           def build_truncate_statement(table_name)
             "DELETE FROM #{quote_table_name(table_name)}"
-          end
-
-          def returning_column_values(result)
-            result.rows.first
           end
       end
     end

@@ -6,6 +6,7 @@ require "generators/shared_generator_tests"
 
 DEFAULT_APP_FILES = %w(
   .dockerignore
+  .env
   .git
   .gitattributes
   .github/dependabot.yml
@@ -30,6 +31,7 @@ DEFAULT_APP_FILES = %w(
   app/views/layouts/mailer.html.erb
   app/views/layouts/mailer.text.erb
   app/views/pwa/manifest.json.erb
+  app/views/pwa/offline.html.erb
   app/views/pwa/service-worker.js
   bin/brakeman
   bin/bundler-audit
@@ -75,20 +77,18 @@ DEFAULT_APP_FILES = %w(
   public/robots.txt
   script/.keep
   storage/.keep
-  test/application_system_test_case.rb
   test/controllers/.keep
   test/fixtures/files/.keep
   test/helpers/.keep
   test/integration/.keep
   test/mailers/.keep
   test/models/.keep
-  test/system/.keep
   test/test_helper.rb
   tmp/.keep
   tmp/pids/.keep
   tmp/storage/.keep
   vendor/.keep
-)
+).freeze
 
 class AppGeneratorTest < Rails::Generators::TestCase
   include GeneratorsTestHelper
@@ -133,7 +133,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
   def test_application_new_exits_with_non_zero_code_on_invalid_application_name
     quietly { system "#{File.expand_path("../../exe/rails", __dir__)} new test --no-rc" }
-    assert_equal false, $?.success?
+    assert_false $?.success?
   end
 
   def test_application_new_exits_with_message_and_non_zero_code_when_generating_inside_existing_rails_directory
@@ -143,7 +143,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
       output = `#{File.expand_path("../../exe/rails", __dir__)} new mysecondapp`
     end
     assert_equal "Can't initialize a new Rails application within the directory of another, please change to a non-Rails directory first.\nType 'rails' for help.\n", output
-    assert_equal false, $?.success?
+    assert_false $?.success?
   end
 
   def test_application_new_show_help_message_inside_existing_rails_directory
@@ -152,7 +152,9 @@ class AppGeneratorTest < Rails::Generators::TestCase
       `#{File.expand_path("../../exe/rails", __dir__)} new --help`
     end
     assert_match(/rails new APP_PATH \[options\]/, output)
-    assert_equal true, $?.success?
+    assert_not_includes output, "--skip-namespace"
+    assert_not_includes output, "--skip-collision-check"
+    assert_true $?.success?
   end
 
   def test_application_name_is_detected_if_it_exists_and_app_folder_renamed
@@ -176,7 +178,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
     run_app_update
 
-    assert_file defaults_path
+    assert_no_file defaults_path
     assert_no_file "config/initializers/cors.rb"
   end
 
@@ -318,6 +320,19 @@ class AppGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_app_update_preserves_skip_kamal
+    run_generator [ destination_root, "--skip-kamal" ]
+
+    FileUtils.cd(destination_root) do
+      run_app_update
+
+      assert_file "config/environments/production.rb" do |content|
+        assert_match(/^  config\.assume_ssl = true$/, content)
+        assert_match(/^  config\.force_ssl = true$/, content)
+      end
+    end
+  end
+
   def test_app_update_preserves_skip_thruster
     run_generator [ destination_root, "--skip-thruster" ]
 
@@ -419,12 +434,33 @@ class AppGeneratorTest < Rails::Generators::TestCase
     FileUtils.cd(destination_root) do
       config = "config/application.rb"
       content = File.read(config)
-      File.write(config, content.gsub(/config\.load_defaults #{Rails::VERSION::STRING.to_f}/, "config.load_defaults 5.1"))
+      File.write(config, content.gsub(/config\.load_defaults #{Rails::VERSION::STRING.to_f}/, "config.load_defaults 8.0"))
     end
 
     run_app_update
 
-    assert_file "config/application.rb", /\s+config\.load_defaults 5\.1/
+    assert_file "config/application.rb", /\s+config\.load_defaults 8\.0/
+  end
+
+  def test_app_update_generates_new_framework_defaults_when_load_defaults_is_previous_version
+    run_generator
+
+    defaults_path = "config/initializers/new_framework_defaults_#{Rails::VERSION::MAJOR}_#{Rails::VERSION::MINOR}.rb"
+
+    FileUtils.cd(destination_root) do
+      config = "config/application.rb"
+      current_version = "#{Rails::VERSION::MAJOR}.#{Rails::VERSION::MINOR}"
+      previous_version = "#{Rails::VERSION::MAJOR}.#{Rails::VERSION::MINOR - 1}"
+      content = File.read(config)
+
+      File.write(config, content.gsub(/config\.load_defaults #{current_version}/, "config.load_defaults #{previous_version}"))
+    end
+
+    assert_no_file defaults_path
+
+    run_app_update
+
+    assert_file defaults_path
   end
 
   def test_app_update_does_not_change_app_name_when_app_name_is_hyphenated_name
@@ -474,13 +510,13 @@ class AppGeneratorTest < Rails::Generators::TestCase
   def test_config_database_is_added_by_default
     run_generator
     assert_file "config/database.yml", /sqlite3/
-    assert_gem "sqlite3", '">= 2.1"'
+    assert_gem "sqlite3", ">= 2.1"
   end
 
   def test_config_mysql_database
     run_generator([destination_root, "-d", "mysql"])
     assert_file "config/database.yml", /mysql/
-    assert_gem "mysql2", '"~> 0.5"'
+    assert_gem "mysql2", "~> 0.5"
   end
 
   def test_config_database_app_name_with_period
@@ -491,12 +527,12 @@ class AppGeneratorTest < Rails::Generators::TestCase
   def test_config_postgresql_database
     run_generator([destination_root, "-d", "postgresql"])
     assert_file "config/database.yml", /postgresql/
-    assert_gem "pg", '"~> 1.1"'
+    assert_gem "pg", "~> 1.1"
   end
 
   def test_generator_defaults_to_puma_version
     run_generator [destination_root]
-    assert_gem "puma", /"\W+ \d/
+    assert_gem "puma", ">= 7.1"
   end
 
   def test_action_cable_redis_gems
@@ -507,6 +543,15 @@ class AppGeneratorTest < Rails::Generators::TestCase
   def test_generator_configures_decrypted_diffs_by_default
     run_generator
     assert_file ".gitattributes", /\.enc diff=/
+  end
+
+  def test_generator_marks_error_pages_as_generated
+    run_generator
+    assert_file ".gitattributes" do |content|
+      %w[400 404 406-unsupported-browser 422 500].each do |page|
+        assert_match(/^public\/#{Regexp.escape(page)}\.html linguist-generated$/, content)
+      end
+    end
   end
 
   def test_generator_does_not_configure_decrypted_diffs_when_skip_decrypted_diffs_is_given
@@ -547,6 +592,13 @@ class AppGeneratorTest < Rails::Generators::TestCase
       assert_match(/#\s+require\s+["']active_storage\/engine["']/, content)
       assert_match(/#\s+require\s+["']action_mailer\/railtie["']/, content)
     end
+  end
+
+  def test_system_test_gems_are_not_required_on_boot
+    run_generator
+
+    assert_gem "capybara", require: false
+    assert_gem "selenium-webdriver", require: false
   end
 
   def test_generator_if_skip_system_test_is_given
@@ -699,6 +751,17 @@ class AppGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_config_ci_does_not_include_test_steps_when_skip_test_is_given
+    run_generator [destination_root, "--skip-test"]
+
+    assert_file "config/ci.rb" do |content|
+      assert_no_match(/step "Tests: Rails"/, content)
+      assert_no_match(/step "Tests: System"/, content)
+      assert_no_match(/step "Tests: Seeds"/, content)
+      assert_no_match(/bin\/rails db:seed:replant/, content)
+    end
+  end
+
   def test_config_ci_does_not_include_seed_step_when_skip_active_record_is_given
     run_generator [destination_root, "--skip-active-record"]
 
@@ -749,12 +812,160 @@ class AppGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_generation_skips_solid_cache_installer_when_solid_cache_gem_is_absent
+    template_path = File.join(destination_root, "remove_solid_cache.rb")
+    File.write(template_path, <<~RUBY)
+      gsub_file "Gemfile", /^gem "solid_cache"\\n/, ""
+    RUBY
+
+    generator [destination_root], ["--template", template_path]
+
+    @rails_command_stub = ->(command, *_) do
+      if command.include?("solid_cache:install")
+        raise Rails::Command::UnrecognizedCommandError.new("solid_cache:install")
+      end
+
+      @rails_commands << command
+    end
+
+    run_generator_instance
+
+    assert_no_gem "solid_cache"
+    assert_gem "solid_queue"
+    assert_gem "solid_cable"
+
+    assert_includes @rails_commands, "solid_queue:install solid_cable:install"
+  end
+
+  def test_generation_runs_solid_installers_when_gems_are_declared_with_parentheses
+    template_path = File.join(destination_root, "parenthesize_solid_gems.rb")
+    File.write(template_path, <<~RUBY)
+      gsub_file "Gemfile", /^gem "solid_cache"$/, 'gem("solid_cache")'
+      gsub_file "Gemfile", /^gem "solid_queue"$/, "gem ('solid_queue', '~> 1.0')"
+      gsub_file "Gemfile", /^gem "solid_cable"$/, 'gem("solid_cable", ">= 3")'
+    RUBY
+
+    generator [destination_root], ["--template", template_path]
+    run_generator_instance
+
+    assert_file "Gemfile" do |content|
+      assert_match(/^gem\("solid_cache"\)$/, content)
+      assert_match(/^gem \('solid_queue', '~> 1.0'\)$/, content)
+      assert_match(/^gem\("solid_cable", ">= 3"\)$/, content)
+    end
+
+    assert_includes @rails_commands, "solid_cache:install solid_queue:install solid_cable:install"
+  end
+
+  def test_generation_runs_solid_installer_when_gem_declaration_spans_lines
+    template_path = File.join(destination_root, "split_solid_gem.rb")
+    File.write(template_path, <<~'RUBY')
+      gsub_file "Gemfile", /^gem "solid_queue"$/, "gem(\n  \"solid_queue\",\n  \"~> 1.0\"\n)"
+    RUBY
+
+    generator [destination_root], ["--template", template_path]
+    run_generator_instance
+
+    assert_file "Gemfile" do |content|
+      assert_match(/^gem\(\n  "solid_queue",\n  "~> 1.0"\n\)$/, content)
+    end
+
+    assert_includes @rails_commands, "solid_cache:install solid_queue:install solid_cable:install"
+  end
+
+  def test_generation_runs_solid_installer_when_gem_is_declared_through_eval_gemfile
+    template_path = File.join(destination_root, "eval_solid_gem.rb")
+    File.write(template_path, <<~'RUBY')
+      gsub_file "Gemfile", /^gem "solid_cache"\n/, ""
+      create_file "Gemfile.solid", %(gem "solid_cache"\n)
+      append_file "Gemfile", %(eval_gemfile "Gemfile.solid"\n)
+    RUBY
+
+    generator [destination_root], ["--template", template_path]
+
+    @bundle_command_stub = ->(command, *) do
+      @bundle_commands << command
+
+      if command.start_with?("install")
+        File.write(File.join(destination_root, "Gemfile.lock"), <<~LOCK)
+          GEM
+            remote: https://rubygems.org/
+            specs:
+              solid_cache (1.0.0)
+              solid_cable (3.0.0)
+              solid_queue (1.0.0)
+
+          PLATFORMS
+            ruby
+
+          DEPENDENCIES
+            solid_cable
+            solid_cache
+            solid_queue
+        LOCK
+      end
+    end
+
+    run_generator_instance
+
+    assert_no_gem "solid_cache"
+    assert_file "Gemfile", /^eval_gemfile "Gemfile\.solid"$/
+
+    assert_includes @rails_commands, "solid_cache:install solid_queue:install solid_cable:install"
+  end
+
+  def test_run_solid_supports_all_solid_gem_combinations
+    all_solid_gems = %w[solid_cache solid_queue solid_cable]
+    combinations = (0..all_solid_gems.length).flat_map { |size| all_solid_gems.combination(size).to_a }
+
+    combinations.each do |configured_gems|
+      generator [destination_root]
+
+      executed_commands = []
+
+      generator.stub(:gemfile_dependencies, configured_gems) do
+        generator.stub(:rails_command, ->(command, *_) { executed_commands << command }) do
+          generator.send(:run_solid)
+        end
+      end
+
+      expected_commands = []
+      expected_commands << "solid_cache:install" if configured_gems.include?("solid_cache")
+      expected_commands << "solid_queue:install" if configured_gems.include?("solid_queue")
+      expected_commands << "solid_cable:install" if configured_gems.include?("solid_cable")
+
+      assert_equal expected_commands.empty? ? [] : [expected_commands.join(" ")], executed_commands,
+        "Expected #{configured_gems.inspect} to map to #{expected_commands.inspect}, got #{executed_commands.inspect}"
+    end
+  end
+
+  def test_run_solid_does_not_run_cable_installer_when_action_cable_is_skipped
+    generator [destination_root], ["--skip-action-cable"]
+
+    executed_commands = []
+
+    generator.stub(:gemfile_dependencies, %w[solid_cache solid_queue solid_cable]) do
+      generator.stub(:rails_command, ->(command, *_) { executed_commands << command }) do
+        generator.send(:run_solid)
+      end
+    end
+
+    assert_equal ["solid_cache:install solid_queue:install"], executed_commands
+  end
+
   def test_inclusion_of_kamal_files
     generator [destination_root]
     run_generator_instance
 
     assert_file "config/deploy.yml"
     assert_file ".kamal/secrets"
+  end
+
+  def test_inclusion_of_bootsnap_files
+    generator [destination_root]
+    run_generator_instance
+
+    assert_file "config/bootsnap.rb"
   end
 
   def test_kamal_files_are_skipped_if_required
@@ -820,6 +1031,24 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
     assert_file "config/deploy.yml" do |content|
       assert_match(/asset_path: \/rails\/public\/assets/, content)
+    end
+  end
+
+  def test_gitignore_appends_storage_entries_when_active_storage_is_skipped
+    generator [destination_root], ["--skip-active-storage"]
+    run_generator_instance
+
+    assert_file ".gitignore" do |content|
+      assert_match(%r{storage/}, content)
+    end
+  end
+
+  def test_gitignore_does_not_append_storage_entries_when_active_storage_is_skipped_and_database_is_not_sqlite
+    generator [destination_root], ["--skip-active-storage", "--database=postgresql"]
+    run_generator_instance
+
+    assert_file ".gitignore" do |content|
+      assert_no_match(%r{storage/}, content)
     end
   end
 
@@ -1049,6 +1278,139 @@ class AppGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_invalid_package_manager_option_raises_an_error
+    content = capture(:stderr) { run_generator [destination_root, "--package-manager", "invalid"] }
+    assert_match(/Expected '--package-manager' to be one of/, content)
+  end
+
+  def test_package_manager_option_with_npm
+    generator [destination_root], ["--javascript=esbuild", "--package-manager=npm", "--skip-git"]
+    run_generator_with_package_manager "npm install --package-lock-only --ignore-scripts", "package-lock.json", "javascript:install:esbuild"
+
+    assert_gem "jsbundling-rails"
+
+    assert_file "Dockerfile" do |content|
+      assert_no_match(/ARG YARN_VERSION/, content)
+      assert_match("COPY package.json package-lock.json", content)
+      assert_match("RUN npm ci", content)
+      assert_match("RUN SKIP_YARN_INSTALL=1 SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile", content)
+    end
+
+    assert_file "bin/setup" do |content|
+      assert_match('system!("npm install")', content)
+    end
+
+    assert_file "config/ci.rb" do |content|
+      assert_match('"npm audit"', content)
+    end
+  end
+
+  def test_package_manager_option_with_pnpm_and_css_bundling_without_javascript
+    generator [destination_root], ["-J", "--css=bootstrap", "--package-manager=pnpm", "--skip-git"]
+    run_generator_with_package_manager "pnpm install --lockfile-only --ignore-scripts", "pnpm-lock.yaml", "css:install:bootstrap"
+
+    assert_gem "cssbundling-rails"
+    assert_no_gem "jsbundling-rails"
+    assert_no_gem "importmap-rails"
+
+    assert_file "Dockerfile" do |content|
+      assert_no_match(/ARG YARN_VERSION/, content)
+      assert_match("ARG PNPM_VERSION=10.0.0", content)
+      assert_match("npm install -g pnpm@$PNPM_VERSION", content)
+      assert_match("COPY package.json pnpm-lock.yaml pnpm-workspace.yaml* ./", content)
+      assert_match("RUN pnpm install --frozen-lockfile", content)
+    end
+
+    assert_file ".github/workflows/ci.yml" do |content|
+      assert_equal 2, content.scan("uses: pnpm/action-setup@").size
+      assert_equal 2, content.scan("version: 10.0.0").size
+    end
+
+    assert_file "bin/setup" do |content|
+      assert_match('system!("pnpm install")', content)
+    end
+
+    assert_file "config/ci.rb" do |content|
+      assert_match('"pnpm audit"', content)
+    end
+  end
+
+  def test_package_manager_option_with_yarn
+    generator [destination_root], ["--javascript=esbuild", "--package-manager=yarn", "--skip-bundle"]
+    generator.stub :dockerfile_yarn_version, "1.22.22" do
+      run_generator_instance
+    end
+
+    assert_gem "jsbundling-rails"
+
+    assert_file "Dockerfile" do |content|
+      assert_match(/ARG YARN_VERSION/, content)
+      assert_match("COPY package.json yarn.lock", content)
+      assert_match("RUN yarn install --frozen-lockfile", content)
+    end
+
+    assert_file "bin/setup", /system\("yarn install --check-files"\)/
+    assert_file "config/ci.rb", /"Security: Yarn vulnerability audit", "yarn audit"/
+  end
+
+  def test_package_manager_option_with_a_missing_package_manager
+    generator [destination_root], ["--javascript=esbuild", "--package-manager=pnpm"]
+
+    error = assert_raises(Thor::Error) do
+      generator.stub :package_manager_version, nil do
+        run_generator_instance
+      end
+    end
+
+    assert_match "Could not find pnpm", error.message
+    assert_no_file "Gemfile"
+  end
+
+  def test_package_manager_option_rejects_another_managers_lockfile
+    generator [destination_root], ["--javascript=esbuild", "--package-manager=npm", "--skip-git"]
+    File.write(File.join(destination_root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+
+    error = assert_raises(Thor::Error) do
+      generator.stub :package_manager_version, "11.19.0" do
+        run_generator_instance
+      end
+    end
+
+    assert_match "Cannot use npm with existing pnpm-lock.yaml", error.message
+    assert_file "pnpm-lock.yaml", "lockfileVersion: '9.0'\n"
+    assert_no_file "package-lock.json"
+  end
+
+  def test_package_manager_option_needs_a_lockfile_in_the_app_directory
+    generator [destination_root], ["--javascript=esbuild", "--package-manager=pnpm", "--skip-git"]
+
+    error = assert_raises(Thor::Error) do
+      generator.stub :package_manager_version, "11.27.0" do
+        generator.stub :run, true do
+          run_generator_instance
+        end
+      end
+    end
+
+    assert_match "pnpm did not create pnpm-lock.yaml in the app", error.message
+    assert_empty @rails_commands
+  end
+
+  def test_package_manager_option_ignored_with_bun
+    run_generator [destination_root, "--javascript", "bun", "--package-manager", "npm"]
+    assert_gem "jsbundling-rails"
+
+    assert_file "Dockerfile" do |content|
+      assert_match("COPY package.json bun.lock* ./", content)
+      assert_match("bun install --frozen-lockfile", content)
+      assert_no_match(/npm ci/, content)
+    end
+
+    assert_file "bin/setup" do |content|
+      assert_match('system!("bun install")', content)
+    end
+  end
+
   def test_skip_javascript_option_with_skip_javascript_argument
     run_generator [destination_root, "--skip-javascript"]
     assert_no_gem "stimulus-rails"
@@ -1138,6 +1500,15 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_gem "importmap-rails"
   end
 
+  def test_css_option_with_cssbundling_uses_application_stylesheet_link_tag
+    run_generator [destination_root, "--css=bootstrap"]
+
+    assert_file "app/views/layouts/application.html.erb" do |content|
+      assert_match(/stylesheet_link_tag\s+"application"/, content)
+      assert_no_match(/stylesheet_link_tag\s+:app/, content)
+    end
+  end
+
   def test_default_generator_executes_all_rails_commands
     generator [destination_root]
     run_generator_instance
@@ -1151,6 +1522,17 @@ class AppGeneratorTest < Rails::Generators::TestCase
   def test_skip_dev_gems
     run_generator [destination_root, "--skip-dev-gems"]
     assert_no_gem "web-console"
+    assert_no_gem "kamal"
+  end
+
+  def test_kamal_is_in_development_group
+    run_generator
+
+    assert_file "Gemfile" do |content|
+      assert_match(/group :development do\n  # Deploy this application anywhere as a Docker container \[https:\/\/kamal-deploy\.org\]\n  gem "kamal", require: false/, content)
+      assert_no_match(/^gem "kamal", require: false$/, content)
+      assert_equal 1, content.scan(/^group :development do$/).size
+    end
   end
 
   def test_bootsnap
@@ -1354,6 +1736,24 @@ class AppGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_dockerignore_appends_storage_entries_when_active_storage_is_skipped
+    generator [destination_root], ["--skip-active-storage"]
+    run_generator_instance
+
+    assert_file ".dockerignore" do |content|
+      assert_match(%r{storage/}, content)
+    end
+  end
+
+  def test_dockerignore_does_not_append_storage_entries_when_active_storage_is_skipped_and_database_is_not_sqlite
+    generator [destination_root], ["--skip-active-storage", "--database=postgresql"]
+    run_generator_instance
+
+    assert_file ".dockerignore" do |content|
+      assert_no_match(%r{storage/}, content)
+    end
+  end
+
   def test_dockerfile
     run_generator
 
@@ -1373,11 +1773,47 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_no_file "bin/docker-entrypoint"
   end
 
-  def test_system_tests_directory_generated
+  def test_docker_entrypoint_prepares_database_for_rails_server_with_thruster_prefix_or_extra_flags
     run_generator
 
-    assert_directory("test/system")
-    assert_file("test/system/.keep")
+    entrypoint = File.expand_path("bin/docker-entrypoint", destination_root)
+    fake_rails = File.expand_path("bin/rails", destination_root)
+    File.write(fake_rails, "#!/bin/bash\necho \"CALLED: ./bin/rails $@\"\n")
+    FileUtils.chmod("+x", fake_rails)
+
+    # bin/rails server can be invoked directly, prefixed by Thruster
+    # (the default in generated Dockerfiles), and/or with extra flags
+    # like -b for network binding. db:prepare must run in every case.
+    matching_commands = [
+      %w(./bin/rails server),
+      %w(./bin/rails server -b 0.0.0.0),
+      %w(./bin/thrust ./bin/rails server),
+      %w(./bin/thrust ./bin/rails server -b 0.0.0.0),
+    ]
+
+    matching_commands.each do |command|
+      output = IO.popen([entrypoint, *command], chdir: destination_root, err: [:child, :out], &:read)
+      assert_match(/CALLED: \.\/bin\/rails db:prepare/, output, "expected db:prepare to run for: #{command.join(" ")}")
+    end
+
+    output = IO.popen([entrypoint, "bash", "-c", "echo hi"], chdir: destination_root, err: [:child, :out], &:read)
+    assert_no_match(/db:prepare/, output)
+  end
+
+  def test_docker_entrypoint_omits_db_prepare_check_when_skipping_active_record
+    run_generator [destination_root, "--skip-active-record"]
+
+    assert_file "bin/docker-entrypoint" do |content|
+      assert_no_match(/db:prepare/, content)
+    end
+  end
+
+  def test_env
+    run_generator
+
+    assert_file ".env" do |content|
+      assert_match(/Add local environment variables/, content)
+    end
   end
 
   unless Gem.win_platform?
@@ -1480,7 +1916,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
           "context" => "..",
           "dockerfile" => ".devcontainer/Dockerfile"
         },
-        "volumes" => ["../../#{compose_config["name"]}:/workspaces/#{compose_config["name"]}:cached"],
+        "volumes" => ["../../tmp:/workspaces/tmp:cached", "bundle-cache:/home/vscode/.local/share"],
         "command" => "sleep infinity",
         "depends_on" => ["selenium"]
       }
@@ -1517,7 +1953,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "redis"
 
       expected_redis_config = {
-        "image" => "valkey/valkey:8",
+        "image" => "valkey/valkey:9",
         "restart" => "unless-stopped",
         "volumes" => ["redis-data:/data"]
       }
@@ -1533,7 +1969,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_compose_file do |compose_config|
       assert_not_includes compose_config["services"]["rails-app"]["depends_on"], "redis"
       assert_nil compose_config["services"]["redis"]
-      assert_nil compose_config["volumes"]
+      assert_includes compose_config["volumes"].keys, "bundle-cache"
     end
 
     assert_devcontainer_json_file do |content|
@@ -1548,10 +1984,10 @@ class AppGeneratorTest < Rails::Generators::TestCase
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "postgres"
 
       expected_postgres_config = {
-        "image" => "postgres:16.1",
+        "image" => "postgres:19",
         "restart" => "unless-stopped",
         "networks" => ["default"],
-        "volumes" => ["postgres-data:/var/lib/postgresql/data"],
+        "volumes" => ["postgres-data:/var/lib/postgresql"],
         "environment" => {
           "POSTGRES_USER" => "postgres",
           "POSTGRES_PASSWORD" => "postgres"
@@ -1589,7 +2025,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "mysql"
 
       expected_mysql_config = {
-        "image" => "mysql/mysql-server:8.0",
+        "image" => "mysql:9.7",
         "restart" => "unless-stopped",
         "environment" => {
           "MYSQL_ALLOW_EMPTY_PASSWORD" => "true",
@@ -1618,7 +2054,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_compose_file do |compose_config|
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "mysql"
       expected_mysql_config = {
-        "image" => "mysql/mysql-server:8.0",
+        "image" => "mysql:9.7",
         "restart" => "unless-stopped",
         "environment" => {
           "MYSQL_ALLOW_EMPTY_PASSWORD" => "true",
@@ -1646,7 +2082,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_compose_file do |compose_config|
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "mariadb"
       expected_mariadb_config = {
-        "image" => "mariadb:10.5",
+        "image" => "mariadb:12.3",
         "restart" => "unless-stopped",
         "networks" => ["default"],
         "volumes" => ["mariadb-data:/var/lib/mysql"],
@@ -1674,7 +2110,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_compose_file do |compose_config|
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "mariadb"
       expected_mariadb_config = {
-        "image" => "mariadb:10.5",
+        "image" => "mariadb:12.3",
         "restart" => "unless-stopped",
         "networks" => ["default"],
         "volumes" => ["mariadb-data:/var/lib/mysql"],
@@ -1760,6 +2196,17 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_no_file(".devcontainer/compose.yaml")
   end
 
+  def test_generated_yml_files_format
+    generator [destination_root]
+    run_generator_instance
+
+    Dir["**/*.yml"].each do |yml_file|
+      assert_file yml_file do |content|
+        assert_no_match(/\n\n\n/, content, "File `#{yml_file}` should not have double empty lines")
+      end
+    end
+  end
+
   private
     def assert_load_defaults
       assert_file "config/application.rb", /\s+config\.load_defaults #{Rails::VERSION::STRING.to_f}/
@@ -1767,6 +2214,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
     def assert_gem_for_active_storage
       assert_gem "image_processing"
+      assert_gem "ruby-vips", require: false
     end
 
     def assert_frameworks_are_not_required_when_active_storage_is_skipped
@@ -1783,12 +2231,35 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
     def assert_gems_when_active_storage_is_skipped
       assert_no_gem "image_processing"
+      assert_no_gem "ruby-vips"
     end
 
     def assert_gitattributes_does_not_have_schema_file
       assert_file ".gitattributes" do |content|
         assert_no_match(/schema.rb/, content)
       end
+    end
+
+    def run_generator_with_package_manager(lockfile_command, lockfile, installer)
+      @rails_command_stub = -> (command, *) do
+        assert_file lockfile if command == installer
+        @rails_commands << command
+      end
+
+      create_lockfile = -> (command, options) do
+        assert_equal lockfile_command, command
+        assert options[:abort_on_failure]
+        assert File.exist?("package.json")
+        FileUtils.touch lockfile
+      end
+
+      generator.stub :package_manager_version, "10.0.0" do
+        generator.stub :run, create_lockfile do
+          run_generator_instance
+        end
+      end
+
+      assert_includes @rails_commands, installer
     end
 
     def assert_node_files

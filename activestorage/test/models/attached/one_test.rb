@@ -29,6 +29,23 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     assert_nothing_raised { @user.avatar.download }
   end
 
+  test "creating a record with a Tempfile as attachable attribute" do
+    Tempfile.open("active-storage-test") do |tempfile|
+      @user = User.create!(name: "Dorian", avatar: tempfile)
+
+      assert @user.avatar.filename.to_s.start_with?("active-storage-test")
+      assert_not_nil @user.avatar_attachment
+      assert_not_nil @user.avatar_blob
+    end
+  end
+
+  test "uploads the tempfile when passing a Tempfile as attachable attribute" do
+    Tempfile.open("active-storage-test") do |tempfile|
+      @user = User.create!(name: "Dorian", avatar: tempfile)
+      assert_nothing_raised { @user.avatar.download }
+    end
+  end
+
   test "creating a record with a Pathname as attachable attribute" do
     @user = User.create!(name: "Dorian", avatar: file_fixture("image.gif"))
 
@@ -66,6 +83,18 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
   test "attaching a new blob from a Hash to an existing record" do
     @user.avatar.attach io: StringIO.new("STUFF"), filename: "town.jpg", content_type: "image/jpeg"
     assert_equal "town.jpg", @user.avatar.filename.to_s
+  end
+
+  test "attaching a new blob from a Hash with a path traversal key raises on Disk service" do
+    assert_raises ActiveStorage::InvalidKeyError do
+      @user.avatar.attach key: "../../etc/passwd", io: StringIO.new("malicious"), filename: "exploit.txt", content_type: "text/plain"
+    end
+  ensure
+    # The orphaned blob record must be removed before teardown, which calls
+    # Blob#delete on all blobs (and that would re-raise InvalidKeyError via
+    # path_for). Use delete_all to bypass the service layer.
+    ActiveStorage::Attachment.where(blob: ActiveStorage::Blob.where(key: "../../etc/passwd")).delete_all
+    ActiveStorage::Blob.where(key: "../../etc/passwd").delete_all
   end
 
   test "attaching a new blob from a Hash to an existing record passes record" do
@@ -114,6 +143,15 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
 
     return_value = @user.avatar.attach create_blob(filename: "funky.jpg")
     assert_nil return_value
+  end
+
+  test "raises error when calling attach! to attach a blob to a persisted, unchanged, and invalid record" do
+    @user.update_attribute(:name, nil)
+    assert_not @user.valid?
+
+    assert_raises(ActiveRecord::RecordNotSaved) do
+      @user.avatar.attach! create_blob(filename: "funky.jpg")
+    end
   end
 
   test "attaching a blob to a changed record, returns the attachment" do
@@ -299,7 +337,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
         @user.avatar.attach nil
       end
 
-      assert_not @user.avatar.attached?
+      assert_false @user.avatar.attached?
     end
   end
 
@@ -311,7 +349,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
         @user.cover_photo.attach nil
       end
 
-      assert_not @user.cover_photo.attached?
+      assert_false @user.cover_photo.attached?
     end
   end
 
@@ -323,7 +361,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
         @user.update! avatar: nil
       end
 
-      assert_not @user.avatar.attached?
+      assert_false @user.avatar.attached?
     end
   end
 
@@ -335,7 +373,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
         @user.update! avatar: ""
       end
 
-      assert_not @user.avatar.attached?
+      assert_false @user.avatar.attached?
     end
   end
 
@@ -347,7 +385,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
         @user.update! cover_photo: nil
       end
 
-      assert_not @user.cover_photo.attached?
+      assert_false @user.cover_photo.attached?
     end
   end
 
@@ -359,7 +397,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
         @user.update! cover_photo: ""
       end
 
-      assert_not @user.cover_photo.attached?
+      assert_false @user.cover_photo.attached?
     end
   end
 
@@ -407,7 +445,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     group = Group.create!(users_attributes: [{ name: "John", avatar: { io: StringIO.new("STUFF"), filename: "town.jpg", content_type: "image/jpeg" } }])
     group.save!
     new_user = User.find_by(name: "John")
-    assert_predicate new_user.avatar, :attached?
+    assert_true new_user.avatar.attached?
   end
 
   test "updating an attachment as part of an autosave association" do
@@ -415,7 +453,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     @user.avatar = fixture_file_upload("racecar.jpg")
     group.save!
     @user.reload
-    assert_predicate @user.avatar, :attached?
+    assert_true @user.avatar.attached?
   end
 
   test "attaching an existing blob to a new record" do
@@ -523,13 +561,13 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
   test "detaching" do
     create_blob(filename: "funky.jpg").tap do |blob|
       @user.avatar.attach blob
-      assert_predicate @user.avatar, :attached?
+      assert_true @user.avatar.attached?
 
       perform_enqueued_jobs do
         @user.avatar.detach
       end
 
-      assert_not @user.avatar.attached?
+      assert_false @user.avatar.attached?
       assert ActiveStorage::Blob.exists?(blob.id)
       assert ActiveStorage::Blob.service.exist?(blob.key)
     end
@@ -539,13 +577,13 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     create_blob(filename: "funky.jpg").tap do |blob|
       user = User.new
       user.avatar.attach blob
-      assert_predicate user.avatar, :attached?
+      assert_true user.avatar.attached?
 
       perform_enqueued_jobs do
         user.avatar.detach
       end
 
-      assert_not user.avatar.attached?
+      assert_false user.avatar.attached?
       assert ActiveStorage::Blob.exists?(blob.id)
       assert ActiveStorage::Blob.service.exist?(blob.key)
     end
@@ -554,12 +592,12 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
   test "purging" do
     create_blob(filename: "funky.jpg").tap do |blob|
       @user.avatar.attach blob
-      assert_predicate @user.avatar, :attached?
+      assert_true @user.avatar.attached?
 
       assert_changes -> { @user.updated_at } do
         @user.avatar.purge
       end
-      assert_not @user.avatar.attached?
+      assert_false @user.avatar.attached?
       assert_not ActiveStorage::Blob.exists?(blob.id)
       assert_not ActiveStorage::Blob.service.exist?(blob.key)
     end
@@ -568,14 +606,14 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
   test "purging an attachment with a shared blob" do
     create_blob(filename: "funky.jpg").tap do |blob|
       @user.avatar.attach blob
-      assert_predicate @user.avatar, :attached?
+      assert_true @user.avatar.attached?
 
       another_user = User.create!(name: "John")
       another_user.avatar.attach blob
-      assert_predicate another_user.avatar, :attached?
+      assert_true another_user.avatar.attached?
 
       @user.avatar.purge
-      assert_not @user.avatar.attached?
+      assert_false @user.avatar.attached?
       assert ActiveStorage::Blob.exists?(blob.id)
       assert ActiveStorage::Blob.service.exist?(blob.key)
     end
@@ -585,12 +623,12 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     create_blob(filename: "funky.jpg").tap do |blob|
       user = User.new
       user.avatar.attach blob
-      assert_predicate user.avatar, :attached?
+      assert_true user.avatar.attached?
 
       attachment = user.avatar.attachment
       user.avatar.purge
 
-      assert_not user.avatar.attached?
+      assert_false user.avatar.attached?
       assert_predicate attachment, :destroyed?
       assert_not ActiveStorage::Blob.exists?(blob.id)
       assert_not ActiveStorage::Blob.service.exist?(blob.key)
@@ -606,10 +644,20 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     assert_nil user.attachment_changes["avatar"]
   end
 
+  test "purge attached blob now when the record is destroyed" do
+    @user.icon.attach create_blob(filename: "funky.jpg")
+    icon_key = @user.icon.key
+
+    @user.reload.destroy
+
+    assert_nil ActiveStorage::Blob.find_by(key: icon_key)
+    assert_not ActiveStorage::Blob.service.exist?(icon_key)
+  end
+
   test "purging later" do
     create_blob(filename: "funky.jpg").tap do |blob|
       @user.avatar.attach blob
-      assert_predicate @user.avatar, :attached?
+      assert_true @user.avatar.attached?
 
       perform_enqueued_jobs do
         assert_changes -> { @user.updated_at } do
@@ -617,7 +665,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
         end
       end
 
-      assert_not @user.avatar.attached?
+      assert_false @user.avatar.attached?
       assert_not ActiveStorage::Blob.exists?(blob.id)
       assert_not ActiveStorage::Blob.service.exist?(blob.key)
     end
@@ -626,17 +674,17 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
   test "purging an attachment later with shared blob" do
     create_blob(filename: "funky.jpg").tap do |blob|
       @user.avatar.attach blob
-      assert_predicate @user.avatar, :attached?
+      assert_true @user.avatar.attached?
 
       another_user = User.create!(name: "John")
       another_user.avatar.attach blob
-      assert_predicate another_user.avatar, :attached?
+      assert_true another_user.avatar.attached?
 
       perform_enqueued_jobs do
         @user.avatar.purge_later
       end
 
-      assert_not @user.avatar.attached?
+      assert_false @user.avatar.attached?
       assert ActiveStorage::Blob.exists?(blob.id)
       assert ActiveStorage::Blob.service.exist?(blob.key)
     end
@@ -646,14 +694,14 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     create_blob(filename: "funky.jpg").tap do |blob|
       user = User.new
       user.avatar.attach blob
-      assert_predicate user.avatar, :attached?
+      assert_true user.avatar.attached?
 
       attachment = user.avatar.attachment
       perform_enqueued_jobs do
         user.avatar.purge_later
       end
 
-      assert_not user.avatar.attached?
+      assert_false user.avatar.attached?
       assert_predicate attachment, :destroyed?
       assert_not ActiveStorage::Blob.exists?(blob.id)
       assert_not ActiveStorage::Blob.service.exist?(blob.key)
@@ -699,10 +747,10 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
 
   test "clearing change on reload" do
     @user.avatar = create_blob(filename: "funky.jpg")
-    assert_predicate @user.avatar, :attached?
+    assert_true @user.avatar.attached?
 
     @user.reload
-    assert_not @user.avatar.attached?
+    assert_false @user.avatar.attached?
   end
 
   test "overriding attached reader" do
@@ -760,6 +808,17 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     assert_equal :disk_mirror_2, @user.signature.service.name
   end
 
+  test "passing other options to the attachment association" do
+    extra_attached = Class.new(User) do
+      def self.name; superclass.name; end
+
+      has_one_attached :signature, deprecated: true
+    end
+
+    assert_predicate(extra_attached.reflect_on_association(:signature_attachment), :deprecated?)
+    assert_not_predicate(extra_attached.reflect_on_association(:signature_blob), :deprecated?)
+  end
+
   test "raises error when global service configuration is missing" do
     Rails.configuration.active_storage.stub(:service, nil) do
       error = assert_raises RuntimeError do
@@ -804,6 +863,31 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     assert_equal "JPEG", image.type
     assert_equal 100, image.width
     assert_equal 67, image.height
+  end
+
+  test "creating variation with dynamic transformations" do
+    extra_attached = Class.new(User) do
+      def self.name; superclass.name; end
+
+      attr_accessor :thumb_size
+
+      has_one_attached :avatar_with_dynamic do |attachable|
+        attachable.variant :thumb, resize_to_limit: :thumb_size.to_proc
+      end
+    end
+
+    @user = @user.becomes(extra_attached)
+    @user.thumb_size = [100, 100]
+
+    @user.avatar_with_dynamic.attach fixture_file_upload("racecar.jpg")
+
+    small_variation = @user.avatar_with_dynamic.variant(:thumb).variation
+    @user.thumb_size = [200, 200]
+    large_variation = @user.avatar_with_dynamic.variant(:thumb).variation
+
+    assert_equal({ format: "jpg", resize_to_limit: [100, 100] }, small_variation.transformations)
+    assert_equal({ format: "jpg", resize_to_limit: [200, 200] }, large_variation.transformations)
+    assert_not_equal small_variation.key, large_variation.key
   end
 
   test "raises error when unknown variant name is used to generate variant" do
@@ -858,63 +942,24 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     assert_match(/Cannot find variant :unknown for User#avatar_with_variants/, error.message)
   end
 
-  test "transforms variants later" do
-    blob = create_file_blob(filename: "racecar.jpg")
-
-    assert_enqueued_with job: ActiveStorage::TransformJob, args: [blob, resize_to_limit: [1, 1]] do
-      @user.avatar_with_preprocessed.attach blob
-    end
+  test "as_json returns nil when no attachment is present" do
+    assert_nil @user.avatar.as_json
   end
 
-  test "transforms variants later conditionally via proc" do
-    assert_no_enqueued_jobs only: [ ActiveStorage::TransformJob, ActiveStorage::PreviewImageJob ] do
-      @user.avatar_with_conditional_preprocessed.attach create_file_blob(filename: "racecar.jpg")
-    end
-
-    blob = create_file_blob(filename: "racecar.jpg")
-    @user.update(name: "transform via proc")
-
-    assert_enqueued_with job: ActiveStorage::TransformJob, args: [blob, resize_to_limit: [2, 2]] do
-      @user.avatar_with_conditional_preprocessed.attach blob
-    end
+  test "as_json returns the attachment record when attached" do
+    @user.avatar.attach(create_blob(filename: "funky.jpg"))
+    assert_equal @user.avatar_attachment.as_json, @user.avatar.as_json
   end
 
-  test "transforms variants later conditionally via method" do
-    assert_no_enqueued_jobs only: [ ActiveStorage::TransformJob, ActiveStorage::PreviewImageJob ] do
-      @user.avatar_with_conditional_preprocessed.attach create_file_blob(filename: "racecar.jpg")
-    end
-
-    blob = create_file_blob(filename: "racecar.jpg")
-    @user.update(name: "transform via method")
-
-    assert_enqueued_with job: ActiveStorage::TransformJob, args: [blob, resize_to_limit: [3, 3]] do
-      @user.avatar_with_conditional_preprocessed.attach blob
-    end
+  test "to_json on the record does not stack overflow when an attribute shadows the attached name" do
+    @user.avatar.attach(create_blob(filename: "funky.jpg"))
+    user = User.select("name AS avatar").find(@user.id)
+    assert_nothing_raised { user.to_json }
   end
 
-  test "avoids enqueuing transform later job or preview image job when blob is not representable" do
-    unrepresentable_blob = create_blob(filename: "hello.txt")
-
-    assert_no_enqueued_jobs only: [ ActiveStorage::TransformJob, ActiveStorage::PreviewImageJob ]  do
-      @user.avatar_with_preprocessed.attach unrepresentable_blob
-    end
-  end
-
-  test "avoids enqueuing transform later job or preview later job if there aren't any variants to preprocess" do
-    blob = create_file_blob(filename: "report.pdf")
-
-    assert_no_enqueued_jobs only: [ ActiveStorage::TransformJob, ActiveStorage::PreviewImageJob ] do
-      @user.resume.attach blob
-    end
-  end
-
-  test "creates preview later without transforming variants if required and there are variants to preprocess" do
-    blob = create_file_blob(filename: "report.pdf")
-
-    assert_enqueued_with job: ActiveStorage::PreviewImageJob, args: [blob, [resize_to_fill: [400, 400]]] do
-      assert_no_enqueued_jobs only: ActiveStorage::TransformJob do
-        @user.resume_with_preprocessing.attach blob
-      end
-    end
+  test "preserves attachment changes when using STI" do
+    user = User.new(name: "John", avatar: create_blob(filename: "funky.jpg"))
+    special_user = user.becomes(SpecialUser)
+    assert_true special_user.avatar.attached?
   end
 end

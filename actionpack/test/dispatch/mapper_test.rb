@@ -102,6 +102,22 @@ module ActionDispatch
         assert_equal("PUT", fakeset.routes.first.verb)
       end
 
+      def test_query_helper
+        fakeset = FakeSet.new
+        mapper = Mapper.new fakeset
+        mapper.query "/search", to: "posts#search", as: :search
+        assert_equal("QUERY", fakeset.routes.first.verb)
+        assert_equal({ controller: "posts", action: "search" },
+                     fakeset.defaults.first)
+      end
+
+      def test_query_helper_formatted
+        fakeset = FakeSet.new
+        mapper = Mapper.new fakeset
+        mapper.query "/search", to: "posts#search", as: :search, format: true
+        assert_equal "/search.:format", fakeset.asts.first.to_s
+      end
+
       def test_to_scope
         fakeset = FakeSet.new
         mapper = Mapper.new fakeset
@@ -169,6 +185,51 @@ module ActionDispatch
         assert_equal "/*path.:format", fakeset.asts.first.to_s
       end
 
+      def test_format_option_symbol_matches_string
+        fakeset = FakeSet.new
+        mapper = Mapper.new fakeset
+        mapper.get "/users", to: "users#index", format: :json
+        mapper.get "/posts", to: "posts#index", format: "json"
+
+        symbol_route, string_route = fakeset.routes.to_a
+
+        assert_equal "json", symbol_route.defaults[:format]
+        assert_instance_of String, symbol_route.defaults[:format]
+        assert_equal string_route.defaults[:format], symbol_route.defaults[:format]
+        assert_equal string_route.path.requirements[:format], symbol_route.path.requirements[:format]
+        assert_equal(/json/, symbol_route.path.requirements[:format])
+        assert_equal "/users(.:format)", fakeset.asts.first.to_s
+      end
+
+      def test_scope_format_symbol_matches_string
+        fakeset = FakeSet.new
+        mapper = Mapper.new fakeset
+        mapper.scope(format: :json) do
+          mapper.get "/users", to: "users#index"
+        end
+        mapper.get "/posts", to: "posts#index", format: "json"
+
+        symbol_route, string_route = fakeset.routes.to_a
+
+        assert_equal "json", symbol_route.defaults[:format]
+        assert_instance_of String, symbol_route.defaults[:format]
+        assert_equal string_route.path.requirements[:format], symbol_route.path.requirements[:format]
+      end
+
+      def test_resources_format_symbol_matches_string
+        fakeset = FakeSet.new
+        mapper = Mapper.new fakeset
+        mapper.resources :users, format: :json, only: :index
+        mapper.get "/posts", to: "posts#index", format: "json"
+
+        symbol_route = fakeset.routes.to_a.find { |route| route.defaults[:action] == "index" && route.defaults[:controller] == "users" }
+        string_route = fakeset.routes.to_a.last
+
+        assert_equal "json", symbol_route.defaults[:format]
+        assert_instance_of String, symbol_route.defaults[:format]
+        assert_equal string_route.path.requirements[:format], symbol_route.path.requirements[:format]
+      end
+
       def test_can_pass_anchor_to_mount
         fakeset = FakeSet.new
         mapper = Mapper.new fakeset
@@ -222,61 +283,30 @@ module ActionDispatch
         end
       end
 
-      def test_deprecated_hash
+      def test_hash_arguments_raise
         fakeset = FakeSet.new
         mapper = Mapper.new fakeset
+        app = lambda { |env| [200, {}, [""]] }
 
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.get "/foo", { to: "home#index" }
+        [
+          -> { mapper.get "/foo", { to: "home#index" } },
+          -> { mapper.post "/foo", { to: "home#index" } },
+          -> { mapper.put "/foo", { to: "home#index" } },
+          -> { mapper.patch "/foo", { to: "home#index" } },
+          -> { mapper.delete "/foo", { to: "home#index" } },
+          -> { mapper.options "/foo", { to: "home#index" } },
+          -> { mapper.connect "/foo", { to: "home#index" } },
+          -> { mapper.match "/foo", { to: "home#index", via: :get } },
+          -> { mapper.mount(app, { at: "/" }) },
+          -> { mapper.scope("/hello", { only: :get }) { } },
+          -> { mapper.namespace(:admin, { module: "sekret" }) { } },
+          -> { mapper.resource(:user, { only: :show }) { } },
+          -> { mapper.resources(:users, { only: :show }) { } },
+        ].each do |route|
+          assert_raises(ArgumentError) { route.call }
         end
 
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.post "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.put "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.patch "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.delete "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.options "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.connect "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.match "/foo", { to: "home#index", via: :get }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.mount(lambda { |env| [200, {}, [""]] }, { at: "/" })
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.scope("/hello", { only: :get }) { }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.namespace(:admin, { module: "sekret" }) { }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.resource(:user, { only: :show }) { }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.resources(:users, { only: :show }) { }
-        end
+        assert_empty fakeset.routes
       end
     end
   end

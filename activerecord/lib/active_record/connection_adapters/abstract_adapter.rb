@@ -6,30 +6,47 @@ require "active_record/connection_adapters/abstract/schema_creation"
 require "active_support/concurrency/null_lock"
 require "active_support/concurrency/load_interlock_aware_monitor"
 require "active_support/concurrency/thread_monitor"
+require "active_support/deadline"
 require "arel/collectors/bind"
 require "arel/collectors/composite"
-require "arel/collectors/sql_string"
+require "arel/collectors/sql_string_with_binds"
 require "arel/collectors/substitute_binds"
 
 module ActiveRecord
   module ConnectionAdapters # :nodoc:
-    # = Active Record Abstract Adapter
+    # Active Record Abstract Adapter
+    # ==============================
     #
     # Active Record supports multiple database systems. AbstractAdapter and
     # related classes form the abstraction layer which makes this possible.
     # An AbstractAdapter represents a connection to a database, and provides an
     # abstract interface for database-specific functionality such as establishing
-    # a connection, escaping values, building the right SQL fragments for +:offset+
-    # and +:limit+ options, etc.
+    # a connection, escaping values, building the right SQL fragments for `:offset`
+    # and `:limit` options, etc.
     #
     # All the concrete database adapters follow the interface laid down in this class.
-    # {ActiveRecord::Base.lease_connection}[rdoc-ref:ConnectionHandling#lease_connection] returns an AbstractAdapter object, which
+    # [ActiveRecord::Base.lease_connection](rdoc-ref:ConnectionHandling#lease_connection) returns an AbstractAdapter object, which
     # you can use.
     #
     # Most of the methods in the adapter are useful during migrations. Most
     # notably, the instance methods provided by SchemaStatements are very useful.
     class AbstractAdapter
       ADAPTER_NAME = "Abstract"
+
+      ##
+      # :singleton-method: migration_strategy
+      #
+      # Allows configuration of migration strategy per adapter type.
+      # When set on a specific adapter class (e.g., PostgreSQLAdapter),
+      # all migrations using that adapter will use the specified strategy
+      # instead of the global ActiveRecord.migration_strategy.
+      #
+      # ```
+      # ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.migration_strategy = CustomPostgresStrategy
+      # ActiveRecord::ConnectionAdapters::Mysql2Adapter.migration_strategy = CustomMySQLStrategy
+      # ```
+      class_attribute :migration_strategy, instance_writer: false
+
       include ActiveSupport::Callbacks
       define_callbacks :checkout, :checkin
 
@@ -43,7 +60,7 @@ module ActiveRecord
 
       attr_reader :pool
       attr_reader :visitor, :owner, :logger, :lock
-      attr_accessor :allow_preconnect
+      attr_reader :allow_preconnect # :nodoc:
       attr_accessor :pinned # :nodoc:
       alias :in_use? :owner
 
@@ -51,6 +68,12 @@ module ActiveRecord
         return if value.eql?(@pool)
         @schema_cache = nil
         @pool = value
+      end
+
+      def allow_preconnect=(value) # :nodoc:
+        @lock.synchronize do
+          @allow_preconnect = value
+        end
       end
 
       def self.type_cast_config_to_integer(config)
@@ -81,7 +104,76 @@ module ActiveRecord
         end
       end
 
-      DEFAULT_READ_QUERY = [:begin, :commit, :explain, :release, :rollback, :savepoint, :select, :with] # :nodoc:
+      # The RactorConnectionHandler::AbstractProxyAdapter subclass standing in for this adapter's
+      # connections on worker Ractors.
+      def self.ractor_connection_proxy_class # :nodoc:
+        raise ActiveRecordError, "#{name} does not support Ractor connections"
+      end
+
+      # Returns optimizer hints as [outer query hints, subquery hints].
+      def self.partition_optimizer_hints(hints) # :nodoc:
+        [hints, []]
+      end
+
+      def ractor_connection_profile # :nodoc:
+        {
+          proxy_class: self.class.ractor_connection_proxy_class,
+          adapter_class: self.class,
+          adapter_name: adapter_name,
+          prepared_statements: @prepared_statements,
+          table_definition_class: create_table_definition("__ractor_probe__").class,
+          arel_visitor_class: @visitor.class,
+          bind_params_length: bind_params_length,
+          capabilities: ractor_connection_capabilities,
+        }
+      end
+
+      def ractor_connection_capabilities # :nodoc:
+        {
+          supports_advisory_locks?: supports_advisory_locks?,
+          supports_altering_enforced_check_constraints?: supports_altering_enforced_check_constraints?,
+          supports_bulk_alter?: supports_bulk_alter?,
+          supports_check_constraints?: supports_check_constraints?,
+          supports_comments?: supports_comments?,
+          supports_comments_in_create?: supports_comments_in_create?,
+          supports_common_table_expressions?: supports_common_table_expressions?,
+          supports_concurrent_connections?: supports_concurrent_connections?,
+          supports_ddl_transactions?: supports_ddl_transactions?,
+          supports_deferrable_constraints?: supports_deferrable_constraints?,
+          supports_disabling_indexes?: supports_disabling_indexes?,
+          supports_enforced_check_constraints?: supports_enforced_check_constraints?,
+          supports_enforced_foreign_keys?: supports_enforced_foreign_keys?,
+          supports_exclusion_constraints?: supports_exclusion_constraints?,
+          supports_explain?: supports_explain?,
+          supports_expression_index?: supports_expression_index?,
+          supports_extensions?: supports_extensions?,
+          supports_foreign_keys?: supports_foreign_keys?,
+          supports_foreign_tables?: supports_foreign_tables?,
+          supports_index_include?: supports_index_include?,
+          supports_index_sort_order?: supports_index_sort_order?,
+          supports_indexes_in_create?: supports_indexes_in_create?,
+          supports_insert_conflict_target?: supports_insert_conflict_target?,
+          supports_insert_on_duplicate_skip?: supports_insert_on_duplicate_skip?,
+          supports_insert_on_duplicate_update?: supports_insert_on_duplicate_update?,
+          supports_insert_returning?: supports_insert_returning?,
+          supports_json?: supports_json?,
+          supports_lazy_transactions?: supports_lazy_transactions?,
+          supports_materialized_views?: supports_materialized_views?,
+          supports_nulls_not_distinct?: supports_nulls_not_distinct?,
+          supports_partial_index?: supports_partial_index?,
+          supports_partitioned_indexes?: supports_partitioned_indexes?,
+          supports_restart_db_transaction?: supports_restart_db_transaction?,
+          supports_savepoints?: supports_savepoints?,
+          supports_transaction_isolation?: supports_transaction_isolation?,
+          supports_unique_constraints?: supports_unique_constraints?,
+          supports_update_returning?: supports_update_returning?,
+          supports_validate_constraints?: supports_validate_constraints?,
+          supports_views?: supports_views?,
+          supports_virtual_columns?: supports_virtual_columns?,
+        }
+      end
+
+      DEFAULT_READ_QUERY = [:begin, :commit, :explain, :release, :rollback, :savepoint, :select, :with].freeze # :nodoc:
       private_constant :DEFAULT_READ_QUERY
 
       def self.build_read_query_regexp(*parts) # :nodoc:
@@ -90,37 +182,42 @@ module ActiveRecord
         /\A(?:[(\s]|#{COMMENT_REGEX})*#{Regexp.union(*parts)}/
       end
 
-      def self.find_cmd_and_exec(commands, *args) # :doc:
+      def self.find_cmd(commands) # :nodoc:
         commands = Array(commands)
 
-        dirs_on_path = ENV["PATH"].to_s.split(File::PATH_SEPARATOR)
+        # Keep trailing empty PATH entries, which refer to the current directory on Unix.
+        dirs_on_path = ENV["PATH"].to_s.split(File::PATH_SEPARATOR, -1)
         unless (ext = RbConfig::CONFIG["EXEEXT"]).empty?
           commands = commands.map { |cmd| "#{cmd}#{ext}" }
         end
 
-        full_path_command = nil
-        found = commands.detect do |cmd|
-          dirs_on_path.detect do |path|
-            full_path_command = File.join(path, cmd)
+        commands.each do |cmd|
+          dirs_on_path.each do |path|
+            full_path_command = File.join(path.empty? ? "." : path, cmd)
             begin
               stat = File.stat(full_path_command)
             rescue SystemCallError
             else
-              stat.file? && stat.executable?
+              return full_path_command if stat.file? && stat.executable?
             end
           end
         end
 
-        if found
+        nil
+      end
+
+      def self.find_cmd_and_exec(commands, *args) # :doc:
+        if full_path_command = find_cmd(commands)
           exec full_path_command, *args
         else
+          commands = Array(commands).map { |cmd| "#{cmd}#{RbConfig::CONFIG["EXEEXT"]}" }
           abort("Couldn't find database client: #{commands.join(', ')}. Check your $PATH and try again.")
         end
       end
 
       # Opens a database console session.
       def self.dbconsole(config, options = {})
-        raise NotImplementedError.new("#{self.class} should define `dbconsole` that accepts a db config and options to implement connecting to the db console")
+        raise NotImplementedError.new("#{self} should define `dbconsole` that accepts a db config and options to implement connecting to the db console")
       end
 
       def initialize(config_or_deprecated_connection, deprecated_logger = nil, deprecated_connection_options = nil, deprecated_config = nil) # :nodoc:
@@ -129,6 +226,7 @@ module ActiveRecord
         @raw_connection = nil
         @unconfigured_connection = nil
         @connected_since = nil
+        @thrown_away = false
 
         if config_or_deprecated_connection.is_a?(Hash)
           @config = config_or_deprecated_connection.symbolize_keys
@@ -156,7 +254,7 @@ module ActiveRecord
         @pinned = false
         @pool = ActiveRecord::ConnectionAdapters::NullPool.new
         @idle_since = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        @allow_preconnect = true
+        @allow_preconnect = false
         @visitor = arel_visitor
         @statements = build_statement_pool
         self.lock_thread = nil
@@ -169,11 +267,20 @@ module ActiveRecord
           @config.fetch(:advisory_locks, true)
         )
 
+        @sql_notifications = self.class.type_cast_config_to_boolean(
+          @config.fetch(:sql_notifications, true)
+        )
+        @silencing_context = nil
+
         @default_timezone = self.class.validate_default_timezone(@config[:default_timezone])
 
         @raw_connection_dirty = false
         @last_activity = nil
         @verified = false
+        @needs_reconnect = false
+        @configuring_connection = false
+        @proxied = false
+        @unfinalized_intents = []
 
         @pool_jitter = rand * max_jitter
       end
@@ -192,14 +299,57 @@ module ActiveRecord
           ActiveSupport::Concurrency::ThreadMonitor.new
         when Fiber
           ::Monitor.new
-        else
+        when false
           ActiveSupport::Concurrency::NullLock
+        else
+          ConcurrentUseCheck.new(self)
         end
       end
 
-      def ensure_writes_are_allowed(sql) # :nodoc:
-        if preventing_writes?
-          raise ActiveRecord::ReadOnlyError, "Write query attempted while in readonly mode: #{sql}"
+      # The lock of a connection that is not pinned with a lock. It does not
+      # lock: a connection must only be used by the thread or fiber that has it
+      # checked out. It raises when another one uses the connection while its
+      # owner is using it, instead of letting their queries and transaction
+      # state interleave.
+      #
+      # Only the owner is tracked: a thread that just checked the connection
+      # in may still be inside while the next owner uses it.
+      class ConcurrentUseCheck # :nodoc:
+        EXCEPTION_NEVER = { Exception => :never }.freeze
+        private_constant :EXCEPTION_NEVER
+
+        def initialize(connection)
+          @connection = connection
+          @inside = nil
+        end
+
+        def synchronize
+          context = ActiveSupport::IsolatedExecutionState.context
+          owner = @connection.owner
+
+          if owner.equal?(context)
+            return yield if @inside.equal?(context)
+
+            begin
+              @inside = context
+              yield
+            ensure
+              begin
+                @inside = nil if @inside.equal?(context)
+              rescue Exception
+                Thread.handle_interrupt(EXCEPTION_NEVER) do
+                  @inside = nil if @inside.equal?(context)
+                end
+                raise
+              end
+            end
+          elsif owner && @inside.equal?(owner) && owner.alive?
+            raise ActiveRecordError, "#{context.inspect} used #{@connection.inspect} while #{owner.inspect}, " \
+              "which has it checked out, was using it. A connection must only be used by the thread or fiber " \
+              "that checked it out: look for a reference to it kept after it was checked in."
+          else
+            yield
+          end
         end
       end
 
@@ -235,7 +385,7 @@ module ActiveRecord
       # Determines whether writes are currently being prevented.
       #
       # Returns true if the connection is a replica or returns
-      # the value of +current_preventing_writes+.
+      # the value of `current_preventing_writes`.
       def preventing_writes?
         return true if replica?
         return false if connection_descriptor.nil?
@@ -252,11 +402,28 @@ module ActiveRecord
         ActiveSupport::IsolatedExecutionState[:active_record_prepared_statements_disabled_cache] ||= Set.new
       end
 
+      def sql_notifications?
+        @sql_notifications && !silencing_transaction?
+      end
+
+      # A query picks its instrumenter before taking the lock, so silence only this thread.
+      def silencing_transaction? # :nodoc:
+        !@silencing_context.nil? && @silencing_context.equal?(ActiveSupport::IsolatedExecutionState.context)
+      end
+
+      def without_sql_notifications # :nodoc:
+        previous, @silencing_context = @silencing_context, ActiveSupport::IsolatedExecutionState.context
+        yield
+      ensure
+        @silencing_context = previous
+      end
+
       class Version
         include Comparable
 
         attr_reader :full_version_string
 
+        #: (String, ?String?) -> void
         def initialize(version_string, full_version_string = nil)
           @version = version_string.split(".").map(&:to_i)
           @full_version_string = full_version_string
@@ -295,18 +462,24 @@ module ActiveRecord
         @owner = ActiveSupport::IsolatedExecutionState.context
       end
 
+      # Whether the current thread uses this connection while another thread
+      # has it pinned, as server threads do in transactional system tests.
+      def borrowed? # :nodoc:
+        @pinned && @owner != ActiveSupport::IsolatedExecutionState.context
+      end
+
       def connection_descriptor # :nodoc:
         @pool.connection_descriptor
       end
 
-      # The role (e.g. +:writing+) for the current connection. In a
-      # non-multi role application, +:writing+ is returned.
+      # The role (e.g. `:writing`) for the current connection. In a
+      # non-multi role application, `:writing` is returned.
       def role
         @pool.role
       end
 
-      # The shard (e.g. +:default+) for the current connection. In
-      # a non-sharded application, +:default+ is returned.
+      # The shard (e.g. `:default`) for the current connection. In
+      # a non-sharded application, `:default` is returned.
       def shard
         @pool.shard
       end
@@ -328,6 +501,8 @@ module ActiveRecord
               "Current thread: #{ActiveSupport::IsolatedExecutionState.context}."
           end
 
+          finalize_remaining_intents
+
           _run_checkin_callbacks do
             @idle_since = Process.clock_gettime(Process::CLOCK_MONOTONIC) if update_idle
             @owner = nil
@@ -347,6 +522,7 @@ module ActiveRecord
 
             @owner = ActiveSupport::IsolatedExecutionState.context
           end
+          @proxied = false
         else
           raise ActiveRecordError, "Cannot steal connection, it is not currently leased."
         end
@@ -363,6 +539,13 @@ module ActiveRecord
         if @raw_connection && @last_activity
           Process.clock_gettime(Process::CLOCK_MONOTONIC) - @last_activity
         end
+      end
+
+      # When true, this connection is the backend of a ractor proxy connection
+      attr_writer :proxied # :nodoc:
+
+      def proxied? # :nodoc:
+        @proxied
       end
 
       # Seconds since this connection was established. nil if not
@@ -398,6 +581,7 @@ module ActiveRecord
         new(config).database_exists?
       end
 
+      #: () -> bool
       def database_exists?
         connect!
         true
@@ -407,199 +591,321 @@ module ActiveRecord
 
       # Does this adapter support DDL rollbacks in transactions? That is, would
       # CREATE TABLE or ALTER TABLE get rolled back by a transaction?
+      #
+      #: () -> bool
       def supports_ddl_transactions?
         false
       end
 
+      #: () -> bool
       def supports_bulk_alter?
         false
       end
 
       # Does this adapter support savepoints?
+      #
+      #: () -> bool
       def supports_savepoints?
         false
       end
 
       # Do TransactionRollbackErrors on savepoints affect the parent
       # transaction?
+      #
+      #: () -> bool
       def savepoint_errors_invalidate_transactions?
         false
       end
 
+      #: () -> bool
       def supports_restart_db_transaction?
         false
       end
 
       # Does this adapter support application-enforced advisory locking?
+      #
+      #: () -> bool
       def supports_advisory_locks?
         false
       end
 
       # Should primary key values be selected from their corresponding
-      # sequence before the insert statement? If true, next_sequence_value
+      # sequence before the insert statement? If `true`, next_sequence_value
       # is called before each insert to set the record's primary key.
+      #
+      #: (?String?) -> bool
       def prefetch_primary_key?(table_name = nil)
         false
       end
 
+      #: () -> bool
       def supports_partitioned_indexes?
         false
       end
 
       # Does this adapter support index sort order?
+      #
+      #: () -> bool
       def supports_index_sort_order?
         false
       end
 
       # Does this adapter support partial indices?
+      #
+      #: () -> bool
       def supports_partial_index?
         false
       end
 
       # Does this adapter support including non-key columns?
+      #
+      #: () -> bool
       def supports_index_include?
         false
       end
 
       # Does this adapter support expression indices?
+      #
+      #: () -> bool
       def supports_expression_index?
         false
       end
 
       # Does this adapter support explain?
+      #
+      #: () -> bool
       def supports_explain?
         false
       end
 
       # Does this adapter support setting the isolation level for a transaction?
+      #
+      #: () -> bool
       def supports_transaction_isolation?
         false
       end
 
       # Does this adapter support database extensions?
+      #
+      #: () -> bool
       def supports_extensions?
         false
       end
 
       # Does this adapter support creating indexes in the same statement as
       # creating the table?
+      #
+      #: () -> bool
       def supports_indexes_in_create?
         false
       end
 
       # Does this adapter support creating foreign key constraints?
+      #
+      #: () -> bool
       def supports_foreign_keys?
         false
       end
 
       # Does this adapter support creating invalid constraints?
+      #
+      #: () -> bool
       def supports_validate_constraints?
         false
       end
 
       # Does this adapter support creating deferrable constraints?
+      #
+      #: () -> bool
       def supports_deferrable_constraints?
         false
       end
 
+      # Does this adapter support NOT ENFORCED foreign key constraints?
+      #
+      #: () -> bool
+      def supports_enforced_foreign_keys?
+        false
+      end
+
+      # Does this adapter support NOT ENFORCED check constraints?
+      #
+      #: () -> bool
+      def supports_enforced_check_constraints?
+        false
+      end
+
+      # Does this adapter support changing an existing check constraint between
+      # ENFORCED and NOT ENFORCED?
+      #
+      #: () -> bool
+      def supports_altering_enforced_check_constraints?
+        false
+      end
+
       # Does this adapter support creating check constraints?
+      #
+      #: () -> bool
       def supports_check_constraints?
         false
       end
 
       # Does this adapter support creating exclusion constraints?
+      #
+      #: () -> bool
       def supports_exclusion_constraints?
         false
       end
 
       # Does this adapter support creating unique constraints?
+      #
+      #: () -> bool
       def supports_unique_constraints?
         false
       end
 
       # Does this adapter support views?
+      #
+      #: () -> bool
       def supports_views?
         false
       end
 
       # Does this adapter support materialized views?
+      #
+      #: () -> bool
       def supports_materialized_views?
         false
       end
 
-      # Does this adapter support datetime with precision?
       def supports_datetime_with_precision?
-        false
+        true
       end
+      deprecate :supports_datetime_with_precision?, deprecator: ActiveRecord.deprecator
 
       # Does this adapter support JSON data type?
+      #
+      #: () -> bool
       def supports_json?
         false
       end
 
       # Does this adapter support metadata comments on database objects (tables, columns, indexes)?
+      #
+      #: () -> bool
       def supports_comments?
         false
       end
 
       # Can comments for tables, columns, and indexes be specified in create/alter table statements?
+      #
+      #: () -> bool
       def supports_comments_in_create?
         false
       end
 
       # Does this adapter support virtual columns?
+      #
+      #: () -> bool
       def supports_virtual_columns?
         false
       end
 
       # Does this adapter support foreign/external tables?
+      #
+      #: () -> bool
       def supports_foreign_tables?
         false
       end
 
       # Does this adapter support optimizer hints?
+      #
+      #: () -> bool
       def supports_optimizer_hints?
         false
       end
 
+      #: () -> bool
       def supports_common_table_expressions?
         false
       end
 
+      # Does this adapter support +LATERAL+ subqueries in +JOIN+ clauses?
+      #
+      #: () -> bool
+      def supports_lateral_joins?
+        false
+      end
+
+      # Can this adapter write an Arel::Nodes::ValuesTable, a table of literal
+      # rows for a query to join against?
+      #
+      #: () -> bool
+      def supports_values_table?
+        false
+      end
+
+      #: () -> bool
       def supports_lazy_transactions?
         false
       end
 
+      #: () -> bool
       def supports_insert_returning?
         false
       end
 
+      #: () -> bool
+      def supports_update_returning?
+        false
+      end
+
+      #: () -> bool
       def supports_insert_on_duplicate_skip?
         false
       end
 
+      #: () -> bool
       def supports_insert_on_duplicate_update?
         false
       end
 
+      #: () -> bool
       def supports_insert_conflict_target?
         false
       end
 
+      #: () -> bool
       def supports_concurrent_connections?
         true
       end
 
+      #: () -> bool
       def supports_nulls_not_distinct?
         false
       end
 
+      #: () -> bool
       def supports_disabling_indexes?
         false
       end
 
+      # Whether `(a, b) > (x, y)` reads an index on `(a, b)` from `(x, y)`.
+      def supports_row_value_comparison? # :nodoc:
+        false
+      end
+
+      # Whether row value comparisons plan better as `a >= x AND (a, b) > (x, y)`.
+      def row_value_comparison_needs_leading_bound? # :nodoc:
+        false
+      end
+
       def return_value_after_insert?(column) # :nodoc:
-        column.auto_populated?
+        column.auto_populated_on_insert?
+      end
+
+      def return_value_after_update?(column)
+        column.auto_populated_on_update?
       end
 
       def async_enabled? # :nodoc:
@@ -643,6 +949,11 @@ module ActiveRecord
       def drop_virtual_table(*) # :nodoc:
       end
 
+      # Lock used to read an existing record after a duplicate INSERT in a transaction.
+      def create_or_find_by_lock # :nodoc:
+        true
+      end
+
       def advisory_locks_enabled? # :nodoc:
         supports_advisory_locks? && @advisory_locks_enabled
       end
@@ -673,13 +984,13 @@ module ActiveRecord
 
       # REFERENTIAL INTEGRITY ====================================
 
-      # Override to turn off referential integrity while executing <tt>&block</tt>.
+      # Override to turn off referential integrity while executing `&block`.
       def disable_referential_integrity
         yield
       end
 
       # Override to check all foreign key constraints in a database.
-      # The adapter should raise a +ActiveRecord::StatementInvalid+ if foreign key
+      # The adapter should raise a `ActiveRecord::StatementInvalid` if foreign key
       # constraints are not met.
       def check_all_foreign_keys_valid!
       end
@@ -689,6 +1000,8 @@ module ActiveRecord
       # Checks whether the connection to the database was established. This doesn't
       # include checking whether the database is actually capable of responding, i.e.
       # whether the connection is stale.
+      #
+      #: () -> bool
       def connected?
         !@raw_connection.nil?
       end
@@ -703,41 +1016,62 @@ module ActiveRecord
       # connection with the database. Implementors should define private #reconnect
       # instead.
       def reconnect!(restore_transactions: false)
-        retries_available = connection_retries
-        deadline = retry_deadline && Process.clock_gettime(Process::CLOCK_MONOTONIC) + retry_deadline
+        budget = build_retry_budget(allow_retry: true, reconnectable: false)
 
         @lock.synchronize do
-          @allow_preconnect = false
-
-          reconnect
-
-          enable_lazy_transactions!
-          @raw_connection_dirty = false
-          @last_activity = @connected_since = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          @verified = true
-          @allow_preconnect = true
-
-          reset_transaction(restore: restore_transactions) do
-            clear_cache!(new_connection: true)
-            attempt_configure_connection
+          if @thrown_away
+            # The pool no longer has this connection, so nothing would ever
+            # close a new one.
+            raise ConnectionNotEstablished.new("Cannot reconnect a connection that was thrown away", connection_pool: @pool)
           end
-        rescue => original_exception
-          translated_exception = translate_exception_class(original_exception, nil, nil)
-          retry_deadline_exceeded = deadline && deadline < Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
-          if !retry_deadline_exceeded && retries_available > 0
-            retries_available -= 1
+          if restore_transactions && !transaction_manager.restorable?
+            # The open transaction already sent queries, so a new connection
+            # cannot bring it back, and returning without it would let the
+            # rest of the block run outside any transaction. Leave the
+            # connection and the transactions as they are: the block's
+            # rollback deals with them, as after a failed query.
+            @verified = false
+            raise ConnectionFailed.new(
+              "Cannot reconnect inside a transaction that already sent queries: " \
+              "it cannot be restored on a new connection. Roll it back first.",
+              connection_pool: @pool
+            )
+          end
 
-            if retryable_connection_error?(translated_exception)
-              backoff(connection_retries - retries_available)
-              retry
+          keep_transactions_on_failure(restore_transactions) do
+            attempt_configure_connection do
+              @allow_preconnect = false
+
+              reconnect
+              @needs_reconnect = false
+
+              enable_lazy_transactions!
+              @raw_connection_dirty = false
+              @last_activity = @connected_since = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              @verified = true
+              @allow_preconnect = true
+
+              reset_transaction(restore: restore_transactions) do
+                clear_cache!(new_connection: true)
+                configure_connection
+              end
+            rescue => original_exception
+              translated_exception = translate_exception_class(original_exception, nil, nil)
+
+              # A start_transaction.active_record subscriber of the restore
+              # can write before it fails: a retry would return without the
+              # transactions, so raise and keep them.
+              restorable = !restore_transactions || transaction_manager.restorable?
+
+              if restorable && retryable_connection_error?(translated_exception) && budget.consume
+                backoff(budget)
+                retry
+              end
+
+              raise translated_exception
             end
           end
-
-          @last_activity = nil
-          @verified = false
-
-          raise translated_exception
         end
       end
 
@@ -749,6 +1083,9 @@ module ActiveRecord
           reset_transaction
           @raw_connection_dirty = false
           @connected_since = nil
+          @last_activity = nil
+          @verified = false
+          @needs_reconnect = false
         end
       end
 
@@ -771,15 +1108,30 @@ module ActiveRecord
       # should call super immediately after resetting the connection (and while
       # still holding @lock).
       def reset!
-        clear_cache!(new_connection: true)
-        reset_transaction
-        attempt_configure_connection
+        attempt_configure_connection do
+          clear_cache!(new_connection: true)
+          reset_transaction
+          configure_connection
+        end
+      end
+
+      # Whether the server may still be running a query this connection sent
+      # and gave up on.
+      def query_in_progress? # :nodoc:
+        false
       end
 
       # Removes the connection from the pool and disconnect it.
       def throw_away!
-        pool.remove self
-        disconnect!
+        # An interrupt between these steps would leave a connection no pool
+        # has, connected, or one the pool has that refuses to reconnect.
+        Thread.handle_interrupt(Object => :never) do
+          pool.remove self
+          # The pool keeps its pinned connection, and a connection without a
+          # pool belongs to its caller: both connect again.
+          @thrown_away = true unless pinned || pool.is_a?(NullPool)
+          disconnect!
+        end
       end
 
       # Clear any caching the database adapter may be doing.
@@ -795,28 +1147,57 @@ module ActiveRecord
         end
       end
 
-      # Returns true if its required to reload the connection between requests for development mode.
+      # Returns `true` if its required to reload the connection between requests for development mode.
+      #
+      #: () -> bool
       def requires_reloading?
         false
+      end
+
+      def verify
+        return if @verified
+        return if (last_activity = seconds_since_last_activity) && last_activity < verify_timeout
+        # A transaction that already sent queries cannot be restored, so there
+        # is nothing to repair here: its next query raises, as on any
+        # connection lost inside such a transaction.
+        return unless transaction_manager.restorable?
+        verify!
       end
 
       # Checks whether the connection to the database is still active (i.e. not stale).
       # This is done under the hood by calling #active?. If the connection
       # is no longer active, then this method will reconnect to the database.
       def verify!
-        unless active?
+        if @needs_reconnect || !active?
           @lock.synchronize do
             if @unconfigured_connection
-              @raw_connection = @unconfigured_connection
-              @unconfigured_connection = nil
-              attempt_configure_connection
-              @last_activity = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-              @verified = true
-              @allow_preconnect = true
+              attempt_configure_connection do
+                @raw_connection = @unconfigured_connection
+                @unconfigured_connection = nil
+                @needs_reconnect = false
+                configure_connection
+                @last_activity = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+                @verified = true
+                @allow_preconnect = true
+              end
               return
             end
 
+            # An active? past the deadline discards the connection and its transactions.
+            transaction_manager.raise_if_aborted unless connected?
+
             reconnect!(restore_transactions: true)
+            # A start_transaction.active_record subscriber of the restore can
+            # lose the connection and rescue the error. Leave the connection
+            # unverified, so the next commit reconnects while its transaction
+            # is still on the stack.
+            return if @needs_reconnect
+
+            # One that exceeds the deadline discards the connection instead.
+            unless connected?
+              transaction_manager.raise_if_aborted
+              raise ConnectionNotEstablished.new("The connection was discarded while restoring transactions", connection_pool: @pool)
+            end
           end
         end
 
@@ -841,6 +1222,10 @@ module ActiveRecord
         @verified
       end
 
+      def needs_reconnect? # :nodoc:
+        @needs_reconnect
+      end
+
       # Provides access to the underlying database driver for this adapter. For
       # example, this method returns a Mysql2::Client object in case of Mysql2Adapter,
       # and a PG::Connection object in case of PostgreSQLAdapter.
@@ -850,17 +1235,13 @@ module ActiveRecord
       #
       # Active Record cannot track if the database is getting modified using
       # this client. If that is the case, generally you'll want to invalidate
-      # the query cache using +ActiveRecord::Base.clear_query_cache+.
+      # the query cache using `ActiveRecord::Base.clear_query_cache`.
       def raw_connection
         with_raw_connection do |conn|
           disable_lazy_transactions!
           @raw_connection_dirty = true
           conn
         end
-      end
-
-      def default_uniqueness_comparison(attribute, value) # :nodoc:
-        attribute.eq(value)
       end
 
       def case_sensitive_comparison(attribute, value) # :nodoc:
@@ -1002,25 +1383,86 @@ module ActiveRecord
       TYPE_MAP = Type::TypeMap.new.tap { |m| initialize_type_map(m) }
       EXTENDED_TYPE_MAPS = Concurrent::Map.new
 
+      def retryable_failure?(exception, budget) # :nodoc:
+        budget&.available? &&
+          (retryable_query_error?(exception) ||
+            (budget.reconnectable? && retryable_connection_error?(exception)))
+      end
+
+      # Consume from `budget` if `exception` warrants another attempt. Query retries
+      # back off here; connection retries consume the reconnect allowance and rely
+      # on the caller to ensure connection readiness before executing again.
+      def attempt_retry(exception, budget) # :nodoc:
+        return false unless retryable_failure?(exception, budget) && budget.consume
+
+        if retryable_query_error?(exception)
+          backoff(budget)
+        else
+          budget.reconnect_consumed!
+        end
+
+        true
+      end
+
+      def abandon_connection(error) # :nodoc:
+        @lock.synchronize do
+          # A deadline is like a timeout, we can't reasonably ensure the
+          # connection was left in a clean state, so we disconnect!
+          transactions = @transaction_manager
+          begin
+            disconnect!
+          ensure
+            # Keep the abandoned transactions so their next query raises rather than autocommits,
+            # even if an interrupt arrives once disconnect! replaced them. Only a line hook
+            # (a TracePoint) could interrupt this assignment itself.
+            @transaction_manager = transactions
+          end
+          # Only once the connection is closed: invalidated transactions send no ROLLBACK,
+          # so an interrupt before the close would leave one open on the server.
+          transactions.abandon!(error)
+        end
+      end
+
+      def downgrade_connection_after_error(exception) # :nodoc:
+        if exception.is_a?(ActiveRecord::DeadlineExceededError)
+          abandon_connection(exception)
+        elsif !retryable_query_error?(exception)
+          # Barring a known-retryable error inside the query (regardless of
+          # whether we were in a _position_ to retry it), we should infer that
+          # there's likely a real problem with the connection.
+          @last_activity = nil
+          @verified = false
+
+          if retryable_connection_error?(exception)
+            @needs_reconnect = true
+          end
+        end
+      end
+
       private
+        # Queries issued while the connection is being configured must not
+        # reconnect. `reconnect!` is already in progress and owns the retry
+        # budget. Nesting another `reconnect!` gives that call a fresh budget
+        # and overflows the stack when the server accepts login and then drops
+        # the first real query.
         def reconnect_can_restore_state?
-          transaction_manager.restorable? && !@raw_connection_dirty
+          !@configuring_connection && transaction_manager.restorable? && !@raw_connection_dirty
         end
 
         # Lock the monitor, ensure we're properly connected and
         # transactions are materialized, and then yield the underlying
         # raw connection object.
         #
-        # If +allow_retry+ is true, a connection-related exception will
+        # If `allow_retry` is true, a connection-related exception will
         # cause an automatic reconnect and re-run of the block, up to
-        # the connection's configured +connection_retries+ setting
-        # and the configured +retry_deadline+ limit. (Note that when
-        # +allow_retry+ is true, it's possible to return without having marked
+        # the connection's configured `connection_retries` setting
+        # and the configured `retry_deadline` limit. (Note that when
+        # `allow_retry` is true, it's possible to return without having marked
         # the connection as verified. If the block is guaranteed to exercise the
         # connection, consider calling `verified!` to avoid needless
         # verification queries in subsequent calls.)
         #
-        # If +materialize_transactions+ is false, the block will be run without
+        # If `materialize_transactions` is false, the block will be run without
         # ensuring virtual transactions have been materialized in the DB
         # server's state. The active transaction will also remain clean
         # (if it is not already dirty), meaning it's able to be restored
@@ -1032,7 +1474,7 @@ module ActiveRecord
         #
         # It's not the primary use case, so not something to optimize
         # for, but note that this method does need to be re-entrant:
-        # +materialize_transactions+ will re-enter if it has work to do,
+        # `materialize_transactions` will re-enter if it has work to do,
         # and the yield block can also do so under some circumstances.
         #
         # In the latter case, we really ought to guarantee the inner
@@ -1042,66 +1484,37 @@ module ActiveRecord
         #
         def with_raw_connection(allow_retry: false, materialize_transactions: true)
           @lock.synchronize do
-            connect! if @raw_connection.nil? && reconnect_can_restore_state?
+            reconnectable = ensure_connection_ready(allow_retry:, materialize_transactions:)
+            transaction_manager.raise_if_aborted if materialize_transactions
 
-            self.materialize_transactions if materialize_transactions
-
-            retries_available = allow_retry ? connection_retries : 0
-            deadline = retry_deadline && Process.clock_gettime(Process::CLOCK_MONOTONIC) + retry_deadline
-            reconnectable = reconnect_can_restore_state?
-
-            if @verified
-              # Cool, we're confident the connection's ready to use. (Note this might have
-              # become true during the above #materialize_transactions.)
-            elsif (last_activity = seconds_since_last_activity) && last_activity < verify_timeout
-              # We haven't actually verified the connection since we acquired it, but it
-              # has been used very recently. We're going to assume it's still okay.
-            elsif reconnectable
-              if allow_retry
-                # Not sure about the connection yet, but if anything goes wrong we can
-                # just reconnect and re-run our query
-              else
-                # We can reconnect if needed, but we don't trust the upcoming query to be
-                # safely re-runnable: let's verify the connection to be sure
-                verify!
-              end
-            else
-              # We don't know whether the connection is okay, but it also doesn't matter:
-              # we wouldn't be able to reconnect anyway. We're just going to run our query
-              # and hope for the best.
-            end
+            budget = build_retry_budget(allow_retry:, reconnectable:)
 
             begin
               yield @raw_connection
             rescue => original_exception
               translated_exception = translate_exception_class(original_exception, nil, nil)
               invalidate_transaction(translated_exception)
-              retry_deadline_exceeded = deadline && deadline < Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              downgrade_connection_after_error(translated_exception)
 
-              if !retry_deadline_exceeded && retries_available > 0
-                retries_available -= 1
-
-                if retryable_query_error?(translated_exception)
-                  backoff(connection_retries - retries_available)
-                  retry
-                elsif reconnectable && retryable_connection_error?(translated_exception)
-                  reconnect!(restore_transactions: true)
-                  # Only allowed to reconnect once, because reconnect! has its own retry
-                  # loop
-                  reconnectable = false
-                  retry
+              if attempt_retry(translated_exception, budget)
+                if retryable_connection_error?(translated_exception)
+                  ensure_connection_ready(allow_retry:, materialize_transactions: false)
+                  transaction_manager.raise_if_aborted if materialize_transactions
+                  # The reconnect has its own budget, so it can run past this
+                  # query's deadline: never re-send the query once it has.
+                  raise translated_exception if budget.expired?
                 end
-              end
-
-              unless retryable_query_error?(translated_exception)
-                # Barring a known-retryable error inside the query (regardless of
-                # whether we were in a _position_ to retry it), we should infer that
-                # there's likely a real problem with the connection.
-                @last_activity = nil
-                @verified = false
+                retry
               end
 
               raise translated_exception
+            rescue Exception
+              # A non-StandardError (a Timeout, or a fiber scheduler's cancel) abandoned
+              # the query partway through, so we mark the connection unverified, just as
+              # a failed query would, forcing a reconnect before it's used again.
+              @last_activity = nil
+              @verified = false
+              raise
             ensure
               dirty_current_transaction if materialize_transactions
             end
@@ -1125,18 +1538,77 @@ module ActiveRecord
           return unless exception.is_a?(TransactionRollbackError)
           return unless savepoint_errors_invalidate_transactions?
 
-          current_transaction.invalidate!
+          transaction_manager.abort!(exception)
         end
 
         def retryable_query_error?(exception)
           # We definitely can't retry if we were inside an invalidated transaction.
           return false if current_transaction.invalidated?
 
-          exception.is_a?(Deadlocked) || exception.is_a?(LockWaitTimeout)
+          exception.is_a?(Deadlocked) || exception.is_a?(SerializationFailure) ||
+            exception.is_a?(LockWaitTimeout)
         end
 
-        def backoff(counter)
-          sleep 0.1 * counter
+        def build_retry_budget(allow_retry:, reconnectable:, deadline: nil)
+          RetryBudget.new(
+            retries: allow_retry ? connection_retries : 0,
+            deadline: retry_deadline && Process.clock_gettime(Process::CLOCK_MONOTONIC) + retry_deadline,
+            reconnectable: reconnectable,
+            executor_deadline: deadline || ActiveSupport.deadline,
+          )
+        end
+
+        # Ensure the connection is ready to execute a query.
+        # Returns whether reconnect-and-restore is available for retry decisions.
+        def ensure_connection_ready(allow_retry:, materialize_transactions:)
+          unless connected?
+            if reconnect_can_restore_state?
+              connect!
+            elsif @raw_connection.nil?
+              # A reconnect failed inside a transaction that cannot be
+              # restored, and kept it: a new connection would be outside it.
+              # A closed connection is left to the adapter, which raises on it.
+              transaction_manager.raise_if_aborted
+              raise ConnectionNotEstablished.new(
+                "The connection was lost inside a transaction that cannot be restored",
+                connection_pool: @pool
+              )
+            end
+          end
+          self.materialize_transactions if materialize_transactions
+
+          reconnectable = reconnect_can_restore_state?
+          unless skip_verification?(allow_retry:, reconnectable:)
+            check_deadline!
+            verify!
+          end
+          reconnectable
+        end
+
+        # Decide whether the connection can be used without verification.
+        def skip_verification?(allow_retry:, reconnectable:)
+          if @verified && connected? && !@needs_reconnect
+            true
+          elsif !@needs_reconnect && (last_activity = seconds_since_last_activity) && last_activity < verify_timeout
+            true
+          elsif reconnectable
+            if @needs_reconnect
+              false
+            elsif allow_retry
+              true
+            else
+              false
+            end
+          else
+            true
+          end
+        end
+
+        def backoff(budget)
+          delay = 0.1 * budget.attempts_used
+          # The retry would be past the deadline by the time the delay is over.
+          deadline_exceeded! if budget.executor_deadline.exceeded?(minimum: delay)
+          sleep delay
         end
 
         def reconnect
@@ -1187,11 +1659,23 @@ module ActiveRecord
           active_record_error = translate_exception(
             native_error, message: message, sql: sql, binds: binds
           )
+          return active_record_error if active_record_error.equal?(native_error)
+
           active_record_error.set_backtrace(native_error.backtrace)
-          active_record_error
+
+          begin
+            raise active_record_error, cause: native_error
+          rescue => error
+            error
+          end
         end
 
-        def log(sql, name = "SQL", binds = [], type_casted_binds = [], async: false, allow_retry: false, &block) # :doc:
+        def log(sql, name = "SQL", binds = [], type_casted_binds = [], async: false, allow_retry: false, &block)
+          ActiveRecord.deprecator.warn(<<-MSG.squish)
+            `log` is deprecated and will be removed in Rails 8.3.
+            Queries executed through a `QueryIntent` are instrumented automatically.
+          MSG
+
           instrumenter.instrument(
             "sql.active_record",
             sql:               sql,
@@ -1211,7 +1695,11 @@ module ActiveRecord
         end
 
         def instrumenter # :nodoc:
-          ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] ||= ActiveSupport::Notifications.instrumenter
+          if sql_notifications?
+            ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] ||= ActiveSupport::Notifications.instrumenter
+          else
+            ActiveSupport::Notifications.null_instrumenter
+          end
         end
 
         def translate_exception(exception, message:, sql:, binds:)
@@ -1237,15 +1725,9 @@ module ActiveRecord
 
         def collector
           if prepared_statements
-            Arel::Collectors::Composite.new(
-              Arel::Collectors::SQLString.new,
-              Arel::Collectors::Bind.new,
-            )
+            Arel::Collectors::SQLStringWithBinds.new
           else
-            Arel::Collectors::SubstituteBinds.new(
-              self,
-              Arel::Collectors::SQLString.new,
-            )
+            Arel::Collectors::SubstituteBinds.new(self)
           end
         end
 
@@ -1254,14 +1736,6 @@ module ActiveRecord
         end
 
         def build_statement_pool
-        end
-
-        # Builds the result object.
-        #
-        # This is an internal hook to make possible connection adapters to build
-        # custom result objects with connection-specific data.
-        def build_result(columns:, rows:, column_types: nil)
-          ActiveRecord::Result.new(columns, rows, column_types)
         end
 
         # Perform any necessary initialization upon the newly-established
@@ -1276,10 +1750,51 @@ module ActiveRecord
         end
 
         def attempt_configure_connection
-          configure_connection
+          already_configuring = @configuring_connection
+          @configuring_connection = true
+          yield
         rescue Exception # Need to handle things such as Timeout::ExitException
           disconnect!
           raise
+        ensure
+          @configuring_connection = already_configuring
+        end
+
+        # A failed reconnect disconnects, which drops the transactions. The
+        # block they belong to is still running, and what it does next would
+        # run outside any transaction: put them back, so its next query
+        # reconnects and restores them, or raises.
+        #
+        # Inherit the caller's interrupt mask while reconnecting. Defer
+        # interrupts only while putting the transactions back.
+        def keep_transactions_on_failure(restore_transactions)
+          return yield unless restore_transactions
+
+          transactions = @transaction_manager
+          completed = false
+          begin
+            result = yield
+            completed = true
+            result
+          ensure
+            begin
+              unless completed
+                Thread.handle_interrupt(Object => :never) do
+                  @transaction_manager = transactions
+                  @needs_reconnect = true
+                end
+              end
+            rescue Exception
+              # Interrupted before the repair was masked. Both writes are idempotent.
+              Thread.handle_interrupt(Object => :never) do
+                unless completed
+                  @transaction_manager = transactions
+                  @needs_reconnect = true
+                end
+              end
+              raise
+            end
+          end
         end
 
         def default_prepared_statements

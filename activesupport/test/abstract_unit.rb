@@ -6,6 +6,7 @@ ORIG_ARGV = ARGV.dup
 
 require "bundler/setup"
 require "active_support/core_ext/kernel/reporting"
+require "active_support/core_ext/object/with"
 
 silence_warnings do
   Encoding.default_internal = Encoding::UTF_8
@@ -23,11 +24,6 @@ Thread.abort_on_exception = true
 
 # Show backtraces for deprecated behavior for quicker cleanup.
 ActiveSupport.deprecator.behavior = :raise
-
-# Default to Ruby 2.4+ to_time behavior but allow running tests with old behavior
-ActiveSupport.deprecator.silence do
-  ActiveSupport.to_time_preserves_timezone = ENV.fetch("PRESERVE_TIMEZONES", "1") == "1"
-end
 
 ActiveSupport::Cache.format_version = 7.1
 

@@ -40,7 +40,7 @@ then you will see:
 
 ```bash
 $ ls -F test
-controllers/                     helpers/                         mailers/                         fixtures/                        integration/                     models/                          test_helper.rb
+controllers/  fixtures/  helpers/  integration/  mailers/  models/  test_helper.rb
 ```
 
 ### Test Directories
@@ -57,25 +57,28 @@ outcomes.
 The `integration` directory is reserved for [tests that cover
 interactions between controllers](#integration-testing).
 
-The `system` test directory holds [system tests](#system-testing), which are
+[Fixtures](https://api.rubyonrails.org/classes/ActiveRecord/FixtureSet.html)
+are a way of mocking up data to use in your tests, so that you don't have to use
+'real' data. They are stored in the `fixtures` directory, and you can read more
+about them in the [Fixtures](#fixtures) section below.
+
+The `test_helper.rb` file holds the default configuration for your tests.
+
+When you first [generate system tests](#generating-system-tests), a `system`
+directory and an `application_system_test_case.rb` file will be created.
+
+The `system` directory holds [system tests](#system-testing), which are
 used for full browser testing of your application. System tests allow you to
 test your application the way your users experience it and help you test your
 JavaScript as well. System tests inherit from
 [Capybara](https://github.com/teamcapybara/capybara) and perform in-browser
 tests for your application.
 
-[Fixtures](https://api.rubyonrails.org/classes/ActiveRecord/FixtureSet.html)
-are a way of mocking up data to use in your tests, so that you don't have to use
-'real' data. They are stored in the `fixtures` directory, and you can read more
-about them in the [Fixtures](#fixtures) section below.
+The `application_system_test_case.rb` file holds the default configuration for your
+system tests.
 
 A `jobs` directory will also be created for your job tests when you first
-[generate a job](active_job_basics.html#create-the-job).
-
-The `test_helper.rb` file holds the default configuration for your tests.
-
-The `application_system_test_case.rb` holds the default configuration for your
-system tests.
+[generate a job](active_job_basics.html#defining-a-job).
 
 ### The Test Environment
 
@@ -473,7 +476,7 @@ cases. In fact, Rails provides the following classes for you to inherit from:
 * [`ActionDispatch::SystemTestCase`](https://api.rubyonrails.org/classes/ActionDispatch/SystemTestCase.html)
 * [`Rails::Generators::TestCase`](https://api.rubyonrails.org/classes/Rails/Generators/TestCase.html)
 
-Each of these classes include `Minitest::Assertions`, allowing us to use all of
+Each of these classes includes `Minitest::Assertions`, allowing us to use all of
 the basic assertions in your tests.
 
 TIP: For more information on `minitest`, refer to the [minitest
@@ -525,7 +528,7 @@ You can also run a test at a specific line by providing the line number.
 $ bin/rails test test/models/article_test.rb:6 # run specific test and line
 ```
 
-You can also run a range of tests by providing the line range.
+You can also run a range of tests by providing the line range:
 
 ```bash
 $ bin/rails test test/models/article_test.rb:6-20 # runs tests from line 6 to 20
@@ -554,7 +557,7 @@ Examples:
 
         bin/rails test test/models/user_test.rb:27
 
-    You can run multiple tests with in a line range by appending the line range to a filename:
+    You can run multiple tests within a line range by appending the line range to a filename:
 
         bin/rails test test/models/user_test.rb:10-20
 
@@ -947,7 +950,7 @@ The `get` method kicks off the web request and populates the results into the
   (e.g. query string parameters or article variables).
 * `headers`: for setting the headers that will be passed with the request.
 * `env`: for customizing the request environment as needed.
-* `xhr`: whether the request is AJAX request or not. Can be set to true for
+* `xhr`: whether the request is an AJAX request or not. Can be set to true for
   marking the request as AJAX.
 * `as`: for encoding the request with different content type.
 
@@ -1005,7 +1008,7 @@ post articles_url, params: { article: { body: "Rails is awesome!", title: "Hello
 ### HTTP Request Types for Functional Tests
 
 If you're familiar with the HTTP protocol, you'll know that `get` is a type of
-request. There are 6 request types supported in Rails functional tests:
+request. There are 7 request types supported in Rails functional tests:
 
 * `get`
 * `post`
@@ -1013,6 +1016,19 @@ request. There are 6 request types supported in Rails functional tests:
 * `put`
 * `head`
 * `delete`
+* `query`
+
+The `query` helper issues an HTTP QUERY request
+([RFC 10008](https://www.rfc-editor.org/rfc/rfc10008)) and sends `params` as
+the request body, matching how QUERY carries its query in the request content:
+
+```ruby
+test "can search articles" do
+  query articles_search_url, params: { q: "Rails" }
+
+  assert_response :success
+end
+```
 
 All of the request types have equivalent methods that you can use. In a typical
 CRUD application you'll be using `post`, `get`, `put`, and `delete` most
@@ -1022,6 +1038,54 @@ NOTE: Functional tests do not verify whether the specified request type is
 accepted by the action; instead, they focus on the result. For testing the
 request type, request tests are available, making your tests more purposeful.
 
+### Testing JSON Requests
+
+When testing a request, Action Dispatch serializes the `:params` argument based
+on an optional `:as` argument that specifies the content type. For example, when
+`:as` is set to `:json`, Action Dispatch encodes the `:params` argument into the
+request body as JSON. When asserting the response, the
+[`ActionDispatch::TestResponse#parsed_body`](https://api.rubyonrails.org/classes/ActionDispatch/TestResponse.html#method-i-parsed_body)
+method parses the response body into a
+[`HashWithIndifferentAccess`](https://api.rubyonrails.org/classes/ActiveSupport/HashWithIndifferentAccess.html):
+
+```ruby
+test "should create an Article with JSON" do
+  post articles_path, as: :json, params: {
+    article: { body: "Rails is awesome!", title: "Hello Rails" }
+  }
+
+  assert_equal "Rails is awesome!", response.parsed_body[:body]
+  assert_equal "Hello Rails", response.parsed_body[:title]
+end
+```
+
+Since `response.parsed_body` returns a `HashWithIndifferentAccess` for JSON
+responses, tests can combine Ruby [pattern
+matching](https://docs.ruby-lang.org/en/master/syntax/pattern_matching_rdoc.html)
+with Minitest's
+[`assert_pattern`](https://docs.seattlerb.org/minitest/Minitest/Assertions.html#method-i-assert_pattern)
+assertion:
+
+```ruby
+test "should create an Article with JSON" do
+  post articles_path, as: :json, params: {
+    article: { body: "Rails is awesome!", title: "Hello Rails" }
+  }
+
+  assert_pattern do
+    response.parsed_body => { body: "Rails is awesome!", title: /hello rails/i }
+  end
+end
+```
+
+Test request encoding and response parsing is configurable, and can be
+configuring with
+[`ActionDispatch::IntegrationTest.register_encoder`](https://api.rubyonrails.org/classes/ActionDispatch/IntegrationTest/Behavior/ClassMethods.html#method-i-register_encoder).
+The `register_encoder` method accepts a two callable options. The
+`:param_encoder` option controls how the `:params` option is encoded into the
+request, and the `:response_parser` option controls how the body is parsed from
+the response.
+
 ### Testing XHR (AJAX) Requests
 
 An AJAX request (Asynchronous JavaScript and XML) is a technique where content is
@@ -1029,7 +1093,7 @@ fetched from the server using asynchronous HTTP requests and the relevant parts
 of the page are updated without requiring a full page load.
 
 To test AJAX requests, you can specify the `xhr: true` option to `get`, `post`,
-`patch`, `put`, and `delete` methods. For example:
+`patch`, `put`, `delete`, and `query` methods. For example:
 
 ```ruby
 test "AJAX request" do
@@ -1179,7 +1243,7 @@ message will already be implemented in your `create` action.
 
 ### Tests for `show`, `update`, and `delete` Actions
 
-So far in the guide tests for the `:index` as well as the`:create` action have
+So far in the guide tests for the `:index` as well as the `:create` action have
 been outlined. What about the other actions?
 
 You can write a test for `:show` as follows:
@@ -1223,7 +1287,7 @@ test "should update article" do
 end
 ```
 
-Notice that there is some duplication in these three tests - they both access
+Notice that there is some duplication in these three tests - they all access
 the same article fixture data. It is possible to DRY ('Don't Repeat
 Yourself') the implementation by using the `setup` and `teardown` methods
 provided by `ActiveSupport::Callbacks`.
@@ -1403,7 +1467,7 @@ include:
   session.
 
 * [`ActionDispatch::Integration::RequestHelpers`](https://api.rubyonrails.org/classes/ActionDispatch/Integration/RequestHelpers.html)
-  for performing requests.
+  for performing requests. Responses are instances of [`ActionDispatch::TestResponse`](https://api.rubyonrails.org/classes/ActionDispatch/TestResponse.html).
 
 * [`ActionDispatch::TestProcess::FixtureFile`](https://api.rubyonrails.org/classes/ActionDispatch/TestProcess/FixtureFile.html)
   for uploading files.
@@ -1451,23 +1515,24 @@ generate system tests in two ways:
 
 1. **When scaffolding**, explicitly enable system tests:
 
-   ```bash
-   $ bin/rails generate scaffold Article title:string body:text --system-tests=true
-   ```
+    ```bash
+    $ bin/rails generate scaffold Article title:string body:text --system-tests=true
+    ```
 
 2. **Generate system tests independently** for critical features:
 
-   ```bash
-   $ bin/rails generate system_test articles
-   ```
+    ```bash
+    $ bin/rails generate system_test articles
+    ```
 
 Rails system tests are stored in the `test/system` directory in your
 application. To generate a system test skeleton, run the following command:
 
 ```bash
 $ bin/rails generate system_test users
-      invoke test_unit
-      create test/system/users_test.rb
+      invoke  test_unit
+      create    test/application_system_test_case.rb
+      create    test/system/users_test.rb
 ```
 
 Here's what a freshly generated system test looks like:
@@ -1493,7 +1558,7 @@ the default settings.
 Rails makes changing the default settings for system tests very simple. All the
 setup is abstracted away so you can focus on writing your tests.
 
-When you generate a new application or scaffold, an
+When you generate system tests, an
 `application_system_test_case.rb` file is created in the test directory. This is
 where all the configuration for your system tests should live.
 
@@ -1571,15 +1636,38 @@ require "test_helper"
 
 class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   setup do
-      Capybara.server_host = "0.0.0.0" # bind to all interfaces
-      Capybara.app_host = "http://#{IPSocket.getaddress(Socket.gethostname)}" if ENV["SELENIUM_REMOTE_URL"].present?
-    end
+    Capybara.server_host = "0.0.0.0" # bind to all interfaces
+    Capybara.app_host = "http://#{IPSocket.getaddress(Socket.gethostname)}" if ENV["SELENIUM_REMOTE_URL"].present?
+  end
   # ...
 end
 ```
 
 Now you should get a connection to a remote browser and server, regardless if it
 is running in a Docker container or CI.
+
+System tests serve your Rails application. To serve another Rack application,
+for example one that also serves files the browser loads from elsewhere in
+production, pass it to `served_by`:
+
+```ruby
+require "test_helper"
+
+class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
+  driven_by :selenium, using: :headless_chrome
+
+  served_by app: Rack::Builder.new {
+    map("/tiles") { run Rack::Files.new(Rails.root.join("test/fixtures/files/tiles")) }
+    run Rails.application
+  }
+end
+```
+
+Before a test is torn down, it waits for the responses of the served
+application to finish, including streamed ones such as those of
+`ActionController::Live` actions, so that they don't write to the database
+after the test has rolled back its transaction. Use `served_by app:` rather than
+setting `Capybara.app`, which bypasses that wait.
 
 If your Capybara configuration requires more setup than provided by Rails, this
 additional configuration can be added into the `application_system_test_case.rb`
@@ -1607,6 +1695,7 @@ command you should see:
 
 ```
       invoke  test_unit
+      create    test/application_system_test_case.rb
       create    test/system/articles_test.rb
 ```
 
@@ -2048,7 +2137,7 @@ end
 
 ### Testing View Partials
 
-[Partial](layouts_and_rendering.html#using-partials) templates - usually called
+[Partial](action_view_overview.html#partials) templates - usually called
 "partials" - can break the rendering process into more manageable chunks. With
 partials, you can extract sections of code from your views to separate files and
 reuse them in multiple places.
@@ -2208,6 +2297,36 @@ You have been invited.
 Cheers!
 ```
 
+When testing multi-part emails with both HTML *and* text parts, use the
+[`assert_part`](https://api.rubyonrails.org/classes/ActionMailer/TestCase/Behavior.html#method-i-assert_part)
+assertion. When testing emails with HTML parts, use the assertions provided by [Rails::Dom::Testing](https://github.com/rails/rails-dom-testing).
+
+```ruby
+require "test_helper"
+
+class UserMailerTest < ActionMailer::TestCase
+  test "invite" do
+    # Create the email and store it for further assertions
+    email = UserMailer.create_invite("me@example.com",
+                                     "friend@example.com", Time.now)
+
+    # Test the body of the sent email's text part
+    assert_part :text, email do |text|
+      assert_includes text, "Hi friend@example.com"
+      assert_includes text, "You have been invited."
+      assert_includes text, "Cheers!"
+    end
+
+    # Test the body of the sent email's HTML part
+    assert_part :html, email do |html|
+      assert_dom html, "h1", text: "Hi friend@example.com"
+      assert_dom html, "p", text: "You have been invited."
+      assert_dom html, "p", text: "Cheers!"
+    end
+  end
+end
+```
+
 #### Configuring the Delivery Method for Test
 
 The line `ActionMailer::Base.delivery_method = :test` in
@@ -2222,6 +2341,9 @@ want to have a clean slate outside these test cases, you can reset it manually
 with: `ActionMailer::Base.deliveries.clear`
 
 #### Testing Enqueued Emails
+
+The Active Job railtie adds the assertions for enqueued emails to
+`ActionMailer::TestHelper`.
 
 You can use the `assert_enqueued_email_with` assertion to confirm that the email
 has been enqueued with all of the expected mailer method arguments and/or
@@ -2454,6 +2576,187 @@ end
 This method is not recommended in general, as it circumvents some parts of the
 framework, such as argument serialization.
 
+Testing Active Storage
+----------------------
+
+There is a [`file_fixture_upload`][] helper method to test uploading a file in an integration or controller test, for example:
+
+```ruby#5
+class SignupController < ActionDispatch::IntegrationTest
+  test "user can sign up" do
+    post signup_path, params: {
+      email: "me@example.com",
+      profile_photo: file_fixture_upload("my-photo.png", "image/png")
+    }
+
+    user = User.order(:created_at).last
+    assert user.profile_photo.attached?
+  end
+end
+```
+
+[`file_fixture_upload`]: https://api.rubyonrails.org/classes/ActionDispatch/TestProcess/FixtureFile.html#method-i-file_fixture_upload
+
+### Discarding Files Created During Tests
+
+In general, database transactions are rolled back to clean up test data. While
+entries in the Active Storage related tables are removed, files attached during
+tests are not automatically deleted. Here is how to manually clean up orphaned
+files from integration tests and system tests.
+
+#### Integration Tests
+
+To clean up files uploaded during Integration Tests, you use a `teardown` callback.
+
+```ruby
+class ActionDispatch::IntegrationTest
+  def after_teardown
+    super
+    FileUtils.rm_rf(ActiveStorage::Blob.service.root)
+  end
+end
+```
+
+Each process running [parallel tests][] uses its own subdirectory of each Disk
+service's root. The example above cleans up only the default service; repeat
+the cleanup for any other named services your tests write to. Rails does not
+remove these directories automatically.
+
+If your tests verify the deletion of a model with attachments and you're
+using Active Job, you will need to set your test environment to use the inline
+queue adapter so the purge job is executed immediately rather than at an unknown time
+in the future.
+
+```ruby
+config.active_job.queue_adapter = :inline
+```
+
+[parallel tests]: testing.html#parallel-testing
+
+#### System Tests
+
+In order to clear these files, you use an `after_teardown` callback. Doing it
+there ensures that all connections created during the test are complete and you
+won't receive an error from Active Storage saying it can't find a file.
+
+```ruby
+class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
+  # ...
+  def after_teardown
+    super
+    FileUtils.rm_rf(ActiveStorage::Blob.service.root)
+  end
+  # ...
+end
+```
+
+### Adding Attachments to Fixtures
+
+You can add attachments to your existing [fixtures][]. First, you'll want to create a separate storage service:
+
+```yml
+# config/storage.yml
+
+test_fixtures:
+  service: Disk
+  root: <%= Rails.root.join("tmp/storage_fixtures") %>
+```
+
+This tells Active Storage where to "upload" fixture files to, so it should be a
+temporary directory. By making it a different directory to your regular `test`
+service, you can separate fixture files from files uploaded during a test.
+
+Next, create fixture files for the Active Storage classes:
+
+```yml
+# test/fixtures/active_storage/attachments.yml
+user_one_profile_photo:
+  name: user_one
+  record: user_one (User)
+  blob: user_one_profile_photo_blob
+```
+
+```yml
+# test/fixtures/active_storage/blobs.yml
+user_one_profile_photo_blob: <%= ActiveStorage::FixtureSet.blob filename: "user_one.png", service_name: "test_fixtures" %>
+```
+
+Then put a file in your fixtures directory (the default path is
+`test/fixtures/files`) with the corresponding filename. See the
+[`ActiveStorage::FixtureSet`][] docs for more information.
+
+Once everything is set up, you'll be able to access attachments in your tests:
+
+```ruby
+class UserTest < ActiveSupport::TestCase
+  def test_profile_photo
+    profile_photo = users(:user_one).profile_photo
+
+    assert profile_photo.attached?
+    assert_not_nil profile_photo.download
+    assert_equal 1000, profile_photo.byte_size
+  end
+end
+```
+
+#### Cleaning up Fixtures
+
+While files uploaded in tests are cleaned up [at the end of each
+test](#discarding-files-created-during-tests), you only need to clean up fixture
+files once: when all your tests complete.
+
+If you're using parallel tests, call `parallelize_teardown`:
+
+```ruby
+class ActiveSupport::TestCase
+  # ...
+  parallelize_teardown do |i|
+    FileUtils.rm_rf(ActiveStorage::Blob.services.fetch(:test_fixtures).root)
+  end
+  # ...
+end
+```
+
+If you're not running parallel tests, use `Minitest.after_run` or the equivalent
+for your test framework (e.g. `after(:suite)` for RSpec):
+
+```ruby
+# test_helper.rb
+Minitest.after_run do
+  FileUtils.rm_rf(ActiveStorage::Blob.services.fetch(:test_fixtures).root)
+end
+```
+
+[fixtures]: testing.html#fixtures
+[`ActiveStorage::FixtureSet`]: https://api.rubyonrails.org/classes/ActiveStorage/FixtureSet.html
+
+### Configuring services
+
+You can use the `config/storage/test.yml` file to configure services to be used
+in test environment. This is useful when the `service` option is used:
+
+```ruby
+class User < ApplicationRecord
+  has_one_attached :avatar, service: :s3
+end
+```
+
+Without configuring a test `s3` service in `config/storage/test.yml`, the `s3` service configured in `config/storage.yml` is used - even when running tests.
+
+The default configuration would be used and files would be uploaded to the service provider configured in `config/storage.yml`.
+
+In this case, you can add `config/storage/test.yml` and use Disk service for a service named `s3` to prevent sending requests to S3.
+
+```yaml
+test:
+  service: Disk
+  root: <%= Rails.root.join("tmp/storage") %>
+
+s3:
+  service: Disk
+  root: <%= Rails.root.join("tmp/storage") %>
+```
+
 Testing Action Cable
 --------------------
 
@@ -2545,6 +2848,42 @@ class WebNotificationsChannelTest < ActionCable::Channel::TestCase
   end
 end
 ```
+
+To test what a channel does when a broadcast arrives on one of its streams, such
+as the block given to `stream_from`, deliver a broadcast to the subscription with
+`deliver_broadcast`. Here's a chat channel that doesn't relay messages from users
+the current user has blocked:
+
+```ruby
+# app/channels/chat_channel.rb
+class ChatChannel < ApplicationCable::Channel
+  def subscribed
+    stream_from "chat_#{params[:room]}", coder: ActiveSupport::JSON do |message|
+      transmit message unless current_user.blocked_user_ids.include?(message["user_id"])
+    end
+  end
+end
+```
+
+```ruby
+# test/channels/chat_channel_test.rb
+require "test_helper"
+
+class ChatChannelTest < ActionCable::Channel::TestCase
+  test "doesn't relay messages from blocked users" do
+    stub_connection current_user: users(:john)
+    subscribe room: "15"
+
+    deliver_broadcast "chat_15", { text: "Hi!", user_id: users(:jane).id }
+    deliver_broadcast "chat_15", { text: "Buy now!", user_id: users(:spammer).id }
+
+    assert_equal [{ "text" => "Hi!", "user_id" => users(:jane).id }], transmissions
+  end
+end
+```
+
+The message goes through the same handler as a real broadcast, but isn't
+broadcast, so assertions like `assert_broadcasts` don't see it.
 
 See the API documentation for
 [`ActionCable::Channel::TestCase`](https://api.rubyonrails.org/classes/ActionCable/Channel/TestCase.html)
@@ -2652,15 +2991,43 @@ workers a test run should use:
 $ PARALLEL_WORKERS=15 bin/rails test
 ```
 
+#### Reproducing Flaky Parallel Tests
+
+Whether using processes or threads, tests are distributed to workers in
+round-robin order, so given the same `--seed` value and worker count, each
+worker runs the same sequence of tests. This makes flaky tests caused by
+parallel test interdependence easier to reproduce: re-run with the same seed
+and worker count to get the same distribution.
+
+This deterministic assignment can make test runtime uneven when one worker
+happens to get most of the slow tests. Enable `work_stealing` to allow idle
+workers to steal tests from busy workers, improving load balance at the cost
+of less reproducible test distribution:
+
+```ruby
+class ActiveSupport::TestCase
+  parallelize(workers: :number_of_processors, work_stealing: true)
+end
+```
+
 When parallelizing tests, Active Record automatically handles creating a
 database and loading the schema into the database for each process. The
 databases will be suffixed with the number corresponding to the worker. For
 example, if you have 2 workers the tests will create `test-database-0` and
 `test-database-1` respectively.
 
+Active Storage gives each process its own subdirectory of each Disk service's
+root, such as `tmp/storage/worker-0` and `tmp/storage/worker-1`. Other services
+are not affected. If you already set the Disk service's `root` in
+`parallelize_setup` to isolate workers, you can remove that assignment.
+
+Files uploaded to a Disk service before the fork (for example while
+`test_helper.rb` loads) are not visible to workers. Move those uploads into
+`parallelize_setup` so each worker can read the files it needs.
+
 If the number of workers passed is 1 or fewer the processes will not be forked
 and the tests will not be parallelized and they will use the original
-`test-database` database.
+`test-database` database and the original Active Storage `root`.
 
 Two hooks are provided, one runs when the process is forked, and one runs before
 the forked process is closed. These can be useful if your app uses multiple
@@ -2750,6 +3117,9 @@ class ActiveSupport::TestCase
   parallelize threshold: 100
 end
 ```
+
+NOTE: Setting the `PARALLEL_WORKERS` environment variable will bypass the
+threshold check, enabling parallelization regardless of test count.
 
 Testing Eager Loading
 ---------------------

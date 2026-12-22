@@ -12,8 +12,8 @@ class SchemaAuthorizationTest < ActiveRecord::PostgreSQLTestCase
   COLUMNS = [
     "id serial primary key",
     "name character varying(50)"
-  ]
-  USERS = ["rails_pg_schema_user1", "rails_pg_schema_user2"]
+  ].freeze
+  USERS = ["u1", "u2"].map { |u| "#{ARTest.test_configuration_hashes["arunit"]["database"]}_#{u}" }.freeze
 
   def setup
     @connection = ActiveRecord::Base.lease_connection
@@ -49,6 +49,14 @@ class SchemaAuthorizationTest < ActiveRecord::PostgreSQLTestCase
     assert_raise(ActiveRecord::StatementInvalid) do
       @connection.session_auth = "DEFAULT"
       @connection.execute "SELECT * FROM #{TABLE_NAME}"
+    end
+  end
+
+  def test_session_auth_quotes_the_user_name
+    assert_queries_match(/SET SESSION AUTHORIZATION "u1""u2"/) do
+      @connection.session_auth = 'u1"u2'
+    rescue ActiveRecord::StatementInvalid
+      # the role does not exist; we assert only that the name was quoted
     end
   end
 

@@ -5,12 +5,15 @@ require "active_support/core_ext/module/delegation"
 require "active_support/core_ext/object/acts_like"
 
 module ActiveSupport
-  # = Active Support \Duration
+  # Active Support \Duration
+  # ========================
   #
   # Provides accurate date and time measurements using Date#advance and
   # Time#advance, respectively. It mainly supports the methods on Numeric.
   #
-  #   1.month.ago       # equivalent to Time.now.advance(months: -1)
+  # ```
+  # 1.month.ago       # equivalent to Time.now.advance(months: -1)
+  # ```
   class Duration
     class Scalar < Numeric # :nodoc:
       attr_reader :value
@@ -110,12 +113,22 @@ module ActiveSupport
         end
     end
 
-    SECONDS_PER_MINUTE = 60
-    SECONDS_PER_HOUR   = 3600
-    SECONDS_PER_DAY    = 86400
-    SECONDS_PER_WEEK   = 604800
-    SECONDS_PER_MONTH  = 2629746  # 1/12 of a gregorian year
-    SECONDS_PER_YEAR   = 31556952 # length of a gregorian year (365.2425 days)
+    SECONDS_PER_MINUTE  = 60
+    SECONDS_PER_HOUR    = 3600
+    SECONDS_PER_DAY     = 86400
+    SECONDS_PER_WEEK    = 604800
+    SECONDS_PER_MONTH   = 2629746  # 1/12 of a gregorian year
+    SECONDS_PER_QUARTER = 7889238  # 1/4 of a gregorian year
+    SECONDS_PER_YEAR    = 31556952 # length of a gregorian year (365.2425 days)
+
+    SECONDS_PER_MINUTE_F  = SECONDS_PER_MINUTE.to_f
+    SECONDS_PER_HOUR_F    = SECONDS_PER_HOUR.to_f
+    SECONDS_PER_DAY_F     = SECONDS_PER_DAY.to_f
+    SECONDS_PER_WEEK_F    = SECONDS_PER_WEEK.to_f
+    SECONDS_PER_MONTH_F   = SECONDS_PER_MONTH.to_f
+    SECONDS_PER_QUARTER_F = SECONDS_PER_QUARTER.to_f
+    SECONDS_PER_YEAR_F    = SECONDS_PER_YEAR.to_f
+    private_constant :SECONDS_PER_MINUTE_F, :SECONDS_PER_HOUR_F, :SECONDS_PER_DAY_F, :SECONDS_PER_WEEK_F, :SECONDS_PER_MONTH_F, :SECONDS_PER_QUARTER_F, :SECONDS_PER_YEAR_F
 
     PARTS_IN_SECONDS = {
       seconds: 1,
@@ -138,9 +151,9 @@ module ActiveSupport
     class << self
       # Creates a new Duration from string formatted according to ISO 8601 Duration.
       #
-      # See {ISO 8601}[https://en.wikipedia.org/wiki/ISO_8601#Durations] for more information.
+      # See [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601#Durations) for more information.
       # This method allows negative parts to be present in pattern.
-      # If invalid string is provided, it will raise +ActiveSupport::Duration::ISO8601Parser::ParsingError+.
+      # If invalid string is provided, it will raise `ActiveSupport::Duration::ISO8601Parser::ParsingError`.
       def parse(iso8601duration)
         parts = ISO8601Parser.new(iso8601duration).parse!
         new(calculate_total_seconds(parts), parts)
@@ -183,8 +196,10 @@ module ActiveSupport
       # Creates a new Duration from a seconds value that is converted
       # to the individual parts:
       #
-      #   ActiveSupport::Duration.build(31556952).parts # => {:years=>1}
-      #   ActiveSupport::Duration.build(2716146).parts  # => {:months=>1, :days=>1}
+      # ```
+      # ActiveSupport::Duration.build(31556952).parts # => {:years=>1}
+      # ActiveSupport::Duration.build(2716146).parts  # => {:months=>1, :days=>1}
+      # ```
       #
       def build(value)
         unless value.is_a?(::Numeric)
@@ -236,8 +251,10 @@ module ActiveSupport
 
     # Returns a copy of the parts hash that defines the duration.
     #
-    #   5.minutes.parts # => {:minutes=>5}
-    #   3.years.parts # => {:years=>3}
+    # ```
+    # 5.minutes.parts # => {:minutes=>5}
+    # 3.years.parts # => {:years=>3}
+    # ```
     def parts
       @parts.dup
     end
@@ -318,6 +335,29 @@ module ActiveSupport
         raise_type_error(other)
       end
     end
+    alias :modulo :%
+
+    # Returns an array containing the quotient and the remainder of dividing
+    # this Duration by another Duration or Numeric. The quotient is an Integer
+    # and the remainder is a Duration, consistent with #%.
+    # Numeric values are treated as seconds.
+    #
+    # ```
+    # 1.day.divmod(7.hours) # => [3, 3 hours]
+    # 10.seconds.divmod(3) # => [3, 1 second]
+    # ```
+    def divmod(other)
+      case other
+      when Duration, Scalar
+        quotient, remainder = value.divmod(other.value)
+      when Numeric
+        quotient, remainder = value.divmod(other)
+      else
+        raise_type_error(other)
+      end
+
+      [quotient, Duration.build(remainder)]
+    end
 
     def -@ # :nodoc:
       Duration.new(-value, @parts.transform_values(&:-@), @variable)
@@ -336,8 +376,8 @@ module ActiveSupport
       Duration == klass || value.instance_of?(klass)
     end
 
-    # Returns +true+ if +other+ is also a Duration instance with the
-    # same +value+, or if <tt>other == value</tt>.
+    # Returns `true` if `other` is also a Duration instance with the
+    # same `value`, or if `other == value`.
     def ==(other)
       if Duration === other
         other.value == value
@@ -349,26 +389,32 @@ module ActiveSupport
     # Returns the amount of seconds a duration covers as a string.
     # For more information check to_i method.
     #
-    #   1.day.to_s # => "86400"
+    # ```
+    # 1.day.to_s # => "86400"
+    # ```
     def to_s
       @value.to_s
     end
 
     # Returns the number of seconds that this Duration represents.
     #
-    #   1.minute.to_i   # => 60
-    #   1.hour.to_i     # => 3600
-    #   1.day.to_i      # => 86400
+    # ```
+    # 1.minute.to_i   # => 60
+    # 1.hour.to_i     # => 3600
+    # 1.day.to_i      # => 86400
+    # ```
     #
     # Note that this conversion makes some assumptions about the
     # duration of some periods, e.g. months are always 1/12 of year
     # and years are 365.2425 days:
     #
-    #   # equivalent to (1.year / 12).to_i
-    #   1.month.to_i    # => 2629746
+    # ```
+    # # equivalent to (1.year / 12).to_i
+    # 1.month.to_i    # => 2629746
     #
-    #   # equivalent to 365.2425.days.to_i
-    #   1.year.to_i     # => 31556952
+    # # equivalent to 365.2425.days.to_i
+    # 1.year.to_i     # => 31556952
+    # ```
     #
     # In such cases, Ruby's core
     # Date[https://docs.ruby-lang.org/en/master/Date.html] and
@@ -381,48 +427,71 @@ module ActiveSupport
 
     # Returns the amount of minutes a duration covers as a float
     #
-    #   1.day.in_minutes # => 1440.0
+    # ```
+    # 1.day.in_minutes # => 1440.0
+    # ```
     def in_minutes
-      in_seconds / SECONDS_PER_MINUTE.to_f
+      value / SECONDS_PER_MINUTE_F
     end
 
     # Returns the amount of hours a duration covers as a float
     #
-    #   1.day.in_hours # => 24.0
+    # ```
+    # 1.day.in_hours # => 24.0
+    # ```
     def in_hours
-      in_seconds / SECONDS_PER_HOUR.to_f
+      value / SECONDS_PER_HOUR_F
     end
 
     # Returns the amount of days a duration covers as a float
     #
-    #   12.hours.in_days # => 0.5
+    # ```
+    # 12.hours.in_days # => 0.5
+    # ```
     def in_days
-      in_seconds / SECONDS_PER_DAY.to_f
+      value / SECONDS_PER_DAY_F
     end
 
     # Returns the amount of weeks a duration covers as a float
     #
-    #   2.months.in_weeks # => 8.696
+    # ```
+    # 2.months.in_weeks # => 8.696
+    # ```
     def in_weeks
-      in_seconds / SECONDS_PER_WEEK.to_f
+      value / SECONDS_PER_WEEK_F
     end
 
     # Returns the amount of months a duration covers as a float
     #
-    #   9.weeks.in_months # => 2.07
+    # ```
+    # 9.weeks.in_months # => 2.07
+    # ```
     def in_months
-      in_seconds / SECONDS_PER_MONTH.to_f
+      value / SECONDS_PER_MONTH_F
+    end
+
+    # Returns the amount of quarters a duration covers as a float
+    #
+    # ```
+    # 6.weeks.in_quarters # => 0.46
+    # ```
+    def in_quarters
+      value / SECONDS_PER_QUARTER_F
     end
 
     # Returns the amount of years a duration covers as a float
     #
-    #   30.days.in_years # => 0.082
+    # ```
+    # 30.days.in_years # => 0.082
+    # ```
     def in_years
-      in_seconds / SECONDS_PER_YEAR.to_f
+      value / SECONDS_PER_YEAR_F
     end
 
-    # Returns +true+ if +other+ is also a Duration instance, which has the
+    # Returns `true` if `other` is also a Duration instance, which has the
     # same parts as this one.
+    #
+    #: (top) -> bool
     def eql?(other)
       Duration === other && other.value.eql?(value)
     end
@@ -469,7 +538,7 @@ module ActiveSupport
     end
 
     # Build ISO 8601 Duration string for this duration.
-    # The +precision+ parameter can be used to limit seconds' precision of duration.
+    # The `precision` parameter can be used to limit seconds' precision of duration.
     def iso8601(precision: nil)
       ISO8601Serializer.new(self, precision: precision).serialize
     end

@@ -21,7 +21,7 @@ module Minitest
   class SuppressedSummaryReporter < SummaryReporter
     # Disable extra failure output after a run if output is inline.
     def aggregated_results(*)
-      super unless options[:output_inline]
+      super if !options[:output_inline] || options[:quiet]
     end
   end
 
@@ -103,6 +103,13 @@ module Minitest
 
     opts.on("-f", "--fail-fast", "Abort test run on first failure or error") do
       options[:fail_fast] = true
+    end
+
+    if Minitest::VERSION > "6" then
+      opts.on "-n", "--name PATTERN", "Include /regexp/ or string for run." do |a|
+        warn "Please switch from -n/--name to -i/--include"
+        options[:include] = a
+      end
     end
 
     opts.on("-c", "--[no-]color", "Enable color in the output") do |value|

@@ -8,7 +8,7 @@ class SecureCompareRotatorTest < ActiveSupport::TestCase
     wrapper = ActiveSupport::SecureCompareRotator.new("old_secret")
     wrapper.rotate("new_secret")
 
-    assert_equal(true, wrapper.secure_compare!("new_secret"))
+    assert_true(wrapper.secure_compare!("new_secret"))
   end
 
   test "#secure_compare! works correctly after multiple rotation" do
@@ -17,7 +17,7 @@ class SecureCompareRotatorTest < ActiveSupport::TestCase
     wrapper.rotate("another_secret")
     wrapper.rotate("and_another_one")
 
-    assert_equal(true, wrapper.secure_compare!("and_another_one"))
+    assert_true(wrapper.secure_compare!("and_another_one"))
   end
 
   test "#secure_compare! fails correctly when credential is not part of the rotation" do
@@ -38,7 +38,7 @@ class SecureCompareRotatorTest < ActiveSupport::TestCase
     @witness = nil
 
     assert_changes(:@witness, from: nil, to: true) do
-      assert_equal(true, wrapper.secure_compare!("and_another_one", on_rotation: -> { @witness = true }))
+      assert_true(wrapper.secure_compare!("and_another_one", on_rotation: -> { @witness = true }))
     end
   end
 
@@ -51,7 +51,7 @@ class SecureCompareRotatorTest < ActiveSupport::TestCase
     wrapper.rotate("and_another_one")
 
     assert_changes(:@witness, from: nil, to: true) do
-      assert_equal(true, wrapper.secure_compare!("and_another_one"))
+      assert_true(wrapper.secure_compare!("and_another_one"))
     end
   end
 end

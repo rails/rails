@@ -1,11 +1,17 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionDispatch
   module Journey # :nodoc:
     module Path # :nodoc:
       class Pattern # :nodoc:
+        REGEXP_CACHE = {} # rubocop:disable Style/MutableConstant
+
+        class << self
+          def dedup_regexp(regexp)
+            REGEXP_CACHE[regexp.source] ||= regexp
+          end
+        end
+
         attr_reader :ast, :names, :requirements, :anchored, :spec
 
         def initialize(ast, requirements, separators, anchored)
@@ -16,7 +22,6 @@ module ActionDispatch
           @anchored     = anchored
 
           @names          = ast.names
-          @optional_names = nil
           @required_names = nil
           @re             = nil
           @offsets        = nil
@@ -28,9 +33,17 @@ module ActionDispatch
 
         def eager_load!
           required_names
+          requirements_for_missing_keys_check
           offsets
           to_regexp
-          @ast = nil
+          spec.to_s
+          @ast = nil if @ast
+        end
+
+        def freeze
+          eager_load!
+
+          super
         end
 
         def requirements_anchored?
@@ -56,11 +69,14 @@ module ActionDispatch
         end
 
         def required_names
-          @required_names ||= names - optional_names
+          @required_names ||= begin
+            optional_names = self.optional_names
+            optional_names.empty? ? names : names - optional_names
+          end
         end
 
         def optional_names
-          @optional_names ||= spec.find_all(&:group?).flat_map { |group|
+          spec.find_all(&:group?).flat_map { |group|
             group.find_all(&:symbol?)
           }.map(&:name).uniq
         end
@@ -74,7 +90,7 @@ module ActionDispatch
           end
 
           def accept(node)
-            %r{\A#{visit node}\Z}
+            Pattern.dedup_regexp(%r{\A#{visit node}\Z})
           end
 
           def visit_CAT(node)
@@ -117,7 +133,7 @@ module ActionDispatch
         class UnanchoredRegexp < AnchoredRegexp # :nodoc:
           def accept(node)
             path = visit node
-            path == "/" ? %r{\A/} : %r{\A#{path}(?:\b|\Z|/)}
+            path == "/" ? %r{\A/} : Pattern.dedup_regexp(%r{\A#{path}(?:\b|\Z|/)})
           end
         end
 
@@ -134,17 +150,13 @@ module ActionDispatch
             Array.new(length - 1) { |i| self[i + 1] }
           end
 
-          def named_captures
-            @names.zip(captures).to_h
-          end
-
           def [](x)
-            idx = @offsets[x - 1] + x
+            idx = @offsets ? @offsets[x - 1] + x : x
             @match[idx]
           end
 
           def length
-            @offsets.length
+            @offsets ? @offsets.length : @names.length + 1
           end
 
           def post_match
@@ -175,8 +187,12 @@ module ActionDispatch
         end
 
         def requirements_for_missing_keys_check
-          @requirements_for_missing_keys_check ||= requirements.transform_values do |regex|
-            /\A#{regex}\Z/
+          @requirements_for_missing_keys_check ||= if requirements.empty?
+            EMPTY_HASH
+          else
+            requirements.transform_values do |regex|
+              Pattern.dedup_regexp(/\A#{regex}\Z/)
+            end
           end
         end
 
@@ -186,6 +202,8 @@ module ActionDispatch
           end
 
           def offsets
+            return if @requirements.empty?
+
             @offsets ||= begin
               offsets = [0]
 
@@ -193,7 +211,7 @@ module ActionDispatch
                 node = node.to_sym
 
                 if @requirements.key?(node)
-                  re = /#{Regexp.union(@requirements[node])}|/
+                  re = Pattern.dedup_regexp(/#{Regexp.union(@requirements[node])}|/)
                   offsets.push((re.match("").length - 1) + offsets.last)
                 else
                   offsets << offsets.last

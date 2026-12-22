@@ -44,9 +44,11 @@ module ActiveRecord
 
     def test_multi_values_deduplication_with_merge
       expected = {
-        unscope:   [ :where ],
-        extending: [ Module.new ],
-        with:      [ foo: Post.all ],
+        order:         [ Arel.sql("id") ],
+        fallback_order: [ Arel.sql("id") ],
+        unscope:       [ :where ],
+        extending:     [ Module.new ],
+        with:          [ foo: Post.all ],
       }
       expected.default = [ Object.new ]
 
@@ -146,13 +148,13 @@ module ActiveRecord
 
     def test_empty_eager_loading?
       relation = Relation.new(FakeKlass)
-      assert_not_predicate relation, :eager_loading?
+      assert_false relation.eager_loading?
     end
 
     def test_eager_load_values
       relation = Relation.new(FakeKlass)
       relation.eager_load! :b
-      assert_predicate relation, :eager_loading?
+      assert_true relation.eager_loading?
     end
 
     def test_references_values
@@ -173,7 +175,7 @@ module ActiveRecord
       relation = relation.merge where: { name: :lol }, readonly: true
 
       assert_equal({ "name" => :lol }, relation.where_clause.to_h)
-      assert_equal true, relation.readonly_value
+      assert_true relation.readonly_value
     end
 
     test "merging an empty hash into a relation" do
@@ -223,15 +225,15 @@ module ActiveRecord
 
       relation = Relation.new(klass)
       relation.merge!(where: ["foo = ?", "bar"])
-      assert_equal Relation::WhereClause.new([Arel.sql("(foo = ?)", "bar")]), relation.where_clause
+      assert_equal Relation::WhereClause.new([Arel.sql("foo = ?", "bar")]), relation.where_clause
     end
 
     def test_merging_readonly_false
       relation = Relation.new(FakeKlass)
       readonly_false_relation = relation.readonly(false)
       # test merging in both directions
-      assert_equal false, relation.merge(readonly_false_relation).readonly_value
-      assert_equal false, readonly_false_relation.merge(relation).readonly_value
+      assert_false relation.merge(readonly_false_relation).readonly_value
+      assert_false readonly_false_relation.merge(relation).readonly_value
     end
 
     def test_relation_merging_with_merged_joins_as_symbols
@@ -424,6 +426,7 @@ module ActiveRecord
       end
 
       def deserialize(value)
+        return unless value
         raise value unless value == "type cast for database"
         "type cast from database"
       end

@@ -67,10 +67,26 @@ class UpdateAllTest < ActiveRecord::TestCase
     assert_not_equal "ig", post.title
   end
 
+  def test_update_all_with_group_by_and_having_without_joins
+    posts = [
+      Post.create!(title: "low", body: "x", legacy_comments_count: 0),
+      Post.create!(title: "mid", body: "x", legacy_comments_count: 3),
+      Post.create!(title: "high", body: "x", legacy_comments_count: 9),
+    ]
+    relation = Post.where(id: posts).group("posts.id").having("MAX(legacy_comments_count) >= 3")
+
+    # Only the rows that survive the HAVING filter must be updated, not every row.
+    assert_equal 2, relation.update_all(title: "updated")
+
+    assert_equal "low", posts[0].reload.title
+    assert_equal "updated", posts[1].reload.title
+    assert_equal "updated", posts[2].reload.title
+  end
+
   def test_update_all_with_joins_and_limit
     pets = Pet.joins(:toys).where(toys: { name: "Bone" }).limit(2)
 
-    assert_equal true, pets.exists?
+    assert_true pets.exists?
     sqls = capture_sql do
       assert_equal pets.count, pets.update_all(name: "Bob")
     end
@@ -83,13 +99,19 @@ class UpdateAllTest < ActiveRecord::TestCase
   end
 
   def test_update_all_with_unpermitted_relation_raises_error
-    assert_deprecated("`distinct` is not supported by `update_all`", ActiveRecord.deprecator) do
+    assert_raises(ActiveRecord::ActiveRecordError, match: "update_all doesn't support distinct") do
       Author.distinct.update_all(name: "Bob")
     end
 
-    assert_deprecated("`with` is not supported by `update_all`", ActiveRecord.deprecator) do
+    assert_raises(ActiveRecord::ActiveRecordError, match: "update_all doesn't support with") do
       Author.with(limited: Author.where(name: "")).update_all(name: "Bob")
     end
+
+    assert_raises(ActiveRecord::ActiveRecordError, match: "with_recursive") do
+      Author.with_recursive(limited: Author.where(name: "")).update_all(name: "Bob")
+    end
+
+    assert_not_equal "Bob", authors(:david).reload.name
   end
 
   def test_dynamic_update_all_with_one_joined_table
@@ -167,14 +189,14 @@ class UpdateAllTest < ActiveRecord::TestCase
   def test_update_all_with_left_joins
     pets = Pet.left_joins(:toys).where(toys: { name: "Bone" })
 
-    assert_equal true, pets.exists?
+    assert_true pets.exists?
     assert_equal pets.count, pets.update_all(name: "Bob")
   end
 
   def test_update_all_with_left_outer_joins_can_reference_joined_table
     pets = Pet.left_outer_joins(:toys).where(toys: { name: ["Bone", nil] })
 
-    assert_equal true, pets.exists?
+    assert_true pets.exists?
     assert_equal pets.count, pets.update_all(name: Arel.sql("COALESCE(toys.name, 'Toyless')"))
     assert_equal "Toyless", Pet.where.missing(:toys).first.name
     assert_not_equal "Toyless", Pet.joins(:toys).first.name
@@ -184,7 +206,7 @@ class UpdateAllTest < ActiveRecord::TestCase
     join = current_adapter?(:Mysql2Adapter, :TrilogyAdapter) ? "LEFT OUTER JOIN" : "FULL OUTER JOIN"
     pets = Pet.joins("#{join} toys ON toys.pet_id = pets.pet_id").where(toys: { name: ["Bone", nil] })
 
-    assert_equal true, pets.exists?
+    assert_true pets.exists?
     assert_equal pets.count, pets.update_all(name: Arel.sql("COALESCE(toys.name, 'Toyless')"))
     assert_equal "Toyless", Pet.where.missing(:toys).first.name
     assert_not_equal "Toyless", Pet.joins(:toys).first.name
@@ -193,14 +215,14 @@ class UpdateAllTest < ActiveRecord::TestCase
   def test_update_all_with_self_left_joins_can_reference_joined_table
     lvl2 = Comment.left_joins(parent: :parent).joins(:post).where(parent: { parent: nil }).where.not(parent: nil)
 
-    assert_equal true, lvl2.exists?
+    assert_true lvl2.exists?
     assert_equal lvl2.count, lvl2.update_all(body: Arel.sql("COALESCE(parent.body, posts.title)"))
   end
 
   def test_update_all_with_left_joins_composite_primary_key_can_reference_joined_table
     orders = Cpk::Order.left_joins(:order_agreements).where(order_agreements: { order_id: nil })
 
-    assert_equal true, orders.exists?
+    assert_true orders.exists?
     assert_equal orders.count, orders.update_all(status: Arel.sql("COALESCE(order_agreements.signature, 'orphan')"))
     assert_equal orders.count, Cpk::Order.where(status: "orphan").count
   end
@@ -227,7 +249,7 @@ class UpdateAllTest < ActiveRecord::TestCase
   def test_update_all_with_includes
     pets = Pet.includes(:toys).where(toys: { name: "Bone" })
 
-    assert_equal true, pets.exists?
+    assert_true pets.exists?
     assert_equal pets.count, pets.update_all(name: "Bob")
   end
 
@@ -260,7 +282,8 @@ class UpdateAllTest < ActiveRecord::TestCase
     david_previously_updated_at = david.updated_at
     jamis = developers(:jamis)
     jamis_previously_updated_at = jamis.updated_at
-    Developer.where(name: "David").touch_all
+
+    assert_equal 1, Developer.where(name: "David").touch_all
 
     assert_not_equal david_previously_updated_at, david.reload.updated_at
     assert_equal jamis_previously_updated_at, jamis.reload.updated_at
@@ -322,7 +345,7 @@ class UpdateAllTest < ActiveRecord::TestCase
   def test_update_with_ids_on_relation
     topic1 = TopicWithCallbacks.create!(title: "arel", author_name: nil)
     topic2 = TopicWithCallbacks.create!(title: "activerecord", author_name: nil)
-    topics = TopicWithCallbacks.none
+    topics = TopicWithCallbacks.where(id: [topic1.id, topic2.id])
     topics.update(
       [topic1.id, topic2.id],
       [{ title: "adequaterecord" }, { title: "adequaterecord" }]
@@ -335,6 +358,77 @@ class UpdateAllTest < ActiveRecord::TestCase
     # Testing that the before_update callbacks have run
     assert_equal "David", topic1.reload.author_name
     assert_equal "David", topic2.reload.author_name
+  end
+
+  def test_update_with_ids_outside_of_the_relation_does_not_update_anything
+    topic1 = TopicWithCallbacks.create!(title: "arel", author_name: nil)
+    topic2 = TopicWithCallbacks.create!(title: "activerecord", author_name: nil)
+    topics = TopicWithCallbacks.where(id: topic1.id)
+
+    assert_raises(ActiveRecord::RecordNotFound) do
+      topics.update(
+        [topic1.id, topic2.id],
+        [{ title: "adequaterecord" }, { title: "adequaterecord" }]
+      )
+    end
+
+    # The ids are resolved before anything is written, so nothing is updated
+    assert_equal "arel", topic1.reload.title
+    assert_equal "activerecord", topic2.reload.title
+  end
+
+  def test_update_with_a_single_id_outside_of_the_relation_does_not_update_anything
+    topic1 = TopicWithCallbacks.create!(title: "arel", author_name: nil)
+    topic2 = TopicWithCallbacks.create!(title: "activerecord", author_name: nil)
+
+    assert_raises(ActiveRecord::RecordNotFound) do
+      TopicWithCallbacks.where(id: topic1.id).update(topic2.id, title: "adequaterecord")
+    end
+
+    assert_equal "activerecord", topic2.reload.title
+  end
+
+  def test_update_bang_with_ids_outside_of_the_relation_does_not_update_anything
+    topic1 = TopicWithCallbacks.create!(title: "arel", author_name: nil)
+    topic2 = TopicWithCallbacks.create!(title: "activerecord", author_name: nil)
+    topics = TopicWithCallbacks.where(id: topic1.id)
+
+    assert_raises(ActiveRecord::RecordNotFound) do
+      topics.update!(
+        [topic1.id, topic2.id],
+        [{ title: "adequaterecord" }, { title: "adequaterecord" }]
+      )
+    end
+
+    assert_equal "arel", topic1.reload.title
+    assert_equal "activerecord", topic2.reload.title
+  end
+
+  def test_update_bang_with_a_single_id_outside_of_the_relation_does_not_update_anything
+    topic1 = TopicWithCallbacks.create!(title: "arel", author_name: nil)
+    topic2 = TopicWithCallbacks.create!(title: "activerecord", author_name: nil)
+
+    assert_raises(ActiveRecord::RecordNotFound) do
+      TopicWithCallbacks.where(id: topic1.id).update!(topic2.id, title: "adequaterecord")
+    end
+
+    assert_equal "activerecord", topic2.reload.title
+  end
+
+  def test_update_on_an_association_does_not_reach_outside_of_the_association
+    post = posts(:welcome)
+    comment_of_another_post = comments(:does_it_hurt)
+    assert_not_equal post.id, comment_of_another_post.post_id
+
+    assert_raises(ActiveRecord::RecordNotFound) do
+      post.comments.update(comment_of_another_post.id, body: "hijacked")
+    end
+
+    assert_raises(ActiveRecord::RecordNotFound) do
+      post.comments.update!([comment_of_another_post.id], [{ body: "hijacked" }])
+    end
+
+    assert_not_equal "hijacked", comment_of_another_post.reload.body
   end
 
   def test_update_on_relation_passing_active_record_object_is_not_permitted
@@ -372,7 +466,7 @@ class UpdateAllTest < ActiveRecord::TestCase
       people = Person.where(id: people(:michael, :david, :susan))
       expected = people.pluck(:lock_version)
       expected.map! { |version| version + 1 }
-      people.update_all(updated_at: now)
+      people.update_all({ updated_at: now }.freeze)
 
       assert_equal [now] * 3, people.pluck(:updated_at)
       assert_equal expected, people.pluck(:lock_version)
@@ -381,6 +475,14 @@ class UpdateAllTest < ActiveRecord::TestCase
         david.touch(time: now)
       end
     end
+  end
+
+  def test_update_all_does_not_add_the_locking_column_to_the_given_hash
+    updates = { first_name: "Updated" }
+
+    Person.update_all(updates)
+
+    assert_equal({ first_name: "Updated" }, updates)
   end
 
   def test_update_counters_cares_about_optimistic_locking

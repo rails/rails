@@ -49,13 +49,103 @@ module ApplicationTests
         end
       RUBY
 
-      get "/foo", {}, { "HTTPS" => "on" }
-      assert_equal 404, last_response.status
+      quietly do
+        get "/foo", {}, { "HTTPS" => "on" }
+        assert_equal 404, last_response.status
+      end
+    end
+
+    test "renders deadline exceeded errors as 503" do
+      routes <<~'RUBY'
+        get "/foo" => "foo#index"
+      RUBY
+      controller :foo, <<~'RUBY'
+        class FooController < ActionController::Base
+          def index
+            raise ActiveRecord::DeadlineExceededError
+          end
+        end
+      RUBY
+
+      quietly do
+        get "/foo", {}, { "HTTPS" => "on" }
+        assert_equal 503, last_response.status
+      end
+    end
+
+    test "renders IP spoofing errors raised by the logger as 400" do
+      add_to_env_config :production, "config.log_level = :info"
+
+      quietly { get "/", {}, spoofed_ip_headers }
+      assert_equal 400, last_response.status
+      assert_predicate last_response.headers["X-Request-Id"], :present?
+      assert_equal File.read("#{app_path}/public/400.html"), last_response.body
+    end
+
+    test "renders IP spoofing errors raised by a log tag as 400" do
+      add_to_env_config :production, "config.log_level = :fatal"
+      add_to_env_config :production, "config.log_tags = [ :remote_ip ]"
+
+      quietly { get "/", {}, spoofed_ip_headers }
+      assert_equal 400, last_response.status
+    end
+
+    test "renders IP spoofing errors raised by the application as 400" do
+      add_to_env_config :production, "config.log_level = :fatal"
+      routes <<~'RUBY'
+        get "/foo" => "foo#index"
+      RUBY
+      controller :foo, <<~'RUBY'
+        class FooController < ActionController::Base
+          def index
+            render plain: request.remote_ip
+          end
+        end
+      RUBY
+
+      quietly { get "/foo", {}, spoofed_ip_headers }
+      assert_equal 400, last_response.status
+    end
+
+    test "renders errors raised by the logger with the configured exceptions app" do
+      add_to_env_config :production, "config.log_level = :info"
+      add_to_config "config.exceptions_app = routes"
+      add_to_config 'config.action_dispatch.rescue_responses["ActionDispatch::RemoteIp::IpSpoofAttackError"] = :forbidden'
+      routes <<~'RUBY'
+        get "/403" => "errors#show"
+      RUBY
+      controller :errors, <<~'RUBY'
+        class ErrorsController < ActionController::Base
+          protect_from_forgery with: :exception
+
+          def show
+            render inline: <<~ERB, status: :forbidden
+              <%= csrf_meta_tags %><%= flash[:notice] %><%= session[:user_id] %><%= cookies[:theme] %>
+              <%= request.env["action_dispatch.original_path"] %> refused
+            ERB
+          end
+        end
+      RUBY
+
+      quietly { get "/foo", {}, spoofed_ip_headers }
+      assert_equal 403, last_response.status
+      assert_match "/foo refused", last_response.body
+    end
+
+    test "raises IP spoofing errors when not showing exceptions" do
+      add_to_env_config :production, "config.log_level = :info"
+      add_to_config "config.action_dispatch.show_exceptions = :none"
+
+      quietly do
+        assert_raises(ActionDispatch::RemoteIp::IpSpoofAttackError) { get "/", {}, spoofed_ip_headers }
+      end
     end
 
     test "renders unknown http methods as 405" do
-      request("/", { "REQUEST_METHOD" => "NOT_AN_HTTP_METHOD", "HTTPS" => "on" })
-      assert_equal 405, last_response.status
+      quietly do
+        request("/", { "REQUEST_METHOD" => "NOT_AN_HTTP_METHOD", "HTTPS" => "on" })
+        assert_equal 405, last_response.status
+      end
     end
 
     test "renders unknown http methods as 405 when routes are used as the custom exceptions app" do
@@ -65,8 +155,10 @@ module ApplicationTests
 
       app.config.action_dispatch.show_exceptions = :all
 
-      request "/", { "REQUEST_METHOD" => "NOT_AN_HTTP_METHOD", "HTTPS" => "on" }
-      assert_equal 405, last_response.status
+      quietly do
+        request "/", { "REQUEST_METHOD" => "NOT_AN_HTTP_METHOD", "HTTPS" => "on" }
+        assert_equal 405, last_response.status
+      end
     end
 
     test "renders unknown http formats as 406 when routes are used as the custom exceptions app" do
@@ -92,21 +184,23 @@ module ApplicationTests
       add_to_config "config.action_dispatch.show_exceptions = :all"
       add_to_config "config.consider_all_requests_local = false"
 
-      get "/foo", {}, { "HTTP_ACCEPT" => "invalid", "HTTPS" => "on" }
-      assert_equal 406, last_response.status
-      assert_not_equal "rendering index!", last_response.body
+      quietly do
+        get "/foo", {}, { "HTTP_ACCEPT" => "invalid", "HTTPS" => "on" }
+        assert_equal 406, last_response.status
+        assert_not_equal "rendering index!", last_response.body
 
-      get "/foo", {}, { "CONTENT_TYPE" => "invalid", "HTTPS" => "on" }
-      assert_equal 406, last_response.status
-      assert_not_equal "rendering index!", last_response.body
+        get "/foo", {}, { "CONTENT_TYPE" => "invalid", "HTTPS" => "on" }
+        assert_equal 406, last_response.status
+        assert_not_equal "rendering index!", last_response.body
 
-      get "/foo", {}, { "HTTP_ACCEPT" => "invalid", "CONTENT_TYPE" => "invalid", "HTTPS" => "on" }
-      assert_equal 406, last_response.status
-      assert_not_equal "rendering index!", last_response.body
+        get "/foo", {}, { "HTTP_ACCEPT" => "invalid", "CONTENT_TYPE" => "invalid", "HTTPS" => "on" }
+        assert_equal 406, last_response.status
+        assert_not_equal "rendering index!", last_response.body
 
-      post "/foo", {}, { "HTTP_ACCEPT" => "invalid", "CONTENT_TYPE" => "invalid", "HTTPS" => "on" }
-      assert_equal 406, last_response.status
-      assert_not_equal "rendering index!", last_response.body
+        post "/foo", {}, { "HTTP_ACCEPT" => "invalid", "CONTENT_TYPE" => "invalid", "HTTPS" => "on" }
+        assert_equal 406, last_response.status
+        assert_not_equal "rendering index!", last_response.body
+      end
     end
 
     test "uses custom exceptions app" do
@@ -118,9 +212,38 @@ module ApplicationTests
 
       app.config.action_dispatch.show_exceptions = :all
 
-      get("/foo", {}, "HTTPS" => "on")
-      assert_equal 404, last_response.status
-      assert_equal "YOU FAILED", last_response.body
+      quietly do
+        get("/foo", {}, "HTTPS" => "on")
+        assert_equal 404, last_response.status
+        assert_equal "YOU FAILED", last_response.body
+      end
+    end
+
+    test "reports the exceptions app failure with the original error as its cause" do
+      routes <<~'RUBY'
+        get "/boom" => ->(_) { raise "application failed" }
+      RUBY
+      add_to_config <<~'RUBY'
+        config.exceptions_app = ->(_) { raise "exceptions_app failed" }
+        config.enable_reloading = false
+        config.consider_all_requests_local = false
+        config.action_dispatch.show_exceptions = :all
+      RUBY
+
+      quietly do
+        app
+        { "/boom" => RuntimeError, "/does-not-exist" => ActionController::RoutingError }.each do |path, cause_class|
+          reports = capture_error_reports do
+            get path, {}, "HTTPS" => "on"
+          end
+
+          assert_equal 500, last_response.status
+          assert_includes last_response.body, "500 Internal Server Error"
+          assert_equal 1, reports.size
+          assert_equal "exceptions_app failed", reports.first.error.message
+          assert_instance_of cause_class, reports.first.error.cause
+        end
+      end
     end
 
     test "URL generation error when action_dispatch.show_exceptions is set raises an exception" do
@@ -137,8 +260,10 @@ module ApplicationTests
 
       app.config.action_dispatch.show_exceptions = :all
 
-      get("/foo", {}, "HTTPS" => "on")
-      assert_equal 500, last_response.status
+      quietly do
+        get("/foo", {}, "HTTPS" => "on")
+        assert_equal 500, last_response.status
+      end
     end
 
     test "unspecified route when action_dispatch.show_exceptions is not set raises an exception" do
@@ -152,9 +277,11 @@ module ApplicationTests
     test "unspecified route when action_dispatch.show_exceptions is set shows 404" do
       app.config.action_dispatch.show_exceptions = :all
 
-      assert_nothing_raised do
-        get("/foo", {}, "HTTPS" => "on")
-        assert_match "The page you were looking for doesn't exist.", last_response.body
+      quietly do
+        assert_nothing_raised do
+          get("/foo", {}, "HTTPS" => "on")
+          assert_match "The page you were looking for doesn't exist.", last_response.body
+        end
       end
     end
 
@@ -162,9 +289,11 @@ module ApplicationTests
       app.config.action_dispatch.show_exceptions = :all
       app.config.consider_all_requests_local = true
 
-      assert_nothing_raised do
-        get("/foo", {}, "HTTPS" => "on")
-        assert_match "No route matches", last_response.body
+      quietly do
+        assert_nothing_raised do
+          get("/foo", {}, "HTTPS" => "on")
+          assert_match "No route matches", last_response.body
+        end
       end
     end
 
@@ -176,8 +305,10 @@ module ApplicationTests
       app.config.action_dispatch.show_exceptions = :all
       app.config.consider_all_requests_local = true
 
-      get("/articles", {}, "HTTPS" => "on")
-      assert_match "<title>Action Controller: Exception caught</title>", last_response.body
+      quietly do
+        get("/articles", {}, "HTTPS" => "on")
+        assert_match "<title>Action Controller: Exception caught</title>", last_response.body
+      end
     end
 
     test "displays diagnostics message when exception raised in template that contains UTF-8" do
@@ -199,9 +330,11 @@ module ApplicationTests
         ✓測試テスト시험
       ERB
 
-      get("/foo", { utf8: "✓" }, { "HTTPS" => "on" })
-      assert_match(/boooom/, last_response.body)
-      assert_match(/測試テスト시험/, last_response.body)
+      quietly do
+        get("/foo", { utf8: "✓" }, { "HTTPS" => "on" })
+        assert_match(/boooom/, last_response.body)
+        assert_match(/測試テスト시험/, last_response.body)
+      end
     end
 
     test "displays diagnostics message when malformed query parameters are provided" do
@@ -219,9 +352,11 @@ module ApplicationTests
       app.config.action_dispatch.show_exceptions = :all
       app.config.consider_all_requests_local = true
 
-      get "/foo?x[y]=1&x[y][][w]=2", {}, "HTTPS" => "on"
-      assert_equal 400, last_response.status
-      assert_match "Invalid query parameters", last_response.body
+      quietly do
+        get "/foo?x[y]=1&x[y][][w]=2", {}, "HTTPS" => "on"
+        assert_equal 400, last_response.status
+        assert_match "Invalid query parameters", last_response.body
+      end
     end
 
     test "displays diagnostics message when too deep query parameters are provided" do
@@ -241,9 +376,11 @@ module ApplicationTests
       limit = ActionDispatch::ParamBuilder.default.param_depth_limit + 1
       malicious_url = "/foo?#{'[test]' * limit}=test"
 
-      get(malicious_url, {}, "HTTPS" => "on")
-      assert_equal 400, last_response.status
-      assert_match "Invalid query parameters", last_response.body
+      quietly do
+        get(malicious_url, {}, "HTTPS" => "on")
+        assert_equal 400, last_response.status
+        assert_match "Invalid query parameters", last_response.body
+      end
     end
 
     test "displays statement invalid template correctly" do
@@ -261,15 +398,17 @@ module ApplicationTests
       app.config.consider_all_requests_local = true
       app.config.action_dispatch.ignore_accept_header = false
 
-      get("/foo", {}, "HTTPS" => "on")
-      assert_equal 500, last_response.status
-      assert_match "<title>Action Controller: Exception caught</title>", last_response.body
-      assert_match "ActiveRecord::StatementInvalid", last_response.body
+      quietly do
+        get("/foo", {}, "HTTPS" => "on")
+        assert_equal 500, last_response.status
+        assert_match "<title>Action Controller: Exception caught</title>", last_response.body
+        assert_match "ActiveRecord::StatementInvalid", last_response.body
 
-      get "/foo", {}, { "HTTP_ACCEPT" => "text/plain", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest", "HTTPS" => "on" }
-      assert_equal 500, last_response.status
-      assert_equal "text/plain", last_response.media_type
-      assert_match "ActiveRecord::StatementInvalid", last_response.body
+        get "/foo", {}, { "HTTP_ACCEPT" => "text/plain", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest", "HTTPS" => "on" }
+        assert_equal 500, last_response.status
+        assert_equal "text/plain", last_response.media_type
+        assert_match "ActiveRecord::StatementInvalid", last_response.body
+      end
     end
 
     test "show_exceptions :rescuable with a rescuable error" do
@@ -286,8 +425,10 @@ module ApplicationTests
 
       app.config.action_dispatch.show_exceptions = :rescuable
 
-      get "/foo", {}, { "HTTPS" => "on" }
-      assert_equal 404, last_response.status
+      quietly do
+        get "/foo", {}, { "HTTPS" => "on" }
+        assert_equal 404, last_response.status
+      end
     end
 
     test "show_exceptions :rescuable with a non-rescuable error" do
@@ -307,5 +448,10 @@ module ApplicationTests
       error = assert_raises(RuntimeError) { get("/foo", {}, { "HTTPS" => "on" }) }
       assert_equal "oops", error.message
     end
+
+    private
+      def spoofed_ip_headers
+        { "HTTPS" => "on", "HTTP_CLIENT_IP" => "5.6.7.8", "HTTP_X_FORWARDED_FOR" => "1.2.3.4" }
+      end
   end
 end

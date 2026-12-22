@@ -2,13 +2,14 @@
 
 module ActiveRecord
   module Associations
-    # = Active Record Has Many Through Association
+    # Active Record Has Many Through Association
+    # ==========================================
     class HasManyThroughAssociation < HasManyAssociation # :nodoc:
       include ThroughAssociation
 
       def initialize(owner, reflection)
         super
-        @through_records = {}.compare_by_identity
+        @through_records = nil
       end
 
       def concat(*records)
@@ -24,7 +25,7 @@ module ActiveRecord
       def insert_record(record, validate = true, raise = false)
         ensure_not_nested
 
-        if record.new_record? || record.has_changes_to_save?
+        if record.changed_for_autosave?
           return unless super
         end
 
@@ -54,6 +55,7 @@ module ActiveRecord
         # However, after insert_record has been called, the cache is cleared in
         # order to allow multiple instances of the same record in an association.
         def build_through_record(record)
+          @through_records ||= {}.compare_by_identity
           @through_records[record] ||= begin
             ensure_mutable
 
@@ -84,7 +86,7 @@ module ActiveRecord
             association.save!
           end
         ensure
-          @through_records.delete(record)
+          @through_records&.delete(record)
         end
 
         def build_record(attributes)
@@ -119,7 +121,7 @@ module ActiveRecord
         end
 
         def target_reflection_has_associated_record?
-          !(through_reflection.belongs_to? && Array(through_reflection.foreign_key).all? { |foreign_key_column| owner[foreign_key_column].blank? })
+          !(through_reflection.belongs_to? && Array(through_reflection.foreign_key).all? { |foreign_key_column| owner.read_attr(foreign_key_column).blank? })
         end
 
         def update_through_counter?(method)
@@ -141,7 +143,11 @@ module ActiveRecord
           ensure_not_nested
 
           scope = through_association.scope
-          scope.where! construct_join_attributes(*records)
+          if records.empty?
+            scope.none!
+          else
+            scope.where! construct_join_attributes(*records, query: true)
+          end
           scope = scope.where(through_scope_attributes)
 
           case method
@@ -153,7 +159,7 @@ module ActiveRecord
               count = scope.delete_all
             end
           when :nullify
-            count = scope.update_all(source_reflection.foreign_key => nil)
+            count = scope.update_all(reflection.source_association_route.reference_origin_key.index_with(nil))
           else
             count = scope.delete_all
           end
@@ -197,11 +203,22 @@ module ActiveRecord
         end
 
         def through_records_for(record)
-          attributes = construct_join_attributes(record)
+          ensure_mutable
           candidates = Array.wrap(through_association.target)
-          candidates.find_all do |c|
-            attributes.all? do |key, value|
-              c.public_send(key) == value
+          if record.new_record?
+            attributes = construct_join_attributes(record)
+            candidates.find_all do |candidate|
+              attributes.all? { |key, value| candidate.public_send(key) == value }
+            end
+          else
+            route = reflection.source_association_route
+            fixed_values = if options[:source_type]
+              { source_reflection.foreign_type => options[:source_type] }
+            else
+              route.origin_fixed_values
+            end
+            route.each_matching_origin(candidates, record).find_all do |candidate|
+              fixed_values.all? { |column, value| candidate.read_attr(column) == value }
             end
           end
         end
@@ -218,7 +235,7 @@ module ActiveRecord
               end
             end
 
-            @through_records.delete(record)
+            @through_records&.delete(record)
           end
         end
 

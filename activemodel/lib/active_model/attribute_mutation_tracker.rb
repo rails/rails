@@ -38,6 +38,8 @@ module ActiveModel
     end
 
     def any_changes?
+      return false if !@forced_changes && attributes_unchanged_since_load?
+
       attr_names.any? { |attr| changed?(attr) }
     end
 
@@ -53,7 +55,7 @@ module ActiveModel
 
     def forget_change(attr_name)
       attributes[attr_name] = attributes[attr_name].forgetting_assignment
-      forced_changes.delete(attr_name)
+      @forced_changes&.delete(attr_name)
     end
 
     def original_value(attr_name)
@@ -75,8 +77,13 @@ module ActiveModel
         attributes.keys
       end
 
+      def attributes_unchanged_since_load?
+        # Standalone dirty models can keep their attributes in a plain Hash.
+        attributes.respond_to?(:unchanged_since_load?) && attributes.unchanged_since_load?
+      end
+
       def attribute_changed?(attr_name)
-        forced_changes.include?(attr_name) || !!attributes[attr_name].changed?
+        @forced_changes&.include?(attr_name) || !!attributes[attr_name].changed?
       end
 
       def fetch_value(attr_name)
@@ -92,6 +99,10 @@ module ActiveModel
     def initialize(attributes)
       super
       @finalized_changes = nil
+    end
+
+    def any_changes?
+      !forced_changes.empty?
     end
 
     def changed_in_place?(attr_name)

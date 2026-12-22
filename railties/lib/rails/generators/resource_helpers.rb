@@ -26,6 +26,16 @@ module Rails
       end
 
       private
+        def invoke_scaffold_resource_route(route)
+          return if options[:skip_routes]
+
+          if model_name = options[:model_name]
+            invoke route, nil, options.merge(resource_route_name: model_name.tableize.tr("/", "_"))
+          else
+            invoke route
+          end
+        end
+
         attr_reader :controller_name, :controller_file_name
 
         def controller_class_path

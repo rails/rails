@@ -1,18 +1,22 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/object/json"
+
 module ActiveModel
   module Type
-    # = Active Model \Binary \Type
+    # Active Model \Binary \Type
+    # ==========================
     #
     # Attribute type for representation of binary data. This type is registered
-    # under the +:binary+ key.
+    # under the `:binary` key.
     #
-    # Non-string values are coerced to strings using their +to_s+ method.
+    # Non-string values are coerced to strings using their `to_s` method.
     class Binary < Value
       def type
         :binary
       end
 
+      #: () -> bool
       def binary?
         true
       end
@@ -32,6 +36,7 @@ module ActiveModel
         Data.new(super)
       end
 
+      #: (top, top) -> bool
       def changed_in_place?(raw_old_value, value)
         old_value = deserialize(raw_old_value)
         old_value != value
@@ -48,6 +53,10 @@ module ActiveModel
           @value
         end
         alias_method :to_str, :to_s
+
+        def as_json(options = nil)
+          @value.as_json(options)
+        end
 
         def hex
           @value.unpack1("H*")

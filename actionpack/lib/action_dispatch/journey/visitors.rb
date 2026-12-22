@@ -1,60 +1,75 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionDispatch
   # :stopdoc:
   module Journey
     class Format
-      ESCAPE_PATH    = ->(value) { Router::Utils.escape_path(value) }
-      ESCAPE_SEGMENT = ->(value) { Router::Utils.escape_segment(value) }
-
-      Parameter = Struct.new(:name, :escaper) do
-        def escape(value); escaper.call value; end
-      end
+      # A glob's value is escaped as a path, so its slashes are kept. Every other
+      # parameter is a bare Symbol, escaped as a segment.
+      Glob = Data.define(:name)
 
       def self.required_path(symbol)
-        Parameter.new symbol, ESCAPE_PATH
+        Glob.new(symbol)
       end
 
       def self.required_segment(symbol)
-        Parameter.new symbol, ESCAPE_SEGMENT
+        symbol
       end
 
       def initialize(parts)
-        @parts      = parts
-        @children   = []
-        @parameters = []
+        @parts      = join_adjacent_literals(parts).freeze
+        @parameters = @parts.filter_map { |part| part.is_a?(Symbol) ? part : (part.name if Glob === part) }
+        @parameters = @parameters.empty? ? EMPTY_ARRAY : @parameters.freeze
+      end
 
-        parts.each_with_index do |object, i|
-          case object
+      def evaluate(hash)
+        buffer = +""
+        add_to(buffer, hash)
+        buffer
+      end
+
+      # Appends this format's expansion to +buffer+ - or nothing at all when
+      # a parameter is missing, which is how an optional group whose
+      # parameter is absent drops out of the generated path. Building into a
+      # shared buffer avoids the intermediate arrays and strings a
+      # join-based evaluation allocates on every generated URL.
+      protected def add_to(buffer, hash)
+        return if @parameters.any? { |name| hash[name].nil? }
+
+        @parts.each do |part|
+          case part
+          when String
+            buffer << part
+          when Symbol
+            buffer << Router::Utils.escape_segment(hash[part])
           when Journey::Format
-            @children << i
-          when Parameter
-            @parameters << i
+            part.add_to(buffer, hash)
+          else
+            buffer << Router::Utils.escape_path(hash[part.name])
           end
         end
       end
 
-      def evaluate(hash)
-        parts = @parts.dup
-
-        @parameters.each do |index|
-          param = parts[index]
-          value = hash[param.name]
-          return "" if value.nil?
-          parts[index] = param.escape value
+      private
+        # Joins adjacent literals, so "/", "posts", "/" is appended as one "/posts/".
+        def join_adjacent_literals(parts)
+          parts.each_with_object([]) do |part, joined|
+            if String === part && String === joined.last
+              joined[-1] = -(joined.last + part)
+            else
+              joined << part
+            end
+          end
         end
-
-        @children.each { |index| parts[index] = parts[index].evaluate(hash) }
-
-        parts.join
-      end
     end
+
+    # The optional `(.:format)` group most routes end with, shared by all of them.
+    Format::OPTIONAL_FORMAT_PARTS = [".", :format].freeze
+    Format::OPTIONAL_FORMAT = Format.new(Format::OPTIONAL_FORMAT_PARTS).freeze
 
     module Visitors # :nodoc:
       class Visitor # :nodoc:
-        DISPATCH_CACHE = {}
+        DISPATCH_CACHE = {} # rubocop:disable Style/MutableConstant
 
         def accept(node)
           visit(node)
@@ -95,7 +110,7 @@ module ActionDispatch
       end
 
       class FunctionalVisitor # :nodoc:
-        DISPATCH_CACHE = {}
+        DISPATCH_CACHE = {} # rubocop:disable Style/MutableConstant
 
         def accept(node, seed)
           visit(node, seed)
@@ -141,19 +156,17 @@ module ActionDispatch
           visit(node.left) + visit(node.right)
         end
 
-        def visit_GROUP(n); [Journey::Format.new(unary(n))]; end
+        def visit_GROUP(n)
+          parts = unary(n)
+          [parts == Journey::Format::OPTIONAL_FORMAT_PARTS ? Journey::Format::OPTIONAL_FORMAT : Journey::Format.new(parts)]
+        end
 
         def visit_STAR(n)
           [Journey::Format.required_path(n.left.to_sym)]
         end
 
         def visit_SYMBOL(n)
-          symbol = n.to_sym
-          if symbol == :controller
-            [Journey::Format.required_path(symbol)]
-          else
-            [Journey::Format.required_segment(symbol)]
-          end
+          [Journey::Format.required_segment(n.to_sym)]
         end
       end
 
@@ -164,7 +177,7 @@ module ActionDispatch
           super
         end
 
-        INSTANCE = new
+        INSTANCE = new.freeze
       end
 
       class String # :nodoc:
@@ -196,7 +209,7 @@ module ActionDispatch
           end
         end
 
-        INSTANCE = new
+        INSTANCE = new.freeze
       end
 
       # class String < FunctionalVisitor # :nodoc:

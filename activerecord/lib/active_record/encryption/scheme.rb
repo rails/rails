@@ -33,6 +33,14 @@ module ActiveRecord
         @context_properties[:encryptor] = Encryptor.new(compressor: compressor) if compressor
       end
 
+      def freeze
+        fixed?
+        key_provider_from_key
+        deterministic_key_provider
+
+        super
+      end
+
       def ignore_case?
         @ignore_case
       end
@@ -41,6 +49,7 @@ module ActiveRecord
         @downcase
       end
 
+      #: () -> bool
       def deterministic?
         !!@deterministic
       end
@@ -50,8 +59,10 @@ module ActiveRecord
       end
 
       def fixed?
+        return @fixed if defined?(@fixed)
+
         # by default deterministic encryption is fixed
-        @fixed ||= @deterministic && (!@deterministic.is_a?(Hash) || @deterministic[:fixed])
+        @fixed = @deterministic && (!@deterministic.is_a?(Hash) || @deterministic[:fixed])
       end
 
       def key_provider
@@ -75,6 +86,7 @@ module ActiveRecord
         end
       end
 
+      #: (ActiveRecord::Encryption::Scheme) -> bool
       def compatible_with?(other_scheme)
         deterministic? == other_scheme.deterministic?
       end
@@ -88,13 +100,17 @@ module ActiveRecord
         end
 
         def key_provider_from_key
-          @key_provider_from_key ||= if @key.present?
+          return @key_provider_from_key if defined?(@key_provider_from_key)
+
+          @key_provider_from_key = if @key.present?
             DerivedSecretKeyProvider.new(@key)
           end
         end
 
         def deterministic_key_provider
-          @deterministic_key_provider ||= if @deterministic
+          return @deterministic_key_provider if defined?(@deterministic_key_provider)
+
+          @deterministic_key_provider = if @deterministic
             DeterministicKeyProvider.new(ActiveRecord::Encryption.config.deterministic_key)
           end
         end

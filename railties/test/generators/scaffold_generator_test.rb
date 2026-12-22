@@ -394,6 +394,14 @@ class ScaffoldGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_scaffold_routes_with_model_name
+    run_generator ["Account", "--model-name=User"]
+
+    assert_file "config/routes.rb" do |routes|
+      assert_equal ["  resources :accounts, as: :users"], routes.lines.grep(/resources :accounts/).map(&:chomp)
+    end
+  end
+
   def test_scaffold_generator_no_helper_with_switch_no_helper
     output = run_generator [ "posts", "--no-helper" ]
 

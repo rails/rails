@@ -90,7 +90,7 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
           constraint = unique_constraints.first
           assert_equal "sections", constraint.table_name
           assert_equal "uniq_rails_1e07660b77", constraint.name
-          assert_equal false, constraint.deferrable
+          assert_false constraint.deferrable
         end
 
         def test_add_unique_constraint_with_deferrable_false
@@ -102,7 +102,7 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
           constraint = unique_constraints.first
           assert_equal "sections", constraint.table_name
           assert_equal "uniq_rails_1e07660b77", constraint.name
-          assert_equal false, constraint.deferrable
+          assert_false constraint.deferrable
         end
 
         def test_add_unique_constraint_with_deferrable_immediate
@@ -142,7 +142,7 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
 
           section = Section.create!(position: 1)
 
-          assert_raises(ActiveRecord::StatementInvalid) do
+          assert_raises(ActiveRecord::RecordNotUnique) do
             Section.transaction(requires_new: true) do
               Section.create!(position: 1)
               section.update!(position: 2)
@@ -186,7 +186,7 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
           assert_equal "sections", constraint.table_name
           assert_equal "uniq_rails_79b901ffb4", constraint.name
           assert_equal ["position"], constraint.column
-          assert_equal false, constraint.deferrable
+          assert_false constraint.deferrable
         end
 
         def test_add_unique_constraint_with_columns_and_using_index
@@ -195,6 +195,25 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
           assert_raises(ArgumentError) do
             @connection.add_unique_constraint :sections, [:position], using_index: "unique_index"
           end
+        end
+
+        def test_unique_constraint_exists
+          @connection.add_unique_constraint :sections, :position, name: "unique_constraint"
+
+          assert_true @connection.unique_constraint_exists?(:sections, name: "unique_constraint")
+          assert_false @connection.unique_constraint_exists?(:non_sections, name: "unique_constraint")
+          assert_false @connection.unique_constraint_exists?(:sections, column: :non_position, name: "unique_constraint")
+          assert_false @connection.unique_constraint_exists?(:sections, name: "other_check")
+
+          assert_true @connection.unique_constraint_exists?(:sections, column: :position)
+          assert_false @connection.unique_constraint_exists?(:sections, column: :non_position)
+        end
+
+        def test_unique_constraint_exists_accepts_a_string_table_name
+          @connection.add_unique_constraint :sections, :position, name: "unique_constraint"
+
+          assert_true @connection.unique_constraint_exists?("sections", name: "unique_constraint")
+          assert_false @connection.unique_constraint_exists?("non_sections", name: "unique_constraint")
         end
 
         def test_remove_unique_constraint
@@ -211,10 +230,48 @@ if ActiveRecord::Base.lease_connection.supports_unique_constraints?
           assert_empty @connection.unique_constraints("sections")
         end
 
+        def test_remove_unique_constraint_using_index
+          @connection.add_unique_constraint :sections, :id, name: "other_constraint"
+          @connection.add_index :sections, :position, name: "unique_index", unique: true
+          @connection.add_unique_constraint :sections, using_index: "unique_index"
+
+          @connection.remove_unique_constraint :sections, using_index: "unique_index"
+
+          assert_equal ["other_constraint"], @connection.unique_constraints("sections").map(&:name)
+        end
+
+        def test_remove_unique_constraint_without_a_matching_identifier
+          @connection.add_unique_constraint :sections, :position, name: "unique_constraint"
+
+          assert_raises(ArgumentError, match: /Table 'sections' has no unique constraint/) do
+            @connection.remove_unique_constraint :sections, using_index: "missing"
+          end
+
+          assert_raises(ArgumentError, match: /Table 'sections' has no unique constraint/) do
+            @connection.remove_unique_constraint :sections
+          end
+
+          assert_true @connection.unique_constraint_exists?(:sections, name: "unique_constraint")
+        end
+
         def test_remove_non_existing_unique_constraint
           assert_raises(ArgumentError, match: /Table 'sections' has no unique constraint/) do
             @connection.remove_unique_constraint :sections, name: "nonexistent"
           end
+        end
+
+        def test_unique_constraints_are_combined_in_bulk_change_table
+          @connection.add_unique_constraint :sections, [:position], name: :unique_section_position
+
+          assert_queries_count(1) do
+            @connection.change_table(:sections, bulk: true) do |t|
+              t.integer :other_position, null: false
+              t.unique_constraint [:other_position], name: :unique_section_other_position
+              t.remove_unique_constraint name: :unique_section_position
+            end
+          end
+
+          assert_equal ["unique_section_other_position"], @connection.unique_constraints("sections").map(&:name)
         end
 
         def test_renamed_unique_constraint

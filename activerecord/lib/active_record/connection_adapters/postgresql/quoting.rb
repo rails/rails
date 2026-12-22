@@ -44,7 +44,7 @@ module ActiveRecord
 
           # Quotes column names for use in SQL queries.
           def quote_column_name(name) # :nodoc:
-            QUOTED_COLUMN_NAMES[name] ||= PG::Connection.quote_ident(name.to_s).freeze
+            cache_quoted_name(QUOTED_COLUMN_NAMES, name) { PG::Connection.quote_ident(name.to_s) }
           end
 
           # Checks the following cases:
@@ -56,7 +56,7 @@ module ActiveRecord
           # - "schema.name".table_name
           # - "schema.name"."table.name"
           def quote_table_name(name) # :nodoc:
-            QUOTED_TABLE_NAMES[name] ||= Utils.extract_schema_qualified_name(name.to_s).quoted.freeze
+            cache_quoted_name(QUOTED_TABLE_NAMES, name) { Utils.extract_schema_qualified_name(name.to_s).quoted }
           end
         end
 
@@ -160,8 +160,7 @@ module ActiveRecord
           elsif column.type == :uuid && value.is_a?(String) && value.include?("()")
             value # Does not quote function default values for UUID columns
           elsif column.respond_to?(:array?)
-            # TODO: Remove fetch_cast_type and the need for connection after we release 8.1.
-            quote(column.fetch_cast_type(self).serialize(value))
+            quote(column.cast_type.serialize(value))
           else
             super
           end
@@ -187,9 +186,27 @@ module ActiveRecord
           end
         end
 
-        # TODO: Make this method private after we release 8.1.
         def lookup_cast_type(sql_type) # :nodoc:
-          super(query_value("SELECT #{quote(sql_type)}::regtype::oid", "SCHEMA").to_i)
+          oid = query_value("SELECT #{quote(sql_type)}::regtype::oid").to_i
+          load_additional_types([oid]) unless type_map.key?(oid)
+          super(oid)
+        end
+
+        # The column's type without its modifier, and the widest integer type
+        # where it is one: a key its column has no room for matches no row,
+        # where casting it to the column's own size would cut it short.
+        def values_table_cast_type(sql_type) # :nodoc:
+          sql_type = sql_type.sub(/
+            \A(?!(?:character|bit)\()  # the parentheses of those two are the type
+            [^(]*\K\([^)]*\)           # the modifier
+          /x, "")
+
+          /\A(?:small|big)?int(?:eger)?\z/.match?(sql_type) ? "bigint" : sql_type
+        end
+
+        def type_casted_binds(binds) # :nodoc:
+          update_typemap_for_default_timezone
+          super
         end
 
         private
@@ -205,14 +222,13 @@ module ActiveRecord
           end
 
           def encode_range(range)
-            lower_bound = type_cast_range_value(range.begin)
-            upper_bound = if date_or_time_range?(range)
-              # Postgres will convert `[today,]` to `[today,)`, making it exclusive.
-              # We can use the special timestamp value `infinity` to force inclusion.
-              # https://www.postgresql.org/docs/current/rangetypes.html#RANGETYPES-INFINITE
-              range.end.nil? ? "infinity" : type_cast(range.end)
+            lower_bound, upper_bound = if date_or_time_range?(range)
+              type_cast_time_range_values(range)
             else
-              type_cast_range_value(range.end)
+              [
+                type_cast_range_value(range.begin),
+                type_cast_range_value(range.end)
+              ]
             end
 
             "[#{lower_bound},#{upper_bound}#{range.exclude_end? ? ')' : ']'}"
@@ -228,12 +244,21 @@ module ActiveRecord
           def type_cast_array(values)
             case values
             when ::Array then values.map { |item| type_cast_array(item) }
+            # An array is always sent as text, so its binary elements are too.
+            when Type::Binary::Data then "\\x#{values.hex}"
             else type_cast(values)
             end
           end
 
           def type_cast_range_value(value)
             infinity?(value) ? "" : type_cast(value)
+          end
+
+          def type_cast_time_range_values(range)
+            [
+              range.begin.nil? ? "-infinity" : type_cast(range.begin),
+              range.end.nil? ? "infinity" : type_cast(range.end)
+            ]
           end
 
           def infinity?(value)

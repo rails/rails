@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionDispatch
   module Http
     # # Action Dispatch HTTP UploadedFile
@@ -95,6 +93,8 @@ module ActionDispatch
       end
 
       # Shortcut for `tempfile.eof?`.
+      #
+      #: () -> bool
       def eof?
         @tempfile.eof?
       end

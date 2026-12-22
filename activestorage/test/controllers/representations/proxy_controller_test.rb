@@ -33,6 +33,18 @@ class ActiveStorage::Representations::ProxyControllerWithVariantsTest < ActionDi
     assert_equal @blob.variant(@transformations).download, response.body
   end
 
+  test "showing variant with an arbitrary disposition" do
+    get rails_blob_representation_proxy_url(
+      disposition: 'attachment; filename="invoice.exe"',
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(@transformations))
+
+    assert_response :ok
+    assert_match(/^inline; /, response.headers["Content-Disposition"])
+    assert_no_match(/invoice\.exe/, response.headers["Content-Disposition"])
+  end
+
   test "showing untracked variant" do
     without_variant_tracking do
       get rails_blob_representation_proxy_url(
@@ -63,6 +75,18 @@ class ActiveStorage::Representations::ProxyControllerWithVariantsTest < ActionDi
       variation_key: "invalid")
 
     assert_response :not_found
+  end
+
+  test "showing variant of a blob whose file is missing" do
+    @blob.service.delete(@blob.key)
+
+    get rails_blob_representation_proxy_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(@transformations))
+
+    assert_response :not_found
+    assert_equal "no-store", response.headers["Cache-Control"]
   end
 
   test "sessions are disabled" do
@@ -97,7 +121,7 @@ class ActiveStorage::Representations::ProxyControllerWithVariantsWithStrictLoadi
   end
 
 
-  test "invalidates cache and returns a 404 if the file is not found on download" do
+  test "returns a 404 with no-store if the file is not found on download" do
     # This mock requires a pre-processed variant as processing the variant will call to download
     mock_download = lambda do |_|
       raise ActiveStorage::FileNotFoundError.new "File still uploading!"
@@ -110,10 +134,10 @@ class ActiveStorage::Representations::ProxyControllerWithVariantsWithStrictLoadi
         variation_key: ActiveStorage::Variation.encode(@transformations))
     end
     assert_response :not_found
-    assert_equal "no-cache", response.headers["Cache-Control"]
+    assert_equal "no-store", response.headers["Cache-Control"]
   end
 
-  test "invalidates cache and returns a 500 if the an error is raised on download" do
+  test "returns a 500 with no-store if an error is raised on download" do
     # This mock requires a pre-processed variant as processing the variant will call to download
     mock_download = lambda do |_|
       raise StandardError.new "Something is not cool!"
@@ -126,7 +150,7 @@ class ActiveStorage::Representations::ProxyControllerWithVariantsWithStrictLoadi
         variation_key: ActiveStorage::Variation.encode(@transformations))
     end
     assert_response :internal_server_error
-    assert_equal "no-cache", response.headers["Cache-Control"]
+    assert_equal "no-store", response.headers["Cache-Control"]
   end
 end
 
@@ -163,6 +187,18 @@ class ActiveStorage::Representations::ProxyControllerWithPreviewsTest < ActionDi
       variation_key: "invalid")
 
     assert_response :not_found
+  end
+
+  test "showing preview of a blob whose file is missing" do
+    @blob.service.delete(@blob.key)
+
+    get rails_blob_representation_proxy_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(@transformations))
+
+    assert_response :not_found
+    assert_equal "no-store", response.headers["Cache-Control"]
   end
 end
 

@@ -20,10 +20,10 @@ module ActiveRecord
         connection.collation
       end
 
-      def check_current_protected_environment!(db_config, migration_class)
+      def check_current_protected_environment!(db_config, migration_class, expected_environment: nil)
         with_temporary_pool(db_config, migration_class) do |pool|
           migration_context = pool.migration_context
-          current = migration_context.current_environment
+          current = expected_environment || migration_context.current_environment
           stored  = migration_context.last_stored_environment
 
           if migration_context.protected_environment?
@@ -34,6 +34,10 @@ module ActiveRecord
             raise ActiveRecord::EnvironmentMismatchError.new(current: current, stored: stored)
           end
         rescue ActiveRecord::NoDatabaseError
+        rescue ActiveRecord::NoEnvironmentInSchemaError
+          raise unless expected_environment
+
+          raise ActiveRecord::NoEnvironmentInSchemaError.new(environment: expected_environment), cause: nil
         end
       end
 
@@ -48,19 +52,43 @@ module ActiveRecord
           ActiveRecord::Base.establish_connection(config)
         end
 
+        # The database a task operates on is not necessarily the one
+        # +ActiveRecord::Base+ is connected to, so anything read out of the
+        # database itself has to come from a connection to +db_config+.
+        def with_target_connection
+          connection = db_config.new_connection
+          yield connection
+        ensure
+          connection&.disconnect!
+        end
+
         def configuration_hash_without_database
           configuration_hash.merge(database: nil)
         end
 
-        def run_cmd(cmd, *args, **opts)
-          fail run_cmd_error(cmd, args) unless Kernel.system(cmd, *args, opts)
+        def find_cmd(*commands)
+          ConnectionAdapters::AbstractAdapter.find_cmd(commands) || commands.last
         end
 
-        def run_cmd_error(cmd, args)
+        def run_cmd(cmd, *args, **opts)
+          fail run_cmd_error(cmd, args, opts) unless Kernel.system(cmd, *args, opts)
+        end
+
+        def run_cmd_error(cmd, args, opts = {})
           msg = +"failed to execute:\n"
-          msg << "#{cmd} #{args.join(' ')}\n\n"
+          msg << "#{cmd} #{filter_sensitive_args(args).join(' ')}"
+          msg << " < #{opts[:in]}" if opts[:in]
+          msg << " > #{opts[:out]}" if opts[:out]
+          msg << "\n\n"
           msg << "Please check the output above for any errors and make sure that `#{cmd}` is installed in your PATH and has proper permissions.\n\n"
           msg
+        end
+
+        # The failed command is echoed back, so anything secret it was given has
+        # to be kept out of the message.
+        def filter_sensitive_args(args)
+          filtered = "--password=#{ActiveSupport::ParameterFilter::FILTERED}"
+          args.map { |arg| arg.to_s.sub(/\A--password=.+/m, filtered) }
         end
 
         def with_temporary_pool(db_config, migration_class, clobber: false)

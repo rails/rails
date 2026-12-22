@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
-require "stubs/test_connection"
+require "stubs/test_socket"
 require "stubs/room"
 require "active_support/time"
 
@@ -23,8 +23,14 @@ class ActionCable::Channel::PeriodicTimersTest < ActionCable::TestCase
       end
   end
 
+  class FailingUnsubscribeChannel < ChatChannel
+    def unsubscribed
+      raise "Could not clean up"
+    end
+  end
+
   setup do
-    @connection = TestConnection.new
+    @connection = TestSocket.new
   end
 
   test "periodic timers definition" do
@@ -68,7 +74,7 @@ class ActionCable::Channel::PeriodicTimersTest < ActionCable::TestCase
     3.times { mock.expect(:shutdown, nil) }
 
     assert_called(
-      @connection.server.event_loop,
+      @connection.server.executor,
       :timer,
       times: 3,
       returns: mock
@@ -77,6 +83,26 @@ class ActionCable::Channel::PeriodicTimersTest < ActionCable::TestCase
 
       channel.subscribe_to_channel
       channel.unsubscribe_from_channel
+      assert_equal [], channel.send(:active_periodic_timers)
+    end
+
+    assert mock.verify
+  end
+
+  test "timers are stopped when unsubscribed raises" do
+    mock = Minitest::Mock.new
+    3.times { mock.expect(:shutdown, nil) }
+
+    assert_called(
+      @connection.server.executor,
+      :timer,
+      times: 3,
+      returns: mock
+    ) do
+      channel = FailingUnsubscribeChannel.new @connection, "{id: 1}", id: 1
+
+      channel.subscribe_to_channel
+      assert_raises(RuntimeError) { channel.unsubscribe_from_channel }
       assert_equal [], channel.send(:active_periodic_timers)
     end
 

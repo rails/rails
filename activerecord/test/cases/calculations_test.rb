@@ -29,7 +29,7 @@ require "models/cpk"
 class CalculationsTest < ActiveRecord::TestCase
   include AsyncHelper
 
-  fixtures :companies, :accounts, :authors, :author_addresses, :topics, :speedometers, :minivans, :books, :posts, :comments, :cpk_books
+  fixtures :companies, :accounts, :authors, :author_addresses, :topics, :speedometers, :minivans, :books, :posts, :comments, :cpk_books, :cpk_orders
 
   def test_should_sum_field
     assert_equal 318, Account.sum(:credit_limit)
@@ -75,6 +75,16 @@ class CalculationsTest < ActiveRecord::TestCase
   def test_should_average_arel_attribute
     assert_equal 53.0, Account.average(Account.arel_table[:credit_limit])
     assert_async_equal 53.0, Account.async_average(Account.arel_table[:credit_limit])
+  end
+
+  def test_should_average_distinct_field
+    Account.delete_all
+    Account.create!(firm_id: 1, credit_limit: 50)
+    Account.create!(firm_id: 1, credit_limit: 50)
+    Account.create!(firm_id: 1, credit_limit: 60)
+
+    assert_equal 55, Account.where(firm_id: 1).distinct.average(:credit_limit)
+    assert_equal({ 1 => 55 }, Account.where(firm_id: 1).group(:firm_id).distinct.average(:credit_limit))
   end
 
   def test_should_resolve_aliased_attributes
@@ -199,6 +209,16 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal expected, Account.group(:firm_id).sum(:credit_limit)
   end
 
+  def test_should_group_by_distinct_summed_field
+    Account.delete_all
+    Account.create!(firm_id: 1, credit_limit: 50)
+    Account.create!(firm_id: 1, credit_limit: 50)
+    Account.create!(firm_id: 1, credit_limit: 60)
+
+    assert_equal 110, Account.where(firm_id: 1).distinct.sum(:credit_limit)
+    assert_equal({ 1 => 110 }, Account.where(firm_id: 1).group(:firm_id).distinct.sum(:credit_limit))
+  end
+
   def test_group_by_multiple_same_field
     accounts = Account.group(:firm_id)
 
@@ -210,7 +230,10 @@ class CalculationsTest < ActiveRecord::TestCase
       9 => 53
     }
     assert_equal expected, accounts.sum(:credit_limit)
-    assert_equal expected, accounts.merge!(accounts).uniq!(:group).sum(:credit_limit)
+    result = assert_deprecated(/`ActiveRecord::Relation#uniq!` is deprecated/, ActiveRecord.deprecator) do
+      accounts.merge!(accounts).uniq!(:group).sum(:credit_limit)
+    end
+    assert_equal expected, result
 
     expected = {
       nil => 50,
@@ -306,7 +329,10 @@ class CalculationsTest < ActiveRecord::TestCase
   def test_count_should_shortcut_with_limit_zero
     accounts = Account.limit(0)
 
-    assert_no_queries { assert_equal 0, accounts.count }
+    assert_no_queries do
+      assert_equal 0, accounts.count
+      assert_async_equal 0, accounts.async_count
+    end
   end
 
   def test_limit_is_kept
@@ -339,6 +365,56 @@ class CalculationsTest < ActiveRecord::TestCase
     queries = capture_sql { Account.order(id: :desc).limit(10).count }
     assert_equal 1, queries.length
     assert_no_match(/ORDER BY/, queries.first)
+  end
+
+  def test_count_with_fallback_order
+    posts = Post.fallback_order(:title)
+    queries = capture_sql { assert_equal 11, posts.count }
+
+    assert_equal 1, queries.length
+    assert_no_match(/ORDER BY/, queries.first)
+    assert_equal [Post.arel_table[:title].asc], posts.fallback_order_values
+  end
+
+  def test_sum_with_fallback_order
+    queries = capture_sql { assert_equal 318, Account.fallback_order(:firm_id).sum(:credit_limit) }
+
+    assert_equal 1, queries.length
+    assert_no_match(/ORDER BY/, queries.first)
+  end
+
+  def test_count_with_fallback_order_and_limit
+    queries = capture_sql { assert_equal 4, Account.fallback_order(:firm_id).limit(4).count }
+
+    assert_equal 1, queries.length
+    assert_no_match(/ORDER BY/, queries.first)
+  end
+
+  def test_distinct_count_with_fallback_order_and_custom_select
+    accounts = Account.distinct.select(:credit_limit).fallback_order(:firm_id)
+    assert_equal 4, accounts.count(:all)
+  end
+
+  def test_count_with_eager_loading_and_fallback_order
+    posts = Post.includes(:comments).references(:comments).fallback_order("comments.id")
+    queries = capture_sql { assert_equal 11, posts.count }
+
+    assert_equal 1, queries.length
+    assert_no_match(/ORDER BY/, queries.first)
+  end
+
+  def test_distinct_count_with_eager_loading_and_fallback_order_and_custom_select
+    posts = Post.includes(:comments).references(:comments).select(:id, :title).distinct.fallback_order("comments.id")
+    assert_equal 11, posts.count
+  end
+
+  def test_grouped_count_preserves_fallback_order
+    queries = capture_sql do
+      assert_equal({ 9 => 1 }, Account.where.not(firm_id: nil).group(:firm_id).fallback_order(firm_id: :desc).limit(1).count)
+    end
+
+    assert_equal 1, queries.length
+    assert_match(/ORDER BY/, queries.first)
   end
 
   def test_count_on_invalid_columns_raises
@@ -430,6 +506,17 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal(1, Cpk::Book.where(author_id: book.author_id, id: book.id).count)
   end
 
+  def test_distinct_count_for_a_composite_primary_key_model
+    assert_equal(Cpk::Book.count, Cpk::Book.distinct.count)
+
+    book = cpk_books(:cpk_great_author_first_book)
+    assert_equal(1, Cpk::Book.where(author_id: book.author_id, id: book.id).distinct.count)
+  end
+
+  def test_distinct_count_with_limit_for_a_composite_primary_key_model
+    assert_equal(2, Cpk::Book.distinct.limit(2).count)
+  end
+
   def test_group_by_count_for_a_composite_primary_key_model
     book = cpk_books(:cpk_great_author_first_book)
     expected = { book.author_id => Cpk::Book.where(author_id: book.author_id).count }
@@ -438,6 +525,16 @@ class CalculationsTest < ActiveRecord::TestCase
 
   def test_count_for_a_composite_primary_key_model_with_includes_and_references
     assert_equal Cpk::Book.count, Cpk::Book.includes(:chapters).references(:chapters).count
+  end
+
+  def test_group_by_a_belongs_to_association_with_a_composite_primary_key_model
+    order = cpk_orders(:cpk_book_order_1)
+    books = Cpk::Book.where(shop_id: order.shop_id, order_id: order.id)
+    assert_predicate books, :any?
+
+    result = books.group(:order).count
+
+    assert_equal({ order => books.count }, result)
   end
 
   def test_should_group_by_summed_field_having_condition
@@ -504,6 +601,13 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal 60,  c[2]
   end
 
+  def test_should_group_by_field_of_common_table_expression
+    relation = Topic.with(read_topics: Topic.select("id AS topic_id", :last_read)).joins(:read_topics)
+
+    assert_equal({ nil => 4, Date.new(2004, 4, 15) => 1 }, relation.group("read_topics.last_read").count)
+    assert_equal({ [nil, true] => 4, [Date.new(2004, 4, 15), false] => 1 }, relation.group("read_topics.last_read", :approved).count)
+  end if ActiveRecord::Base.lease_connection.supports_common_table_expressions?
+
   def test_should_calculate_grouped_with_longer_field
     field = "a" * Account.lease_connection.max_identifier_length
 
@@ -552,8 +656,16 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal 1, c[companies(:first_client)]
   end
 
+  def test_should_calculate_grouped_association_with_primary_key_option
+    firm = companies(:first_firm)
+    clients = Client.where(id: [companies(:first_client).id, companies(:second_client).id])
+    clients.update_all(firm_name: firm.name)
+
+    assert_equal({ firm => 2 }, clients.group(:firm_with_primary_key).count)
+  end
+
   def test_should_calculate_grouped_by_function
-    c = Company.group("UPPER(#{QUOTED_TYPE})").count(:all)
+    c = Company.group("UPPER(#{ARTest::QUOTED_TYPE})").count(:all)
     assert_equal 2, c[nil]
     assert_equal 1, c["DEPENDENTFIRM"]
     assert_equal 5, c["CLIENT"]
@@ -561,7 +673,7 @@ class CalculationsTest < ActiveRecord::TestCase
   end
 
   def test_should_calculate_grouped_by_function_with_table_alias
-    c = Company.group("UPPER(companies.#{QUOTED_TYPE})").count(:all)
+    c = Company.group("UPPER(companies.#{ARTest::QUOTED_TYPE})").count(:all)
     assert_equal 2, c[nil]
     assert_equal 1, c["DEPENDENTFIRM"]
     assert_equal 5, c["CLIENT"]
@@ -578,6 +690,15 @@ class CalculationsTest < ActiveRecord::TestCase
       some_companies.sum(&:name)
     end
     assert_equal "companies: LeetsoftJadedpixel", some_companies.sum("companies: ", &:name)
+  end
+
+  def test_sum_with_block_includes_new_records_of_an_association
+    companies = companies(:rails_core).companies
+    companies.build(name: "Unsaved")
+
+    assert_equal 25, companies.sum { |company| company.name.size }
+    assert_equal 3, companies.sum { 1 }
+    assert_equal 8, companies.sum(5) { 1 }
   end
 
   def test_should_sum_scoped_field
@@ -708,6 +829,37 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal 4, Account.joins(:firm).distinct.select(Company.arel_table[:id]).count
   end
 
+  def test_count_with_selected_field_in_joined_table_does_not_modify_receiver
+    [
+      Post.joins(:comments).select("comments.body"),
+      Post.joins(:comments).distinct.select("comments.body"),
+      Post.joins(:comments).includes(:comments).select("comments.body"),
+      Post.includes(:comments).references(:comments).select("comments.body"),
+    ].each do |posts|
+      assert_no_changes -> { posts.references_values } do
+        posts.count
+        posts.count(:all)
+      end
+    end
+  end
+
+  def test_count_with_selected_field_in_joined_table_on_loaded_relation
+    posts = Post.joins(:comments).select("comments.body").load
+    assert_equal 12, posts.count
+    assert_equal 12, posts.count(:all)
+
+    posts = Post.joins(:comments).includes(:comments).select("comments.body").load
+    assert_equal 5, posts.count
+    assert_equal 5, posts.count(:all)
+  end
+
+  def test_count_with_selected_field_in_joined_table_by_association_name
+    posts = Post.joins(:special_comments).select("special_comments.id")
+    assert_equal 6, posts.count
+    assert_equal 6, posts.distinct.count
+    assert_empty posts.references_values
+  end
+
   def test_should_count_field_in_joined_table_with_group_by
     c = Account.group("accounts.firm_id").joins(:firm).count("companies.id")
 
@@ -805,30 +957,49 @@ class CalculationsTest < ActiveRecord::TestCase
   def test_no_queries_for_empty_relation_on_count
     assert_queries_count(0) do
       assert_equal 0, Post.where(id: []).count
+      assert_async_equal 0, Post.where(id: []).async_count
     end
   end
 
   def test_no_queries_for_empty_relation_on_sum
     assert_queries_count(0) do
       assert_equal 0, Post.where(id: []).sum(:tags_count)
+      assert_async_equal 0, Post.where(id: []).async_sum(:tags_count)
     end
   end
 
   def test_no_queries_for_empty_relation_on_average
     assert_queries_count(0) do
       assert_nil Post.where(id: []).average(:tags_count)
+      assert_async_equal nil, Post.where(id: []).async_average(:tags_count)
     end
   end
 
   def test_no_queries_for_empty_relation_on_minimum
     assert_queries_count(0) do
       assert_nil Account.where(id: []).minimum(:id)
+      assert_async_equal nil, Account.where(id: []).async_minimum(:id)
     end
   end
 
   def test_no_queries_for_empty_relation_on_maximum
     assert_queries_count(0) do
       assert_nil Account.where(id: []).maximum(:id)
+      assert_async_equal nil, Account.where(id: []).async_maximum(:id)
+    end
+  end
+
+  def test_no_queries_for_empty_relation_on_grouped_count
+    assert_no_queries do
+      assert_equal({}, Post.where(id: []).group(:author_id).count)
+      assert_async_equal({}, Post.where(id: []).group(:author_id).async_count)
+    end
+  end
+
+  def test_no_queries_for_empty_relation_on_grouped_sum
+    assert_no_queries do
+      assert_equal({}, Post.where(id: []).group(:author_id).sum(:tags_count))
+      assert_async_equal({}, Post.where(id: []).group(:author_id).async_sum(:tags_count))
     end
   end
 
@@ -886,14 +1057,16 @@ class CalculationsTest < ActiveRecord::TestCase
   end
 
   def test_async_pluck_none_relation
-    assert_async_equal [], Topic.none.async_pluck(:id)
+    assert_no_queries do
+      assert_async_equal [], Topic.none.async_pluck(:id)
+    end
   end
 
   def test_pluck_with_empty_in
     assert_queries_count(0) do
       assert_equal [], Topic.where(id: []).pluck(:id)
+      assert_async_equal [], Topic.where(id: []).async_pluck(:id)
     end
-    assert_async_equal [], Topic.where(id: []).async_pluck(:id)
   end
 
   def test_pluck_without_column_names
@@ -924,6 +1097,14 @@ class CalculationsTest < ActiveRecord::TestCase
 
     assert_equal expected, actual
   end
+
+  def test_pluck_type_cast_with_field_of_common_table_expression
+    topic = topics(:first)
+    relation = Topic.with(read_topics: Topic.select("id AS topic_id", :last_read)).joins(:read_topics).where(id: topic.id)
+
+    assert_equal [Date.new(2004, 4, 15)], relation.pluck("read_topics.last_read")
+    assert_equal Date.new(2004, 4, 15), relation.pick("read_topics.last_read")
+  end if ActiveRecord::Base.lease_connection.supports_common_table_expressions?
 
   def test_pluck_type_cast_with_joins_without_table_name_qualified_column
     assert_pluck_type_cast_without_table_name_qualified_column(AuthorAddress.joins(author: :books))
@@ -1104,6 +1285,7 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_predicate company_ids, :empty?
     assert_queries_count(0) do
       assert_equal company_ids, Company.where(id: empty_scope_ids).ids
+      assert_async_equal company_ids, Company.where(id: empty_scope_ids).async_ids
     end
   end
 
@@ -1172,6 +1354,13 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [], Topic.includes(:replies).limit(1).where("0 = 1").ids
   end
 
+  def test_ids_with_includes_joins_limit_and_empty_table
+    Post.delete_all
+    Comment.delete_all
+
+    assert_equal [], Post.includes(:comments).joins(:comments).limit(1).ids
+  end
+
   def test_ids_with_includes_offset
     assert_equal [5], Topic.includes(:replies).order(:id).offset(4).ids
     assert_equal [], Topic.includes(:replies).order(:id).offset(5).ids
@@ -1182,9 +1371,36 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [], Topic.includes(:replies).limit(1).where("0 = 1").pluck(:id)
   end
 
+  def test_pluck_with_includes_joins_limit_and_empty_table
+    Post.delete_all
+    Comment.delete_all
+
+    assert_equal [], Post.includes(:comments).joins(:comments).limit(1).pluck(:id)
+  end
+
+  def test_pluck_aggregation_with_includes_joins_limit_and_empty_table
+    Post.delete_all
+    Comment.delete_all
+
+    assert_equal [[nil, 0]], Post.includes(:comments).joins(:comments).limit(1).pluck(Arel.sql("MAX(posts.id), COUNT(*)"))
+  end
+
   def test_pluck_with_includes_offset
     assert_equal [5], Topic.includes(:replies).order(:id).offset(4).pluck(:id)
     assert_equal [], Topic.includes(:replies).order(:id).offset(5).pluck(:id)
+  end
+
+  def test_pluck_with_includes_limit_and_offset_counts_records_not_joined_rows
+    relation = Post.includes(:comments).order(:id)
+
+    assert_equal Post.order(:id).limit(3).ids, relation.limit(3).pluck(:id).uniq
+    assert_equal Post.order(:id).offset(1).limit(3).ids, relation.offset(1).limit(3).pluck(:id).uniq
+  end
+
+  def test_pluck_aggregation_with_includes_and_limit
+    relation = Post.includes(:comments)
+
+    assert_equal relation.pluck(Arel.sql("COUNT(*)")), relation.limit(1).pluck(Arel.sql("COUNT(*)"))
   end
 
   def test_pluck_with_join
@@ -1197,6 +1413,21 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [[2, 1], [4, 3]], Reply.includes(:topic).order(:id).pluck(:id, topic: [:id])
     assert_equal [[2, 1], [4, 3]], Reply.includes(:topic).order(:id).pluck(:id, topic: :id)
     assert_equal [[2, 1], [4, 3]], Reply.includes(:topic).order(:id).pluck(:id, :"topic.id")
+  end
+
+  def test_calculate_with_includes_joins_limit_and_empty_table
+    Post.delete_all
+    Comment.delete_all
+
+    assert_equal 0, Post.includes(:comments).joins(:comments).limit(1).count
+    assert_nil Post.includes(:comments).joins(:comments).limit(1).maximum(:id)
+  end
+
+  def test_calculate_with_includes_and_limit_counts_records_not_joined_rows
+    post_ids = Post.order(:id).limit(2).ids
+
+    assert_equal Comment.where(post_id: post_ids).maximum(:id),
+      Post.includes(:comments).order(:id).limit(2).maximum("comments.id")
   end
 
   def test_group_by_with_order_by_virtual_count_attribute
@@ -1390,6 +1621,8 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_no_queries do
       assert_nil Topic.none.pick(:heading)
       assert_nil Topic.where(id: 9999999999999999999).pick(:heading)
+      assert_async_equal nil, Topic.none.async_pick(:heading)
+      assert_async_equal nil, Topic.where(id: 9999999999999999999).async_pick(:heading)
     end
 
     assert_async_equal "The First Topic", Topic.order(:id).async_pick(:heading)
@@ -1416,6 +1649,8 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_no_queries do
       assert_equal "37signals", companies.pick(:name)
     end
+
+    assert_async_equal "37signals", companies.async_pick(:name)
   end
 
   def test_pick_loaded_relation_multiple_columns
@@ -1440,6 +1675,13 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_no_queries do
       assert_equal "37signals", companies.pick(:new_name)
     end
+  end
+
+  def test_pick_aggregation_with_includes_joins_limit_and_empty_table
+    Post.delete_all
+    Comment.delete_all
+
+    assert_equal [nil, 0], Post.includes(:comments).joins(:comments).pick(Arel.sql("MAX(posts.id), COUNT(*)"))
   end
 
   def test_grouped_calculation_with_polymorphic_relation

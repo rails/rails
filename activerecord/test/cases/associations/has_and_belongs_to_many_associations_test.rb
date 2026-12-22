@@ -562,7 +562,7 @@ class HasAndBelongsToManyAssociationsTest < ActiveRecord::TestCase
     developer = Developer.create name: "Bryan", salary: 50_000
 
     assert_not_predicate project.developers, :loaded?
-    assert_not project.developers.include?(developer)
+    assert_false project.developers.include?(developer)
   end
 
   def test_find_with_merged_options
@@ -752,6 +752,21 @@ class HasAndBelongsToManyAssociationsTest < ActiveRecord::TestCase
     assert_not_predicate developer.projects, :loaded?
     assert_equal projects(:active_record, :action_controller).map(&:id).sort, developer.project_ids.sort
     assert_not_predicate developer.projects, :loaded?
+  end
+
+  def test_ids_reader_on_loaded_association_of_new_record
+    developer = Developer.new("name" => "Joe")
+    developer.projects = [projects(:active_record)]
+
+    assert_predicate developer.projects, :loaded?
+    assert_equal [projects(:active_record).id], developer.projects.ids
+  end
+
+  def test_pluck_on_loaded_association_of_new_record
+    developer = Developer.new("name" => "Joe")
+    developer.projects = [projects(:active_record)]
+
+    assert_equal [projects(:active_record).name], developer.projects.pluck(:name)
   end
 
   def test_assign_ids

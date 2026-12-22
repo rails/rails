@@ -24,7 +24,7 @@ class AcceptanceValidationTest < ActiveModel::TestCase
     klass.validates_acceptance_of(:terms_of_service)
 
     t = klass.new("title" => "We should be confirmed", "terms_of_service" => "")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["must be accepted"], t.errors[:terms_of_service]
 
     t.terms_of_service = "1"
@@ -36,7 +36,7 @@ class AcceptanceValidationTest < ActiveModel::TestCase
     klass.validates_acceptance_of(:eula, message: "must be abided")
 
     t = klass.new("title" => "We should be confirmed", "eula" => "")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["must be abided"], t.errors[:eula]
 
     t.eula = "1"
@@ -48,7 +48,7 @@ class AcceptanceValidationTest < ActiveModel::TestCase
     klass.validates_acceptance_of(:terms_of_service, accept: "I agree.")
 
     t = klass.new("title" => "We should be confirmed", "terms_of_service" => "")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["must be accepted"], t.errors[:terms_of_service]
 
     t.terms_of_service = "I agree."
@@ -60,7 +60,7 @@ class AcceptanceValidationTest < ActiveModel::TestCase
     klass.validates_acceptance_of(:terms_of_service, accept: [1, "I concur."])
 
     t = klass.new("title" => "We should be confirmed", "terms_of_service" => "")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["must be accepted"], t.errors[:terms_of_service]
 
     t.terms_of_service = 1
@@ -77,7 +77,7 @@ class AcceptanceValidationTest < ActiveModel::TestCase
     p = klass.new
     p.karma = ""
 
-    assert_predicate p, :invalid?
+    assert_true p.invalid?
     assert_equal ["must be accepted"], p.errors[:karma]
 
     p.karma = "1"

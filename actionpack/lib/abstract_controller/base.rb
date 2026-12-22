@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "abstract_controller/error"
 require "active_support/descendants_tracker"
+require "active_support/inspect_backport"
 require "active_support/core_ext/module/anonymous"
 require "active_support/core_ext/module/attr_internal"
 
@@ -91,16 +90,13 @@ module AbstractController
       # internal_methods), adding back in any methods that are internal, but still
       # exist on the class itself.
       def action_methods
-        @action_methods ||= begin
-          # All public instance methods of this class, including ancestors except for
-          # public instance methods of Base and its ancestors.
-          methods = public_instance_methods(true) - internal_methods
-          # Be sure to include shadowed public instance methods of this class.
-          methods.concat(public_instance_methods(false))
-          methods.reject! { |m| m.start_with?("_") }
-          methods.map!(&:name)
-          methods.to_set
-        end
+        @action_methods ||= action_method_symbols.map(&:name).to_set.freeze
+      end
+
+      # Public instance methods of this class, including ancestors, except for
+      # those of Base and its ancestors. Filtered before the names are converted.
+      def action_method_symbols # :nodoc:
+        public_instance_methods(true) - internal_methods
       end
 
       # action_methods are cached and there is sometimes a need to refresh them.
@@ -119,7 +115,7 @@ module AbstractController
       #     MyApp::MyPostsController.controller_path # => "my_app/my_posts"
       #
       def controller_path
-        @controller_path ||= name.delete_suffix("Controller").underscore unless anonymous?
+        @controller_path ||= name.delete_suffix("Controller").underscore.freeze unless anonymous?
       end
 
       def configure # :nodoc:
@@ -188,9 +184,11 @@ module AbstractController
       response_body
     end
 
-    # Returns true if the given controller is capable of rendering a path. A
-    # subclass of `AbstractController::Base` may return false. An Email controller
+    # Returns `true` if the given controller is capable of rendering a path. A
+    # subclass of `AbstractController::Base` may return `false`. An Email controller
     # for example does not support paths, only full URLs.
+    #
+    #: () -> bool
     def self.supports_path?
       true
     end
@@ -199,11 +197,13 @@ module AbstractController
       @_config ||= self.class.config.inheritable_copy
     end
 
-    def inspect # :nodoc:
-      "#<#{self.class.name}:#{'%#016x' % (object_id << 1)}>"
-    end
+    ActiveSupport::InspectBackport.apply(self)
 
     private
+      def instance_variables_to_inspect
+        [].freeze
+      end
+
       # Returns true if the name can be considered an action because it has a method
       # defined in the controller.
       #

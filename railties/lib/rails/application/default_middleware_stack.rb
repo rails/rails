@@ -22,11 +22,16 @@ module Rails
           end
 
           if config.force_ssl
-            middleware.use ::ActionDispatch::SSL, **config.ssl_options,
-              ssl_default_redirect_status: config.action_dispatch.ssl_default_redirect_status
+            ssl_options = config.ssl_options
+            unless config.action_dispatch.ssl_default_redirect_status == 308
+              ssl_options = ssl_options.merge(ssl_default_redirect_status: config.action_dispatch.ssl_default_redirect_status)
+            end
+            middleware.use ::ActionDispatch::SSL, **ssl_options
           end
 
-          middleware.use ::Rack::Sendfile, config.action_dispatch.x_sendfile_header
+          if config.action_dispatch.x_sendfile_header
+            middleware.use ::Rack::Sendfile, config.action_dispatch.x_sendfile_header
+          end
 
           if config.public_file_server.enabled
             headers = config.public_file_server.headers || {}
@@ -46,7 +51,7 @@ module Rails
             middleware.use ::Rack::Lock
           end
 
-          middleware.use ::ActionDispatch::Executor, app.executor
+          middleware.use ::ActionDispatch::Executor, app.executor, timeout: config.action_dispatch.request_timeout
 
           middleware.use ::ActionDispatch::ServerTiming if config.server_timing
           middleware.use ::Rack::Runtime
@@ -58,8 +63,8 @@ module Rails
             middleware.use ::Rails::Rack::SilenceRequest, path: path
           end
 
-          middleware.use ::Rails::Rack::Logger, config.log_tags
           middleware.use ::ActionDispatch::ShowExceptions, show_exceptions_app
+          middleware.use ::Rails::Rack::Logger, config.log_tags
           middleware.use ::ActionDispatch::DebugExceptions, app, config.debug_exception_response_format
 
           if config.consider_all_requests_local

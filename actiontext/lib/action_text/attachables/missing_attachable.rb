@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionText
   module Attachables
     class MissingAttachable
@@ -9,6 +7,7 @@ module ActionText
 
       DEFAULT_PARTIAL_PATH = "action_text/attachables/missing_attachable"
 
+      #: (String?) -> void
       def initialize(sgid)
         @sgid = SignedGlobalID.parse(sgid, for: ActionText::Attachable::LOCATOR_NAME)
       end
@@ -19,6 +18,14 @@ module ActionText
         else
           DEFAULT_PARTIAL_PATH
         end
+      end
+
+      def attachable_plain_text_representation(caption = nil)
+        "☒"
+      end
+
+      def attachable_markdown_representation(caption = nil, attachment_links: false)
+        "☒"
       end
 
       def model

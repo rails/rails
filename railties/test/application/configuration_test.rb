@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "active_support/testing/ractors_assertions"
 require "isolation/abstract_unit"
 require "rack/test"
 require "env_helpers"
@@ -40,6 +41,7 @@ class ::MyOldKeyProvider; end
 module ApplicationTests
   class ConfigurationTest < ActiveSupport::TestCase
     include ActiveSupport::Testing::Isolation
+    include ActiveSupport::Testing::RactorsAssertions
     include Rack::Test::Methods
     include EnvHelpers
 
@@ -49,18 +51,6 @@ module ApplicationTests
 
     def copy_app
       FileUtils.cp_r(app_path, new_app)
-    end
-
-    def app(env = "development")
-      @app ||= begin
-        ENV["RAILS_ENV"] = env
-
-        require "#{app_path}/config/environment"
-
-        Rails.application
-      ensure
-        ENV.delete "RAILS_ENV"
-      end
     end
 
     def switch_development_hosts_to(*hosts)
@@ -148,7 +138,7 @@ module ApplicationTests
     end
 
     test "raises an error if cache does not support recyclable cache keys" do
-      build_app(initializers: true)
+      restore_default_config
       add_to_env_config "production", "config.cache_store = Class.new {}.new"
       add_to_env_config "production", "config.active_record.cache_versioning = true"
 
@@ -272,8 +262,9 @@ module ApplicationTests
       Rails.env = "test"
       assert_equal [:default, "test"], Rails.groups(assets: [:development])
 
-      ENV["RAILS_GROUPS"] = "javascripts,stylesheets"
-      assert_equal [:default, "test", "javascripts", "stylesheets"], Rails.groups
+      with_env RAILS_GROUPS: "javascripts,stylesheets" do
+        assert_equal [:default, "test", "javascripts", "stylesheets"], Rails.groups
+      end
     end
 
     test "Rails.application is nil until app is initialized" do
@@ -347,6 +338,82 @@ module ApplicationTests
       app "development"
 
       assert_instance_of Pathname, Rails.public_path
+    end
+
+    test "Rails.app executor and reloader are named" do
+      app "development"
+
+      assert Rails.app.executor.name.starts_with?("ActiveSupport::Executor(#<AppTemplate::Application:")
+      assert Rails.app.reloader.name.starts_with?("ActiveSupport::Reloader(#<AppTemplate::Application:")
+    end
+
+    test "Rails.app executor is the ActiveSupport executor" do
+      app "development"
+
+      assert_same Rails.app.executor, ActiveSupport.executor
+    end
+
+    test "requests and jobs have no deadline by default" do
+      app "development"
+
+      assert_nil Rails.app.config.action_dispatch.request_timeout
+      assert_nil ActiveJob.execution_timeout
+      Rails.app.executor.wrap do
+        assert_same ActiveSupport::Deadline::Null, ActiveSupport.deadline
+      end
+    end
+
+    test "config.action_dispatch.request_timeout sets the deadline of requests" do
+      app_file "app/controllers/deadlines_controller.rb", <<-RUBY
+        class DeadlinesController < ActionController::Base
+          def show
+            render plain: ActiveSupport.deadline.remaining.to_s
+          end
+        end
+      RUBY
+
+      add_to_config <<-RUBY
+        config.action_dispatch.request_timeout = 5
+        routes.prepend do
+          get "/deadline", to: "deadlines#show"
+        end
+      RUBY
+
+      app "development"
+
+      get "/deadline"
+      assert_operator Float(last_response.body), :<=, 5
+      Rails.app.executor.wrap do
+        assert_same ActiveSupport::Deadline::Null, ActiveSupport.deadline
+      end
+    end
+
+    test "config.active_job.execution_timeout sets the deadline of jobs" do
+      app_file "app/jobs/deadline_job.rb", <<-RUBY
+        class DeadlineJob < ActiveJob::Base
+          singleton_class.attr_accessor :remaining
+
+          def perform
+            self.class.remaining = ActiveSupport.deadline.remaining
+          end
+        end
+      RUBY
+
+      add_to_config <<-RUBY
+        config.active_job.execution_timeout = 5
+      RUBY
+
+      app "development"
+
+      assert_equal 5, ActiveJob.execution_timeout
+      ActiveJob::Base.execute(DeadlineJob.new.serialize)
+      assert_operator DeadlineJob.remaining, :<=, 5
+
+      DeadlineJob.remaining = nil
+      Rails.application.reloader.wrap do
+        ActiveJob::Base.execute(DeadlineJob.new.serialize)
+      end
+      assert_operator DeadlineJob.remaining, :<=, 5
     end
 
     test "config.enable_reloading is !config.cache_classes" do
@@ -440,11 +507,13 @@ module ApplicationTests
       RUBY
 
       app_file "config/initializers/active_record.rb", <<-RUBY
-        ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
-        ActiveRecord::Migration.verbose = false
-        ActiveRecord::Schema.define(version: 1) do
-          create_table :posts do |t|
-            t.string :title
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+          ActiveRecord::Migration.verbose = false
+          ActiveRecord::Schema.define(version: 1) do
+            create_table :posts do |t|
+              t.string :title
+            end
           end
         end
       RUBY
@@ -538,6 +607,19 @@ module ApplicationTests
       assert_includes Rails.application.config.eager_load_namespaces, AppTemplate::Application
     end
 
+    test "load_defaults 8.1 registers RubyTracker for erb under eager_load" do
+      add_to_config <<~RUBY
+        config.enable_reloading = false
+        config.eager_load = true
+      RUBY
+
+      app "production"
+
+      erb_handler = ActionView::Template.handler_for_extension("erb")
+      trackers = ActionView::DependencyTracker.instance_variable_get(:@trackers)
+      assert_equal ActionView::DependencyTracker::RubyTracker, trackers[erb_handler]
+    end
+
     test "the application can be eager loaded even when there are no frameworks" do
       FileUtils.rm_rf("#{app_path}/app/jobs/application_job.rb")
       FileUtils.rm_rf("#{app_path}/app/models/application_record.rb")
@@ -617,6 +699,31 @@ module ApplicationTests
       app "development"
 
       assert_equal [:password, :foo, "bar"], Rails.application.env_config["action_dispatch.parameter_filter"]
+    end
+
+    test "config.action_dispatch.default_headers can be set in an initializer and is applied to responses" do
+      app_file "config/initializers/default_headers.rb", <<-RUBY
+        Rails.application.config.action_dispatch.default_headers = { "X-Custom-Header" => "custom" }
+      RUBY
+
+      app_file "app/controllers/pages_controller.rb", <<-RUBY
+        class PagesController < ApplicationController
+          def index
+            render plain: "OK"
+          end
+        end
+      RUBY
+
+      add_to_config <<-RUBY
+        routes.prepend do
+          get "/pages", to: "pages#index"
+        end
+      RUBY
+
+      app "development"
+
+      get "/pages"
+      assert_equal "custom", last_response.headers["X-Custom-Header"]
     end
 
     test "filter_parameters is precompiled when config.precompile_filter_parameters is true" do
@@ -860,6 +967,59 @@ module ApplicationTests
 
       assert_not_nil app.secret_key_base
       assert File.exist?(app_path("tmp/local_secret.txt"))
+    end
+
+    unless Gem.win_platform?
+      test "generated local secret file is only readable by the owner" do
+        app_file "config/initializers/secret_token.rb", <<-RUBY
+          Rails.application.config.secret_key_base = nil
+        RUBY
+
+        with_umask(0o022) do
+          # The file must be private even when its permissions cannot be repaired.
+          File.stub(:chmod, ->(*) { raise Errno::EPERM }) do
+            app "development"
+          end
+        end
+
+        assert_not_nil app.secret_key_base
+        assert_equal 0o600, local_secret_file_mode
+      end
+
+      test "existing world-readable local secret file is tightened to owner-only" do
+        app_file "config/initializers/secret_token.rb", <<-RUBY
+          Rails.application.config.secret_key_base = nil
+        RUBY
+
+        secret = SecureRandom.hex(64)
+        app_dir("tmp")
+        File.binwrite(app_path("tmp/local_secret.txt"), secret)
+        File.chmod(0o644, app_path("tmp/local_secret.txt"))
+
+        app "development"
+
+        assert_equal secret, app.secret_key_base
+        assert_equal secret, File.binread(app_path("tmp/local_secret.txt"))
+        assert_equal 0o600, local_secret_file_mode
+      end
+
+      test "existing empty local secret file is regenerated as owner-only" do
+        app_file "config/initializers/secret_token.rb", <<-RUBY
+          Rails.application.config.secret_key_base = nil
+        RUBY
+
+        app_dir("tmp")
+        File.binwrite(app_path("tmp/local_secret.txt"), "")
+        File.chmod(0o644, app_path("tmp/local_secret.txt"))
+
+        with_umask(0o022) do
+          app "development"
+        end
+
+        assert_not_nil app.secret_key_base
+        assert_equal app.secret_key_base, File.binread(app_path("tmp/local_secret.txt"))
+        assert_equal 0o600, local_secret_file_mode
+      end
     end
 
     test "application will generate secret_key_base in tmp file if blank in test" do
@@ -1509,7 +1669,7 @@ module ApplicationTests
       app "development"
       require "action_view/base"
 
-      assert_equal true, ActionView::Resolver.caching?
+      assert_true ActionView::Resolver.caching?
     end
 
     test "config.action_view.cache_template_loading without config.enable_reloading default" do
@@ -1518,7 +1678,7 @@ module ApplicationTests
       app "development"
       require "action_view/base"
 
-      assert_equal false, ActionView::Resolver.caching?
+      assert_false ActionView::Resolver.caching?
     end
 
     test "config.action_view.cache_template_loading = false" do
@@ -1530,7 +1690,7 @@ module ApplicationTests
       app "development"
       require "action_view/base"
 
-      assert_equal false, ActionView::Resolver.caching?
+      assert_false ActionView::Resolver.caching?
     end
 
     test "config.action_view.cache_template_loading = true" do
@@ -1542,11 +1702,11 @@ module ApplicationTests
       app "development"
       require "action_view/base"
 
-      assert_equal true, ActionView::Resolver.caching?
+      assert_true ActionView::Resolver.caching?
     end
 
     test "config.action_view.cache_template_loading with config.enable_reloading in an environment" do
-      build_app(initializers: true)
+      restore_default_config
       add_to_env_config "development", "config.enable_reloading = true"
 
       # These requires are to emulate an engine loading Action View before the application
@@ -1556,7 +1716,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, ActionView::Resolver.caching?
+      assert_false ActionView::Resolver.caching?
     end
 
     test "ActionController::Base::renderer uses Rails.application.default_url_options and config.force_ssl" do
@@ -1585,7 +1745,7 @@ module ApplicationTests
       add_to_config 'config.load_defaults "6.1"'
       app "development"
 
-      assert_equal false, ActionController::Base.raise_on_open_redirects
+      assert_false ActionController::Base.raise_on_open_redirects
     end
 
     test "ActionController::Base.raise_on_open_redirects can be configured in the new framework defaults" do
@@ -1597,7 +1757,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActionController::Base.raise_on_open_redirects
+      assert_true ActionController::Base.raise_on_open_redirects
     end
 
     test "ActionController::Base.action_on_open_redirect is :raise by default for new apps" do
@@ -1664,7 +1824,12 @@ module ApplicationTests
       app "development"
 
       post "/posts.json", '{ "title": "foo", "name": "bar" }', "CONTENT_TYPE" => "application/json"
-      assert_equal "#<ActionController::Parameters #{{ "title" => "foo" }} permitted: false>", last_response.body
+
+      if RUBY_VERSION < "3.4"
+        assert_match('#<ActionController::Parameters {"title"=>"foo"} permitted: false>', last_response.body)
+      else
+        assert_match('#<ActionController::Parameters {"title" => "foo"} permitted: false>', last_response.body)
+      end
     end
 
     test "config.action_controller.permit_all_parameters = true" do
@@ -1817,13 +1982,31 @@ module ApplicationTests
       require "action_controller/base"
       require "action_controller/api"
 
-      assert_equal false, ActionController::Parameters.action_on_unpermitted_parameters
+      assert_false ActionController::Parameters.action_on_unpermitted_parameters
     end
 
     test "config.action_controller.default_protect_from_forgery is true by default" do
       app "development"
 
-      assert_includes ActionController::Base.__callbacks[:process_action].map(&:filter), :verify_authenticity_token
+      assert_includes ActionController::Base.__callbacks[:process_action].map(&:filter), :verify_request_for_forgery_protection
+    end
+
+    test "config.action_controller.default_protect_from_forgery_with is :exception by default in 8.2" do
+      app "development"
+
+      require "action_controller/base"
+      assert_equal :exception, ActionController::Base.default_protect_from_forgery_with
+    end
+
+    test "config.action_controller.default_protect_from_forgery_with can be configured" do
+      add_to_config <<-RUBY
+        config.action_controller.default_protect_from_forgery_with = :reset_session
+      RUBY
+
+      app "development"
+
+      require "action_controller/base"
+      assert_equal :reset_session, ActionController::Base.default_protect_from_forgery_with
     end
 
     test "config.action_controller.permit_all_parameters can be configured in an initializer" do
@@ -1836,7 +2019,7 @@ module ApplicationTests
       require "action_controller/base"
       require "action_controller/api"
 
-      assert_equal true, ActionController::Parameters.permit_all_parameters
+      assert_true ActionController::Parameters.permit_all_parameters
     end
 
     test "config.action_controller.always_permitted_parameters can be configured in an initializer" do
@@ -2016,6 +2199,37 @@ module ApplicationTests
       assert_includes(Rails.logger.broadcasts, logger)
     end
 
+    if RUBY_VERSION >= "4.0"
+      test "config.logger can be a tagged shareable logger" do
+        add_to_config <<~RUBY
+          config.logger = ActiveSupport::TaggedLogging.ractor_logger(Rails.root.join("log/ractor.log"))
+        RUBY
+
+        app "development"
+
+        ractor_logger = Rails.logger.broadcasts.first
+        assert_instance_of ActiveSupport::Ractors::Logger, ractor_logger
+        assert_kind_of ::Logger, ractor_logger
+        assert_equal Rails.logger, Rails.application.config.action_controller.logger
+
+        Rails.logger.tagged("request-id") { Rails.logger.info("hello") }
+        Rails.logger.flush
+
+        assert_includes File.read(app_path("log/ractor.log")), "[request-id] hello"
+      end
+
+      test "config.action_dispatch.default_headers can still be mutated after ActionDispatch::Response is loaded" do
+        app "development"
+
+        assert_predicate(ActionDispatch::Response.default_headers, :frozen?)
+        assert_not Rails.application.config.action_dispatch.default_headers.frozen?
+
+        assert_nothing_raised do
+          Rails.application.config.action_dispatch.default_headers["X-Custom-Header"] = "custom"
+        end
+      end
+    end
+
     test "respond_to? accepts include_private" do
       make_basic_app
 
@@ -2024,8 +2238,7 @@ module ApplicationTests
     end
 
     test "config.active_record.dump_schema_after_migration is false on production" do
-      build_app
-
+      restore_default_config
       app "production"
 
       assert_not ActiveRecord.dump_schema_after_migration
@@ -2035,6 +2248,32 @@ module ApplicationTests
       app "development"
 
       assert ActiveRecord.dump_schema_after_migration
+    end
+
+    test "config.active_record.dump_schema_migrations is false by default" do
+      app "development"
+
+      assert_not ActiveRecord.dump_schema_migrations
+    end
+
+    test "config.active_record.dump_schema_migrations can be configured" do
+      add_to_config "config.active_record.dump_schema_migrations = true"
+      app "development"
+
+      assert ActiveRecord.dump_schema_migrations
+    end
+
+    test "config.active_record.dump_schema_migrations_sort_by is :reverse by default" do
+      app "development"
+
+      assert_equal :reverse, ActiveRecord.dump_schema_migrations_sort_by
+    end
+
+    test "config.active_record.dump_schema_migrations_sort_by can be configured" do
+      add_to_config "config.active_record.dump_schema_migrations_sort_by = :itself"
+      app "development"
+
+      assert_equal :itself, ActiveRecord.dump_schema_migrations_sort_by
     end
 
     test "config.active_record.verbose_query_logs is false by default in development" do
@@ -2248,7 +2487,7 @@ module ApplicationTests
       autoload_paths_from_app_and_engines = autoload_paths.reject do |path|
         path.end_with?("mailers/previews")
       end
-      assert_equal true, Rails.configuration.add_autoload_paths_to_load_path
+      assert_true Rails.configuration.add_autoload_paths_to_load_path
       assert_empty autoload_paths_from_app_and_engines - $LOAD_PATH
 
       # Precondition, ensure we are testing something next.
@@ -2502,6 +2741,92 @@ module ApplicationTests
       assert_equal "db/two", ar_config["development"]["two"]["migrations_path"]
     end
 
+    test "loads 3-tier database.yml when a connection is absent from the shared subsections" do
+      app_file "config/database.yml", <<-YAML
+        shared:
+          one:
+            migrations_path: "db/one"
+
+        development:
+          one:
+            adapter: sqlite3
+          two:
+            adapter: sqlite3
+      YAML
+
+      app "development"
+
+      ar_config = Rails.configuration.database_configuration
+      assert_equal "db/one",  ar_config["development"]["one"]["migrations_path"]
+      assert_equal "sqlite3", ar_config["development"]["two"]["adapter"]
+    end
+
+    test "loads database.yml using shared keys for a nil environment" do
+      app_file "config/database.yml", <<-YAML
+        shared:
+          username: bobby
+          adapter: sqlite3
+          database: 'dev_db'
+
+        development:
+        test: {}
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      development = ar_config.fetch("development")
+      assert_equal "sqlite3", development["adapter"]
+      assert_equal "bobby",   development["username"]
+      assert_equal "dev_db",  development["database"]
+      assert_equal({}, ar_config.fetch("test"))
+    end
+
+    test "loads database.yml using 3-tier shared keys for a nil environment" do
+      app_file "config/database.yml", <<-YAML
+        shared:
+          one:
+            adapter: sqlite3
+            database: 'one_db'
+          two:
+            adapter: sqlite3
+            database: 'two_db'
+
+        development:
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      development = ar_config.fetch("development")
+      assert_equal "one_db", development["one"]["database"]
+      assert_equal "two_db", development["two"]["database"]
+    end
+
+    test "inheriting shared database configuration is unaffected by merges through YAML aliases" do
+      app_file "config/database.yml", <<~YAML
+        shared:
+          primary: &primary
+            adapter: sqlite3
+            database: primary.sqlite3
+          primary_replica:
+            adapter: sqlite3
+            database: replica.sqlite3
+            replica: true
+
+        test:
+          primary_replica: *primary
+
+        development:
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      assert_equal true, ar_config.dig("test", "primary_replica", "replica")
+      assert_nil ar_config.dig("development", "primary", "replica")
+    end
+
     test "config.action_mailer.show_previews defaults to true in development" do
       app "development"
 
@@ -2511,7 +2836,7 @@ module ApplicationTests
     test "config.action_mailer.show_previews defaults to false in production" do
       app "production"
 
-      assert_equal false, Rails.application.config.action_mailer.show_previews
+      assert_false Rails.application.config.action_mailer.show_previews
     end
 
     test "config.action_mailer.show_previews can be set in the configuration file" do
@@ -2521,7 +2846,7 @@ module ApplicationTests
 
       app "production"
 
-      assert_equal true, Rails.application.config.action_mailer.show_previews
+      assert_true Rails.application.config.action_mailer.show_previews
     end
 
     test "config_for loads custom configuration from YAML accessible as symbol or string" do
@@ -2708,7 +3033,7 @@ module ApplicationTests
           key: foo:
       RUBY
 
-      error = assert_raises RuntimeError do
+      error = assert_raises ActiveSupport::ConfigurationFile::FormatError do
         app "development"
       end
       assert_match "YAML syntax error occurred while parsing", error.message
@@ -2740,7 +3065,7 @@ module ApplicationTests
       end
     end
 
-    test "config_for returns a ActiveSupport::OrderedOptions" do
+    test "config_for returns an ActiveSupport::OrderedOptions" do
       app_file "config/custom.yml", <<~YAML
         shared:
           some_key: default
@@ -2835,7 +3160,7 @@ module ApplicationTests
     test "ActiveRecord::Base.has_many_inversing is true by default for new apps" do
       app "development"
 
-      assert_equal true, ActiveRecord::Base.has_many_inversing
+      assert_true ActiveRecord::Base.has_many_inversing
     end
 
     test "ActiveRecord::Base.has_many_inversing is false by default for upgraded apps" do
@@ -2843,7 +3168,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, ActiveRecord::Base.has_many_inversing
+      assert_false ActiveRecord::Base.has_many_inversing
     end
 
     test "ActiveRecord::Base.has_many_inversing can be configured via config.active_record.has_many_inversing" do
@@ -2855,13 +3180,13 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActiveRecord::Base.has_many_inversing
+      assert_true ActiveRecord::Base.has_many_inversing
     end
 
     test "ActiveRecord::Base.automatic_scope_inversing is true by default for new apps" do
       app "development"
 
-      assert_equal true, ActiveRecord::Base.automatic_scope_inversing
+      assert_true ActiveRecord::Base.automatic_scope_inversing
     end
 
     test "ActiveRecord::Base.automatic_scope_inversing is false by default for upgraded apps" do
@@ -2869,7 +3194,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, ActiveRecord::Base.automatic_scope_inversing
+      assert_false ActiveRecord::Base.automatic_scope_inversing
     end
 
     test "ActiveRecord::Base.automatic_scope_inversing can be configured via config.active_record.automatic_scope_inversing" do
@@ -2881,13 +3206,13 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActiveRecord::Base.automatic_scope_inversing
+      assert_true ActiveRecord::Base.automatic_scope_inversing
     end
 
     test "ActiveRecord.verify_foreign_keys_for_fixtures is true by default for new apps" do
       app "development"
 
-      assert_equal true, ActiveRecord.verify_foreign_keys_for_fixtures
+      assert_true ActiveRecord.verify_foreign_keys_for_fixtures
     end
 
     test "ActiveRecord.verify_foreign_keys_for_fixtures is false by default for upgraded apps" do
@@ -2895,7 +3220,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, ActiveRecord.verify_foreign_keys_for_fixtures
+      assert_false ActiveRecord.verify_foreign_keys_for_fixtures
     end
 
     test "ActiveRecord.verify_foreign_keys_for_fixtures can be configured via config.active_record.verify_foreign_keys_for_fixtures" do
@@ -2907,7 +3232,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActiveRecord.verify_foreign_keys_for_fixtures
+      assert_true ActiveRecord.verify_foreign_keys_for_fixtures
     end
 
     test "Deprecated Associations can be configured via config.active_record.deprecated_associations_options" do
@@ -2932,7 +3257,7 @@ module ApplicationTests
     test "ActiveRecord::Base.run_commit_callbacks_on_first_saved_instances_in_transaction is false by default for new apps" do
       app "development"
 
-      assert_equal false, ActiveRecord::Base.run_commit_callbacks_on_first_saved_instances_in_transaction
+      assert_false ActiveRecord::Base.run_commit_callbacks_on_first_saved_instances_in_transaction
     end
 
     test "ActiveRecord::Base.run_commit_callbacks_on_first_saved_instances_in_transaction is true by default for upgraded apps" do
@@ -2940,7 +3265,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActiveRecord::Base.run_commit_callbacks_on_first_saved_instances_in_transaction
+      assert_true ActiveRecord::Base.run_commit_callbacks_on_first_saved_instances_in_transaction
     end
 
     test "ActiveRecord::Base.run_commit_callbacks_on_first_saved_instances_in_transaction can be configured via config.active_record.run_commit_callbacks_on_first_saved_instances_in_transaction" do
@@ -2952,7 +3277,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, ActiveRecord::Base.run_commit_callbacks_on_first_saved_instances_in_transaction
+      assert_false ActiveRecord::Base.run_commit_callbacks_on_first_saved_instances_in_transaction
     end
 
     test "config.active_record.use_legacy_signed_id_verifier is :generate_and_verify by default for new apps" do
@@ -3036,23 +3361,29 @@ module ApplicationTests
 
     test "PostgresqlAdapter.decode_dates is true by default for new apps" do
       app_file "config/initializers/active_record.rb", <<~RUBY
-        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.establish_connection(adapter: "postgresql")
+        end
       RUBY
 
       app "development"
 
-      assert_equal true, ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_dates
+      _ = ActiveRecord::Base
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_dates
     end
 
     test "PostgresqlAdapter.decode_dates is false by default for upgraded apps" do
       remove_from_config '.*config\.load_defaults.*\n'
       app_file "config/initializers/active_record.rb", <<~RUBY
-        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.establish_connection(adapter: "postgresql")
+        end
       RUBY
 
       app "development"
 
-      assert_equal false, ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_dates
+      _ = ActiveRecord::Base
+      assert_false ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_dates
     end
 
     test "PostgresqlAdapter.decode_dates can be configured via config.active_record.postgresql_adapter_decode_dates" do
@@ -3060,22 +3391,130 @@ module ApplicationTests
       add_to_config "config.active_record.postgresql_adapter_decode_dates = true"
 
       app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.establish_connection(adapter: "postgresql")
+        end
+      RUBY
+
+      app "development"
+
+      _ = ActiveRecord::Base
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_dates
+    end
+
+    test "PostgresqlAdapter.unqualified_extension_names is true by default for new apps" do
+      app_file "config/initializers/active_record.rb", <<~RUBY
         ActiveRecord::Base.establish_connection(adapter: "postgresql")
       RUBY
 
       app "development"
 
-      assert_equal true, ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_dates
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names
     end
 
-    test "SQLite3Adapter.strict_strings_by_default is true by default for new apps" do
+    test "PostgresqlAdapter.unqualified_extension_names is false by default for upgraded apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
       app_file "config/initializers/active_record.rb", <<~RUBY
-        ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
       RUBY
 
       app "development"
 
-      assert_equal true, ActiveRecord::ConnectionAdapters::SQLite3Adapter.strict_strings_by_default
+      assert_false ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names
+    end
+
+    test "PostgresqlAdapter.unqualified_extension_names can be configured via config.active_record.postgresql_adapter_unqualified_extension_names" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config "config.active_record.postgresql_adapter_unqualified_extension_names = true"
+
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names
+    end
+
+    test "PostgresqlAdapter.decode_money is true by default for new apps" do
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_money
+    end
+
+    test "PostgresqlAdapter.decode_money is false by default for upgraded apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_false ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_money
+    end
+
+    test "PostgresqlAdapter.decode_money can be configured via config.active_record.postgresql_adapter_decode_money" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config "config.active_record.postgresql_adapter_decode_money = true"
+
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_money
+    end
+
+    test "PostgresqlAdapter.decode_bytea is true by default for new apps" do
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_bytea
+    end
+
+    test "PostgresqlAdapter.decode_bytea is false by default for upgraded apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_false ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_bytea
+    end
+
+    test "PostgresqlAdapter.decode_bytea can be configured via config.active_record.postgresql_adapter_decode_bytea" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config "config.active_record.postgresql_adapter_decode_bytea = true"
+
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_bytea
+    end
+
+    test "SQLite3Adapter.strict_strings_by_default is true by default for new apps" do
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+        end
+      RUBY
+
+      app "development"
+
+      _ = ActiveRecord::Base
+      assert_true ActiveRecord::ConnectionAdapters::SQLite3Adapter.strict_strings_by_default
     end
 
     test "SQLite3Adapter.strict_strings_by_default is false by default for upgraded apps" do
@@ -3086,12 +3525,15 @@ module ApplicationTests
 
       remove_from_config '.*config\.load_defaults.*\n'
       app_file "config/initializers/active_record.rb", <<~RUBY
-        ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+        end
       RUBY
 
       app "development"
 
-      assert_equal false, ActiveRecord::ConnectionAdapters::SQLite3Adapter.strict_strings_by_default
+      _ = ActiveRecord::Base
+      assert_false ActiveRecord::ConnectionAdapters::SQLite3Adapter.strict_strings_by_default
 
       Post.lease_connection.create_table :posts
       assert_nothing_raised do
@@ -3104,12 +3546,15 @@ module ApplicationTests
       add_to_config "config.active_record.sqlite3_adapter_strict_strings_by_default = true"
 
       app_file "config/initializers/active_record.rb", <<~RUBY
-        ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+        end
       RUBY
 
       app "development"
 
-      assert_equal true, ActiveRecord::ConnectionAdapters::SQLite3Adapter.strict_strings_by_default
+      _ = ActiveRecord::Base
+      assert_true ActiveRecord::ConnectionAdapters::SQLite3Adapter.strict_strings_by_default
     end
 
     test "SQLite3Adapter.strict_strings_by_default can be configured via config.active_record.sqlite3_adapter_strict_strings_by_default in an initializer" do
@@ -3123,12 +3568,15 @@ module ApplicationTests
         Rails.application.config.active_record.sqlite3_adapter_strict_strings_by_default = true
       RUBY
       app_file "config/initializers/active_record.rb", <<~RUBY
-        ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+        end
       RUBY
 
       app "development"
 
-      assert_equal true, ActiveRecord::ConnectionAdapters::SQLite3Adapter.strict_strings_by_default
+      _ = ActiveRecord::Base
+      assert_true ActiveRecord::ConnectionAdapters::SQLite3Adapter.strict_strings_by_default
 
       Post.lease_connection.create_table :posts
       error = assert_raises(StandardError) do
@@ -3141,7 +3589,7 @@ module ApplicationTests
     test "ActiveSupport::MessageEncryptor.use_authenticated_message_encryption is true by default for new apps" do
       app "development"
 
-      assert_equal true, ActiveSupport::MessageEncryptor.use_authenticated_message_encryption
+      assert_true ActiveSupport::MessageEncryptor.use_authenticated_message_encryption
     end
 
     test "ActiveSupport::MessageEncryptor.use_authenticated_message_encryption is false by default for upgraded apps" do
@@ -3149,7 +3597,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, ActiveSupport::MessageEncryptor.use_authenticated_message_encryption
+      assert_false ActiveSupport::MessageEncryptor.use_authenticated_message_encryption
     end
 
     test "ActiveSupport::MessageEncryptor.use_authenticated_message_encryption can be configured via config.active_support.use_authenticated_message_encryption" do
@@ -3161,7 +3609,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActiveSupport::MessageEncryptor.use_authenticated_message_encryption
+      assert_true ActiveSupport::MessageEncryptor.use_authenticated_message_encryption
     end
 
     test "ActiveSupport::Digest.hash_digest_class is OpenSSL::Digest::SHA256 by default for new apps" do
@@ -3244,52 +3692,103 @@ module ApplicationTests
       assert_not ActiveSupport.parallelize_test_databases
     end
 
-    test "custom serializers should be able to set via config.active_job.custom_serializers in an initializer" do
-      class ::DummySerializer < ActiveJob::Serializers::ObjectSerializer
-        def klass
-          nil
-        end
-      end
-
-      app_file "config/initializers/custom_serializers.rb", <<-RUBY
-      Rails.application.config.active_job.custom_serializers << DummySerializer
-      RUBY
-
-      app "development"
-
-      assert_nothing_raised do
-        ActiveJob::Base
-      end
-
-      assert_includes ActiveJob::Serializers.serializers, DummySerializer.instance
-    end
-
     test "config.active_job.verbose_enqueue_logs defaults to true in development" do
-      build_app
+      restore_default_config
+
       app "development"
 
       assert ActiveJob.verbose_enqueue_logs
     end
 
     test "config.active_job.verbose_enqueue_logs defaults to false in production" do
-      build_app
       app "production"
 
       assert_not ActiveJob.verbose_enqueue_logs
     end
 
-    test "config.active_job.enqueue_after_transaction_commit is deprecated" do
-      app_file "config/initializers/enqueue_after_transaction_commit.rb", <<-RUBY
-      Rails.application.config.active_job.enqueue_after_transaction_commit = true
+    test "config.action_view.erb_implementation defaults to Herb for new apps" do
+      restore_default_config
+
+      app "production"
+
+      assert_equal ActionView::Template::Handlers::ERB::Herb, ActionView::Template::Handlers::ERB.erb_implementation
+    end
+
+    test "config.action_view.erb_implementation is Erubi before the 8.2 defaults" do
+      restore_default_config
+
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+
+      app "production"
+
+      assert_equal ActionView::Template::Handlers::ERB::Erubi, ActionView::Template::Handlers::ERB.erb_implementation
+    end
+
+    test "config.action_view.erb_implementation can be set back to :erubi" do
+      restore_default_config
+
+      app_file "config/initializers/erb_implementation.rb", <<-RUBY
+        Rails.application.config.action_view.erb_implementation = :erubi
       RUBY
 
       app "production"
 
-      assert_nothing_raised do
-        ActiveRecord::Base
-      end
+      assert_equal ActionView::Template::Handlers::ERB::Erubi, ActionView::Template::Handlers::ERB.erb_implementation
+    end
 
-      assert_equal false, ActiveJob::Base.enqueue_after_transaction_commit
+    test "config.action_view.erb_implementation can be set to :herb before the 8.2 defaults" do
+      restore_default_config
+
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app_file "config/initializers/erb_implementation.rb", <<-RUBY
+        Rails.application.config.action_view.erb_implementation = :herb
+      RUBY
+
+      app "production"
+
+      assert_equal ActionView::Template::Handlers::ERB::Herb, ActionView::Template::Handlers::ERB.erb_implementation
+    end
+
+    test "config.active_job.enqueue_after_transaction_commit defaults to true for new apps" do
+      app "production"
+
+      assert ActiveRecord::Base
+      assert_true ActiveJob::Base.enqueue_after_transaction_commit
+    end
+
+    test "config.active_job.enqueue_after_transaction_commit can be set to false for new apps" do
+      app_file "config/initializers/enqueue_after_transaction_commit.rb", <<-RUBY
+        Rails.application.config.active_job.enqueue_after_transaction_commit = false
+      RUBY
+
+      app "production"
+
+      assert ActiveRecord::Base
+      assert_false ActiveJob::Base.enqueue_after_transaction_commit
+    end
+
+    test "config.active_job.enqueue_after_transaction_commit defaults to false for upgraded apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+
+      app "production"
+
+      assert ActiveRecord::Base
+      assert_false ActiveJob::Base.enqueue_after_transaction_commit
+    end
+
+    test "config.active_job.enqueue_after_transaction_commit can be set to true for upgraded apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+
+      app_file "config/initializers/enqueue_after_transaction_commit.rb", <<-RUBY
+        Rails.application.config.active_job.enqueue_after_transaction_commit = true
+      RUBY
+
+      app "production"
+
+      assert ActiveRecord::Base
+      assert_true ActiveJob::Base.enqueue_after_transaction_commit
     end
 
     test "active record job queue is set" do
@@ -3338,7 +3837,7 @@ module ApplicationTests
 
     test "ActionView::Helpers::FormTagHelper.default_enforce_utf8 is false by default" do
       app "development"
-      assert_equal false, ActionView::Helpers::FormTagHelper.default_enforce_utf8
+      assert_false ActionView::Helpers::FormTagHelper.default_enforce_utf8
     end
 
     test "ActionView::Helpers::FormTagHelper.default_enforce_utf8 is true in an upgraded app" do
@@ -3347,7 +3846,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActionView::Helpers::FormTagHelper.default_enforce_utf8
+      assert_true ActionView::Helpers::FormTagHelper.default_enforce_utf8
     end
 
     test "ActionView::Helpers::FormTagHelper.default_enforce_utf8 can be configured via config.action_view.default_enforce_utf8" do
@@ -3359,23 +3858,36 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActionView::Helpers::FormTagHelper.default_enforce_utf8
+      assert_true ActionView::Helpers::FormTagHelper.default_enforce_utf8
     end
 
-    test "ActionView::Helpers::UrlHelper.button_to_generates_button_tag is true by default" do
+    if RUBY_VERSION >= "4.0"
+      test "ActionView::Template::Handlers::ERB.escape_ignore_list is frozen after boot" do
+        app "development"
+
+        escape_ignore_list = on_ractor do
+          ActionView::Template::Handlers::ERB.escape_ignore_list
+        end
+
+        assert_equal(["text/plain"], escape_ignore_list)
+        assert_predicate(escape_ignore_list, :frozen?)
+      end
+    end
+
+    test "ActionView::Helpers::NavigationHelper.button_to_generates_button_tag is true by default" do
       app "development"
-      assert_equal true, ActionView::Helpers::UrlHelper.button_to_generates_button_tag
+      assert_true ActionView::Helpers::NavigationHelper.button_to_generates_button_tag
     end
 
-    test "ActionView::Helpers::UrlHelper.button_to_generates_button_tag is false by default for upgraded apps" do
+    test "ActionView::Helpers::NavigationHelper.button_to_generates_button_tag is false by default for upgraded apps" do
       remove_from_config '.*config\.load_defaults.*\n'
       add_to_config 'config.load_defaults "6.1"'
       app "development"
 
-      assert_equal false, ActionView::Helpers::UrlHelper.button_to_generates_button_tag
+      assert_false ActionView::Helpers::NavigationHelper.button_to_generates_button_tag
     end
 
-    test "ActionView::Helpers::UrlHelper.button_to_generates_button_tag can be configured via config.action_view.button_to_generates_button_tag" do
+    test "ActionView::Helpers::NavigationHelper.button_to_generates_button_tag can be configured via config.action_view.button_to_generates_button_tag" do
       remove_from_config '.*config\.load_defaults.*\n'
 
       app_file "config/initializers/new_framework_defaults_7_0.rb", <<-RUBY
@@ -3384,7 +3896,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActionView::Helpers::UrlHelper.button_to_generates_button_tag
+      assert_true ActionView::Helpers::NavigationHelper.button_to_generates_button_tag
     end
 
     test "ActionView::Helpers::AssetTagHelper.image_loading is nil by default" do
@@ -3423,7 +3935,7 @@ module ApplicationTests
 
     test "ActionView::Helpers::AssetTagHelper.preload_links_header is true by default" do
       app "development"
-      assert_equal true, ActionView::Helpers::AssetTagHelper.preload_links_header
+      assert_true ActionView::Helpers::AssetTagHelper.preload_links_header
     end
 
     test "ActionView::Helpers::AssetTagHelper.preload_links_header is nil by default for upgraded apps" do
@@ -3443,14 +3955,14 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, ActionView::Helpers::AssetTagHelper.preload_links_header
+      assert_false ActionView::Helpers::AssetTagHelper.preload_links_header
     end
 
     test "ActionView::Helpers::AssetTagHelper.apply_stylesheet_media_default is true by default for upgraded apps" do
       remove_from_config '.*config\.load_defaults.*\n'
       app "development"
 
-      assert_equal true, ActionView::Helpers::AssetTagHelper.apply_stylesheet_media_default
+      assert_true ActionView::Helpers::AssetTagHelper.apply_stylesheet_media_default
     end
 
     test "ActionView::Helpers::AssetTagHelper.apply_stylesheet_media_default can be configured via config.action_view.apply_stylesheet_media_default" do
@@ -3462,7 +3974,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, ActionView::Helpers::AssetTagHelper.apply_stylesheet_media_default
+      assert_false ActionView::Helpers::AssetTagHelper.apply_stylesheet_media_default
     end
 
     test "stylesheet_link_tag sets the link header by default" do
@@ -3635,7 +4147,7 @@ module ApplicationTests
       remove_from_config '.*config\.load_defaults.*\n'
       app "development"
 
-      assert_equal false, Rails.application.config.action_dispatch.strict_freshness
+      assert_false Rails.application.config.action_dispatch.strict_freshness
     end
 
     test "Rails.application.config.action_dispatch.strict_freshness can be configured in an initializer" do
@@ -3646,18 +4158,17 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActionDispatch::Http::Cache::Request.strict_freshness
+      assert_true ActionDispatch::Http::Cache::Request.strict_freshness
     end
 
     test "config.action_dispatch.verbose_redirect_logs is true in development" do
-      build_app
+      restore_default_config
       app "development"
 
       assert ActionDispatch.verbose_redirect_logs
     end
 
     test "config.action_dispatch.verbose_redirect_logs is false in production" do
-      build_app
       app "production"
 
       assert_not ActionDispatch.verbose_redirect_logs
@@ -3694,7 +4205,9 @@ module ApplicationTests
     test "Rails.application.config.action_mailer.smtp_settings = nil fallback to ActionMailer::Base.smtp_settings" do
       remove_from_config '.*config\.load_defaults.*\n'
       add_to_config <<-RUBY
-        ActionMailer::Base.smtp_settings = { domain: "example.com" }
+        ActiveSupport.on_load(:action_mailer) do
+          self.smtp_settings = { domain: "example.com" }
+        end
         config.load_defaults "7.0"
       RUBY
 
@@ -3727,7 +4240,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActiveSupport.utc_to_local_returns_utc_offset_times
+      assert_true ActiveSupport.utc_to_local_returns_utc_offset_times
     end
 
     test "ActiveSupport.utc_to_local_returns_utc_offset_times is false in 6.0 defaults" do
@@ -3736,7 +4249,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, ActiveSupport.utc_to_local_returns_utc_offset_times
+      assert_false ActiveSupport.utc_to_local_returns_utc_offset_times
     end
 
     test "ActiveSupport.utc_to_local_returns_utc_offset_times can be configured in an initializer" do
@@ -3749,7 +4262,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, ActiveSupport.utc_to_local_returns_utc_offset_times
+      assert_true ActiveSupport.utc_to_local_returns_utc_offset_times
     end
 
     test "ActiveStorage.queues[:analysis] is :active_storage_analysis by default in 6.0" do
@@ -4050,15 +4563,16 @@ module ApplicationTests
         Rails.application.config.active_record.encryption.primary_key = "dummy_key"
         Rails.application.config.active_record.encryption.previous = [ { key_provider: MyOldKeyProvider.new } ]
 
-        ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
-        ActiveRecord::Migration.verbose = false
-        ActiveRecord::Schema.define(version: 1) do
-          create_table :posts do |t|
-            t.string :content
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+          ActiveRecord::Migration.verbose = false
+          ActiveRecord::Schema.define(version: 1) do
+            create_table :posts do |t|
+              t.string :content
+            end
           end
+          ActiveRecord::Base.schema_cache.add("posts")
         end
-
-        ActiveRecord::Base.schema_cache.add("posts")
       RUBY
 
       app_file "app/models/post.rb", <<-RUBY
@@ -4090,7 +4604,9 @@ module ApplicationTests
         Rails.application.config.active_record.encryption.primary_key = "dummy_key"
         Rails.application.config.active_record.encryption.previous = [ { key_provider: MyOldKeyProvider.new } ]
 
-        ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
+        end
         ActiveRecord::Migration.verbose = false
         ActiveRecord::Schema.define(version: 1) do
           create_table :posts do |t|
@@ -4176,6 +4692,21 @@ module ApplicationTests
       assert_not_includes(output, "rails_direct_uploads")
     end
 
+    test "ActiveStorage.draw_direct_upload_route can be configured via config.active_storage.draw_direct_upload_route" do
+      app_file "config/environments/development.rb", <<-RUBY
+        Rails.application.configure do
+          config.active_storage.draw_direct_upload_route = false
+        end
+      RUBY
+
+      output = rails("routes")
+      assert_not_includes(output, "rails_direct_uploads")
+      assert_includes(output, "rails_service_blob")
+      assert_includes(output, "rails_blob_representation")
+      assert_includes(output, "rails_disk_service")
+      assert_includes(output, "update_rails_disk_service")
+    end
+
     test "ActiveStorage.video_preview_arguments uses the old arguments without Rails 7 defaults" do
       remove_from_config '.*config\.load_defaults.*\n'
 
@@ -4191,6 +4722,65 @@ module ApplicationTests
       assert_equal \
         "-vf 'select=eq(n\\,0)+eq(key\\,1)+gt(scene\\,0.015),loop=loop=-1:size=2,trim=start_frame=1' -frames:v 1 -f image2",
         ActiveStorage.video_preview_arguments
+    end
+
+    test "ActiveStorage.video_preview_input_arguments is empty by default" do
+      app "development"
+
+      assert_equal "", ActiveStorage.video_preview_input_arguments
+    end
+
+    test "ActiveStorage.video_preview_input_arguments can be configured" do
+      add_to_config 'config.active_storage.video_preview_input_arguments = "-codec_whitelist h264"'
+
+      app "development"
+
+      assert_equal "-codec_whitelist h264", ActiveStorage.video_preview_input_arguments
+    end
+
+    test "ActiveStorage.ffprobe_arguments is empty by default" do
+      app "development"
+
+      assert_equal "", ActiveStorage.ffprobe_arguments
+    end
+
+    test "ActiveStorage.ffprobe_arguments can be configured" do
+      add_to_config 'config.active_storage.ffprobe_arguments = "-codec_whitelist h264"'
+
+      app "development"
+
+      assert_equal "-codec_whitelist h264", ActiveStorage.ffprobe_arguments
+    end
+
+    test "ActiveStorage.ffmpeg_allowed_formats restricts ffmpeg to common media formats by default" do
+      app "development"
+
+      assert_equal %w[ mov matroska avi mpeg mpegts flv asf ogg mp3 wav flac aac aiff caf ], ActiveStorage.ffmpeg_allowed_formats
+    end
+
+    test "ActiveStorage.ffmpeg_allowed_formats can be configured" do
+      add_to_config "config.active_storage.ffmpeg_allowed_formats = %w[ mov ]"
+
+      app "development"
+
+      assert_equal %w[ mov ], ActiveStorage.ffmpeg_allowed_formats
+    end
+
+    test "ActiveStorage.ffmpeg_allowed_formats can be extended" do
+      add_to_config "config.active_storage.ffmpeg_allowed_formats += %w[ mxf ]"
+
+      app "development"
+
+      assert_includes ActiveStorage.ffmpeg_allowed_formats, "mov"
+      assert_includes ActiveStorage.ffmpeg_allowed_formats, "mxf"
+    end
+
+    test "ActiveStorage.ffmpeg_allowed_formats can be disabled" do
+      add_to_config "config.active_storage.ffmpeg_allowed_formats = nil"
+
+      app "development"
+
+      assert_nil ActiveStorage.ffmpeg_allowed_formats
     end
 
     test "ActiveStorage.variant_processor uses mini_magick without Rails 7 defaults" do
@@ -4295,7 +4885,7 @@ module ApplicationTests
     test "disable_sandbox is false by default" do
       app "development"
 
-      assert_equal false, Rails.configuration.disable_sandbox
+      assert_false Rails.configuration.disable_sandbox
     end
 
     test "disable_sandbox can be overridden" do
@@ -4310,7 +4900,7 @@ module ApplicationTests
 
     test "rake_eager_load is false by default" do
       app "development"
-      assert_equal false,  Rails.application.config.rake_eager_load
+      assert_false Rails.application.config.rake_eager_load
     end
 
     test "rake_eager_load is set correctly" do
@@ -4321,10 +4911,19 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal true, Rails.application.config.rake_eager_load
+      assert_true Rails.application.config.rake_eager_load
     end
 
-    test "ActiveSupport::Messages::Codec.default_serializer is :json_allow_marshal by default for new apps" do
+    test "ActiveSupport::Messages::Codec.default_serializer is :json by default for new apps" do
+      app "development"
+
+      assert_equal :json, ActiveSupport::Messages::Codec.default_serializer
+    end
+
+    test "ActiveSupport::Messages::Codec.default_serializer is :json_allow_marshal for apps upgraded from 7.1" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "7.1"'
+
       app "development"
 
       assert_equal :json_allow_marshal, ActiveSupport::Messages::Codec.default_serializer
@@ -4379,13 +4978,13 @@ module ApplicationTests
     test "unknown_asset_fallback is false by default" do
       app "development"
 
-      assert_equal false, Rails.application.config.assets.unknown_asset_fallback
+      assert_false Rails.application.config.assets.unknown_asset_fallback
     end
 
     test "action_dispatch.log_rescued_responses is true by default" do
       app "development"
 
-      assert_equal true, Rails.application.env_config["action_dispatch.log_rescued_responses"]
+      assert_true Rails.application.env_config["action_dispatch.log_rescued_responses"]
     end
 
     test "action_dispatch.log_rescued_responses can be configured" do
@@ -4395,7 +4994,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, Rails.application.env_config["action_dispatch.log_rescued_responses"]
+      assert_false Rails.application.env_config["action_dispatch.log_rescued_responses"]
     end
 
     test "app starts with LocalCache middleware" do
@@ -4517,7 +5116,7 @@ module ApplicationTests
       assert_predicate Rails.application.deprecators.each, :any?
 
       Rails.application.deprecators.each do |deprecator|
-        assert_equal true, deprecator.silenced
+        assert_true deprecator.silenced
         assert_equal [ActiveSupport::Deprecation::DEFAULT_BEHAVIORS[:silence]], deprecator.behavior
         assert_equal [ActiveSupport::Deprecation::DEFAULT_BEHAVIORS[:silence]], deprecator.disallowed_behavior
       end
@@ -4565,7 +5164,7 @@ module ApplicationTests
     test "ActionController::Base.raise_on_missing_callback_actions is false by default for production" do
       app "production"
 
-      assert_equal false, ActionController::Base.raise_on_missing_callback_actions
+      assert_false ActionController::Base.raise_on_missing_callback_actions
     end
 
     test "ActionController::Base.raise_on_missing_callback_actions is false by default for upgraded apps" do
@@ -4573,7 +5172,7 @@ module ApplicationTests
 
       app "development"
 
-      assert_equal false, ActionController::Base.raise_on_missing_callback_actions
+      assert_false ActionController::Base.raise_on_missing_callback_actions
     end
 
     test "ActionController::Base.raise_on_missing_callback_actions can be configured in the new framework defaults" do
@@ -4585,7 +5184,7 @@ module ApplicationTests
 
       app "production"
 
-      assert_equal true, ActionController::Base.raise_on_missing_callback_actions
+      assert_true ActionController::Base.raise_on_missing_callback_actions
     end
 
     test "isolation_level is :thread by default" do
@@ -4653,7 +5252,7 @@ module ApplicationTests
       add_to_config 'config.load_defaults "7.0"'
       app "development"
 
-      assert_equal false, ActiveSupport::Cache::Store.raise_on_invalid_cache_expiration_time
+      assert_false ActiveSupport::Cache::Store.raise_on_invalid_cache_expiration_time
     end
 
     test "raise_on_invalid_cache_expiration_time is true with 7.1 defaults" do
@@ -4661,7 +5260,7 @@ module ApplicationTests
       add_to_config 'config.load_defaults "7.1"'
       app "development"
 
-      assert_equal true, ActiveSupport::Cache::Store.raise_on_invalid_cache_expiration_time
+      assert_true ActiveSupport::Cache::Store.raise_on_invalid_cache_expiration_time
     end
 
     test "raise_on_invalid_cache_expiration_time can be set via new framework defaults" do
@@ -4672,7 +5271,34 @@ module ApplicationTests
       RUBY
       app "development"
 
-      assert_equal true, ActiveSupport::Cache::Store.raise_on_invalid_cache_expiration_time
+      assert_true ActiveSupport::Cache::Store.raise_on_invalid_cache_expiration_time
+    end
+
+    test "raise_on_invalid_time_zone_parse is false with 8.1 defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app "development"
+
+      assert_false ActiveSupport.raise_on_invalid_time_zone_parse
+    end
+
+    test "raise_on_invalid_time_zone_parse is true with 8.2 defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.2"'
+      app "development"
+
+      assert_true ActiveSupport.raise_on_invalid_time_zone_parse
+    end
+
+    test "raise_on_invalid_time_zone_parse can be set via new framework defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        ActiveSupport.raise_on_invalid_time_zone_parse = true
+      RUBY
+      app "development"
+
+      assert_true ActiveSupport.raise_on_invalid_time_zone_parse
     end
 
     test "adds a time zone aware type if using PostgreSQL" do
@@ -4724,7 +5350,7 @@ module ApplicationTests
       add_to_config "config.i18n.raise_on_missing_translations = true"
       app "development"
 
-      assert_equal true, Rails.application.config.i18n.raise_on_missing_translations
+      assert_true Rails.application.config.i18n.raise_on_missing_translations
 
       assert_raise(I18n::MissingTranslationData) do
         I18n.t("translations.missing")
@@ -4735,7 +5361,7 @@ module ApplicationTests
       add_to_config "config.i18n.raise_on_missing_translations = false"
       app "development"
 
-      assert_equal false, Rails.application.config.i18n.raise_on_missing_translations
+      assert_false Rails.application.config.i18n.raise_on_missing_translations
 
       assert_nothing_raised do
         I18n.t("translations.missing")
@@ -4755,7 +5381,7 @@ module ApplicationTests
       RUBY
       app "development"
 
-      assert_equal true, Rails.application.config.i18n.raise_on_missing_translations
+      assert_true Rails.application.config.i18n.raise_on_missing_translations
 
       assert_equal "handled I18n::MissingTranslation", I18n.t("translations.missing")
       assert_raise(I18n::InvalidLocale) do
@@ -4776,7 +5402,7 @@ module ApplicationTests
       RUBY
       app "development"
 
-      assert_equal false, Rails.application.config.i18n.raise_on_missing_translations
+      assert_false Rails.application.config.i18n.raise_on_missing_translations
 
       assert_equal "handled I18n::MissingTranslation", I18n.t("translations.missing")
       assert_raise(I18n::InvalidLocale) do
@@ -4812,10 +5438,85 @@ module ApplicationTests
       end
     end
 
+    test "association_scope_keeps_owner_conditions is true in new apps" do
+      app "development"
+
+      assert_true ActiveRecord.association_scope_keeps_owner_conditions
+    end
+
+    test "association_scope_keeps_owner_conditions is false in upgrading apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app "development"
+
+      assert_false ActiveRecord.association_scope_keeps_owner_conditions
+    end
+
+    test "association_scope_keeps_owner_conditions can be set via framework defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        Rails.application.config.active_record.association_scope_keeps_owner_conditions = true
+      RUBY
+      app "development"
+
+      assert_true ActiveRecord.association_scope_keeps_owner_conditions
+    end
+
+    test "association_scope_keeps_sti_type_condition is true in new apps" do
+      app "development"
+
+      assert_true ActiveRecord.association_scope_keeps_sti_type_condition
+    end
+
+    test "association_scope_keeps_sti_type_condition is false in upgrading apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app "development"
+
+      assert_false ActiveRecord.association_scope_keeps_sti_type_condition
+    end
+
+    test "association_scope_keeps_sti_type_condition can be set via framework defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        Rails.application.config.active_record.association_scope_keeps_sti_type_condition = true
+      RUBY
+      app "development"
+
+      assert_true ActiveRecord.association_scope_keeps_sti_type_condition
+    end
+
+    test "enum_array_uses_column_type is true in new apps" do
+      app "development"
+
+      assert_true ActiveRecord.enum_array_uses_column_type
+    end
+
+    test "enum_array_uses_column_type is false in upgrading apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app "development"
+
+      assert_false ActiveRecord.enum_array_uses_column_type
+    end
+
+    test "enum_array_uses_column_type can be set via framework defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        Rails.application.config.active_record.enum_array_uses_column_type = true
+      RUBY
+      app "development"
+
+      assert_true ActiveRecord.enum_array_uses_column_type
+    end
+
     test "run_after_transaction_callbacks_in_order_defined is true in new apps" do
       app "development"
 
-      assert_equal true, ActiveRecord.run_after_transaction_callbacks_in_order_defined
+      assert_true ActiveRecord.run_after_transaction_callbacks_in_order_defined
     end
 
     test "run_after_transaction_callbacks_in_order_defined is false in upgrading apps" do
@@ -4823,7 +5524,7 @@ module ApplicationTests
       add_to_config 'config.load_defaults "7.0"'
       app "development"
 
-      assert_equal false, ActiveRecord.run_after_transaction_callbacks_in_order_defined
+      assert_false ActiveRecord.run_after_transaction_callbacks_in_order_defined
     end
 
     test "run_after_transaction_callbacks_in_order_defined can be set via framework defaults" do
@@ -4834,21 +5535,23 @@ module ApplicationTests
       RUBY
       app "development"
 
-      assert_equal true, ActiveRecord.run_after_transaction_callbacks_in_order_defined
+      assert_true ActiveRecord.run_after_transaction_callbacks_in_order_defined
     end
 
     test "run_after_transaction_callbacks_in_order_defined can be set via framework defaults even if Active Record was previously loaded" do
       remove_from_config '.*config\.load_defaults.*\n'
       add_to_config 'config.load_defaults "7.0"'
       app_file "config/initializers/01_configure_database.rb", <<-RUBY
-        ActiveRecord::Base.connected?
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord::Base.connected?
+        end
       RUBY
       app_file "config/initializers/new_framework_defaults_7_1.rb", <<-RUBY
         Rails.application.config.active_record.run_after_transaction_callbacks_in_order_defined = true
       RUBY
       app "development"
 
-      assert_equal true, ActiveRecord.run_after_transaction_callbacks_in_order_defined
+      assert_true ActiveRecord.run_after_transaction_callbacks_in_order_defined
     end
 
     test "raises if configuration tries to assign to an actual method" do
@@ -4896,6 +5599,8 @@ module ApplicationTests
     test "Action Text uses the best supported safe list sanitizer in new apps" do
       app "development"
 
+      require "action_view/base"
+
       assert_kind_of(
         Rails::HTML::Sanitizer.best_supported_vendor.safe_list_sanitizer,
         ActionText::ContentHelper.sanitizer,
@@ -4915,7 +5620,10 @@ module ApplicationTests
 
     test "Action Text uses the specified vendor's safe list sanitizer" do
       add_to_config "config.action_text.sanitizer_vendor = ::MySanitizerVendor"
+
       app "development"
+
+      require "action_view/base"
 
       assert_kind_of(
         ::MySafeListSanitizer,
@@ -5110,6 +5818,41 @@ module ApplicationTests
       assert_equal 5, Regexp.timeout
     end
 
+    test "config.zjit is false by default" do
+      app "development"
+      assert_false Rails.application.config.zjit
+    end
+
+    test "config.zjit enables ZJIT instead of YJIT, and YJIT on a Ruby without ZJIT" do
+      yjit_enabled_at_boot = defined?(RubyVM::YJIT.enabled?) && RubyVM::YJIT.enabled?
+
+      add_to_config "config.yjit = true"
+      add_to_config "config.zjit = true"
+      silence_warnings { app "development" }
+
+      if defined?(RubyVM::ZJIT.enable) && !yjit_enabled_at_boot
+        assert_predicate RubyVM::ZJIT, :enabled?
+        assert_not RubyVM::YJIT.enabled? if defined?(RubyVM::YJIT)
+      elsif defined?(RubyVM::YJIT.enable)
+        assert_predicate RubyVM::YJIT, :enabled?
+        assert_not RubyVM::ZJIT.enabled? if defined?(RubyVM::ZJIT)
+      end
+    end
+
+    test "config.yjit and config.zjit leave the JIT already enabled alone" do
+      if defined?(RubyVM::ZJIT.enabled?) && RubyVM::ZJIT.enabled? && defined?(RubyVM::YJIT.enable)
+        add_to_config "config.yjit = true"
+      elsif defined?(RubyVM::YJIT.enabled?) && RubyVM::YJIT.enabled? && defined?(RubyVM::ZJIT.enable)
+        add_to_config "config.zjit = true"
+      else
+        force_skip "requires a JIT enabled before boot and another one available"
+      end
+
+      _, err = capture_io { app "development" }
+
+      assert_no_match(/Only one JIT can be enabled/, err)
+    end
+
     test "action_controller.logger defaults to Rails.logger" do
       restore_default_config
       add_to_config "config.logger = Logger.new(STDOUT, level: Logger::INFO)"
@@ -5150,11 +5893,127 @@ module ApplicationTests
       end
 
 
-      assert_equal false, Rails.application.config.action_controller.logger
+      assert_false Rails.application.config.action_controller.logger
       assert_not output.include?("Processing by Rails::WelcomeController#index as HTML")
     end
 
+    test "ActionController::Live excludes query cache state by default" do
+      app_file "app/controllers/posts_controller.rb", <<~RUBY
+        class PostsController < ActionController::Base
+          include ActionController::Live
+
+          def index
+            keys = [:active_record_query_cache_enabled, :active_record_used_pools, :custom_key]
+            render plain: keys.select { |key| ActiveSupport::IsolatedExecutionState[key] }.inspect
+          end
+        end
+      RUBY
+
+      add_to_config <<~RUBY
+        routes.prepend do
+          resources :posts
+        end
+      RUBY
+
+      app "development"
+      ActiveRecord::ConnectionAdapters::ConnectionPool.used_pools!
+      ActiveSupport::IsolatedExecutionState[:custom_key] = true
+
+      get "/posts"
+      assert_equal "[:custom_key]", last_response.body
+    end
+
+    test "ActionController::Live excludes query cache state with custom live_streaming_excluded_keys" do
+      app_file "app/controllers/posts_controller.rb", <<~RUBY
+        class PostsController < ActionController::Base
+          include ActionController::Live
+
+          def index
+            keys = [:active_record_query_cache_enabled, :active_record_used_pools, :custom_key]
+            render plain: keys.select { |key| ActiveSupport::IsolatedExecutionState[key] }.inspect
+          end
+        end
+      RUBY
+
+      add_to_config <<~RUBY
+        routes.prepend do
+          resources :posts
+        end
+        config.action_controller.live_streaming_excluded_keys = [:custom_key]
+      RUBY
+
+      app "development"
+      ActiveRecord::ConnectionAdapters::ConnectionPool.used_pools!
+      ActiveSupport::IsolatedExecutionState[:custom_key] = true
+
+      get "/posts"
+      assert_equal "[]", last_response.body
+
+      PostsController.with(live_streaming_excluded_keys: []) do
+        get "/posts"
+        assert_equal "[:custom_key]", last_response.body
+      end
+    end
+
+    test "ActiveRecord configuration lists can be appended to after boot" do
+      app_file "config/initializers/append_to_active_record_config.rb", <<~RUBY
+        module AppendedQueryTransformer
+          def self.call(sql, _connection) = sql
+        end
+
+        ActiveSupport.on_load(:active_record) do
+          ActiveRecord.schema_ignored_tables << "from_initializer"
+          ActiveRecord.query_transformers << AppendedQueryTransformer
+        end
+
+        Rails.application.config.after_initialize do
+          ActiveSupport.on_load(:active_record) do
+            ActiveRecord.schema_ignored_tables << "from_after_initialize"
+          end
+        end
+      RUBY
+
+      app "development"
+
+      assert ActiveRecord.autoload?(:Base), "expected Active Record to load after boot"
+
+      require "active_record/base"
+      ActiveRecord.schema_ignored_tables << "after_boot"
+
+      assert_equal %w[ from_initializer from_after_initialize after_boot ], ActiveRecord.schema_ignored_tables
+      assert_includes ActiveRecord.query_transformers, AppendedQueryTransformer
+    end
+
+    test "ActionDispatch configuration is not frozen after boot" do
+      app "development"
+
+      assert_not_predicate ActionDispatch::ExceptionWrapper.rescue_responses, :frozen?
+      assert_not_predicate ActionDispatch::ExceptionWrapper.rescue_templates, :frozen?
+      assert_not_predicate ActionDispatch::ExceptionWrapper.wrapper_exceptions, :frozen?
+      assert_not_predicate ActionDispatch::ExceptionWrapper.silent_exceptions, :frozen?
+    end
+
+    test "ActiveRecord time zone configuration is not frozen after boot" do
+      app "development"
+
+      require "active_record/base"
+
+      assert_not_predicate ActiveRecord::Base.time_zone_aware_types, :frozen?
+      assert_not_predicate ActiveRecord::Base.skip_time_zone_conversion_for_attributes, :frozen?
+    end
+
     private
+      def with_umask(umask)
+        old_umask = File.umask(umask)
+        yield
+      ensure
+        File.umask(old_umask)
+      end
+
+      def local_secret_file_mode
+        File.stat(app_path("tmp/local_secret.txt")).mode & 0o777
+      end
+
       def set_custom_config(contents, config_source = "custom".inspect)
         app_file "config/custom.yml", contents
 

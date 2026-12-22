@@ -10,7 +10,7 @@ class DatabaseConfigurationsTest < ActiveRecord::TestCase
 
       ActiveRecord::Base.configurations = config
 
-      assert_predicate ActiveRecord::Base.configurations, :empty?
+      assert_true ActiveRecord::Base.configurations.empty?
       assert_predicate ActiveRecord::Base.configurations, :blank?
     ensure
       ActiveRecord::Base.configurations = old_config

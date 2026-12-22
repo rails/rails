@@ -87,7 +87,7 @@ module FailureSafetyBehavior
     @cache.write(key, SecureRandom.alphanumeric)
 
     emulating_unavailability do |cache|
-      assert_equal false, cache.delete(key)
+      assert_false cache.delete(key)
     end
   end
 
@@ -109,7 +109,7 @@ module FailureSafetyBehavior
     @cache.write(key, SecureRandom.alphanumeric)
 
     emulating_unavailability do |cache|
-      assert_not cache.exist?(key)
+      assert_false cache.exist?(key)
     end
   end
 
@@ -128,6 +128,24 @@ module FailureSafetyBehavior
 
     emulating_unavailability do |cache|
       assert_nil cache.decrement(key)
+    end
+  end
+
+  def test_increment_multi_failure_returns_nil_values
+    key = SecureRandom.uuid
+    @cache.write(key, 1, raw: true)
+
+    emulating_unavailability do |cache|
+      assert_equal({ key => nil, "missing" => nil }, cache.increment_multi(key => 1, "missing" => 1))
+    end
+  end
+
+  def test_decrement_multi_failure_returns_nil_values
+    key = SecureRandom.uuid
+    @cache.write(key, 1, raw: true)
+
+    emulating_unavailability do |cache|
+      assert_equal({ key => nil, "missing" => nil }, cache.decrement_multi(key => 1, "missing" => 1))
     end
   end
 

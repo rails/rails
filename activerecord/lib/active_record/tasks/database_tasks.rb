@@ -6,7 +6,8 @@ module ActiveRecord
   module Tasks # :nodoc:
     class DatabaseNotSupported < StandardError; end # :nodoc:
 
-    # = Active Record \DatabaseTasks
+    # Active Record \DatabaseTasks
+    # ============================
     #
     # ActiveRecord::Tasks::DatabaseTasks is a utility class, which encapsulates
     # logic behind common tasks used to manage database and migrations.
@@ -21,32 +22,37 @@ module ActiveRecord
     #
     # The possible config values are:
     #
-    # * +env+: current environment (like Rails.env).
-    # * +database_configuration+: configuration of your databases (as in +config/database.yml+).
-    # * +db_dir+: your +db+ directory.
-    # * +fixtures_path+: a path to fixtures directory.
-    # * +migrations_paths+: a list of paths to directories with migrations.
-    # * +seed_loader+: an object which will load seeds, it needs to respond to the +load_seed+ method.
-    # * +root+: a path to the root of the application.
+    # * `env`: current environment (like Rails.env).
+    # * `database_configuration`: configuration of your databases (as in `config/database.yml`).
+    # * `db_dir`: your `db` directory.
+    # * `fixtures_path`: a path to fixtures directory.
+    # * `migrations_paths`: a list of paths to directories with migrations.
+    # * `seed_loader`: an object which will load seeds, it needs to respond to the `load_seed` method.
+    # * `root`: a path to the root of the application.
     #
     # Example usage of DatabaseTasks outside \Rails could look as such:
     #
-    #   include ActiveRecord::Tasks
-    #   DatabaseTasks.database_configuration = YAML.load_file('my_database_config.yml')
-    #   DatabaseTasks.db_dir = 'db'
-    #   # other settings...
+    # ```
+    # include ActiveRecord::Tasks
+    # DatabaseTasks.database_configuration = YAML.load_file('my_database_config.yml')
+    # DatabaseTasks.db_dir = 'db'
+    # # other settings...
     #
-    #   DatabaseTasks.create_current('production')
+    # DatabaseTasks.create_current('production')
+    # ```
     module DatabaseTasks
       ##
       # :singleton-method:
       # Extra flags passed to database CLI tool (mysqldump/pg_dump) when calling db:schema:dump
       # It can be used as a string/array (the typical case) or a hash (when you use multiple adapters)
       # Example:
-      #   ActiveRecord::Tasks::DatabaseTasks.structure_dump_flags = {
-      #     mysql2: ['--no-defaults', '--skip-add-drop-table'],
-      #     postgresql: '--no-tablespaces'
-      #   }
+      #
+      # ```
+      # ActiveRecord::Tasks::DatabaseTasks.structure_dump_flags = {
+      #   mysql2: ['--no-defaults', '--skip-add-drop-table'],
+      #   postgresql: '--no-tablespaces'
+      # }
+      # ```
       mattr_accessor :structure_dump_flags, instance_accessor: false
 
       ##
@@ -55,18 +61,54 @@ module ActiveRecord
       # It can be used as a string/array (the typical case) or a hash (when you use multiple adapters)
       mattr_accessor :structure_load_flags, instance_accessor: false
 
+      ##
+      # :singleton-method:
+      # The command-line client that db:schema:dump and db:schema:load run for a MySQL or
+      # MariaDB database when the schema format is `:sql`.
+      #
+      # By default the dump runs `mariadb-dump` when it is on the `PATH` and `mysqldump`
+      # otherwise, and the load runs `mariadb` when it is on the `PATH` and `mysql` otherwise.
+      # Set it to `:mysql` to always run `mysqldump` and `mysql`, or to `:mariadb` to always
+      # run `mariadb-dump` and `mariadb`.
+      #
+      # ```
+      # ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client = :mysql
+      # ```
+      mattr_accessor :mysql_structure_client, instance_accessor: false
+
       extend self
 
       attr_writer :db_dir, :migrations_paths, :fixtures_path, :root, :env, :seed_loader
       attr_accessor :database_configuration
 
-      LOCAL_HOSTS = ["127.0.0.1", "localhost"]
+      LOCAL_HOSTS = ["127.0.0.1", "localhost"].freeze
 
       def check_protected_environments!(environment = env)
         return if ENV["DISABLE_DATABASE_ENVIRONMENT_CHECK"]
 
         configs_for(env_name: environment).each do |db_config|
-          database_adapter_for(db_config).check_current_protected_environment!(db_config, migration_class)
+          check_protected_database!(db_config)
+        end
+      end
+
+      def check_additional_protected_environments!(scope, name: nil) # :nodoc:
+        return if ENV["DISABLE_DATABASE_ENVIRONMENT_CHECK"]
+
+        configs = case scope
+        when :current
+          enum_for(:each_current_configuration, env)
+        when :local
+          enum_for(:each_local_configuration, warn: false)
+        when :test
+          Array(configs_for(env_name: "test", name: name))
+        end
+
+        configs.each do |db_config|
+          # The db:check_protected_environments prerequisite already checked the current environment.
+          next if db_config.env_name == env
+          next if block_given? && !yield(db_config)
+
+          check_protected_database!(db_config, expected_environment: db_config.env_name)
         end
       end
 
@@ -225,9 +267,16 @@ module ActiveRecord
         each_current_configuration(environment) { |db_config| drop(db_config) }
       end
 
+      def empty_all_tables(db_config)
+        with_temporary_connection(db_config) do |conn|
+          conn.empty_all_tables
+        end
+      end
+      private :empty_all_tables
+
       def truncate_tables(db_config)
         with_temporary_connection(db_config) do |conn|
-          conn.truncate_tables(*conn.tables)
+          conn.truncate_tables(*conn.tables_to_truncate)
         end
       end
       private :truncate_tables
@@ -393,19 +442,19 @@ module ActiveRecord
         Migration.verbose = verbose_was
       end
 
-      def schema_up_to_date?(configuration, _ = nil, file = nil)
+      def schema_up_to_date?(configuration, _ = nil, file = nil, pool: nil)
         db_config = resolve_configuration(configuration)
 
         file ||= schema_dump_path(db_config)
 
         return true unless file && File.exist?(file)
 
-        with_temporary_pool(db_config) do |pool|
-          internal_metadata = pool.internal_metadata
-          return false unless internal_metadata.enabled?
-          return false unless internal_metadata.table_exists?
-
-          internal_metadata[:schema_sha1] == schema_sha1(file)
+        if pool
+          check_schema_sha1(pool, file)
+        else
+          with_temporary_pool(db_config) do |pool|
+            check_schema_sha1(pool, file)
+          end
         end
       end
 
@@ -414,9 +463,9 @@ module ActiveRecord
 
         check_schema_file(file) if file
 
-        with_temporary_pool(db_config, clobber: true) do
-          if schema_up_to_date?(db_config, nil, file)
-            truncate_tables(db_config) unless ENV["SKIP_TEST_DATABASE_TRUNCATE"]
+        with_temporary_pool(db_config, clobber: true) do |pool|
+          if schema_up_to_date?(db_config, nil, file, pool: pool)
+            empty_all_tables(db_config)
           else
             purge(db_config)
             load_schema(db_config, db_config.schema_format, file)
@@ -441,7 +490,7 @@ module ActiveRecord
       end
 
       def dump_schema(db_config, format = db_config.schema_format) # :nodoc:
-        return unless db_config.schema_dump
+        return unless db_config.schema_dump(format)
 
         require "active_record/schema_dumper"
         filename = schema_dump_path(db_config, format)
@@ -474,7 +523,7 @@ module ActiveRecord
         filename = db_config.schema_dump(format)
         return unless filename
 
-        if File.dirname(filename) == ActiveRecord::Tasks::DatabaseTasks.db_dir
+        if Pathname.new(filename).absolute? || File.dirname(filename) == ActiveRecord::Tasks::DatabaseTasks.db_dir
           filename
         else
           File.join(ActiveRecord::Tasks::DatabaseTasks.db_dir, filename)
@@ -515,8 +564,11 @@ module ActiveRecord
 
       # Dumps the schema cache in YAML format for the connection into the file
       #
-      # ==== Examples
-      #   ActiveRecord::Tasks::DatabaseTasks.dump_schema_cache(ActiveRecord::Base.lease_connection, "tmp/schema_dump.yaml")
+      # #### Examples
+      #
+      # ```
+      # ActiveRecord::Tasks::DatabaseTasks.dump_schema_cache(ActiveRecord::Base.lease_connection, "tmp/schema_dump.yaml")
+      # ```
       def dump_schema_cache(conn_or_pool, filename)
         conn_or_pool.schema_cache.dump_to(filename)
       end
@@ -555,6 +607,14 @@ module ActiveRecord
       end
 
       private
+        def check_schema_sha1(pool, file)
+          internal_metadata = pool.internal_metadata
+          return false unless internal_metadata.enabled?
+          return false unless internal_metadata.table_exists?
+
+          internal_metadata[:schema_sha1] == schema_sha1(file)
+        end
+
         def with_temporary_pool(db_config, clobber: false)
           original_db_config = migration_class.connection_db_config
           pool = migration_class.connection_handler.establish_connection(db_config, clobber: clobber)
@@ -611,16 +671,20 @@ module ActiveRecord
           environments.each(&block)
         end
 
-        def each_local_configuration
+        def each_local_configuration(warn: true)
           configs_for.each do |db_config|
             next unless db_config.database
 
             if local_database?(db_config)
               yield db_config
-            else
+            elsif warn
               $stderr.puts "This task only modifies local databases. #{db_config.database} is on a remote host."
             end
           end
+        end
+
+        def check_protected_database!(db_config, **options)
+          database_adapter_for(db_config).check_current_protected_environment!(db_config, migration_class, **options)
         end
 
         def local_database?(db_config)

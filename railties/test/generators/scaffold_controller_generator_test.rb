@@ -137,6 +137,39 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
     assert_no_file "app/views/layouts/users.html.erb"
   end
 
+  def test_record_partial_for_a_different_model
+    args = ["Admin::Account", "--model-name=Billing::User"]
+    run_generator args
+
+    assert_file "app/views/admin/billing/users/_user.html.erb", /dom_id user/
+    assert_no_file "app/views/admin/accounts/_user.html.erb"
+    assert_file "app/views/admin/accounts/show.html.erb", /render @billing_user/
+
+    run_generator args, behavior: :revoke
+    assert_file "app/views/admin/billing/users/_user.html.erb"
+    assert_no_file "app/views/admin/accounts/show.html.erb"
+  end
+
+  def test_shared_record_partial_survives_generation_and_revocation
+    path = "app/views/users/_user.erb"
+    FileUtils.mkdir_p(File.join(destination_root, "app/views/users"))
+    File.write(File.join(destination_root, path), "existing")
+    args = ["Account", "--model-name=User", "--force"]
+    run_generator args
+    assert_file path, "existing"
+    assert_no_file "app/views/users/_user.html.erb"
+
+    run_generator args, behavior: :revoke
+    assert_file path, "existing"
+  end
+
+  def test_model_partial_without_controller_namespace_prefix
+    ActionView::Base.with(prefix_partial_path_with_controller_namespace: false) do
+      run_generator ["Admin::Account", "--model-name=User"]
+      assert_file "app/views/users/_user.html.erb", /dom_id user/
+    end
+  end
+
   def test_index_page_have_notice
     run_generator
 
@@ -335,6 +368,62 @@ class ScaffoldControllerGeneratorTest < Rails::Generators::TestCase
     assert_no_file "app/views/users/show.html.erb"
     assert_no_file "app/views/users/new.html.erb"
     assert_no_file "app/views/users/_form.html.erb"
+  end
+
+  def test_model_name_option_without_namespace
+    run_generator ["Account", "--model-name=User"]
+
+    assert_file "config/routes.rb", /^  resources :accounts, as: :users$/
+    assert_file "app/controllers/accounts_controller.rb" do |content|
+      assert_match "# GET /accounts", content
+      assert_instance_method :create, content do |m|
+        assert_match("redirect_to @user", m)
+      end
+    end
+
+    assert_file "app/views/accounts/index.html.erb" do |content|
+      assert_match %{"Show this user", user}, content
+      assert_match %{"New user", new_user_path}, content
+    end
+
+    assert_file "app/views/accounts/show.html.erb" do |content|
+      assert_match %{"Edit this user", edit_user_path(@user)}, content
+      assert_match %{"Back to users", users_path}, content
+      assert_match %{"Destroy this user", @user}, content
+    end
+
+    assert_file "app/views/accounts/_form.html.erb" do |content|
+      assert_match %{model: user}, content
+    end
+
+    assert_file "test/controllers/accounts_controller_test.rb" do |content|
+      assert_match " users_url", content
+      assert_match " new_user_url", content
+      assert_match " edit_user_url", content
+      assert_match " user_url(@user)", content
+    end
+  end
+
+  def test_namespaced_controller_and_model_route
+    args = ["Admin::Account", "--model-name=Billing::User", "--api"]
+    run_generator args
+
+    assert_file "config/routes.rb", /^  namespace :admin do\n    resources :accounts, as: :billing_users\n  end$/
+    assert_file "app/controllers/admin/accounts_controller.rb", %r{# GET /admin/accounts$}
+    assert_file "test/controllers/admin/accounts_controller_test.rb", /admin_billing_users_url/
+
+    run_generator args, behavior: :revoke
+    assert_file("config/routes.rb") { |routes| assert_no_match(/resources :accounts|namespace :admin/, routes) }
+  end
+
+  def test_api_only_model_name_option
+    run_generator ["Admin::User", "--model-name=User", "--api"]
+
+    assert_file "app/controllers/admin/users_controller.rb" do |content|
+      assert_instance_method :create, content do |m|
+        assert_match("render json: @user, status: :created, location: [:admin, @user]", m)
+      end
+    end
   end
 
   def test_api_controller_tests

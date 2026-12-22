@@ -90,6 +90,63 @@ module ActiveSupport
         assert subsequent_lock_acquired
       end
 
+      def test_synchronize_keeps_the_callers_interrupt_mask
+        steps = []
+
+        error = assert_raises(RuntimeError) do
+          Thread.handle_interrupt(Exception => :never) do
+            @monitor.synchronize do
+              Thread.current.raise(RuntimeError, "interrupt")
+              steps << :block
+            end
+            steps << :after_synchronize
+          end
+        end
+
+        assert_equal "interrupt", error.message
+        assert_equal [:block, :after_synchronize], steps
+      end
+
+      def test_synchronize_releases_the_lock_when_interrupted_in_the_block
+        entered = Concurrent::CountDownLatch.new
+
+        thread = Thread.new do
+          Thread.current.report_on_exception = false
+          @monitor.synchronize do
+            entered.count_down
+            sleep
+          end
+        end
+
+        entered.wait
+        thread.raise(RuntimeError, "interrupt")
+        assert_raises(RuntimeError) { thread.join }
+
+        assert_equal :ok, Thread.new { @monitor.synchronize { :ok } }.value
+      end
+
+      def test_synchronize_releases_the_lock_when_interrupted_before_exiting
+        calls = 0
+        trace = TracePoint.new(:c_call) do |tp|
+          if tp.method_id == :handle_interrupt && (calls += 1) == 1
+            tp.disable
+            Thread.current.raise(RuntimeError, "exit interrupt")
+          end
+        end
+
+        error = assert_raises(RuntimeError) do
+          @monitor.synchronize do
+            trace.enable(target_thread: Thread.current)
+          end
+        end
+
+        assert_equal "exit interrupt", error.message
+        assert_equal 1, calls
+        assert Thread.new { @monitor.synchronize { } }.join(1), "monitor was left held"
+      ensure
+        trace&.disable
+      end
+
       def test_thread_error_on_wrong_thread_unlock
         @monitor.synchronize do
           thread = Thread.new do

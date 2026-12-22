@@ -121,5 +121,83 @@ if ActiveRecord::Base.lease_connection.supports_virtual_columns?
       fixtures = ActiveRecord::FixtureSet.create_fixtures(FIXTURES_ROOT, :virtual_columns).first
       assert_equal 2, fixtures.size
     end
+
+    def test_stored_columns_are_deserialized_on_update
+      @connection.change_table :virtual_columns do |t|
+        t.jsonb :data
+        t.virtual :metadata, type: :jsonb, as: "data - 'hex'", stored: true
+        t.virtual :payload, type: :binary, as: "decode(data->>'hex', 'hex')", stored: true
+      end
+      VirtualColumn.reset_column_information
+
+      record = VirtualColumn.create!(data: { "version" => 1, "hex" => "01" })
+      record.update!(data: { "version" => 2, "hex" => "ff" })
+
+      assert_equal({ "version" => 2 }, record.metadata)
+      assert_equal "\xFF".b, record.payload
+      assert_not_predicate record, :changed?
+    end
+
+    def test_stored_column_is_refreshed_on_update_with_optimistic_locking
+      with_locked_virtual_columns do |model|
+        record = model.create!(amount: 1)
+        assert_equal 2, record.doubled_amount
+
+        record.update!(amount: 5)
+        assert_equal 10, record.doubled_amount
+        assert_equal 1, record.lock_version
+      end
+    end
+
+    def test_stored_column_is_not_refreshed_on_stale_update_with_optimistic_locking
+      with_locked_virtual_columns do |model|
+        record = model.create!(amount: 1)
+        stale = model.find(record.id)
+        record.update!(amount: 5)
+
+        assert_raises(ActiveRecord::StaleObjectError) { stale.update!(amount: 10) }
+        assert_equal 0, stale.lock_version
+        assert_equal 2, stale.doubled_amount
+        assert_equal 10, model.find(record.id).doubled_amount
+      end
+    end
+
+    def test_virtual_column_does_not_deduplicate_with_regular_column
+      @connection.create_table :regular_columns, force: true do |t|
+        t.string :name
+      end
+
+      regular_model = Class.new(ActiveRecord::Base) { self.table_name = "regular_columns" }
+
+      # Ensure deduplication has seen the virtual column first
+      VirtualColumn.columns_hash
+
+      regular_col = regular_model.columns_hash["name"]
+      virtual_col = VirtualColumn.columns_hash["upper_name"]
+
+      assert_predicate virtual_col, :virtual?
+      assert_not_predicate regular_col, :virtual?
+      assert_not_equal regular_col, virtual_col
+
+      # The regular column must not be excluded from inserts
+      record = regular_model.create!(name: "hello")
+      record.reload
+      assert_equal "hello", record.name
+    ensure
+      @connection.drop_table :regular_columns, if_exists: true
+    end
+
+    private
+      def with_locked_virtual_columns
+        @connection.create_table :locked_virtual_columns, force: true do |t|
+          t.integer :amount
+          t.virtual :doubled_amount, type: :integer, as: "amount * 2", stored: true
+          t.integer :lock_version, default: 0, null: false
+        end
+
+        yield Class.new(ActiveRecord::Base) { self.table_name = "locked_virtual_columns" }
+      ensure
+        @connection.drop_table :locked_virtual_columns, if_exists: true
+      end
   end
 end

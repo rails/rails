@@ -35,13 +35,15 @@ module Rails
   # Gemfile, README, or JavaScript files, without needing to know exactly
   # what those operations do so you can create another template action.
   #
-  #  class CustomAppBuilder < Rails::AppBuilder
-  #    def test
-  #      @generator.gem "rspec-rails", group: [:development, :test]
-  #      run "bundle install"
-  #      generate "rspec:install"
-  #    end
-  #  end
+  # ```
+  # class CustomAppBuilder < Rails::AppBuilder
+  #   def test
+  #     @generator.gem "rspec-rails", group: [:development, :test]
+  #     run "bundle install"
+  #     generate "rspec:install"
+  #   end
+  # end
+  # ```
   class AppBuilder
     def rakefile
       template "Rakefile"
@@ -128,6 +130,7 @@ module Rails
         template "application.rb"
         template "environment.rb"
         template "bundler-audit.yml" unless skip_bundler_audit?
+        template "bootsnap.rb" if depend_on_bootsnap?
         template "cable.yml" unless options[:update] || skip_action_cable?
         template "ci.rb"
         template "puma.rb"
@@ -186,6 +189,11 @@ module Rails
           remove_file "config/initializers/content_security_policy.rb"
         end
       end
+
+      current_version = "#{Rails::VERSION::MAJOR}.#{Rails::VERSION::MINOR}"
+      if remove_new_framework_defaults?(config_target_version, current_version)
+        remove_file "config/initializers/new_framework_defaults_#{Rails::VERSION::MAJOR}_#{Rails::VERSION::MINOR}.rb"
+      end
     end
 
     def master_key
@@ -194,6 +202,12 @@ module Rails
       require "rails/generators/rails/master_key/master_key_generator"
       master_key_generator = Rails::Generators::MasterKeyGenerator.new([], quiet: options[:quiet], force: options[:force])
       master_key_generator.add_master_key_file_silently
+    end
+
+    def env
+      return if options[:pretend] || options[:dummy_app]
+
+      template "env", ".env"
     end
 
     def credentials
@@ -255,9 +269,10 @@ module Rails
     end
 
     def system_test
-      empty_directory_with_keep_file "test/system"
-
-      template "test/application_system_test_case.rb"
+      if devcontainer? && depends_on_system_test?
+        empty_directory_with_keep_file "test/system"
+        template "test/application_system_test_case.rb"
+      end
     end
 
     def tmp
@@ -283,6 +298,7 @@ module Rails
         dev: options[:dev],
         node: using_node?,
         app_name: app_name,
+        app_folder: File.basename(app_path),
         skip_solid: options[:skip_solid],
         pretend: options[:pretend]
       }
@@ -296,12 +312,17 @@ module Rails
 
       add_shared_options_for "application"
 
+      # Keep accepting these generator options for compatibility.
+      class_option :skip_namespace, type: :boolean, default: false, hide: true
+      class_option :skip_collision_check, type: :boolean, default: false, hide: true
+
       # Add rails command options
       class_option :version, type: :boolean, aliases: "-v", group: :rails, desc: "Show Rails version number and quit"
       class_option :api, type: :boolean, desc: "Preconfigure smaller stack for API only apps"
       class_option :minimal, type: :boolean, desc: "Preconfigure a minimal rails app"
       class_option :javascript, type: :string, aliases: ["-j", "--js"], default: "importmap", enum: JAVASCRIPT_OPTIONS, desc: "Choose JavaScript approach"
       class_option :css, type: :string, aliases: "-c", enum: CSS_OPTIONS, desc: "Choose CSS processor. Check https://github.com/rails/cssbundling-rails for more options"
+      class_option :package_manager, type: :string, default: "yarn", enum: %w( yarn npm pnpm ), desc: "Choose the package manager for Node.js dependencies"
       class_option :skip_bundle, type: :boolean, aliases: "-B", default: nil, desc: "Don't run bundle install"
       class_option :skip_decrypted_diffs, type: :boolean, default: nil, desc: "Don't configure git to show decrypted diffs of encrypted credentials"
 
@@ -338,7 +359,7 @@ module Rails
           implications + more_implications
         end
 
-      META_OPTIONS = [:minimal] # :nodoc:
+      META_OPTIONS = [:minimal].freeze # :nodoc:
 
       def self.apply_rails_template(template, destination) # :nodoc:
         generator = new([destination], { template: template }, { destination_root: destination })
@@ -357,6 +378,14 @@ module Rails
       end
 
       public_task :report_implied_options
+
+      def check_package_manager
+        return unless bundle_install? && using_node? && !using_yarn?
+        return if package_manager_version
+
+        raise Thor::Error, "Could not find #{package_manager}. Install it or run with --skip-bundle."
+      end
+
       public_task :set_default_accessors!
       public_task :create_root
       public_task :target_rails_prerelease
@@ -425,7 +454,8 @@ module Rails
         build(:master_key)
       end
 
-      def create_credentials
+      def create_creds
+        build(:env)
         build(:credentials)
         build(:credentials_diff_enroll)
       end
@@ -474,7 +504,7 @@ module Rails
       end
 
       def create_system_test_files
-        build(:system_test) if depends_on_system_test?
+        build(:system_test)
       end
 
       def create_storage_files
@@ -582,6 +612,32 @@ module Rails
       public_task :apply_rails_template
       public_task :run_bundle
       public_task :add_bundler_platforms
+
+      def create_javascript_lockfile
+        return unless bundle_install? && using_node? && !using_yarn?
+
+        in_root do
+          check_for_conflicting_package_manager
+          # The JavaScript and CSS installers use the lockfile to choose a package manager.
+          unless File.exist?("package.json")
+            create_file "package.json", <<~JSON
+              {
+                "name": "app",
+                "private": true
+              }
+            JSON
+          end
+
+          unless File.exist?(package_lockfile)
+            install = using_npm? ? "npm install --package-lock-only" : "pnpm install --lockfile-only"
+            run "#{install} --ignore-scripts", abort_on_failure: true
+            unless File.exist?(package_lockfile)
+              raise Thor::Error, "#{package_manager} did not create #{package_lockfile} in the app. Configure it to write a lockfile in the app directory."
+            end
+          end
+        end
+      end
+
       public_task :run_javascript
       public_task :run_hotwire
       public_task :run_css
@@ -599,6 +655,17 @@ module Rails
     # :startdoc:
 
     private
+      def check_for_conflicting_package_manager
+        lockfiles = JsPackageManager::MANAGERS.except(package_manager).values.map { |config| config.fetch(:lockfile) }
+        if conflict = (lockfiles + %w(bun.lock bun.config.js)).find { |path| File.exist?(path) }
+          raise Thor::Error, "Cannot use #{package_manager} with existing #{conflict}. Choose the matching package manager or migrate the app first."
+        end
+      end
+
+      def remove_new_framework_defaults?(target_version, current_version)
+        Gem::Version.new(target_version.to_s) >= Gem::Version.new(current_version.to_s)
+      end
+
       # Define file as an alias to create_file for backwards compatibility.
       def file(*args, &block)
         create_file(*args, &block)
@@ -607,9 +674,11 @@ module Rails
       # Registers a callback to be executed after bundle binstubs
       # have run.
       #
-      #   after_bundle do
-      #     git add: '.'
-      #   end
+      # ```
+      # after_bundle do
+      #   git add: '.'
+      # end
+      # ```
       def after_bundle(&block) # :doc:
         @after_bundle_callbacks << block
       end

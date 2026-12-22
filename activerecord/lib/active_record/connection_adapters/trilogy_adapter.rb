@@ -18,6 +18,20 @@ module ActiveRecord
 
       include Trilogy::DatabaseStatements
 
+      # Trilogy spells its SSL options with underscores, and supports certificate
+      # revocation lists, which mysql2 does not.
+      self.cli_arg_map = cli_arg_map
+        .except(:sslca, :sslcert, :sslcapath, :sslcipher, :sslkey)
+        .merge(
+          ssl_ca: "--ssl-ca",
+          ssl_cert: "--ssl-cert",
+          ssl_capath: "--ssl-capath",
+          ssl_cipher: "--ssl-cipher",
+          ssl_key: "--ssl-key",
+          ssl_crl: "--ssl-crl",
+          ssl_crlpath: "--ssl-crlpath"
+        ).freeze
+
       SSL_MODES = {
         SSL_MODE_DISABLED: ::Trilogy::SSL_DISABLED,
         SSL_MODE_PREFERRED: ::Trilogy::SSL_PREFERRED_NOVERIFY,
@@ -92,47 +106,23 @@ module ActiveRecord
 
       TYPE_MAP = Type::TypeMap.new.tap { |m| initialize_type_map(m) }
 
-      def supports_json?
-        !mariadb? && database_version >= "5.7.8"
-      end
-
-      def supports_comments?
-        true
-      end
-
-      def supports_comments_in_create?
-        true
-      end
-
-      def supports_savepoints?
-        true
-      end
-
-      def savepoint_errors_invalidate_transactions?
-        true
-      end
-
-      def supports_lazy_transactions?
-        true
-      end
-
-      def connected?
-        !(@raw_connection.nil? || @raw_connection.closed?)
-      end
-
       def active?
-        connected? && @lock.synchronize { @raw_connection&.ping; verified! } || false
-      rescue ::Trilogy::Error
-        false
-      end
-
-      alias reset! reconnect!
-
-      def disconnect!
         @lock.synchronize do
-          super
-          @raw_connection&.close
-          @raw_connection = nil
+          if connected?
+            # ping either raises or return true
+            begin
+              with_deadline(@raw_connection, &:ping)
+            rescue ::Trilogy::Error
+              false
+            rescue ActiveRecord::DeadlineExceededError => error
+              abandon_connection(error)
+              false
+            else
+              verified!
+            end
+          else
+            false
+          end
         end
       end
 
@@ -145,17 +135,32 @@ module ActiveRecord
       end
 
       private
-        def text_type?(type)
-          TYPE_MAP.lookup(type).is_a?(Type::String) || TYPE_MAP.lookup(type).is_a?(Type::Text)
-        end
-
         def error_number(exception)
           exception.error_code if exception.respond_to?(:error_code)
         end
 
         def connect
-          @raw_connection = self.class.new_client(@config)
+          check_deadline!
+          deadline = ActiveSupport.deadline
+
+          connect_timeout_was = @config.fetch(:connect_timeout, 5) || @config[:write_timeout]
+          # Trilogy's connect_timeout doesn't cover the TLS upgrade and the authentication, which wait with these.
+          read_timeout_was = @config[:read_timeout]
+          write_timeout_was = @config[:write_timeout]
+
+          connect_timeout = clamp_timeout(deadline, connect_timeout_was)
+          read_timeout = clamp_timeout(deadline, read_timeout_was)
+          write_timeout = clamp_timeout(deadline, write_timeout_was)
+
+          if connect_timeout == connect_timeout_was && read_timeout == read_timeout_was && write_timeout == write_timeout_was
+            @raw_connection = self.class.new_client(@config)
+          else
+            @raw_connection = self.class.new_client(@config.merge(connect_timeout:, read_timeout:, write_timeout:))
+            @raw_connection.read_timeout = read_timeout_was
+            @raw_connection.write_timeout = write_timeout_was
+          end
         rescue ConnectionNotEstablished => ex
+          check_deadline!
           raise ex.set_pool(@pool)
         end
 
@@ -163,10 +168,6 @@ module ActiveRecord
           @raw_connection&.close
           @raw_connection = nil
           connect
-        end
-
-        def full_version
-          database_version.full_version_string
         end
 
         def get_full_version
@@ -190,10 +191,6 @@ module ActiveRecord
           end
 
           super
-        end
-
-        def default_prepared_statements
-          false
         end
 
         ActiveRecord::Type.register(:immutable_string, adapter: :trilogy) do |_, **args|

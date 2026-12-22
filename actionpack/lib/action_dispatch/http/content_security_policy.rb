@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "active_support/core_ext/object/deep_dup"
 require "active_support/core_ext/array/wrap"
+require "active_support/core_ext/string/filters"
 
 module ActionDispatch # :nodoc:
   # # Action Dispatch Content Security Policy
@@ -44,26 +43,34 @@ module ActionDispatch # :nodoc:
         return response if policy_present?(headers)
 
         request = ActionDispatch::Request.new env
+        policy = request.content_security_policy
+        report_only = request.content_security_policy_report_only
 
-        if policy = request.content_security_policy
+        if report_only.is_a?(ContentSecurityPolicy)
+          report_only_policy = report_only
+        elsif report_only
+          # Any other truthy value sends the policy as report-only.
+          policy, report_only_policy = nil, policy
+        end
+
+        if policy || report_only_policy
           nonce = request.content_security_policy_nonce
           nonce_directives = request.content_security_policy_nonce_directives
           context = request.controller_instance || request
-          headers[header_name(request)] = policy.build(context, nonce, nonce_directives)
+
+          if policy
+            headers[ActionDispatch::Constants::CONTENT_SECURITY_POLICY] = policy.build(context, nonce, nonce_directives)
+          end
+
+          if report_only_policy
+            headers[ActionDispatch::Constants::CONTENT_SECURITY_POLICY_REPORT_ONLY] = report_only_policy.build(context, nonce, nonce_directives)
+          end
         end
 
         response
       end
 
       private
-        def header_name(request)
-          if request.content_security_policy_report_only
-            ActionDispatch::Constants::CONTENT_SECURITY_POLICY_REPORT_ONLY
-          else
-            ActionDispatch::Constants::CONTENT_SECURITY_POLICY
-          end
-        end
-
         def policy_present?(headers)
           headers[ActionDispatch::Constants::CONTENT_SECURITY_POLICY] ||
             headers[ActionDispatch::Constants::CONTENT_SECURITY_POLICY_REPORT_ONLY]
@@ -179,6 +186,7 @@ module ActionDispatch # :nodoc:
 
     attr_reader :directives
 
+    #: () ?{ (self) -> void } -> void
     def initialize
       @directives = {}
       yield self if block_given?
@@ -344,8 +352,8 @@ module ActionDispatch # :nodoc:
       end
 
       def validate(directive, sources)
-        sources.flatten.each do |source|
-          if source.include?(";") || source != source.gsub(/[[:space:]]/, "")
+        sources.each do |source|
+          if source.include?(";") || source.match?(/[[:space:]]/)
             raise InvalidDirectiveError, <<~MSG.squish
               Invalid Content Security Policy #{directive}: "#{source}".
               Directive values must not contain whitespace or semicolons.
@@ -356,9 +364,11 @@ module ActionDispatch # :nodoc:
       end
 
       def build_directive(directive, sources, context)
-        resolved_sources = sources.map { |source| resolve_source(source, context) }
+        resolved_sources = sources.flat_map { |source| resolve_source(source, context) }
 
         validate(directive, resolved_sources)
+
+        resolved_sources
       end
 
       def resolve_source(source, context)

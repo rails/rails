@@ -208,7 +208,7 @@ class CurrentAttributesTest < ActiveSupport::TestCase
   end
 
   test "respond_to? for methods that have not been called" do
-    assert_equal true, Current.respond_to?("respond_to_test")
+    assert_true Current.respond_to?("respond_to_test")
   end
 
   test "CurrentAttributes defaults do not leak between classes" do
@@ -248,6 +248,116 @@ class CurrentAttributesTest < ActiveSupport::TestCase
     assert_equal({ counter_integer: 0, counter_callable: 0 }, Current.attributes)
   end
 
+  test "CurrentAttributes doesn't populate .defaults when not using defaults" do
+    assert_equal [:counter_integer, :counter_callable], Current.defaults.keys
+  end
+
+  test "CurrentAttributes accepts a default whose == only handles its own kind" do
+    default = Struct.new(:value) { def ==(other) = value == other.value }.new(1)
+    current = Class.new(ActiveSupport::CurrentAttributes) do
+      def self.name
+        "MyCurrent"
+      end
+
+      attribute :foo
+      attribute :bar, default: default
+    end
+
+    assert_equal({ bar: default }, current.attributes)
+  end
+
+  test "CurrentAttributes redeclaring an attribute without a default removes the inherited default" do
+    child = Class.new(Current) do
+      def self.name
+        "ChildCurrent"
+      end
+
+      attribute :counter_integer
+    end
+
+    assert_nil child.counter_integer
+    assert_not_includes child.attributes, :counter_integer
+    assert_equal 0, Current.counter_integer
+  end
+
+  test "CurrentAttributes defaults added to a parent reach subclasses that declared their own first" do
+    parent = Class.new(ActiveSupport::CurrentAttributes) do
+      def self.name
+        "ParentCurrent"
+      end
+    end
+    child = Class.new(parent) do
+      def self.name
+        "ChildCurrent"
+      end
+
+      attribute :account, default: "basecamp"
+    end
+    parent.attribute :locale, default: "en"
+
+    assert_equal "en", child.locale
+    assert_equal({ account: "basecamp", locale: "en" }, child.attributes)
+  end
+
+  test "CurrentAttributes defaults added to a parent keep the ones a subclass redeclared" do
+    parent = Class.new(ActiveSupport::CurrentAttributes) do
+      def self.name
+        "ParentCurrent"
+      end
+    end
+    child = Class.new(parent) do
+      def self.name
+        "ChildCurrent"
+      end
+
+      attribute :account, default: "basecamp"
+      attribute :locale
+    end
+    parent.attribute :account, :locale, default: "en"
+
+    assert_equal "basecamp", child.account
+    assert_nil child.locale
+    assert_equal "en", parent.locale
+  end
+
+  test "CurrentAttributes defaults added to a parent keep the ones an intermediate class redeclared" do
+    parent = Class.new(ActiveSupport::CurrentAttributes) do
+      def self.name
+        "ParentCurrent"
+      end
+    end
+    child = Class.new(parent) do
+      def self.name
+        "ChildCurrent"
+      end
+
+      attribute :locale, default: "pt"
+    end
+    grandchild = Class.new(child) do
+      def self.name
+        "GrandchildCurrent"
+      end
+
+      attribute :account, default: "basecamp"
+    end
+    parent.attribute :locale, :time_zone, default: "en"
+
+    assert_equal({ locale: "pt", time_zone: "en", account: "basecamp" }, grandchild.attributes)
+  end
+
+  test "CurrentAttributes defaults work with attribute names given as strings" do
+    current = Class.new(ActiveSupport::CurrentAttributes) do
+      def self.name
+        "MyCurrent"
+      end
+
+      attribute "foo", default: 1
+    end
+
+    assert_equal 1, current.foo
+    assert_equal({ foo: 1 }, current.attributes)
+  end
+
   test "#attributes returns different objects each time" do
     assert_not_same Current.attributes, Current.attributes
   end
@@ -256,6 +366,22 @@ class CurrentAttributesTest < ActiveSupport::TestCase
     assert_raises ArgumentError, match: /Restricted attribute names: reset, set/ do
       class InvalidAttributeNames < ActiveSupport::CurrentAttributes
         attribute :reset, :foo, :set
+      end
+    end
+  end
+
+  test "CurrentAttributes restricted attribute name :attributes" do
+    assert_raises ArgumentError, match: /Restricted attribute names: attributes/ do
+      class InvalidAttributesAttributeName < ActiveSupport::CurrentAttributes
+        attribute :attributes, :foo
+      end
+    end
+  end
+
+  test "CurrentAttributes restricts attribute names shadowing internal methods" do
+    assert_raises ArgumentError, match: /Restricted attribute names: attribute, defaults/ do
+      class InvalidInternalAttributeNames < ActiveSupport::CurrentAttributes
+        attribute :attribute, :foo, :defaults
       end
     end
   end

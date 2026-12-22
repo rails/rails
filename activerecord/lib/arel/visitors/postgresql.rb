@@ -3,6 +3,13 @@
 module Arel # :nodoc: all
   module Visitors
     class PostgreSQL < Arel::Visitors::ToSql
+      LOCK_CLAUSES = {
+        update: "FOR UPDATE",
+        no_key_update: "FOR NO KEY UPDATE",
+        share: "FOR SHARE",
+        key_share: "FOR KEY SHARE",
+      }.freeze
+
       private
         def visit_Arel_Nodes_UpdateStatement(o, collector)
           collector.retryable = false
@@ -30,6 +37,13 @@ module Arel # :nodoc: all
           collect_nodes_for o.orders, collector, " ORDER BY "
           maybe_visit o.limit, collector
           maybe_visit o.comment, collector
+
+          if o.returning.empty?
+            collector
+          else
+            collector << " RETURNING "
+            visit o.returning, collector
+          end
         end
 
         # In the simple case, PostgreSQL allows us to place FROM or JOINs directly into the UPDATE
@@ -37,17 +51,7 @@ module Arel # :nodoc: all
         # these, we must use a subquery.
         def prepare_update_statement(o)
           if o.key && has_join_sources?(o) && !has_group_by_and_having?(o) && !has_limit_or_offset_or_orders?(o)
-            # Join clauses cannot reference the target table, so alias the
-            # updated table, place the entire relation in the FROM clause, and
-            # add a self-join (which requires the primary key)
-            stmt = o.clone
-            stmt.relation, stmt.wheres = o.relation.clone, o.wheres.clone
-            stmt.relation.right = [stmt.relation.left, *stmt.relation.right]
-            stmt.relation.left = stmt.relation.left.alias("__active_record_update_alias")
-            Array.wrap(o.key).each do |key|
-              stmt.wheres << key.eq(stmt.relation.left[key.name])
-            end
-            stmt
+            prepare_update_statement_with_self_join(o)
           else
             super
           end
@@ -85,6 +89,10 @@ module Arel # :nodoc: all
           infix_value o, collector, op
         end
 
+        def emulate_distinct_on?(o)
+          false
+        end
+
         def visit_Arel_Nodes_DistinctOn(o, collector)
           collector << "DISTINCT ON ( "
           visit(o.expr, collector) << " )"
@@ -110,17 +118,6 @@ module Arel # :nodoc: all
           grouping_array_or_grouping_element o, collector
         end
 
-        def visit_Arel_Nodes_Lateral(o, collector)
-          collector << "LATERAL "
-          grouping_parentheses o.expr, collector
-        end
-
-        def visit_Arel_Nodes_InnerJoin(o, collector)
-          return super if o.right
-          collector << "CROSS JOIN "
-          visit o.left, collector
-        end
-
         def visit_Arel_Nodes_IsNotDistinctFrom(o, collector)
           collector = visit o.left, collector
           collector << " IS NOT DISTINCT FROM "
@@ -133,8 +130,11 @@ module Arel # :nodoc: all
           visit o.right, collector
         end
 
-        BIND_BLOCK = proc { |i| "$#{i}" }
-        private_constant :BIND_BLOCK
+        # Placeholders for the first binds of a query, rather than a new String for every
+        # bind of every query compiled.
+        BIND_PLACEHOLDERS = Array.new(256) { |i| -"$#{i}" }.freeze
+        BIND_BLOCK = ActiveSupport::Ractors.shareable_proc { |i| BIND_PLACEHOLDERS[i] || "$#{i}" }
+        private_constant :BIND_PLACEHOLDERS, :BIND_BLOCK
 
         def bind_block; BIND_BLOCK; end
 

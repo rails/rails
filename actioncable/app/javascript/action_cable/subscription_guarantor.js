@@ -4,46 +4,42 @@ import logger from "./logger"
 // Internal class, not intended for direct user manipulation.
 
 class SubscriptionGuarantor {
-  constructor(subscriptions) {
-    this.subscriptions = subscriptions
-    this.pendingSubscriptions = []
+  constructor(consumer) {
+    this.consumer = consumer
+    this.pendingIdentifiers = new Set()
   }
 
-  guarantee(subscription) {
-    if(this.pendingSubscriptions.indexOf(subscription) == -1){ 
-      logger.log(`SubscriptionGuarantor guaranteeing ${subscription.identifier}`)
-      this.pendingSubscriptions.push(subscription) 
-    }
-    else {
-      logger.log(`SubscriptionGuarantor already guaranteeing ${subscription.identifier}`)
-    }
+  guarantee(identifier) {
+    if (this.pendingIdentifiers.has(identifier)) return
+
+    logger.log(`SubscriptionGuarantor guaranteeing ${identifier}`)
+    this.pendingIdentifiers.add(identifier)
     this.startGuaranteeing()
   }
 
-  forget(subscription) {
-    logger.log(`SubscriptionGuarantor forgetting ${subscription.identifier}`)
-    this.pendingSubscriptions = (this.pendingSubscriptions.filter((s) => s !== subscription))
+  forget(identifier) {
+    logger.log(`SubscriptionGuarantor forgetting ${identifier}`)
+    this.pendingIdentifiers.delete(identifier)
+    if (this.pendingIdentifiers.size === 0) this.stopGuaranteeing()
+  }
+
+  reset() {
+    this.stopGuaranteeing()
+    this.pendingIdentifiers.clear()
   }
 
   startGuaranteeing() {
     this.stopGuaranteeing()
-    this.retrySubscribing()
-  }
-  
-  stopGuaranteeing() {
-    clearTimeout(this.retryTimeout)
+    this.retryTimer = setInterval(() => {
+      this.pendingIdentifiers.forEach((identifier) => {
+        logger.log(`SubscriptionGuarantor resubscribing ${identifier}`)
+        this.consumer.send({ command: "subscribe", identifier })
+      })
+    }, 500)
   }
 
-  retrySubscribing() {
-    this.retryTimeout = setTimeout(() => {
-      if (this.subscriptions && typeof(this.subscriptions.subscribe) === "function") {
-        this.pendingSubscriptions.map((subscription) => {
-          logger.log(`SubscriptionGuarantor resubscribing ${subscription.identifier}`)
-          this.subscriptions.subscribe(subscription)
-        })
-      }
-    }
-    , 500)
+  stopGuaranteeing() {
+    clearInterval(this.retryTimer)
   }
 }
 

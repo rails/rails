@@ -73,6 +73,10 @@ class RedirectController < ActionController::Base
     redirect_back_or_to "http://www.rubyonrails.org/", status: 307
   end
 
+  def redirect_back_allowing_other_host
+    redirect_back_or_to "/things/stuff", status: 307, allow_other_host: true
+  end
+
   def safe_redirect_back_with_status
     redirect_back_or_to "/things/stuff", status: 307, allow_other_host: false
   end
@@ -107,6 +111,10 @@ class RedirectController < ActionController::Base
 
   def unsafe_redirect_with_illegal_http_header_value_character
     redirect_to "javascript:alert(document.domain)\b", allow_other_host: true
+  end
+
+  def unsafe_redirect_with_del_character
+    redirect_to "http://test.host/\x7F"
   end
 
   def only_path_redirect
@@ -223,15 +231,17 @@ class RedirectController < ActionController::Base
   end
 
   def rescue_errors(e) raise e end
-
-  private
-    def dashboard_url(id, message)
-      url_for action: "dashboard", params: { "id" => id, "message" => message }
-    end
 end
 
 class RedirectTest < ActionController::TestCase
   tests RedirectController
+
+  def setup
+    super
+    # Targets of `redirect_to action: ...` that are not themselves actions.
+    draw_routes_for RedirectController, :hello_world, :other_host
+    draw_routes_for ModuleTest::ModuleRedirectController, :hello_world, :other_host
+  end
 
   def test_simple_redirect
     get :simple_redirect
@@ -389,6 +399,15 @@ class RedirectTest < ActionController::TestCase
     assert_equal "http://test.host/things/stuff", redirect_to_url
   end
 
+  def test_redirect_back_with_blank_referer
+    @request.env["HTTP_REFERER"] = ""
+
+    get :redirect_back_allowing_other_host
+
+    assert_response 307
+    assert_equal "http://test.host/things/stuff", redirect_to_url
+  end
+
   def test_redirect_back_with_no_referer_redirects_to_another_host
     get :redirect_back_with_status_and_fallback_location_to_another_host
 
@@ -447,10 +466,6 @@ class RedirectTest < ActionController::TestCase
     with_routing do |set|
       set.draw do
         resources :workshops
-
-        ActionDispatch.deprecator.silence do
-          get ":controller/:action"
-        end
       end
 
       get :redirect_to_existing_record
@@ -469,10 +484,6 @@ class RedirectTest < ActionController::TestCase
         namespace :internal do
           resources :workshops
         end
-
-        ActionDispatch.deprecator.silence do
-          get ":controller/:action"
-        end
       end
 
       get :redirect_to_polymorphic
@@ -486,10 +497,6 @@ class RedirectTest < ActionController::TestCase
       set.draw do
         namespace :internal do
           resources :workshops
-        end
-
-        ActionDispatch.deprecator.silence do
-          get ":controller/:action"
         end
       end
 
@@ -535,9 +542,7 @@ class RedirectTest < ActionController::TestCase
   def test_redirect_to_with_block_and_accepted_options
     with_routing do |set|
       set.draw do
-        ActionDispatch.deprecator.silence do
-          get ":controller/:action"
-        end
+        get "redirect/hello_world", to: "redirect#hello_world"
       end
 
       get :redirect_to_with_block_and_options
@@ -610,6 +615,17 @@ class RedirectTest < ActionController::TestCase
     end
   end
 
+  def test_unsafe_redirect_with_del_character
+    error = assert_raise(ActionController::Redirecting::UnsafeRedirectError) do
+      get :unsafe_redirect_with_del_character
+    end
+
+    msg = "The redirect URL http://test.host/\x7F contains one or more illegal HTTP header field character. " \
+      "Set of legal characters defined in https://datatracker.ietf.org/doc/html/rfc7230#section-3.2.6"
+
+    assert_equal msg, error.message
+  end
+
   def test_only_path_redirect
     with_raise_on_open_redirects do
       get :only_path_redirect
@@ -675,12 +691,9 @@ class RedirectTest < ActionController::TestCase
 
   def test_redirect_to_path_relative_url_starting_with_an_at_with_notify
     with_path_relative_redirect(:notify) do
-      events = []
-      ActiveSupport::Notifications.subscribe("unsafe_redirect.action_controller") do |*args|
-        events << ActiveSupport::Notifications::Event.new(*args)
+      events = capture_notifications("unsafe_redirect.action_controller") do
+        get :redirect_to_path_relative_url_starting_with_an_at
       end
-
-      get :redirect_to_path_relative_url_starting_with_an_at
 
       assert_response :redirect
       assert_equal "http://test.host@example.com", redirect_to_url
@@ -691,19 +704,14 @@ class RedirectTest < ActionController::TestCase
       assert_equal 'Path relative URL redirect detected: "@example.com"', event.payload[:message]
       assert_kind_of Array, event.payload[:stack_trace]
       assert event.payload[:stack_trace].any? { |line| line.include?("redirect_to_path_relative_url_starting_with_an_at") }
-    ensure
-      ActiveSupport::Notifications.unsubscribe("unsafe_redirect.action_controller")
     end
   end
 
   def test_redirect_to_path_relative_url_with_notify
     with_path_relative_redirect(:notify) do
-      events = []
-      ActiveSupport::Notifications.subscribe("unsafe_redirect.action_controller") do |*args|
-        events << ActiveSupport::Notifications::Event.new(*args)
+      events = capture_notifications("unsafe_redirect.action_controller") do
+        get :redirect_to_path_relative_url
       end
-
-      get :redirect_to_path_relative_url
 
       assert_response :redirect
       assert_equal "http://test.hostexample.com", redirect_to_url
@@ -714,8 +722,6 @@ class RedirectTest < ActionController::TestCase
       assert_equal 'Path relative URL redirect detected: "example.com"', event.payload[:message]
       assert_kind_of Array, event.payload[:stack_trace]
       assert event.payload[:stack_trace].any? { |line| line.include?("redirect_to_path_relative_url") }
-    ensure
-      ActiveSupport::Notifications.unsubscribe("unsafe_redirect.action_controller")
     end
   end
 
@@ -759,22 +765,17 @@ class RedirectTest < ActionController::TestCase
 
   def test_redirect_to_absolute_url_does_not_notify
     with_path_relative_redirect(:notify) do
-      events = []
-      ActiveSupport::Notifications.subscribe("unsafe_redirect.action_controller") do |*args|
-        events << ActiveSupport::Notifications::Event.new(*args)
+      assert_no_notifications("unsafe_redirect.action_controller") do
+        get :redirect_to_url
+        assert_response :redirect
+        assert_equal "http://www.rubyonrails.org/", redirect_to_url
       end
 
-      get :redirect_to_url
-      assert_response :redirect
-      assert_equal "http://www.rubyonrails.org/", redirect_to_url
-      assert_empty events
-
-      get :relative_url_redirect_with_status
-      assert_response :redirect
-      assert_equal "http://test.host/things/stuff", redirect_to_url
-      assert_empty events
-    ensure
-      ActiveSupport::Notifications.unsubscribe("unsafe_redirect.action_controller")
+      assert_no_notifications("unsafe_redirect.action_controller") do
+        get :relative_url_redirect_with_status
+        assert_response :redirect
+        assert_equal "http://test.host/things/stuff", redirect_to_url
+      end
     end
   end
 
@@ -807,18 +808,11 @@ class RedirectTest < ActionController::TestCase
 
   def test_redirect_to_query_string_url_does_not_trigger_path_relative_warning_with_notify
     with_path_relative_redirect(:notify) do
-      events = []
-      ActiveSupport::Notifications.subscribe("unsafe_redirect.action_controller") do |*args|
-        events << ActiveSupport::Notifications::Event.new(*args)
+      assert_no_notifications("unsafe_redirect.action_controller") do
+        get :redirect_to_query_string_url
+        assert_response :redirect
+        assert_equal "http://test.host?foo=bar", redirect_to_url
       end
-
-      get :redirect_to_query_string_url
-      assert_response :redirect
-      assert_equal "http://test.host?foo=bar", redirect_to_url
-
-      assert_empty events.select { |e| e.payload[:message]&.include?("Path relative URL redirect detected") }
-    ensure
-      ActiveSupport::Notifications.unsubscribe("unsafe_redirect.action_controller")
     end
   end
 
@@ -863,12 +857,10 @@ class RedirectTest < ActionController::TestCase
 
   def test_redirect_to_external_with_action_on_open_redirect_notify
     with_action_on_open_redirect(:notify) do
-      events = []
-      ActiveSupport::Notifications.subscribe("open_redirect.action_controller") do |*args|
-        events << ActiveSupport::Notifications::Event.new(*args)
+      events = capture_notifications("open_redirect.action_controller") do
+        get :redirect_to_url
       end
 
-      get :redirect_to_url
       assert_response :redirect
       assert_equal "http://www.rubyonrails.org/", redirect_to_url
 
@@ -877,8 +869,6 @@ class RedirectTest < ActionController::TestCase
       assert_equal "http://www.rubyonrails.org/", event.payload[:location]
       assert_kind_of ActionDispatch::Request, event.payload[:request]
       assert_kind_of Array, event.payload[:stack_trace]
-    ensure
-      ActiveSupport::Notifications.unsubscribe("open_redirect.action_controller")
     end
   end
 
@@ -1038,6 +1028,12 @@ module ModuleTest
 
   class ModuleRedirectTest < ActionController::TestCase
     tests ModuleRedirectController
+
+    def setup
+      super
+      draw_routes_for ModuleRedirectController, :hello_world, :other_host
+      draw_routes_for ::RedirectController, :hello_world, :other_host
+    end
 
     def test_simple_redirect
       get :simple_redirect

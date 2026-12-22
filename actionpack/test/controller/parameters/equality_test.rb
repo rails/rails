@@ -27,34 +27,54 @@ class ParametersAccessorsTest < ActiveSupport::TestCase
   test "not eql? to equivalent hash" do
     @hash = {}
     @params = ActionController::Parameters.new(@hash)
-    assert_not @params.eql?(@hash)
+    assert_false @params.eql?(@hash)
   end
 
   test "not eql? to equivalent nested hash" do
     @params1 = ActionController::Parameters.new({ foo: {} })
     @params2 = ActionController::Parameters.new({ foo: ActionController::Parameters.new({}) })
-    assert_not @params1.eql?(@params2)
+    assert_false @params1.eql?(@params2)
   end
 
   test "not eql? when permitted is different" do
     permitted = @params.permit(:person)
-    assert_not @params.eql?(permitted)
+    assert_false @params.eql?(permitted)
   end
 
   test "eql? when equivalent" do
     permitted = @params.permit(:person)
-    assert @params.permit(:person).eql?(permitted)
+    assert_true @params.permit(:person).eql?(permitted)
   end
 
   test "has_value? converts hashes to parameters" do
     params = ActionController::Parameters.new(foo: { bar: "baz" })
-    assert params.has_value?("bar" => "baz")
+    assert_true params.has_value?("bar" => "baz")
     params[:foo] # converts value to AC::Params
-    assert params.has_value?("bar" => "baz")
+    assert_true params.has_value?("bar" => "baz")
   end
 
   test "has_value? works with parameters" do
     params = ActionController::Parameters.new(foo: { bar: "baz" })
-    assert params.has_value?(ActionController::Parameters.new("bar" => "baz"))
+    assert_true params.has_value?(ActionController::Parameters.new("bar" => "baz"))
+  end
+
+  test "deconstruct_keys works with parameters" do
+    assert_pattern { @params => { person: { age: "32" } } }
+    refute_pattern { @params => { person: { addresses: ["does not match"] } } }
+  end
+
+  test "deconstruct_keys returns instances of ActionController::Parameters for nested values" do
+    @params => { person: }
+    person => { addresses: }
+
+    assert_kind_of ActionController::Parameters, person
+    assert_kind_of ActionController::Parameters, addresses.first
+  end
+
+  test "deconstruct_keys matches a pattern with a rest binding" do
+    @params => { person: { age:, **rest } }
+
+    assert_equal "32", age
+    assert_equal %i[name addresses].sort, rest.keys.map(&:to_sym).sort
   end
 end

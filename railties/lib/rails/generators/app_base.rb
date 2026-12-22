@@ -3,11 +3,11 @@
 require "fileutils"
 require "digest/md5"
 require "rails/version" unless defined?(Rails::VERSION)
-require "open-uri"
 require "tsort"
 require "uri"
 require "rails/generators"
 require "rails/generators/bundle_helper"
+require "rails/generators/js_package_manager"
 require "active_support/core_ext/array/extract_options"
 
 module Rails
@@ -16,11 +16,11 @@ module Rails
       include AppName
       include BundleHelper
 
-      NODE_LTS_VERSION = "20.11.1"
-      BUN_VERSION = "1.0.1"
+      NODE_LTS_VERSION = "26.13.1"
+      BUN_VERSION = "1.4.5"
 
-      JAVASCRIPT_OPTIONS = %w( importmap bun webpack esbuild rollup )
-      CSS_OPTIONS = %w( tailwind bootstrap bulma postcss sass )
+      JAVASCRIPT_OPTIONS = %w( importmap bun webpack esbuild rollup ).freeze
+      CSS_OPTIONS = %w( tailwind bootstrap bulma postcss sass ).freeze
 
       attr_accessor :rails_template
       add_shebang_option!
@@ -210,26 +210,26 @@ module Rails
         skip_active_record:  [:skip_active_storage, :skip_solid],
         skip_active_storage: [:skip_action_mailbox, :skip_action_text],
         skip_javascript:     [:skip_hotwire],
-      }
+      }.freeze
 
-      # ==== Options
+      # #### Options
       #
-      # [+:meta_options+]
-      #   A list of generator options which only serve to trigger other options.
-      #   These options should have no other effects, and will be treated
-      #   transparently when revoking other options.
+      # `:meta_options`
+      # :   A list of generator options which only serve to trigger other options.
+      # These options should have no other effects, and will be treated
+      # transparently when revoking other options.
       #
-      #   For example: --minimal implies both --skip-active-job and
-      #   --skip-active-storage. Also, --skip-active-job by itself implies
-      #   --skip-active-storage. If --skip-active-job is explicitly
-      #   specified, --no-skip-active-storage should raise an error. But, if
-      #   only --minimal is specified, --no-skip-active-storage should "undo"
-      #   the implied --skip-active-job. This can be accomplished by passing
-      #   <tt>meta_options: [:minimal]</tt>.
+      # :   For example: --minimal implies both --skip-active-job and
+      # --skip-active-storage. Also, --skip-active-job by itself implies
+      # --skip-active-storage. If --skip-active-job is explicitly
+      # specified, --no-skip-active-storage should raise an error. But, if
+      # only --minimal is specified, --no-skip-active-storage should "undo"
+      # the implied --skip-active-job. This can be accomplished by passing
+      # `meta_options: [:minimal]`.
       #
-      #   In contrast, --api is not a meta option because it does other things
-      #   besides implying options such as --skip-asset-pipeline. (And so --api
-      #   with --no-skip-asset-pipeline should raise an error.)
+      # :   In contrast, --api is not a meta option because it does other things
+      # besides implying options such as --skip-asset-pipeline. (And so --api
+      # with --no-skip-asset-pipeline should raise an error.)
       def imply_options(option_implications = OPTION_IMPLICATIONS, meta_options: [])
         option_reasons = {}
         option_implications.each do |reason, implications|
@@ -293,7 +293,7 @@ module Rails
       end
 
       def web_server_gemfile_entry # :doc:
-        GemfileEntry.new "puma", ">= 5.0", "Use the Puma web server [https://github.com/puma/puma]"
+        GemfileEntry.new "puma", ">= 7.1", "Use the Puma web server [https://github.com/puma/puma]"
       end
 
       def asset_pipeline_gemfile_entry
@@ -525,15 +525,49 @@ module Rails
       end
 
       def using_js_runtime?
-        !options.skip_javascript? && (!using_importmap? || (options[:css] && !%w[tailwind sass].include?(options[:css])))
+        (!options.skip_javascript? && !using_importmap?) ||
+          (!options[:api] && options[:css] && !%w[tailwind sass].include?(options[:css]))
       end
 
       def using_node?
-        using_js_runtime? && !%w[bun].include?(options[:javascript])
+        using_js_runtime? && !using_bun?
       end
 
       def using_bun?
-        using_js_runtime? && %w[bun].include?(options[:javascript])
+        !options.skip_javascript? && options[:javascript] == "bun"
+      end
+
+      def package_manager
+        return :bun if using_bun?
+        (options[:package_manager] || "yarn").to_sym
+      end
+
+      def using_yarn?
+        package_manager == :yarn
+      end
+
+      def using_npm?
+        package_manager == :npm
+      end
+
+      def using_pnpm?
+        package_manager == :pnpm
+      end
+
+      def package_install_command
+        JsPackageManager::MANAGERS.dig(package_manager, :install)
+      end
+
+      def package_lockfile
+        JsPackageManager::MANAGERS.dig(package_manager, :lockfile)
+      end
+
+      def package_audit_command
+        JsPackageManager::MANAGERS.dig(package_manager, :audit)
+      end
+
+      def using_css_bundling?
+        css_gemfile_entry&.name == "cssbundling-rails"
       end
 
       def capture_command(command, pattern = nil)
@@ -553,6 +587,10 @@ module Rails
             capture_command("node --version", /\d+\.\d+\.\d+/) || NODE_LTS_VERSION
           end
         end
+      end
+
+      def package_manager_version
+        @package_manager_version ||= capture_command("#{package_manager} --version", /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/)
       end
 
       def dockerfile_yarn_version
@@ -614,7 +652,7 @@ module Rails
 
       def dockerfile_build_packages
         # start with the essentials
-        packages = %w(build-essential git pkg-config libyaml-dev)
+        packages = %w(gcc g++ make git pkg-config libyaml-dev)
 
         # add database support
         packages << database.build_package unless skip_active_record?
@@ -633,9 +671,6 @@ module Rails
 
       def ci_packages
         dockerfile_build_packages - [
-          # GitHub Actions doesn't have build-essential,
-          # but it's a meta-packages and all its dependencies are already installed.
-          "build-essential",
           "git",
           "pkg-config",
           "libyaml-dev",
@@ -747,10 +782,29 @@ module Rails
       def run_solid
         return if skip_solid? || !bundle_install?
 
-        commands = "solid_cache:install solid_queue:install"
-        commands += " solid_cable:install" unless skip_action_cable?
+        # A template can remove some of the Solid gems from the Gemfile, and
+        # the installer of a missing gem would abort the whole command.
+        dependencies = gemfile_dependencies
 
-        rails_command commands
+        commands = []
+        commands << "solid_cache:install" if dependencies.include?("solid_cache")
+        commands << "solid_queue:install" if dependencies.include?("solid_queue")
+        commands << "solid_cable:install" if !skip_action_cable? && dependencies.include?("solid_cable")
+
+        rails_command commands.join(" ") unless commands.empty?
+      end
+
+      def gemfile_dependencies
+        in_root do
+          if File.exist?("Gemfile.lock")
+            require "bundler"
+            Bundler::LockfileParser.new(File.read("Gemfile.lock")).dependencies.keys
+          elsif File.exist?("Gemfile")
+            File.read("Gemfile").scan(/^\s*gem(?:\s+|\s*\(\s*)["']([^"']+)["']/).flatten
+          else
+            []
+          end
+        end
       end
 
       def add_bundler_platforms
@@ -765,6 +819,19 @@ module Rails
 
       def jruby?
         defined?(JRUBY_VERSION)
+      end
+
+      def version_manager_ruby_version
+        return ENV["RBENV_VERSION"] if ENV["RBENV_VERSION"]
+        return ENV["rvm_ruby_string"] if ENV["rvm_ruby_string"]
+
+        version = if RUBY_ENGINE == "ruby"
+          Gem.ruby_version.to_s.sub(/\.([a-zA-Z])/, '-\1')
+        else
+          RUBY_ENGINE_VERSION
+        end
+
+        "#{RUBY_ENGINE}-#{version}"
       end
 
       def empty_directory_with_keep_file(destination, config = {})
@@ -796,15 +863,6 @@ module Rails
 
       def edge_branch
         self.class.edge_branch
-      end
-
-      def dockerfile_chown_directories
-        directories = %w(log tmp)
-
-        directories << "storage" unless skip_storage?
-        directories << "db" unless skip_active_record?
-
-        directories.sort
       end
 
       def database

@@ -4,11 +4,19 @@ require "cases/helper"
 require "models/owner"
 require "tempfile"
 require "support/ddl_helper"
+require "support/schema_dumping_helper"
 
 module ActiveRecord
   module ConnectionAdapters
     class SQLite3AdapterTest < ActiveRecord::SQLite3TestCase
+      skip_under_ractor_proxy :test_autoincrement_primary_key_is_dumped_as_the_default,
+        :test_copy_table_with_existing_records_have_custom_primary_key,
+        :test_copy_table_with_composite_primary_keys, :test_custom_primary_key_in_create_table,
+        :test_custom_primary_key_in_change_table, :test_add_column_with_custom_primary_key,
+        :test_remove_column_preserves_index_options, :test_auto_increment_preserved_on_table_changes
+
       include DdlHelper
+      include SchemaDumpingHelper
 
       self.use_transactional_tests = false
 
@@ -96,7 +104,9 @@ module ActiveRecord
       def test_exec_insert
         with_example_table do
           vals = [Relation::QueryAttribute.new("number", 10, Type::Value.new)]
-          @conn.exec_insert("insert into ex (number) VALUES (?)", "SQL", vals)
+          assert_deprecated(ActiveRecord.deprecator) do
+            @conn.exec_insert("insert into ex (number) VALUES (?)", "SQL", vals)
+          end
 
           result = @conn.exec_query(
             "select number from ex where number = ?", "SQL", vals)
@@ -109,7 +119,9 @@ module ActiveRecord
       def test_exec_insert_with_quote
         with_example_table do
           vals = [Relation::QueryAttribute.new("number", 10, Type::Value.new)]
-          @conn.exec_insert("insert into \"ex\" (number) VALUES (?)", "SQL", vals)
+          assert_deprecated(ActiveRecord.deprecator) do
+            @conn.exec_insert("insert into \"ex\" (number) VALUES (?)", "SQL", vals)
+          end
 
           result = @conn.exec_query(
             "select number from \"ex\" where number = ?", "SQL", vals)
@@ -156,6 +168,17 @@ module ActiveRecord
 
       def test_connect
         assert @conn, "should have connection"
+      end
+
+      def test_check_version_requires_sqlite_3_37
+        @conn.stub(:database_version, SQLite3Adapter::Version.new("3.36.0")) do
+          error = assert_raises(RuntimeError) { @conn.check_version }
+          assert_equal "Your version of SQLite (3.36.0) is too old. Active Record supports SQLite >= 3.37.0.", error.message
+        end
+
+        @conn.stub(:database_version, SQLite3Adapter::Version.new("3.37.0")) do
+          assert_nil @conn.check_version
+        end
       end
 
       # sqlite3 defaults to UTF-8 encoding
@@ -510,10 +533,32 @@ module ActiveRecord
           sql = "INSERT INTO ex (number) VALUES (10)"
           name = "foo"
 
-          pragma_query = ["PRAGMA table_xinfo(\"ex\")", "SCHEMA", []]
-          schema_query = ["SELECT sql FROM (SELECT * FROM sqlite_master UNION ALL SELECT * FROM sqlite_temp_master) WHERE type = 'table' AND name = 'ex'", "SCHEMA", []]
+          tables_query = ["SELECT name FROM pragma_table_list WHERE schema <> 'temp' AND name NOT IN ('sqlite_sequence', 'sqlite_schema') AND type IN ('table','view')", "SCHEMA", []]
+          structure_query = [<<~SQL.squish, "SCHEMA", []]
+            WITH master AS (
+              SELECT name, type, sql FROM sqlite_master
+              WHERE type NOT IN ('table', 'view')
+                OR name NOT IN (SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view'))
+              UNION ALL
+              SELECT name, type, sql FROM sqlite_temp_master
+            )
+            SELECT m.name AS table_name, CASE WHEN m.type = 'table' THEN m.sql END AS create_table_sql,
+                   t."name", t."type", t."notnull", t."dflt_value", t."pk", t."hidden"
+            FROM master m
+            JOIN pragma_table_xinfo(m.name) t
+            WHERE m.type IN ('table', 'view')
+              AND m.name IN ('ex')
+            ORDER BY m.name, t.cid
+          SQL
           modified_insert_query = [(sql + ' RETURNING "id"'), name, []]
-          assert_logged [pragma_query, schema_query, modified_insert_query] do
+
+          # First insert after with_example_table has reset the schema cache
+          assert_logged [tables_query, structure_query, modified_insert_query] do
+            @conn.insert(sql, name)
+          end
+
+          # Subsequent inserts don't need extra schema queries
+          assert_logged [modified_insert_query] do
             @conn.insert(sql, name)
           end
         end
@@ -523,7 +568,9 @@ module ActiveRecord
         with_example_table do
           sql = "INSERT INTO ex (number) VALUES (10)"
           idval = "vuvuzela"
-          id = @conn.insert(sql, nil, nil, idval)
+          id = assert_deprecated(ActiveRecord.deprecator) do
+            @conn.insert(sql, nil, nil, idval)
+          end
           assert_equal idval, id
         end
       end
@@ -536,8 +583,10 @@ module ActiveRecord
           insert_returning: false,
         )
         with_example_table do
-          result = @conn.exec_insert("insert into ex (number) VALUES ('foo')", nil, [], "id")
-          expect = @conn.query("select max(id) from ex").first.first
+          result = assert_deprecated(ActiveRecord.deprecator) do
+            @conn.exec_insert("insert into ex (number) VALUES ('foo')", nil, [], "id")
+          end
+          expect = @conn.select_value("select max(id) from ex")
           assert_equal expect.to_i, result.rows.first.first
         end
         @conn = original_conn
@@ -551,8 +600,10 @@ module ActiveRecord
           insert_returning: false,
         )
         with_example_table do
-          result = @conn.exec_insert("insert into ex DEFAULT VALUES", nil, [], "id")
-          expect = @conn.query("select max(id) from ex").first.first
+          result = assert_deprecated(ActiveRecord.deprecator) do
+            @conn.exec_insert("insert into ex DEFAULT VALUES", nil, [], "id")
+          end
+          expect = @conn.select_value("select max(id) from ex")
           assert_equal expect.to_i, result.rows.first.first
         end
         @conn = original_conn
@@ -561,7 +612,7 @@ module ActiveRecord
       def test_select_rows
         with_example_table do
           2.times do |i|
-            @conn.create "INSERT INTO ex (number) VALUES (#{i})"
+            @conn.insert "INSERT INTO ex (number) VALUES (#{i})"
           end
           rows = @conn.select_rows "select number, id from ex"
           assert_equal [[0, 1], [1, 2]], rows
@@ -583,7 +634,7 @@ module ActiveRecord
           count_sql = "select count(*) from ex"
 
           @conn.begin_db_transaction
-          @conn.create "INSERT INTO ex (number) VALUES (10)"
+          @conn.insert "INSERT INTO ex (number) VALUES (10)"
 
           assert_equal 1, @conn.select_rows(count_sql).first.first
           @conn.rollback_db_transaction
@@ -636,7 +687,7 @@ module ActiveRecord
           column = @conn.columns("ex").find { |x|
             x.name == "number"
           }
-          assert_equal 10, column.default
+          assert_equal "10", column.default
         end
       end
 
@@ -644,6 +695,48 @@ module ActiveRecord
         with_example_table "id integer PRIMARY KEY AUTOINCREMENT, number integer not null" do
           column = @conn.columns("ex").find { |x| x.name == "number" }
           assert_not column.null, "column should not be null"
+        end
+      end
+
+      def test_schema_readers_find_a_table_by_any_ascii_case_of_its_name
+        with_example_table <<~SQL, "Widgets" do
+          id integer PRIMARY KEY,
+          number integer,
+          FOREIGN KEY (number) REFERENCES "Widgets"(id)
+        SQL
+          @conn.add_index "Widgets", :number
+          @conn.execute 'CREATE VIEW "WidgetsView" AS SELECT id FROM "Widgets"'
+
+          assert_equal %w[ id number ], @conn.columns("widgets").map(&:name)
+          assert_equal "id", @conn.primary_key("widgets")
+          assert_equal ["index_Widgets_on_number"], @conn.indexes("widgets").map(&:name)
+          assert_equal [["number", "Widgets"]], @conn.foreign_keys("widgets").map { |fk| [fk.column, fk.to_table] }
+          assert_equal %w[ id ], @conn.columns("widgetsview").map(&:name)
+          assert_equal({ "Widgets" => %w[ id number ], "widgets" => %w[ id number ] },
+            @conn.columns(["Widgets", "widgets"]).transform_values { |columns| columns.map(&:name) })
+        ensure
+          @conn.execute 'DROP VIEW IF EXISTS "WidgetsView"'
+        end
+      end
+
+      def test_schema_readers_find_a_temporary_table_first_by_any_ascii_case_of_its_name
+        with_example_table "id integer PRIMARY KEY, permanent integer", "Widgets" do
+          @conn.execute 'CREATE TEMP TABLE "WIDGETS" ("temp_id" integer PRIMARY KEY, "temporary" text COLLATE "NOCASE", CONSTRAINT "temporary_fk" FOREIGN KEY ("temporary") REFERENCES "targets" ("id"))'
+          @conn.execute 'CREATE INDEX temp.temp_idx ON "WIDGETS" (temporary)'
+
+          assert_equal %w[ temp_id temporary ], @conn.columns("widgets").map(&:name)
+          assert_equal "NOCASE", @conn.columns("widgets").last.collation
+          assert_equal %w[ temp_idx ], @conn.indexes("widgets").map(&:name)
+          assert_equal [["temporary", "targets", "temporary_fk"]], @conn.foreign_keys("widgets").map { |fk| [fk.column, fk.to_table, fk.name] }
+        ensure
+          @conn.execute 'DROP TABLE IF EXISTS temp."WIDGETS"'
+        end
+      end
+
+      def test_schema_readers_ignore_only_the_ascii_case_of_a_table_name
+        with_example_table "id integer PRIMARY KEY, upper integer", "Ärger" do
+          assert_equal %w[ id upper ], @conn.columns("ÄRGER").map(&:name)
+          assert_raises(ActiveRecord::StatementInvalid) { @conn.columns("ärger") }
         end
       end
 
@@ -655,9 +748,39 @@ module ActiveRecord
         end
       end
 
+      def test_autoincrement_primary_key_is_dumped_as_the_default
+        connection = ActiveRecord::Base.lease_connection
+        connection.create_table :autoincrement_pks, force: true
+        connection.drop_table :integer_pks, if_exists: true
+        connection.execute("CREATE TABLE integer_pks (id integer PRIMARY KEY NOT NULL)")
+
+        output = dump_table_schema("autoincrement_pks", "integer_pks")
+
+        assert_match %r{create_table "autoincrement_pks", force: :cascade}, output
+        assert_match %r{create_table "integer_pks", id: :integer, default: nil, force: :cascade}, output
+      ensure
+        connection.drop_table :autoincrement_pks, if_exists: true
+        connection.drop_table :integer_pks, if_exists: true
+      end
+
       def test_indexes_logs
         with_example_table do
-          assert_logged [["PRAGMA index_list(\"ex\")", "SCHEMA", []]] do
+          index_list_query = [<<~SQL.squish, "SCHEMA", []]
+            WITH master AS (
+              SELECT name, type, sql FROM sqlite_master
+              WHERE type NOT IN ('table', 'view')
+                OR name NOT IN (SELECT name FROM sqlite_temp_master WHERE type IN ('table', 'view'))
+              UNION ALL
+              SELECT name, type, sql FROM sqlite_temp_master
+            )
+            SELECT m.name AS table_name, i.name, i."unique"
+            FROM master m
+            LEFT JOIN pragma_index_list(m.name) i ON i.name NOT GLOB 'sqlite_*'
+            WHERE m.type IN ('table', 'view')
+              AND m.name IN ('ex')
+          SQL
+
+          assert_logged [index_list_query] do
             @conn.indexes("ex")
           end
         end
@@ -713,12 +836,34 @@ module ActiveRecord
         end
       end
 
+      def test_partial_index_with_multiline_where
+        with_example_table do
+          predicate = <<~SQL
+            number > 0 AND
+              'two  spaces' = 'two  spaces'
+          SQL
+          @conn.add_index "ex", :id, name: "fun", where: predicate
+
+          index = @conn.indexes("ex").find { |idx| idx.name == "fun" }
+          assert_equal ["id"], index.columns
+          assert_equal predicate.chomp, index.where
+        end
+      end
+
       if ActiveRecord::Base.lease_connection.supports_expression_index?
         def test_expression_index
           with_example_table do
             @conn.add_index "ex", "max(id, number)", name: "expression"
             index = @conn.indexes("ex").find { |idx| idx.name == "expression" }
             assert_equal "max(id, number)", index.columns
+          end
+        end
+
+        def test_expression_index_with_trailing_newline
+          with_example_table do
+            @conn.execute "CREATE INDEX expression ON ex (number % 10)\n"
+            index = @conn.indexes("ex").find { |idx| idx.name == "expression" }
+            assert_equal "number % 10", index.columns
           end
         end
 
@@ -736,6 +881,37 @@ module ActiveRecord
             index = @conn.indexes("ex").find { |idx| idx.name == "expression" }
             assert_equal "id % 10, max(id, number)", index.columns
             assert_equal "id > 1000", index.where
+          end
+        end
+
+        def test_multiline_expression_index_with_where
+          with_example_table do
+            @conn.execute <<~SQL
+              CREATE INDEX expression
+              ON ex (id % 10,
+                max(id, number))
+              WHERE number > 0
+            SQL
+
+            index = @conn.indexes("ex").find { |idx| idx.name == "expression" }
+            assert_equal "id % 10,\n  max(id, number)", index.columns
+            assert_equal "number > 0", index.where
+          end
+        end
+
+        def test_schema_dump_with_multiline_expression_index
+          with_example_table do
+            @conn.execute <<~SQL
+              CREATE INDEX expression
+              ON ex (number % 10)
+            SQL
+
+            stream = StringIO.new
+            @conn.create_schema_dumper({}).dump(stream)
+
+            assert_match(/create_table "ex"/, stream.string)
+            assert_includes stream.string, 't.index "number % 10", name: "expression"'
+            assert_no_match(/Could not dump table "ex"/, stream.string)
           end
         end
 
@@ -769,6 +945,82 @@ module ActiveRecord
       def test_no_primary_key
         with_example_table "number integer not null" do
           assert_nil @conn.primary_key("ex")
+        end
+      end
+
+      def test_schema_readers_read_a_temporary_table_that_hides_a_permanent_one
+        with_example_table "id integer PRIMARY KEY, number integer, CONSTRAINT permanent_check CHECK (number > 0)", "shadowed" do
+          @conn.execute 'CREATE TEMP TABLE shadowed (temp_id integer PRIMARY KEY, "temp_name" text COLLATE "NOCASE", CONSTRAINT temp_check CHECK (temp_id > 0))'
+          @conn.execute "CREATE INDEX temp.index_shadowed_on_temp_name ON shadowed (temp_name)"
+
+          assert_equal %w[ temp_id temp_name ], @conn.columns("shadowed").map(&:name)
+          assert_equal "NOCASE", @conn.columns("shadowed").last.collation
+          assert_equal "temp_id", @conn.primary_key("shadowed")
+          assert_equal ["index_shadowed_on_temp_name"], @conn.indexes("shadowed").map(&:name)
+          assert_equal ["temp_check"], @conn.check_constraints("shadowed").map(&:name)
+        ensure
+          @conn.execute "DROP TABLE IF EXISTS temp.shadowed"
+        end
+      end
+
+      def test_schema_readers_read_a_temporary_view_that_hides_a_permanent_table
+        with_example_table "id integer PRIMARY KEY, number integer", "shadowed" do
+          @conn.execute "CREATE TEMP VIEW shadowed AS SELECT 1 AS view_column"
+
+          assert_equal %w[ view_column ], @conn.columns("shadowed").map(&:name)
+        ensure
+          @conn.execute "DROP VIEW IF EXISTS temp.shadowed"
+        end
+      end
+
+      def test_schema_readers_read_a_temporary_table_or_view_that_hides_a_permanent_view
+        @conn.execute "CREATE VIEW shadowed AS SELECT 1 AS permanent_column"
+
+        begin
+          @conn.execute "CREATE TEMP TABLE shadowed (temp_column integer)"
+          assert_equal %w[ temp_column ], @conn.columns("shadowed").map(&:name)
+        ensure
+          @conn.execute "DROP TABLE IF EXISTS temp.shadowed"
+        end
+
+        begin
+          @conn.execute "CREATE TEMP VIEW shadowed AS SELECT 1 AS temp_view_column"
+          assert_equal %w[ temp_view_column ], @conn.columns("shadowed").map(&:name)
+        ensure
+          @conn.execute "DROP VIEW IF EXISTS temp.shadowed"
+        end
+      ensure
+        @conn.execute "DROP VIEW IF EXISTS main.shadowed"
+      end
+
+      def test_schema_readers_are_not_hidden_by_temporary_triggers_or_tables_of_other_names
+        with_example_table "id integer PRIMARY KEY, number integer", "shadowed" do
+          @conn.add_index "shadowed", :number
+          @conn.execute "CREATE TEMP TABLE index_shadowed_on_number (other integer)"
+          @conn.execute "CREATE TEMP TRIGGER shadowed AFTER INSERT ON main.shadowed BEGIN SELECT 1; END"
+
+          assert_equal %w[ id number ], @conn.columns("shadowed").map(&:name)
+          assert_equal "id", @conn.primary_key("shadowed")
+          assert_equal [%w[ number ]], @conn.indexes("shadowed").map(&:columns)
+        ensure
+          @conn.execute "DROP TABLE IF EXISTS temp.index_shadowed_on_number"
+          @conn.execute "DROP TRIGGER IF EXISTS temp.shadowed"
+        end
+      end
+
+      def test_schema_readers_are_not_hidden_by_temporary_indexes
+        skip "SQLite allows a temporary index to share a permanent table's name since 3.40" unless @conn.database_version >= "3.40.0"
+
+        with_example_table "id integer PRIMARY KEY, number integer", "shadowed" do
+          @conn.add_index "shadowed", :number
+          @conn.execute "CREATE TEMP TABLE index_shadowed_on_number (other integer)"
+          @conn.execute "CREATE INDEX temp.shadowed ON index_shadowed_on_number (other)"
+
+          assert_equal %w[ id number ], @conn.columns("shadowed").map(&:name)
+          assert_equal "id", @conn.primary_key("shadowed")
+          assert_equal [%w[ number ]], @conn.indexes("shadowed").map(&:columns)
+        ensure
+          @conn.execute "DROP TABLE IF EXISTS temp.index_shadowed_on_number"
         end
       end
 
@@ -952,6 +1204,32 @@ module ActiveRecord
         end
       end
 
+      def test_closed_database_errors_are_translated_to_connection_not_established
+        @conn.connect!
+
+        # A pre-flight close is healed by ensure_connection_ready, so the
+        # translation only fires when the connection dies mid-flight. sqlite3
+        # 2.x raises "cannot use a closed database" from most methods --
+        # including total_changes, the first thing perform_query touches.
+        error = assert_raises ActiveRecord::ConnectionNotEstablished do
+          @conn.send(:with_raw_connection) do |raw_connection|
+            raw_connection.close
+            raw_connection.total_changes
+          end
+        end
+        assert_equal @conn.pool, error.connection_pool
+
+        # prepare raises its own message, "prepare called on a closed
+        # database".
+        @conn.reconnect!
+        assert_raises ActiveRecord::ConnectionNotEstablished do
+          @conn.send(:with_raw_connection) do |raw_connection|
+            raw_connection.close
+            raw_connection.prepare("SELECT 1")
+          end
+        end
+      end
+
       def test_db_is_not_readonly_when_readonly_option_is_false
         conn = SQLite3Adapter.new(
           database: ":memory:",
@@ -1095,6 +1373,42 @@ module ActiveRecord
         end
       end
 
+      def test_rowid_changes_column_equality
+        cast_type = @conn.lookup_cast_type("integer")
+        type_metadata = SqlTypeMetadata.new(sql_type: "integer", type: :integer)
+
+        rowid_column = SQLite3::Column.new("id", cast_type, nil, type_metadata, true, nil, rowid: true)
+        regular_column = SQLite3::Column.new("id", cast_type, nil, type_metadata, true, nil, rowid: false)
+
+        assert_not_equal rowid_column, regular_column
+      end
+
+      def test_generated_type_changes_column_equality
+        cast_type = @conn.lookup_cast_type("string")
+        type_metadata = SqlTypeMetadata.new(sql_type: "varchar", type: :string)
+
+        stored_column = SQLite3::Column.new("name", cast_type, nil, type_metadata, true, nil, generated_type: :stored)
+        virtual_column = SQLite3::Column.new("name", cast_type, nil, type_metadata, true, nil, generated_type: :virtual)
+
+        assert_not_equal stored_column, virtual_column
+      end
+
+      def test_native_database_types_is_mutable
+        assert_not_predicate SQLite3Adapter::NATIVE_DATABASE_TYPES, :frozen?
+      end
+
+      def test_native_database_types_allows_custom_type
+        original = SQLite3Adapter::NATIVE_DATABASE_TYPES.dup
+
+        assert_nothing_raised do
+          SQLite3Adapter::NATIVE_DATABASE_TYPES[:vector] = { name: "F32_BLOB" }
+        end
+
+        assert_equal({ name: "F32_BLOB" }, SQLite3Adapter::NATIVE_DATABASE_TYPES[:vector])
+      ensure
+        SQLite3Adapter::NATIVE_DATABASE_TYPES.replace(original)
+      end
+
       def test_sqlite_extensions_are_constantized_for_the_client_constructor
         mock_adapter = Class.new(SQLite3Adapter) do
           class << self
@@ -1119,7 +1433,296 @@ module ActiveRecord
         assert_equal(["/string/literal/path", SQLiteExtensionSpec], conn.class.new_client_arg[:extensions])
       end
 
+      test "path resolution of a relative file path" do
+        database = "storage/production/main.sqlite3"
+        assert_equal("storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+        assert_equal("/foo/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+
+        with_rails_root do
+          assert_equal("/app/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+          assert_equal("/foo/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+        end
+      end
+
+      test "path resolution of an absolute file path" do
+        database = "/var/storage/production/main.sqlite3"
+        assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+        assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+
+        with_rails_root do
+          assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+          assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+        end
+      end
+
+      test "path resolution of an absolute URI" do
+        database = "file:/var/storage/production/main.sqlite3"
+        assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+        assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+
+        with_rails_root do
+          assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+          assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+        end
+      end
+
+      test "path resolution of an absolute URI with query params" do
+        database = "file:/var/storage/production/main.sqlite3?vfs=unix-dotfile"
+        assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+        assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+
+        with_rails_root do
+          assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+          assert_equal("/var/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+        end
+      end
+
+      test "path resolution of a relative URI" do
+        database = "file:storage/production/main.sqlite3"
+        assert_equal("storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+        assert_equal("/foo/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+
+        with_rails_root do
+          assert_equal("/app/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+          assert_equal("/foo/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+        end
+      end
+
+      test "path resolution of a relative URI with query params" do
+        database = "file:storage/production/main.sqlite3?vfs=unix-dotfile"
+        assert_equal("storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+        assert_equal("/foo/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+
+        with_rails_root do
+          assert_equal("/app/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database))
+          assert_equal("/foo/storage/production/main.sqlite3", SQLite3Adapter.resolve_path(database, root: "/foo"))
+        end
+      end
+
+      def test_alter_table_with_fk_preserves_rows_when_referenced_table_altered
+        conn = SQLite3Adapter.new(database: ":memory:", adapter: "sqlite3", strict: false)
+
+        conn.create_table :authors do |t|
+          t.string :name, null: false
+        end
+
+        conn.create_table :books do |t|
+          t.string  :title, null: false
+          t.integer :author_id, null: false
+        end
+        conn.add_foreign_key :books, :authors, on_delete: :cascade
+
+        conn.execute("INSERT INTO authors (id, name) VALUES (1, 'Douglas Adams');")
+        conn.execute("INSERT INTO books (id, title, author_id) VALUES (42, 'The Hitchhiker''s Guide', 1);")
+        conn.execute("INSERT INTO books (id, title, author_id) VALUES (43, 'Restaurant at the End', 1);")
+
+        initial_book_count = conn.select_value("SELECT COUNT(*) FROM books")
+        assert_equal 2, initial_book_count
+
+        conn.add_column :authors, :email, :string
+
+        book_count = conn.select_value("SELECT COUNT(*) FROM books")
+        author_count = conn.select_value("SELECT COUNT(*) FROM authors")
+
+        assert_equal 2, book_count, "Books were CASCADE deleted when authors table was altered!"
+        assert_equal 1, author_count, "Authors were lost during table alteration!"
+      ensure
+        conn.disconnect! if conn
+      end
+
+      def test_alter_table_with_fk_preserves_rows_when_adding_fk_to_referenced_table
+        conn = SQLite3Adapter.new(database: ":memory:", adapter: "sqlite3", strict: false)
+
+        conn.create_table :groups do |t|
+          t.string :name, null: false
+        end
+
+        conn.create_table :users do |t|
+          t.string :username, null: false
+        end
+
+        conn.create_table :reports do |t|
+          t.string  :title, null: false
+          t.integer :group_id, null: false
+        end
+        conn.add_foreign_key :reports, :groups, on_delete: :cascade
+
+        conn.execute("INSERT INTO groups (id, name) VALUES (1, 'Admin Group');")
+        conn.execute("INSERT INTO users (id, username) VALUES (1, 'alice');")
+        conn.execute("INSERT INTO reports (id, title, group_id) VALUES (1, 'Report A', 1);")
+        conn.execute("INSERT INTO reports (id, title, group_id) VALUES (2, 'Report B', 1);")
+
+        initial_report_count = conn.select_value("SELECT COUNT(*) FROM reports")
+        assert_equal 2, initial_report_count
+
+        conn.add_column :groups, :owner_id, :integer
+        conn.add_foreign_key :groups, :users, column: :owner_id
+
+        report_count = conn.select_value("SELECT COUNT(*) FROM reports")
+        group_count = conn.select_value("SELECT COUNT(*) FROM groups")
+
+        assert_equal 2, report_count, "Reports were CASCADE deleted when groups table was altered!"
+        assert_equal 1, group_count, "Groups were lost during table alteration!"
+      ensure
+        conn.disconnect! if conn
+      end
+
+      def test_alter_table_with_multiple_cascade_fks_preserves_all_data
+        conn = SQLite3Adapter.new(database: ":memory:", adapter: "sqlite3", strict: false)
+
+        conn.create_table :authors do |t|
+          t.string :name, null: false
+        end
+
+        conn.create_table :books do |t|
+          t.string  :title, null: false
+          t.integer :author_id, null: false
+        end
+        conn.add_foreign_key :books, :authors, on_delete: :cascade
+
+        conn.create_table :articles do |t|
+          t.string  :headline, null: false
+          t.integer :author_id, null: false
+        end
+        conn.add_foreign_key :articles, :authors, on_delete: :cascade
+
+        conn.execute("INSERT INTO authors (id, name) VALUES (1, 'Douglas Adams');")
+        conn.execute("INSERT INTO books (id, title, author_id) VALUES (1, 'HHGTTG', 1);")
+        conn.execute("INSERT INTO articles (id, headline, author_id) VALUES (1, 'Towel Day', 1);")
+
+        conn.add_column :authors, :bio, :text
+
+        book_count = conn.select_value("SELECT COUNT(*) FROM books")
+        article_count = conn.select_value("SELECT COUNT(*) FROM articles")
+
+        assert_equal 1, book_count, "Books were CASCADE deleted when authors table was altered!"
+        assert_equal 1, article_count, "Articles were CASCADE deleted when authors table was altered!"
+      ensure
+        conn.disconnect! if conn
+      end
+
+      def test_rename_table_with_cascade_fk_preserves_referencing_data
+        conn = SQLite3Adapter.new(database: ":memory:", adapter: "sqlite3", strict: false)
+
+        conn.create_table :authors do |t|
+          t.string :name, null: false
+        end
+
+        conn.create_table :books do |t|
+          t.string  :title, null: false
+          t.integer :author_id, null: false
+        end
+        conn.add_foreign_key :books, :authors, on_delete: :cascade
+
+        conn.execute("INSERT INTO authors (id, name) VALUES (1, 'Douglas Adams');")
+        conn.execute("INSERT INTO books (id, title, author_id) VALUES (1, 'HHGTTG', 1);")
+
+        conn.rename_table :authors, :writers
+
+        book_count = conn.select_value("SELECT COUNT(*) FROM books")
+        assert_equal 1, book_count, "Books were CASCADE deleted when authors table was renamed!"
+      ensure
+        conn.disconnect! if conn
+      end
+
+      def test_rename_column_used_in_partial_index
+        @conn.create_table :books do |t|
+          t.integer :pages
+          t.index :pages, where: "pages > 10"
+        end
+
+        @conn.rename_column :books, :pages, :page_count
+
+        index = @conn.indexes(:books).first
+        assert_equal ["page_count"], index.columns
+        assert_equal '"page_count" > 10', index.where
+      end
+
+      def test_rename_column_used_in_expression_index
+        @conn.create_table :books do |t|
+          t.string :title
+          t.index "lower(title)", name: "index_books_on_lower_title"
+        end
+
+        @conn.rename_column :books, :title, :name
+
+        assert_equal 'lower("name")', @conn.indexes(:books).first.columns
+      end
+
+      def test_rename_column_used_in_check_constraint
+        @conn.create_table :books do |t|
+          t.integer :pages
+          t.check_constraint "pages > 0", name: "pages_positive"
+        end
+
+        @conn.rename_column :books, :pages, :page_count
+
+        assert_equal ['"page_count" > 0'], @conn.check_constraints(:books).map(&:expression)
+      end
+
+      def test_rename_column_used_in_virtual_column
+        @conn.create_table :books do |t|
+          t.string :title
+          t.virtual :title_upcase, type: :string, as: "upper(title)", stored: true
+        end
+
+        @conn.rename_column :books, :title, :name
+        @conn.execute("INSERT INTO books (name) VALUES ('hhgttg')")
+
+        assert_equal "HHGTTG", @conn.select_value("SELECT title_upcase FROM books")
+      end
+
+      def test_rename_column_keeps_triggers
+        @conn.create_table :books do |t|
+          t.string :title
+          t.integer :edits, default: 0
+        end
+        @conn.execute(<<~SQL)
+          CREATE TRIGGER books_count_edits AFTER UPDATE OF title ON books
+          BEGIN UPDATE books SET edits = edits + 1 WHERE id = NEW.id; END
+        SQL
+
+        @conn.rename_column :books, :title, :name
+
+        assert_equal ["books_count_edits"], @conn.select_values("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+      end
+
+      def test_rename_column_referenced_by_foreign_key
+        @conn.create_table :authors do |t|
+          t.string :code, index: { unique: true }
+        end
+        @conn.create_table :books do |t|
+          t.string :author_code
+        end
+        @conn.add_foreign_key :books, :authors, column: :author_code, primary_key: :code
+
+        @conn.rename_column :authors, :code, :slug
+        @conn.execute("INSERT INTO authors (slug) VALUES ('douglas')")
+        @conn.execute("INSERT INTO books (author_code) VALUES ('douglas')")
+
+        assert_equal "slug", @conn.foreign_keys(:books).first.primary_key
+      end
+
+      def test_rename_primary_key_column
+        @conn.create_table :books, id: false do |t|
+          t.string :code, primary_key: true
+        end
+
+        @conn.rename_column :books, :code, :isbn
+
+        assert_equal "isbn", @conn.primary_key(:books)
+      end
+
       private
+        def with_rails_root(&block)
+          mod = Module.new do
+            def self.root
+              Pathname.new("/app")
+            end
+          end
+          stub_const(Object, :Rails, mod, &block)
+        end
+
         def assert_logged(logs)
           subscriber = SQLSubscriber.new
           subscription = ActiveSupport::Notifications.subscribe("sql.active_record", subscriber)

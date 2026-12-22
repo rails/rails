@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "active_support/core_ext/object/with"
-
 module CacheStoreFormatVersionBehavior
   extend ActiveSupport::Concern
 
@@ -14,7 +12,7 @@ module CacheStoreFormatVersionBehavior
       "\x00\x11\x01".b, # ActiveSupport::Cache::Coder#dump
       "\x00\x11\x81".b, # ActiveSupport::Cache::Coder#dump_compressed
     ],
-  }
+  }.freeze
 
   FORMAT_VERSIONS = FORMAT_VERSION_SIGNATURES.keys
 
@@ -67,7 +65,7 @@ module CacheStoreFormatVersionBehavior
 
         self.class.send(:remove_const, :RemovedConstant)
         assert_nil @store.read(key)
-        assert_equal false, @store.exist?(key)
+        assert_false @store.exist?(key)
       ensure
         self.class.send(:remove_const, :RemovedConstant) rescue nil
       end

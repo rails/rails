@@ -17,15 +17,81 @@ class AssertionsTest < ActiveSupport::TestCase
     @object.num = 0
   end
 
+  def test_assert_true
+    before = assertions
+    assert_true true
+    assert_equal before + 1, assertions
+  end
+
+  def test_assert_true_rejects_other_values
+    [false, nil, 0, "", Object.new].each do |value|
+      error = assert_raises(Minitest::Assertion) { assert_true value }
+      assert_equal "Expected #{mu_pp(value)} to be exactly the singleton `true`.", error.message
+    end
+  end
+
+  def test_assert_false
+    before = assertions
+    assert_false false
+    assert_equal before + 1, assertions
+  end
+
+  def test_assert_false_rejects_other_values
+    [true, nil, 0, "", Object.new].each do |value|
+      error = assert_raises(Minitest::Assertion) { assert_false value }
+      assert_equal "Expected #{mu_pp(value)} to be exactly the singleton `false`.", error.message
+    end
+  end
+
+  def test_boolean_assertions_use_identity
+    object = Object.new
+    def object.==(_other) = true
+    def object.equal?(_other) = true
+
+    assert_raises(Minitest::Assertion) { assert_true object }
+    assert_raises(Minitest::Assertion) { assert_false object }
+  end
+
+  def test_boolean_assertions_with_custom_messages
+    error = assert_raises(Minitest::Assertion) { assert_true false, "Expected an active user" }
+    assert_equal "Expected an active user.\nExpected false to be exactly the singleton `true`.", error.message
+
+    error = assert_raises(Minitest::Assertion) { assert_false true, "Expected an inactive user" }
+    assert_equal "Expected an inactive user.\nExpected true to be exactly the singleton `false`.", error.message
+  end
+
+  def test_boolean_assertions_with_lazy_messages
+    message = -> { flunk "Message should not be evaluated for a passing assertion" }
+    assert_true true, message
+    assert_false false, message
+
+    error = assert_raises(Minitest::Assertion) { assert_true false, -> { "Expected true" } }
+    assert_equal "Expected true", error.message
+
+    error = assert_raises(Minitest::Assertion) { assert_false true, -> { "Expected false" } }
+    assert_equal "Expected false", error.message
+  end
+
   def test_assert_not
-    assert_equal true, assert_not(nil)
-    assert_equal true, assert_not(false)
+    assert_true assert_not(nil)
+    assert_true assert_not(false)
 
     e = assert_raises(Minitest::Assertion) { assert_not true }
     assert_equal "Expected true to be nil or false", e.message
 
     e = assert_raises(Minitest::Assertion) { assert_not true, "custom" }
     assert_equal "custom", e.message
+  end
+
+  def test_assert_not_pattern
+    skip "Patterns require minitest 5.18 or newer" unless respond_to?(:refute_pattern)
+
+    assert_pattern { { a: true } => { a: true } }
+    assert_not_pattern { { a: true } => { a: false } }
+
+    assert_raises(Minitest::Assertion) do
+      assert_not_pattern { { a: true } => { a: true } }
+    end
   end
 
   def test_assert_raises_with_match_pass
@@ -80,6 +146,15 @@ class AssertionsTest < ActiveSupport::TestCase
         another_object.increment
       end
     end
+  end
+
+  def test_assert_no_difference_with_non_callable
+    error = assert_raises ArgumentError do
+      assert_no_difference @object.num do # Should have been `-> { @object.num }`!
+        @object.increment
+      end
+    end
+    assert_match("The expression must be a callable object like a Proc, or a String of Ruby code. Got 0", error.message)
   end
 
   def test_assert_difference
@@ -180,6 +255,15 @@ class AssertionsTest < ActiveSupport::TestCase
     assert_equal "Object Changed.\n`@object.num` didn't change by 1, but by 0.\nExpected: 1\n  Actual: 0", error.message
   end
 
+  def test_assert_difference_with_non_callable
+    error = assert_raises ArgumentError do
+      assert_difference @object.num, +1 do # Should have been `-> { @object.num }`!
+        @object.increment
+      end
+    end
+    assert_match("The expression must be a callable object like a Proc, or a String of Ruby code. Got 0", error.message)
+  end
+
   def test_hash_of_lambda_expressions
     assert_difference -> { @object.num } => 1, -> { @object.num + 1 } => 1 do
       @object.increment
@@ -243,7 +327,7 @@ class AssertionsTest < ActiveSupport::TestCase
       end
     end
 
-    assert_equal "`@object.num` didn't change. It was already 0.\nExpected 0 to not be equal to 0.", error.message
+    assert_match "`@object.num` didn't change. It was already 0.", error.message
   end
 
   def test_assert_changes_message_with_lambda
@@ -255,7 +339,7 @@ class AssertionsTest < ActiveSupport::TestCase
       end
     end
 
-    assert_equal "`@object.num` didn't change. It was already 0.\nExpected 0 to not be equal to 0.", error.message
+    assert_match "`@object.num` didn't change. It was already 0.", error.message
   end
 
   def test_assert_changes_with_wrong_to_option
@@ -315,6 +399,15 @@ class AssertionsTest < ActiveSupport::TestCase
     assert_changes -> { token }, from: /\w{32}/, to: /\w{32}/ do
       token = SecureRandom.hex
     end
+  end
+
+  def test_assert_changes_with_non_callable
+    error = assert_raises ArgumentError do
+      assert_changes @object.num, from: 0, to: 1 do # Should have been `-> { @object.num }`
+        @object.increment
+      end
+    end
+    assert_match("The expression must be a callable object like a Proc, or a String of Ruby code. Got 0", error.message)
   end
 
   def test_assert_changes_with_message
@@ -456,6 +549,15 @@ class AssertionsTest < ActiveSupport::TestCase
       end
     end
     assert_match(/#<Object:0x.*changed/, error.message)
+  end
+
+  def test_assert_no_changes_message_with_non_callable
+    error = assert_raises ArgumentError do
+      assert_no_changes @object.num do # Should have been `-> { @object.num }`!
+        @object.increment
+      end
+    end
+    assert_match("The expression must be a callable object like a Proc, or a String of Ruby code. Got 0", error.message)
   end
 
   def test_assert_no_changes_with_long_string_wont_output_everything

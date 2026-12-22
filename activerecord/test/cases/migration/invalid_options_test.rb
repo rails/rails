@@ -13,7 +13,7 @@ module ActiveRecord
         if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
           default_keys.concat([":auto_increment", ":charset", ":as", ":size", ":unsigned", ":first", ":after", ":type", ":stored"])
         elsif current_adapter?(:PostgreSQLAdapter)
-          default_keys.concat([":array", ":using", ":cast_as", ":as", ":type", ":enum_type", ":stored"])
+          default_keys.concat([":array", ":using", ":cast_as", ":as", ":type", ":enum_type", ":stored", ":identity"])
         elsif current_adapter?(:SQLite3Adapter)
           default_keys.concat([":as", ":type", ":stored"])
         end
@@ -28,6 +28,10 @@ module ActiveRecord
           default_keys.concat([":enabled"])
         end
 
+        if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+          default_keys.concat([":lock"])
+        end
+
         "Unknown key: :#{key}. Valid keys are: #{default_keys.join(", ")}"
       end
 
@@ -37,6 +41,9 @@ module ActiveRecord
 
         if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
           primary_keys.concat([":unsigned", ":auto_increment"])
+        elsif current_adapter?(:PostgreSQLAdapter)
+          table_keys.concat([":unlogged"])
+          primary_keys.concat([":identity"])
         elsif current_adapter?(:SQLite3Adapter)
           table_keys.concat([":rename"])
         end
@@ -90,6 +97,26 @@ module ActiveRecord
         )
       ensure
         connection.drop_table :my_table, if_exists: true
+      end
+
+      def test_add_column_with_nullable_primary_key
+        exception = assert_raises(ArgumentError) do
+          add_column "test_models", "other_id", :primary_key, null: true
+        end
+
+        assert_equal(
+          "primary keys cannot be NULL",
+          exception.message
+        )
+
+        exception = assert_raises(ArgumentError) do
+          add_column "test_models", "another_id", :integer, primary_key: true, null: true
+        end
+
+        assert_equal(
+          "primary keys cannot be NULL",
+          exception.message
+        )
       end
 
       def test_add_index_with_invalid_options

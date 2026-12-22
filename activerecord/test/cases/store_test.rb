@@ -138,6 +138,29 @@ class StoreTest < ActiveRecord::TestCase
     assert_not @john.color_changed?
   end
 
+  test "reading _was for an unchanged accessor returns the current value" do
+    assert_not @john.color_changed?
+    assert_equal "black", @john.color_was
+    assert_equal @john.color, @john.color_was
+
+    @john.color = "red"
+    assert_equal "black", @john.color_was
+  end
+
+  test "changing one accessor does not report a change for a sibling accessor" do
+    @john.homepage = "http://www.example.com"
+    @john.save!
+
+    @john.color = "red"
+    assert_predicate @john, :color_changed?
+    assert_not @john.homepage_changed?
+    assert_nil @john.homepage_change
+
+    @john.save!
+    assert_predicate @john, :saved_change_to_color?
+    assert_nil @john.saved_change_to_homepage
+  end
+
   test "nullifying the store mark accessor as changed" do
     color = @john.color
     @john.settings = nil
@@ -185,16 +208,37 @@ class StoreTest < ActiveRecord::TestCase
     # Make a second change to test key_before_last_save
     @john.enable_friend_requests = false
     @john.save
-    assert_equal true, @john.enable_friend_requests_before_last_save
+    assert_true @john.enable_friend_requests_before_last_save
+  end
+
+  test "reading a store accessor on a null structured column does not mutate or persist the store" do
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.mariadb?
+      skip "MariaDB doesn't support JSON store_accessor"
+    end
+
+    john = Admin::User.find(@john.id)
+    assert_nil john.json_options
+    assert_not_predicate john, :changed?
+
+    # A pure read of a store accessor must not mutate the record.
+    assert_nil john.enable_friend_requests
+
+    assert_not_predicate john, :changed?
+    assert_nil john.json_options
+
+    # Saving an unrelated change must not overwrite the NULL column with {}.
+    john.name = "John Roe"
+    john.save!
+    assert_nil john.reload.json_options
   end
 
   test "object initialization with not nullable column" do
-    assert_equal true, @john.remember_login
+    assert_true @john.remember_login
   end
 
   test "writing with not nullable column" do
     @john.remember_login = false
-    assert_equal false, @john.remember_login
+    assert_false @john.remember_login
   end
 
   test "overriding a write accessor" do
@@ -212,7 +256,7 @@ class StoreTest < ActiveRecord::TestCase
   test "preserve store attributes data in HashWithIndifferentAccess format without any conversion" do
     @john.json_data = ActiveSupport::HashWithIndifferentAccess.new(:height => "tall", "weight" => "heavy")
     @john.height = "low"
-    assert_equal true, @john.json_data.instance_of?(ActiveSupport::HashWithIndifferentAccess)
+    assert_true @john.json_data.instance_of?(ActiveSupport::HashWithIndifferentAccess)
     assert_equal "low", @john.json_data[:height]
     assert_equal "low", @john.json_data["height"]
     assert_equal "heavy", @john.json_data[:weight]
@@ -223,7 +267,7 @@ class StoreTest < ActiveRecord::TestCase
     user = Admin::User.find_by_name("Jamis")
     user.update(settings: { "color" => { "jenny" => "blue" }, homepage: "rails" })
 
-    assert_equal true, user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
+    assert_true user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
     assert_equal "blue", user.settings[:color][:jenny]
     assert_equal "blue", user.color[:jenny]
   end
@@ -242,23 +286,23 @@ class StoreTest < ActiveRecord::TestCase
     assert_equal "symbol",  user.settings["symbol"]
     assert_equal "string",  user.settings[:string]
     assert_equal "string",  user.settings["string"]
-    assert_equal true,      user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
+    assert_true user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
 
     user.height = "low"
     assert_equal "symbol",  user.settings[:symbol]
     assert_equal "symbol",  user.settings["symbol"]
     assert_equal "string",  user.settings[:string]
     assert_equal "string",  user.settings["string"]
-    assert_equal true,      user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
+    assert_true user.settings.instance_of?(ActiveSupport::HashWithIndifferentAccess)
   end
 
   test "convert store attributes from any format other than Hash or HashWithIndifferentAccess losing the data" do
     @john.json_data = "somedata"
     @john.height = "low"
-    assert_equal true, @john.json_data.instance_of?(ActiveSupport::HashWithIndifferentAccess)
+    assert_true @john.json_data.instance_of?(ActiveSupport::HashWithIndifferentAccess)
     assert_equal "low", @john.json_data[:height]
     assert_equal "low", @john.json_data["height"]
-    assert_equal false, @john.json_data.delete_if { |k, v| k == "height" }.any?
+    assert_false @john.json_data.delete_if { |k, v| k == "height" }.any?
   end
 
   test "reading store attributes through accessors encoded with JSON" do
@@ -287,12 +331,12 @@ class StoreTest < ActiveRecord::TestCase
   end
 
   test "object initialization with not nullable column encoded with JSON" do
-    assert_equal true, @john.is_a_good_guy
+    assert_true @john.is_a_good_guy
   end
 
   test "writing with not nullable column encoded with JSON" do
     @john.is_a_good_guy = false
-    assert_equal false, @john.is_a_good_guy
+    assert_false @john.is_a_good_guy
   end
 
   test "all stored attributes are returned" do
@@ -334,22 +378,22 @@ class StoreTest < ActiveRecord::TestCase
 
   test "dump, load and dump again a model" do
     dumped = YAML.dump(@john)
-    loaded = YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(dumped) : YAML.load(dumped)
+    loaded = YAML.unsafe_load(dumped)
     assert_equal @john, loaded
 
     second_dump = YAML.dump(loaded)
-    second_loaded = YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(second_dump) : YAML.load(second_dump)
+    second_loaded = YAML.unsafe_load(second_dump)
     assert_equal @john, second_loaded
   end
 
   test "read store attributes through accessors with default suffix" do
     @john.configs[:two_factor_auth] = true
-    assert_equal true, @john.two_factor_auth_configs
+    assert_true @john.two_factor_auth_configs
   end
 
   test "write store attributes through accessors with default suffix" do
     @john.two_factor_auth_configs = false
-    assert_equal false, @john.configs[:two_factor_auth]
+    assert_false @john.configs[:two_factor_auth]
   end
 
   test "read store attributes through accessors with custom suffix" do
@@ -388,5 +432,99 @@ class StoreTest < ActiveRecord::TestCase
     assert_raises ActiveRecord::ConfigurationError do
       user.color = "blue"
     end
+  end
+
+  CAMELIZE_STORE_KEY = ->(key) { key.camelize(:lower) }
+
+  test "key_transform transforms the key the accessors it is declared with read and write" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(favorite_drink: "Coffee")
+
+    assert_equal "Coffee", user.favorite_drink
+    assert_equal({ "favoriteDrink" => "Coffee" }, user.settings)
+  end
+
+  test "key_transform applies to no key the declaration does not name" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    # `favorite_food` is declared on the superclass, without a transform, and
+    # shares the store: one store can hold keys spelled both ways.
+    user = model.new(favorite_drink: "Coffee", favorite_food: "Pizza")
+
+    assert_equal({ "favoriteDrink" => "Coffee", "favorite_food" => "Pizza" }, user.settings)
+  end
+
+  test "key_transform is taken by store" do
+    model = Class.new(ActiveRecord::Base) do
+      def self.name; "AdminUserWithTransformedStore"; end
+      self.table_name = "admin_users"
+      store :settings, accessors: [:favorite_food], coder: JSON, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(favorite_food: "Pizza")
+
+    assert_equal "Pizza", user.favorite_food
+    assert_equal({ "favoriteFood" => "Pizza" }, user.settings)
+  end
+
+  test "key_transform is taken by a store on a structured column" do
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.mariadb?
+      skip "MariaDB doesn't support JSON store_accessor"
+    end
+
+    model = Class.new(ActiveRecord::Base) do
+      def self.name; "AdminUserWithTransformedJsonStore"; end
+      self.table_name = "admin_users"
+      store_accessor :json_options, :enable_friend_requests, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(enable_friend_requests: true)
+
+    assert_equal true, user.enable_friend_requests
+    assert_equal({ "enableFriendRequests" => true }, user.json_options)
+  end
+
+  test "key_transform is inherited" do
+    superclass = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+    model = Class.new(superclass)
+
+    assert_equal({ "favoriteDrink" => "Coffee" }, model.new(favorite_drink: "Coffee").settings)
+  end
+
+  test "key_transform transforms the key, not the accessor name" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, prefix: true, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(settings_favorite_drink: "Coffee")
+
+    assert_equal "Coffee", user.settings_favorite_drink
+    assert_equal({ "favoriteDrink" => "Coffee" }, user.settings)
+  end
+
+  test "key_transform tracks changes under the transformed key" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.create!(favorite_drink: "Coffee")
+    user.favorite_drink = "Tea"
+
+    assert_predicate user, :favorite_drink_changed?
+    assert_equal ["Coffee", "Tea"], user.favorite_drink_change
+    assert_equal "Coffee", user.favorite_drink_was
+
+    user.save!
+
+    assert_predicate user, :saved_change_to_favorite_drink?
+    assert_equal ["Coffee", "Tea"], user.saved_change_to_favorite_drink
+    assert_equal "Coffee", user.favorite_drink_before_last_save
   end
 end

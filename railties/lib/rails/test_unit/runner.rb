@@ -10,6 +10,7 @@ require "rails/test_unit/test_parser"
 module Rails
   module TestUnit
     class InvalidTestError < ArgumentError
+      #: (String, String) -> void
       def initialize(path, suggestion)
         super(<<~MESSAGE.rstrip)
           Could not load test file: #{path}.
@@ -23,8 +24,7 @@ module Rails
     end
 
     class Runner
-      TEST_FOLDERS = [:models, :helpers, :channels, :controllers, :mailers, :integration, :jobs, :mailboxes]
-      PATH_ARGUMENT_PATTERN = %r"^(?!/.+/$)[.\w]*[/\\]"
+      TEST_FOLDERS = [:models, :helpers, :channels, :controllers, :mailers, :integration, :jobs, :mailboxes].freeze
       mattr_reader :filters, default: []
       mattr_reader :load_test_files, default: false
 
@@ -85,7 +85,7 @@ module Rails
         end
 
         def compose_filter(runnable, filter)
-          filter = normalize_declarative_test_filter(filter)
+          filter = normalize_declarative_test_filter(runnable, filter)
 
           if filters.any? { |_, lines| lines.any? }
             CompositeFilter.new(runnable, filter, filters)
@@ -99,18 +99,21 @@ module Rails
             # Extract absolute and relative paths but skip -n /.*/ regexp filters.
             argv.filter_map do |path|
               path = path.tr("\\", "/")
-              case
-              when /(:\d+(-\d+)?)+$/.match?(path)
-                file, *lines = path.split(":")
-                filters << [ file, lines ]
-                file
-              when Dir.exist?(path)
-                "#{path}/**/*_test.rb"
-              else
-                filters << [ path, [] ]
-                path
+              if line_suffix = path.slice!(/(:\d+(?:-\d+)?)+\z/)
+                lines = line_suffix.delete_prefix(":").split(":")
+                filters << [path, lines]
+              elsif Dir.exist?(path)
+                path = "#{escape_glob(path)}/**/*_test.rb"
               end
+
+              pattern = File.file?(path) ? escape_glob(path) : path
+              filters << [File.expand_path(pattern, escape_glob(Dir.pwd)), []] unless lines
+              pattern
             end
+          end
+
+          def escape_glob(path)
+            path.gsub(Rake::FileList::GLOB_PATTERN) { |character| "\\#{character}" }
           end
 
           def default_test_glob
@@ -125,9 +128,6 @@ module Rails
             arg.start_with?("/") && arg.end_with?("/")
           end
 
-          def path_argument?(arg)
-            PATH_ARGUMENT_PATTERN.match?(arg)
-          end
 
           def list_tests(patterns)
             tests = Rake::FileList[patterns.any? ? patterns : default_test_glob]
@@ -136,13 +136,13 @@ module Rails
             tests
           end
 
-          def normalize_declarative_test_filter(filter)
+          def normalize_declarative_test_filter(runnable, filter)
             if filter.is_a?(String)
               if regexp_filter?(filter)
                 # Minitest::Spec::DSL#it does not replace whitespace in method
                 # names, so match unmodified method names as well.
                 filter = filter.gsub(/\s+/, "_").delete_suffix("/") + "|" + filter.delete_prefix("/")
-              elsif !filter.start_with?("test_")
+              elsif !filter.start_with?("test_", "#{runnable.name}#test_")
                 filter = "test_#{filter.gsub(/\s+/, "_")}"
               end
             end
@@ -200,15 +200,23 @@ module Rails
       def ===(method)
         return unless @runnable.method_defined?(method)
 
-        if @line_range
-          test_file, test_range = definition_for(@runnable.instance_method(method))
-          test_file == @file && @line_range.overlaps?(test_range)
-        else
-          @runnable.instance_method(method).source_location.first == @file
-        end
+        method = @runnable.instance_method(method)
+        return false unless matches_file?(method.source_location&.first)
+        return true unless @line_range
+
+        _, test_range = definition_for(method)
+        test_range && @line_range.overlaps?(test_range)
       end
 
       private
+        def matches_file?(path)
+          if @line_range
+            path == @file
+          else
+            path && File.fnmatch?(@file, path, File::FNM_PATHNAME | File::FNM_EXTGLOB)
+          end
+        end
+
         def definition_for(method)
           TestParser.definition_for(method)
         end

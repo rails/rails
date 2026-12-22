@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "active_support/core_ext/hash/slice"
 require "active_support/core_ext/enumerable"
 require "active_support/core_ext/array/extract_options"
@@ -21,7 +19,7 @@ module ActionDispatch
         end
       end
 
-      URL_OPTIONS = [:protocol, :subdomain, :domain, :host, :port]
+      URL_OPTIONS = [:protocol, :subdomain, :domain, :host, :port].freeze
 
       cattr_accessor :route_source_locations, instance_accessor: false, default: false
       cattr_accessor :backtrace_cleaner, instance_accessor: false, default: BacktraceCleaner.new
@@ -29,8 +27,8 @@ module ActionDispatch
       class Constraints < Routing::Endpoint # :nodoc:
         attr_reader :app, :constraints
 
-        SERVE = ->(app, req) { app.serve req }
-        CALL  = ->(app, req) { app.call req.env }
+        SERVE = ActiveSupport::Ractors.shareable_lambda { |app, req| app.serve req }
+        CALL  = ActiveSupport::Ractors.shareable_lambda { |app, req| app.call req.env }
 
         def initialize(app, constraints, strategy)
           # Unwrap Constraints objects. I don't actually think it's possible to pass a
@@ -93,7 +91,7 @@ module ActionDispatch
             constraints: scope[:constraints] || {},
             defaults: (scope[:defaults] || {}).dup,
             module: scope[:module],
-            options: scope[:options] || {}
+            options: scope[:options] || Journey::EMPTY_HASH
           }
 
           new set: set, ast: ast, controller: controller, default_action: default_action,
@@ -143,7 +141,7 @@ module ActionDispatch
 
           options = ast.wildcard_options.merge!(options)
 
-          options = normalize_options!(options, ast.path_params, scope_params[:module])
+          options = normalize_options!(options, ast, scope_params[:module])
 
           split_options = constraints(options, ast.path_params)
 
@@ -165,12 +163,9 @@ module ActionDispatch
           formats = normalize_format(formatted)
 
           @requirements = formats[:requirements].merge Hash[requirements]
+          @requirements = Journey::EMPTY_HASH if @requirements.empty?
           @conditions = Hash[conditions]
           @defaults = formats[:defaults].merge(@defaults).merge(normalize_defaults(options))
-
-          if ast.path_params.include?(:action) && !@requirements.key?(:action)
-            @defaults[:action] ||= "index"
-          end
 
           @required_defaults = (split_options[:required_defaults] || []).map(&:first)
 
@@ -178,7 +173,7 @@ module ActionDispatch
           @path = Journey::Path::Pattern.new(ast, @requirements, JOINED_SEPARATORS, @anchor)
         end
 
-        JOINED_SEPARATORS = SEPARATORS.join # :nodoc:
+        JOINED_SEPARATORS = "/.?" # :nodoc:
 
         def make_route(name, precedence)
           Journey::Route.new(name: name, app: application, path: path, constraints: conditions,
@@ -196,11 +191,11 @@ module ActionDispatch
         end
 
         def build_conditions(current_conditions, request_class)
-          conditions = current_conditions.dup
-
-          conditions.keep_if do |k, _|
+          conditions = current_conditions.select do |k, _|
             request_class.public_method_defined?(k)
           end
+
+          conditions.empty? ? Journey::EMPTY_HASH : conditions
         end
         private :build_conditions
 
@@ -209,18 +204,22 @@ module ActionDispatch
             object.is_a?(String) ? -object : object
           end
 
-          def normalize_options!(options, path_params, modyoule)
-            if path_params.include?(:controller)
-              raise ArgumentError, ":controller segment is not allowed within a namespace block" if modyoule
+          def normalize_options!(options, ast, modyoule)
+            path_params = ast.path_params
 
-              # Add a default constraint for :controller path segments that matches namespaced
-              # controllers with default routes like :controller/:action/:id(.:format), e.g:
-              # GET /admin/products/show/1
-              # # > { controller: 'admin/products', action: 'show', id: '1' }
-              options[:controller] ||= /.+?/
+            if path_params.include?(:controller)
+              raise ArgumentError, dynamic_segment_error(:controller, ast)
             end
 
-            if to.respond_to?(:action) || to.respond_to?(:call)
+            if path_params.include?(:action)
+              raise ArgumentError, dynamic_segment_error(:action, ast)
+            end
+
+            if to.respond_to?(:action)
+              # A bare controller class, e.g. `to: PhotosController`. The action used to
+              # come from a dynamic :action segment, so it has to be given explicitly now.
+              options.merge!(check_part(:action, default_action, {}) { |part| part.to_s })
+            elsif to.respond_to?(:call)
               options
             else
               if to.nil?
@@ -239,15 +238,22 @@ module ActionDispatch
                 raise ArgumentError, ":to must respond to `action` or `call`, or it must be a String that includes '#', or the controller should be implicit"
               end
 
-              controller = add_controller_module(controller, modyoule)
+              # A Regexp controller is rejected by +check_controller_and_action+; skip
+              # the module prefixing so it gets there with a useful error message.
+              controller = add_controller_module(controller, modyoule) unless Regexp === controller
 
-              options.merge! check_controller_and_action(path_params, controller, action)
+              options.merge! check_controller_and_action(controller, action)
             end
+          end
+
+          def dynamic_segment_error(name, ast)
+            "Using a dynamic :#{name} segment in a route is not supported: #{ast.root}. " \
+              'Specify the controller and action explicitly, e.g. `get "/photos/:id", to: "photos#show"`.'
           end
 
           def split_constraints(path_params, constraints)
             constraints.partition do |key, requirement|
-              path_params.include?(key) || key == :controller
+              path_params.include?(key)
             end
           end
 
@@ -259,9 +265,10 @@ module ActionDispatch
             when Regexp
               { requirements: { format: formatted },
                 defaults:     { format: nil } }
-            when String
-              { requirements: { format: Regexp.compile(formatted) },
-                defaults:     { format: formatted } }
+            when String, Symbol
+              format = formatted.to_s
+              { requirements: { format: Regexp.compile(format) },
+                defaults:     { format: format } }
             else
               { requirements: {}, defaults: {} }
             end
@@ -293,14 +300,14 @@ module ActionDispatch
             elsif to.respond_to?(:call)
               Constraints.new(to, blocks, Constraints::CALL)
             elsif blocks.any?
-              Constraints.new(dispatcher(defaults.key?(:controller)), blocks, Constraints::SERVE)
+              Constraints.new(dispatcher, blocks, Constraints::SERVE)
             else
-              dispatcher(defaults.key?(:controller))
+              dispatcher
             end
           end
 
-          def check_controller_and_action(path_params, controller, action)
-            hash = check_part(:controller, controller, path_params, {}) do |part|
+          def check_controller_and_action(controller, action)
+            hash = check_part(:controller, controller, {}) do |part|
               translate_controller(part) {
                 message = +"'#{part}' is not a supported controller name. This can lead to potential routing problems."
                 message << " See https://guides.rubyonrails.org/routing.html#specifying-a-controller-to-use"
@@ -309,25 +316,23 @@ module ActionDispatch
               }
             end
 
-            check_part(:action, action, path_params, hash) { |part|
-              part.is_a?(Regexp) ? part : part.to_s
-            }
+            check_part(:action, action, hash) { |part| part.to_s }
           end
 
-          def check_part(name, part, path_params, hash)
-            if part
-              hash[name] = yield(part)
-            else
-              unless path_params.include?(name)
-                message = "Missing :#{name} key on routes definition, please check your routes."
-                raise ArgumentError, message
-              end
+          def check_part(name, part, hash)
+            case part
+            when nil
+              raise ArgumentError, "Missing :#{name} key on routes definition, please check your routes."
+            when Regexp
+              raise ArgumentError, "Using a Regexp for :#{name} is not supported, please specify a literal :#{name}."
             end
+
+            hash[name] = yield(part)
             hash
           end
 
           def add_controller_module(controller, modyoule)
-            if modyoule && !controller.is_a?(Regexp)
+            if modyoule
               if controller&.start_with?("/")
                 -controller[1..-1]
               else
@@ -339,7 +344,6 @@ module ActionDispatch
           end
 
           def translate_controller(controller)
-            return controller if Regexp === controller
             return controller.to_s if /\A[a-z_0-9][a-z_0-9\/]*\z/.match?(controller)
 
             yield
@@ -366,8 +370,8 @@ module ActionDispatch
             end
           end
 
-          def dispatcher(raise_on_name_error)
-            Routing::RouteSet::Dispatcher.new raise_on_name_error
+          def dispatcher
+            Routing::RouteSet::DISPATCHER
           end
 
           def route_source_location
@@ -416,25 +420,25 @@ module ActionDispatch
         #
         # If you want to expose your action to both GET and POST, use:
         #
-        #     # sets :controller, :action, and :id in params
-        #     match ':controller/:action/:id', via: [:get, :post]
+        #     # sets :id in params
+        #     match 'photos/:id', to: 'photos#show', via: [:get, :post]
         #
-        # Note that `:controller`, `:action`, and `:id` are interpreted as URL query
-        # parameters and thus available through `params` in an action.
+        # Note that `:id` is interpreted as a URL query parameter and thus available
+        # through `params` in an action.
         #
         # If you want to expose your action to GET, use `get` in the router:
         #
         # Instead of:
         #
-        #     match ":controller/:action/:id"
+        #     match "photos/:id", to: "photos#show"
         #
         # Do:
         #
-        #     get ":controller/:action/:id"
+        #     get "photos/:id", to: "photos#show"
         #
-        # Two of these symbols are special, `:controller` maps to the controller and
-        # `:action` to the controller's action. A pattern can also map wildcard segments
-        # (globs) to params:
+        # `:controller` and `:action` may not be used as dynamic segments — the
+        # controller and the action a route dispatches to are fixed when the route is
+        # drawn. A pattern can also map wildcard segments (globs) to params:
         #
         #     get 'songs/*category/:title', to: 'songs#show'
         #
@@ -473,45 +477,8 @@ module ActionDispatch
         # :action
         # :   The route's action.
         #
-        # :param
-        # :   Overrides the default resource identifier `:id` (name of the dynamic
-        #     segment used to generate the routes). You can access that segment from
-        #     your controller using `params[<:param>]`. In your router:
-        #
-        #         resources :users, param: :name
-        #
-        #     The `users` resource here will have the following routes generated for it:
-        #
-        #         GET       /users(.:format)
-        #         POST      /users(.:format)
-        #         GET       /users/new(.:format)
-        #         GET       /users/:name/edit(.:format)
-        #         GET       /users/:name(.:format)
-        #         PATCH/PUT /users/:name(.:format)
-        #         DELETE    /users/:name(.:format)
-        #
-        #     You can override `ActiveRecord::Base#to_param` of a related model to
-        #     construct a URL:
-        #
-        #         class User < ActiveRecord::Base
-        #           def to_param
-        #             name
-        #           end
-        #         end
-        #
-        #         user = User.find_by(name: 'Phusion')
-        #         user_path(user)  # => "/users/Phusion"
-        #
         # :path
         # :   The path prefix for the routes.
-        #
-        # :module
-        # :   The namespace for :controller.
-        #
-        #         match 'path', to: 'c#a', module: 'sekret', controller: 'posts', via: :get
-        #         # => Sekret::PostsController
-        #
-        #     See `Scoping#namespace` for its scope equivalent.
         #
         # :as
         # :   The name used to generate routing helpers.
@@ -602,20 +569,7 @@ module ActionDispatch
         #
         # This will generate the `exciting_path` and `exciting_url` helpers which can be
         # used to navigate to this mounted app.
-        def mount(app = nil, deprecated_options = nil, as: DEFAULT, via: nil, at: nil, defaults: nil, constraints: nil, anchor: false, format: false, path: nil, internal: nil, **mapping, &block)
-          if deprecated_options.is_a?(Hash)
-            as = assign_deprecated_option(deprecated_options, :as, :mount) if deprecated_options.key?(:as)
-            via ||= assign_deprecated_option(deprecated_options, :via, :mount)
-            at ||= assign_deprecated_option(deprecated_options, :at, :mount)
-            defaults ||= assign_deprecated_option(deprecated_options, :defaults, :mount)
-            constraints ||= assign_deprecated_option(deprecated_options, :constraints, :mount)
-            anchor = assign_deprecated_option(deprecated_options, :anchor, :mount) if deprecated_options.key?(:anchor)
-            format = assign_deprecated_option(deprecated_options, :format, :mount) if deprecated_options.key?(:format)
-            path ||= assign_deprecated_option(deprecated_options, :path, :mount)
-            internal ||= assign_deprecated_option(deprecated_options, :internal, :mount)
-            assign_deprecated_options(deprecated_options, mapping, :mount)
-          end
-
+        def mount(app = nil, as: DEFAULT, via: nil, at: nil, defaults: nil, constraints: nil, anchor: false, format: false, path: nil, internal: nil, **mapping, &block)
           path_or_action = at
 
           if app.nil?
@@ -659,29 +613,13 @@ module ActionDispatch
         end
 
         # Query if the following named route was already defined.
+        #
+        #: (Symbol | String) -> bool
         def has_named_route?(name)
           @set.named_routes.key?(name)
         end
 
         private
-          def assign_deprecated_option(deprecated_options, key, method_name)
-            if (deprecated_value = deprecated_options.delete(key))
-              ActionDispatch.deprecator.warn(<<~MSG.squish)
-                #{method_name} received a hash argument #{key}. Please use a keyword instead. Support to hash argument will be removed in Rails 8.2.
-              MSG
-              deprecated_value
-            end
-          end
-
-          def assign_deprecated_options(deprecated_options, options, method_name)
-            deprecated_options.each do |key, value|
-              ActionDispatch.deprecator.warn(<<~MSG.squish)
-                #{method_name} received a hash argument #{key}. Please use a keyword instead. Support to hash argument will be removed in Rails 8.2.
-              MSG
-              options[key] = value
-            end
-          end
-
           def rails_app?(app)
             app.is_a?(Class) && app < Rails::Railtie
           end
@@ -736,21 +674,6 @@ module ActionDispatch
         #
         #     get 'bacon', to: 'food#bacon'
         def get(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
-          if path_or_actions.grep(Hash).any? && (deprecated_options = path_or_actions.extract_options!)
-            as = assign_deprecated_option(deprecated_options, :as, :get) if deprecated_options.key?(:as)
-            to ||= assign_deprecated_option(deprecated_options, :to, :get)
-            controller ||= assign_deprecated_option(deprecated_options, :controller, :get)
-            action ||= assign_deprecated_option(deprecated_options, :action, :get)
-            on ||= assign_deprecated_option(deprecated_options, :on, :get)
-            defaults ||= assign_deprecated_option(deprecated_options, :defaults, :get)
-            constraints ||= assign_deprecated_option(deprecated_options, :constraints, :get)
-            anchor = assign_deprecated_option(deprecated_options, :anchor, :get) if deprecated_options.key?(:anchor)
-            format = assign_deprecated_option(deprecated_options, :format, :get) if deprecated_options.key?(:format)
-            path ||= assign_deprecated_option(deprecated_options, :path, :get)
-            internal ||= assign_deprecated_option(deprecated_options, :internal, :get)
-            assign_deprecated_options(deprecated_options, mapping, :get)
-          end
-
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :get, &block)
           self
         end
@@ -760,21 +683,6 @@ module ActionDispatch
         #
         #     post 'bacon', to: 'food#bacon'
         def post(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
-          if path_or_actions.grep(Hash).any? && (deprecated_options = path_or_actions.extract_options!)
-            as = assign_deprecated_option(deprecated_options, :as, :post) if deprecated_options.key?(:as)
-            to ||= assign_deprecated_option(deprecated_options, :to, :post)
-            controller ||= assign_deprecated_option(deprecated_options, :controller, :post)
-            action ||= assign_deprecated_option(deprecated_options, :action, :post)
-            on ||= assign_deprecated_option(deprecated_options, :on, :post)
-            defaults ||= assign_deprecated_option(deprecated_options, :defaults, :post)
-            constraints ||= assign_deprecated_option(deprecated_options, :constraints, :post)
-            anchor = assign_deprecated_option(deprecated_options, :anchor, :post) if deprecated_options.key?(:anchor)
-            format = assign_deprecated_option(deprecated_options, :format, :post) if deprecated_options.key?(:format)
-            path ||= assign_deprecated_option(deprecated_options, :path, :post)
-            internal ||= assign_deprecated_option(deprecated_options, :internal, :post)
-            assign_deprecated_options(deprecated_options, mapping, :post)
-          end
-
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :post, &block)
           self
         end
@@ -784,21 +692,6 @@ module ActionDispatch
         #
         #     patch 'bacon', to: 'food#bacon'
         def patch(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
-          if path_or_actions.grep(Hash).any? && (deprecated_options = path_or_actions.extract_options!)
-            as = assign_deprecated_option(deprecated_options, :as, :patch) if deprecated_options.key?(:as)
-            to ||= assign_deprecated_option(deprecated_options, :to, :patch)
-            controller ||= assign_deprecated_option(deprecated_options, :controller, :patch)
-            action ||= assign_deprecated_option(deprecated_options, :action, :patch)
-            on ||= assign_deprecated_option(deprecated_options, :on, :patch)
-            defaults ||= assign_deprecated_option(deprecated_options, :defaults, :patch)
-            constraints ||= assign_deprecated_option(deprecated_options, :constraints, :patch)
-            anchor = assign_deprecated_option(deprecated_options, :anchor, :patch) if deprecated_options.key?(:anchor)
-            format = assign_deprecated_option(deprecated_options, :format, :patch) if deprecated_options.key?(:format)
-            path ||= assign_deprecated_option(deprecated_options, :path, :patch)
-            internal ||= assign_deprecated_option(deprecated_options, :internal, :patch)
-            assign_deprecated_options(deprecated_options, mapping, :patch)
-          end
-
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :patch, &block)
           self
         end
@@ -808,21 +701,6 @@ module ActionDispatch
         #
         #     put 'bacon', to: 'food#bacon'
         def put(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
-          if path_or_actions.grep(Hash).any? && (deprecated_options = path_or_actions.extract_options!)
-            as = assign_deprecated_option(deprecated_options, :as, :put) if deprecated_options.key?(:as)
-            to ||= assign_deprecated_option(deprecated_options, :to, :put)
-            controller ||= assign_deprecated_option(deprecated_options, :controller, :put)
-            action ||= assign_deprecated_option(deprecated_options, :action, :put)
-            on ||= assign_deprecated_option(deprecated_options, :on, :put)
-            defaults ||= assign_deprecated_option(deprecated_options, :defaults, :put)
-            constraints ||= assign_deprecated_option(deprecated_options, :constraints, :put)
-            anchor = assign_deprecated_option(deprecated_options, :anchor, :put) if deprecated_options.key?(:anchor)
-            format = assign_deprecated_option(deprecated_options, :format, :put) if deprecated_options.key?(:format)
-            path ||= assign_deprecated_option(deprecated_options, :path, :put)
-            internal ||= assign_deprecated_option(deprecated_options, :internal, :put)
-            assign_deprecated_options(deprecated_options, mapping, :put)
-          end
-
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :put, &block)
           self
         end
@@ -832,22 +710,18 @@ module ActionDispatch
         #
         #     delete 'broccoli', to: 'food#broccoli'
         def delete(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
-          if path_or_actions.grep(Hash).any? && (deprecated_options = path_or_actions.extract_options!)
-            as = assign_deprecated_option(deprecated_options, :as, :delete) if deprecated_options.key?(:as)
-            to ||= assign_deprecated_option(deprecated_options, :to, :delete)
-            controller ||= assign_deprecated_option(deprecated_options, :controller, :delete)
-            action ||= assign_deprecated_option(deprecated_options, :action, :delete)
-            on ||= assign_deprecated_option(deprecated_options, :on, :delete)
-            defaults ||= assign_deprecated_option(deprecated_options, :defaults, :delete)
-            constraints ||= assign_deprecated_option(deprecated_options, :constraints, :delete)
-            anchor = assign_deprecated_option(deprecated_options, :anchor, :delete) if deprecated_options.key?(:anchor)
-            format = assign_deprecated_option(deprecated_options, :format, :delete) if deprecated_options.key?(:format)
-            path ||= assign_deprecated_option(deprecated_options, :path, :delete)
-            internal ||= assign_deprecated_option(deprecated_options, :internal, :delete)
-            assign_deprecated_options(deprecated_options, mapping, :delete)
-          end
-
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :delete, &block)
+          self
+        end
+
+        # Define a route that only recognizes HTTP QUERY. QUERY is a safe and
+        # idempotent method for queries with a request body, defined in [RFC 10008:
+        # The HTTP QUERY Method](https://www.ietf.org/rfc/rfc10008.txt). For
+        # supported arguments, see [match](rdoc-ref:Base#match)
+        #
+        #     query 'bacon', to: 'food#bacon'
+        def query(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
+          match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :query, &block)
           self
         end
 
@@ -856,21 +730,6 @@ module ActionDispatch
         #
         #     options 'carrots', to: 'food#carrots'
         def options(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: false, format: false, path: nil, internal: nil, **mapping, &block)
-          if path_or_actions.grep(Hash).any? && (deprecated_options = path_or_actions.extract_options!)
-            as = assign_deprecated_option(deprecated_options, :as, :options) if deprecated_options.key?(:as)
-            to ||= assign_deprecated_option(deprecated_options, :to, :options)
-            controller ||= assign_deprecated_option(deprecated_options, :controller, :options)
-            action ||= assign_deprecated_option(deprecated_options, :action, :options)
-            on ||= assign_deprecated_option(deprecated_options, :on, :options)
-            defaults ||= assign_deprecated_option(deprecated_options, :defaults, :options)
-            constraints ||= assign_deprecated_option(deprecated_options, :constraints, :options)
-            anchor = assign_deprecated_option(deprecated_options, :anchor, :options) if deprecated_options.key?(:anchor)
-            format = assign_deprecated_option(deprecated_options, :format, :options) if deprecated_options.key?(:format)
-            path ||= assign_deprecated_option(deprecated_options, :path, :options)
-            internal ||= assign_deprecated_option(deprecated_options, :internal, :options)
-            assign_deprecated_options(deprecated_options, mapping, :options)
-          end
-
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: :options, &block)
           self
         end
@@ -882,21 +741,6 @@ module ActionDispatch
         #
         #     connect 'live', to: 'live#index'
         def connect(*path_or_actions, as: DEFAULT, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: false, format: false, path: nil, internal: nil, **mapping, &block)
-          if path_or_actions.grep(Hash).any? && (deprecated_options = path_or_actions.extract_options!)
-            as = assign_deprecated_option(deprecated_options, :as, :connect) if deprecated_options.key?(:as)
-            to ||= assign_deprecated_option(deprecated_options, :to, :connect)
-            controller ||= assign_deprecated_option(deprecated_options, :controller, :connect)
-            action ||= assign_deprecated_option(deprecated_options, :action, :connect)
-            on ||= assign_deprecated_option(deprecated_options, :on, :connect)
-            defaults ||= assign_deprecated_option(deprecated_options, :defaults, :connect)
-            constraints ||= assign_deprecated_option(deprecated_options, :constraints, :connect)
-            anchor = assign_deprecated_option(deprecated_options, :anchor, :connect) if deprecated_options.key?(:anchor)
-            format = assign_deprecated_option(deprecated_options, :format, :connect) if deprecated_options.key?(:format)
-            path ||= assign_deprecated_option(deprecated_options, :path, :connect)
-            internal ||= assign_deprecated_option(deprecated_options, :internal, :connect)
-            assign_deprecated_options(deprecated_options, mapping, :connect)
-          end
-
           match(*path_or_actions, as:, to:, controller:, action:, on:, defaults:, constraints:, anchor:, format:, path:, internal:, **mapping, via: [:get, :connect], &block)
           self
         end
@@ -987,11 +831,7 @@ module ActionDispatch
         #       resources :posts
         #     end
         def scope(*args, only: nil, except: nil, **options)
-          if args.grep(Hash).any? && (deprecated_options = args.extract_options!)
-            only ||= assign_deprecated_option(deprecated_options, :only, :scope)
-            only ||= assign_deprecated_option(deprecated_options, :except, :scope)
-            assign_deprecated_options(deprecated_options, options, :scope)
-          end
+          raise ArgumentError, "Hash arguments are not supported, pass options as keyword arguments" if args.grep(Hash).any?
 
           scope = {}
 
@@ -1042,7 +882,7 @@ module ActionDispatch
           @scope = @scope.parent
         end
 
-        POISON = Object.new # :nodoc:
+        POISON = Object.new.freeze # :nodoc:
 
         # Scopes routes to a specific controller
         #
@@ -1094,15 +934,7 @@ module ActionDispatch
         #     namespace :admin, as: "sekret" do
         #       resources :posts
         #     end
-        def namespace(name, deprecated_options = nil, as: DEFAULT, path: DEFAULT, shallow_path: DEFAULT, shallow_prefix: DEFAULT, **options, &block)
-          if deprecated_options.is_a?(Hash)
-            as = assign_deprecated_option(deprecated_options, :as, :namespace) if deprecated_options.key?(:as)
-            path ||= assign_deprecated_option(deprecated_options, :path, :namespace)  if deprecated_options.key?(:path)
-            shallow_path ||= assign_deprecated_option(deprecated_options, :shallow_path, :namespace) if deprecated_options.key?(:shallow_path)
-            shallow_prefix ||= assign_deprecated_option(deprecated_options, :shallow_prefix, :namespace)  if deprecated_options.key?(:shallow_prefix)
-            assign_deprecated_options(deprecated_options, options, :namespace)
-          end
-
+        def namespace(name, as: DEFAULT, path: DEFAULT, shallow_path: DEFAULT, shallow_prefix: DEFAULT, **options, &block)
           name = name.to_s
           options[:module] ||= name
           as = name if as == DEFAULT
@@ -1180,7 +1012,7 @@ module ActionDispatch
         # Allows you to set default parameters for a route, such as this:
         #
         #     defaults id: 'home' do
-        #       match 'scoped_pages/(:id)', to: 'pages#show'
+        #       get 'scoped_pages/(:id)', to: 'pages#show'
         #     end
         #
         # Using this, the `:id` parameter here will default to 'home'.
@@ -1299,9 +1131,9 @@ module ActionDispatch
       module Resources
         # CANONICAL_ACTIONS holds all actions that does not need a prefix or a path
         # appended since they fit properly in their scope level.
-        VALID_ON_OPTIONS  = [:new, :collection, :member]
-        RESOURCE_OPTIONS  = [:as, :controller, :path, :only, :except, :param, :concerns]
-        CANONICAL_ACTIONS = %w(index create new show update destroy)
+        VALID_ON_OPTIONS  = [:new, :collection, :member].freeze
+        RESOURCE_OPTIONS  = [:as, :controller, :path, :only, :except, :param, :concerns].freeze
+        CANONICAL_ACTIONS = %w(index create new show update destroy).freeze
 
         class Resource # :nodoc:
           class << self
@@ -1488,10 +1320,7 @@ module ActionDispatch
         # ### Options
         # Takes same options as [resources](rdoc-ref:#resources)
         def resource(*resources, concerns: nil, **options, &block)
-          if resources.grep(Hash).any? && (deprecated_options = resources.extract_options!)
-            concerns = assign_deprecated_option(deprecated_options, :concerns, :resource) if deprecated_options.key?(:concerns)
-            assign_deprecated_options(deprecated_options, options, :resource)
-          end
+          raise ArgumentError, "Hash arguments are not supported, pass options as keyword arguments" if resources.grep(Hash).any?
 
           if apply_common_behavior_for(:resource, resources, concerns:, **options, &block)
             return self
@@ -1650,7 +1479,33 @@ module ActionDispatch
         #     disable it by supplying `false`.
         #
         # :param
-        # :   Allows you to override the default param name of `:id` in the URL.
+        # :   Overrides the default resource identifier `:id` (name of the dynamic
+        #     segment used to generate the routes). You can access that segment from
+        #     your controller using `params[<:param>]`. In your router:
+        #
+        #         resources :users, param: :name
+        #
+        #     The `users` resource here will have the following routes generated for it:
+        #
+        #         GET       /users(.:format)
+        #         POST      /users(.:format)
+        #         GET       /users/new(.:format)
+        #         GET       /users/:name/edit(.:format)
+        #         GET       /users/:name(.:format)
+        #         PATCH/PUT /users/:name(.:format)
+        #         DELETE    /users/:name(.:format)
+        #
+        #     You can override `ActiveRecord::Base#to_param` of a related model to
+        #     construct a URL:
+        #
+        #         class User < ActiveRecord::Base
+        #           def to_param
+        #             name
+        #           end
+        #         end
+        #
+        #         user = User.find_by(name: 'Phusion')
+        #         user_path(user)  # => "/users/Phusion"
         #
         #
         # ### Examples
@@ -1661,10 +1516,7 @@ module ActionDispatch
         #     # resource actions are at /admin/posts.
         #     resources :posts, path: "admin/posts"
         def resources(*resources, concerns: nil, **options, &block)
-          if resources.grep(Hash).any? && (deprecated_options = resources.extract_options!)
-            concerns = assign_deprecated_option(deprecated_options, :concerns, :resources) if deprecated_options.key?(:concerns)
-            assign_deprecated_options(deprecated_options, options, :resources)
-          end
+          raise ArgumentError, "Hash arguments are not supported, pass options as keyword arguments" if resources.grep(Hash).any?
 
           if apply_common_behavior_for(:resources, resources, concerns:, **options, &block)
             return self
@@ -1704,6 +1556,7 @@ module ActionDispatch
         # This will enable Rails to recognize paths such as `/photos/search` with GET,
         # and route to the search action of `PhotosController`. It will also create the
         # `search_photos_url` and `search_photos_path` route helpers.
+        #: [T] () { () -> T } -> T
         def collection(&block)
           unless resource_scope?
             raise ArgumentError, "can't use collection outside resource(s) scope"
@@ -1725,6 +1578,7 @@ module ActionDispatch
         # This will recognize `/photos/1/preview` with GET, and route to the preview
         # action of `PhotosController`. It will also create the `preview_photo_url` and
         # `preview_photo_path` helpers.
+        #: [T] () { () -> T } -> T
         def member(&block)
           unless resource_scope?
             raise ArgumentError, "can't use member outside resource(s) scope"
@@ -1772,7 +1626,7 @@ module ActionDispatch
         end
 
         # See ActionDispatch::Routing::Mapper::Scoping#namespace.
-        def namespace(name, deprecated_options = nil, as: DEFAULT, path: DEFAULT, shallow_path: DEFAULT, shallow_prefix: DEFAULT, **options, &block)
+        def namespace(name, as: DEFAULT, path: DEFAULT, shallow_path: DEFAULT, shallow_prefix: DEFAULT, **options, &block)
           if resource_scope?
             nested { super }
           else
@@ -1787,6 +1641,7 @@ module ActionDispatch
           @scope = @scope.parent
         end
 
+        #: () -> bool?
         def shallow?
           !parent_resource.singleton? && @scope[:shallow]
         end
@@ -1835,21 +1690,7 @@ module ActionDispatch
         #     match 'path', to: 'controller#action', via: :post
         #     match 'otherpath', on: :member, via: :get
         def match(*path_or_actions, as: DEFAULT, via: nil, to: nil, controller: nil, action: nil, on: nil, defaults: nil, constraints: nil, anchor: nil, format: nil, path: nil, internal: nil, **mapping, &block)
-          if path_or_actions.grep(Hash).any? && (deprecated_options = path_or_actions.extract_options!)
-            as = assign_deprecated_option(deprecated_options, :as, :match) if deprecated_options.key?(:as)
-            via ||= assign_deprecated_option(deprecated_options, :via, :match)
-            to ||= assign_deprecated_option(deprecated_options, :to, :match)
-            controller ||= assign_deprecated_option(deprecated_options, :controller, :match)
-            action ||= assign_deprecated_option(deprecated_options, :action, :match)
-            on ||= assign_deprecated_option(deprecated_options, :on, :match)
-            defaults ||= assign_deprecated_option(deprecated_options, :defaults, :match)
-            constraints ||= assign_deprecated_option(deprecated_options, :constraints, :match)
-            anchor = assign_deprecated_option(deprecated_options, :anchor, :match) if deprecated_options.key?(:anchor)
-            format = assign_deprecated_option(deprecated_options, :format, :match) if deprecated_options.key?(:format)
-            path ||= assign_deprecated_option(deprecated_options, :path, :match)
-            internal ||= assign_deprecated_option(deprecated_options, :internal, :match)
-            assign_deprecated_options(deprecated_options, mapping, :match)
-          end
+          raise ArgumentError, "Hash arguments are not supported, pass options as keyword arguments" if path_or_actions.grep(Hash).any?
 
           raise ArgumentError, "Wrong number of arguments (expect 1, got #{path_or_actions.count})" if path_or_actions.count > 1
 
@@ -1948,8 +1789,10 @@ module ActionDispatch
             end
 
             scope_options = options.slice!(*RESOURCE_OPTIONS)
-            if !scope_options.empty? || !shallow.nil?
-              scope(**scope_options, shallow:) do
+            scope_options[:shallow] = shallow unless shallow.nil?
+
+            unless scope_options.empty?
+              scope(**scope_options) do
                 public_send(method, resources.pop, **options, &block)
               end
               return true
@@ -2255,7 +2098,7 @@ module ActionDispatch
         # through the concern:
         #
         #     concern :commentable do |options|
-        #       resources :comments, options
+        #       resources :comments, **options
         #     end
         #
         #     resources :posts, concerns: :commentable
@@ -2438,10 +2281,10 @@ module ActionDispatch
       class Scope # :nodoc:
         OPTIONS = [:path, :shallow_path, :as, :shallow_prefix, :module,
                    :controller, :action, :path_names, :constraints,
-                   :shallow, :blocks, :defaults, :via, :format, :options, :to]
+                   :shallow, :blocks, :defaults, :via, :format, :options, :to].freeze
 
-        RESOURCE_SCOPES = [:resource, :resources]
-        RESOURCE_METHOD_SCOPES = [:collection, :member, :new]
+        RESOURCE_SCOPES = [:resource, :resources].freeze
+        RESOURCE_METHOD_SCOPES = [:collection, :member, :new].freeze
 
         attr_reader :parent, :scope_level
 
@@ -2523,7 +2366,7 @@ module ActionDispatch
         ROOT = Scope.new({}, nil)
       end
 
-      DEFAULT = Object.new # :nodoc:
+      DEFAULT = Object.new.freeze # :nodoc:
 
       def initialize(set) # :nodoc:
         @set = set

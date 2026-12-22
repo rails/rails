@@ -18,7 +18,7 @@ class KernelTest < ActiveSupport::TestCase
   end
 
   def test_enable_warnings
-    enable_warnings { assert_equal true, $VERBOSE }
+    enable_warnings { assert_true $VERBOSE }
     assert_equal 1234, enable_warnings { 1234 }
   end
 

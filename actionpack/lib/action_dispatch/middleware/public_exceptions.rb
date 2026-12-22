@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 module ActionDispatch
   # # Action Dispatch PublicExceptions
   #
@@ -18,6 +16,7 @@ module ActionDispatch
   class PublicExceptions
     attr_accessor :public_path
 
+    #: (String | Pathname) -> void
     def initialize(public_path)
       @public_path = public_path
     end

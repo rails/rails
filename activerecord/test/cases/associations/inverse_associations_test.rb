@@ -201,7 +201,7 @@ class AutomaticInverseFindingTests < ActiveRecord::TestCase
   end
 
   def test_belongs_to_should_find_inverse_has_many_automatically
-    assert_equal true, Subscription.automatically_invert_plural_associations
+    assert_true Subscription.automatically_invert_plural_associations
 
     book = Book.create!
     subscriber = book.subscribers.new nick: "Nickname"
@@ -714,6 +714,60 @@ class InverseHasManyTests < ActiveRecord::TestCase
 
     assert_equal post2, comment.post
   end
+
+  def test_inverse_from_queries_matches_keys_of_different_types
+    comment_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+      self.inheritance_column = nil
+      def self.name = "Comment"
+    end
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      self.inheritance_column = nil
+      def self.name = "Post"
+      has_many :body_comments, anonymous_class: comment_class, foreign_key: :body, inverse_of: :body_post
+    end
+    comment_class.belongs_to :body_post, anonymous_class: post_class, foreign_key: :body, inverse_of: :body_comments
+
+    post = post_class.create!(title: "Typed", body: "Typed")
+    comment_class.create!(post_id: post.id, body: post.id.to_s)
+
+    comment = post.body_comments.where(post_id: post.id).first
+    assert_same post, comment.body_post
+  end
+
+  def test_inverse_from_queries_does_not_match_a_through_inverse
+    comment_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+      self.inheritance_column = nil
+      def self.name = "Comment"
+    end
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      self.inheritance_column = nil
+      def self.name = "Post"
+      has_many :comments, anonymous_class: comment_class, inverse_of: :thread_post
+    end
+    comment_class.belongs_to :post, anonymous_class: post_class
+    comment_class.belongs_to :parent, anonymous_class: comment_class, optional: true
+    comment_class.has_one :thread_post, through: :parent, source: :post
+
+    post = post_class.create!(title: "Thread", body: "Thread")
+    comment_class.create!(post_id: post.id, body: "Parentless")
+
+    comment = post.comments.where(post_id: post.id).to_a.first
+    assert_nil comment.thread_post
+  end
+
+  def test_inverse_from_queries_only_matches_the_loaded_records_reference
+    grandparent = Comment.create!(post_id: posts(:welcome).id, body: "Grandparent")
+    parent = Comment.create!(post_id: posts(:welcome).id, body: "Parent", parent: grandparent)
+
+    loaded = parent.children.unscope(where: :parent_id).where(id: grandparent.id).to_a.first
+
+    assert_equal grandparent, loaded
+    assert_nil loaded.parent
+  end
 end
 
 class InverseBelongsToTests < ActiveRecord::TestCase
@@ -832,6 +886,18 @@ class InverseBelongsToTests < ActiveRecord::TestCase
       interest = Interest.new(human: human)
       human.interests << interest
       assert_equal 1, human.interests.size
+    end
+  end
+
+  def test_with_has_many_inversing_sets_foreign_keys_before_saving_records_through_another_new_parent
+    with_has_many_inversing(Interest) do
+      human = Human.new
+      zine = Zine.new
+      human.interests.build(zine: zine)
+      human.interests.build(zine: zine)
+
+      assert_no_queries_match(/\AUPDATE/i) { human.save! }
+      assert_equal [[human.id, zine.id]] * 2, Interest.where(human: human).pluck(:human_id, :zine_id)
     end
   end
 
@@ -1044,6 +1110,61 @@ class InversePolymorphicBelongsToTests < ActiveRecord::TestCase
   def test_trying_to_set_polymorphic_inverses_that_dont_exist_at_all_should_raise_an_error
     # fails because no class has the correct inverse_of for puzzled_polymorphic_human
     assert_raise(ActiveRecord::InverseOfAssociationNotFoundError) { Face.first.puzzled_polymorphic_human = Human.first }
+  end
+
+  def test_loading_an_inverse_without_selecting_the_polymorphic_type
+    human = humans(:gordon)
+
+    face = human.polymorphic_face_with_partial_select
+
+    assert_false face.has_attribute?(:polymorphic_human_type)
+    assert_no_queries { assert_same human, face.polymorphic_human }
+  end
+
+  def test_preloading_an_inverse_without_selecting_the_polymorphic_type
+    human = Human.where(id: humans(:gordon).id).preload(:polymorphic_face_with_partial_select).first
+    face = human.polymorphic_face_with_partial_select
+
+    assert_false face.has_attribute?(:description)
+    assert_equal Human.polymorphic_name, face.polymorphic_human_type
+    assert_no_queries { assert_same human, face.polymorphic_human }
+  end
+
+  def test_replacing_an_inverse_without_selecting_the_polymorphic_type
+    human = humans(:gordon)
+    old_face = human.polymorphic_face_with_partial_select
+
+    human.polymorphic_face_with_partial_select = Face.new
+
+    assert_nil old_face.polymorphic_human
+    face = faces(:confused).reload
+    assert_nil face.polymorphic_human_id
+    assert_nil face.polymorphic_human_type
+  end
+
+  def test_changing_the_type_of_an_inverse_loaded_without_it_to_a_missing_class_raises
+    face = humans(:gordon).polymorphic_face_with_partial_select
+
+    face.polymorphic_human_type = "MissingCachedInverseClass"
+
+    assert_raises(NameError, match: /uninitialized constant MissingCachedInverseClass/) { face.polymorphic_human }
+  end
+
+  def test_changing_the_type_of_a_cached_nil_polymorphic_association_to_a_missing_class_raises
+    face = Face.new
+    assert_nil face.polymorphic_human
+
+    face.polymorphic_human_type = "MissingCachedInverseClass"
+
+    assert_raises(NameError, match: /uninitialized constant MissingCachedInverseClass/) { face.polymorphic_human }
+  end
+
+  def test_changing_the_type_of_a_cached_unsaved_polymorphic_target_to_a_missing_class_raises
+    face = Face.new(polymorphic_human: Human.new)
+
+    face.polymorphic_human_type = "MissingCachedInverseClass"
+
+    assert_raises(NameError, match: /uninitialized constant MissingCachedInverseClass/) { face.polymorphic_human }
   end
 
   def test_trying_to_set_polymorphic_inverses_that_dont_exist_on_the_instance_being_set_should_raise_an_error

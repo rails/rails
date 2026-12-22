@@ -4,6 +4,7 @@ require_relative "abstract_unit"
 require "openssl"
 require "active_support/time"
 require "active_support/json"
+require "active_support/testing/ractors_assertions"
 require_relative "messages/message_codec_tests"
 
 class MessageEncryptorTest < ActiveSupport::TestCase
@@ -126,6 +127,14 @@ class MessageEncryptorTest < ActiveSupport::TestCase
     assert_equal @data, encryptor.decrypt_and_verify(message)
   end
 
+  test "rejects malformed encrypted messages before building a decrypt cipher" do
+    encryptor = ActiveSupport::MessageEncryptor.new(@secret, cipher: "aes-256-gcm")
+
+    assert_not_called(encryptor, :new_cipher) do
+      assert_aead_not_decrypted(encryptor, "invalid format")
+    end
+  end
+
   def test_aead_mode_with_hmac_cbc_cipher_text
     encryptor = ActiveSupport::MessageEncryptor.new(@secret, cipher: "aes-256-gcm")
 
@@ -152,9 +161,38 @@ class MessageEncryptorTest < ActiveSupport::TestCase
     assert_equal "Ruby on Rails", encryptor.decrypt_and_verify(encrypted_message)
   end
 
+  def test_subclasses_use_the_default_cipher
+    subclass = Class.new(ActiveSupport::MessageEncryptor)
+
+    ActiveSupport::MessageEncryptor.with(use_authenticated_message_encryption: true) do
+      assert_equal "aes-256-gcm", subclass.default_cipher
+    end
+
+    ActiveSupport::MessageEncryptor.with(use_authenticated_message_encryption: false) do
+      assert_equal "aes-256-cbc", subclass.default_cipher
+    end
+  end
+
   def test_inspect_does_not_show_secrets
     encryptor = ActiveSupport::MessageEncryptor.new(@secret, cipher: "aes-256-gcm")
     assert_match(/\A#<ActiveSupport::MessageEncryptor:0x[0-9a-f]+>\z/, encryptor.inspect)
+  end
+
+  test "an encryptor frozen before its first decryption decrypts messages" do
+    ["aes-256-gcm", "aes-256-cbc"].each do |cipher|
+      message = ActiveSupport::MessageEncryptor.new(@secret, cipher: cipher).encrypt_and_sign("alice")
+      encryptor = ActiveSupport::MessageEncryptor.new(@secret, cipher: cipher).freeze
+
+      assert_equal "alice", encryptor.decrypt_and_verify(message), cipher
+    end
+  end
+
+  test "a short secret raises when encrypting or decrypting, not on initialize" do
+    encryptor = ActiveSupport::MessageEncryptor.new("short", cipher: "aes-256-gcm")
+    assert_raise(ArgumentError) { encryptor.encrypt_and_sign("alice") }
+
+    valid_message = ActiveSupport::MessageEncryptor.new(@secret, cipher: "aes-256-gcm").encrypt_and_sign("alice")
+    assert_raise(ArgumentError) { encryptor.decrypt_and_verify(valid_message) }
   end
 
   def test_invalid_base64_argument
@@ -193,4 +231,22 @@ class MessageEncryptorTest < ActiveSupport::TestCase
       bits.reverse!
       ::Base64.strict_encode64(bits)
     end
+end
+
+class RactorMessageEncryptorTest < ActiveSupport::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
+  setup do
+    @secret = SecureRandom.random_bytes(32)
+  end
+
+  test "an encryptor shared across ractors decrypts messages" do
+    ["aes-256-gcm", "aes-256-cbc"].each do |cipher|
+      message = ActiveSupport::MessageEncryptor.new(@secret, cipher: cipher, serializer: JSON).encrypt_and_sign("alice")
+      encryptor = ActiveSupport::MessageEncryptor.new(@secret, cipher: cipher, serializer: JSON)
+      ActiveSupport::Ractors.make_shareable(encryptor)
+
+      assert_equal "alice", on_ractor(encryptor, message) { |encryptor, message| encryptor.decrypt_and_verify(message) }, cipher
+    end
+  end
 end

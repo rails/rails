@@ -22,10 +22,40 @@ module Erb # :nodoc:
           end
         end
 
-        template "partial.html.erb", File.join("app/views", controller_file_path, "_#{singular_name}.html.erb")
+        copy_record_partial
       end
 
     private
+      def copy_record_partial
+        partial_directory = record_partial_directory
+        shared_partial = partial_directory != controller_file_path
+
+        if shared_partial
+          return if behavior == :revoke
+          return if record_partial_exists?(partial_directory)
+        end
+
+        partial_destination = File.join("app/views", partial_directory, "_#{singular_name}.html.erb")
+        template "partial.html.erb", partial_destination
+      end
+
+      def record_partial_directory
+        model_name = options[:model_name]
+        return controller_file_path unless model_name
+
+        model_partial_path = File.join(model_name.tableize, singular_name)
+        if ActionView::Base.prefix_partial_path_with_controller_namespace
+          model_partial_path = ActionView::AbstractRenderer::ObjectRendering.merge_prefix_into_object_path(controller_file_path, model_partial_path)
+        end
+
+        File.dirname(model_partial_path)
+      end
+
+      def record_partial_exists?(partial_directory)
+        view_paths = [File.join(destination_root, "app/views"), *ActionController::Base.view_paths]
+        ActionView::LookupContext.new(view_paths).exists?(singular_name, [partial_directory], true, [], formats: [:html])
+      end
+
       def available_views
         %w(index edit show new _form)
       end

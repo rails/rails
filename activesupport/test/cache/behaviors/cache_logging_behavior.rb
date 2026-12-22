@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "active_support/core_ext/object/with"
-
 module CacheLoggingBehavior
   def test_fetch_logging
     assert_logs(/Cache read: #{key_pattern("foo")}/) do
@@ -73,7 +71,7 @@ module CacheLoggingBehavior
   private
     def assert_logs(pattern, &block)
       io = StringIO.new
-      ActiveSupport::Cache::Store.with(logger: Logger.new(io, level: :debug), &block)
+      @cache.with(logger: Logger.new(io, level: :debug), &block)
       assert_match pattern, io.string
     end
 

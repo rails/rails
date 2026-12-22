@@ -3,6 +3,7 @@
 require "abstract_unit"
 require "controller/fake_models"
 require "support/etag_helper"
+require "test_renderable"
 
 class TestControllerWithExtraEtags < ActionController::Base
   self.view_paths = [ActionView::FixtureResolver.new(
@@ -73,7 +74,7 @@ class InheritedRenderTestController < ImplicitRenderTestController
 end
 
 class TestController < ActionController::Base
-  protect_from_forgery
+  protect_from_forgery with: :null_session
 
   before_action :set_variable_for_layout
 
@@ -195,6 +196,18 @@ class TestController < ActionController::Base
     render action: "hello_world"
   end
 
+  def expires_in_with_reused_options
+    options = { public: true, must_revalidate: true, "s-maxage" => 5.minutes }
+    expires_in 1.minute, options
+    expires_in 2.minutes, options
+    render plain: "hello world"
+  end
+
+  def expires_in_with_frozen_options
+    expires_in 1.minute, { public: true, must_revalidate: true }.freeze
+    render plain: "hello world"
+  end
+
   def conditional_hello_with_expires_now
     expires_now
     render action: "hello_world"
@@ -219,6 +232,11 @@ class TestController < ActionController::Base
 
   def conditional_hello_without_expires_and_public_header
     response.headers["Cache-Control"] = "public, no-cache"
+    render action: "hello_world"
+  end
+
+  def conditional_hello_without_expires_and_private_header
+    response.headers["Cache-Control"] = "private, no-cache"
     render action: "hello_world"
   end
 
@@ -369,6 +387,10 @@ class MetalTestController < ActionController::Metal
   def accessing_logger_in_template
     render inline: "<%= logger.class %>"
   end
+
+  def render_renderable
+    render renderable: TestRenderable.new, locals: params.fetch(:locals, {})
+  end
 end
 
 class ExpiresInRenderTest < ActionController::TestCase
@@ -463,6 +485,16 @@ class ExpiresInRenderTest < ActionController::TestCase
     assert_equal "max-age=60, public, s-maxage=18000", @response.headers["Cache-Control"]
   end
 
+  def test_expires_in_with_reused_options
+    get :expires_in_with_reused_options
+    assert_equal "max-age=120, public, must-revalidate, s-maxage=300", @response.headers["Cache-Control"]
+  end
+
+  def test_expires_in_with_frozen_options
+    get :expires_in_with_frozen_options
+    assert_equal "max-age=60, public, must-revalidate", @response.headers["Cache-Control"]
+  end
+
   def test_expires_now
     get :conditional_hello_with_expires_now
     assert_equal "no-cache", @response.headers["Cache-Control"]
@@ -487,6 +519,11 @@ class ExpiresInRenderTest < ActionController::TestCase
   def test_no_expires_now_with_public
     get :conditional_hello_without_expires_and_public_header
     assert_equal "public, no-cache", @response.headers["Cache-Control"]
+  end
+
+  def test_no_expires_now_with_private
+    get :conditional_hello_without_expires_and_private_header
+    assert_equal "private, no-cache", @response.headers["Cache-Control"]
   end
 
   def test_date_header_when_expires_in
@@ -697,6 +734,21 @@ class EtagRenderTest < ActionController::TestCase
     assert_response :success
   end
 
+  def test_query_conditional_request
+    query :fresh
+    assert_response :success
+    assert_not_nil etag = @response.etag
+
+    @request.if_none_match = etag
+    query :fresh
+    assert_response :not_modified
+    assert_predicate @response.body, :blank?
+
+    @request.if_none_match = %("nomatch")
+    query :fresh
+    assert_response :success
+  end
+
   def test_array
     @request.if_none_match = weak_etag([%w(1 2 3), "ab", :cde, [:f]])
     get :array
@@ -793,6 +845,16 @@ class MetalRenderTest < ActionController::TestCase
     get :accessing_logger_in_template
     assert_equal "NilClass", @response.body
   end
+
+  def test_render_renderable
+    get :render_renderable
+
+    assert_equal "Hello, World!", @response.body
+
+    get :render_renderable, params: { locals: { name: "Local" } }
+
+    assert_equal "Hello, Local!", @response.body
+  end
 end
 
 class ActionControllerRenderTest < ActionController::TestCase
@@ -884,10 +946,6 @@ class HeadRenderTest < ActionController::TestCase
     with_routing do |set|
       set.draw do
         resources :customers
-
-        ActionDispatch.deprecator.silence do
-          get ":controller/:action"
-        end
       end
 
       get :head_with_location_object
@@ -1010,8 +1068,16 @@ end
 class HttpCacheForeverTest < ActionController::TestCase
   class HttpCacheForeverController < ActionController::Base
     def cache_me_forever
-      http_cache_forever(public: params[:public]) do
+      last_modified = params[:last_modified] && Time.iso8601(params[:last_modified])
+      http_cache_forever(public: params[:public], last_modified: last_modified) do
         render plain: "hello"
+      end
+    end
+
+    def cache_me_forever_with_local_last_modified
+      last_modified = Time.new(2011, 1, 1, 9, 0, 0, "+09:00")
+      http_cache_forever(last_modified: last_modified) do
+        render plain: last_modified.utc_offset.to_s
       end
     end
   end
@@ -1043,6 +1109,20 @@ class HttpCacheForeverTest < ActionController::TestCase
     assert_response :not_modified
   end
 
+  def test_cache_response_code_with_last_modified
+    now = Time.now
+    get :cache_me_forever, params: { last_modified: now.iso8601 }
+    assert_response :ok
+    assert_equal now.utc.httpdate, @response.headers["Last-Modified"]
+  end
+
+  def test_cache_does_not_convert_the_given_last_modified_to_utc_in_place
+    get :cache_me_forever_with_local_last_modified
+    assert_response :ok
+    assert_equal "Sat, 01 Jan 2011 00:00:00 GMT", @response.headers["Last-Modified"]
+    assert_equal "32400", @response.body
+  end
+
   def test_cache_response_code_with_etag
     get :cache_me_forever
     assert_response :ok
@@ -1063,6 +1143,12 @@ class HttpCacheNoStoreTest < ActionController::TestCase
     before_action(only: :no_store_overridden_by_expires_in) { no_store }
     def no_store_overridden_by_expires_in
       expires_in 30.seconds
+      render plain: "hello world"
+    end
+
+    before_action(only: :expires_now_overridden_by_expires_in) { expires_now }
+    def expires_now_overridden_by_expires_in
+      expires_in 30.seconds, public: true, must_revalidate: true
       render plain: "hello world"
     end
 
@@ -1119,6 +1205,11 @@ class HttpCacheNoStoreTest < ActionController::TestCase
   def test_no_store_overridden_by_expires_in
     get :no_store_overridden_by_expires_in
     assert_equal "max-age=30, private", @response.headers["Cache-Control"]
+  end
+
+  def test_expires_now_overridden_by_expires_in
+    get :expires_now_overridden_by_expires_in
+    assert_equal "max-age=30, public, must-revalidate", @response.headers["Cache-Control"]
   end
 
   def test_expires_in_overridden_by_no_store

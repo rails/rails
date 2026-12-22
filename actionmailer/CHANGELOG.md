@@ -1,25 +1,54 @@
-*   Add structured events for Action Mailer:
-    - `action_mailer.delivered`
-    - `action_mailer.processed`
+*   Fix `ActionMailer::TestCase` and synchronous email assertions in apps that
+    do not use Active Job.
 
-    *Gannon McGibbon*
+    The Active Job railtie still adds the helpers for enqueued emails automatically.
+    To use these helpers outside a Rails application, require `active_job`.
+    Then call `ActionMailer::TestHelper.prepend(ActiveJob::ActionMailerTestHelper)`.
 
-## Rails 8.1.0.beta1 (September 04, 2025) ##
+    *Thomas Klemm*
 
-*   Add `deliver_all_later` to enqueue multiple emails at once.
+*   Don't run deliver callbacks when the mailer action didn't call `mail`.
+
+    Previously, if a `before_action` halted the action or the action returned
+    without calling `mail`, no email was sent but `before_deliver`,
+    `around_deliver` and `after_deliver` callbacks still ran.
+
+    *Bastin*
+
+*   Action Mailer no longer have a hard dependency on Active Job.
+
+    If using Action Mailer standalone, as in outside Rails, and depend on the
+    `deliver_later` feature, you may need to add Active Job in your Gemfile.
+
+    *Jean Boussier*
+
+*   Raise when `ActionMailer.deliver_all_later` is called with a message that was already accessed.
+
+    Previously, the messages were enqueued and any local changes were silently lost,
+    while `deliver_later` raises in the same situation.
+
+    *Bastin*
+
+*   Add support for `config.action_mailer.raise_on_missing_callback_actions`
+    when using `_deliver` callbacks with `only:` and `except:` options.
+
+    *Iaroslav*
+
+*   Add `assert_part` and `assert_no_part` to `ActionMailer::TestCase`
 
     ```ruby
-    user_emails = User.all.map { |user| Notifier.welcome(user) }
-    ActionMailer.deliver_all_later(user_emails)
+    test "assert MyMailer.welcome HTML and text parts" do
+      mail = MyMailer.welcome("Hello, world")
 
-    # use a custom queue
-    ActionMailer.deliver_all_later(user_emails, queue: :my_queue)
+      assert_part :text, mail do |text|
+        assert_includes text, "Hello, world"
+      end
+      assert_part :html, mail do |html|
+        assert_dom html.root, "p", "Hello, world"
+      end
+    end
     ```
 
-    This can greatly reduce the number of round-trips to the queue datastore.
-    For queue adapters that do not implement the `enqueue_all` method, we
-    fall back to enqueuing email jobs indvidually.
+    *Sean Doyle*
 
-    *fatkodima*
-
-Please check [8-0-stable](https://github.com/rails/rails/blob/8-0-stable/actionmailer/CHANGELOG.md) for previous changes.
+Please check [8-1-stable](https://github.com/rails/rails/blob/8-1-stable/actionmailer/CHANGELOG.md) for previous changes.

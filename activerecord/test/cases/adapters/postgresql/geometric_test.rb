@@ -254,9 +254,6 @@ class PostgreSQLGeometricLineTest < ActiveRecord::PostgreSQLTestCase
   class PostgresqlLine < ActiveRecord::Base; end
 
   setup do
-    unless ActiveRecord::Base.lease_connection.database_version >= 90400
-      skip("line type is not fully implemented")
-    end
     @connection = ActiveRecord::Base.lease_connection
     @connection.create_table("postgresql_lines") do |t|
       t.line :a_line
@@ -369,7 +366,7 @@ class PostgreSQLGeometricTypesTest < ActiveRecord::PostgreSQLTestCase
 
   private
     def assert_column_exists(column_name)
-      assert connection.column_exists?(table_name, column_name)
+      assert_true connection.column_exists?(table_name, column_name)
     end
 
     def assert_type_correct(column_name, type)

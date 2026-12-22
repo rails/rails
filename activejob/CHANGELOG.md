@@ -1,109 +1,252 @@
-*   Add structured events for Active Job:
-    - `active_job.enqueued`
-    - `active_job.bulk_enqueued`
-    - `active_job.started`
-    - `active_job.completed`
-    - `active_job.retry_scheduled`
-    - `active_job.retry_stopped`
-    - `active_job.discarded`
-    - `active_job.interrupt`
-    - `active_job.resume`
-    - `active_job.step_skipped`
-    - `active_job.step_started`
-    - `active_job.step`
+*   Keep the current locale of jobs enqueued after the transaction commits.
 
-    *Adrianna Chang*
+    With `enqueue_after_transaction_commit`, a job enqueued in a transaction
+    inside `I18n.with_locale` was serialized after the block had ended, so it
+    ran in the locale current at commit time instead. This also affected
+    emails sent with `deliver_later`.
 
-## Rails 8.1.0.beta1 (September 04, 2025) ##
+    *Andy Wang*
 
-*   Deprecate built-in `sidekiq` adapter.
+*   Fix durations with a `BigDecimal` value passed as job arguments.
 
-    If you're using this adapter, upgrade to `sidekiq` 7.3.3 or later to use the `sidekiq` gem's adapter.
+    A duration such as `BigDecimal("1.5").days` came back from JSON with a
+    String value, so it no longer equaled the original and arithmetic on it
+    raised. Sidekiq refused to enqueue such a job by default.
 
-    *fatkodima*
+    *Andy Wang*
 
-*   Remove deprecated internal `SuckerPunch` adapter in favor of the adapter included with the `sucker_punch` gem.
+*   Add `config.active_job.execution_timeout` to set a cooperative deadline for each job.
 
-    *Rafael Mendonça França*
-
-*   Remove support to set `ActiveJob::Base.enqueue_after_transaction_commit` to `:never`, `:always` and `:default`.
-
-    *Rafael Mendonça França*
-
-*   Remove deprecated `Rails.application.config.active_job.enqueue_after_transaction_commit`.
-
-    *Rafael Mendonça França*
-
-*   `ActiveJob::Serializers::ObjectSerializers#klass` method is now public.
-
-    Custom Active Job serializers must have a public `#klass` method too.
-    The returned class will be index allowing for faster serialization.
+    See `ActiveSupport.deadline`.
 
     *Jean Boussier*
 
-*   Allow jobs to the interrupted and resumed with Continuations
+*   Fix `assert_enqueued_with` and `assert_performed_with` matching a job
+    scheduled a whole second away from the given `at:` time.
 
-    A job can use Continuations by including the `ActiveJob::Continuable`
-    concern. Continuations split jobs into steps. When the queuing system
-    is shutting down jobs can be interrupted and their progress saved.
+    Fixes #52478.
+
+    *Steve Polito*
+
+*   Ignore unrelated jobs with missing records in `assert_enqueued_with` and
+    `assert_performed_with`.
+
+    A job ruled out by its class or an explicit queue, priority, or scheduled
+    time no longer raises a deserialization error when one of its arguments
+    references a deleted record.
+
+    *Andy Wang*
+
+*   Schedule jobs by the calendar when `wait:` is a calendar duration.
+
+    `MyJob.set(wait: 1.month).perform_later` converted the wait to the length
+    of an average month in seconds, so the job was scheduled hours or days away
+    from the same day next month. `1.year` waits drifted the same way, and
+    `1.day` waits were off by an hour across a DST change. Durations are now
+    applied like `1.month.from_now`.
+
+    *Andy Wang*
+
+*   Raise `NotImplementedError` when adding a custom serializer without a public `#klass` method.
+
+    A serializer whose `#klass` method is private or missing was deprecated in
+    Rails 8.1.
+
+    *Rafael Mendonça França*
+
+*   Locate an Array of records passed to a job with one query per model.
+
+    `MyJob.perform_later(users)` used to run one query per record when the
+    job was performed. If a record appears more than once in the Array, each
+    position now gets the same instance.
+
+    *Bruno Costanzo*
+
+*   Remove the job from the execution context after `perform_now`.
+
+    *Azmi Muwahid*
+
+*   Fix `ActiveJob::Core#serialize` converting the given `scheduled_at` to UTC in place.
+
+    `MyJob.set(wait_until: time).perform_later` used `Time#utc`, which changes
+    the receiver. The caller's `time` was converted to UTC after enqueue.
+
+    *Bruno Costanzo*
+
+*   Don't modify the job data a job was deserialized from when it's retried.
 
     ```ruby
-    class ProcessImportJob
+    job_data = RemoteServiceJob.new.serialize # retry_on Net::OpenTimeout
+    ActiveJob::Base.execute(job_data)         # fails with Net::OpenTimeout, is retried
+    job_data["exception_executions"]          # => {"[Net::OpenTimeout]" => 1}, now {}
+    ```
+
+    Retries no longer mutate `exception_executions` on the job returned by
+    `perform_later`, or on the job data in `performed_jobs`.
+
+    *Yaroslav Markin*
+
+*   Fix continuation step cursors losing their type when a job is interrupted
+    and resumed.
+
+    Cursors are now serialized like job arguments, so a resumed step sees the
+    same object it set before the interruption — for example a `Date`, `Time`,
+    or an Active Record object — instead of a raw JSON string.
+
+    *Kenta Ishizaki*
+
+*   Add `ActiveJob::DeserializationError::RecordNotFound`, raised when argument
+    deserialization fails because a referenced record could not be found, and not
+    for any other reason.
+
+    Its parent class, `ActiveJob::DeserializationError` is raised when any error
+    happens during argument deserialization, including transient database errors,
+    and discarding a job based only on this exception might lead to losing
+    relevant, perfectly fine jobs.
+
+    Instead, `ActiveJob::DeserializationError::RecordNotFound` is raised only when
+    a record referenced by the arguments through a Global ID no longer exists, so
+    jobs can discard on missing records specifically:
+
+    ```ruby
+    discard_on ActiveJob::DeserializationError::RecordNotFound
+    ```
+
+    Existing handlers for the parent class continue to work as before.
+
+    Note that a record that is missing when arguments are deserialized is no
+    longer reported as `ActiveRecord::RecordNotFound`, so jobs that relied on
+    `discard_on ActiveRecord::RecordNotFound` to discard it should discard
+    `ActiveJob::DeserializationError::RecordNotFound` instead. `ActiveRecord::RecordNotFound`
+    still applies to records that go missing while the job runs.
+
+    *Rosa Gutiérrez*
+
+*   Allow `retry_on` to accept a Float for `:wait`.
+
+    Similar to `ActiveJob.set(wait: 1.5)`, allow a Float to be passed.
+    Also, passing an unsupported `:wait` type will now raise when loading the
+    job class.
+
+    *Kenta Ishizaki, Petrik de Heus*
+
+*   Allow queue adapters to inspect a job when deciding whether to interrupt at
+    a checkpoint, and to optionally return a specific interruption reason.
+
+    Queue adapters that implement `stopping?` must accept the job as an
+    optional positional argument, i.e. `def stopping?(job = nil)`, in order to
+    work with this version and older versions of Rails. A `true` return value
+    will use 'stopping' as the interruption reason, any other truthy value will
+    be used as-is.
+
+    *Bart de Water*
+
+*   Add `ActiveJob::Attributes` for declaring typed attributes that persist across
+    job serialization and deserialization. It is included by `ActiveJob::Continuable`
+    but can also be used standalone.
+
+    It uses the Active Model Attributes API to define typed, defaulted
+    attributes on jobs. Attribute values are automatically included in the
+    serialized job data and restored on deserialization, eliminating the need
+    to manually override `serialize` and `deserialize`.
+
+    This is especially useful with `ActiveJob::Continuable`, where a job may be
+    interrupted and resumed and attributes are preserved across resumptions.
+
+    ```ruby
+    class SubmitEnrollmentJob < ApplicationJob
       include ActiveJob::Continuable
 
-      def perform(import_id)
-        @import = Import.find(import_id)
+      attribute :payment_token, :string
+      attribute :billing_profile_id, :integer
 
-        # block format
-        step :initialize do
-          @import.initialize
+      def perform(enrollment)
+        step(:tokenize_payment_instrument) do
+          self.payment_token = PaymentGateway.tokenize(enrollment.user.payment_instrument)
         end
 
-        # step with cursor, the cursor is saved when the job is interrupted
-        step :process do |step|
-          @import.records.find_each(start: step.cursor) do |record|
-            record.process
-            step.advance! from: record.id
-          end
+        step(:create_billing_profile) do
+          self.billing_profile_id = BillingProfileApi.create(customer_id: enrollment.user_id)
         end
 
-        # method format
-        step :finalize
-
-        private
-          def finalize
-            @import.finalize
-          end
+        step(:submit_enrollment) do
+          submission_id = EnrollmentApi.submit(enrollment, billing_profile_id)
+          enrollment.update!(status: 'processing', submission_id: submission_id)
+        end
       end
     end
     ```
 
-    *Donal McBreen*
+    *Bart de Water*
 
-*   Defer invocation of ActiveJob enqueue callbacks until after commit when
-    `enqueue_after_transaction_commit` is enabled.
+*   Deprecate built-in `queue_classic` Active Job adapter.
 
-    *Will Roever*
+    *Harun Sabljaković, Wojciech Wnętrzak*
 
-*   Add `report:` option to `ActiveJob::Base#retry_on` and `#discard_on`
+*   Allow `retry_on` `wait` procs to accept the error as a second argument.
 
-    When the `report:` option is passed, errors will be reported to the error reporter
-    before being retried / discarded.
+    Procs with arity 1 continue to receive only the execution count.
 
-    *Andrew Novoselac*
+    ```ruby
+    class RemoteServiceJob < ActiveJob::Base
+      retry_on CustomError, wait: ->(executions, error) { error.retry_after || executions * 2 }
 
-*   Accept a block for `ActiveJob::ConfiguredJob#perform_later`.
+      def perform
+        # ...
+      end
+    end
+    ```
 
-    This was inconsistent with a regular `ActiveJob::Base#perform_later`.
+    *JP Camara*
 
-    *fatkodima*
+*   Deprecate built-in `resque` adapter.
 
-*   Raise a more specific error during deserialization when a previously serialized job class is now unknown.
+    If you're using this adapter, upgrade to `resque` 3.0 or later to use the `resque` gem's adapter.
 
-    `ActiveJob::UnknownJobClassError` will be raised instead of a more generic
-    `NameError` to make it easily possible for adapters to tell if the `NameError`
-    was raised during job execution or deserialization.
+    *zzak, Wojciech Wnętrzak*
 
-    *Earlopain*
+*   Remove deprecated `sidekiq` Active Job adapter.
 
-Please check [8-0-stable](https://github.com/rails/rails/blob/8-0-stable/activejob/CHANGELOG.md) for previous changes.
+    The adapter is available in the `sidekiq` gem.
+
+    *Wojciech Wnętrzak*
+
+*   Deprecate built-in `delayed_job` adapter.
+
+    If you're using this adapter, upgrade to `delayed_job` 4.2.0 or later to use the `delayed_job` gem's adapter.
+
+    *Dino Maric, David Genord II, Wojciech Wnętrzak*
+
+*   Deprecate built-in `backburner` adapter.
+
+    *Dino Maric, Nathan Esquenazi, Earlopain*
+
+*   Jobs are now enqueued after transaction commit.
+
+    This fixes that jobs would surprisingly run against uncommitted and
+    rolled-back records.
+
+    New Rails 8.2 apps (and apps upgrading to `config.load_defaults "8.2"`)
+    have `config.active_job.enqueue_after_transaction_commit = true` by default.
+    Uncomment the setting in `config/initializers/new_framework_defaults_8_2.rb`
+    to opt in.
+
+    *mugitti9*
+
+*   Un-deprecate the global `config.active_job.enqueue_after_transaction_commit`
+    toggle for app-wide overrides. It was deprecated in Rails 8.0 (when the
+    symbol values were removed) and made non-functional in 8.1. It now works
+    as a boolean config again.
+
+    *Jeremy Daer*
+
+*   Deprecate built-in `sneakers` adapter.
+
+    *Dino Maric*
+
+*   Fix using custom serializers with `ActiveJob::Arguments.serialize` when
+    `ActiveJob::Base` hasn't been loaded.
+
+    *Hartley McGuire*
+
+Please check [8-1-stable](https://github.com/rails/rails/blob/8-1-stable/activejob/CHANGELOG.md) for previous changes.

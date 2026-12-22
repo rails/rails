@@ -40,7 +40,7 @@ class PersistenceTest < ActiveRecord::TestCase
   end
 
   def test_populates_autoincremented_id_pk_regardless_of_its_position_in_columns_list
-    auto_populated_column_names = AutoId.columns.select(&:auto_populated?).map(&:name)
+    auto_populated_column_names = AutoId.columns.select(&:auto_populated_on_insert?).map(&:name)
 
     # It's important we test a scenario where tables has more than one auto populated column
     # and the first column is not the primary key. Otherwise it will be a regular test not asserting this special case.
@@ -82,14 +82,27 @@ class PersistenceTest < ActiveRecord::TestCase
 
       assert_equal "A", record.binary_default_function
 
-      if supports_identity_columns?
-        klass = Class.new(ActiveRecord::Base) do
-          self.table_name = "postgresql_identity_table"
-        end
-
-        record = klass.create!
-        assert_not_nil record.id
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "postgresql_identity_table"
       end
+
+      record = klass.create!
+      assert_not_nil record.id
+    end
+
+    def test_fills_auto_populated_columns_on_update
+      record_with_defaults = Default.create
+
+      record_with_defaults.update!(random_number: 105)
+      assert_equal 1050,  record_with_defaults.virtual_stored_number
+    end if supports_virtual_columns?
+
+    def test_returning_columns_on_update_does_not_include_id
+      record_with_defaults = Default.create
+
+      sql = capture_sql { record_with_defaults.update!(random_number: 105) }.first
+
+      assert_false (/RETURNING.*id/).match?(sql)
     end
   elsif current_adapter?(:SQLite3Adapter)
     def test_fills_auto_populated_columns_on_creation
@@ -103,6 +116,17 @@ class PersistenceTest < ActiveRecord::TestCase
       assert_not_nil record.modified_time
       assert_not_nil record.modified_time_without_precision
       assert_not_nil record.modified_time_function
+    end
+
+    def test_does_not_fill_auto_populated_columns_on_update
+      # NOTE: When support for reload via RETURNING on update is added to sqlite this
+      #       test can be replaced with: test_fills_auto_populated_columns_on_update
+      record_with_defaults = Default.create
+      record_with_defaults.update!(random_number: 105)
+
+      assert_not_equal 1050, record_with_defaults.virtual_stored_number
+      record_with_defaults.reload
+      assert_equal 1050, record_with_defaults.virtual_stored_number
     end
   elsif current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
     def test_fills_auto_populated_columns_on_creation
@@ -167,6 +191,34 @@ class PersistenceTest < ActiveRecord::TestCase
 
     assert_not_equal "updated", Topic.first.content
     assert_not_equal "updated", Topic.second.content
+  end
+
+  def test_update_with_single_composite_primary_key
+    book = cpk_books(:cpk_great_author_first_book)
+
+    updated = Cpk::Book.update(book.id, title: "updated")
+
+    assert_equal book.id, updated.id
+    assert_equal "updated", book.reload.title
+  end
+
+  def test_update_bang_with_single_composite_primary_key
+    book = cpk_books(:cpk_great_author_first_book)
+
+    updated = Cpk::Book.update!(book.id, title: "updated")
+
+    assert_equal book.id, updated.id
+    assert_equal "updated", book.reload.title
+  end
+
+  def test_update_many_with_composite_primary_keys
+    first = cpk_books(:cpk_great_author_first_book)
+    second = cpk_books(:cpk_great_author_second_book)
+
+    Cpk::Book.update([first.id, second.id], [{ title: "first updated" }, { title: "second updated" }])
+
+    assert_equal "first updated", first.reload.title
+    assert_equal "second updated", second.reload.title
   end
 
   def test_class_level_update_without_ids
@@ -424,6 +476,16 @@ class PersistenceTest < ActiveRecord::TestCase
     end
   end
 
+  def test_destroy_with_empty_array_of_composite_primary_keys
+    assert_no_difference("Cpk::Book.count") do
+      assert_equal [], Cpk::Book.destroy([])
+    end
+  end
+
+  def test_update_with_empty_array_of_composite_primary_keys
+    assert_equal [], Cpk::Book.update([], [])
+  end
+
   def test_destroy_with_invalid_ids_for_a_model_that_expects_composite_keys
     books = [
       cpk_books(:cpk_great_author_first_book),
@@ -433,6 +495,25 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_raise(ActiveRecord::RecordNotFound) do
       ids = books.map { |book| book.id.first }
       Cpk::Book.destroy(ids)
+    end
+  end
+
+  def test_delete_with_single_composite_primary_key
+    book = cpk_books(:cpk_great_author_first_book)
+
+    assert_difference("Cpk::Book.count", -1) do
+      assert_equal 1, Cpk::Book.delete(book.id)
+    end
+  end
+
+  def test_delete_with_multiple_composite_primary_keys
+    books = [
+      cpk_books(:cpk_great_author_first_book),
+      cpk_books(:cpk_great_author_second_book),
+    ]
+
+    assert_difference("Cpk::Book.count", -2) do
+      assert_equal 2, Cpk::Book.delete(books.map(&:id))
     end
   end
 
@@ -509,6 +590,44 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_predicate client, :previously_new_record?
   end
 
+  def test_becomes_preserve_mark_for_destruction
+    topic = topics(:first)
+    topic.mark_for_destruction
+    assert_true topic.marked_for_destruction?
+
+    reply = topic.becomes(Reply)
+    assert_true reply.marked_for_destruction?
+  end
+
+  def test_becomes_preserves_readonly
+    topic = topics(:first)
+    topic.readonly!
+
+    reply = topic.becomes(Reply)
+    assert_true reply.readonly?
+    assert_raises(ActiveRecord::ReadOnlyRecord) { reply.save }
+  end
+
+  def test_becomes_preserves_strict_loading
+    developer = Developer.find(developers(:david).id)
+    developer.strict_loading!
+
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub, :strict_loading?
+    assert_predicate sub, :strict_loading_all?
+
+    developer.strict_loading!(true, mode: :n_plus_one_only)
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub, :strict_loading?
+    assert_predicate sub, :strict_loading_n_plus_one_only?
+
+    SubDeveloper.with(strict_loading_by_default: true) do
+      developer.strict_loading!(false)
+      sub = developer.becomes(SubDeveloper)
+      assert_not_predicate sub, :strict_loading?
+    end
+  end
+
   def test_becomes_initializes_missing_attributes
     company = Company.new(name: "GrowingCompany")
 
@@ -524,6 +643,142 @@ class PersistenceTest < ActiveRecord::TestCase
 
     assert_equal 50, company.extra_size
     assert_equal 50, client.extra_size
+  end
+
+  def test_becomes_a_class_with_a_different_table_reads_attributes_by_name
+    developer = Developer.new(name: "David", firm_id: 1)
+    assert_not_equal Developer.columns_hash["name"].slot, Company.columns_hash["name"].slot
+
+    company = developer.becomes(Company)
+
+    assert_equal "David", company.name
+    assert_equal 1, company.firm_id
+    assert_equal "David", developer.name
+  end
+
+  class ReversedString < ActiveRecord::Type::Value
+    def serialize(value)
+      value&.reverse
+    end
+
+    def deserialize(value)
+      value&.reverse
+    end
+  end
+
+  class ReversedTitleTopic < ActiveRecord::Base
+    self.table_name = "topics"
+    self.inheritance_column = nil
+
+    attribute :title, ReversedString.new
+  end
+
+  def test_becomes_reads_attributes_with_the_types_of_the_new_class
+    topic = Topic.create!(title: "elppa")
+
+    reversed = topic.becomes(ReversedTitleTopic)
+
+    assert_equal "apple", reversed.title
+    assert_equal "elppa", topic.title
+    assert_equal "apple", reversed.attributes["title"]
+  end
+
+  def test_becomes_writes_attributes_with_the_types_of_the_new_class
+    topic = topics(:first)
+
+    reversed = topic.becomes(ReversedTitleTopic)
+    reversed.title = "apple"
+
+    assert_equal "apple", topic.title
+    assert_equal ["title"], reversed.changed
+
+    reversed.save!
+
+    assert_equal "apple", reversed.title
+    assert_not_predicate reversed, :changed?
+    assert_equal "elppa", Topic.find(topic.id).title
+    assert_equal "apple", ReversedTitleTopic.find(topic.id).title
+  end
+
+  class JsonContentTopic < ActiveRecord::Base
+    self.table_name = "topics"
+    self.inheritance_column = nil
+
+    attribute :content, :json
+  end
+
+  def test_becomes_dup_keeps_in_place_changes_with_the_types_of_the_new_class
+    json = ReversedTitleTopic.create!(content: '{"a":1}').becomes(JsonContentTopic)
+    json.content["b"] = 2
+
+    assert_equal({ "a" => 1, "b" => 2 }, json.dup.content)
+  end
+
+  def test_becomes_clone_keeps_in_place_changes_with_the_types_of_the_new_class
+    json = ReversedTitleTopic.create!(content: '{"a":1}').becomes(JsonContentTopic)
+    json.content["b"] = 2
+    frozen = json.clone.freeze
+
+    json.content = { "c" => 3 }
+    json.content
+
+    assert_equal({ "a" => 1, "b" => 2 }, frozen.content)
+  end
+
+  def test_becomes_saves_in_place_changes_with_the_types_of_the_new_class
+    topic = ReversedTitleTopic.create!(content: '{"a":1}')
+    assert_not_predicate topic, :changed?
+
+    json = topic.becomes(JsonContentTopic)
+    json.content["b"] = 2
+
+    assert_equal ["content"], json.changed
+    json.save!
+    assert_equal({ "a" => 1, "b" => 2 }, JsonContentTopic.find(topic.id).content)
+  end
+
+  def test_becomes_shares_serialized_attributes_with_a_class_of_the_same_types
+    john = Admin::User.create!(name: "John Doe", settings: { "color" => "black" })
+
+    became = john.becomes(Class.new(Admin::User))
+    became.settings["color"] = "blue"
+
+    assert_equal "blue", john.settings["color"]
+  end
+
+  def test_becomes_inserts_attributes_with_the_types_of_the_new_class
+    reversed = Topic.new(title: "apple").becomes(ReversedTitleTopic)
+    reversed.save!
+
+    assert_equal "elppa", Topic.find(reversed.id).title
+    assert_equal "apple", ReversedTitleTopic.find(reversed.id).title
+  end
+
+  def test_becomes_same_class_makes_clone
+    original = Company.new(name: "GrowingCompany")
+    clone = original.becomes(Company)
+    assert_instance_of Company, clone
+    assert_not_equal original.object_id, clone.object_id
+  end
+
+  def test_becomes_keeps_strict_loading_association_cache
+    ship = Ship.create!(name: "Endurance", developer: Developer.first)
+    developer = Developer.preload(:strict_loading_ship).find(ship.developer_id)
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub.association(:strict_loading_ship), :loaded?
+    assert_equal ship, sub.strict_loading_ship
+  end
+
+  def test_becomes_without_loaded_associations
+    developer = Developer.find(developers(:david).id)
+    sub = developer.becomes(SubDeveloper)
+    assert_not_predicate sub.association(:strict_loading_ship), :loaded?
+  end
+
+  def test_becomes_does_not_copy_non_strict_loading_association_cache
+    firm = Firm.preload(:account).first!
+    agency = firm.becomes(Agency)
+    assert_not_predicate agency.association(:account), :loaded?
   end
 
   def test_delete_many
@@ -888,8 +1143,15 @@ class PersistenceTest < ActiveRecord::TestCase
   def test_delete
     topic = Topic.find(1)
     assert_equal topic, topic.delete, "topic.delete did not return self"
-    assert_predicate topic, :frozen?, "topic not frozen after delete"
+    assert_true topic.frozen?, "topic not frozen after delete"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
+  end
+
+  def test_update_does_run_callbacks
+    record = Default.create
+    record.update!(char1: "B")
+
+    assert_true record.after_update_commit_called
   end
 
   def test_delete_doesnt_run_callbacks
@@ -907,14 +1169,14 @@ class PersistenceTest < ActiveRecord::TestCase
   def test_destroy
     topic = Topic.find(1)
     assert_equal topic, topic.destroy, "topic.destroy did not return self"
-    assert_predicate topic, :frozen?, "topic not frozen after destroy"
+    assert_true topic.frozen?, "topic not frozen after destroy"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
   def test_destroy!
     topic = Topic.find(1)
     assert_equal topic, topic.destroy!, "topic.destroy! did not return self"
-    assert_predicate topic, :frozen?, "topic not frozen after destroy!"
+    assert_true topic.frozen?, "topic not frozen after destroy!"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
@@ -973,50 +1235,50 @@ class PersistenceTest < ActiveRecord::TestCase
   def test_delete_new_record
     client = Client.new(name: "37signals")
     client.delete
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
   def test_delete_record_with_associations
     client = Client.find(3)
     client.delete
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_kind_of Firm, client.firm
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
   def test_destroy_new_record
     client = Client.new(name: "37signals")
     client.destroy
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
   def test_destroy_record_with_associations
     client = Client.find(3)
     client.destroy
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_kind_of Firm, client.firm
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
@@ -1387,7 +1649,7 @@ class PersistenceTest < ActiveRecord::TestCase
 
   def test_update_columns_returns_boolean
     topic = Topic.find(1)
-    assert_equal true, topic.update_columns(title: "New title")
+    assert_true topic.update_columns(title: "New title")
   end
 
   def test_update_columns_with_default_scope
@@ -1458,31 +1720,31 @@ class PersistenceTest < ActiveRecord::TestCase
 
   def test_destroyed_returns_boolean
     developer = Developer.first
-    assert_equal false, developer.destroyed?
+    assert_false developer.destroyed?
     developer.destroy
-    assert_equal true, developer.destroyed?
+    assert_true developer.destroyed?
 
     developer = Developer.last
-    assert_equal false, developer.destroyed?
+    assert_false developer.destroyed?
     developer.delete
-    assert_equal true, developer.destroyed?
+    assert_true developer.destroyed?
   end
 
   def test_persisted_returns_boolean
     developer = Developer.new(name: "Jose")
-    assert_equal false, developer.persisted?
+    assert_false developer.persisted?
     developer.save!
-    assert_equal true, developer.persisted?
+    assert_true developer.persisted?
 
     developer = Developer.first
-    assert_equal true, developer.persisted?
+    assert_true developer.persisted?
     developer.destroy
-    assert_equal false, developer.persisted?
+    assert_false developer.persisted?
 
     developer = Developer.last
-    assert_equal true, developer.persisted?
+    assert_true developer.persisted?
     developer.delete
-    assert_equal false, developer.persisted?
+    assert_false developer.persisted?
   end
 
   def test_class_level_destroy
@@ -1576,6 +1838,19 @@ class PersistenceTest < ActiveRecord::TestCase
 
     assert_equal 1, post[:wibble]
     assert_nil post.reload[:wibble]
+  end
+
+  def test_reload_preserves_custom_instance_variables
+    post = posts(:welcome)
+    custom_state = Object.new
+    post.instance_variable_set(:@custom_state, custom_state)
+
+    Post.where(id: post.id).update_all(title: "Reloaded title")
+    post.title = "Unsaved title"
+    post.reload
+
+    assert_equal "Reloaded title", post.title
+    assert_same custom_state, post.instance_variable_get(:@custom_state)
   end
 
   def test_find_via_reload
@@ -1693,6 +1968,28 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_match(/WHERE .*color/, sql)
   end
 
+  def test_increment_and_decrement_use_query_constraints_not_composite_pk
+    topic_class = Class.new(Topic) do
+      self.inheritance_column = :_type_disabled
+      query_constraints :author_name, :id
+    end
+    topic = topic_class.create!(title: "New Topic", author_name: "Not David", replies_count: 0)
+
+    sql = nil
+    assert_difference -> { topic.reload.replies_count }, +1 do
+      sql = capture_sql { topic.increment!(:replies_count) }.first
+    end
+    assert_match(/WHERE .*author_name/, sql)
+    assert_match(/WHERE .*id/, sql)
+
+    sql = nil
+    assert_difference -> { topic.reload.replies_count }, -1 do
+      sql = capture_sql { topic.decrement!(:replies_count) }.first
+    end
+    assert_match(/WHERE .*author_name/, sql)
+    assert_match(/WHERE .*id/, sql)
+  end
+
   def test_it_is_possible_to_update_parts_of_the_query_constraints_config
     clothing_item = clothing_items(:green_t_shirt)
     clothing_item.color = "blue"
@@ -1726,16 +2023,104 @@ class QueryConstraintsTest < ActiveRecord::TestCase
 
     assert_nil klass.primary_key
     assert_nil klass.query_constraints_list
+    assert_not_predicate klass, :has_query_constraints?
   end
 
   def test_query_constraints_list_is_nil_for_non_cpk_model
     assert_nil Post.query_constraints_list
     assert_nil Dashboard.query_constraints_list
+    assert_not_predicate Post, :has_query_constraints?
   end
 
   def test_query_constraints_list_equals_to_composite_primary_key
     assert_equal(["shop_id", "id"], Cpk::Order.query_constraints_list)
     assert_equal(["author_id", "id"], Cpk::Book.query_constraints_list)
+  end
+
+  def test_schema_context_stores_query_constraint_lists
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      query_constraints :title, :id
+    end
+
+    context = klass.schema_context
+
+    assert_predicate context, :has_query_constraints?
+    assert_predicate klass, :has_query_constraints?
+    assert_equal ["title", "id"], context.mapped_table.query_constraints_list
+    assert_equal ["title", "id"], context.mapped_table.composite_query_constraints_list
+    assert_same context.mapped_table.query_constraints_list, klass.query_constraints_list
+    assert_same context.mapped_table.composite_query_constraints_list, klass.composite_query_constraints_list
+  end
+
+  def test_schema_context_derives_query_constraints_from_a_composite_primary_key
+    context = Cpk::Order.schema_context
+
+    assert_not_predicate context, :has_query_constraints?
+    assert_not_predicate Cpk::Order, :has_query_constraints?
+    assert_equal ["shop_id", "id"], context.mapped_table.query_constraints_list
+    assert_same context.mapped_table.query_constraints_list, context.mapped_table.composite_query_constraints_list
+  end
+
+  def test_query_constraints_defined_after_schema_load
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+    end
+    topic = klass.find(topics(:first).id)
+    context = klass.schema_context
+
+    assert_not_predicate klass, :has_query_constraints?
+    klass.query_constraints :title, :id
+
+    assert_predicate klass, :has_query_constraints?
+    assert_equal ["title", "id"], klass.query_constraints_list
+    assert_equal ["title", "id"], klass.composite_query_constraints_list
+    assert_not_same context, klass.schema_context
+    assert_nil context.mapped_table.query_constraints_list
+    assert_uses_query_constraints_on_reload(topic, ["title", "id"])
+  end
+
+  def test_query_constraints_redefined_after_schema_load
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      query_constraints :title, :id
+    end
+    topic = klass.find(topics(:first).id)
+    context = klass.schema_context
+
+    klass.query_constraints :author_name, :id
+
+    assert_predicate klass, :has_query_constraints?
+    assert_equal ["author_name", "id"], klass.query_constraints_list
+    assert_equal ["author_name", "id"], klass.composite_query_constraints_list
+    assert_equal ["title", "id"], context.mapped_table.query_constraints_list
+    assert_uses_query_constraints_on_reload(topic, ["author_name", "id"])
+  end
+
+  def test_query_constraints_refresh_loaded_descendant_schemas
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+    end
+    child = Class.new(klass)
+    grandchild = Class.new(child)
+    child_with_constraints = Class.new(klass) do
+      query_constraints :author_name, :id
+    end
+
+    assert_nil child.query_constraints_list
+    assert_nil grandchild.query_constraints_list
+    assert_equal ["author_name", "id"], child_with_constraints.query_constraints_list
+
+    klass.query_constraints :title, :id
+
+    [child, grandchild].each do |descendant|
+      assert_not_predicate descendant, :has_query_constraints?
+      assert_equal ["title", "id"], descendant.query_constraints_list
+      assert_equal ["title", "id"], descendant.composite_query_constraints_list
+    end
+    assert_predicate child_with_constraints, :has_query_constraints?
+    assert_equal ["author_name", "id"], child_with_constraints.query_constraints_list
+    assert_equal ["author_name", "id"], child_with_constraints.composite_query_constraints_list
   end
 
   def test_child_keeps_parents_query_constraints
@@ -1744,10 +2129,24 @@ class QueryConstraintsTest < ActiveRecord::TestCase
 
     used_clothing_item = clothing_items(:used_blue_jeans)
     assert_uses_query_constraints_on_reload(used_clothing_item, ["clothing_type", "color"])
+
+    assert_predicate ClothingItem, :has_query_constraints?
+    assert_not_predicate ClothingItem::Used, :has_query_constraints?
   end
 
   def test_child_keeps_parents_query_constraints_derived_from_composite_pk
     assert_equal(["author_id", "id"], Cpk::BestSeller.query_constraints_list)
+  end
+
+  def test_child_with_its_own_primary_key_does_not_inherit_parents_query_constraints
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      query_constraints :title, :id
+    end
+    child = Class.new(klass) { self.primary_key = "author_name" }
+
+    assert_nil child.query_constraints_list
+    assert_equal ["author_name"], child.composite_query_constraints_list
   end
 
   def assert_uses_query_constraints_on_reload(object, columns)
@@ -1770,5 +2169,17 @@ class QueryConstraintsTest < ActiveRecord::TestCase
 
   def test_child_class_with_query_constraints_overrides_parents
     assert_equal(["clothing_type", "color", "size"], ClothingItem::Sized.query_constraints_list)
+    assert_predicate ClothingItem::Sized, :has_query_constraints?
+  end
+
+  def test_explicit_query_constraints_on_abstract_class_do_not_require_schema
+    abstract_class = Class.new(ActiveRecord::Base) do
+      self.abstract_class = true
+      query_constraints :blog_id, :id
+    end
+
+    assert_predicate abstract_class, :has_query_constraints?
+    assert_equal ["blog_id", "id"], abstract_class.query_constraints_list
+    assert_equal ["blog_id", "id"], abstract_class.composite_query_constraints_list
   end
 end

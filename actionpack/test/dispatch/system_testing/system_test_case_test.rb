@@ -43,3 +43,45 @@ class SetDriverToSeleniumHeadlessFirefoxTest < DrivenBySeleniumWithHeadlessFiref
     assert_equal :selenium, Capybara.current_driver
   end
 end
+
+class ServedByAppTest < DrivenByRackTest
+  APP = ->(env) { [200, {}, ["served"]] }
+
+  served_by app: APP
+
+  test "serves the app" do
+    visit "/"
+    assert_text "served"
+  end
+
+  test "counts the responses of the app as pending" do
+    _, _, body = Capybara.app.call({})
+
+    assert_predicate ActionDispatch::SystemTesting::PendingResponses, :any?
+    body.close
+    assert_not_predicate ActionDispatch::SystemTesting::PendingResponses, :any?
+  end
+end
+
+class ServedByAppInheritedTest < ServedByAppTest
+  test "serves the app of the parent class" do
+    visit "/"
+    assert_text "served"
+  end
+end
+
+class ServedByDefaultAppTest < DrivenByRackTest
+  test "serves the Rails application" do
+    assert_same ActionDispatch::SystemTestCase.default_app, Capybara.app
+  end
+
+  test "leaves an app set with Capybara.app= alone" do
+    app = ->(env) { [200, {}, ["custom"]] }
+    Capybara.app = app
+
+    ServedByDefaultAppTest.use_app
+    assert_same app, Capybara.app
+  ensure
+    Capybara.app = ActionDispatch::SystemTestCase.default_app
+  end
+end

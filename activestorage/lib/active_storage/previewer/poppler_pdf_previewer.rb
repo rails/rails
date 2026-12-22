@@ -4,11 +4,7 @@ module ActiveStorage
   class Previewer::PopplerPDFPreviewer < Previewer
     class << self
       def accept?(blob)
-        pdf?(blob.content_type) && pdftoppm_exists?
-      end
-
-      def pdf?(content_type)
-        Marcel::Magic.child? content_type, "application/pdf"
+        blob.pdf? && pdftoppm_exists?
       end
 
       def pdftoppm_path

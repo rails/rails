@@ -57,7 +57,7 @@ module BareMetalTest
       controller.assign_response_array
 
       assert_predicate controller, :performed?
-      assert_equal true, controller.response_body
+      assert_true controller.response_body
       assert_equal 200, controller.response[0]
       assert_equal "text/html", controller.response[1]["content-type"]
     end
@@ -68,7 +68,7 @@ module BareMetalTest
       controller.assign_response_object
 
       assert_predicate controller, :performed?
-      assert_equal true, controller.response_body
+      assert_true controller.response_body
       assert_equal 200, controller.response.status
       assert_equal "text/html", controller.response.headers["content-type"]
     end

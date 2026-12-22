@@ -40,6 +40,18 @@ class ActiveStorage::Representations::RedirectControllerWithVariantsTest < Actio
 
     assert_response :not_found
   end
+
+  test "showing variant of a blob whose file is missing" do
+    @blob.service.delete(@blob.key)
+
+    get rails_blob_representation_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
+
+    assert_response :not_found
+    assert_equal "no-store", response.headers["Cache-Control"]
+  end
 end
 
 class ActiveStorage::Representations::RedirectControllerWithVariantsWithStrictLoadingTest < ActionDispatch::IntegrationTest
@@ -78,7 +90,7 @@ class ActiveStorage::Representations::RedirectControllerWithPreviewsTest < Actio
       signed_blob_id: @blob.signed_id,
       variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
 
-    assert_predicate @blob.preview_image, :attached?
+    assert_true @blob.preview_image.attached?
     assert_redirected_to(/report\.png/)
     follow_redirect!
     assert_match(/^inline/, response.headers["Content-Disposition"])
@@ -86,6 +98,30 @@ class ActiveStorage::Representations::RedirectControllerWithPreviewsTest < Actio
     image = read_image(@blob.preview_image.variant(resize_to_limit: [100, 100]))
     assert_equal 77, image.width
     assert_equal 100, image.height
+  end
+
+  test "processing and recording variant for preview just once" do
+    variant_record_created = false
+    variant_record_loaded_count = 0
+
+    query_subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |event|
+      case event.payload[:sql]
+      when /INSERT INTO "active_storage_variant_records"/
+        variant_record_created = true
+      when /SELECT "active_storage_variant_records".* FROM "active_storage_variant_records"/
+        next unless variant_record_created
+        variant_record_loaded_count += 1
+      end
+    end
+
+    get rails_blob_representation_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
+
+    assert_equal 0, variant_record_loaded_count
+  ensure
+    ActiveSupport::Notifications.unsubscribe(query_subscriber) if query_subscriber
   end
 
   test "showing preview with invalid signed blob ID" do
@@ -105,6 +141,18 @@ class ActiveStorage::Representations::RedirectControllerWithPreviewsTest < Actio
 
     assert_response :not_found
   end
+
+  test "showing preview of a blob whose file is missing" do
+    @blob.service.delete(@blob.key)
+
+    get rails_blob_representation_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
+
+    assert_response :not_found
+    assert_equal "no-store", response.headers["Cache-Control"]
+  end
 end
 
 class ActiveStorage::Representations::RedirectControllerWithPreviewsWithStrictLoadingTest < ActionDispatch::IntegrationTest
@@ -121,7 +169,7 @@ class ActiveStorage::Representations::RedirectControllerWithPreviewsWithStrictLo
         variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
     end
 
-    assert_predicate @blob.preview_image, :attached?
+    assert_true @blob.preview_image.attached?
     assert_redirected_to(/report\.png/)
     follow_redirect!
     assert_match(/^inline/, response.headers["Content-Disposition"])

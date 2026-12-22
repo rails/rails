@@ -2,7 +2,7 @@
 
 module ActionDispatch
   class ParamBuilder
-    # --
+    #--
     # This implementation is based on Rack::QueryParser,
     # Copyright (C) 2007-2021 Leah Neukirchen <http://leahneukirchen.org/infopage.html>
 
@@ -12,34 +12,21 @@ module ActionDispatch
 
     attr_reader :param_depth_limit
 
+    #: (Integer) -> void
     def initialize(param_depth_limit)
       @param_depth_limit = param_depth_limit
     end
 
-    cattr_accessor :default
-    self.default = make_default(100)
+    singleton_class.attr_accessor :default
+    self.default = make_default(100).freeze
 
     class << self
       delegate :from_query_string, :from_pairs, :from_hash, to: :default
-
-      def ignore_leading_brackets
-        ActionDispatch.deprecator.warn <<~MSG
-          ActionDispatch::ParamBuilder.ignore_leading_brackets is deprecated and have no effect and will be removed in Rails 8.2.
-        MSG
-
-        @ignore_leading_brackets
-      end
-
-      def ignore_leading_brackets=(value)
-        ActionDispatch.deprecator.warn <<~MSG
-          ActionDispatch::ParamBuilder.ignore_leading_brackets is deprecated and have no effect and will be removed in Rails 8.2.
-        MSG
-
-        @ignore_leading_brackets = value
-      end
     end
 
     def from_query_string(qs, separator: nil, encoding_template: nil)
+      return make_params if qs.nil? || qs.empty?
+
       from_pairs QueryParser.each_pair(qs, separator), encoding_template: encoding_template
     end
 
@@ -61,14 +48,14 @@ module ActionDispatch
 
     def from_hash(hash, encoding_template: nil)
       # Force encodings from encoding template
-      hash = Request::Utils::CustomParamEncoder.encode_for_template(hash, encoding_template)
+      hash = Http::Utils::CustomParamEncoder.encode_for_template(hash, encoding_template)
 
       # Assert valid encoding
-      Request::Utils.check_param_encoding(hash)
+      Http::Utils.check_param_encoding(hash)
 
       # Convert hashes to HWIA (or UploadedFile), and deep-munge nils
       # out of arrays
-      hash = Request::Utils.normalize_encode_params(hash)
+      hash = Http::Utils.normalize_encode_params(hash)
 
       hash
     end
@@ -109,7 +96,7 @@ module ActionDispatch
         return if k.empty?
 
         unless k.valid_encoding?
-          raise InvalidParameterError, "Invalid encoding for parameter: #{k}"
+          raise InvalidParameterError, "Invalid encoding for parameter: #{k.scrub}"
         end
 
         if depth == 0 && String === v
@@ -128,7 +115,7 @@ module ActionDispatch
 
         if after == ""
           if k == "[]" && depth != 0
-            return (v || !ActionDispatch::Request::Utils.perform_deep_munge) ? [v] : []
+            return (v || !Http::Utils.perform_deep_munge) ? [v] : []
           else
             params[k] = v
           end
@@ -137,7 +124,7 @@ module ActionDispatch
         elsif after == "[]"
           params[k] ||= []
           raise ParameterTypeError, "expected Array (got #{params[k].class.name}) for param `#{k}'" unless params[k].is_a?(Array)
-          params[k] << v if v || !ActionDispatch::Request::Utils.perform_deep_munge
+          params[k] << v if v || !Http::Utils.perform_deep_munge
         elsif after.start_with?("[]")
           # Recognize x[][y] (hash inside array) parameters
           unless after[2] == "[" && after.end_with?("]") && (child_key = after[3, after.length - 4]) && !child_key.empty? && !child_key.index("[") && !child_key.index("]")
@@ -162,10 +149,6 @@ module ActionDispatch
 
       def make_params
         ActiveSupport::HashWithIndifferentAccess.new
-      end
-
-      def new_depth_limit(param_depth_limit)
-        self.class.new @params_class, param_depth_limit
       end
 
       def params_hash_type?(obj)

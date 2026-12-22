@@ -5,6 +5,8 @@ require "cases/helper"
 module ActiveRecord
   class Migration
     class ReferencesIndexTest < ActiveRecord::TestCase
+      skip_under_ractor_proxy
+
       attr_reader :connection, :table_name
 
       def setup
@@ -22,7 +24,7 @@ module ActiveRecord
           t.references :foo, index: true
         end
 
-        assert connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
+        assert_true connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
       end
 
       if ActiveRecord::Base.lease_connection.supports_disabling_indexes?
@@ -31,7 +33,7 @@ module ActiveRecord
             t.references :foo, index: { enabled: false }
           end
 
-          assert connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id, enabled: false)
+          assert_true connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id, enabled: false)
         end
       end
 
@@ -40,7 +42,7 @@ module ActiveRecord
           t.references :foo
         end
 
-        assert connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
+        assert_true connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
       end
 
       def test_does_not_create_index_explicit
@@ -48,7 +50,7 @@ module ActiveRecord
           t.references :foo, index: false
         end
 
-        assert_not connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
+        assert_false connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
       end
 
       def test_creates_index_with_options
@@ -57,8 +59,8 @@ module ActiveRecord
           t.references :bar, index: { unique: true }
         end
 
-        assert connection.index_exists?(table_name, :foo_id, name: :index_testings_on_yo_momma)
-        assert connection.index_exists?(table_name, :bar_id, name: :index_testings_on_bar_id, unique: true)
+        assert_true connection.index_exists?(table_name, :foo_id, name: :index_testings_on_yo_momma)
+        assert_true connection.index_exists?(table_name, :bar_id, name: :index_testings_on_bar_id, unique: true)
       end
 
       def test_creates_polymorphic_index
@@ -66,7 +68,7 @@ module ActiveRecord
           t.references :foo, polymorphic: true, index: true
         end
 
-        assert connection.index_exists?(table_name, [:foo_type, :foo_id], name: :index_testings_on_foo)
+        assert_true connection.index_exists?(table_name, [:foo_type, :foo_id], name: :index_testings_on_foo)
       end
 
       def test_creates_polymorphic_index_with_custom_name
@@ -74,7 +76,7 @@ module ActiveRecord
           t.references :foo, polymorphic: true, index: { name: :testings_foo_index }
         end
 
-        assert connection.index_exists?(table_name, [:foo_type, :foo_id], name: :testings_foo_index)
+        assert_true connection.index_exists?(table_name, [:foo_type, :foo_id], name: :testings_foo_index)
       end
 
       def test_creates_index_for_existing_table
@@ -83,7 +85,7 @@ module ActiveRecord
           t.references :foo, index: true
         end
 
-        assert connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
+        assert_true connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
       end
 
       def test_creates_index_for_existing_table_even_if_index_option_is_not_passed
@@ -92,7 +94,7 @@ module ActiveRecord
           t.references :foo
         end
 
-        assert connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
+        assert_true connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
       end
 
       def test_does_not_create_index_for_existing_table_explicit
@@ -101,7 +103,7 @@ module ActiveRecord
           t.references :foo, index: false
         end
 
-        assert_not connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
+        assert_false connection.index_exists?(table_name, :foo_id, name: :index_testings_on_foo_id)
       end
 
       def test_creates_polymorphic_index_for_existing_table
@@ -110,7 +112,7 @@ module ActiveRecord
           t.references :foo, polymorphic: true, index: true
         end
 
-        assert connection.index_exists?(table_name, [:foo_type, :foo_id], name: :index_testings_on_foo)
+        assert_true connection.index_exists?(table_name, [:foo_type, :foo_id], name: :index_testings_on_foo)
       end
 
       def test_creates_polymorphic_index_for_existing_table_with_custom_name
@@ -119,7 +121,7 @@ module ActiveRecord
           t.references :foo, polymorphic: true, index: { name: :testings_foo_index }
         end
 
-        assert connection.index_exists?(table_name, [:foo_type, :foo_id], name: :testings_foo_index)
+        assert_true connection.index_exists?(table_name, [:foo_type, :foo_id], name: :testings_foo_index)
       end
     end
   end

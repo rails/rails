@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+# :markup: rdoc
+
+require "active_support/core_ext/object/deep_dup"
+
 module ActiveSupport
   # = Active Support \Error Reporter
   #
@@ -24,7 +28,7 @@ module ActiveSupport
   #   maybe_tags = Rails.error.handle(Redis::BaseError) { redis.get("tags") }
   #
   class ErrorReporter
-    SEVERITIES = %i(error warning info)
+    SEVERITIES = %i(error warning info).freeze
     DEFAULT_SOURCE = "application"
     DEFAULT_RESCUE = [StandardError].freeze
 
@@ -143,6 +147,7 @@ module ActiveSupport
     #       # ...
     #     end
     #
+    #: (Exception | String, ?severity: Symbol, ?context: Hash[Symbol, top]?, ?source: String?) -> void
     def unexpected(error, severity: :warning, context: {}, source: DEFAULT_SOURCE)
       error = RuntimeError.new(error) if error.is_a?(String)
 
@@ -213,7 +218,7 @@ module ActiveSupport
     # It must return a hash - the middleware stack returns the hash after it has
     # run through all middlewares. A middleware can mutate or replace the hash.
     #
-    #   Rails.error.add_middleware(-> (error, context) { context.merge({ foo: :bar }) })
+    #   Rails.error.add_middleware(-> (error, handled:, severity:, context:, source:) { context.merge({ foo: :bar }) })
     #
     def add_middleware(middleware)
       @context_middlewares.use(middleware)
@@ -230,6 +235,7 @@ module ActiveSupport
     #
     # Otherwise you can use #unexpected to report an error which does accept a
     # string argument.
+    #: (Exception, ?handled: bool, ?severity: Symbol, ?context: Hash[Symbol, top]?, ?source: String?) -> void
     def report(error, handled: true, severity: handled ? :warning : :error, context: {}, source: DEFAULT_SOURCE)
       return if error.instance_variable_defined?(:@__rails_error_reported)
       raise ArgumentError, "Reported error must be an Exception, got: #{error.inspect}" unless error.is_a?(Exception)
@@ -251,7 +257,7 @@ module ActiveSupport
       disabled_subscribers = ActiveSupport::IsolatedExecutionState[self]
       @subscribers.each do |subscriber|
         unless disabled_subscribers&.any? { |s| s === subscriber }
-          subscriber.report(error, handled: handled, severity: severity, context: full_context, source: source)
+          subscriber.report(error, handled: handled, severity: severity, context: full_context.deep_dup, source: source)
         end
       rescue => subscriber_error
         if logger

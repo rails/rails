@@ -112,6 +112,15 @@ class TimeTravelTest < ActiveSupport::TestCase
     end
   end
 
+  def test_time_helper_travel_to_with_time_now_in_a_time_zone
+    expected_time = Time.new(2004, 11, 24, 1, 4, 44)
+
+    travel_to expected_time do
+      assert_equal expected_time, Time.now(in: "+09:00")
+      assert_equal 9 * 3600, Time.now(in: "+09:00").utc_offset
+    end
+  end
+
   def test_time_helper_travel_to_with_different_system_and_application_time_zones
     with_env_tz "US/Eastern" do # system time zone: -05
       expected_time_in_2021 = Time.new(2021)
@@ -457,6 +466,19 @@ class TimeTravelTest < ActiveSupport::TestCase
         assert_equal 50, Time.now.sec
         assert_equal 0, Time.now.usec
         assert_equal 50, DateTime.now.sec
+        assert_equal 0, DateTime.now.usec
+      end
+    end
+  end
+
+  def test_travel_to_with_usec_true_preserves_datetime_now_subsec
+    Time.stub(:now, Time.now) do
+      travel_to Time.utc(2014, 10, 10, 10, 10, 50, 999999), with_usec: true do
+        assert_equal 999999, DateTime.now.usec
+        assert_equal Rational(999999, 1000000), DateTime.now.sec_fraction
+      end
+
+      travel_to Time.utc(2014, 10, 10, 10, 10, 50, 999999) do
         assert_equal 0, DateTime.now.usec
       end
     end

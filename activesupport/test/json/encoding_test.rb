@@ -3,7 +3,6 @@
 require "securerandom"
 require_relative "../abstract_unit"
 require "active_support/core_ext/string/inflections"
-require "active_support/core_ext/object/with"
 require "active_support/json"
 require "active_support/time"
 require_relative "../time_zone_test_helpers"
@@ -61,6 +60,21 @@ class TestJSONEncoding < ActiveSupport::TestCase
     end
   end
 
+  def test_fragment_with_invalid_encoding
+    ActiveSupport.escape_html_entities_in_json = true
+    fragment = JSON::Fragment.new(%{"<&} + 255.chr + %{"})
+
+    if ActiveSupport::JSON::Encoding::TR_ESCAPE_SUPPORTED
+      assert_raises(ArgumentError) { ActiveSupport::JSON.encode("a" => fragment) }
+    else
+      result = ActiveSupport::JSON.encode("a" => fragment)
+      assert_not_predicate result, :valid_encoding?
+      assert_equal Encoding::UTF_8, result.encoding
+    end
+  ensure
+    ActiveSupport.escape_html_entities_in_json = false
+  end
+
   def test_hash_keys_encoding
     ActiveSupport.escape_html_entities_in_json = true
     assert_equal "{\"\\u003c\\u003e\":\"\\u003c\\u003e\"}", ActiveSupport::JSON.encode("<>" => "<>")
@@ -113,6 +127,51 @@ class TestJSONEncoding < ActiveSupport::TestCase
   def test_hash_key_identifiers_are_always_quoted
     values = { 0 => 0, 1 => 1, :_ => :_, "$" => "$", "a" => "a", :A => :A, :A0 => :A0, "A0B" => "A0B" }
     assert_equal %w( "$" "A" "A0" "A0B" "_" "a" "0" "1" ).sort, object_keys(ActiveSupport::JSON.encode(values))
+  end
+
+  def test_hash_with_object_keys_that_have_complex_as_json
+    skip "JSONGemCoderEncoder not available" unless defined?(ActiveSupport::JSON::Encoding::JSONGemCoderEncoder)
+
+    # Define CustomKey inline (typically this will be a full Class)
+    custom_key_class = Struct.new(:id) do
+      def to_s
+        "custom_#{id}"
+      end
+
+      def as_json(options = nil)
+        { id: id, metadata: { created_at: Time.now.iso8601 } }
+      end
+    end
+
+    key = custom_key_class.new(123)
+    hash = { key => "some_value" }
+
+    assert_equal "custom_123", key.to_s
+    assert_instance_of Hash, key.as_json
+
+    # When serializing to JSON, the key should be converted via to_s
+    json = hash.to_json
+    parsed = JSON.parse(json)
+
+    assert_equal "some_value", parsed["custom_123"]
+  end
+
+  def test_hash_with_keys_whose_as_json_returns_a_string
+    # Keys that are not String/Symbol must be serialized via #to_s, even when
+    # their #as_json returns a String (e.g. Time, DateTime). Otherwise the key
+    # format silently diverges from the historical encoder.
+    with_standard_json_time_format(true) do
+      time = Time.utc(2009, 1, 1, 12, 30, 0)
+      assert_equal %({"#{time}":1}), ActiveSupport::JSON.encode(time => 1)
+
+      datetime = DateTime.new(2009, 1, 1, 12, 30, 0)
+      assert_equal %({"#{datetime}":1}), ActiveSupport::JSON.encode(datetime => 1)
+
+      Time.use_zone("Tokyo") do
+        twz = Time.utc(2009, 1, 1, 12, 30, 0).in_time_zone
+        assert_equal %({"#{twz}":1}), ActiveSupport::JSON.encode(twz => 1)
+      end
+    end
   end
 
   def test_hash_should_allow_key_filtering_with_only
@@ -367,8 +426,8 @@ class TestJSONEncoding < ActiveSupport::TestCase
 
   def test_nil_true_and_false_represented_as_themselves
     assert_nil nil.as_json
-    assert_equal true,  true.as_json
-    assert_equal false, false.as_json
+    assert_true true.as_json
+    assert_false false.as_json
   end
 
   class HashWithAsJson < Hash
@@ -520,6 +579,23 @@ EXPECTED
     end
   end
 
+  def test_no_nesting_error_on_consecutive_encoding_calls
+    hash = { a: 1 }
+    assert_equal '{"a":1}', ActiveSupport::JSON.encode(hash)
+
+    # We simulate a circular reference
+    circular_array = []
+    circular_array << circular_array
+
+    assert_raise(SystemStackError, JSON::NestingError) do
+      ActiveSupport::JSON.encode(circular_array)
+    end
+
+    # We should be able to continue to generate JSONs as usual after
+    # encountering a JSON::NestingError
+    assert_equal '{"a":1}', ActiveSupport::JSON.encode(hash)
+  end
+
   private
     def object_keys(json_object)
       json_object[1..-2].scan(/([^{}:,\s]+):/).flatten.sort
@@ -539,6 +615,21 @@ EXPECTED
     ensure
       ActiveSupport::JSON::Encoding.time_precision = old_value
     end
+end
+
+if RUBY_VERSION >= "4.0"
+  class JSONRactorShareabilityTest < ActiveSupport::TestCase
+    include ActiveSupport::Testing::Isolation
+
+    def test_encoders_are_ractor_shareable
+      assert_equal '{"a":1}', Ractor.new { ActiveSupport::JSON.encode({ a: 1 }, escape: false) }.value
+      assert_equal '{"a":1}', Ractor.new { ActiveSupport::JSON.encode({ a: 1 }) }.value
+      ActiveSupport::JSON::Encoding.with(escape_js_separators_in_json: false) do
+        assert_equal '{"a":1}', Ractor.new { ActiveSupport::JSON.encode({ a: 1 }) }.value
+      end
+      assert_equal '{"a":1}', Ractor.new { ActiveSupport::JSON.encode({ a: 1 }, escape_html_entities: false) }.value
+    end
+  end
 end
 
 if defined?(::JSON::Coder)

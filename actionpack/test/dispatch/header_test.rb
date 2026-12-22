@@ -77,10 +77,17 @@ class HeaderTest < ActiveSupport::TestCase
   end
 
   test "key?" do
-    assert @headers.key?("CONTENT_TYPE")
+    assert_true @headers.key?("CONTENT_TYPE")
     assert_includes @headers, "CONTENT_TYPE"
-    assert @headers.key?("Content-Type")
+    assert_true @headers.key?("Content-Type")
     assert_includes @headers, "Content-Type"
+  end
+
+  test "key? accepts a symbol and treats it like the string with the same text" do
+    assert_true @headers.key?(:CONTENT_TYPE)
+    assert_true @headers.key?(:"Content-Type")
+    assert_false @headers.key?("content_type")
+    assert_false @headers.key?(:content_type)
   end
 
   test "fetch with block" do
@@ -129,6 +136,20 @@ class HeaderTest < ActiveSupport::TestCase
 
     assert_equal({ "CONTENT_TYPE" => "text/plain",
                   "HTTP_REFERER" => "/some/page" }, @headers.env)
+  end
+
+  test "merge does not mutate the original request when headers are memoized" do
+    request = ActionDispatch::Request.new(
+      "CONTENT_TYPE" => "text/plain",
+      "HTTP_REFERER" => "/some/page"
+    )
+    request.headers # memoize the Http::Headers instance on the request
+
+    combined = request.headers.merge("HTTP_HOST" => "http://example.com")
+
+    assert_equal "http://example.com", combined["HTTP_HOST"]
+    assert_false request.headers.key?("HTTP_HOST")
+    assert_nil request.get_header("HTTP_HOST")
   end
 
   test "env variables with . are not modified" do

@@ -1,6 +1,7 @@
-(function(factory) {
-  typeof define === "function" && define.amd ? define(factory) : factory();
-})((function() {
+(function(global, factory) {
+  typeof exports === "object" && typeof module !== "undefined" ? factory(exports) : typeof define === "function" && define.amd ? define([ "exports" ], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, 
+  factory(global.ActionText = {}));
+})(this, (function(exports) {
   "use strict";
   var sparkMd5 = {
     exports: {}
@@ -855,19 +856,30 @@
   }
   setTimeout(autostart, 1);
   class AttachmentUpload {
-    constructor(attachment, element) {
+    constructor(attachment, element, file = attachment.file) {
       this.attachment = attachment;
       this.element = element;
-      this.directUpload = new DirectUpload(attachment.file, this.directUploadUrl, this);
+      this.directUpload = new DirectUpload(file, this.directUploadUrl, this);
+      this.file = file;
+      this.dispatch("initialize");
     }
     start() {
-      this.directUpload.create(this.directUploadDidComplete.bind(this));
-      this.dispatch("start");
+      return new Promise(((resolve, reject) => {
+        this.directUpload.create(((error, blob) => this.directUploadDidComplete(error, blob, resolve, reject)));
+        this.dispatch("start");
+      }));
+    }
+    directUploadWillCreateBlobWithXHR(xhr) {
+      this.dispatch("before-blob-request", {
+        xhr: xhr
+      });
     }
     directUploadWillStoreFileWithXHR(xhr) {
+      this.dispatch("before-storage-request", {
+        xhr: xhr
+      });
       xhr.upload.addEventListener("progress", (event => {
         const progress = event.loaded / event.total * 90;
-        this.attachment.setUploadProgress(progress);
         if (progress) {
           this.dispatch("progress", {
             progress: progress
@@ -886,7 +898,6 @@
         const estimatedResponseTime = this.estimateResponseTime();
         const responseProgress = Math.min(elapsed / estimatedResponseTime, 1);
         progress = 90 + responseProgress * 9;
-        this.attachment.setUploadProgress(progress);
         this.dispatch("progress", {
           progress: progress
         });
@@ -895,7 +906,6 @@
         }
       };
       xhr.addEventListener("loadend", (() => {
-        this.attachment.setUploadProgress(100);
         this.dispatch("progress", {
           progress: 100
         });
@@ -903,7 +913,7 @@
       requestAnimationFrame(updateProgress);
     }
     estimateResponseTime() {
-      const fileSize = this.attachment.file.size;
+      const fileSize = this.file.size;
       const MB = 1024 * 1024;
       if (fileSize < MB) {
         return 1e3;
@@ -913,15 +923,23 @@
         return 3e3 + fileSize / MB * 50;
       }
     }
-    directUploadDidComplete(error, attributes) {
+    directUploadDidComplete(error, blob, resolve, reject) {
       if (error) {
-        this.dispatchError(error);
+        this.dispatchError(error, reject);
       } else {
-        this.attachment.setAttributes({
-          sgid: attributes.attachable_sgid,
-          url: this.createBlobUrl(attributes.signed_id, attributes.filename)
+        const attributes = {
+          sgid: blob.attachable_sgid,
+          url: this.createBlobUrl(blob.signed_id, blob.filename)
+        };
+        if (this.attachment && typeof this.attachment.setAttributes === "function") {
+          this.attachment.setAttributes(attributes);
+        }
+        this.dispatch("success", {
+          blob: blob,
+          hiddenInput: this.hiddenInput
         });
         this.dispatch("end");
+        resolve(attributes);
       }
     }
     createBlobUrl(signedId, filename) {
@@ -929,17 +947,22 @@
     }
     dispatch(name, detail = {}) {
       detail.attachment = this.attachment;
+      detail.file = this.directUpload.file;
+      detail.id = this.directUpload.id;
       return dispatchEvent(this.element, `direct-upload:${name}`, {
         detail: detail
       });
     }
-    dispatchError(error) {
+    dispatchError(error, reject) {
       const event = this.dispatch("error", {
         error: error
       });
       if (!event.defaultPrevented) {
-        alert(error);
+        reject(error);
       }
+    }
+    get hiddenInput() {
+      return this.element.inputElement;
     }
     get directUploadUrl() {
       return this.element.dataset.directUploadUrl;
@@ -948,11 +971,31 @@
       return this.element.dataset.blobUrlTemplate;
     }
   }
+  addEventListener("trix-initialize", (event => {
+    if (!event.target.dataset.directUploadUrl) {
+      event.target.toolbarElement.querySelectorAll("[data-trix-action=attachFiles]").forEach((button => {
+        const group = button.closest("[data-trix-button-group]");
+        button.remove();
+        if (group && group.childElementCount === 0) group.remove();
+      }));
+    }
+  }));
+  addEventListener("trix-file-accept", (event => {
+    if (!event.target.dataset.directUploadUrl) {
+      event.preventDefault();
+    }
+  }));
   addEventListener("trix-attachment-add", (event => {
     const {attachment: attachment, target: target} = event;
     if (attachment.file) {
-      const upload = new AttachmentUpload(attachment, target);
-      upload.start();
+      const upload = new AttachmentUpload(attachment, target, attachment.file);
+      const onProgress = event => attachment.setUploadProgress(event.detail.progress);
+      target.addEventListener("direct-upload:progress", onProgress);
+      upload.start().catch((error => alert(error))).finally((() => target.removeEventListener("direct-upload:progress", onProgress)));
     }
   }));
+  exports.AttachmentUpload = AttachmentUpload;
+  Object.defineProperty(exports, "__esModule", {
+    value: true
+  });
 }));

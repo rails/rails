@@ -1,10 +1,14 @@
 # frozen_string_literal: true
 
+# :markup: rdoc
+
 require "zlib"
 require "active_support/core_ext/array/extract_options"
+require "active_support/core_ext/class/attribute"
 require "active_support/core_ext/enumerable"
 require "active_support/core_ext/module/attribute_accessors"
 require "active_support/core_ext/numeric/bytes"
+require "active_support/core_ext/object/blank"
 require "active_support/core_ext/object/to_param"
 require "active_support/core_ext/object/try"
 require "active_support/core_ext/string/inflections"
@@ -20,6 +24,7 @@ module ActiveSupport
     autoload :MemCacheStore,    "active_support/cache/mem_cache_store"
     autoload :NullStore,        "active_support/cache/null_store"
     autoload :RedisCacheStore,  "active_support/cache/redis_cache_store"
+    autoload :DeprecatedRedisCacheStore,  "active_support/cache/deprecated_redis_cache_store"
 
     # These options mean something to all cache implementations. Individual cache
     # implementations may support additional options.
@@ -37,11 +42,11 @@ module ActiveSupport
       :skip_nil,
       :raw,
       :max_key_size,
-    ]
+    ].freeze
 
     # Mapping of canonical option names to aliases that a store will recognize.
     OPTION_ALIASES = {
-      expires_in: [:expire_in, :expired_in]
+      expires_in: [:expire_in, :expired_in].freeze
     }.freeze
 
     DEFAULT_COMPRESS_LIMIT = 1.kilobyte
@@ -194,8 +199,8 @@ module ActiveSupport
       # Keys are truncated with the Active Support digest if they exceed the limit.
       MAX_KEY_SIZE = 250
 
-      cattr_accessor :logger, instance_writer: true
-      cattr_accessor :raise_on_invalid_cache_expiration_time, default: false
+      class_attribute :logger, instance_predicate: false
+      class_attribute :raise_on_invalid_cache_expiration_time, instance_predicate: false, default: false
 
       attr_reader :silence, :options
       alias :silence? :silence
@@ -297,6 +302,8 @@ module ActiveSupport
       #
       # Any other specified options are treated as default options for the
       # relevant cache operations, such as #read, #write, and #fetch.
+      #
+      #: (?Hash[Symbol, top]?) -> void
       def initialize(options = nil)
         @options = options ? validate_options(normalize_options(options)) : {}
 
@@ -476,7 +483,7 @@ module ActiveSupport
           end
 
           if entry
-            get_entry_value(entry, name, options)
+            get_entry_value(entry, key, options)
           else
             save_block_result_to_cache(name, key, options, &block)
           end
@@ -700,21 +707,23 @@ module ActiveSupport
         return 0 if names.empty?
 
         options = merged_options(options)
-        names.map! { |key| normalize_key(key, options) }
+        names = names.map { |key| normalize_key(key, options) }
 
         instrument_multi(:delete_multi, names, options) do
           delete_multi_entries(names, **options)
         end
       end
 
-      # Returns +true+ if the cache contains an entry for the given key.
+      # Returns `true` if the cache contains an entry for the given key.
       #
       # Options are passed to the underlying cache implementation.
+      #
+      #: (top, ?Hash[Symbol, top]?) -> bool
       def exist?(name, options = nil)
         options = merged_options(options)
         key = normalize_key(name, options)
 
-        instrument(:exist?, key) do |payload|
+        instrument(:exist?, key, options) do |payload|
           entry = read_entry(key, **options, event: payload)
           (entry && !entry.expired? && !entry.mismatched?(normalize_version(name, options))) || false
         end
@@ -749,6 +758,37 @@ module ActiveSupport
       # Some implementations may not support this method.
       def decrement(name, amount = 1, options = nil)
         raise NotImplementedError.new("#{self.class.name} does not support decrement")
+      end
+
+      # Increments multiple integer values in the cache. Takes a hash of
+      # names to amounts and returns a hash of names to the updated values.
+      # A counter that could not be incremented is mapped to +nil+.
+      #
+      #   cache.increment_multi("foo" => 1, "bar" => 10) # => { "foo" => 1, "bar" => 10 }
+      #   cache.increment_multi("foo" => 2)              # => { "foo" => 3 }
+      #
+      # Options are passed to the underlying cache implementation.
+      #
+      # Some implementations may not support this method.
+      def increment_multi(amounts, options = nil)
+        instrument_counters(:increment_multi, amounts, options) do |_keys, opts|
+          amounts.to_h { |name, amount| [name, increment(name, amount, **opts)] }
+        end
+      end
+
+      # Decrements multiple integer values in the cache. Takes a hash of
+      # names to amounts and returns a hash of names to the updated values.
+      # A counter that could not be decremented is mapped to +nil+.
+      #
+      #   cache.decrement_multi("foo" => 1, "bar" => 10) # => { "foo" => -1, "bar" => -10 }
+      #
+      # Options are passed to the underlying cache implementation.
+      #
+      # Some implementations may not support this method.
+      def decrement_multi(amounts, options = nil)
+        instrument_counters(:decrement_multi, amounts, options) do |_keys, opts|
+          amounts.to_h { |name, amount| [name, decrement(name, amount, **opts)] }
+        end
       end
 
       # Reads a counter that was set by #increment / #decrement.
@@ -936,7 +976,7 @@ module ActiveSupport
 
         def handle_invalid_expires_in(message)
           error = ArgumentError.new(message)
-          if ActiveSupport::Cache::Store.raise_on_invalid_cache_expiration_time
+          if raise_on_invalid_cache_expiration_time
             raise error
           else
             ActiveSupport.error_reporter&.report(error, handled: true, severity: :warning)
@@ -982,7 +1022,7 @@ module ActiveSupport
         end
 
         def expand_and_namespace_key(key, options = nil)
-          str_key = expanded_key(key)
+          str_key = key.class == ::String ? key : expanded_key(key)
           raise(ArgumentError, "key cannot be blank") if !str_key || str_key.empty?
 
           namespace_key str_key, options
@@ -1063,32 +1103,62 @@ module ActiveSupport
           end
         end
 
+        INSTRUMENT_EVENT_NAMES = %i[
+          read read_multi write write_multi delete delete_multi exist? fetch_hit generate
+          delete_matched increment decrement cleanup prune
+        ].index_with { |operation| "cache_#{operation}.active_support".freeze }.freeze
+        private_constant :INSTRUMENT_EVENT_NAMES
+
+        def instrument_event_name(operation)
+          INSTRUMENT_EVENT_NAMES[operation] || "cache_#{operation}.active_support"
+        end
+
         def instrument(operation, key, options = nil, &block)
-          _instrument(operation, key: key, options: options, &block)
+          unless silence?
+            logger&.debug do
+              debug_key = ": #{key}" if key
+              debug_options = " (#{options.inspect})" unless options.blank?
+              "Cache #{operation}#{debug_key}#{debug_options}"
+            end
+          end
+
+          payload = {
+            store: self.class.name,
+            key: key
+          }
+          payload.merge!(options) if options.is_a?(Hash)
+          ActiveSupport::Notifications.instrument(instrument_event_name(operation), payload) do
+            block&.call(payload)
+          end
         end
 
         def instrument_multi(operation, keys, options = nil, &block)
-          _instrument(operation, multi: true, key: keys, options: options, &block)
-        end
-
-        def _instrument(operation, multi: false, options: nil, **payload, &block)
-          if logger && logger.debug? && !silence?
-            debug_key =
-              if multi
-                ": #{payload[:key].size} key(s) specified"
-              elsif payload[:key]
-                ": #{payload[:key]}"
-              end
-
-            debug_options = " (#{options.inspect})" unless options.blank?
-
-            logger.debug "Cache #{operation}#{debug_key}#{debug_options}"
+          unless silence?
+            logger&.debug do
+              debug_key = ": #{keys.size} key(s) specified"
+              debug_options = " (#{options.inspect})" unless options.blank?
+              "Cache #{operation}#{debug_key}#{debug_options}"
+            end
           end
 
-          payload[:store] = self.class.name
+          payload = {
+            store: self.class.name,
+            key: keys
+          }
           payload.merge!(options) if options.is_a?(Hash)
-          ActiveSupport::Notifications.instrument("cache_#{operation}.active_support", payload) do
+          ActiveSupport::Notifications.instrument(instrument_event_name(operation), payload) do
             block&.call(payload)
+          end
+        end
+
+        def instrument_counters(operation, amounts, options)
+          return {} if amounts.empty?
+
+          options = merged_options(options)
+          keys = amounts.keys.map { |name| normalize_key(name, options) }
+
+          instrument_multi(operation, keys, options) do
+            yield keys, options
           end
         end
 
@@ -1108,8 +1178,8 @@ module ActiveSupport
           entry
         end
 
-        def get_entry_value(entry, name, options)
-          instrument(:fetch_hit, name, options)
+        def get_entry_value(entry, key, options)
+          instrument(:fetch_hit, key, options)
           entry.value
         end
 

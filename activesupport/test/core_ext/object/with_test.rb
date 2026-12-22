@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require_relative "../../abstract_unit"
-require "active_support/core_ext/object/with"
 
 class WithTest < ActiveSupport::TestCase
   class Record
@@ -90,6 +89,11 @@ class WithTest < ActiveSupport::TestCase
 
   test "yields the instance to the block" do
     assert_equal "1", @object.with(public_attr: "1", &:public_attr)
+  end
+
+  test "returns the result of the block" do
+    result = @object.with(public_attr: "1") { :block_result }
+    assert_equal :block_result, result
   end
 
   test "basic immediates don't respond to #with" do

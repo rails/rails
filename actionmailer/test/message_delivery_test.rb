@@ -138,12 +138,36 @@ class MessageDeliveryTest < ActiveSupport::TestCase
     end
   end
 
+  test "deliver_all_later after accessing a message is disallowed" do
+    mail1 = DelayedMailer.test_message(1)
+    mail2 = DelayedMailer.test_message(2)
+    mail2.message # Load the message, which calls the mailer method.
+
+    assert_no_enqueued_jobs do
+      assert_raise(RuntimeError, match: "accessed the message before asking") do
+        ActionMailer.deliver_all_later(mail1, mail2)
+      end
+    end
+  end
+
+  test "deliver_all_later! after accessing a message is disallowed" do
+    mail1 = DelayedMailer.test_message(1)
+    mail2 = DelayedMailer.test_message(2)
+    mail2.message # Load the message, which calls the mailer method.
+
+    assert_no_enqueued_jobs do
+      assert_raise(RuntimeError, match: "accessed the message before asking") do
+        ActionMailer.deliver_all_later!(mail1, mail2)
+      end
+    end
+  end
+
   test "deliver_all_later enqueues multiple deliveries" do
     mail1 = DelayedMailer.test_message(1)
     mail2 = DelayedMailer.test_kwargs(argument: 1)
 
     assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_message", "deliver_now", params: nil, args: [1]]) do
-      assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now", params: nil, args: [argument: 1]]) do
+      assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now", params: nil, args: [], kwargs: { argument: 1 }]) do
         ActionMailer.deliver_all_later(mail1, mail2)
       end
     end
@@ -154,7 +178,7 @@ class MessageDeliveryTest < ActiveSupport::TestCase
     mail2 = DelayedMailer.test_kwargs(argument: 1)
 
     assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_message", "deliver_now!", params: nil, args: [1]]) do
-      assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now!", params: nil, args: [argument: 1]]) do
+      assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now!", params: nil, args: [], kwargs: { argument: 1 }]) do
         ActionMailer.deliver_all_later!(mail1, mail2)
       end
     end
@@ -238,6 +262,12 @@ class MessageDeliveryTest < ActiveSupport::TestCase
       raise "boom, missing find"
     end
 
+    # GlobalID::Locator.fetch, used during argument deserialization, looks
+    # records up through a non-raising finder, so blow up here too.
+    def self.where(id:)
+      raise "boom, missing find"
+    end
+
     attr_reader :id
     def initialize(id = 1)
       @id = id
@@ -256,13 +286,25 @@ class MessageDeliveryTest < ActiveSupport::TestCase
     # on the mailer class.
     assert_nothing_raised { message.deliver_later }
     assert_equal DelayedMailer, DelayedMailer.last_rescue_from_instance
-    assert_equal "Error while trying to deserialize arguments: boom, missing find", DelayedMailer.last_error.message
+    assert_match "Error while trying to deserialize arguments:", DelayedMailer.last_error.message
+    assert_match "boom, missing find", DelayedMailer.last_error.message
   end
 
   test "allows for keyword arguments" do
-    assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now", args: [argument: 1]]) do
+    assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now", args: [], kwargs: { argument: 1 }]) do
       message = DelayedMailer.test_kwargs(argument: 1)
       message.deliver_later
     end
+  end
+
+  test "performs a delivery job enqueued by an older release with the keyword arguments inside args" do
+    job_data = ActionMailer::MailDeliveryJob.new("DelayedMailer", "test_kwargs", "deliver_now", args: [{ argument: 1 }]).serialize
+    legacy_keywords = job_data["arguments"].last["args"].last
+    legacy_keywords["_aj_ruby2_keywords"] = legacy_keywords.delete("_aj_symbol_keys")
+
+    assert_difference -> { ActionMailer::Base.deliveries.size } do
+      ActiveJob::Base.execute(job_data)
+    end
+    assert_nil DelayedMailer.last_error
   end
 end

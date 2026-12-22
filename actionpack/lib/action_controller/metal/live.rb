@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-# :markup: markdown
-
 require "action_dispatch/http/response"
 require "delegate"
 require "active_support/json"
@@ -27,7 +25,7 @@ module ActionController
   #     end
   #
   # There are a few caveats with this module. You **cannot** write headers after
-  # the response has been committed (Response#committed? will return truthy).
+  # the response has been committed (`Response#committed?` will return truthy).
   # Calling `write` or `close` on the response stream will cause the response
   # object to be committed. Make sure all headers are set before calling write or
   # close on your stream.
@@ -50,18 +48,74 @@ module ActionController
   #
   #     def stream
   #       response.headers["Content-Type"] = "text/event-stream"
-  #       response.headers["Last-Modified"] = Time.now.httpdate # Add this line if your Rack version is 2.2.x
+  #       # Add this line if your Rack version is 2.2.x
+  #       response.headers["Last-Modified"] = Time.now.httpdate
   #       ...
   #     end
+  #
+  # ## Streaming and Execution State
+  #
+  # When streaming, the action is executed in a separate thread. By default, this thread
+  # shares execution state from the parent thread.
+  #
+  # You can configure which execution state keys should be excluded from being shared
+  # using the `config.action_controller.live_streaming_excluded_keys` configuration:
+  #
+  #     # config/application.rb
+  #     config.action_controller.live_streaming_excluded_keys =
+  #       [:active_record_connected_to_stack]
+  #
+  # This is useful when using ActionController::Live inside a `connected_to` block. For example,
+  # if the parent request is reading from a replica using `connected_to(role: :reading)`, you may
+  # want the streaming thread to use its own connection context instead of inheriting the read-only
+  # context:
+  #
+  #     # Without configuration, streaming thread inherits read-only connection
+  #     ActiveRecord::Base.connected_to(role: :reading) do
+  #       @posts = Post.all
+  #       render stream: true # Streaming thread cannot write to database
+  #     end
+  #
+  #     # With configuration, streaming thread gets fresh connection context
+  #     # config.action_controller.live_streaming_excluded_keys = [:active_record_connected_to_stack]
+  #     ActiveRecord::Base.connected_to(role: :reading) do
+  #       @posts = Post.all
+  #       render stream: true # Streaming thread can write to database if needed
+  #     end
+  #
+  # Common keys you might want to exclude:
+  #
+  # - `:active_record_connected_to_stack` - Database connection routing and roles
+  # - `:active_record_prohibit_shard_swapping` - Shard swapping restrictions
+  #
+  # Action Controller does not exclude any keys by default. Other frameworks
+  # can exclude their own keys independently of this setting.
   module Live
     extend ActiveSupport::Concern
+
+    @live_streaming_excluded_keys = []
+    singleton_class.attr_accessor :live_streaming_excluded_keys
+
+    @always_excluded_keys = [].freeze
+
+    def self.exclude_execution_state_keys(*keys) # :nodoc:
+      @always_excluded_keys = (@always_excluded_keys | keys).freeze
+    end
+
+    def self.excluded_execution_state_keys(configured_keys) # :nodoc:
+      @always_excluded_keys | Array(configured_keys)
+    end
+
+    included do
+      class_attribute :live_streaming_excluded_keys, instance_accessor: false, default: Live.live_streaming_excluded_keys
+    end
 
     module ClassMethods
       def make_response!(request)
         if (request.get_header("SERVER_PROTOCOL") || request.get_header("HTTP_VERSION")) == "HTTP/1.0"
           super
         else
-          Live::Response.new.tap do |res|
+          Live::Response.create.tap do |res|
             res.request = request
           end
         end
@@ -110,7 +164,7 @@ module ActionController
     # Note: SSEs are not currently supported by IE. However, they are supported by
     # Chrome, Firefox, Opera, and Safari.
     class SSE
-      PERMITTED_OPTIONS = %w( retry event id )
+      PERMITTED_OPTIONS = %w( retry event id ).freeze
 
       def initialize(stream, options = {})
         @stream = stream
@@ -178,7 +232,11 @@ module ActionController
           @response.delete_header "Content-Length"
         end
 
-        super
+        begin
+          super
+        rescue ClosedQueueError
+          raise IOError, "closed stream" if connected?
+        end
 
         unless connected?
           @buf.clear
@@ -189,6 +247,8 @@ module ActionController
             raise ClientDisconnected, "client disconnected"
           end
         end
+
+        string.bytesize
       end
 
       # Same as `write` but automatically include a newline at the end of the string.
@@ -196,14 +256,14 @@ module ActionController
         write string.end_with?("\n") ? string : "#{string}\n"
       end
 
-      # Write a 'close' event to the buffer; the producer/writing thread uses this to
-      # notify us that it's finished supplying content.
+      # Close the buffer; the producer/writing thread uses this to notify us that
+      # it's finished supplying content.
       #
       # See also #abort.
       def close
         synchronize do
           super
-          @buf.push nil
+          @buf.close
           @cv.broadcast
         end
       end
@@ -215,7 +275,9 @@ module ActionController
       def abort
         synchronize do
           @aborted = true
+          @buf.close
           @buf.clear
+          @cv.broadcast
         end
       end
 
@@ -267,6 +329,9 @@ module ActionController
       t1 = Thread.current
       locals = t1.keys.map { |key| [key, t1[key]] }
 
+      # The IsolatedExecutionState context may be a Fiber, not a Thread
+      context = ActiveSupport::IsolatedExecutionState.context
+
       error = nil
       # This processes the action in a child thread. It lets us return the response
       # code and headers back up the Rack stack, and still process the body in
@@ -278,7 +343,9 @@ module ActionController
           # Since we're processing the view in a different thread, copy the thread locals
           # from the main thread to the child thread. :'(
           locals.each { |k, v| t2[k] = v }
-          ActiveSupport::IsolatedExecutionState.share_with(t1) do
+
+          excluded_keys = Live.excluded_execution_state_keys(self.class.live_streaming_excluded_keys)
+          ActiveSupport::IsolatedExecutionState.share_with(context, except: excluded_keys) do
             super(name)
           rescue => e
             if @_response.committed?
@@ -337,7 +404,7 @@ module ActionController
     #         stream.write "#{subscriber.email_address},#{subscriber.updated_at}\n"
     #       end
     #     end
-    def send_stream(filename:, disposition: "attachment", type: nil)
+    def send_stream(filename:, disposition: "attachment", type: nil, &block)
       payload = { filename: filename, disposition: disposition, type: type }
       ActiveSupport::Notifications.instrument("send_stream.action_controller", payload) do
         response.headers["Content-Type"] =
@@ -359,11 +426,15 @@ module ActionController
       # fact that Rack isn't based around IOs and we need to use a thread to stream
       # data from the response bodies. Nobody should call this method except in Rails
       # internals. Seriously!
-      def new_controller_thread # :nodoc:
+      def new_controller_thread(&block) # :nodoc:
+        event_reporter = ActiveSupport.event_reporter
+        event_context = event_reporter.context
+        event_tags = ActiveSupport::TagStack.tags
+
         ActionController::Live.live_thread_pool_executor.post do
           t2 = Thread.current
           t2.abort_on_exception = true
-          yield
+          event_reporter.with_context_and_tags(event_context, event_tags, &block)
         end
       end
 
@@ -387,5 +458,7 @@ module ActionController
           "#{message}\n\n"
         end
       end
+
+      ActiveSupport.run_load_hooks(:action_controller_live, self)
   end
 end

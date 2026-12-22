@@ -19,16 +19,20 @@ class Rails::InfoController < Rails::ApplicationController # :nodoc:
   end
 
   def routes
-    if query = params[:query]
-      query = URI::RFC2396_PARSER.escape query
+    respond_to do |format|
+      format.html do
+        @routes_inspector = ActionDispatch::Routing::RoutesInspector.new(Rails.application.routes.routes)
+        @page_title = "Routes"
+      end
 
-      render json: {
-        exact: matching_routes(query: query, exact_match: true),
-        fuzzy: matching_routes(query: query, exact_match: false)
-      }
-    else
-      @routes_inspector = ActionDispatch::Routing::RoutesInspector.new(Rails.application.routes.routes)
-      @page_title = "Routes"
+      format.json do
+        query = URI::RFC2396_PARSER.escape(params[:query].to_s)
+
+        render json: {
+          exact: matching_routes(query: query, exact_match: true),
+          fuzzy: matching_routes(query: query, exact_match: false)
+        }
+      end
     end
   end
 
@@ -53,7 +57,7 @@ class Rails::InfoController < Rails::ApplicationController # :nodoc:
           match = route.path.match(normalized_path)
           match ||= (query_without_url_or_path_suffix === route_wrapper.name)
         else
-          match = route_wrapper.path.match(query)
+          match = route_wrapper.path.include?(query)
           match ||= route_wrapper.name.include?(query_without_url_or_path_suffix)
         end
 

@@ -1,12 +1,22 @@
 # frozen_string_literal: true
 
+require "arel/nodes/sql_literal"
+require "arel/nodes/node"
+require "arel/nodes/node_expression"
+require "arel/nodes/terminal"
+
 module Arel # :nodoc: all
   class SelectManager < Arel::TreeManager
+    FOR_UPDATE = Nodes::SqlLiteral.new("FOR UPDATE", preparable: true).freeze
+    DISTINCT = Nodes::Distinct.new.freeze
+
     include Arel::Crud
 
-    STRING_OR_SYMBOL_CLASS = [Symbol, String]
+    STRING_OR_SYMBOL_CLASS = [Symbol, String].freeze
 
     def initialize(table = nil)
+      super
+
       @ast = Nodes::SelectStatement.new(table)
       @ctx = @ast.cores.last
     end
@@ -49,11 +59,13 @@ module Arel # :nodoc: all
       create_table_alias grouping(@ast), Nodes::SqlLiteral.new(other, retryable: true)
     end
 
-    def lock(locking = Arel.sql("FOR UPDATE"))
+    def lock(locking = FOR_UPDATE)
       case locking
       when true
-        locking = Arel.sql("FOR UPDATE")
-      when Arel::Nodes::SqlLiteral
+        locking = FOR_UPDATE
+      when Arel::Nodes::SqlLiteral, Symbol
+        # Symbols are lock strengths (:update, :share, ...) resolved by the
+        # database-specific visitor when the SQL is generated.
       when String
         locking = Arel.sql locking
       end
@@ -135,7 +147,7 @@ module Arel # :nodoc: all
     def project(*projections)
       # FIXME: converting these to SQLLiterals is probably not good, but
       # rails tests require it.
-      @ctx.projections.concat projections.map { |x|
+      @ctx.projections.concat projections.map! { |x|
         STRING_OR_SYMBOL_CLASS.include?(x.class) ? Nodes::SqlLiteral.new(x.to_s) : x
       }
       self
@@ -158,25 +170,25 @@ module Arel # :nodoc: all
 
     def distinct(value = true)
       if value
-        @ctx.set_quantifier = Arel::Nodes::Distinct.new
+        @ctx.set_quantifier = DISTINCT
       else
         @ctx.set_quantifier = nil
       end
       self
     end
 
-    def distinct_on(value)
-      if value
-        @ctx.set_quantifier = Arel::Nodes::DistinctOn.new(value)
+    def distinct_on(*columns)
+      @ctx.set_quantifier = if columns.compact_blank.empty? # For backwards compatibility
+        nil
       else
-        @ctx.set_quantifier = nil
+        Arel::Nodes::DistinctOn.new columns
       end
       self
     end
 
     def order(*expr)
       # FIXME: We SHOULD NOT be converting these to SqlLiteral automatically
-      @ast.orders.concat expr.map { |x|
+      @ast.orders.concat expr.map! { |x|
         STRING_OR_SYMBOL_CLASS.include?(x.class) ? Nodes::SqlLiteral.new(x.to_s) : x
       }
       self
@@ -202,7 +214,10 @@ module Arel # :nodoc: all
 
     def union(operation, other = nil)
       if other
-        node_class = Nodes.const_get("Union#{operation.to_s.capitalize}")
+        unless operation.to_s.casecmp?("all")
+          raise ArgumentError, "Unknown union operation: #{operation.inspect}"
+        end
+        node_class = Nodes::UnionAll
       else
         other = operation
         node_class = Nodes::Union
@@ -227,7 +242,11 @@ module Arel # :nodoc: all
 
     def with(*subqueries)
       if subqueries.first.is_a? Symbol
-        node_class = Nodes.const_get("With#{subqueries.shift.to_s.capitalize}")
+        operation = subqueries.shift
+        unless operation.to_s.casecmp?("recursive")
+          raise ArgumentError, "Unknown with operation: #{operation.inspect}"
+        end
+        node_class = Nodes::WithRecursive
       else
         node_class = Nodes::With
       end
@@ -265,7 +284,7 @@ module Arel # :nodoc: all
 
     private
       def collapse(exprs)
-        exprs = exprs.compact
+        exprs.compact!
         exprs.map! { |expr|
           if String === expr
             # FIXME: Don't do this automatically

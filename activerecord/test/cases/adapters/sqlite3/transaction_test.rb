@@ -17,7 +17,7 @@ class SQLite3TransactionTest < ActiveRecord::SQLite3TestCase
     end
   end
 
-  test "raises when trying to open a transaction in a isolation level other than `read_uncommitted`" do
+  test "raises when trying to open a transaction in an isolation level other than `read_uncommitted`" do
     with_connection do |conn|
       assert_raises(ActiveRecord::TransactionIsolationError) do
         conn.transaction(requires_new: true, isolation: :something) do
@@ -57,6 +57,17 @@ class SQLite3TransactionTest < ActiveRecord::SQLite3TestCase
     end
   end
 
+  test "an isolation hint directly inside a non-joinable transaction begins it with that isolation" do
+    with_connection(flags: shared_cache_flags) do |conn|
+      conn.transaction(joinable: false) do
+        conn.transaction(isolation: :read_uncommitted) do
+          conn.execute("SELECT 1")
+          assert read_uncommitted?(conn)
+        end
+      end
+    end
+  end
+
   test "reset the read_uncommitted PRAGMA when a transaction is rolled back" do
     with_connection(flags: shared_cache_flags) do |conn|
       conn.connect!
@@ -69,6 +80,50 @@ class SQLite3TransactionTest < ActiveRecord::SQLite3TestCase
       end
 
       assert_not(read_uncommitted?(conn))
+    end
+  end
+
+  test "a read_uncommitted transaction rolled back past the deadline preserves the original error" do
+    with_connection(flags: shared_cache_flags) do |conn|
+      conn.connect!
+      deadline = ActiveSupport::Deadline.new(60)
+
+      ActiveSupport.stub(:deadline, deadline) do
+        error = assert_raises(RuntimeError) do
+          conn.transaction(joinable: false, isolation: :read_uncommitted) do
+            conn.transaction_manager.materialize_transactions
+            deadline.close
+            raise "original error"
+          end
+        end
+        assert_equal "original error", error.message
+      end
+
+      assert_not_predicate conn, :transaction_open?
+    end
+  end
+
+  test "a read_uncommitted transaction committed as the deadline expires is not rolled back" do
+    with_connection(flags: shared_cache_flags) do |conn|
+      conn.connect!
+      deadline = ActiveSupport::Deadline.new(60)
+      conn.define_singleton_method(:commit_db_transaction) do
+        super()
+        deadline.close
+      end
+
+      transaction = nil
+      ActiveSupport.with_deadline(deadline) do
+        assert_raises(ActiveRecord::DeadlineExceededError) do
+          conn.transaction(joinable: false, isolation: :read_uncommitted) do
+            conn.transaction_manager.materialize_transactions
+            transaction = conn.current_transaction
+          end
+        end
+      end
+
+      assert_predicate transaction.state, :committed?
+      assert_not_predicate conn, :connected?
     end
   end
 
@@ -123,4 +178,72 @@ class SQLite3TransactionTest < ActiveRecord::SQLite3TestCase
     ensure
       conn.disconnect! if conn
     end
+end
+
+class SQLite3AutoRollbackTest < ActiveRecord::SQLite3TestCase
+  self.use_transactional_tests = false
+
+  class MemoryRecord < ActiveRecord::Base
+    self.abstract_class = true
+  end
+
+  class FullItem < MemoryRecord
+    self.table_name = "full_items"
+    attr_accessor :rolled_back
+    after_rollback { self.rolled_back = true }
+  end
+
+  setup do
+    MemoryRecord.establish_connection(adapter: "sqlite3", database: ":memory:")
+    @conn = FullItem.lease_connection
+    main_ractor_connection(@conn).create_table(:full_items) { |t| t.text :body }
+    @conn.execute("PRAGMA max_page_count = #{@conn.select_value("PRAGMA page_count") + 2}")
+  end
+
+  teardown do
+    MemoryRecord.remove_connection
+  end
+
+  test "a transaction SQLite rolled back on its own raises the original error and rolls back records" do
+    record = nil
+    error = nil
+    assert_no_queries_match(/ROLLBACK/) do
+      error = assert_raises(ActiveRecord::StatementInvalid) do
+        FullItem.transaction do
+          record = FullItem.create!(body: "x")
+          50.times { FullItem.create!(body: "y" * 20_000) }
+        end
+      end
+    end
+
+    assert_equal ::SQLite3::FullException, driver_error_class(error)
+    assert_false @conn.transaction_open?
+    assert_not_predicate record, :persisted?
+    assert record.rolled_back
+    assert_equal 0, FullItem.count
+  end
+
+  test "a nested transaction SQLite rolled back on its own raises the original error and rolls back records" do
+    outer = inner = nil
+    error = nil
+    assert_no_queries_match(/ROLLBACK/) do
+      error = assert_raises(ActiveRecord::StatementInvalid) do
+        FullItem.transaction do
+          outer = FullItem.create!(body: "x")
+          FullItem.transaction(requires_new: true) do
+            inner = FullItem.create!(body: "x")
+            50.times { FullItem.create!(body: "y" * 20_000) }
+          end
+        end
+      end
+    end
+
+    assert_equal ::SQLite3::FullException, driver_error_class(error)
+    assert_false @conn.transaction_open?
+    assert_not_predicate outer, :persisted?
+    assert_not_predicate inner, :persisted?
+    assert outer.rolled_back
+    assert inner.rolled_back
+    assert_equal 0, FullItem.count
+  end
 end
