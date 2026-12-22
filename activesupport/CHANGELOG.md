@@ -1,3 +1,13 @@
+*   Add `Symbol` support for `#camelize`, `#camelcase`, `#dasherize`, and `#underscore`
+
+    ```ruby
+    :first_name.camelcase         # => :FirstName
+    :first_name.camelcase(:lower) # => :firstName
+    :firstName.underscore         # => :first_name
+    ```
+
+    *Sean Doyle*
+
 *   Add `ActiveSupport::Cache::Store#increment_multi` and `#decrement_multi`.
 
     They take a hash of names to amounts and return a hash of names to the
