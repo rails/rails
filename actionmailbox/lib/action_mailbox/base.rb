@@ -87,6 +87,7 @@ module ActionMailbox
       new(inbound_email).perform_processing
     end
 
+    #: (ActionMailbox::InboundEmail) -> void
     def initialize(inbound_email)
       @inbound_email = inbound_email
     end

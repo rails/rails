@@ -4,13 +4,6 @@ module ActiveRecord
   module ConnectionAdapters
     module PostgreSQL
       module DatabaseStatements
-        def explain(arel_or_sql, binds = [], options = [])
-          sql, binds = to_sql_and_binds(arel_or_sql, binds)
-          sql = build_explain_clause(options) + " " + sql
-          result = select_all(sql, "EXPLAIN", binds)
-          PostgreSQL::ExplainPrettyPrinter.new.pp(result)
-        end
-
         # Queries the database and returns the results in an Array-like object
         def query_rows(sql, name = "SCHEMA", allow_retry: true, materialize_transactions: false) # :nodoc:
           intent = internal_build_intent(sql, name, allow_retry:, materialize_transactions:)
@@ -71,6 +64,14 @@ module ActiveRecord
           query_command("ROLLBACK", "TRANSACTION", allow_retry: false, materialize_transactions: true)
         end
 
+        def rollback_savepoint_transaction(name) # :nodoc:
+          # An interrupted query may still be running, and active? would then
+          # skip the ROLLBACK TO SAVEPOINT. Cancel it first.
+          cancel_any_running_query
+          @raw_connection&.discard_results rescue nil
+          super
+        end
+
         def exec_restart_db_transaction # :nodoc:
           cancel_any_running_query
           query_command("ROLLBACK AND CHAIN", "TRANSACTION", allow_retry: false, materialize_transactions: true)
@@ -82,16 +83,6 @@ module ActiveRecord
 
         def high_precision_current_timestamp
           HIGH_PRECISION_CURRENT_TIMESTAMP
-        end
-
-        def build_explain_clause(options = [])
-          return "EXPLAIN" if options.empty?
-
-          options = options.flat_map do |option|
-            option.is_a?(Hash) ? option.to_a.map { |nested| nested.join(" ") } : option
-          end
-
-          "EXPLAIN (#{options.join(", ").upcase})"
         end
 
         # Set when constraints will be checked for the current transaction.
@@ -176,6 +167,8 @@ module ActiveRecord
           end
 
           def perform_query(raw_connection, intent)
+            check_deadline!(intent)
+
             if fatal = consume_notice_receiver_fatal_error
               raise fatal
             end

@@ -55,6 +55,7 @@ module ActiveSupport
         end
     end
 
+    #: () -> void
     def initialize
       super
       @silenced_events = {}

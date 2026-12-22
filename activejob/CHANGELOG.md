@@ -1,3 +1,59 @@
+*   Keep the current locale of jobs enqueued after the transaction commits.
+
+    With `enqueue_after_transaction_commit`, a job enqueued in a transaction
+    inside `I18n.with_locale` was serialized after the block had ended, so it
+    ran in the locale current at commit time instead. This also affected
+    emails sent with `deliver_later`.
+
+    *Andy Wang*
+
+*   Fix durations with a `BigDecimal` value passed as job arguments.
+
+    A duration such as `BigDecimal("1.5").days` came back from JSON with a
+    String value, so it no longer equaled the original and arithmetic on it
+    raised. Sidekiq refused to enqueue such a job by default.
+
+    *Andy Wang*
+
+*   Add `config.active_job.execution_timeout` to set a cooperative deadline for each job.
+
+    See `ActiveSupport.deadline`.
+
+    *Jean Boussier*
+
+*   Fix `assert_enqueued_with` and `assert_performed_with` matching a job
+    scheduled a whole second away from the given `at:` time.
+
+    Fixes #52478.
+
+    *Steve Polito*
+
+*   Ignore unrelated jobs with missing records in `assert_enqueued_with` and
+    `assert_performed_with`.
+
+    A job ruled out by its class or an explicit queue, priority, or scheduled
+    time no longer raises a deserialization error when one of its arguments
+    references a deleted record.
+
+    *Andy Wang*
+
+*   Schedule jobs by the calendar when `wait:` is a calendar duration.
+
+    `MyJob.set(wait: 1.month).perform_later` converted the wait to the length
+    of an average month in seconds, so the job was scheduled hours or days away
+    from the same day next month. `1.year` waits drifted the same way, and
+    `1.day` waits were off by an hour across a DST change. Durations are now
+    applied like `1.month.from_now`.
+
+    *Andy Wang*
+
+*   Raise `NotImplementedError` when adding a custom serializer without a public `#klass` method.
+
+    A serializer whose `#klass` method is private or missing was deprecated in
+    Rails 8.1.
+
+    *Rafael Mendonça França*
+
 *   Locate an Array of records passed to a job with one query per model.
 
     `MyJob.perform_later(users)` used to run one query per record when the

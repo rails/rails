@@ -10,6 +10,7 @@ module ActiveRecord
     class Key
       attr_reader :secret, :public_tags
 
+      #: (String) -> void
       def initialize(secret)
         @secret = secret
         @public_tags = Properties.new

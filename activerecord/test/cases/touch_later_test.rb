@@ -289,3 +289,22 @@ class TouchLaterTest < ActiveRecord::TestCase
       end
   end
 end
+
+class TouchLaterRactorTest < ActiveRecord::TestCase
+  if RUBY_VERSION >= "4.0" && !in_memory_db?
+    include ActiveSupport::Testing::Isolation
+
+    def test_association_depth_from_a_ractor
+      ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+        [Node, Tree].each(&:make_reflections_shareable!)
+
+        depths = Ractor.new do
+          order = ActiveRecord::ConnectionAdapters::DeadlockPreventionOrder
+          [order.association_depth(Node), order.association_depth(Tree)]
+        end.value
+
+        assert_equal [1, 0], depths
+      end
+    end
+  end
+end

@@ -250,6 +250,12 @@ module ActiveRecord
       def lookup_cast_type(sql_type) # :nodoc:
         type_map.lookup(sql_type)
       end
+
+      # The type the first row of an `Arel::Nodes::ValuesTable` casts to, or
+      # `nil` where the database reads the types off the values themselves.
+      def values_table_cast_type(sql_type) # :nodoc:
+        nil
+      end
     end
   end
 end

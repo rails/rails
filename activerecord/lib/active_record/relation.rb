@@ -64,7 +64,7 @@ module ActiveRecord
                             :with_recursive].freeze
 
     CLAUSE_METHODS = [:where, :having, :from].freeze
-    INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL = [:distinct, :with, :with_recursive].freeze
+    INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL = [:distinct, :distinct_on, :with, :with_recursive].freeze
 
     VALUE_METHODS = (MULTI_VALUE_METHODS + SINGLE_VALUE_METHODS + CLAUSE_METHODS).freeze
 
@@ -73,7 +73,7 @@ module ActiveRecord
     include SignedId::RelationMethods, TokenFor::RelationMethods
 
     attr_reader :table, :model, :loaded, :predicate_builder
-    attr_accessor :skip_preloading_value
+    attr_accessor :skip_preloading_value, :skip_limits_per_record_value
     alias :klass :model
     alias :loaded? :loaded
     alias :locked? :lock_value
@@ -373,7 +373,9 @@ module ActiveRecord
       end
     end
 
-    # Returns true if there are no records.
+    # Returns `true` if there are no records.
+    #
+    #: () -> bool
     def empty?
       return true if @none
 
@@ -496,7 +498,15 @@ module ActiveRecord
           timestamp = records.filter_map { |record| record.read_attribute(timestamp_column) }.max
         end
       else
-        collection = eager_loading? ? apply_join_dependency : self
+        collection = if distinct_on_values.any?
+          # The timestamp column doesn't have to be in a custom select, and
+          # the select doesn't change which rows DISTINCT ON keeps.
+          except(:select).distinct_on_subquery
+        elsif eager_loading?
+          apply_join_dependency
+        else
+          self
+        end
 
         with_connection do |c|
           column = c.visitor.compile(table[timestamp_column])
@@ -612,21 +622,17 @@ module ActiveRecord
         value = @values[method]
         Array === value ? value.any? : value
       end
+      invalid_methods |= [:distinct_on] if from_distinct_on?
       if invalid_methods.any?
-        ActiveRecord.deprecator.warn <<~MESSAGE
-          `#{invalid_methods.join(', ')}` is not supported by `update_all` and was never included in the generated query.
-
-          Calling `#{invalid_methods.join(', ')}` with `update_all` will raise an error in Rails 8.2.
-        MESSAGE
+        raise ActiveRecordError.new("update_all doesn't support #{invalid_methods.join(', ')}")
       end
 
       if updates.is_a?(Hash)
-        if model.locking_enabled? &&
-            updates.keys.none? { |key| (model.attribute_alias(key) || key.to_s) == model.locking_column }
-          attr = table[model.locking_column]
-          updates[attr.name] = _increment_attribute(attr)
-        end
         values = _substitute_values(updates)
+        if model.locking_enabled? && values.none? { |attr, _| attr.name == model.locking_column }
+          attr = table[model.locking_column]
+          values << [attr, _increment_attribute(attr)]
+        end
       else
         values = Arel.sql(model.sanitize_sql_for_assignment(updates, table.name))
       end
@@ -1085,6 +1091,7 @@ module ActiveRecord
         value = @values[method]
         Array === value ? value.any? : value
       end
+      invalid_methods |= [:distinct_on] if from_distinct_on?
       if invalid_methods.any?
         raise ActiveRecordError.new("delete_all doesn't support #{invalid_methods.join(', ')}")
       end
@@ -1226,8 +1233,10 @@ module ActiveRecord
       end
     end
 
-    # Returns <tt>true</tt> if the relation was scheduled on the background
+    # Returns `true` if the relation was scheduled on the background
     # thread pool.
+    #
+    #: () -> bool
     def scheduled?
       !!@future_result
     end
@@ -1275,6 +1284,7 @@ module ActiveRecord
     def to_sql
       @to_sql ||= if eager_loading?
         apply_join_dependency do |relation, join_dependency|
+          relation = eager_load_distinct_on_rows(relation)
           relation = join_dependency.apply_column_aliases(relation)
           relation.to_sql
         end
@@ -1299,7 +1309,9 @@ module ActiveRecord
       hash
     end
 
-    # Returns true if relation needs eager loading.
+    # Returns `true` if relation needs eager loading.
+    #
+    #: () -> bool
     def eager_loading?
       @should_eager_load ||=
         eager_load_values.any? ||
@@ -1373,7 +1385,8 @@ module ActiveRecord
     end
 
     def alias_tracker(joins = FROZEN_EMPTY_ARRAY, aliases = nil) # :nodoc:
-      ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases)
+      ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases,
+        limits_per_record: !skip_limits_per_record_value)
     end
 
     class StrictLoadingScope # :nodoc:
@@ -1383,6 +1396,10 @@ module ActiveRecord
 
       def self.strict_loading_value
         true
+      end
+
+      def self.skip_limits_per_record_value
+        false
       end
     end
 
@@ -1510,6 +1527,7 @@ module ActiveRecord
                 if relation.null_relation?
                   [].freeze
                 else
+                  relation = eager_load_distinct_on_rows(relation)
                   relation = join_dependency.apply_column_aliases(relation)
                   @_join_dependency = join_dependency
                   c.select_all(relation.arel, "#{model.name} Eager Load", async: async)
@@ -1522,6 +1540,16 @@ module ActiveRecord
             end
           end
         end
+      end
+
+      # DISTINCT ON over the joined rows keeps one associated record per group.
+      # Pick the records it keeps in a subquery, then load them with all of
+      # their associated records.
+      def eager_load_distinct_on_rows(relation)
+        return relation if distinct_on_values.empty?
+
+        kept = model.unscoped.from(relation.reselect(primary_key), model.table_name).select(primary_key)
+        relation.except(:distinct_on, :limit, :offset).where!(primary_key => kept)
       end
 
       def instantiate_records(rows, &block)
@@ -1580,6 +1608,13 @@ module ActiveRecord
         # A grouped count returns a hash with one entry per group, and each
         # group is one record of the relation.
         result.is_a?(Hash) ? result.size : result
+      end
+
+      def from_distinct_on?
+        # Batches and reverse_order query the rows DISTINCT ON keeps from a
+        # subquery, which delete_all and update_all would replace with the table.
+        subquery = from_clause.value
+        Relation === subquery && subquery.distinct_on_values.any?
       end
   end
 end

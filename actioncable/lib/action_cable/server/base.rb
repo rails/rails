@@ -6,38 +6,13 @@ require "monitor"
 
 module ActionCable
   module Server
-    # A wrapper over ConcurrentRuby::ThreadPoolExecutor and Concurrent::TimerTask
-    class ThreadedExecutor # :nodoc:
-      def initialize(max_size: 10, name: "server")
-        @executor = Concurrent::ThreadPoolExecutor.new(
-          name: "ActionCable-#{name}",
-          min_threads: 1,
-          max_threads: max_size,
-          max_queue: 0,
-        )
-      end
-
-      def post(task = nil, &block)
-        task ||= block
-        @executor << task
-      end
-
-      def timer(interval, &block)
-        Concurrent::TimerTask.new(execution_interval: interval, &block).tap(&:execute)
-      end
-
-      def shutdown = @executor.shutdown
-    end
-
     # # Action Cable Server Base
     #
     # A singleton ActionCable::Server instance is available via ActionCable.server.
-    # It's used by the Rack process that starts the Action Cable server, but is also
-    # used by the user to reach the RemoteConnections object, which is used for
-    # finding and disconnecting connections across all servers.
-    #
-    # Also, this is the server instance used for broadcasting. See Broadcasting for
-    # more information.
+    # It acts as an entry point to an Action Cable application providing access to the underlying
+    # WebSocket server implementation, the RemoteConnections object, which is used for
+    # finding and disconnecting connections across all servers, and the pubsub adapter
+    # used for broadcasting. See Broadcasting for more information.
     class Base
       include ActionCable::Server::Broadcasting
       include ActionCable::Server::Connections
@@ -51,17 +26,17 @@ module ActionCable
 
       attr_reader :mutex
 
+      #: (?config: ActionCable::Configuration) -> void
       def initialize(config: self.class.config)
         @config = config
         @mutex = Monitor.new
-        @remote_connections = @event_loop = @worker_pool = @executor = @pubsub = @heartbeat_timer = nil
+        @remote_connections = @websocket_server = @executor = @pubsub = nil
       end
 
       # Called by Rack to set up the server.
       def call(env)
         return config.health_check_application.call(env) if env["PATH_INFO"] == config.health_check_path
-        setup_heartbeat_timer
-        Socket.new(self, env).process
+        websocket_server.call(env)
       end
 
       # Disconnect all the connections identified by `identifiers` on this server or
@@ -80,21 +55,18 @@ module ActionCable
           # worker pool, which we halt below, so the entries would otherwise leak.
           connections_map.clear
 
-          # Shutdown the heartbeat timer
-          @heartbeat_timer.shutdown if @heartbeat_timer
-          @heartbeat_timer = nil
+          @websocket_server.try(:restart)
 
-          # Shutdown the worker pool
-          @worker_pool.halt if @worker_pool
-          @worker_pool = nil
+          # Shutdown the pub/sub adapter before the executor: its listener posts
+          # broadcasts and confirmations to the executor until it ends, and a
+          # post to an executor that was shut down raises in the listener's
+          # thread, which re-raises it in the main thread.
+          @pubsub.shutdown if @pubsub
+          @pubsub = nil
 
           # Shutdown the executor
           @executor.shutdown if @executor
           @executor = nil
-
-          # Shutdown the pub/sub adapter
-          @pubsub.shutdown if @pubsub
-          @pubsub = nil
         end
       end
 
@@ -103,33 +75,32 @@ module ActionCable
         @remote_connections || @mutex.synchronize { @remote_connections ||= RemoteConnections.new(self) }
       end
 
-      def event_loop
-        @event_loop || @mutex.synchronize { @event_loop ||= StreamEventLoop.new }
+      # The WebSocket server handles the WebSocket connections of the mounted Rack
+      # endpoint. See WebSocketServer for the default implementation, and
+      # `config.action_cable.websocket_server` to replace it.
+      def websocket_server
+        @websocket_server || @mutex.synchronize { @websocket_server ||= config.websocket_server.call(self) }
       end
 
-      # The worker pool is where we run connection callbacks and channel actions. We
-      # do as little as possible on the server's main thread. The worker pool is an
-      # executor service that's backed by a pool of threads working from a task queue.
-      # The thread pool size maxes out at 4 worker threads by default. Tune the size
-      # yourself with `config.action_cable.worker_pool_size`.
-      #
-      # Using Active Record, Redis, etc within your channel actions means you'll get a
-      # separate connection from each thread in the worker pool. Plan your deployment
-      # accordingly: 5 servers each running 5 Puma workers each running an 8-thread
-      # worker pool means at least 200 database connections.
-      #
-      # Also, ensure that your database connection pool size is as least as large as
-      # your worker pool size. Otherwise, workers may oversubscribe the database
-      # connection pool and block while they wait for other workers to release their
-      # connections. Use a smaller worker pool or a larger database connection pool
-      # instead.
+      def event_loop
+        ActionCable.deprecator.warn(<<~MSG.squish)
+          `ActionCable.server.event_loop` is deprecated and will be removed in Rails 8.3.
+          Use `ActionCable.server.websocket_server.event_loop` instead.
+        MSG
+        websocket_server.event_loop
+      end
+
       def worker_pool
-        @worker_pool || @mutex.synchronize { @worker_pool ||= ActionCable::Server::Worker.new(max_size: config.worker_pool_size) }
+        ActionCable.deprecator.warn(<<~MSG.squish)
+          `ActionCable.server.worker_pool` is deprecated and will be removed in Rails 8.3.
+          Use `ActionCable.server.websocket_server.worker_pool` instead.
+        MSG
+        websocket_server.worker_pool
       end
 
       # Executor is used by various actions within Action Cable (e.g., pub/sub operations) to run code asynchronously.
       def executor
-        @executor || @mutex.synchronize { @executor ||= ThreadedExecutor.new(max_size: config.executor_pool_size, name: "streamer") }
+        @executor || @mutex.synchronize { @executor ||= config.executor.call(self) }
       end
 
       # Adapter used for all streams/broadcasting.
@@ -151,6 +122,8 @@ module ActionCable
       end
 
       # Check if the request origin is allowed to connect to the Action Cable server.
+      #
+      #: (Hash[String, top]) -> bool
       def allow_request_origin?(env)
         return true if config.disable_request_forgery_protection
 

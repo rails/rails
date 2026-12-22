@@ -10,6 +10,7 @@ require "rails/test_unit/test_parser"
 module Rails
   module TestUnit
     class InvalidTestError < ArgumentError
+      #: (String, String) -> void
       def initialize(path, suggestion)
         super(<<~MESSAGE.rstrip)
           Could not load test file: #{path}.
@@ -100,11 +101,14 @@ module Rails
               path = path.tr("\\", "/")
               if line_suffix = path.slice!(/(:\d+(?:-\d+)?)+\z/)
                 lines = line_suffix.delete_prefix(":").split(":")
+                filters << [path, lines]
               elsif Dir.exist?(path)
-                next "#{escape_glob(path)}/**/*_test.rb"
+                path = "#{escape_glob(path)}/**/*_test.rb"
               end
-              filters << [path, lines || []]
-              File.file?(path) ? escape_glob(path) : path
+
+              pattern = File.file?(path) ? escape_glob(path) : path
+              filters << [File.expand_path(pattern, escape_glob(Dir.pwd)), []] unless lines
+              pattern
             end
           end
 
@@ -196,15 +200,23 @@ module Rails
       def ===(method)
         return unless @runnable.method_defined?(method)
 
-        if @line_range
-          test_file, test_range = definition_for(@runnable.instance_method(method))
-          test_file == @file && @line_range.overlaps?(test_range)
-        else
-          @runnable.instance_method(method).source_location.first == @file
-        end
+        method = @runnable.instance_method(method)
+        return false unless matches_file?(method.source_location&.first)
+        return true unless @line_range
+
+        _, test_range = definition_for(method)
+        test_range && @line_range.overlaps?(test_range)
       end
 
       private
+        def matches_file?(path)
+          if @line_range
+            path == @file
+          else
+            path && File.fnmatch?(@file, path, File::FNM_PATHNAME | File::FNM_EXTGLOB)
+          end
+        end
+
         def definition_for(method)
           TestParser.definition_for(method)
         end

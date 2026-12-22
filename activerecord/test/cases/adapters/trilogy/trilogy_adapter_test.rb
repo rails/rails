@@ -72,15 +72,15 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
   end
 
   test "#supports_comments? answers true" do
-    assert_predicate @conn, :supports_comments?
+    assert_true @conn.supports_comments?
   end
 
   test "#supports_comments_in_create? answers true" do
-    assert_predicate @conn, :supports_comments_in_create?
+    assert_true @conn.supports_comments_in_create?
   end
 
   test "#supports_savepoints? answers true" do
-    assert_predicate @conn, :supports_savepoints?
+    assert_true @conn.supports_savepoints?
   end
 
   test "#requires_reloading? answers false" do
@@ -390,6 +390,160 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
     end
   end
 
+  test "zero read and write timeouts are clamped to the deadline" do
+    adapter = trilogy_adapter(read_timeout: 0, write_timeout: 0)
+
+    timeouts = query_timeouts(adapter, ActiveSupport::Deadline.new(60))
+    timeouts.each do |timeout|
+      assert_operator timeout, :>, 0
+      assert_operator timeout, :<=, 60
+    end
+    assert_equal [0.0, 0.0], [adapter.raw_connection.read_timeout, adapter.raw_connection.write_timeout]
+  ensure
+    adapter&.disconnect!
+  end
+
+  test "zero read and write timeouts are left alone without a deadline" do
+    adapter = trilogy_adapter(read_timeout: 0, write_timeout: 0)
+
+    assert_equal [0.0, 0.0], query_timeouts(adapter, ActiveSupport::Deadline::Null)
+  ensure
+    adapter&.disconnect!
+  end
+
+  test "zero connect timeout is clamped to the deadline" do
+    connect_timeout = timeouts_passed_to_client(ActiveSupport::Deadline.new(60), connect_timeout: 0)[:connect_timeout]
+
+    assert_operator connect_timeout, :>, 0
+    assert_operator connect_timeout, :<=, 60
+  end
+
+  test "zero connect timeout is left alone without a deadline" do
+    assert_equal 0, timeouts_passed_to_client(ActiveSupport::Deadline::Null, connect_timeout: 0)[:connect_timeout]
+  end
+
+  test "the handshake timeouts are clamped to the deadline and the configured ones restored once connected" do
+    adapter = trilogy_adapter(read_timeout: 30, write_timeout: nil)
+    timeouts = timeouts_passed_to_client(ActiveSupport::Deadline.new(10), adapter: adapter) do
+      assert_equal [30.0, 0.0], [adapter.raw_connection.read_timeout, adapter.raw_connection.write_timeout]
+    end
+
+    assert_operator timeouts[:read_timeout], :<=, 10
+    assert_operator timeouts[:write_timeout], :<=, 10
+  end
+
+  test "read timeout caused by the deadline raises ActiveRecord::DeadlineExceededError" do
+    adapter = trilogy_adapter(read_timeout: 10)
+    adapter.connect!
+
+    error = ActiveSupport.stub(:deadline, ActiveSupport::Deadline.new(0.2)) do
+      assert_raises(ActiveRecord::DeadlineExceededError) do
+        adapter.execute("SELECT SLEEP(2)")
+      end
+    end
+    assert_kind_of Trilogy::TimeoutError, error.cause
+  ensure
+    adapter&.disconnect!
+  end
+
+  test "active? past the deadline discards the connection" do
+    @conn.connect!
+
+    ActiveSupport.stub(:deadline, ActiveSupport::Deadline.new(-1)) do
+      assert_not_predicate @conn, :active?
+    end
+    assert_not_predicate @conn, :connected?
+  end
+
+  test "verify! past the deadline inside a transaction raises DeadlineExceededError" do
+    adapter = trilogy_adapter
+
+    assert_raises(ActiveRecord::DeadlineExceededError) do
+      adapter.transaction do
+        adapter.materialize_transactions
+
+        ActiveSupport.stub(:deadline, ActiveSupport::Deadline.new(-1)) do
+          assert_raises(ActiveRecord::DeadlineExceededError) { adapter.verify! }
+        end
+        assert_not_predicate adapter, :connected?
+      end
+    end
+  ensure
+    adapter&.disconnect!
+  end
+
+  test "disable_referential_integrity past the deadline does not leave foreign key checks disabled" do
+    adapter = trilogy_adapter
+    adapter.connect!
+    deadline = ActiveSupport::Deadline.new(60)
+
+    ActiveSupport.stub(:deadline, deadline) do
+      adapter.disable_referential_integrity { deadline.close }
+    end
+    assert_equal 1, adapter.select_value("SELECT @@FOREIGN_KEY_CHECKS")
+  ensure
+    adapter&.disconnect!
+  end
+
+  test "warnings are collected with timeouts clamped to the deadline" do
+    @original_db_warnings_action = :ignore
+    adapter = trilogy_adapter(read_timeout: 0, write_timeout: 0)
+    adapter.connect!
+    raw_connection = adapter.raw_connection
+    original_query = raw_connection.method(:query)
+    timeouts = nil
+    query = ->(sql) do
+      timeouts = [raw_connection.read_timeout, raw_connection.write_timeout] if sql == "SHOW WARNINGS"
+      original_query.call(sql)
+    end
+
+    with_db_warnings_action(->(_warning) { }) do
+      ActiveSupport.stub(:deadline, ActiveSupport::Deadline.new(60)) do
+        raw_connection.stub(:query, query) do
+          adapter.execute('SELECT 1 + "foo"')
+        end
+      end
+    end
+
+    assert_not_nil timeouts
+    timeouts.each do |timeout|
+      assert_operator timeout, :>, 0
+      assert_operator timeout, :<=, 60
+    end
+  ensure
+    adapter&.disconnect!
+  end
+
+  test "a query completing as the deadline expires is not reported as failed" do
+    @conn.connect!
+    deadline = ActiveSupport::Deadline.new(60)
+    original_query = @conn.raw_connection.method(:query)
+    query = ->(sql) { original_query.call(sql).tap { deadline.close } }
+
+    ActiveSupport.stub(:deadline, deadline) do
+      @conn.raw_connection.stub(:query, query) do
+        assert_equal 1, @conn.select_value("SELECT 1")
+      end
+    end
+  end
+
+  test "a batch completing as the deadline expires is not reported as failed" do
+    adapter = trilogy_adapter(multi_statement: false)
+    adapter.connect!
+    deadline = ActiveSupport::Deadline.new(60)
+    original_query = adapter.raw_connection.method(:query)
+    query = ->(sql) { original_query.call(sql).tap { deadline.close if sql.include?("SELECT 2") } }
+
+    ActiveSupport.stub(:deadline, deadline) do
+      adapter.raw_connection.stub(:query, query) do
+        adapter.execute_batch(["SELECT 1", "SELECT 2"])
+      end
+    end
+    assert_not_predicate adapter, :connected?
+  ensure
+    adapter&.disconnect!
+  end
+
   test "setting prepared_statements to true raises" do
     assert_raises ArgumentError do
       ActiveRecord::ConnectionAdapters::TrilogyAdapter.new(prepared_statements: true).connect!
@@ -397,6 +551,48 @@ class TrilogyAdapterTest < ActiveRecord::TrilogyTestCase
   end
 
   private
+    def trilogy_adapter(**config)
+      db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
+      ActiveRecord::ConnectionAdapters::TrilogyAdapter.new(db_config.configuration_hash.merge(config))
+    end
+
+    def query_timeouts(adapter, deadline)
+      raw_connection = adapter.raw_connection
+      original_query = raw_connection.method(:query)
+      timeouts = nil
+      query = ->(sql) do
+        timeouts ||= [raw_connection.read_timeout, raw_connection.write_timeout]
+        original_query.call(sql)
+      end
+
+      ActiveSupport.stub(:deadline, deadline) do
+        raw_connection.stub(:query, query) do
+          adapter.select_value("SELECT 1")
+        end
+      end
+      timeouts
+    end
+
+    def timeouts_passed_to_client(deadline, adapter: nil, **config)
+      adapter ||= trilogy_adapter(**config)
+      original_new_client = ActiveRecord::ConnectionAdapters::TrilogyAdapter.method(:new_client)
+      timeouts = nil
+      new_client = ->(client_config) do
+        timeouts = client_config.slice(:connect_timeout, :read_timeout, :write_timeout)
+        original_new_client.call(client_config)
+      end
+
+      ActiveRecord::ConnectionAdapters::TrilogyAdapter.stub(:new_client, new_client) do
+        ActiveSupport.stub(:deadline, deadline) do
+          adapter.connect!
+        end
+      end
+      yield if block_given?
+      timeouts
+    ensure
+      adapter&.disconnect!
+    end
+
     def assert_timeout_and_remove_connection(&block)
       assert_raises(Timeout::Error) do
         Timeout.timeout(0.1, &block)

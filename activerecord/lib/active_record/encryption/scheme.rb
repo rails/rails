@@ -49,6 +49,7 @@ module ActiveRecord
         @downcase
       end
 
+      #: () -> bool
       def deterministic?
         !!@deterministic
       end
@@ -85,6 +86,7 @@ module ActiveRecord
         end
       end
 
+      #: (ActiveRecord::Encryption::Scheme) -> bool
       def compatible_with?(other_scheme)
         deterministic? == other_scheme.deterministic?
       end

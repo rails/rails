@@ -183,11 +183,16 @@ module ActiveSupport
     #
     #   If you don't pass a truthy value, the default is set using
     #   +config.active_support.use_message_serializer_for_metadata+.
+    #
+    #: (String, ?String?, **untyped) -> void
     def initialize(secret, sign_secret = nil, **options)
       super(**options)
       @secret = secret
       @cipher = options[:cipher] || self.class.default_cipher
-      @aead_mode = new_cipher.authenticated?
+      cipher = new_cipher
+      @aead_mode = cipher.authenticated?
+      @length_of_encoded_iv = length_after_encode(cipher.iv_len)
+      @length_of_encoded_auth_tag = length_after_encode(AUTH_TAG_LENGTH)
       @verifier = if !@aead_mode
         MessageVerifier.new(sign_secret || secret, **options, serializer: NullSerializer)
       end
@@ -304,7 +309,6 @@ module ActiveSupport
       end
 
       def decrypt(encrypted_message)
-        cipher = new_cipher
         encrypted_data, iv, auth_tag = extract_parts(encrypted_message)
 
         # Currently the OpenSSL bindings do not raise an error if auth_tag is
@@ -314,6 +318,7 @@ module ActiveSupport
           throw :invalid_message_format, "truncated auth_tag"
         end
 
+        cipher = new_cipher
         cipher.decrypt
         cipher.key = @secret
         cipher.iv  = iv

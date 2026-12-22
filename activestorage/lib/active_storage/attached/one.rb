@@ -44,6 +44,8 @@ module ActiveStorage
     #
     # User.new.avatar.blank? # => true
     # ```
+    #
+    #: () -> bool
     def blank?
       !attached?
     end
@@ -95,6 +97,8 @@ module ActiveStorage
     #
     # User.new.avatar.attached? # => false
     # ```
+    #
+    #: () -> bool
     def attached?
       attachment.present?
     end

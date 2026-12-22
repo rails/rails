@@ -176,6 +176,8 @@ class Author < ActiveRecord::Base
 
   has_many :sti_posts, class_name: "StiPost"
   has_many :sti_post_comments, through: :sti_posts, source: :comments
+  has_many :sub_sti_posts, -> { where(type: "SubStiPost") }, class_name: "StiPost"
+  has_many :sub_sti_post_special_comments, through: :sub_sti_posts, source: :special_comments
 
   has_many :special_nonexistent_posts, -> { where("posts.body = 'nonexistent'") }, class_name: "SpecialPost"
   has_many :special_nonexistent_post_comments, -> { where("comments.post_id" => 0) }, through: :special_nonexistent_posts, source: :comments
@@ -243,6 +245,7 @@ class Author < ActiveRecord::Base
 
   has_many :author_favorites
   has_many :favorite_authors, -> { order("name") }, through: :author_favorites
+  has_many :favorite_non_bob_authors, -> { where.not(name: "Bob").order("name") }, through: :author_favorites, source: :favorite_author
 
   has_many :taggings,        through: :posts, source: :taggings
   has_many :taggings_2,      through: :posts, source: :tagging
@@ -283,6 +286,9 @@ class Author < ActiveRecord::Base
   has_many :essay_owners, through: :essays, source: :owner
 
   has_many :essays_2, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_many :general_essays, -> { general }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_one :general_essay, -> { general }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_many :general_essays_by_sql, -> { general_by_sql }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
   has_many :essay_categories_2, through: :essays_2, source: :category
 
   belongs_to :owned_essay, primary_key: :name, class_name: "Essay"

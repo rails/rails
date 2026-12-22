@@ -93,6 +93,8 @@ module ActionDispatch
       end
 
       # Shortcut for `tempfile.eof?`.
+      #
+      #: () -> bool
       def eof?
         @tempfile.eof?
       end

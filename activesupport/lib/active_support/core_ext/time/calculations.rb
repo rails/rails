@@ -167,7 +167,17 @@ class Time
 
     raise ArgumentError, "argument out of range" if new_usec >= 1000000
 
-    new_sec += Rational(new_usec, 1000000) unless new_usec == 0
+    unless new_usec == 0
+      if !new_offset && utc? && new_usec > 0 && new_sec.is_a?(Integer)
+        # Time.utc builds a time several times faster from Integer seconds and
+        # separate microseconds than from Rational seconds. Both give the same
+        # time as long as the seconds have no fraction of their own, which
+        # Time.utc would drop, and the microseconds are not negative.
+        return ::Time.utc(new_year, new_month, new_day, new_hour, new_min, new_sec, new_usec)
+      end
+
+      new_sec += Rational(new_usec, 1000000)
+    end
 
     if new_offset
       ::Time.new(new_year, new_month, new_day, new_hour, new_min, new_sec, new_offset)

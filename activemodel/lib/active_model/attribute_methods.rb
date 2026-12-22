@@ -107,7 +107,7 @@ module ActiveModel
       # ```
       def attribute_method_prefix(*prefixes, parameters: nil)
         prefixes.map! { |prefix| AttributeMethodPattern.new(prefix: prefix, parameters: parameters) }
-        self.attribute_method_patterns = (attribute_method_patterns + prefixes).freeze
+        add_attribute_method_patterns(prefixes)
         undefine_attribute_methods
       end
 
@@ -148,7 +148,7 @@ module ActiveModel
       # ```
       def attribute_method_suffix(*suffixes, parameters: nil)
         suffixes.map! { |suffix| AttributeMethodPattern.new(suffix: suffix, parameters: parameters) }
-        self.attribute_method_patterns = (attribute_method_patterns + suffixes).freeze
+        add_attribute_method_patterns(suffixes)
         undefine_attribute_methods
       end
 
@@ -191,7 +191,7 @@ module ActiveModel
       # ```
       def attribute_method_affix(*affixes)
         affixes.map! { |affix| AttributeMethodPattern.new(**affix) }
-        self.attribute_method_patterns = (attribute_method_patterns + affixes).freeze
+        add_attribute_method_patterns(affixes)
         undefine_attribute_methods
       end
 
@@ -223,15 +223,10 @@ module ActiveModel
       def alias_attribute(new_name, old_name)
         old_name = -old_name.to_s
         new_name = -new_name.to_s
-        self.attribute_aliases = attribute_aliases.merge(new_name => old_name).freeze
+        ActiveSupport::ClassAttribute.update(self, :attribute_aliases) do |aliases, klass|
+          next aliases if klass != self && aliases.key?(new_name)
 
-        # Pass the new alias down to subclasses that hold their own copy,
-        # unless a subclass already has an alias with that name.
-        descendants.each do |subclass|
-          next if subclass.attribute_aliases.equal?(subclass.superclass.attribute_aliases)
-          next if subclass.attribute_aliases.key?(new_name)
-
-          subclass.attribute_aliases = subclass.attribute_aliases.merge(new_name => old_name).freeze
+          aliases.merge(new_name => old_name).freeze
         end
 
         record_alias_by_attribute_name(old_name, new_name)
@@ -263,6 +258,8 @@ module ActiveModel
       end
 
       # Is `new_name` an alias?
+      #
+      #: (Symbol | String) -> bool
       def attribute_alias?(new_name)
         attribute_aliases.key?(new_name.to_s)
       end
@@ -363,21 +360,7 @@ module ActiveModel
         if respond_to?(generate_method, true)
           send(generate_method, attr_name.to_s, owner: owner, as: as)
         else
-          canonical_method_name = if as == attr_name
-            public_method_name
-          else
-            pattern.method_name(attr_name)
-          end
-
-          define_proxy_call(
-            owner,
-            canonical_method_name,
-            pattern.proxy_target,
-            pattern.parameters,
-            attr_name.to_s,
-            namespace: :active_model_proxy,
-            as: public_method_name
-          )
+          define_attribute_method_proxy(pattern, attr_name.to_s, owner: owner, as: as)
         end
       end
 
@@ -415,6 +398,10 @@ module ActiveModel
       end
 
       private
+        def add_attribute_method_patterns(patterns)
+          ActiveSupport::ClassAttribute.update(self, :attribute_method_patterns) { |set| set + patterns }
+        end
+
         def inherited(base) # :nodoc:
           super
           base.class_eval do
@@ -435,6 +422,18 @@ module ActiveModel
           @generated_attribute_methods&.method_defined?(method_name)
         end
 
+        def define_attribute_method_proxy(pattern, attr_name, owner:, as:)
+          define_proxy_call(
+            owner,
+            pattern.method_name(attr_name),
+            pattern.proxy_target,
+            pattern.parameters,
+            attr_name,
+            namespace: :active_model_proxy,
+            as: pattern.method_name(as)
+          )
+        end
+
         # Define a method `name` in `mod` that dispatches to `send`
         # using the given `extra` args. This falls back on `send`
         # if the called name cannot be compiled.
@@ -445,7 +444,9 @@ module ActiveModel
           # if someone defines an attribute that look like an attribute method we could clash, e.g.
           #   attribute :title_was
           #   attribute :title
-          namespace = :"#{namespace}_#{proxy_target}"
+          # And for every parameter list, since models can declare the same
+          # pattern with different parameters.
+          namespace = [namespace, proxy_target, parameters].freeze
 
           define_call(code_generator, proxy_target, mangled_name, parameters, call_args, namespace: namespace, as: as)
         end
@@ -595,6 +596,8 @@ module ActiveModel
     # A `Person` instance with a `name` attribute can ask
     # `person.respond_to?(:name)`, `person.respond_to?(:name=)`,
     # and `person.respond_to?(:name?)` which will all return `true`.
+    #
+    #: (Symbol | String, ?boolish) -> bool
     def respond_to?(method, include_private_methods = false)
       if super
         true

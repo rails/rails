@@ -248,13 +248,13 @@ class OrderedOptionsTest < ActiveSupport::TestCase
     object[:two] = "second value"
     object["three"] = "third value"
 
-    assert object.key?(:one)
-    assert_not object.key?("one")
-    assert object.key?(:two)
-    assert_not object.key?("two")
-    assert object.key?(:three)
-    assert_not object.key?("three")
-    assert_not object.key?(:four)
+    assert_true object.key?(:one)
+    assert_false object.key?("one")
+    assert_true object.key?(:two)
+    assert_false object.key?("two")
+    assert_true object.key?(:three)
+    assert_false object.key?("three")
+    assert_false object.key?(:four)
   end
 
   def test_inheritable_options_keys

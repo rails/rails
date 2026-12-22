@@ -8,6 +8,7 @@ module ActiveRecord
     # * A list of potential decryption keys. Serving multiple decryption keys supports rotation-schemes
     #   where new keys are added but old keys need to continue working
     class KeyProvider
+      #: (ActiveRecord::Encryption::Key | Array[ActiveRecord::Encryption::Key]) -> void
       def initialize(keys)
         @keys = Array(keys)
       end

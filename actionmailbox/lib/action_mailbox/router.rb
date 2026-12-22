@@ -9,6 +9,7 @@ module ActionMailbox
   class Router
     class RoutingError < StandardError; end
 
+    #: () -> void
     def initialize
       @routes = []
     end

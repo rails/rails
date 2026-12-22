@@ -270,10 +270,13 @@ module ActiveRecord
         end
 
         old_level = connection_pool.pool_transaction_isolation_level
-        connection_pool.pool_transaction_isolation_level = isolation_level
-        yield
-      ensure
-        connection_pool.pool_transaction_isolation_level = old_level
+
+        begin
+          connection_pool.pool_transaction_isolation_level = isolation_level
+          yield
+        ensure
+          connection_pool.pool_transaction_isolation_level = old_level
+        end
       end
 
       # Returns the default isolation level for the connection pool, set earlier by #with_pool_transaction_isolation_level.
@@ -461,15 +464,18 @@ module ActiveRecord
       self.class.with_connection do |connection|
         connection.pool.with_pool_transaction_isolation_level(ActiveRecord.default_transaction_isolation_level, connection.transaction_open?) do
           status = nil
+          transaction = nil
           ensure_finalize = !connection.transaction_open?
 
           implicit_persistence_transaction(connection) do
+            transaction = connection.current_transaction
             add_to_transaction(ensure_finalize || has_transactional_callbacks?)
             remember_transaction_record_state
 
             status = yield
             raise ActiveRecord::Rollback unless status
           end
+          status = nil if status && transaction.state&.rolledback?
           @_last_transaction_return_status = status
           status
         end
@@ -479,6 +485,12 @@ module ActiveRecord
     def trigger_transactional_callbacks? # :nodoc:
       (@_new_record_before_last_commit || _trigger_update_callback) && persisted? ||
         _trigger_destroy_callback && destroyed?
+    end
+
+    def reset_association_on_rollback(name) # :nodoc:
+      if @_start_transaction_state
+        (@_start_transaction_state[:associations_to_reset] ||= Set.new) << name
+      end
     end
 
     private
@@ -522,9 +534,12 @@ module ActiveRecord
       # Restore the new record state and id of a record that was previously saved by a call to save_record_state.
       def restore_transaction_record_state(force_restore_state = false)
         if restore_state = @_start_transaction_state
+          reset_associations_on_rollback(restore_state, force_restore_state)
+
           if force_restore_state || restore_state[:level] <= 1
             @new_record = restore_state[:new_record]
             @previously_new_record = restore_state[:previously_new_record]
+            @destroyed_by_association = nil if @destroyed && !restore_state[:destroyed]
             @destroyed = restore_state[:destroyed]
             locking_column = self.class.locking_column if self.class.locking_enabled?
             @attributes = restore_state[:attributes].map do |attr|
@@ -554,14 +569,11 @@ module ActiveRecord
               end
             end
             freeze if restore_state[:frozen?]
-          elsif self.class.locking_enabled?
-            # Nested savepoint rollback. The full restore above only runs at the
-            # outermost level, but the same `_update_row` mutation that bumps the
-            # in-memory locking column happens for saves performed inside the
-            # savepoint too. Leaving the bumped value in memory after the
-            # savepoint reverts those rows raises `StaleObjectError` on the next
-            # save in the surrounding transaction. Reset just the locking column
-            # so subsequent saves can match the row that the savepoint restored.
+          elsif self.class.locking_enabled? && !frozen?
+            # The full restore above only runs at the outermost level. On a nested
+            # savepoint rollback, reset just the locking column so that the next save
+            # doesn't raise `StaleObjectError`. A record destroyed inside the savepoint
+            # is still frozen and has no next save.
             locking_column = self.class.locking_column
             attr = restore_state[:attributes][locking_column]
             if attr
@@ -569,6 +581,16 @@ module ActiveRecord
             end
           end
         end
+      end
+
+      def reset_associations_on_rollback(restore_state, force_restore_state)
+        return unless names = restore_state[:associations_to_reset]
+
+        names.each { |name| association(name).reset if association_cached?(name) }
+
+        # After a savepoint rollback, the surrounding transaction can still be
+        # rolled back, so the associations are kept until then.
+        restore_state.delete(:associations_to_reset) if force_restore_state
       end
 
       # Determine if a transaction included an action for :create, :update, or :destroy. Used in filtering callbacks.

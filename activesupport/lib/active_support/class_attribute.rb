@@ -23,6 +23,24 @@ module ActiveSupport
         redefine_method(owner.singleton_class, owner_method, private: true, &owner_proc)
       end
 
+      # Sets the class attribute on klass to what the block returns for its
+      # current value, then does the same on every descendant that holds its
+      # own value. Descendants that inherit it see the new value anyway, but
+      # one that wrote the attribute itself, like a subclass that defined an
+      # association of its own, would otherwise miss what its parent adds
+      # afterwards. The block also gets the class, and returns the value
+      # unchanged to keep what a descendant defined itself.
+      def update(klass, name)
+        owner_method = :"__class_attr_#{name}_owner"
+        klass.public_send(:"#{name}=", yield(klass.public_send(name), klass))
+
+        klass.descendants.each do |descendant|
+          next unless descendant.send(owner_method).equal?(descendant)
+
+          descendant.public_send(:"#{name}=", yield(descendant.public_send(name), descendant))
+        end
+      end
+
       def redefine_method(owner, name, private: false, &block)
         owner.silence_redefinition_of_method(name)
         owner.define_method(name, &block)

@@ -55,6 +55,12 @@ module ActionDispatch
       rescue Exception => failsafe_error
         $stderr.puts "Error during failsafe response: #{failsafe_error}\n  #{failsafe_error.backtrace * "\n  "}"
 
+        begin
+          ActiveSupport.error_reporter.report(failsafe_error, handled: false, source: "application.action_dispatch")
+        rescue => reporting_error
+          $stderr.puts "Error reporting failsafe exception: #{reporting_error}\n  #{reporting_error.backtrace * "\n  "}"
+        end
+
         [500, { Rack::CONTENT_TYPE => "text/plain; charset=utf-8" },
           ["500 Internal Server Error\n" \
           "If you are the administrator of this website, then please read this web " \

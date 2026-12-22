@@ -241,6 +241,8 @@ module ActiveRecord
   self.schema_ignored_tables = []
 
   # ActiveRecord.schema_ignored_table?(:developers)
+  #
+  #: (Symbol | String) -> bool
   def self.schema_ignored_table?(table_name)
     schema_ignored_tables.any? { |ignored| ignored === table_name }
   end
@@ -252,7 +254,7 @@ module ActiveRecord
   )
 
   singleton_class.attr_accessor :database_cli
-  self.database_cli = { postgresql: "psql", mysql: %w[mysql mariadb], sqlite: "sqlite3" }
+  self.database_cli = { postgresql: "psql", mysql: %w[mariadb mysql], sqlite: "sqlite3" }
 
   singleton_class.attr_reader :default_timezone
 
@@ -395,7 +397,7 @@ module ActiveRecord
 
   def self.raise_on_assign_to_attr_readonly=(value)
     deprecator.warn(<<~MSG)
-     `config.active_record.raise_on_assign_to_attr_readonly` is deprecated and will be removed in Rails 9.0.
+     `config.active_record.raise_on_assign_to_attr_readonly` is deprecated and will be removed in Rails 8.3.
     MSG
     @_raise_on_assign_to_attr_readonly = value
   end
@@ -409,9 +411,6 @@ module ActiveRecord
   singleton_class.attr_accessor :run_after_transaction_callbacks_in_order_defined
   self.run_after_transaction_callbacks_in_order_defined = false
 
-  singleton_class.attr_accessor :raise_on_missing_required_finder_order_columns
-  self.raise_on_missing_required_finder_order_columns = false
-
   ##
   # :singleton-method: association_scope_keeps_owner_conditions
   # Specifies whether an association always applies the conditions tying the
@@ -420,6 +419,23 @@ module ActiveRecord
   # When false, the scope can remove them, which is deprecated.
   singleton_class.attr_accessor :association_scope_keeps_owner_conditions
   self.association_scope_keeps_owner_conditions = false
+
+  ##
+  # :singleton-method: enum_array_uses_column_type
+  # Specifies whether an enum declared with an Array stores the names of its
+  # values on a string, text or database enum column, instead of their
+  # positions. When false, it stores their positions, which is deprecated.
+  singleton_class.attr_accessor :enum_array_uses_column_type
+  self.enum_array_uses_column_type = false
+
+  ##
+  # :singleton-method: association_scope_keeps_sti_type_condition
+  # Specifies whether an association always applies the STI type conditions
+  # of the classes it loads and loads through, even when its scope removes
+  # them, e.g. with +unscope+ or +rewhere+. When false, the scope can remove
+  # them, which is deprecated.
+  singleton_class.attr_accessor :association_scope_keeps_sti_type_condition
+  self.association_scope_keeps_sti_type_condition = false
 
   ##
   # :singleton-method: shuffle_unordered_selects
@@ -439,6 +455,23 @@ module ActiveRecord
   # has already picked the row.
   singleton_class.attr_accessor :shuffle_unordered_selects
   self.shuffle_unordered_selects = false
+
+  ##
+  # :singleton-method: where_association_uses_subquery
+  # Matches the association in <tt>where.associated</tt> and <tt>where.missing</tt>
+  # with a subquery, rather than by joining it.
+  #
+  # A join returns one row per associated record, so <tt>where.associated</tt>
+  # returned a record once per associated record it has, and
+  # <tt>where.missing</tt> matched a record as soon as one of its rows had no
+  # match, rather than none of them.
+  #
+  # The associated table is not joined with this enabled, so conditions on it
+  # have to be combined with an explicit join:
+  #
+  #   Post.joins(:comments).where.associated(:comments).merge(Comment.where(approved: true))
+  singleton_class.attr_accessor :where_association_uses_subquery
+  self.where_association_uses_subquery = false
 
   singleton_class.attr_accessor :application_record_class
   self.application_record_class = nil
@@ -673,6 +706,7 @@ module ActiveRecord
   # two distinct databases is a sharding anti-pattern that comes with a world of hurts.
   def self.after_all_transactions_commit(&block)
     open_transactions = all_open_transactions
+    return if open_transactions.any?(&:aborted?)
 
     if open_transactions.empty?
       yield
@@ -697,7 +731,8 @@ module ActiveRecord
       if active_connection = pool.active_connection
         current_transaction = active_connection.current_transaction
 
-        if current_transaction.open? && current_transaction.joinable?
+        # An aborted transaction counts as finalized, but it stays open until its block ends.
+        if (current_transaction.open? || current_transaction.aborted?) && current_transaction.joinable?
           open_transactions << current_transaction
         end
       end

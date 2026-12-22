@@ -128,6 +128,60 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     Client.destroyed_client_ids.clear
   end
 
+  def test_association_scope_cant_remove_sti_type_condition
+    post = posts(:sti_comments)
+    expected = post.special_comments.sort_by(&:id)
+    assert_not_equal post.comments.count, expected.size
+
+    assert_equal expected, post.special_comments_unscoping_type.sort_by(&:id)
+    assert_equal expected.size, post.special_comments_unscoping_type.count
+    assert_equal expected, Post.preload(:special_comments_unscoping_type).find(post.id).special_comments_unscoping_type.sort_by(&:id)
+    assert_equal expected, Post.eager_load(:special_comments_unscoping_type).find(post.id).special_comments_unscoping_type.sort_by(&:id)
+    assert_equal expected.size, Post.joins(:special_comments_unscoping_type).where(id: post.id).count
+  end
+
+  def test_association_scope_removing_sti_type_condition_is_deprecated_when_association_scope_keeps_sti_type_condition_is_false
+    post = posts(:sti_comments)
+    comments_count = post.comments.count
+    special_comments_count = post.special_comments.count
+    assert_not_equal comments_count, special_comments_count
+
+    message = /An association scope removes the STI type condition of `SpecialComment`/
+    ActiveRecord.with(association_scope_keeps_sti_type_condition: false) do
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_equal comments_count, Post.find(post.id).special_comments_unscoping_type.count
+      end
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_raises(ActiveRecord::SubclassNotFound) { Post.find(post.id).special_comments_unscoping_type.to_a }
+      end
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_raises(ActiveRecord::SubclassNotFound) { Post.preload(:special_comments_unscoping_type).find(post.id) }
+      end
+
+      # Joining the association has always kept it.
+      assert_not_deprecated(ActiveRecord.deprecator) do
+        assert_equal special_comments_count, Post.eager_load(:special_comments_unscoping_type).find(post.id).special_comments_unscoping_type.size
+        assert_equal special_comments_count, Post.joins(:special_comments_unscoping_type).where(id: post.id).count
+      end
+    end
+  end
+
+  def test_association_scope_narrowing_sti_type_condition_is_not_deprecated
+    post = posts(:sti_comments)
+    expected = post.special_comments.select { |comment| comment.is_a?(SubSpecialComment) }.sort_by(&:id)
+    assert_not_empty expected
+
+    [true, false].each do |keeps|
+      ActiveRecord.with(association_scope_keeps_sti_type_condition: keeps) do
+        assert_not_deprecated(ActiveRecord.deprecator) do
+          assert_equal expected, Post.find(post.id).sub_special_comments_by_rewhere.sort_by(&:id)
+          assert_equal expected, Post.preload(:sub_special_comments_by_rewhere).find(post.id).sub_special_comments_by_rewhere.sort_by(&:id)
+          assert_equal expected, Post.eager_load(:sub_special_comments_by_rewhere).find(post.id).sub_special_comments_by_rewhere.sort_by(&:id)
+        end
+      end
+    end
+  end
+
   def test_ids_methods_for_associations_whose_names_singularize_to_the_same_word
     contact = Person.create!(first_name: "Contact")
     agent = Person.create!(first_name: "Agent", primary_contact_id: contact.id)
@@ -1495,6 +1549,14 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_no_queries { assert_equal 0, topic.replies.size }
   end
 
+  def test_size_from_a_stale_cached_counter_does_not_mark_the_association_as_loaded
+    topic = Topic.select(:id).find(topics(:first).id)
+    topic.replies.size
+
+    assert_not_predicate topic.replies, :loaded?
+    assert_equal topics(:first).replies.to_a, topic.replies.to_a
+  end
+
   def test_has_many_without_counter_cache_option
     # Ship has a conventionally named `treasures_count` column, but the counter_cache
     # option is not given on the association.
@@ -1726,6 +1788,114 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
       assert_equal clients.count, companies(:first_firm).dependent_clients_of_firm.delete_all
     end
   end
+
+  def test_dependent_delete_all_does_not_leave_stale_cache_when_destroy_aborts
+    comment_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "comments"
+      def self.name; "Comment"; end
+    end
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      def self.name; "Post"; end
+    end
+    post_class.has_many :comments, dependent: :delete_all, anonymous_class: comment_class
+    post_class.before_destroy { throw(:abort) }
+
+    post = post_class.create!(title: "Post", body: "Body")
+    comment_class.create!(post_id: post.id, body: "Comment")
+    assert_equal 1, post.comments.size
+
+    assert_no_difference [-> { post_class.count }, -> { comment_class.count }] do
+      assert_not post.destroy
+    end
+
+    assert_equal 1, post.comments.size
+    assert_equal 1, comment_class.where(post_id: post.id).count
+  end
+
+  [:delete_all, :nullify, :destroy].each do |dependent|
+    define_method(:"test_dependent_#{dependent}_reloads_the_association_when_destroy_aborts") do
+      author_class = author_class_with_dependent_posts(dependent)
+      author_class.before_destroy { throw(:abort) }
+      author, post = create_author_with_post(author_class)
+
+      assert_not author.destroy
+
+      assert_equal [post], author.posts.to_a
+    end
+
+    define_method(:"test_dependent_#{dependent}_reloads_the_association_read_before_destroy_aborts") do
+      author_class = author_class_with_dependent_posts(dependent)
+      posts_in_callback = nil
+      author_class.before_destroy do
+        posts_in_callback = posts.reload.to_a
+        throw(:abort)
+      end
+      author, post = create_author_with_post(author_class)
+
+      assert_not author.destroy
+
+      assert_empty posts_in_callback
+      assert_equal [post], author.posts.to_a
+    end
+
+    define_method(:"test_dependent_#{dependent}_reloads_the_association_when_an_outer_transaction_rolls_back") do
+      author, post = create_author_with_post(author_class_with_dependent_posts(dependent))
+
+      author.class.transaction do
+        author.destroy!
+        assert_empty author.posts
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal [post], author.posts.to_a
+    end
+
+    define_method(:"test_dependent_#{dependent}_reloads_the_association_when_a_savepoint_rolls_back") do
+      author, post = create_author_with_post(author_class_with_dependent_posts(dependent))
+
+      author.class.transaction do
+        author.save!
+        author.class.transaction(requires_new: true) do
+          author.destroy!
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal [post], author.posts.to_a
+      end
+    end
+
+    define_method(:"test_dependent_#{dependent}_keeps_the_association_loaded_after_destroy") do
+      author, _ = create_author_with_post(author_class_with_dependent_posts(dependent))
+
+      author.destroy!
+
+      assert_no_queries { assert_empty author.posts.to_a }
+    end
+  end
+
+  def test_dependent_delete_all_does_not_reset_the_association_on_a_later_rollback
+    author_class = author_class_with_dependent_posts(:delete_all)
+    author_class.before_destroy { throw(:abort) }
+    author, post = create_author_with_post(author_class)
+    author.class.transaction do
+      author.save!
+      author.destroy
+      raise ActiveRecord::Rollback
+    end
+    built = author.posts.build(title: "Unsaved", body: "Body")
+
+    author.class.transaction do
+      author.touch
+      raise ActiveRecord::Rollback
+    end
+
+    assert_includes author.posts.to_a, built
+  ensure
+    post&.delete
+    author&.delete
+  end
+  uses_transaction :test_dependent_delete_all_does_not_reset_the_association_on_a_later_rollback
 
   def test_delete_all_with_not_yet_loaded_association_collection
     force_signal37_to_load_all_clients_of_firm
@@ -2218,7 +2388,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     great_author = cpk_authors(:cpk_great_author)
     book = great_author.books.first
 
-    assert great_author.books.include?(book)
+    assert_true great_author.books.include?(book)
   end
 
   def test_collection_for_new_record_owner_with_composite_primary_key_present
@@ -2237,7 +2407,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
 
     new_book = Cpk::Book.new(author_id: 1)
     assert_predicate new_book, :new_record?
-    assert_not new_book.attribute_present?(:id)
+    assert_false new_book.attribute_present?(:id)
 
     assert_empty new_book.chapters
   end
@@ -3551,8 +3721,8 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
       Unknown key: :trough. Valid keys are:
       :anonymous_class, :primary_key, :foreign_key, :dependent, :validate, :inverse_of,
       :strict_loading, :query_constraints, :deprecated, :autosave, :class_name, :before_add,
-      :after_add, :before_remove, :after_remove, :extend, :counter_cache, :join_table,
-      :index_errors, :fallback_order, :as, :through
+      :after_add, :before_remove, :after_remove, :extend, :limits_per_record, :counter_cache,
+      :join_table, :index_errors, :fallback_order, :as, :through
     MESSAGE
   end
 
@@ -3609,6 +3779,23 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
   private
     def force_signal37_to_load_all_clients_of_firm
       companies(:first_firm).clients_of_firm.load_target
+    end
+
+    def author_class_with_dependent_posts(dependent)
+      post_class = Class.new(ActiveRecord::Base) do
+        self.table_name = "posts"
+        def self.name; "Post"; end
+      end
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "authors"
+        def self.name; "Author"; end
+        has_many :posts, dependent: dependent, anonymous_class: post_class, foreign_key: :author_id
+      end
+    end
+
+    def create_author_with_post(author_class)
+      author = author_class.create!(name: "Author")
+      [author, author.posts.create!(title: "Post", body: "Body")]
     end
 end
 

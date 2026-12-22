@@ -88,6 +88,7 @@ module Rails
         to_prepare_blocks << blk if blk
       end
 
+      #: (Symbol | String, ?boolish) -> bool
       def respond_to?(name, include_private = false)
         super || @@options.key?(name.to_sym)
       end

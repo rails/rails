@@ -22,7 +22,7 @@ class Pathname
   # content = pathname.existence&.read
   # ```
   #
-  # @return [Pathname]
+  #: () -> self?
   def existence
     self if exist?
   end

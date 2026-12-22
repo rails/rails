@@ -192,6 +192,7 @@ module Rails
         register_block_for(:server, &blk)
       end
 
+      #: () -> bool
       def abstract_railtie?
         ABSTRACT_RAILTIES.include?(name)
       end

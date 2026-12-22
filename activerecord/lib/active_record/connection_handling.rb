@@ -6,6 +6,7 @@ module ActiveRecord
   module ConnectionHandling
     RAILS_ENV   = -> { (Rails.env if defined?(Rails.env)) || ENV["RAILS_ENV"].presence || ENV["RACK_ENV"].presence }
     DEFAULT_ENV = -> { RAILS_ENV.call || "default_env" }
+    UNSET = Object.new.freeze # :nodoc:
 
     # Establishes the connection to the database. Accepts a hash as input where
     # the `:adapter` key must be specified with the name of a database adapter (in lower-case)
@@ -155,8 +156,9 @@ module ActiveRecord
     # ```
     #
     # The `prevent_writes` option can be passed to block writes on a connection;
-    # it defaults to `true` when using the `reading` role.
-    def connected_to(role: nil, shard: nil, prevent_writes: role == ActiveRecord.reading_role, &blk)
+    # it defaults to `true` when using the `reading` role. Without a `role`, the
+    # enclosing `prevent_writes` is kept.
+    def connected_to(role: nil, shard: nil, prevent_writes: UNSET, &blk)
       if self != Base && !abstract_class
         raise NotImplementedError, "calling `connected_to` is only allowed on ActiveRecord::Base or abstract classes."
       end
@@ -169,6 +171,10 @@ module ActiveRecord
         raise ArgumentError, "must provide a `shard` and/or `role`."
       end
 
+      if prevent_writes == UNSET
+        prevent_writes = role ? role == ActiveRecord.reading_role : nil
+      end
+
       if role == ActiveRecord.reading_role && !prevent_writes
         raise ArgumentError, "cannot set `prevent_writes` to false when `role` is `reading`."
       end
@@ -178,7 +184,8 @@ module ActiveRecord
 
     # Connects a role and optionally shard to the provided connection names.
     # The `prevent_writes` option can be passed to block writes on a connection;
-    # it defaults to `true` when using the `reading` role.
+    # it defaults to `true` when using the `reading` role. Without a `role`, the
+    # enclosing `prevent_writes` is kept.
     #
     # `connected_to_many` is an alternative to deeply nested `connected_to` blocks.
     #
@@ -193,11 +200,15 @@ module ActiveRecord
     #   Person.first # Read from primary writer
     # end
     # ```
-    def connected_to_many(*classes, role:, shard: nil, prevent_writes: role == ActiveRecord.reading_role)
+    def connected_to_many(*classes, role:, shard: nil, prevent_writes: UNSET)
       classes = classes.flatten
 
       if self != Base || classes.include?(Base)
         raise NotImplementedError, "connected_to_many can only be called on ActiveRecord::Base."
+      end
+
+      if prevent_writes == UNSET
+        prevent_writes = role ? role == ActiveRecord.reading_role : nil
       end
 
       if role == ActiveRecord.reading_role && !prevent_writes
@@ -221,8 +232,9 @@ module ActiveRecord
     #
     # Optionally, `role` and/or `prevent_writes` can be passed which
     # will be forwarded to each `connected_to` call. `prevent_writes`
-    # defaults to `true` when using the `reading` role.
-    def connected_to_all_shards(role: nil, prevent_writes: role == ActiveRecord.reading_role, &blk)
+    # defaults to `true` when using the `reading` role. Without a `role`, the
+    # enclosing `prevent_writes` is kept.
+    def connected_to_all_shards(role: nil, prevent_writes: UNSET, &blk)
       if shard_keys.empty?
         raise ArgumentError, "`connected_to_all_shards` cannot be called on a model that is not connected to any shards."
       end
@@ -288,7 +300,7 @@ module ActiveRecord
       connected_to(role: current_role, prevent_writes: enabled, &block)
     end
 
-    # Returns true if `role` is the current connected role and if `shard` is the
+    # Returns `true` if `role` is the current connected role and if `shard` is the
     # current connected shard. If no shard is passed, the default will be used.
     #
     # ```
@@ -303,6 +315,8 @@ module ActiveRecord
     #   ActiveRecord::Base.connected_to?(role: :writing, shard: :shard_one) #=> false
     # end
     # ```
+    #
+    #: (role: Symbol, ?shard: Symbol | Integer) -> bool
     def connected_to?(role:, shard: ActiveRecord::Base.default_shard)
       shard = shard.to_sym unless shard.is_a? Integer
       current_role == role.to_sym && current_shard == shard
@@ -431,6 +445,7 @@ module ActiveRecord
       connection_class_for_self.instance_variable_get(:@shard_keys) || []
     end
 
+    #: () -> bool
     def sharded?
       shard_keys.any?
     end

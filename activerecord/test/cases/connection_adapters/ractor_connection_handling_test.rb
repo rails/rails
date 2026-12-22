@@ -210,6 +210,31 @@ module ActiveRecord
             assert_not pool.active_connection?
           end
 
+          def test_with_connection_prevent_permanent_checkout_wont_clear_sticky_lease_set_before_by_lease_connection
+            pool = proxy_pool
+            pool.release_connection
+            assert_not pool.active_connection?
+
+            leased_connection = nil
+            pool.with_connection do |connection|
+              leased_connection = pool.lease_connection
+              assert_same connection, leased_connection
+
+              pool.with_connection(prevent_permanent_checkout: true) do |inner_connection|
+                assert_same leased_connection, inner_connection
+              end
+
+              # NOTE: do not call #lease_connection here: it would set
+              # sticky = true again and hide the bug.
+              assert pool.active_connection?
+            end
+
+            assert pool.active_connection?
+            assert_same leased_connection, pool.lease_connection
+          ensure
+            pool.release_connection
+          end
+
           def test_query_cache_toggles_and_block_forms_restore_previous_state
             pool = proxy_pool
             assert_not pool.query_cache_enabled
@@ -261,6 +286,7 @@ module ActiveRecord
               assert_raises(ActiveRecord::TransactionIsolationError) do
                 pool.with_pool_transaction_isolation_level(:read_committed, true) { }
               end
+              assert_equal :serializable, pool.pool_transaction_isolation_level
             end
           end
         end
@@ -297,11 +323,11 @@ module ActiveRecord
           def test_clear_active_connections_releases_retrieved_connections
             handler = RactorConnectionHandler.instance
             assert_kind_of RactorConnectionHandler::AbstractProxyAdapter, handler.retrieve_connection("ActiveRecord::Base")
-            assert handler.active_connections?
+            assert_true handler.active_connections?
             assert handler.connected?("ActiveRecord::Base")
 
             handler.clear_active_connections!
-            assert_not handler.active_connections?
+            assert_false handler.active_connections?
           end
         end
 
@@ -315,8 +341,17 @@ module ActiveRecord
             assert_equal real.quote_column_name("name"), conn.quote_column_name("name")
             assert_equal real.quote_table_name("a.b"), conn.quote_table_name("a.b")
             assert_equal real.supports_insert_returning?, conn.supports_insert_returning?
+            assert_equal real.supports_lateral_joins?, conn.supports_lateral_joins?
             assert_equal real.supports_savepoints?, conn.supports_savepoints?
+            assert_equal real.supports_values_table?, conn.supports_values_table?
             assert_equal real.high_precision_current_timestamp, conn.high_precision_current_timestamp
+          end
+
+          def test_main_operations_do_not_freeze_the_deadline_of_the_caller
+            deadline = ActiveSupport::Deadline.new(60)
+            ActiveSupport.with_deadline(deadline) { RactorConnectionHandler::Proxy.main_operation { } }
+
+            assert_not_predicate deadline, :frozen?
           end
 
           def test_caches_capability_lookups
@@ -796,6 +831,66 @@ module ActiveRecord
         end
 
         class WorkerRactorTest < RactorConnectionHandlingTest
+          # Executors can't run on a worker Ractor yet, so this stands in for one
+          # whose deadline only the worker sees, like a request it is serving.
+          WorkerOnlyExecutor = Data.define(:ends_at) do
+            def deadline
+              return ActiveSupport::Deadline::Null if Ractor.main?
+
+              ActiveSupport::Deadline.new(ends_at - Process.clock_gettime(Process::CLOCK_MONOTONIC))
+            end
+          end
+
+          def test_connection_checkout_respects_the_worker_deadline
+            outcome = with_worker_deadline(-1) do
+              on_ractor do
+                pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
+                pool.with_connection { "checked out" }
+              rescue => e
+                e.class.name
+              end
+            end
+
+            assert_equal "ActiveRecord::DeadlineExceededError", outcome
+          end
+
+          def test_query_past_the_worker_deadline_raises
+            outcome = with_worker_deadline(1) do
+              on_ractor do
+                pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
+                pool.with_connection do |conn|
+                  sleep ActiveSupport.deadline.remaining + 0.01
+                  conn.select_value("SELECT 1")
+                rescue => e
+                  e.class.name
+                end
+              end
+            end
+
+            assert_equal "ActiveRecord::DeadlineExceededError", outcome
+          end
+
+          def test_commit_past_the_worker_deadline_is_rolled_back
+            table = widgets_table
+            outcome = with_worker_deadline(1) do
+              on_ractor(table) do |widgets|
+                pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
+                pool.with_connection do |conn|
+                  conn.transaction do
+                    conn.insert(Arel.sql("INSERT INTO #{widgets} (name, price) VALUES ('late', 1)"))
+                    sleep ActiveSupport.deadline.remaining + 0.01
+                  end
+                  "committed"
+                rescue => e
+                  e.class.name
+                end
+              end
+            end
+
+            assert_equal "ActiveRecord::DeadlineExceededError", outcome
+            assert_equal 0, ActiveRecord::Base.lease_connection.select_value("SELECT COUNT(*) FROM #{widgets_table} WHERE name = 'late'")
+          end
+
           class WorkerRactorOnlyModel < ActiveRecord::Base
             self.table_name = "topics"
           end
@@ -811,6 +906,18 @@ module ActiveRecord
               ActiveRecord::Base.with_connection { |conn| conn.select_value("SELECT 41 + 1") }
             end
             assert_equal 42, result
+          end
+
+          if supports_explain_generic_plan?
+            def test_explain_generic_plan_leaves_parameters_in_the_plan
+              plan = on_ractor do
+                ActiveRecord::Base.with_connection do |conn|
+                  conn.explain("SELECT * FROM topics WHERE id = $1", [1], [:generic_plan])
+                end
+              end
+
+              assert_includes plan, "(id = $1)"
+            end
           end
 
           def test_all_open_transactions_sees_a_worker_side_transaction
@@ -1016,6 +1123,22 @@ module ActiveRecord
             File.delete(database_path) if File.exist?(database_path)
           end
 
+          def test_establish_connection_raises_adapter_not_found_on_invalid_adapter
+            error_classes = on_ractor do
+              handler = ConnectionAdapters::RactorConnectionHandler.instance
+              config = DatabaseConfigurations::HashConfig.new("arunit", "ractor_invalid_adapter", "adapter" => "ridiculous")
+
+              [config, { "adapter" => "ridiculous" }].map do |invalid_config|
+                handler.establish_connection(invalid_config, owner_name: "RactorInvalidAdapter")
+                nil
+              rescue => error
+                error.class.name
+              end
+            end
+
+            assert_equal ["ActiveRecord::AdapterNotFound", "ActiveRecord::AdapterNotFound"], error_classes
+          end
+
           def test_model_entry_points_work_with_and_without_main_ractor_warmup
             expected = Topic.count
 
@@ -1091,6 +1214,11 @@ module ActiveRecord
                 main_pool.with_connection { |connection| connection.select_value("SELECT * FROM nonexistent_ractor_table") }
               end
               error.cause.class.name.split("::").first
+            end
+
+            def with_worker_deadline(timeout, &block)
+              executor = WorkerOnlyExecutor.new(Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout)
+              ActiveSupport.with(executor: ActiveSupport::Ractors.make_shareable(executor), &block)
             end
         end
       end

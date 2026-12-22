@@ -1761,7 +1761,7 @@ class RelationTest < ActiveRecord::TestCase
   def test_create_or_find_by_should_not_raise_due_to_validation_errors
     assert_nothing_raised do
       bird = Bird.create_or_find_by(color: "green")
-      assert_predicate bird, :invalid?
+      assert_true bird.invalid?
     end
   end
 
@@ -2005,64 +2005,93 @@ class RelationTest < ActiveRecord::TestCase
   end
 
   def test_includes_with_joins_on_same_association_triggers_eager_loading
-    assert_predicate Post.includes(:comments).joins(:comments), :eager_loading?
-    assert_not_predicate Post.includes(:author).joins(:comments), :eager_loading?
+    assert_true Post.includes(:comments).joins(:comments).eager_loading?
+    assert_false Post.includes(:author).joins(:comments).eager_loading?
   end
 
   def test_references_triggers_eager_loading
     scope = Post.includes(:comments)
-    assert_not_predicate scope, :eager_loading?
-    assert_predicate scope.references(:comments), :eager_loading?
+    assert_false scope.eager_loading?
+    assert_true scope.references(:comments).eager_loading?
   end
 
   def test_references_doesnt_trigger_eager_loading_if_reference_not_included
     scope = Post.references(:comments)
-    assert_not_predicate scope, :eager_loading?
+    assert_false scope.eager_loading?
   end
 
   def test_order_triggers_eager_loading
     scope = Post.includes(:comments).order("comments.label ASC")
-    assert_predicate scope, :eager_loading?
+    assert_true scope.eager_loading?
   end
 
   def test_order_doesnt_trigger_eager_loading_when_ordering_using_the_owner_table
     scope = Post.includes(:comments).order("posts.title ASC")
-    assert_not_predicate scope, :eager_loading?
+    assert_false scope.eager_loading?
   end
 
   def test_order_triggers_eager_loading_when_ordering_using_symbols
     scope = Post.includes(:comments).order(:"comments.label")
-    assert_predicate scope, :eager_loading?
+    assert_true scope.eager_loading?
   end
 
   def test_order_doesnt_trigger_eager_loading_when_ordering_using_owner_table_and_symbols
     scope = Post.includes(:comments).order(:"posts.title")
-    assert_not_predicate scope, :eager_loading?
+    assert_false scope.eager_loading?
   end
 
   def test_order_triggers_eager_loading_when_ordering_using_hash_syntax
     scope = Post.includes(:comments).order({ "comments.label": :ASC })
-    assert_predicate scope, :eager_loading?
+    assert_true scope.eager_loading?
   end
 
   def test_order_doesnt_trigger_eager_loading_when_ordering_using_the_owner_table_and_hash_syntax
     scope = Post.includes(:comments).order({ "posts.title": :ASC })
-    assert_not_predicate scope, :eager_loading?
+    assert_false scope.eager_loading?
   end
 
   def test_order_doesnt_trigger_eager_loading_when_ordering_using_an_sql_literal_with_a_direction
     scope = Post.includes(:comments).order(Arel.sql("1.0 * posts.tags_count").desc)
-    assert_not_predicate scope, :eager_loading?
+    assert_false scope.eager_loading?
   end
 
   def test_order_triggers_eager_loading_when_ordering_using_an_sql_literal_of_a_qualified_column
     scope = Post.includes(:comments).order(Arel.sql("comments.id").desc)
-    assert_predicate scope, :eager_loading?
+    assert_true scope.eager_loading?
     assert_not_empty scope.to_a
 
     scope = Post.includes(:comments).order(Arel.sql("comments.id") => :desc)
-    assert_predicate scope, :eager_loading?
+    assert_true scope.eager_loading?
     assert_not_empty scope.to_a
+  end
+
+  if current_adapter?(:PostgreSQLAdapter)
+    class Song < ActiveRecord::Base
+      self.table_name = "music.songs"
+      has_one :album
+    end
+
+    class Album < ActiveRecord::Base
+      self.table_name = "music.albums"
+    end
+
+    def test_order_doesnt_trigger_eager_loading_when_ordering_using_the_owner_schema_and_table
+      scope = Song.includes(:album).order("music.songs.id DESC")
+      assert_not_predicate scope, :eager_loading?
+    end
+
+    def test_order_triggers_eager_loading_when_ordering_using_the_owner_schema_and_different_table
+      scope = Song.includes(:album).order("music.albums.id DESC")
+      assert_predicate scope, :eager_loading?
+    end
+
+    def test_order_triggers_eager_loading_when_ordering_using_a_different_schema
+      scope = Song.includes(:album).order("songs.id DESC")
+      assert_predicate scope, :eager_loading?
+
+      scope = Song.includes(:album).order("rock.songs.id DESC")
+      assert_predicate scope, :eager_loading?
+    end
   end
 
   def test_automatically_added_where_references

@@ -57,6 +57,17 @@ class SQLite3TransactionTest < ActiveRecord::SQLite3TestCase
     end
   end
 
+  test "an isolation hint directly inside a non-joinable transaction begins it with that isolation" do
+    with_connection(flags: shared_cache_flags) do |conn|
+      conn.transaction(joinable: false) do
+        conn.transaction(isolation: :read_uncommitted) do
+          conn.execute("SELECT 1")
+          assert read_uncommitted?(conn)
+        end
+      end
+    end
+  end
+
   test "reset the read_uncommitted PRAGMA when a transaction is rolled back" do
     with_connection(flags: shared_cache_flags) do |conn|
       conn.connect!
@@ -69,6 +80,50 @@ class SQLite3TransactionTest < ActiveRecord::SQLite3TestCase
       end
 
       assert_not(read_uncommitted?(conn))
+    end
+  end
+
+  test "a read_uncommitted transaction rolled back past the deadline preserves the original error" do
+    with_connection(flags: shared_cache_flags) do |conn|
+      conn.connect!
+      deadline = ActiveSupport::Deadline.new(60)
+
+      ActiveSupport.stub(:deadline, deadline) do
+        error = assert_raises(RuntimeError) do
+          conn.transaction(joinable: false, isolation: :read_uncommitted) do
+            conn.transaction_manager.materialize_transactions
+            deadline.close
+            raise "original error"
+          end
+        end
+        assert_equal "original error", error.message
+      end
+
+      assert_not_predicate conn, :transaction_open?
+    end
+  end
+
+  test "a read_uncommitted transaction committed as the deadline expires is not rolled back" do
+    with_connection(flags: shared_cache_flags) do |conn|
+      conn.connect!
+      deadline = ActiveSupport::Deadline.new(60)
+      conn.define_singleton_method(:commit_db_transaction) do
+        super()
+        deadline.close
+      end
+
+      transaction = nil
+      ActiveSupport.with_deadline(deadline) do
+        assert_raises(ActiveRecord::DeadlineExceededError) do
+          conn.transaction(joinable: false, isolation: :read_uncommitted) do
+            conn.transaction_manager.materialize_transactions
+            transaction = conn.current_transaction
+          end
+        end
+      end
+
+      assert_predicate transaction.state, :committed?
+      assert_not_predicate conn, :connected?
     end
   end
 
@@ -162,7 +217,7 @@ class SQLite3AutoRollbackTest < ActiveRecord::SQLite3TestCase
     end
 
     assert_equal ::SQLite3::FullException, driver_error_class(error)
-    assert_not_predicate @conn, :transaction_open?
+    assert_false @conn.transaction_open?
     assert_not_predicate record, :persisted?
     assert record.rolled_back
     assert_equal 0, FullItem.count
@@ -184,7 +239,7 @@ class SQLite3AutoRollbackTest < ActiveRecord::SQLite3TestCase
     end
 
     assert_equal ::SQLite3::FullException, driver_error_class(error)
-    assert_not_predicate @conn, :transaction_open?
+    assert_false @conn.transaction_open?
     assert_not_predicate outer, :persisted?
     assert_not_predicate inner, :persisted?
     assert outer.rolled_back

@@ -674,7 +674,7 @@ For each of these helpers, you may specify a `Date` or `Time` object instead of 
 
 When you need to ask users what time zone they are in, there is a very convenient [`time_zone_select`](https://api.rubyonrails.org/classes/ActionView/Helpers/FormBuilder.html#method-i-time_zone_select) helper to use.
 
-Typically, you would have to provide a list of time zone options for users to select from. This can get tedious if not for the list of pre-defined [`ActiveSupport::TimeZone`](https://api.rubyonrails.org/classes/ActiveSupport/TimeZone.html) objects. The `time_with_zone` helper wraps this and can be used as follows:
+Typically, you would have to provide a list of time zone options for users to select from. This can get tedious if not for the list of pre-defined [`ActiveSupport::TimeZone`](https://api.rubyonrails.org/classes/ActiveSupport/TimeZone.html) objects. The `time_zone_select` helper wraps this and can be used as follows:
 
 ```erb
 <%= form.time_zone_select :time_zone %>
@@ -771,6 +771,7 @@ To generate a set of radio buttons, we can use [`collection_radio_buttons`](http
 Output:
 
 ```html
+<input type="hidden" name="person[city_id]" value="" autocomplete="off">
 <input type="radio" value="1" name="person[city_id]" id="person_city_id_1">
 <label for="person_city_id_1">Berlin</label>
 
@@ -792,17 +793,18 @@ To generate a set of check boxes — for example, to support a `has_and_belongs_
 Output:
 
 ```html
-<input type="checkbox" name="person[interest_id][]" value="3" id="person_interest_id_3">
-<label for="person_interest_id_3">Engineering</label>
+<input type="hidden" name="person[interest_ids][]" value="" autocomplete="off">
+<input type="checkbox" name="person[interest_ids][]" value="3" id="person_interest_ids_3">
+<label for="person_interest_ids_3">Engineering</label>
 
-<input type="checkbox" name="person[interest_id][]" value="4" id="person_interest_id_4">
-<label for="person_interest_id_4">Math</label>
+<input type="checkbox" name="person[interest_ids][]" value="4" id="person_interest_ids_4">
+<label for="person_interest_ids_4">Math</label>
 
-<input type="checkbox" name="person[interest_id][]" value="1" id="person_interest_id_1">
-<label for="person_interest_id_1">Science</label>
+<input type="checkbox" name="person[interest_ids][]" value="1" id="person_interest_ids_1">
+<label for="person_interest_ids_1">Science</label>
 
-<input type="checkbox" name="person[interest_id][]" value="2" id="person_interest_id_2">
-<label for="person_interest_id_2">Technology</label>
+<input type="checkbox" name="person[interest_ids][]" value="2" id="person_interest_ids_2">
+<label for="person_interest_ids_2">Technology</label>
 ```
 
 Uploading Files
@@ -1273,6 +1275,7 @@ destroyed. This form allows users to remove addresses:
 The HTML for the `_destroy` field:
 
 ```html
+<input name="person[addresses_attributes][0][_destroy]" type="hidden" value="0" autocomplete="off">
 <input type="checkbox" value="1" name="person[addresses_attributes][0][_destroy]" id="person_addresses_attributes_0__destroy">
 ```
 

@@ -74,7 +74,11 @@ module ActiveJob
     private
       def _perform_job
         run_callbacks :perform do
-          perform(*arguments)
+          if (kwargs = arguments.last).is_a?(Arguments::KeywordArguments)
+            perform(*arguments[0...-1], **kwargs)
+          else
+            perform(*arguments)
+          end
         end
       end
   end

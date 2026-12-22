@@ -903,8 +903,28 @@ class AssetTagHelperTest < ActionView::TestCase
     FaviconLinkToTag.each { |method, tag| assert_dom_equal(tag, eval(method)) }
   end
 
+  def test_favicon_link_tag_does_not_mutate_options
+    options = { skip_pipeline: true, rel: "apple-touch-icon" }.freeze
+
+    assert_dom_equal(
+      %(<link href="/images/mb-icon.png" rel="apple-touch-icon" type="image/x-icon" />),
+      favicon_link_tag("mb-icon.png", options)
+    )
+  end
+
   def test_preload_link_tag
     PreloadLinkToTag.each { |method, tag| assert_dom_equal(tag, eval(method)) }
+  end
+
+  def test_preload_link_tag_does_not_mutate_options
+    options = { as: "style", type: "text/css", crossorigin: true, fetchpriority: "high", nopush: true }
+
+    first = preload_link_tag("/styles/custom_theme.css", options)
+    second = preload_link_tag("/styles/custom_theme.css", options)
+
+    assert_dom_equal first, second
+    assert_equal({ as: "style", type: "text/css", crossorigin: true, fetchpriority: "high", nopush: true }, options)
+    assert_nothing_raised { preload_link_tag("/styles/custom_theme.css", options.freeze) }
   end
 
   def test_picture_path

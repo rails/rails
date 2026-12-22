@@ -28,7 +28,7 @@ module ActiveModel
         type = Type::Binary.new
 
         assert_equal :binary, type.type
-        assert_predicate type, :binary?
+        assert_true type.binary?
       end
 
       def test_serialize_returns_binary_data
@@ -49,8 +49,8 @@ module ActiveModel
       def test_changed_in_place
         type = Type::Binary.new
 
-        assert type.changed_in_place?("old value", "new value")
-        assert_not type.changed_in_place?("same value", "same value")
+        assert_true type.changed_in_place?("old value", "new value")
+        assert_false type.changed_in_place?("same value", "same value")
       end
 
       def test_data_hex_and_string_conversion

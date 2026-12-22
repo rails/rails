@@ -10,12 +10,13 @@ module ActiveRecord
     # Raw connection access and QueryIntent delivery share this bookkeeping,
     # so one query draws on a single allowance wherever its retries occur.
     class RetryBudget # :nodoc:
-      attr_reader :retries_remaining
+      attr_reader :retries_remaining, :executor_deadline
 
-      def initialize(retries:, deadline:, reconnectable:)
+      def initialize(retries:, deadline:, reconnectable:, executor_deadline: ActiveSupport::Deadline::Null)
         @retries_total = retries
         @retries_remaining = retries
         @deadline = deadline
+        @executor_deadline = executor_deadline
         @reconnectable = reconnectable
       end
 

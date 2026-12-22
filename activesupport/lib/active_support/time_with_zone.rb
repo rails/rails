@@ -265,10 +265,19 @@ module ActiveSupport
     end
     alias_method :to_formatted_s, :to_fs
 
-    # Replaces `%Z` directive with +zone before passing to Time#strftime,
-    # so that zone information is correct.
+    # Replaces `%Z` with the zone abbreviation before passing the format to `Time#strftime`.
     def strftime(format)
-      format = format.gsub(/((?:\A|[^%])(?:%%)*)%Z/, "\\1#{zone}") if format.include?("%Z")
+      if format.include?("%Z")
+        abbreviation = zone
+        format = if !format.valid_encoding? || abbreviation.include?("\\")
+          # Preserve the original regexp's encoding validation and replacement backreferences.
+          format.gsub(/((?:\A|[^%])(?:%%)*)%Z/, "\\1#{abbreviation}")
+        elsif format.include?("%%")
+          format.gsub(/%[%Z]/, "%%" => "%%", "%Z" => abbreviation)
+        else
+          format.gsub("%Z", abbreviation)
+        end
+      end
       getlocal(utc_offset).strftime(format)
     end
 
@@ -580,9 +589,7 @@ module ActiveSupport
       @to_datetime ||= utc.to_datetime.new_offset(Rational(utc_offset, 86_400))
     end
 
-    # Returns an instance of `Time`, either with the same timezone as `self`,
-    # with the same UTC offset as `self` or in the local system timezone
-    # depending on the setting of `ActiveSupport.to_time_preserves_timezone`.
+    # Returns an instance of `Time` with the same timezone as `self`.
     def to_time
       @to_time_with_timezone ||= getlocal(time_zone)
     end
@@ -595,6 +602,8 @@ module ActiveSupport
     end
 
     # Say we're a Time to thwart type checking.
+    #
+    #: (Module) -> bool
     def is_a?(klass)
       klass == ::Time || super
     end

@@ -8,6 +8,7 @@ require "active_support/core_ext/class/attribute"
 require "active_support/core_ext/enumerable"
 require "active_support/core_ext/module/attribute_accessors"
 require "active_support/core_ext/numeric/bytes"
+require "active_support/core_ext/object/blank"
 require "active_support/core_ext/object/to_param"
 require "active_support/core_ext/object/try"
 require "active_support/core_ext/string/inflections"
@@ -301,6 +302,8 @@ module ActiveSupport
       #
       # Any other specified options are treated as default options for the
       # relevant cache operations, such as #read, #write, and #fetch.
+      #
+      #: (?Hash[Symbol, top]?) -> void
       def initialize(options = nil)
         @options = options ? validate_options(normalize_options(options)) : {}
 
@@ -757,6 +760,37 @@ module ActiveSupport
         raise NotImplementedError.new("#{self.class.name} does not support decrement")
       end
 
+      # Increments multiple integer values in the cache. Takes a hash of
+      # names to amounts and returns a hash of names to the updated values.
+      # A counter that could not be incremented is mapped to +nil+.
+      #
+      #   cache.increment_multi("foo" => 1, "bar" => 10) # => { "foo" => 1, "bar" => 10 }
+      #   cache.increment_multi("foo" => 2)              # => { "foo" => 3 }
+      #
+      # Options are passed to the underlying cache implementation.
+      #
+      # Some implementations may not support this method.
+      def increment_multi(amounts, options = nil)
+        instrument_counters(:increment_multi, amounts, options) do |_keys, opts|
+          amounts.to_h { |name, amount| [name, increment(name, amount, **opts)] }
+        end
+      end
+
+      # Decrements multiple integer values in the cache. Takes a hash of
+      # names to amounts and returns a hash of names to the updated values.
+      # A counter that could not be decremented is mapped to +nil+.
+      #
+      #   cache.decrement_multi("foo" => 1, "bar" => 10) # => { "foo" => -1, "bar" => -10 }
+      #
+      # Options are passed to the underlying cache implementation.
+      #
+      # Some implementations may not support this method.
+      def decrement_multi(amounts, options = nil)
+        instrument_counters(:decrement_multi, amounts, options) do |_keys, opts|
+          amounts.to_h { |name, amount| [name, decrement(name, amount, **opts)] }
+        end
+      end
+
       # Reads a counter that was set by #increment / #decrement.
       #
       #   cache.write_counter("foo", 1)
@@ -1114,6 +1148,17 @@ module ActiveSupport
           payload.merge!(options) if options.is_a?(Hash)
           ActiveSupport::Notifications.instrument(instrument_event_name(operation), payload) do
             block&.call(payload)
+          end
+        end
+
+        def instrument_counters(operation, amounts, options)
+          return {} if amounts.empty?
+
+          options = merged_options(options)
+          keys = amounts.keys.map { |name| normalize_key(name, options) }
+
+          instrument_multi(operation, keys, options) do
+            yield keys, options
           end
         end
 

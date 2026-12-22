@@ -1,3 +1,181 @@
+*   Report errors raised by `config.exceptions_app` to `Rails.error`.
+
+    Rails still returns the failsafe 500 response. Subscribers can now receive the
+    exceptions app's error with the original request error as its cause, instead
+    of a separate report for the original error.
+
+    *Nicholas Turner*
+
+*   Only redirect to a path on the same host from `ActionDispatch::ActionableExceptions`.
+
+    The middleware accepted any `http` or `https` URL, as well as
+    protocol-relative locations such as `//example.com`, as the `location` to
+    redirect to after running an action from the development error page. The
+    error page only ever submits the current request path.
+
+    *Richard Desmarais*
+
+*   Reject cross-origin requests in `ActionDispatch::ActionableExceptions`.
+
+    In development, a page on another site could submit a form to
+    `/rails/actions` and dispatch an action of the error page, such as "Run
+    pending migrations". The middleware now responds with 403 Forbidden when
+    the `Sec-Fetch-Site` header isn't `same-origin` or, if the browser didn't
+    send it, when the `Origin` header doesn't match the request's base URL.
+
+    *Lasha Abulashvili*
+
+*   Build fewer routing states for routes with optional segments.
+
+    Paths that met again after an optional segment, such as `scope "(:locale)"`,
+    built separate copies of the rest of the route, so the state count doubled
+    with each optional group. A route with 16 optional groups now builds 69 states
+    instead of 360,448.
+
+    *Daniele Pestilli*
+
+*   Add `config.action_dispatch.request_timeout` to set a cooperative deadline for each request.
+
+    See `ActiveSupport.deadline`.
+
+    *Jean Boussier*
+
+*   Respond with `503 Service Unavailable` to `ActiveSupport::Deadline::Exceeded`.
+
+    *Jean Boussier*
+
+*   Make `expires_in` override an earlier `expires_now`.
+
+    `expires_in` already replaced an earlier `no_store`, but it kept the
+    `no-cache` directive set by `expires_now`. The header then stayed
+    `no-cache` and dropped `max-age` and the other directives passed to
+    `expires_in`.
+
+    *Andy Wang*
+
+*   Keep `private` in a `Cache-Control: private, no-cache` header.
+
+    The header was reduced to `no-cache`, which lets shared caches such as CDNs
+    store the response as long as they revalidate it. `private, no-store` and
+    `public, no-cache` were already kept.
+
+    *Samer Masry*
+
+*   Respond with `400 Bad Request` to requests that fail the IP spoofing check.
+
+    `Rails::Rack::Logger` usually raised `ActionDispatch::RemoteIp::IpSpoofAttackError`
+    above `ActionDispatch::ShowExceptions`, so any client could cause a 500 with
+    conflicting `Client-Ip` and `X-Forwarded-For` headers.
+
+    The error is now mapped to `:bad_request` in `config.action_dispatch.rescue_responses`,
+    and `ShowExceptions` is now above `Rails::Rack::Logger`, so it also renders
+    exceptions raised by the logger and its log tags. Lines logged by a custom
+    `config.exceptions_app` no longer have the tags from `config.log_tags`, and
+    middleware inserted after `ShowExceptions` now runs before the logger.
+    Like other errors in `rescue_responses`, `IpSpoofAttackError` is no longer
+    reported to `Rails.error`.
+
+    Fixes #46003.
+
+    *Yaroslav Shmarov*
+
+*   Remove the effect of `config.action_controller.escape_json_responses = true`.
+
+    JSON responses are no longer HTML-escaped. Setting the config to `true` is
+    deprecated and the config will be removed in Rails 8.3. Pass `escape: true`
+    to `render json:` to escape a response.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `ActionDispatch::QueryParser.strict_query_string_separator`.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `ActionDispatch::ParamBuilder.ignore_leading_brackets`.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated support for passing hash arguments to routing methods.
+
+    `mount`, `match`, `get`, `post`, `patch`, `put`, `delete`, `options`,
+    `connect`, `scope`, `namespace`, `resource` and `resources` now raise
+    `ArgumentError` when given a positional hash. Pass the options as
+    keyword arguments instead:
+
+    ```ruby
+    # Before
+    get "/posts", { to: "posts#index" }
+
+    # After
+    get "/posts", to: "posts#index"
+    ```
+
+    *Rafael Mendonça França*
+
+*   On Ruby 3.4 and 4.0, the debug exceptions page highlights the error
+    location only when the prism gem in the bundle is the version shipped
+    with Ruby.
+
+    With another prism version, the page shows the source lines without a
+    highlight. Another version can number syntax tree nodes differently, so
+    the highlight could be missing or on a wrong line, as with prism 2.2.0
+    and later. To keep the highlight, use the prism version shipped with
+    Ruby, such as `gem "prism", "1.8.2"` in the Gemfile on Ruby 4.0.10.
+    Ruby 4.1 is not affected.
+
+    *Yasuo Honda*
+
+*   Don't mutate the options hash passed to `ActionDispatch::Cookies::CookieJar`.
+
+    `CookieJar#[]=`, `#delete`, and `#deleted?` symbolized and normalized the
+    caller's options hash in place. A `domain: :all` option was replaced with
+    the request's resolved domain, so an application that reused one options
+    hash across requests sent a stale domain on later cookies, and passing a
+    frozen options hash raised `FrozenError`. The methods now operate on a copy
+    of the given options.
+
+    *Gannon McGibbon*
+
+*   Don't deserialize the session again when `CacheStore` checks that it still
+    exists before writing it back.
+
+    The check used `exist?`, which reads and deserializes the whole entry, so
+    every request that loaded a session deserialized it twice. It now reads the
+    entry raw, so the Redis and Memcached stores skip deserializing it.
+
+    *Oleksii Chebotar*
+
+*   Close the response body when the router passes a cascaded response.
+
+    When a route's application answered with an `X-Cascade: "pass"` header,
+    the router moved on to the next matching route and discarded that
+    response without closing its body. A body whose `close` releases a
+    resource — such as the mutex held by `Rack::Lock` in a mounted engine's
+    own middleware stack — was then never released. The router now closes a
+    passed response's body before continuing, as the Rack SPEC requires for a
+    body that is not sent to the server.
+
+    *Gannon McGibbon*
+
+*   Reject the `DEL` control character (`0x7F`) in `redirect_to` URLs.
+
+    `ActionController::Redirecting::ILLEGAL_HEADER_VALUE_REGEX` matched the
+    control characters that RFC 7230 §3.2.6 excludes from HTTP header field
+    values, but omitted `DEL` (`0x7F`), which that section also excludes. A
+    `redirect_to` to a URL containing `DEL` now raises
+    `ActionController::Redirecting::UnsafeRedirectError`, as the other control
+    characters already did.
+
+    *Gannon McGibbon*
+
+*   Allow `content_security_policy_report_only` to accept a block, so a
+    `Content-Security-Policy-Report-Only` header can be sent alongside the
+    `Content-Security-Policy` header.
+
+    Fixes #40452.
+
+    *Shaun Russell*
+
 *   Add `app:` to `ActionDispatch::SystemTestCase.served_by` to serve another
     Rack application in system tests.
 

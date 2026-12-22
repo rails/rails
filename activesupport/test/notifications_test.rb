@@ -714,5 +714,102 @@ module Notifications
       assert_true notifier.listening?("silence.me")
       assert_equal 1, notifier.listeners_for("silence.me").size
     end
+
+    def test_groups_are_not_rebuilt_for_a_single_silenceable_subscriber
+      silenceable = SilenceableSubscriber.new
+      @notifier.subscribe("silence.me", silenceable)
+
+      silenced_groups = @notifier.groups_for("silence.me")
+      assert_same silenced_groups, @notifier.groups_for("silence.me")
+
+      silenceable.silenced = false
+      active_groups = @notifier.groups_for("silence.me")
+      assert_not_equal silenced_groups, active_groups
+      assert_same active_groups, @notifier.groups_for("silence.me")
+
+      silenceable.silenced = true
+      assert_same silenced_groups, @notifier.groups_for("silence.me")
+    end
+
+    def test_silenceable_subscribers_are_called_after_the_others_of_their_kind
+      notifier = ActiveSupport::Notifications.notifier = ActiveSupport::Notifications::Fanout.new
+      calls = []
+      silenceable = SilenceableSubscriber.new
+      silenceable.define_singleton_method(:call) { |event| calls << :silenceable }
+
+      notifier.subscribe("silence.me", silenceable)
+      notifier.subscribe("silence.me") { |*args| calls << :timed }
+      notifier.subscribe("silence.me") { |event| calls << :event_object }
+
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_equal [:timed, :event_object], calls
+
+      calls.clear
+      silenceable.silenced = false
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_equal [:timed, :event_object, :silenceable], calls
+    end
+
+    def test_silenceable_subscribers_are_silenced_independently
+      first, second = SilenceableSubscriber.new, SilenceableSubscriber.new
+      @notifier.subscribe("silence.me", first)
+      ActiveSupport::Notifications.instrument("silence.me")
+      second_subscription = @notifier.subscribe("silence.me", second)
+
+      [true, false].repeated_permutation(2) do |silenced|
+        first.silenced, second.silenced = silenced
+        [first, second].each { |subscriber| subscriber.events.clear }
+
+        ActiveSupport::Notifications.instrument("silence.me")
+        assert_equal silenced, [first.events.empty?, second.events.empty?]
+      end
+
+      @notifier.unsubscribe(second_subscription)
+      first.silenced = false
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_equal [2, 1], [first.events.size, second.events.size]
+    end
+
+    def test_silencing_is_decided_when_the_event_starts
+      silenceable = SilenceableSubscriber.new
+      @notifier.subscribe("silence.me", silenceable)
+
+      ActiveSupport::Notifications.instrument("silence.me") { silenceable.silenced = false }
+      assert_empty silenceable.events
+
+      ActiveSupport::Notifications.instrument("silence.me") { silenceable.silenced = true }
+      assert_equal 1, silenceable.events.size
+    end
+
+    def test_unsubscribing_a_silenceable_subscriber_while_instrumenting
+      silenceable = SilenceableSubscriber.new
+      silenceable.silenced = false
+      subscription = @notifier.subscribe("silence.me", silenceable)
+
+      ActiveSupport::Notifications.instrument("silence.me") { @notifier.unsubscribe(subscription) }
+      assert_equal 1, silenceable.events.size
+
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_equal 1, silenceable.events.size
+    end
+
+    def test_nested_events_with_a_silenceable_subscriber
+      silenceable = SilenceableSubscriber.new
+      silenceable.silenced = false
+      @notifier.subscribe("silence.me", silenceable)
+
+      assert_raises(RuntimeError) do
+        ActiveSupport::Notifications.instrument("silence.me", level: :outer) do
+          ActiveSupport::Notifications.instrument("silence.me", level: :inner) { }
+          raise "FAIL"
+        end
+      end
+
+      inner, outer = silenceable.events
+      assert_equal({ level: :inner }, inner.payload)
+      assert_equal :outer, outer.payload[:level]
+      assert_equal ["RuntimeError", "FAIL"], outer.payload[:exception]
+      assert_operator outer.duration, :>=, inner.duration
+    end
   end
 end

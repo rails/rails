@@ -73,6 +73,13 @@
 # Rails.application.config.active_record.postgresql_adapter_decode_money = true
 
 ###
+# Controls whether `ActiveRecord::Base.lease_connection.extensions` returns PostgreSQL extension names only.
+#
+# When false, it can return a schema-qualified name, as in "heroku_ext.pgcrypto" instead of "pgcrypto".
+#++
+# Rails.application.config.active_record.postgresql_adapter_unqualified_extension_names = true
+
+###
 # Always apply the conditions tying the records of an association to the owner (the foreign key,
 # and the polymorphic type of an `as:` association), even when the association scope removes or
 # replaces them with `unscope(where: ...)`, `unscope(:where)`, or `rewhere`.
@@ -85,6 +92,47 @@
 # When false, the association scope can remove them, which is deprecated.
 #++
 # Rails.application.config.active_record.association_scope_keeps_owner_conditions = true
+
+###
+# Always apply the STI type conditions of the classes an association loads and loads through,
+# even when the association scope removes them, e.g. with `unscope(where: :type)` or `rewhere`.
+#
+# Example:
+#   has_many :all_comments, -> { unscope(where: :type) }, class_name: "SpecialComment"
+#
+#   post.all_comments # => SELECT "comments".* FROM "comments" WHERE "comments"."post_id" = ? AND "comments"."type" = 'SpecialComment'
+#
+# When false, the association scope can remove them, which is deprecated.
+#++
+# Rails.application.config.active_record.association_scope_keeps_sti_type_condition = true
+
+###
+# Store the names of the values of an enum declared with an Array on a string, text
+# or database enum column, instead of their positions. Update the existing rows first.
+#
+# Example:
+#   enum :cover, [:hard, :soft] # `cover` is a string column
+#
+#   Book.create!(cover: :soft) # => INSERT INTO "books" ("cover") VALUES ('soft')
+#
+# When false, they store the positions ('0', '1', ...), which is deprecated.
+#++
+# Rails.application.config.active_record.enum_array_uses_column_type = true
+
+###
+# Match the association in `where.associated` and `where.missing` with a
+# subquery, rather than by joining it.
+#
+# A join returns one row per associated record, so `where.associated` returned a
+# record once per associated record it has, and `where.missing` matched a record
+# as soon as one of its rows had no match, rather than none of them.
+#
+# The associated table is not joined with this enabled, so conditions on it have
+# to be combined with an explicit join:
+#
+#   Post.joins(:comments).where.associated(:comments).merge(Comment.where(approved: true))
+#++
+# Rails.application.config.active_record.where_association_uses_subquery = true
 
 ###
 # Analyze attachments immediately, making metadata available for validations.

@@ -19,7 +19,7 @@ require "models/comment"
 require "models/rating"
 
 class StrictLoadingTest < ActiveRecord::TestCase
-  fixtures :developers, :developers_projects, :projects, :ships, :authors, :author_addresses
+  fixtures :developers, :developers_projects, :projects, :ships, :authors, :author_addresses, :posts, :comments
 
   def run(*)
     with_debug_event_reporting do
@@ -54,7 +54,7 @@ class StrictLoadingTest < ActiveRecord::TestCase
     end
 
     assert developer.strict_loading!(mode: :n_plus_one_only)
-    assert_predicate developer, :strict_loading_n_plus_one_only?
+    assert_true developer.strict_loading_n_plus_one_only?
   end
 
   def test_strict_loading_n_plus_one_only_mode_with_has_many
@@ -128,7 +128,7 @@ class StrictLoadingTest < ActiveRecord::TestCase
 
   def test_default_mode_is_all
     developer = Developer.first
-    assert_predicate developer, :strict_loading_all?
+    assert_true developer.strict_loading_all?
   end
 
   def test_default_mode_can_be_changed_globally
@@ -137,7 +137,7 @@ class StrictLoadingTest < ActiveRecord::TestCase
       self.table_name = "developers"
     end.new
 
-    assert_predicate developer, :strict_loading_n_plus_one_only?
+    assert_true developer.strict_loading_n_plus_one_only?
   end
 
   def test_strict_loading

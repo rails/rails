@@ -4,8 +4,8 @@ require "active_support/core_ext/string/filters"
 
 module ActiveRecord
   module FinderMethods
-    ONE_AS_ONE = "1 AS one"
-    ONE_AS_ONE_LITERAL = Arel.sql(ONE_AS_ONE, retryable: true).freeze # :nodoc:
+    ONE_AS_ONE = "1 AS one" # :nodoc:
+    ONE_AS_ONE_LITERAL = Arel::Nodes::SqlLiteral.new(ONE_AS_ONE, retryable: true, preparable: true).freeze # :nodoc:
 
     # Find by id - This can either be a specific id (ID), a list of ids (ID, ID, ID), or an array of ids ([ID, ID, ID]).
     # `ID` refers to an "identifier". For models with a single-column primary key, `ID` will be a single value,
@@ -111,6 +111,7 @@ module ActiveRecord
     # ```
     def find(*args)
       return super if block_given?
+      return distinct_on_rows.find(*args) if distinct_on_values.any?
       find_with_ids(*args)
     end
 
@@ -125,12 +126,14 @@ module ActiveRecord
     # Post.find_by "published_at < ?", 2.weeks.ago
     # ```
     def find_by(arg, *args)
+      return distinct_on_rows.find_by(arg, *args) if distinct_on_values.any?
       where(arg, *args).take
     end
 
     # Like #find_by, except that if no record is found, raises
     # an ActiveRecord::RecordNotFound error.
     def find_by!(arg, *args)
+      return distinct_on_rows.find_by!(arg, *args) if distinct_on_values.any?
       where(arg, *args).take!
     end
 
@@ -180,6 +183,7 @@ module ActiveRecord
     # Product.find_sole_by(["price = ?", price])
     # ```
     def find_sole_by(arg, *args)
+      return distinct_on_rows.find_sole_by(arg, *args) if distinct_on_values.any?
       where(arg, *args).sole
     end
 
@@ -229,7 +233,7 @@ module ActiveRecord
     # [#<Person id:4>, #<Person id:3>, #<Person id:2>]
     # ```
     def last(limit = nil)
-      return find_last(limit) if loaded? || has_limit_or_offset?
+      return find_last(limit) if loaded? || has_limit_or_offset? || distinct_on_values.any?
 
       result = ordered_relation.limit(limit)
       result = result.reverse_order!
@@ -412,6 +416,10 @@ module ActiveRecord
 
       return false if !conditions || limit_value == 0
 
+      if distinct_on_values.any?
+        return distinct_on_subquery.exists?(conditions)
+      end
+
       if eager_loading?
         relation = apply_join_dependency(eager_loading: false)
         return relation.exists?(conditions)
@@ -501,7 +509,8 @@ module ActiveRecord
         )
         relation = except(:includes, :eager_load, :preload).joins!(join_dependency)
 
-        if eager_loading && has_limit_or_offset? && !(
+        # DISTINCT ON keeps one joined row per group, so the limit already counts records.
+        if eager_loading && has_limit_or_offset? && distinct_on_values.empty? && !(
           using_limitable_reflections?(join_dependency.reflections) && using_limitable_joins?
         )
           relation = skip_query_cache_if_necessary do
@@ -659,12 +668,12 @@ module ActiveRecord
         else
           relation = ordered_relation
 
-          if limit_value
-            limit = [limit_value - index, limit].min
+          if relation.limit_value
+            limit = [relation.limit_value - index, limit].min
           end
 
           if limit > 0
-            relation = relation.offset((offset_value || 0) + index) unless index.zero?
+            relation = relation.offset((relation.offset_value || 0) + index) unless index.zero?
             relation.limit(limit).to_a
           else
             []
@@ -678,7 +687,7 @@ module ActiveRecord
         else
           relation = ordered_relation
 
-          if relation.order_values.empty? || relation.has_limit_or_offset?
+          if relation.order_values.empty? || relation.has_limit_or_offset? || relation.distinct_on_values.any?
             relation.records[-index]
           else
             relation.reverse_order.offset(index - 1).first
@@ -698,25 +707,17 @@ module ActiveRecord
 
           order_columns = _order_columns
           if !order_columns.empty?
-            return order(order_columns.map { |column| predicate_builder.predicate_attribute(table[column]).asc })
+            # Ordering by other columns inside DISTINCT ON would change the rows it keeps.
+            relation = distinct_on_values.any? ? distinct_on_rows : self
+            orders = order_columns.map { |column| predicate_builder.predicate_attribute(table[column]).asc }
+            return relation.spawn._order!(orders)
           end
 
-          if ActiveRecord.raise_on_missing_required_finder_order_columns
-            raise MissingRequiredOrderError, <<~MSG.squish
-              Relation has no order values, and #{model} has no order columns to use as a default.
-              Set at least one of `implicit_order_column`, `query_constraints` or `primary_key` on
-              the model when no `order `is specified on the relation.
-            MSG
-          else
-            ActiveRecord.deprecator.warn(<<~MSG)
-              Calling order dependent finder methods (e.g. `#first`, `#second`) without `order` values on the relation,
-              and on a model (#{model}) that does not have any order columns (`implicit_order_column`, `query_constraints`,
-              or `primary_key`) to fall back on is deprecated and will raise `ActiveRecord::MissingRequiredOrderError`
-              in Rails 8.2.
-            MSG
-
-            self
-          end
+          raise MissingRequiredOrderError, <<~MSG.squish
+            Relation has no order values, and #{model} has no order columns to use as a default.
+            Set at least one of `implicit_order_column`, `query_constraints` or `primary_key` on
+            the model when no `order `is specified on the relation.
+          MSG
         else
           self
         end

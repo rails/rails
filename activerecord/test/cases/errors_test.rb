@@ -20,4 +20,8 @@ class ErrorsTest < ActiveRecord::TestCase
       end
     end
   end
+
+  def test_deadline_exceeded_error_is_a_deadline_error
+    assert_kind_of ActiveSupport::Deadline::Error, ActiveRecord::DeadlineExceededError.new
+  end
 end

@@ -154,13 +154,13 @@ class TimestampTest < ActiveRecord::TestCase
 
   def test_touching_a_no_touching_object
     Developer.no_touching do
-      assert_predicate @developer, :no_touching?
-      assert_not_predicate @owner, :no_touching?
+      assert_true @developer.no_touching?
+      assert_false @owner.no_touching?
       @developer.touch
     end
 
-    assert_not_predicate @developer, :no_touching?
-    assert_not_predicate @owner, :no_touching?
+    assert_false @developer.no_touching?
+    assert_false @owner.no_touching?
     assert_equal @previously_updated_at, @developer.updated_at
   end
 
@@ -177,26 +177,26 @@ class TimestampTest < ActiveRecord::TestCase
 
   def test_global_no_touching
     ActiveRecord::Base.no_touching do
-      assert_predicate @developer, :no_touching?
-      assert_predicate @owner, :no_touching?
+      assert_true @developer.no_touching?
+      assert_true @owner.no_touching?
       @developer.touch
     end
 
-    assert_not_predicate @developer, :no_touching?
-    assert_not_predicate @owner, :no_touching?
+    assert_false @developer.no_touching?
+    assert_false @owner.no_touching?
     assert_equal @previously_updated_at, @developer.updated_at
   end
 
   def test_no_touching_threadsafe
     Thread.new do
       Developer.no_touching do
-        assert_predicate @developer, :no_touching?
+        assert_true @developer.no_touching?
 
         sleep(1)
       end
     end
 
-    assert_not_predicate @developer, :no_touching?
+    assert_false @developer.no_touching?
   end
 
   def test_no_touching_with_callbacks

@@ -105,14 +105,14 @@ module ActiveRecord
             begin
               yield lease.connection
             ensure
-              lease.sticky = sticky_was if prevent_permanent_checkout && !sticky_was
+              lease.sticky = sticky_was if prevent_permanent_checkout
             end
           else
             begin
               lease.connection = checkout
               yield lease.connection
             ensure
-              lease.sticky = sticky_was if prevent_permanent_checkout && !sticky_was
+              lease.sticky = sticky_was if prevent_permanent_checkout
               release_connection(lease) unless lease.sticky
             end
           end
@@ -150,7 +150,11 @@ module ActiveRecord
             state.pinned_depth += 1
 
             connection = state.pinned_connection
-            connection.lock_thread = ActiveSupport::IsolatedExecutionState.context if lock_thread
+            if lock_thread
+              connection.lock_thread = ActiveSupport::IsolatedExecutionState.context
+            elsif connection.lock.is_a?(AbstractAdapter::ConcurrentUseCheck)
+              connection.lock_thread = false
+            end
             connection.pinned = true
           rescue Exception
             unpin_main_connection!
@@ -270,12 +274,13 @@ module ActiveRecord
 
         def with_pool_transaction_isolation_level(isolation_level, transaction_open)
           if !ActiveRecord.default_transaction_isolation_level.nil?
+            old_level = pool_transaction_isolation_level
+
             begin
-              if transaction_open && pool_transaction_isolation_level != ActiveRecord.default_transaction_isolation_level
+              if transaction_open && old_level != ActiveRecord.default_transaction_isolation_level
                 raise ActiveRecord::TransactionIsolationError, "cannot set default isolation level while transaction is open"
               end
 
-              old_level = pool_transaction_isolation_level
               self.pool_transaction_isolation_level = isolation_level
               yield
             ensure

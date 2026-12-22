@@ -367,7 +367,7 @@ module ActiveRecord
       def protected_environments
         ActiveRecord.deprecator.warn <<~MSG
           ActiveRecord::Base.protected_environments is deprecated in favor of
-          ActiveRecord.protected_environments and will be removed in Rails 9.0.
+          ActiveRecord.protected_environments and will be removed in Rails 8.3.
         MSG
 
         if self == ActiveRecord::Base
@@ -383,7 +383,7 @@ module ActiveRecord
       def protected_environments=(environments)
         ActiveRecord.deprecator.warn <<~MSG
           ActiveRecord::Base.protected_environments= is deprecated in favor of
-          ActiveRecord.protected_environments= and will be removed in Rails 9.0.
+          ActiveRecord.protected_environments= and will be removed in Rails 8.3.
         MSG
 
         if self == ActiveRecord::Base
@@ -495,6 +495,8 @@ module ActiveRecord
 
       # Determines if the primary key values should be selected from their
       # corresponding sequence before the insert statement.
+      #
+      #: () -> bool
       def prefetch_primary_key?
         with_connection { |c| c.prefetch_primary_key?(table_name) }
       end

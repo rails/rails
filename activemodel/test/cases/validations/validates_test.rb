@@ -96,7 +96,7 @@ class ValidatesTest < ActiveModel::TestCase
   def test_validates_with_regexp
     Person.validates :karma, format: /positive|negative/
     person = Person.new
-    assert_predicate person, :invalid?
+    assert_true person.invalid?
     assert_equal ["is invalid"], person.errors[:karma]
     person.karma = "positive"
     assert_predicate person, :valid?
@@ -105,7 +105,7 @@ class ValidatesTest < ActiveModel::TestCase
   def test_validates_with_array
     Person.validates :gender, inclusion: %w(m f)
     person = Person.new
-    assert_predicate person, :invalid?
+    assert_true person.invalid?
     assert_equal ["is not included in the list"], person.errors[:gender]
     person.gender = "m"
     assert_predicate person, :valid?
@@ -114,7 +114,7 @@ class ValidatesTest < ActiveModel::TestCase
   def test_validates_with_range
     Person.validates :karma, length: 6..20
     person = Person.new
-    assert_predicate person, :invalid?
+    assert_true person.invalid?
     assert_equal ["is too short (minimum is 6 characters)"], person.errors[:karma]
     person.karma = "something"
     assert_predicate person, :valid?

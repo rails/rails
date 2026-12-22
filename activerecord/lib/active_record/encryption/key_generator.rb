@@ -8,6 +8,7 @@ module ActiveRecord
     class KeyGenerator
       attr_reader :hash_digest_class
 
+      #: (?hash_digest_class: singleton(OpenSSL::Digest)) -> void
       def initialize(hash_digest_class: ActiveRecord::Encryption.config.hash_digest_class)
         @hash_digest_class = hash_digest_class
       end

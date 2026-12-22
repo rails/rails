@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "delegate"
+require "active_support/core_ext/thread/backtrace/location"
 
 module ActionView
   # Action View \Template
@@ -286,7 +287,7 @@ module ActionView
     end
 
     def spot(location) # :nodoc:
-      return unless defined?(ErrorHighlight)
+      return unless Thread::Backtrace::Location.error_highlight_supported?
 
       node_id = RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location(location)
       found =

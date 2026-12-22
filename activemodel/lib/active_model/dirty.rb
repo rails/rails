@@ -345,6 +345,8 @@ module ActiveModel
     end
 
     # Dispatch target for {*_changed?}[rdoc-ref:#*_changed?] attribute methods.
+    #
+    #: (String | Symbol, **untyped) -> bool
     def attribute_changed?(attr_name, **options)
       attr_name = attr_name.name if attr_name.is_a?(Symbol)
       mutations_from_database.changed?(attr_name.to_s, **options)
@@ -357,6 +359,8 @@ module ActiveModel
     end
 
     # Dispatch target for {*_previously_changed?}[rdoc-ref:#*_previously_changed?] attribute methods.
+    #
+    #: (String | Symbol, **untyped) -> bool
     def attribute_previously_changed?(attr_name, **options)
       attr_name = attr_name.name if attr_name.is_a?(Symbol)
       mutations_before_last_save.changed?(attr_name.to_s, **options)

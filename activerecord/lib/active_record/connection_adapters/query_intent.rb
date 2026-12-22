@@ -9,6 +9,7 @@ module ActiveRecord
 
       # Buffers instrumentation events during background execution for later publishing
       class EventBuffer
+        #: (ActiveRecord::ConnectionAdapters::QueryIntent, ActiveSupport::Notifications::Instrumenter) -> void
         def initialize(intent, instrumenter)
           @intent = intent
           @instrumenter = instrumenter
@@ -63,21 +64,23 @@ module ActiveRecord
         end
       end
 
-      attr_reader :arel, :name, :prepare, :allow_retry, :allow_async,
+      attr_reader :arel, :name, :prepare, :allow_retry, :allow_async, :deadline,
                   :materialize_transactions, :batch, :pool, :session, :lock_wait,
                   :event_buffer, :error, :finalized
       alias_method :finalized?, :finalized
       attr_writer :raw_sql, :session
       attr_accessor :adapter, :binds, :ran_async, :notification_payload, :log_handle,
                     :retry_budget
+      attr_reader :retry_error
 
       def initialize(adapter:, arel: nil, raw_sql: nil, processed_sql: nil, name: "SQL", binds: [], prepare: false, allow_async: false,
-                     allow_retry: false, materialize_transactions: true, batch: false)
+                     allow_retry: false, materialize_transactions: true, batch: false, deadline: nil)
         if arel.nil? && raw_sql.nil? && processed_sql.nil?
           raise ArgumentError, "One of arel, raw_sql, or processed_sql must be provided"
         end
 
         @adapter = adapter
+        @deadline = deadline || ActiveSupport.deadline
         @arel = arel
         @raw_sql = raw_sql
         @name = name
@@ -98,6 +101,8 @@ module ActiveRecord
         @warning_error = nil
         @executed = false
         @write_query = nil
+        @cast_before_release = false
+        @cast_error = nil
 
         # Deferred execution state
         @pool = adapter.pool
@@ -110,6 +115,7 @@ module ActiveRecord
         @finalized = false
 
         @retry_budget = nil
+        @retry_error = nil
       end
 
       def self.unordered_select?(arel)
@@ -149,29 +155,44 @@ module ActiveRecord
       def execute_or_skip
         return unless pending?
 
-        @session.synchronize do
-          return unless pending?
+        ActiveSupport.with_deadline(@deadline) do
+          @session.synchronize do
+            return unless pending?
 
-          @pool.with_connection do |connection|
-            return unless @mutex.try_lock
-            previous_instrumenter = ActiveSupport::IsolatedExecutionState[:active_record_instrumenter]
-            begin
-              if pending?
-                if connection.sql_notifications?
-                  @event_buffer = EventBuffer.new(self, ActiveSupport::Notifications.instrumenter)
-                  ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = @event_buffer
+            @pool.with_connection do |connection|
+              # The lock of a pinned connection is a real one, and a thread that holds
+              # it may be waiting for the mutex: take it first, and never wait for the
+              # mutex while holding it.
+              connection.lock.synchronize do
+                return unless @mutex.try_lock
+                previous_instrumenter = ActiveSupport::IsolatedExecutionState[:active_record_instrumenter]
+                begin
+                  if pending?
+                    if connection.sql_notifications?
+                      @event_buffer = EventBuffer.new(self, ActiveSupport::Notifications.instrumenter)
+                      ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = @event_buffer
+                    end
+
+                    @adapter = connection
+                    @ran_async = true
+                    run_query!
+                    pump_retries
+                    cast_before_release
+                    # Finish the log of a failure here, with the mutex and on the thread
+                    # that holds the connection, rather than in its checkin.
+                    finish_log(exception: @error) if @error
+                  end
+                rescue => error
+                  # execute_intent may have finalized the intent already: nobody can
+                  # deliver to it any more, so nobody may run it again.
+                  @error = error
+                  @raw_result_available = true
+                  finish_log(exception: error) if @adapter
+                ensure
+                  ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = previous_instrumenter
+                  @mutex.unlock
                 end
-
-                @adapter = connection
-                @ran_async = true
-                run_query!
-                pump_retries
               end
-            rescue => error
-              @error = error
-            ensure
-              ActiveSupport::IsolatedExecutionState[:active_record_instrumenter] = previous_instrumenter
-              @mutex.unlock
             end
           end
         end
@@ -189,7 +210,18 @@ module ActiveRecord
 
       def cancel
         return unless pending?
-        @error = FutureResult::Canceled.new
+        # Whoever holds the mutex is running the query: too late to cancel it.
+        return unless @mutex.try_lock
+
+        begin
+          if pending?
+            @error = FutureResult::Canceled.new
+            @finalized = true
+            @raw_result_available = true
+          end
+        ensure
+          @mutex.unlock
+        end
       end
 
       # Returns raw SQL, compiling from arel if needed, memoized
@@ -231,7 +263,9 @@ module ActiveRecord
       end
 
       def future_result
-        if pending? || can_run_async?
+        # A scheduled intent can still be waiting for an adapter when its
+        # session ends. Let the future report the cancellation.
+        if @session
           FutureResult.new(self)
         else
           FutureResult.wrap(cast_result)
@@ -239,7 +273,8 @@ module ActiveRecord
       end
 
       def finish
-        affected_rows # just to consume/close the result
+        # Just to consume/close the result, unless it was cast already
+        @cast_before_release ? cast_result : affected_rows
         nil
       end
 
@@ -285,6 +320,12 @@ module ActiveRecord
         @error = nil
       end
 
+      def abandon_retry # :nodoc:
+        # Settle the failure that led to the current retry, without re-sending the query.
+        @error = @retry_error
+        settle_failure
+      end
+
       # Check if result has been populated yet (without blocking)
       def raw_result_available?
         @raw_result_available
@@ -315,7 +356,7 @@ module ActiveRecord
 
         if @error
           begin
-            adapter.handle_warnings(self, @warnings)
+            adapter.handle_warnings(self, @warnings) if adapter
           rescue
             # The query failed, so we need to swallow this exception
             # from handle_warnings to avoid masking the original.
@@ -344,7 +385,8 @@ module ActiveRecord
         raise "Cannot call cast_result after affected_rows has been called" if defined?(@affected_rows)
 
         ensure_result
-        @cast_result ||= adapter.send(:cast_result, @raw_result).shuffle_rows(@arel)
+        raise @cast_error if @cast_error
+        @cast_result ||= cast_raw_result
       end
 
       def affected_rows
@@ -369,6 +411,7 @@ module ActiveRecord
         # result observation takes responsibility for pumping retries.
         def pump_retries
           while !@finalized && @error && adapter.attempt_retry(@error, @retry_budget)
+            @retry_error = @error
             reset_for_retry
             run_query!
           end
@@ -383,6 +426,23 @@ module ActiveRecord
             mark_transaction_dirty
             @raw_result_available = true
           end
+        end
+
+        # Casting can use the connection that ran the query: on PostgreSQL an
+        # unknown type OID loads its type with another query. Once that
+        # connection is back in the pool another thread may own it, so a
+        # scheduled intent casts its result before releasing it.
+        def cast_before_release
+          return if @error || !@raw_result_available || defined?(@cast_result)
+
+          @cast_before_release = true
+          @cast_result = cast_raw_result
+        rescue => error
+          @cast_error = error
+        end
+
+        def cast_raw_result
+          adapter.send(:cast_result, @raw_result).shuffle_rows(@arel)
         end
 
         def mark_transaction_dirty
@@ -449,23 +509,32 @@ module ActiveRecord
 
         # Block until result is available, or execute as foreground fallback
         def execute_or_wait
-          return (@lock_wait = 0.0) if @raw_result_available
+          # The executor holds the mutex until it has cast the result.
+          return (@lock_wait = 0.0) if @raw_result_available && !@mutex.locked?
 
           start = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
           @mutex.synchronize do
             if pending?
+              # The caller is the one waiting for the result, so its deadline prevails over the captured one.
+              @deadline = ActiveSupport.deadline
               @pool.with_connection do |connection|
                 @adapter = connection
                 @ran_async = false  # Foreground fallback, not actually async
                 run_query!
                 pump_retries
+                cast_before_release
               end
-            else
+            elsif @raw_result_available || @adapter
               # Result was computed by background thread while we waited for mutex
               @lock_wait = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond) - start
+            else
+              # The session ended before anybody ran the query, and nobody will.
+              raise FutureResult::Canceled
             end
           rescue => error
             @error = error
+            @raw_result_available = true
+            @finalized = true unless @adapter
           end
         end
 

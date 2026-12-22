@@ -85,7 +85,10 @@ module ActiveRecord
             # Assign a new set, so that a subclass doesn't add to the set of its parent
             self.encrypted_attributes += [name.to_sym]
 
-            decorate_attributes([name]) do |name, cast_type|
+            # Encryption stays the outermost decoration, so that an enum, serializer or normalizer declared after
+            # +encrypts+ still transforms the value before it's encrypted. An attribute encrypted again keeps
+            # encrypting with each scheme in order.
+            decorate_attributes([name], outermost: true) do |name, cast_type|
               scheme = scheme_for key_provider: key_provider, key: key, deterministic: deterministic, support_unencrypted_data: support_unencrypted_data, \
                 downcase: downcase, ignore_case: ignore_case, previous: previous, compress: compress, compressor: compressor, **context_properties
 

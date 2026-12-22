@@ -167,7 +167,7 @@ class MessageDeliveryTest < ActiveSupport::TestCase
     mail2 = DelayedMailer.test_kwargs(argument: 1)
 
     assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_message", "deliver_now", params: nil, args: [1]]) do
-      assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now", params: nil, args: [argument: 1]]) do
+      assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now", params: nil, args: [], kwargs: { argument: 1 }]) do
         ActionMailer.deliver_all_later(mail1, mail2)
       end
     end
@@ -178,7 +178,7 @@ class MessageDeliveryTest < ActiveSupport::TestCase
     mail2 = DelayedMailer.test_kwargs(argument: 1)
 
     assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_message", "deliver_now!", params: nil, args: [1]]) do
-      assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now!", params: nil, args: [argument: 1]]) do
+      assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now!", params: nil, args: [], kwargs: { argument: 1 }]) do
         ActionMailer.deliver_all_later!(mail1, mail2)
       end
     end
@@ -291,9 +291,20 @@ class MessageDeliveryTest < ActiveSupport::TestCase
   end
 
   test "allows for keyword arguments" do
-    assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now", args: [argument: 1]]) do
+    assert_performed_with(job: ActionMailer::MailDeliveryJob, args: ["DelayedMailer", "test_kwargs", "deliver_now", args: [], kwargs: { argument: 1 }]) do
       message = DelayedMailer.test_kwargs(argument: 1)
       message.deliver_later
     end
+  end
+
+  test "performs a delivery job enqueued by an older release with the keyword arguments inside args" do
+    job_data = ActionMailer::MailDeliveryJob.new("DelayedMailer", "test_kwargs", "deliver_now", args: [{ argument: 1 }]).serialize
+    legacy_keywords = job_data["arguments"].last["args"].last
+    legacy_keywords["_aj_ruby2_keywords"] = legacy_keywords.delete("_aj_symbol_keys")
+
+    assert_difference -> { ActionMailer::Base.deliveries.size } do
+      ActiveJob::Base.execute(job_data)
+    end
+    assert_nil DelayedMailer.last_error
   end
 end

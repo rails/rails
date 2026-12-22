@@ -18,6 +18,32 @@ module ActiveRecord
       end
 
       private
+        def find_target?
+          super || (!loaded? && klass && target_in_memory?)
+        end
+
+        def find_target(async: false)
+          if target_in_memory?
+            record = find_target_in_memory
+            async ? Promise::Complete.new(record) : record
+          else
+            super
+          end
+        end
+
+        # Scopes can't be checked in memory.
+        def target_in_memory?
+          owner.new_record? && !foreign_key_present? &&
+            !reflection.through_reflection.collection? &&
+            reflection.chain.none?(&:scope)
+        end
+
+        def find_target_in_memory
+          through_record = owner.association(reflection.through_reflection.name).reader
+          record = through_record&.association(source_reflection.name)&.reader
+          record if record.is_a?(klass)
+        end
+
         def replace(record, save = true)
           create_through_record(record, save)
           self.target = record

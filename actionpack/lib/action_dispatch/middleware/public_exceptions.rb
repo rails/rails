@@ -16,6 +16,7 @@ module ActionDispatch
   class PublicExceptions
     attr_accessor :public_path
 
+    #: (String | Pathname) -> void
     def initialize(public_path)
       @public_path = public_path
     end

@@ -319,7 +319,7 @@ module ActiveRecord
 
     deprecate_constant :CALLBACKS, "ActiveRecord::Callbacks::DEPRECATED_CALLBACKS_LIST",
       deprecator: ActiveRecord.deprecator,
-      message: "ActiveRecord::Callbacks::CALLBACKS is deprecated and will be removed in Rails 9.0 " \
+      message: "ActiveRecord::Callbacks::CALLBACKS is deprecated and will be removed in Rails 8.3 " \
         "without replacement."
 
     module ClassMethods

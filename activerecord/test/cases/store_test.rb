@@ -433,4 +433,98 @@ class StoreTest < ActiveRecord::TestCase
       user.color = "blue"
     end
   end
+
+  CAMELIZE_STORE_KEY = ->(key) { key.camelize(:lower) }
+
+  test "key_transform transforms the key the accessors it is declared with read and write" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(favorite_drink: "Coffee")
+
+    assert_equal "Coffee", user.favorite_drink
+    assert_equal({ "favoriteDrink" => "Coffee" }, user.settings)
+  end
+
+  test "key_transform applies to no key the declaration does not name" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    # `favorite_food` is declared on the superclass, without a transform, and
+    # shares the store: one store can hold keys spelled both ways.
+    user = model.new(favorite_drink: "Coffee", favorite_food: "Pizza")
+
+    assert_equal({ "favoriteDrink" => "Coffee", "favorite_food" => "Pizza" }, user.settings)
+  end
+
+  test "key_transform is taken by store" do
+    model = Class.new(ActiveRecord::Base) do
+      def self.name; "AdminUserWithTransformedStore"; end
+      self.table_name = "admin_users"
+      store :settings, accessors: [:favorite_food], coder: JSON, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(favorite_food: "Pizza")
+
+    assert_equal "Pizza", user.favorite_food
+    assert_equal({ "favoriteFood" => "Pizza" }, user.settings)
+  end
+
+  test "key_transform is taken by a store on a structured column" do
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.mariadb?
+      skip "MariaDB doesn't support JSON store_accessor"
+    end
+
+    model = Class.new(ActiveRecord::Base) do
+      def self.name; "AdminUserWithTransformedJsonStore"; end
+      self.table_name = "admin_users"
+      store_accessor :json_options, :enable_friend_requests, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(enable_friend_requests: true)
+
+    assert_equal true, user.enable_friend_requests
+    assert_equal({ "enableFriendRequests" => true }, user.json_options)
+  end
+
+  test "key_transform is inherited" do
+    superclass = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+    model = Class.new(superclass)
+
+    assert_equal({ "favoriteDrink" => "Coffee" }, model.new(favorite_drink: "Coffee").settings)
+  end
+
+  test "key_transform transforms the key, not the accessor name" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, prefix: true, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(settings_favorite_drink: "Coffee")
+
+    assert_equal "Coffee", user.settings_favorite_drink
+    assert_equal({ "favoriteDrink" => "Coffee" }, user.settings)
+  end
+
+  test "key_transform tracks changes under the transformed key" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.create!(favorite_drink: "Coffee")
+    user.favorite_drink = "Tea"
+
+    assert_predicate user, :favorite_drink_changed?
+    assert_equal ["Coffee", "Tea"], user.favorite_drink_change
+    assert_equal "Coffee", user.favorite_drink_was
+
+    user.save!
+
+    assert_predicate user, :saved_change_to_favorite_drink?
+    assert_equal ["Coffee", "Tea"], user.saved_change_to_favorite_drink
+    assert_equal "Coffee", user.favorite_drink_before_last_save
+  end
 end

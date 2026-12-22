@@ -373,8 +373,8 @@ use ActiveSupport::Cache::Strategy::LocalCache::Middleware
 use Rack::Runtime
 use ActionDispatch::RequestId
 use ActionDispatch::RemoteIp
-use Rails::Rack::Logger
 use ActionDispatch::ShowExceptions
+use Rails::Rack::Logger
 use ActionDispatch::DebugExceptions
 use ActionDispatch::ActionableExceptions
 use ActionDispatch::Reloader

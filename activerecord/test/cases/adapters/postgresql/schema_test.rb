@@ -78,6 +78,11 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
     def self.default_scope; where(deleted: false); end
   end
 
+  class ReviewPost < ActiveRecord::Base
+    self.table_name = "review_posts"
+    belongs_to :parent, class_name: "ReviewPost", optional: true
+  end
+
   def setup
     @connection = ActiveRecord::Base.lease_connection
     @connection.execute "CREATE SCHEMA #{SCHEMA_NAME} CREATE TABLE #{TABLE_NAME} (#{COLUMNS.join(',')})"
@@ -172,13 +177,7 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
   end
 
   def test_habtm_table_name_with_schema
-    ActiveRecord::Base.lease_connection.drop_schema "music", if_exists: true
-    ActiveRecord::Base.lease_connection.create_schema "music"
-    ActiveRecord::Base.lease_connection.execute <<~SQL
-      CREATE TABLE music.albums (id serial primary key, deleted boolean default false);
-      CREATE TABLE music.songs (id serial primary key);
-      CREATE TABLE music.albums_songs (album_id integer, song_id integer);
-    SQL
+    create_music_schema
 
     song = Song.create
     album = song.albums.create
@@ -187,6 +186,71 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
     assert_equal [album.id], Song.joins(:albums).pluck("music.albums.id")
   ensure
     ActiveRecord::Base.lease_connection.drop_schema "music", if_exists: true
+  end
+
+  def test_includes_ordering_by_schema_qualified_owner_and_association_in_one_string
+    create_music_schema
+    song = Song.create!
+    album = song.albums.create!
+    song_without_album = Song.create!
+
+    relation = Song.includes(:albums).order("music.songs.id DESC, music.albums.id ASC")
+    assert_match(/LEFT OUTER JOIN/, relation.to_sql)
+
+    songs = relation.to_a
+    assert_equal [song_without_album, song], songs
+    assert_predicate songs.last.association(:albums), :loaded?
+    assert_equal [album], songs.last.albums
+  ensure
+    @connection.drop_schema "music", if_exists: true
+  end
+
+  def test_includes_ordering_by_quoted_schema_qualified_owner
+    create_music_schema
+    song = Song.create!
+    album = song.albums.create!
+    other_song = Song.create!
+
+    [
+      Arel.sql('"music"."songs"."id" DESC'),
+      'music."songs".id DESC NULLS LAST',
+      '"music".songs.id DESC',
+      "music.songs.id DESC",
+    ].each do |order|
+      relation = Song.includes(:albums).order(order)
+      assert_equal ["music.songs"], relation.references_values, order
+      assert_no_match(/JOIN/, relation.to_sql)
+
+      songs = relation.to_a
+      assert_equal [other_song, song], songs
+      assert_predicate songs.last.association(:albums), :loaded?
+      assert_equal [album], songs.last.albums
+    end
+  ensure
+    @connection.drop_schema "music", if_exists: true
+  end
+
+  def test_includes_ordering_by_composite_field_on_owner
+    @connection.execute <<~SQL
+      CREATE TYPE #{SCHEMA_NAME}.review_address AS (score integer);
+      CREATE TABLE #{SCHEMA_NAME}.review_posts (
+        id integer PRIMARY KEY,
+        parent_id integer,
+        address #{SCHEMA_NAME}.review_address
+      );
+      INSERT INTO #{SCHEMA_NAME}.review_posts (id, parent_id, address)
+        VALUES (1, NULL, ROW(2)), (2, 1, ROW(1));
+    SQL
+
+    with_schema_search_path(SCHEMA_NAME) do
+      relation = ReviewPost.includes(:parent).order(Arel.sql("(review_posts.address).score"))
+      assert_no_match(/JOIN/, relation.to_sql)
+
+      posts = relation.to_a
+      assert_equal [2, 1], posts.map(&:id)
+      assert_predicate posts.first.association(:parent), :loaded?
+      assert_equal posts.last, posts.first.parent
+    end
   end
 
   def test_drop_schema_with_nonexisting_schema
@@ -399,22 +463,22 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
 
   def test_index_name_exists
     with_schema_search_path(SCHEMA_NAME) do
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_A_NAME)
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_B_NAME)
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_C_NAME)
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_D_NAME)
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_E_NAME)
-      assert @connection.index_name_exists?(TABLE_NAME, INDEX_E_NAME)
-      assert_not @connection.index_name_exists?(TABLE_NAME, "missing_index")
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_A_NAME)
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_B_NAME)
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_C_NAME)
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_D_NAME)
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_E_NAME)
+      assert_true @connection.index_name_exists?(TABLE_NAME, INDEX_E_NAME)
+      assert_false @connection.index_name_exists?(TABLE_NAME, "missing_index")
 
       if supports_partitioned_indexes?
         create_partitioned_table
         create_partitioned_table_index
-        assert @connection.index_name_exists?(PARTITIONED_TABLE, PARTITIONED_TABLE_INDEX)
+        assert_true @connection.index_name_exists?(PARTITIONED_TABLE, PARTITIONED_TABLE_INDEX)
       end
     end
 
-    assert @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", INDEX_A_NAME)
+    assert_true @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", INDEX_A_NAME)
   end
 
   def test_dump_indexes_for_schema_one
@@ -680,8 +744,8 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
     old_name = INDEX_A_NAME
     new_name = "#{old_name}_new"
     @connection.rename_index("#{SCHEMA_NAME}.#{TABLE_NAME}", old_name, new_name)
-    assert_not @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", old_name)
-    assert @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", new_name)
+    assert_false @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", old_name)
+    assert_true @connection.index_name_exists?("#{SCHEMA_NAME}.#{TABLE_NAME}", new_name)
   end
 
   def test_dumping_schemas
@@ -695,6 +759,16 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
   end
 
   private
+    def create_music_schema
+      @connection.drop_schema "music", if_exists: true
+      @connection.create_schema "music"
+      @connection.execute <<~SQL
+        CREATE TABLE music.albums (id serial primary key, deleted boolean default false);
+        CREATE TABLE music.songs (id serial primary key);
+        CREATE TABLE music.albums_songs (album_id integer, song_id integer);
+      SQL
+    end
+
     def add_constraints_to_things(schema_name, suffix)
       @connection.execute <<~SQL
         ALTER TABLE #{schema_name}.#{TABLE_NAME}
@@ -786,7 +860,7 @@ class SchemaForeignKeyTest < ActiveRecord::PostgreSQLTestCase
       t.integer :train_id
     end
     @connection.add_foreign_key "my_schema.wagons", "my_schema.trains"
-    assert @connection.foreign_key_exists?("my_schema.wagons", "my_schema.trains")
+    assert_true @connection.foreign_key_exists?("my_schema.wagons", "my_schema.trains")
   end
 
   def test_create_foreign_key_different_schemas
@@ -796,7 +870,7 @@ class SchemaForeignKeyTest < ActiveRecord::PostgreSQLTestCase
       t.integer :train_id
     end
     @connection.add_foreign_key "my_other_schema.wagons", "my_schema.trains"
-    assert @connection.foreign_key_exists?("my_other_schema.wagons", "my_schema.trains")
+    assert_true @connection.foreign_key_exists?("my_other_schema.wagons", "my_schema.trains")
   ensure
     @connection.drop_schema "my_other_schema", if_exists: true
   end
@@ -1135,16 +1209,13 @@ class SchemaCreateTableOptionsTest < ActiveRecord::PostgreSQLTestCase
   include SchemaDumpingHelper
 
   setup do
-    @previous_unlogged_tables = ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables
     @connection = ActiveRecord::Base.connection
-    ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = false
   end
 
   teardown do
     @connection.drop_table "trains", if_exists: true
     @connection.drop_table "transportation_modes", if_exists: true
     @connection.drop_table "vehicles", if_exists: true
-    ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables = @previous_unlogged_tables
   end
 
   def test_list_partition_options_is_dumped

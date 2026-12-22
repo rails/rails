@@ -42,7 +42,7 @@ module ActiveRecord
         args.concat([db_config.database.to_s])
         args.unshift(*extra_flags) if extra_flags
 
-        run_cmd("mysqldump", *args)
+        run_cmd(structure_dump_command, *args)
       end
 
       def structure_load(filename, extra_flags)
@@ -50,10 +50,31 @@ module ActiveRecord
         args.concat(["--database", db_config.database.to_s])
         args.unshift(*extra_flags) if extra_flags
 
-        run_cmd("mysql", *args, in: filename)
+        run_cmd(structure_load_command, *args, in: filename)
       end
 
       private
+        def structure_dump_command
+          structure_command("mariadb-dump", "mysqldump")
+        end
+
+        def structure_load_command
+          structure_command("mariadb", "mysql")
+        end
+
+        def structure_command(mariadb, mysql)
+          case client = DatabaseTasks.mysql_structure_client
+          when nil
+            find_cmd(mariadb, mysql)
+          when :mariadb
+            find_cmd(mariadb)
+          when :mysql
+            find_cmd(mysql)
+          else
+            raise ArgumentError, "unknown mysql_structure_client #{client.inspect}, expected :mysql or :mariadb"
+          end
+        end
+
         def creation_options
           Hash.new.tap do |options|
             options[:charset]     = configuration_hash[:encoding]   if configuration_hash.include?(:encoding)

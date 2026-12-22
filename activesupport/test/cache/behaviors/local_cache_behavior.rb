@@ -244,6 +244,35 @@ module LocalCacheBehavior
     end
   end
 
+  def test_local_cache_of_increment_multi
+    key = SecureRandom.uuid
+    missing = SecureRandom.uuid
+    @cache.with_local_cache do
+      @cache.write(key, 1, raw: true)
+      @peek.write(key, 2, raw: true)
+      assert_nil @cache.read(missing, raw: true)
+
+      assert_equal({ key => 4, missing => 3 }, @cache.increment_multi(key => 2, missing => 3))
+
+      assert_equal 4, Integer(@peek.read(key, raw: true))
+      assert_equal @peek.read(key, raw: true), @cache.read(key, raw: true)
+      assert_equal @peek.read(missing, raw: true), @cache.read(missing, raw: true)
+    end
+  end
+
+  def test_local_cache_of_decrement_multi
+    key = SecureRandom.uuid
+    @cache.with_local_cache do
+      @cache.write(key, 1, raw: true)
+      @peek.write(key, 5, raw: true)
+
+      assert_equal({ key => 3 }, @cache.decrement_multi(key => 2))
+
+      assert_equal 3, Integer(@peek.read(key, raw: true))
+      assert_equal @peek.read(key, raw: true), @cache.read(key, raw: true)
+    end
+  end
+
   def test_local_cache_of_decrement
     key = SecureRandom.uuid
     @cache.with_local_cache do

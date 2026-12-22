@@ -11,6 +11,7 @@ module ActiveJob
         raise NotImplementedError # Serialized as a HashWithIndifferentAccess
       end
 
+      #: (top) -> bool
       def serialize?(argument)
         argument.respond_to?(:permitted?) && argument.respond_to?(:to_h)
       end

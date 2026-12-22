@@ -119,6 +119,12 @@ class MimeTypeTest < ActiveSupport::TestCase
     assert_equal expect, Mime::Type.parse(accept)
   end
 
+  test "parse commas in an unterminated quoted parameter" do
+    accept = 'text/html;parameter="text/csv, text/plain\\'
+    expect = [Mime[:html]]
+    assert_equal expect, Mime::Type.parse(accept)
+  end
+
   test "parse wildcard with arbitrary media type parameters" do
     accept = '*/*; boundary="simple"'
     expect = ["*/*"]
@@ -256,10 +262,10 @@ class MimeTypeTest < ActiveSupport::TestCase
   end
 
   test "html? is true for the html symbol and for any type whose string contains \"html\"" do
-    assert_predicate Mime[:html], :html?
-    assert_predicate Mime::Type.new("application/xhtml+xml"), :html?
-    assert_not_predicate Mime[:json], :html?
-    assert_not_predicate Mime[:xml], :html?
+    assert_true Mime[:html].html?
+    assert_true Mime::Type.new("application/xhtml+xml").html?
+    assert_false Mime[:json].html?
+    assert_false Mime[:xml].html?
   end
 
   test "references gives preference to symbols before strings" do
@@ -279,14 +285,21 @@ class MimeTypeTest < ActiveSupport::TestCase
   end
 
   test "match?" do
-    assert Mime[:js].match?("text/javascript")
-    assert Mime[:js].match?("application/javascript")
-    assert_not Mime[:js].match?("text/html")
+    assert_true Mime[:js].match?("text/javascript")
+    assert_true Mime[:js].match?("application/javascript")
+    assert_false Mime[:js].match?("text/html")
+  end
+
+  test "match? accepts a symbol and matches it like the string with the same text" do
+    assert_true Mime[:js].match?(:javascript)
+    assert_false Mime[:js].match?(:html)
+    assert_false Mime[:js].match?("js")
+    assert_false Mime[:js].match?(:js)
   end
 
   test "=~ and match? return false for nil" do
     assert_not (Mime[:js] =~ nil)
-    assert_not Mime[:js].match?(nil)
+    assert_false Mime[:js].match?(nil)
   end
 
   test "=== matches when the type is included in an array" do
@@ -307,9 +320,9 @@ class MimeTypeTest < ActiveSupport::TestCase
     assert_equal "*/*", mime.to_s
     assert_nil mime.symbol
     assert_equal "*/*", mime.ref
-    assert_not mime.all?
-    assert_not mime.html?
-    assert mime.eql?(Mime::Type.new("*/*"))
+    assert_false mime.all?
+    assert_false mime.html?
+    assert_true mime.eql?(Mime::Type.new("*/*"))
     assert_equal Mime::Type.new("*/*").hash, mime.hash
     assert_not_same Mime::ALL, mime
     assert_same mime, Mime::Type.lookup("*/*")

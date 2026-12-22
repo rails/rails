@@ -113,6 +113,7 @@ module ActiveModel
       I18n.translate(key, **options)
     end
 
+    #: (top, Symbol, ?(Symbol | String)?, **untyped) -> void
     def initialize(base, attribute, type = :invalid, **options)
       @base = base
       @attribute = attribute
@@ -182,6 +183,8 @@ module ActiveModel
     # See if error matches provided `attribute`, `type`, and `options`.
     #
     # Omitted params are not checked for a match.
+    #
+    #: (Symbol, ?Symbol?, **untyped) -> bool
     def match?(attribute, type = nil, **options)
       if @attribute != attribute || (type && @type != type)
         return false
@@ -200,6 +203,8 @@ module ActiveModel
     #
     # All params must be equal to Error's own attributes to be considered a
     # strict match. Callback and message options are filtered from both sides.
+    #
+    #: (Symbol, Symbol, **untyped) -> bool
     def strict_match?(attribute, type, **options)
       return false unless match?(attribute, type)
 

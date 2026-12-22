@@ -20,6 +20,8 @@ module ActiveRecord
       # * `:scheme` - A `Scheme` with the encryption properties for this attribute.
       # * `:cast_type` - A type that will be used to serialize (before encrypting) and deserialize
       #   (after decrypting). ActiveModel::Type::String by default.
+      #
+      #: (scheme: ActiveRecord::Encryption::Scheme, ?cast_type: ActiveModel::Type::Value | ActiveRecord::Type::Serialized | ActiveModel::Attributes::Normalization::NormalizedValueType, ?previous_type: boolish, ?default: top) -> void
       def initialize(scheme:, cast_type: ActiveModel::Type::String.new, previous_type: false, default: nil)
         super()
         @scheme = scheme
@@ -30,6 +32,14 @@ module ActiveRecord
 
       def cast(value)
         cast_type.cast(value)
+      end
+
+      def with_cast_type(cast_type) # :nodoc:
+        self.class.new(scheme: scheme, cast_type: cast_type, previous_type: previous_type?, default: @default)
+      end
+
+      def value_for_enum_predicate(attribute) # :nodoc:
+        cast_type.serialize(attribute.value)
       end
 
       def deserialize(value)
@@ -48,9 +58,15 @@ module ActiveRecord
         with_context { encryptor.encrypted? value }
       end
 
+      #: (top, top) -> bool
       def changed_in_place?(raw_old_value, new_value)
-        old_value = raw_old_value.nil? ? nil : deserialize(raw_old_value)
-        old_value != new_value
+        # A serialized attribute can read NULL as the coder's default. Other types may not accept
+        # NULL in deserialize, even if they serialize an unsaved value to NULL.
+        if raw_old_value.nil? && !(cast_type.respond_to?(:serialized?) && cast_type.serialized?)
+          nil != new_value
+        else
+          deserialize(raw_old_value) != new_value
+        end
       end
 
       def previous_types # :nodoc:
@@ -187,7 +203,10 @@ module ActiveRecord
 
         def database_type_to_text(value)
           if value && cast_type.binary?
-            binary_cast_type = cast_type.serialized? ? cast_type.subtype : cast_type
+            # The bytes come straight from the column, so they skip decorators
+            # like +serialize+ and +enum+ that map them to another value.
+            binary_cast_type = cast_type
+            binary_cast_type = binary_cast_type.subtype while binary_cast_type.respond_to?(:subtype)
             binary_cast_type.deserialize(value)
           else
             value

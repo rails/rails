@@ -165,6 +165,21 @@ class FileStoreTest < ActiveSupport::TestCase
     assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
   end
 
+  def test_write_expired_value_with_unless_exist
+    assert_true @cache.write(1, "aaaa", expires_in: 10.seconds)
+    travel 20.seconds
+    assert_true @cache.write(1, "bbbb", unless_exist: true)
+    assert_equal "bbbb", @cache.read(1)
+  end
+
+  def test_write_non_expired_value_with_unless_exist
+    assert_true @cache.write(1, "aaaa", expires_in: 10.seconds)
+    assert_false @cache.write(1, "bbbb", unless_exist: true)
+    travel 20.seconds
+    assert_true @cache.write(1, "bbbb", unless_exist: true)
+    assert_equal "bbbb", @cache.read(1)
+  end
+
   private
     def key_pattern(key, namespace: nil)
       /.+\/#{Regexp.escape namespace.to_s}#{/%3A/i if namespace}#{Regexp.escape key}/

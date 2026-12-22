@@ -20,6 +20,7 @@ module ActiveSupport
       FILEPATH_MAX_SIZE = 900 # max is 1024, plus some room
       GITKEEP_FILES = [".gitkeep", ".keep"].freeze
 
+      #: (String | Pathname, **untyped) -> void
       def initialize(cache_path, **options)
         super(options)
         @cache_path = cache_path.to_s
@@ -137,7 +138,11 @@ module ActiveSupport
         end
 
         def write_serialized_entry(key, payload, **options)
-          return false if options[:unless_exist] && File.exist?(key)
+          if options[:unless_exist]
+            entry = read_entry(key, **options)
+            return false if entry && !entry.expired?
+          end
+
           ensure_cache_path(File.dirname(key))
           File.atomic_write(key, cache_path) { |f| f.write(payload) }
           true

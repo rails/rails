@@ -51,7 +51,7 @@ module Rails
             middleware.use ::Rack::Lock
           end
 
-          middleware.use ::ActionDispatch::Executor, app.executor
+          middleware.use ::ActionDispatch::Executor, app.executor, timeout: config.action_dispatch.request_timeout
 
           middleware.use ::ActionDispatch::ServerTiming if config.server_timing
           middleware.use ::Rack::Runtime
@@ -63,8 +63,8 @@ module Rails
             middleware.use ::Rails::Rack::SilenceRequest, path: path
           end
 
-          middleware.use ::Rails::Rack::Logger, config.log_tags
           middleware.use ::ActionDispatch::ShowExceptions, show_exceptions_app
+          middleware.use ::Rails::Rack::Logger, config.log_tags
           middleware.use ::ActionDispatch::DebugExceptions, app, config.debug_exception_response_format
 
           if config.consider_all_requests_local

@@ -407,9 +407,27 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      def test_reconnect_after_default_timezone_changes
+        db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
+        connection = ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.new(db_config.configuration_hash)
+
+        with_timezone_config(default: :local) do
+          connection.select_value("SELECT 1")
+        end
+
+        connection.disconnect!
+        connection.reconnect!
+
+        time = connection.select_value("SELECT '2004-01-01 00:00:00'::timestamp")
+        assert_equal Time.utc(2004, 1, 1), time
+        assert_predicate time, :utc?
+      ensure
+        connection&.disconnect!
+      end
+
       def test_queries_executed_on_fresh_connection_through_first_select
         run_without_connection do |config|
-          ActiveRecord::Base.establish_connection(config.merge(options: KNOWN_SERVER_DEFAULTS))
+          ActiveRecord::Base.establish_connection(config.except(:variables).merge(options: KNOWN_SERVER_DEFAULTS))
 
           queries = with_timezone_config(default: :utc) do
             capture_sql(include_schema: true) do
@@ -434,7 +452,7 @@ module ActiveRecord
         run_without_connection do |config|
           queries = with_timezone_config(default: :local) do
             connection = PostgreSQLAdapter.new(
-              config.merge(
+              config.except(:variables).merge(
                 options: KNOWN_SERVER_DEFAULTS,
                 intervalstyle: false,
                 min_messages: false,
@@ -463,7 +481,7 @@ module ActiveRecord
         @connection.execute "INSERT INTO postgresql_startup_lookup_enums (value) VALUES ('good')"
 
         run_without_connection do |config|
-          ActiveRecord::Base.establish_connection(config.merge(options: KNOWN_SERVER_DEFAULTS))
+          ActiveRecord::Base.establish_connection(config.except(:variables).merge(options: KNOWN_SERVER_DEFAULTS))
 
           queries = with_timezone_config(default: :utc) do
             capture_sql(include_schema: true) do
@@ -497,7 +515,7 @@ module ActiveRecord
         second_sql = "SELECT 'one'::postgresql_startup_lookup_two_a AS value_a, 'one'::postgresql_startup_lookup_two_b AS value_b"
 
         run_without_connection do |config|
-          ActiveRecord::Base.establish_connection(config.merge(options: KNOWN_SERVER_DEFAULTS))
+          ActiveRecord::Base.establish_connection(config.except(:variables).merge(options: KNOWN_SERVER_DEFAULTS))
 
           first_queries = nil
           second_queries = nil
@@ -887,9 +905,9 @@ module ActiveRecord
           assert_match(/could not create unique index/, error.message)
           assert_equal @connection.pool, error.connection_pool
 
-          assert @connection.index_exists?(:ex, :number, name: :invalid_index)
-          assert_not @connection.index_exists?(:ex, :number, name: :invalid_index, valid: true)
-          assert @connection.index_exists?(:ex, :number, name: :invalid_index, valid: false)
+          assert_true @connection.index_exists?(:ex, :number, name: :invalid_index)
+          assert_false @connection.index_exists?(:ex, :number, name: :invalid_index, valid: true)
+          assert_true @connection.index_exists?(:ex, :number, name: :invalid_index, valid: false)
         end
       end
 
@@ -1138,6 +1156,22 @@ module ActiveRecord
         reset_pool
       end
 
+      def test_lookup_cast_type_loads_a_type_not_in_the_type_map
+        @connection.create_enum "feeling", ["good", "bad"]
+
+        cast_type = @connection.lookup_cast_type("feeling[]")
+
+        assert_instance_of PostgreSQLAdapter::OID::Array, cast_type
+        assert_instance_of PostgreSQLAdapter::OID::Enum, cast_type.subtype
+      ensure
+        @connection.drop_enum "feeling", if_exists: true
+        reset_pool
+      end
+
+      def test_lookup_cast_type_ignores_the_modifiers_of_a_built_in_type
+        assert_equal @connection.lookup_cast_type("numeric"), @connection.lookup_cast_type("numeric(5,2)")
+      end
+
       def test_only_reload_type_map_once_for_every_unrecognized_type
         reset_pool
         connection = ActiveRecord::Base.lease_connection
@@ -1355,6 +1389,20 @@ module ActiveRecord
       ensure
         @connection.execute("DROP SCHEMA IF EXISTS customschema CASCADE")
         @connection.execute("DROP EXTENSION IF EXISTS hstore")
+      end
+
+      def test_extensions_returns_names_only_with_unqualified_extension_names
+        @connection.disable_extension("hstore")
+        @connection.create_schema("customschema")
+        @connection.enable_extension("hstore", schema: "customschema")
+
+        extensions = PostgreSQLAdapter.with(unqualified_extension_names: true) { @connection.extensions }
+
+        assert_includes extensions, "hstore"
+        assert_not_includes extensions, "customschema.hstore"
+      ensure
+        @connection.disable_extension("hstore")
+        @connection.drop_schema("customschema", if_exists: true)
       end
 
       def test_extensions_omits_schema_fixed_by_the_control_file

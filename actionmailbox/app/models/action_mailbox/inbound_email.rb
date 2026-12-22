@@ -40,6 +40,7 @@ module ActionMailbox
       @source ||= raw_email.download
     end
 
+    #: () -> bool
     def processed?
       delivered? || failed? || bounced?
     end

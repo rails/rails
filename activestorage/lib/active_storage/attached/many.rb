@@ -71,7 +71,7 @@ module ActiveStorage
       attach(*attachables) || raise(ActiveRecord::RecordNotSaved.new("Failed to save the record", record))
     end
 
-    # Returns true if any attachments have been made.
+    # Returns `true` if any attachments have been made.
     #
     # ```
     # class Gallery < ApplicationRecord
@@ -80,6 +80,8 @@ module ActiveStorage
     #
     # Gallery.new.photos.attached? # => false
     # ```
+    #
+    #: () -> bool
     def attached?
       attachments.any?
     end

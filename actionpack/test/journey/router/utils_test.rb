@@ -47,6 +47,13 @@ module ActionDispatch
           assert_equal "/", Utils.normalize_path(nil)
         end
 
+        def test_normalize_path_squeezes_repeated_slashes
+          assert_equal "/foo", Utils.normalize_path("//foo")
+          assert_equal "/foo", Utils.normalize_path("///foo")
+          assert_equal "/foo", Utils.normalize_path("//foo//")
+          assert_equal "/foo/bar", Utils.normalize_path("/foo//bar")
+        end
+
         def test_normalized_path_predicate_is_true_only_for_paths_normalize_path_leaves_alone
           ["/", "/foo", "/foo/bar", "/foo.bar-baz_qux~"].each do |path|
             assert Utils.normalized_path?(path), "expected #{path.inspect} to count as normalized"

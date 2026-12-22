@@ -107,9 +107,23 @@ module ActiveRecord
       TYPE_MAP = Type::TypeMap.new.tap { |m| initialize_type_map(m) }
 
       def active?
-        connected? && @lock.synchronize { @raw_connection&.ping; verified! } || false
-      rescue ::Trilogy::Error
-        false
+        @lock.synchronize do
+          if connected?
+            # ping either raises or return true
+            begin
+              with_deadline(@raw_connection, &:ping)
+            rescue ::Trilogy::Error
+              false
+            rescue ActiveRecord::DeadlineExceededError => error
+              abandon_connection(error)
+              false
+            else
+              verified!
+            end
+          else
+            false
+          end
+        end
       end
 
       def discard!
@@ -126,8 +140,27 @@ module ActiveRecord
         end
 
         def connect
-          @raw_connection = self.class.new_client(@config)
+          check_deadline!
+          deadline = ActiveSupport.deadline
+
+          connect_timeout_was = @config.fetch(:connect_timeout, 5) || @config[:write_timeout]
+          # Trilogy's connect_timeout doesn't cover the TLS upgrade and the authentication, which wait with these.
+          read_timeout_was = @config[:read_timeout]
+          write_timeout_was = @config[:write_timeout]
+
+          connect_timeout = clamp_timeout(deadline, connect_timeout_was)
+          read_timeout = clamp_timeout(deadline, read_timeout_was)
+          write_timeout = clamp_timeout(deadline, write_timeout_was)
+
+          if connect_timeout == connect_timeout_was && read_timeout == read_timeout_was && write_timeout == write_timeout_was
+            @raw_connection = self.class.new_client(@config)
+          else
+            @raw_connection = self.class.new_client(@config.merge(connect_timeout:, read_timeout:, write_timeout:))
+            @raw_connection.read_timeout = read_timeout_was
+            @raw_connection.write_timeout = write_timeout_was
+          end
         rescue ConnectionNotEstablished => ex
+          check_deadline!
           raise ex.set_pool(@pool)
         end
 

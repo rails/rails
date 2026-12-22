@@ -144,6 +144,51 @@ module ActiveStorage
       #
       # Any other options are passed to the `avatar_attachment` association.
       #
+      # Declare named variants in a block, and pass the `process:` option to control when
+      # each one is generated:
+      #
+      # ```
+      # class User < ApplicationRecord
+      #   has_one_attached :avatar do |attachable|
+      #     attachable.variant :thumb, resize_to_limit: [100, 100], process: :immediately
+      #     attachable.variant :medium, resize_to_limit: [300, 300], process: :later
+      #     attachable.variant :large, resize_to_limit: [800, 800]
+      #   end
+      # end
+      # ```
+      #
+      # Valid values are:
+      #
+      # - `:lazily` (default) - Generate the variant on the fly when it's first requested
+      # - `:later` - Generate the variant in a background job after the file is uploaded
+      # - `:immediately` - Generate the variant synchronously when the file is uploaded. The
+      #   attachment is then analyzed immediately too, unless `analyze:` says otherwise.
+      #
+      # `process:` can also be a proc or the name of a method on the record, to decide per
+      # record. It's called with the record when a file is attached, and must return one of
+      # the values above:
+      #
+      # ```
+      # class User < ApplicationRecord
+      #   has_one_attached :avatar do |attachable|
+      #     attachable.variant :thumb, resize_to_limit: [100, 100],
+      #       process: ->(user) { user.public_profile? ? :later : :lazily }
+      #   end
+      # end
+      # ```
+      #
+      # A transformation given as a proc is called with the record each time the variant is
+      # requested or processed, so a variant can depend on the record. Only the top-level
+      # values of the transformations are called; other values, symbols included, are used as is:
+      #
+      # ```
+      # class User < ApplicationRecord
+      #   has_one_attached :avatar do |attachable|
+      #     attachable.variant :cropped, crop: ->(user) { user.crop_area }, format: :webp
+      #   end
+      # end
+      # ```
+      #
       # Note: Active Storage relies on polymorphic associations, which in turn store class names in the database.
       # When renaming classes that use `has_one_attached`, make sure to also update the class names in the
       # `active_storage_attachments.record_type` polymorphic type column of
@@ -271,6 +316,20 @@ module ActiveStorage
       # See `has_one_attached` for available values and details.
       #
       # Any other options are passed to the `photos_attachments` association.
+      #
+      # Declare named variants in a block, and pass the `process:` option to control when
+      # each one is generated:
+      #
+      # ```
+      # class Gallery < ApplicationRecord
+      #   has_many_attached :photos do |attachable|
+      #     attachable.variant :thumb, resize_to_limit: [100, 100], process: :later
+      #   end
+      # end
+      # ```
+      #
+      # See `has_one_attached` for available values and details. A proc or method name
+      # decides for every file attached to the record.
       #
       # Note: Active Storage relies on polymorphic associations, which in turn store class names in the database.
       # When renaming classes that use `has_many`, make sure to also update the class names in the

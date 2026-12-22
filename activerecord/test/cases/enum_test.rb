@@ -4,9 +4,12 @@ require "cases/helper"
 require "models/author"
 require "models/book"
 require "active_support/log_subscriber/test_helper"
+require "active_support/testing/ractors_assertions"
 
 class EnumTest < ActiveRecord::TestCase
   fixtures :books, :authors, :author_addresses
+
+  skip_under_ractor_proxy :test_enum_with_array_arguments_and_string_columns_stores_names_with_insert_all
 
   setup do
     @book = books(:awdr)
@@ -253,15 +256,15 @@ class EnumTest < ActiveRecord::TestCase
   test "enum attribute changed" do
     @book.status = :proposed
     @book.language = :french
-    assert @book.attribute_changed?(:status)
-    assert @book.attribute_changed?(:language)
+    assert_true @book.attribute_changed?(:status)
+    assert_true @book.attribute_changed?(:language)
   end
 
   test "enum attribute changed to" do
     @book.status = :proposed
     @book.language = :french
-    assert @book.attribute_changed?(:status, to: "proposed")
-    assert @book.attribute_changed?(:language, to: "french")
+    assert_true @book.attribute_changed?(:status, to: "proposed")
+    assert_true @book.attribute_changed?(:language, to: "french")
   end
 
   test "enum attribute changed from" do
@@ -269,8 +272,8 @@ class EnumTest < ActiveRecord::TestCase
     old_language = @book.language
     @book.status = :proposed
     @book.language = :french
-    assert @book.attribute_changed?(:status, from: old_status)
-    assert @book.attribute_changed?(:language, from: old_language)
+    assert_true @book.attribute_changed?(:status, from: old_status)
+    assert_true @book.attribute_changed?(:language, from: old_language)
   end
 
   test "enum attribute changed from old status to new status" do
@@ -278,47 +281,262 @@ class EnumTest < ActiveRecord::TestCase
     old_language = @book.language
     @book.status = :proposed
     @book.language = :french
-    assert @book.attribute_changed?(:status, from: old_status, to: "proposed")
-    assert @book.attribute_changed?(:language, from: old_language, to: "french")
+    assert_true @book.attribute_changed?(:status, from: old_status, to: "proposed")
+    assert_true @book.attribute_changed?(:language, from: old_language, to: "french")
   end
 
   test "enum didn't change" do
     old_status = @book.status
     @book.status = old_status
-    assert_not @book.attribute_changed?(:status)
+    assert_false @book.attribute_changed?(:status)
   end
 
   test "persist changes that are dirty" do
     @book.status = :proposed
-    assert @book.attribute_changed?(:status)
+    assert_true @book.attribute_changed?(:status)
     @book.status = :written
-    assert @book.attribute_changed?(:status)
+    assert_true @book.attribute_changed?(:status)
   end
 
   test "reverted changes that are not dirty" do
     old_status = @book.status
     @book.status = :proposed
-    assert @book.attribute_changed?(:status)
+    assert_true @book.attribute_changed?(:status)
     @book.status = old_status
-    assert_not @book.attribute_changed?(:status)
+    assert_false @book.attribute_changed?(:status)
   end
 
   test "reverted changes are not dirty going from nil to value and back" do
     book = Book.create!(nullable_status: nil)
 
     book.nullable_status = :married
-    assert book.attribute_changed?(:nullable_status)
+    assert_true book.attribute_changed?(:nullable_status)
 
     book.nullable_status = nil
-    assert_not book.attribute_changed?(:nullable_status)
+    assert_false book.attribute_changed?(:nullable_status)
   end
 
   test "assign non existing value raises an error" do
     e = assert_raises(ArgumentError) do
       @book.status = :unknown
     end
-    assert_match(/\A'unknown' is not a valid status\./, e.message)
+    assert_match(/\A:unknown is not a valid status\./, e.message)
     assert_match(/"proposed"/, e.message)
+  end
+
+  test "assign non existing value inspects the value in the error message" do
+    assert_raises(ArgumentError, match: /\A"\\e\[31mHello World!\\e\[0m" is not a valid status\./) do
+      @book.status = "\e[31mHello World!\e[0m"
+    end
+  end
+
+  test "enum with array arguments and integer columns stores positions" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      enum :status, [:proposed, :written]
+    end
+
+    book = klass.create!(status: :written)
+
+    assert_equal({ "proposed" => 0, "written" => 1 }, klass.statuses)
+    assert_equal 1, stored_value(book, :status)
+    assert_equal "written", book.reload.status
+  end
+
+  test "enum with array arguments and string columns stores names" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      enum :cover, [:hard, :soft], prefix: true
+    end
+
+    book = klass.create!(cover: :soft)
+
+    assert_equal({ "hard" => "hard", "soft" => "soft" }, klass.covers)
+    assert_equal({ "hard" => "hard", "soft" => "soft" }, klass.defined_enums["cover"])
+    assert_equal "soft", stored_value(book, :cover)
+    assert_equal "soft", book.reload.cover
+    assert_predicate book, :cover_soft?
+    assert_not_predicate book, :cover_hard?
+    assert_equal [book], klass.cover_soft.where(id: book.id).to_a
+    assert_empty klass.not_cover_soft.where(id: book.id)
+
+    book.cover_hard!
+    assert_equal "hard", stored_value(book, :cover)
+  end
+
+  test "enum with array arguments and string columns stores names with insert_all" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      enum :cover, [:hard, :soft]
+    end
+
+    klass.insert_all([{ name: "Inserted", cover: :soft }])
+
+    assert_equal "soft", stored_value(klass.find_by!(name: "Inserted"), :cover)
+  end
+
+  test "enum with array arguments stores positions on other column types" do
+    { boolean_status: [:off, :on], difficulty: [:easy, :hard] }.each do |column, labels|
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "books"
+        enum column, labels
+      end
+
+      assert_equal({ labels[0].to_s => 0, labels[1].to_s => 1 }, klass.defined_enums[column.to_s])
+    end
+  end
+
+  test "enum with array arguments on a decimal column stores positions" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "numeric_data"
+      enum :bank_balance, [:low, :high]
+    end
+
+    record = klass.create!(bank_balance: :high)
+
+    assert_equal({ "low" => 0, "high" => 1 }, klass.bank_balances)
+    assert_equal "high", record.reload.bank_balance
+  end
+
+  test "enum with array arguments on a string column stores positions when enum_array_uses_column_type is false" do
+    ActiveRecord.with(enum_array_uses_column_type: false) do
+      klass = Class.new(ActiveRecord::Base) do
+        def self.name; "Book"; end
+        enum :cover, [:hard, :soft]
+      end
+
+      book = assert_deprecated(/The `cover` enum of Book is declared with an Array on a column that stores strings.*`enum :cover, \{ hard: 0, soft: 1 \}`.*`enum :cover, \{ hard: "hard", soft: "soft" \}`/, ActiveRecord.deprecator) do
+        klass.create!(cover: :soft)
+      end
+
+      assert_equal({ "hard" => 0, "soft" => 1 }, klass.covers)
+      assert_equal "1", stored_value(book, :cover)
+    end
+  end
+
+  test "enum with array arguments on an integer column is not deprecated when enum_array_uses_column_type is false" do
+    ActiveRecord.with(enum_array_uses_column_type: false) do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "books"
+        enum :status, [:proposed, :written]
+      end
+
+      assert_not_deprecated(ActiveRecord.deprecator) do
+        assert_equal 1, klass.create!(status: :written).status_for_database
+      end
+    end
+  end
+
+  test "enum with array arguments doesn't load the schema when declared" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+    end
+    klass.reset_column_information
+
+    assert_no_queries do
+      klass.enum :cover, [:hard, :soft]
+    end
+    assert_not_predicate klass, :schema_loaded?
+
+    assert_equal({ "hard" => "hard", "soft" => "soft" }, klass.covers)
+  end
+
+  test "enum with hash arguments returns its mapping without loading the schema" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+    end
+    klass.reset_column_information
+    klass.enum :cover, { hard: "hard", soft: "soft" }
+
+    assert_equal({ "hard" => "hard", "soft" => "soft" }, klass.covers)
+    assert_not_predicate klass, :schema_loaded?
+  end
+
+  test "enum with array arguments on a string column in a subclass" do
+    parent = Class.new(ActiveRecord::Base) do
+      def self.name; "Book"; end
+      enum :cover, [:hard, :soft], prefix: true
+    end
+    child = Class.new(parent) do
+      def self.name; "Book"; end
+      enum :cover, [:paper, :cloth], prefix: true
+    end
+
+    book = child.create!(cover: :paper)
+
+    assert_equal({ "hard" => "hard", "soft" => "soft" }, parent.covers)
+    assert_equal({ "paper" => "paper", "cloth" => "cloth" }, child.covers)
+    assert_equal "paper", book.reload.cover
+    assert_raises(ArgumentError) { book.cover_soft! }
+    assert_equal "paper", stored_value(book, :cover)
+  end
+
+  test "enum with array arguments on an integer column keeps the methods of a parent's enum in a subclass" do
+    parent = Class.new(ActiveRecord::Base) do
+      def self.name; "Book"; end
+      enum :status, [:proposed, :written]
+    end
+    child = Class.new(parent) do
+      def self.name; "Book"; end
+      enum :status, [:drafted, :uploaded]
+    end
+
+    book = child.create!(status: :uploaded)
+
+    assert_predicate book, :written?
+    assert_includes child.written.where(id: book.id), book
+    book.proposed!
+    assert_equal 0, stored_value(book, :status)
+  end
+
+  test "enum with array arguments on a serialized attribute" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      enum :cover, [:hard, :soft]
+      serialize :cover, coder: JSON
+    end
+
+    assert_equal({ "hard" => "hard", "soft" => "soft" }, klass.covers)
+  end
+
+  test "enum with array arguments doesn't freeze its labels" do
+    labels = [+"hard", +"soft"]
+    Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      enum :cover, labels
+    end
+
+    assert_not labels.any?(&:frozen?)
+  end
+
+  test "enum with array arguments on a string column added to a parent reaches existing subclasses" do
+    parent = Class.new(ActiveRecord::Base) { self.table_name = "books" }
+    child = Class.new(parent)
+    parent.enum :cover, [:hard, :soft]
+
+    assert_equal({ "hard" => "hard", "soft" => "soft" }, child.covers)
+    assert_equal "soft", child.new(cover: :soft).cover
+  end
+
+  test "enum with array arguments on a string column under normalizes" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      enum :cover, [:hard, :soft]
+      normalizes :cover, with: -> cover { cover.strip }
+    end
+
+    assert_equal({ "hard" => "hard", "soft" => "soft" }, klass.covers)
+    assert_equal "soft", klass.new(cover: " soft ").cover
+  end
+
+  test "enum with array arguments on a string column validates its names" do
+    klass = Class.new(ActiveRecord::Base) do
+      def self.name; "Book"; end
+      enum :cover, [:hard, :soft], validate: true
+    end
+
+    assert_predicate klass.new(cover: :soft), :valid?
+    assert_not_predicate klass.new(cover: "paper"), :valid?
   end
 
   test "validation with 'validate: true' option" do
@@ -708,7 +926,7 @@ class EnumTest < ActiveRecord::TestCase
     child = Class.new(parent)
     parent.enum :status, [:proposed, :written]
 
-    assert_same parent.defined_enums["status"], child.defined_enums["status"]
+    assert_equal parent.defined_enums["status"], child.defined_enums["status"]
   end
 
   test "enums added to a parent do not replace a subclass's own enum" do
@@ -1060,6 +1278,16 @@ class EnumTest < ActiveRecord::TestCase
     assert_not_predicate computer, :"Etc/GMT-1?"
   end
 
+  test "enum label conflicting with the method name alias of an earlier label" do
+    e = assert_raises(ArgumentError) do
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "computers"
+        enum :timezone, { "Etc-GMT" => 0, "Etc_GMT" => 1 }
+      end
+    end
+    assert_match(/will generate an instance method "Etc_GMT\?", which is already defined by another enum/, e.message)
+  end
+
   test "deserialize enum value to original hash key" do
     proposed = Struct.new(:to_s).new("proposed")
     written = Struct.new(:to_s).new("written")
@@ -1072,6 +1300,22 @@ class EnumTest < ActiveRecord::TestCase
     assert_equal proposed, book.status
     assert_predicate book, :proposed?
     assert_not_predicate book, :written?
+  end
+
+  test "predicate methods preserve non finite float equality" do
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      enum :rating, { positive: Float::INFINITY, negative: -Float::INFINITY, undefined: Float::NAN }, prefix: true
+    end
+    book = klass.new(rating: :positive)
+    assert_predicate book, :rating_positive?
+    assert_not_predicate book, :rating_negative?
+
+    book.rating = :negative
+    assert_predicate book, :rating_negative?
+
+    book.rating = :undefined
+    assert_not_predicate book, :rating_undefined?
   end
 
   test "serializable? with large number label" do
@@ -1225,4 +1469,60 @@ class EnumTest < ActiveRecord::TestCase
     assert_instance_of ActiveRecord::Enum::EnumType, klass.type_for_attribute(:status)
     assert Ractor.shareable?(klass._default_attributes)
   end
+
+  if RUBY_VERSION >= "4.0"
+    test "pending attribute modifications of a model with enums can be made shareable" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "books"
+        enum :status, [:proposed, :written, :published], validate: true
+      end
+
+      ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+        klass.send(:make_pending_attribute_modifications_shareable)
+      end
+
+      assert Ractor.shareable?(klass.send(:pending_attribute_modifications))
+      assert_instance_of ActiveRecord::Enum::EnumType, klass.type_for_attribute(:status)
+      assert_not_predicate klass.new(status: "unknown"), :valid?
+    end
+  end
+
+  if RUBY_VERSION >= "4.0" && !in_memory_db?
+    class RactorTest < ActiveRecord::TestCase
+      include ActiveSupport::Testing::RactorsAssertions
+      include ActiveSupport::Testing::Isolation
+
+      test "predicate methods in a Ractor" do
+        book = Book.new(status: :written, cover: :soft)
+
+        predicates = on_ractor(book) do |book|
+          [book.proposed?, book.written?, book.hard?, book.soft?]
+        end
+
+        assert_equal [false, true, false, true], predicates
+      end
+
+      test "an enum storing positions on a string column builds its attributes in a Ractor" do
+        ActiveRecord.enum_array_uses_column_type = false
+        klass = Class.new(ActiveRecord::Base) do
+          def self.name; "Book"; end
+          enum :cover, [:hard, :soft], default: :soft
+        end
+        assert_deprecated(ActiveRecord.deprecator) do
+          ActiveSupport::Ractors.with(unshareable_proc_action: :raise) { klass.load_schema }
+        end
+
+        type = on_ractor(klass) { |klass| klass.type_for_attribute(:cover) }
+
+        assert_equal "soft", type.cast(1)
+      end
+    end
+  end
+
+  private
+    def stored_value(record, column)
+      record.class.lease_connection.select_value(
+        "SELECT #{column} FROM #{record.class.quoted_table_name} WHERE id = #{record.id}"
+      )
+    end
 end

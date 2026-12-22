@@ -4,6 +4,164 @@
 
     *Ali Ismayilov*
 
+*   Give each parallel test worker its own directory for Disk services.
+
+    When tests run in parallel processes, each worker uses a subdirectory of the
+    configured root, for example `tmp/storage/worker-0`. Move any uploads made
+    before the fork into `parallelize_setup` so workers can read them.
+
+    *Shouichi Kamiya*
+
+*   Add ability to define named variant transformations dynamically.
+
+    Transformation values given as a `Proc` are called with the record when the variant is generated.
+
+    ```ruby
+    class User < ApplicationRecord
+      has_one_attached :avatar do |attachable|
+        attachable.variant :thumb, resize_to_limit: :thumb_size.to_proc
+        attachable.variant :cropped, crop: ->(user) { user.crop_area }
+      end
+    end
+    ```
+
+    *Carlos Palhares*
+
+*   Only accept `attachment` or `inline` as the disposition of streamed blobs.
+
+    The proxy controllers passed `params[:disposition]` straight into the
+    `Content-Disposition` header, so a request could add its own parameters,
+    such as an extra `filename`. Any other value now falls back to `inline`,
+    as it already does for redirect and Disk service URLs.
+
+    *Richard Desmarais*
+
+*   Fix variants being re-processed on every request when a transformation is given as a Symbol.
+
+    A variation's digest is derived from `Marshal.dump`, which encodes `format: :webp` (as kept
+    in memory for named variants) differently from the `"webp"` the JSON message serializer
+    returns when decoding a signed variation key. The variant was stored under one digest and
+    looked up under another, so it was re-processed on every request. The digest is now taken
+    from the transformations as JSON decodes them, so both forms resolve to the same variant.
+
+    Applications still using the Marshal message serializer (`load_defaults` below 7.1) will
+    reprocess variants with Symbol values in their transformations once.
+
+    Fixes #57302.
+
+    *Hans Canonico*
+
+*   Discard `ActiveStorage::TransformJob` and `ActiveStorage::CreateVariantsJob`
+    when the blob's file is missing.
+
+    Generating a variant or preview of a blob whose file is no longer in the
+    service can never succeed, but the jobs failed and were retried. They now
+    discard on `ActiveStorage::FileNotFoundError`, as `AnalyzeJob` and
+    `MirrorJob` do.
+
+    *Andy Wang*
+
+*   Decide the `:process` option of a variant per record.
+
+    Along with `:immediately`, `:later`, and `:lazily`, `:process` now accepts a proc or the name of
+    a method on the record. Either one is called with the record and returns one of the three modes,
+    so an attachment can be preprocessed for the records that need it and stay lazy for the others.
+
+    ```ruby
+    class User < ApplicationRecord
+      has_one_attached :avatar do |attachable|
+        attachable.variant :thumb, resize_to_limit: [100, 100],
+          process: ->(user) { user.public_profile? ? :later : :lazily }
+      end
+    end
+    ```
+
+    *Chedli Bourguiba*
+
+*   Store blobs composed with `ActiveStorage::Blob.compose` on the service of the given blobs.
+
+    `compose` looked for the files on the default service, so it raised for blobs
+    stored on another service and left a saved blob without a file.
+
+    *Andy Wang*
+
+*   Dispatch `direct-upload:success` with `blob` and `hiddenInput`
+
+    The `direct-upload:success` event is dispatched before `direct-upload:end`.
+    The `blob` is the response from `ActiveStorage::DirectUploadsController#create`.
+    The `hiddenInput` is the `<input type="hidden">` element created by the upload.
+
+    *Sean Doyle*
+
+*   Add load hooks for all Active Storage job classes.
+
+    Applications can now use the lazy load hook system to extend Active Storage
+    jobs without eager loading them, e.g. to register additional retry or
+    discard handlers:
+
+    ```ruby
+    ActiveSupport.on_load(:active_storage_create_variants_job) do
+      discard_on Vips::Error
+    end
+    ```
+
+    *Chedli Bourguiba*
+
+*   Return 404 from the representation controllers when the original file is missing.
+
+    Generating a variant or preview downloads the original. When the file was
+    gone from the service, the redirect and proxy controllers raised
+    `ActiveStorage::FileNotFoundError` and answered 500. They now answer 404 with
+    `Cache-Control: no-store`, as blob streaming already does.
+
+    *Yaroslav Shmarov*
+
+*   Enqueue `ActiveStorage::AnalyzeJob` once when the same blob object is attached to several records in one commit.
+
+    Each attachment's commit callback saw the blob as unanalyzed and enqueued its own job.
+
+    *Andrew Fader*
+
+*   Discard `ActiveStorage::AnalyzeJob` when the blob's file is missing.
+
+    Analysis of a blob whose file is no longer in the service can never
+    succeed, but the job retried it. `AnalyzeJob` now discards on
+    `ActiveStorage::FileNotFoundError`, as `MirrorJob` does.
+
+    `S3Service` now raises `ActiveStorage::FileNotFoundError` from a streaming
+    download whose object is deleted after the download starts, instead of
+    `Aws::S3::Errors::NoSuchKey` or `Aws::S3::Errors::NotFound`.
+
+    *Yaroslav Shmarov*
+
+*   Keep named elements on the page from breaking Active Storage direct uploads.
+
+    A named element such as `<img name="head">` on the page, or an
+    `<input name="disabled">` inside a form, shadowed the `document` and form
+    properties that the direct upload JavaScript reads, so uploads could fail or
+    form inputs could stay disabled.
+
+    *Gannon McGibbon*
+
+*   Fix subclasses missing `has_one_attached` and `has_many_attached` attachments added to their parent class later.
+
+    A subclass that had already declared an attachment of its own did not see
+    attachments declared on its parent afterwards, so attaching a file to them
+    on the subclass raised `NoMethodError` and their options were ignored.
+
+    *Carlos Daniel Pohlod*
+
+*   Save the blob before writing its file in `ActiveStorage::Blob.compose`.
+
+    `compose` wrote the composed file to the service and then saved the blob.
+    If the save failed, the file stayed in the service with no blob referring
+    to it, and a custom `key` already used by another blob replaced that
+    blob's file. The blob is now saved first, as in `create_and_upload!`, and
+    nothing is written if the save fails. If the write fails, the saved blob
+    remains, as it does when an upload fails.
+
+    *Gannon McGibbon*
+
 *   Prevent caches from storing errors from Active Storage proxy downloads.
 
     A cache could store a 404 before an upload completed and continue to serve

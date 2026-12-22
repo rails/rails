@@ -2,6 +2,7 @@
 
 require "securerandom"
 require "openssl"
+require "active_support/core_ext/object/blank"
 
 module Digest
   module UUID

@@ -82,8 +82,9 @@ module ActiveRecord
         # Proxy work to the main ractor. A worker's block may only capture shareable objects.
         def main_operation(connection_pool: nil, &block)
           operation = ActiveSupport::Ractors.shareable_proc(self: Proxy, &block)
+          deadline = ActiveSupport::Ractors.make_shareable(ActiveSupport.deadline, copy: true)
           outcome = ActiveSupport::Ractors.on_main do
-            Proxy.capture_transport_errors { operation.call }
+            Proxy.capture_transport_errors { ActiveSupport.with_deadline(deadline, &operation) }
           end
           raise outcome.exception(connection_pool: connection_pool) if outcome.is_a?(ErrorResponse)
           outcome

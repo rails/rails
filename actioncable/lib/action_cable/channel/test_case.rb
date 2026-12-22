@@ -249,6 +249,41 @@ module ActionCable
           subscription.perform_action(data.stringify_keys.merge("action" => action.to_s))
         end
 
+        # Delivers `message` to the subscription under test as if it had been
+        # broadcast to one of its streams.
+        #
+        # The message is encoded with `coder`, as `ActionCable.server.broadcast`
+        # does, and passed to the handler `stream_from` or `stream_for` built for
+        # the stream, so their block, callback, and coder run, and so does an
+        # override of the channel's `stream_handler`. Without a block or callback,
+        # the message is transmitted to the subscriber:
+        #
+        #     def test_relays_messages_from_the_room
+        #       subscribe room_number: 1
+        #
+        #       deliver_broadcast "chat_1", { text: "Hello, Rails!" }
+        #
+        #       assert_equal({ "text" => "Hello, Rails!" }, transmissions.last)
+        #     end
+        #
+        # Pass the object given to `stream_for` instead of a stream name to deliver
+        # to its stream. Pass the `coder` the application broadcasts with, or `nil`
+        # for a message broadcast already encoded.
+        #
+        # The message isn't broadcast, so `assert_broadcasts` and the other
+        # broadcast assertions don't see it.
+        #
+        # NOTE: Must be subscribed and streaming from the stream.
+        def deliver_broadcast(stream_or_object, message, coder: ActiveSupport::JSON)
+          check_subscribed!
+
+          broadcasting = String(broadcasting_for(stream_or_object))
+          raise "Stream #{broadcasting} has not been started" unless subscription.stream_names.include?(broadcasting)
+
+          payload = coder ? coder.encode(message) : message
+          testserver.streams[broadcasting].dup.each { |handler| handler.call(payload) }
+        end
+
         # Returns messages transmitted into channel
         def transmissions
           # Return only directly sent message (via #transmit)

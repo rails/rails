@@ -338,8 +338,8 @@ module ActionView
         tag("link", {
           rel: "icon",
           type: "image/x-icon",
-          href: path_to_image(source, skip_pipeline: options.delete(:skip_pipeline))
-        }.merge!(options.symbolize_keys))
+          href: path_to_image(source, skip_pipeline: options[:skip_pipeline])
+        }.merge!(options.except(:skip_pipeline).symbolize_keys))
       end
 
       # Returns a link tag that browsers can use to preload the `source`.
@@ -380,6 +380,7 @@ module ActionView
       # ```
       #
       def preload_link_tag(source, options = {})
+        options = options.dup
         href = path_to_asset(source, skip_pipeline: options.delete(:skip_pipeline))
         extname = File.extname(source).downcase.delete(".")
         mime_type = options.delete(:type) || Template::Types[extname]&.to_s

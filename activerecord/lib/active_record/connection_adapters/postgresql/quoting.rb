@@ -186,9 +186,22 @@ module ActiveRecord
           end
         end
 
-        # TODO: Make this method private after we release 8.1.
         def lookup_cast_type(sql_type) # :nodoc:
-          super(query_value("SELECT #{quote(sql_type)}::regtype::oid").to_i)
+          oid = query_value("SELECT #{quote(sql_type)}::regtype::oid").to_i
+          load_additional_types([oid]) unless type_map.key?(oid)
+          super(oid)
+        end
+
+        # The column's type without its modifier, and the widest integer type
+        # where it is one: a key its column has no room for matches no row,
+        # where casting it to the column's own size would cut it short.
+        def values_table_cast_type(sql_type) # :nodoc:
+          sql_type = sql_type.sub(/
+            \A(?!(?:character|bit)\()  # the parentheses of those two are the type
+            [^(]*\K\([^)]*\)           # the modifier
+          /x, "")
+
+          /\A(?:small|big)?int(?:eger)?\z/.match?(sql_type) ? "bigint" : sql_type
         end
 
         def type_casted_binds(binds) # :nodoc:
@@ -231,6 +244,8 @@ module ActiveRecord
           def type_cast_array(values)
             case values
             when ::Array then values.map { |item| type_cast_array(item) }
+            # An array is always sent as text, so its binary elements are too.
+            when Type::Binary::Data then "\\x#{values.hex}"
             else type_cast(values)
             end
           end

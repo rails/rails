@@ -8,6 +8,8 @@ module ActiveSupport
     #
     # The values compared should be of fixed length, such as strings that have
     # already been processed by HMAC. Raises in case of length mismatch.
+    #
+    #: (String, String) -> bool
     def fixed_length_secure_compare(a, b)
       OpenSSL.fixed_length_secure_compare(a, b)
     end
@@ -19,6 +21,8 @@ module ActiveSupport
     # a secret compared via secure_compare, it is possible to determine
     # the secret length. This should be considered when using secure_compare
     # to compare weak, short secrets to user input.
+    #
+    #: (String, String) -> bool
     def secure_compare(a, b)
       a.bytesize == b.bytesize && fixed_length_secure_compare(a, b)
     end

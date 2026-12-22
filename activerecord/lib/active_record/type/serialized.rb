@@ -70,6 +70,17 @@ module ActiveRecord
         true
       end
 
+      def ==(other)
+        self.class == other.class &&
+          subtype == other.subtype &&
+          coder == other.coder
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, subtype, coder].hash
+      end
+
       def freezable? # :nodoc:
         false
       end

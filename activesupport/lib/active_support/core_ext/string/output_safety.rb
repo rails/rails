@@ -32,6 +32,7 @@ module ActiveSupport # :nodoc:
 
     # Raised when ActiveSupport::SafeBuffer#safe_concat is called on unsafe buffers.
     class SafeConcatError < StandardError
+      #: () -> void
       def initialize
         super "Could not concatenate to the buffer because it is not HTML safe."
       end
@@ -69,6 +70,7 @@ module ActiveSupport # :nodoc:
       original_concat(value)
     end
 
+    #: (?String) -> void
     def initialize(_str = "")
       super
     end

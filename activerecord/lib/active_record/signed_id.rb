@@ -8,26 +8,6 @@ module ActiveRecord
 
     included do
       class_attribute :_signed_id_verifier, instance_accessor: false, instance_predicate: false
-
-      ##
-      # :singleton-method:
-      # Set the secret used for the signed id verifier instance when using Active Record outside of \Rails.
-      # Within \Rails, this is automatically set using the \Rails application key generator.
-      class_attribute :signed_id_verifier_secret, instance_writer: false
-      module DeprecateSignedIdVerifierSecret
-        def signed_id_verifier_secret=(secret)
-          ActiveRecord.deprecator.warn(<<~MSG)
-            ActiveRecord::Base.signed_id_verifier_secret is deprecated and will be removed in Rails 8.2.
-
-            If the secret is model-specific, set Model.signed_id_verifier instead.
-
-            Otherwise, configure Rails.application.message_verifiers (or ActiveRecord.message_verifiers) with the secret.
-          MSG
-
-          super
-        end
-      end
-      singleton_class.prepend DeprecateSignedIdVerifierSecret
     end
 
     module RelationMethods # :nodoc:
@@ -99,37 +79,20 @@ module ActiveRecord
       end
 
       def signed_id_verifier
-        if signed_id_verifier_secret
-          @signed_id_verifier ||= begin
-            secret = signed_id_verifier_secret
-            secret = secret.call if secret.respond_to?(:call)
+        return _signed_id_verifier if _signed_id_verifier
 
-            if secret.nil?
-              raise ArgumentError, "You must set ActiveRecord::Base.signed_id_verifier_secret to use signed IDs"
-            end
-
-            ActiveSupport::MessageVerifier.new secret, digest: "SHA256", serializer: JSON, url_safe: true
-          end
-        else
-          return _signed_id_verifier if _signed_id_verifier
-
-          if ActiveRecord.message_verifiers.nil?
-            raise "You must set ActiveRecord.message_verifiers to use signed IDs"
-          end
-
-          ActiveRecord.message_verifiers["active_record/signed_id"]
+        if ActiveRecord.message_verifiers.nil?
+          raise "You must set ActiveRecord.message_verifiers to use signed IDs"
         end
+
+        ActiveRecord.message_verifiers["active_record/signed_id"]
       end
 
       # Allows you to pass in a custom verifier used for the signed ids. This also allows you to use different
       # verifiers for different classes. This is also helpful if you need to rotate keys, as you can prepare
       # your custom verifier for that in advance. See ActiveSupport::MessageVerifier for details.
       def signed_id_verifier=(verifier)
-        if signed_id_verifier_secret
-          @signed_id_verifier = verifier
-        else
-          self._signed_id_verifier = verifier
-        end
+        self._signed_id_verifier = verifier
       end
 
       # :nodoc:

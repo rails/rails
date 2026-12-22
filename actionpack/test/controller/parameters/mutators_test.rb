@@ -132,6 +132,52 @@ class ParametersMutatorsTest < ActiveSupport::TestCase
     assert_equal @params.to_hash, expected_hash
   end
 
+  test "deep_transform_keys! keeps all values when a new key matches a key that is not transformed yet" do
+    swap = { "a" => "b", "b" => "a" }
+    params = ActionController::Parameters.new(a: 1, b: 2, nested: { a: 3, b: 4 }, list: [{ a: 5, b: 6 }])
+    params.deep_transform_keys! { |key| swap.fetch(key, key) }
+
+    expected_hash = { "b" => 1, "a" => 2, "nested" => { "b" => 3, "a" => 4 }, "list" => [{ "b" => 5, "a" => 6 }] }
+    assert_equal expected_hash, params.to_unsafe_h
+  end
+
+  test "deep_transform_keys! keeps all values of nested parameters that were already accessed" do
+    swap = { "a" => "b", "b" => "a" }
+    params = ActionController::Parameters.new(nested: { a: 1, b: 2 }, list: [{ a: 3, b: 4 }])
+    params[:nested]
+    params[:list]
+    params.deep_transform_keys! { |key| swap.fetch(key, key) }
+
+    expected_hash = { "nested" => { "b" => 1, "a" => 2 }, "list" => [{ "b" => 3, "a" => 4 }] }
+    assert_equal expected_hash, params.to_unsafe_h
+  end
+
+  test "deep_transform_keys! keeps the last value when several keys become the same key" do
+    params = ActionController::Parameters.new(userRole: "member", user_role: "admin", nested: { userRole: "member", user_role: "admin" })
+    expected_hash = { "user_role" => "admin", "nested" => { "user_role" => "admin" } }
+
+    assert_equal expected_hash, params.deep_transform_keys(&:underscore).to_unsafe_h
+    assert_equal expected_hash, params.deep_transform_keys!(&:underscore).to_unsafe_h
+  end
+
+  test "deep_transform_keys! doesn't change the hash the parameters were created from" do
+    request_parameters = { fooBar: { innerKey: 1 }, itemList: [{ itemName: "x" }] }.with_indifferent_access
+    params = ActionController::Parameters.new(request_parameters)
+    params.deep_transform_keys!(&:underscore)
+
+    assert_equal({ "foo_bar" => { "inner_key" => 1 }, "item_list" => [{ "item_name" => "x" }] }, params.to_unsafe_h)
+    assert_equal({ "fooBar" => { "innerKey" => 1 }, "itemList" => [{ "itemName" => "x" }] }, request_parameters)
+  end
+
+  test "deep_transform_keys! doesn't change a copy of the parameters" do
+    params = ActionController::Parameters.new(fooBar: { innerKey: 1 }, itemList: [{ itemName: "x" }])
+    copy = params.dup
+    params.deep_transform_keys!(&:underscore)
+
+    assert_equal({ "foo_bar" => { "inner_key" => 1 }, "item_list" => [{ "item_name" => "x" }] }, params.to_unsafe_h)
+    assert_equal({ "fooBar" => { "innerKey" => 1 }, "itemList" => [{ "itemName" => "x" }] }, copy.to_unsafe_h)
+  end
+
   test "deep_transform_keys transforms nested keys" do
     original_hash = @params.to_unsafe_h
     @params.permit!
@@ -162,6 +208,24 @@ class ParametersMutatorsTest < ActiveSupport::TestCase
 
     expected_hash = { "person" => { "age" => "32", "name" => { "first" => "DAVID", "last" => "HEINEMEIER HANSSON" }, "addresses" => [{ "city" => "CHICAGO", "state" => "ILLINOIS" }] } }
     assert_equal expected_hash, @params.to_hash
+  end
+
+  test "deep_transform_values! doesn't change the hash the parameters were created from" do
+    request_parameters = { person: { name: "david" }, list: [{ name: "x" }] }.with_indifferent_access
+    params = ActionController::Parameters.new(request_parameters)
+    params.deep_transform_values!(&:upcase)
+
+    assert_equal({ "person" => { "name" => "DAVID" }, "list" => [{ "name" => "X" }] }, params.to_unsafe_h)
+    assert_equal({ "person" => { "name" => "david" }, "list" => [{ "name" => "x" }] }, request_parameters)
+  end
+
+  test "deep_transform_values! doesn't change a copy of the parameters" do
+    params = ActionController::Parameters.new(person: { name: "david" }, list: [{ name: "x" }])
+    copy = params.dup
+    params.deep_transform_values!(&:upcase)
+
+    assert_equal({ "person" => { "name" => "DAVID" }, "list" => [{ "name" => "X" }] }, params.to_unsafe_h)
+    assert_equal({ "person" => { "name" => "david" }, "list" => [{ "name" => "x" }] }, copy.to_unsafe_h)
   end
 
   test "deep_transform_values transforms nested values" do

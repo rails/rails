@@ -9,7 +9,7 @@ module ActiveRecord
 
       def initialize(owner, reflection)
         super
-        @through_records = {}.compare_by_identity
+        @through_records = nil
       end
 
       def concat(*records)
@@ -25,7 +25,7 @@ module ActiveRecord
       def insert_record(record, validate = true, raise = false)
         ensure_not_nested
 
-        if record.new_record? || record.has_changes_to_save?
+        if record.changed_for_autosave?
           return unless super
         end
 
@@ -55,6 +55,7 @@ module ActiveRecord
         # However, after insert_record has been called, the cache is cleared in
         # order to allow multiple instances of the same record in an association.
         def build_through_record(record)
+          @through_records ||= {}.compare_by_identity
           @through_records[record] ||= begin
             ensure_mutable
 
@@ -85,7 +86,7 @@ module ActiveRecord
             association.save!
           end
         ensure
-          @through_records.delete(record)
+          @through_records&.delete(record)
         end
 
         def build_record(attributes)
@@ -234,7 +235,7 @@ module ActiveRecord
               end
             end
 
-            @through_records.delete(record)
+            @through_records&.delete(record)
           end
         end
 

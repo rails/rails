@@ -184,9 +184,11 @@ module AbstractController
       response_body
     end
 
-    # Returns true if the given controller is capable of rendering a path. A
-    # subclass of `AbstractController::Base` may return false. An Email controller
+    # Returns `true` if the given controller is capable of rendering a path. A
+    # subclass of `AbstractController::Base` may return `false`. An Email controller
     # for example does not support paths, only full URLs.
+    #
+    #: () -> bool
     def self.supports_path?
       true
     end

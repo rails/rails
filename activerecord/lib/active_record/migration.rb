@@ -195,10 +195,10 @@ module ActiveRecord
   end
 
   class NoEnvironmentInSchemaError < MigrationError # :nodoc:
-    def initialize
+    def initialize(environment: nil)
       msg = "Environment data not found in the schema. To resolve this issue, run: \n\n        bin/rails db:environment:set"
       if defined?(Rails.env)
-        super("#{msg} RAILS_ENV=#{::Rails.env}")
+        super("#{msg} RAILS_ENV=#{environment || ::Rails.env}")
       else
         super(msg)
       end
@@ -215,13 +215,14 @@ module ActiveRecord
   end
 
   class EnvironmentMismatchError < ActiveRecordError
+    #: (?current: String?, ?stored: String?) -> void
     def initialize(current: nil, stored: nil)
       msg = +"You are attempting to modify a database that was last run in `#{ stored }` environment.\n"
       msg << "You are running in `#{ current }` environment. "
       msg << "If you are sure you want to continue, first set the environment using:\n\n"
       msg << "        bin/rails db:environment:set"
       if defined?(Rails.env)
-        super("#{msg} RAILS_ENV=#{::Rails.env}\n\n")
+        super("#{msg} RAILS_ENV=#{current || ::Rails.env}\n\n")
       else
         super("#{msg}\n\n")
       end
@@ -827,6 +828,7 @@ module ActiveRecord
     cattr_accessor :verbose
     attr_accessor :name, :version
 
+    #: (?String?, ?Integer?) -> void
     def initialize(name = self.class.name, version = nil)
       @name       = name
       @version    = version
@@ -1238,7 +1240,7 @@ module ActiveRecord
       end
 
       def load_migration
-        Object.send(:remove_const, name) rescue nil
+        Object.send(:remove_const, name) if Object.const_defined?(name, false)
 
         load(File.expand_path(filename))
         name.constantize.new(name, version)
@@ -1257,6 +1259,7 @@ module ActiveRecord
   class MigrationContext
     attr_reader :migrations_paths, :schema_migration, :internal_metadata
 
+    #: (String | Pathname | Array[String | Pathname], ?(ActiveRecord::SchemaMigration | ActiveRecord::SchemaMigration::NullSchemaMigration)?, ?(ActiveRecord::InternalMetadata | ActiveRecord::InternalMetadata::NullInternalMetadata)?) -> void
     def initialize(migrations_paths, schema_migration = nil, internal_metadata = nil)
       @migrations_paths = migrations_paths
       @schema_migration = schema_migration || SchemaMigration.new(connection_pool)

@@ -11,7 +11,7 @@ export class AttachmentUpload {
 
   start() {
     return new Promise((resolve, reject) => {
-      this.directUpload.create((error, attributes) => this.directUploadDidComplete(error, attributes, resolve, reject))
+      this.directUpload.create((error, blob) => this.directUploadDidComplete(error, blob, resolve, reject))
       this.dispatch("start")
     })
   }
@@ -77,15 +77,22 @@ export class AttachmentUpload {
     }
   }
 
-  directUploadDidComplete(error, attributes, resolve, reject) {
+  directUploadDidComplete(error, blob, resolve, reject) {
     if (error) {
       this.dispatchError(error, reject)
     } else {
-      resolve({
-        sgid: attributes.attachable_sgid,
-        url: this.createBlobUrl(attributes.signed_id, attributes.filename)
-      })
+      const attributes = {
+        sgid: blob.attachable_sgid,
+        url: this.createBlobUrl(blob.signed_id, blob.filename)
+      }
+
+      if (this.attachment && typeof this.attachment.setAttributes === "function") {
+        this.attachment.setAttributes(attributes)
+      }
+
+      this.dispatch("success", { blob, hiddenInput: this.hiddenInput })
       this.dispatch("end")
+      resolve(attributes)
     }
   }
 
@@ -107,6 +114,10 @@ export class AttachmentUpload {
     if (!event.defaultPrevented) {
       reject(error)
     }
+  }
+
+  get hiddenInput() {
+    return this.element.inputElement
   }
 
   get directUploadUrl() {

@@ -97,6 +97,7 @@ module ActionView
   class FileSystemResolver < Resolver
     attr_reader :path
 
+    #: (String | Pathname) -> void
     def initialize(path)
       raise ArgumentError, "path already is a Resolver class" if path.is_a?(Resolver)
       @unbound_templates = Concurrent::Map.new

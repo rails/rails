@@ -13,7 +13,30 @@ module ActiveRecord
 
       module ClassMethods # :nodoc:
         private
+          #: (String, owner: ActiveSupport::CodeGenerator, ?as: String) -> void
           def define_method_attribute=(canonical_name, owner:, as: canonical_name)
+            slot = attributes_builder.indexes[canonical_name]
+
+            if slot && in_attribute_method_layout?(canonical_name, slot)
+              define_attribute_writer_by_slot(slot, owner: owner, as: as)
+            else
+              define_attribute_writer_by_name(canonical_name, owner: owner, as: as)
+            end
+          end
+
+          #: (Integer, owner: ActiveSupport::CodeGenerator, as: String) -> void
+          def define_attribute_writer_by_slot(slot, owner:, as:)
+            owner.define_cached_method("_slot_#{slot}=", as: "#{as}=", namespace: :active_record_slot_write) do |batch|
+              batch <<
+                "def _slot_#{slot}=(value)" <<
+                "  @attributes.write_from_user(self.class.attribute_names_by_slot[#{slot}], value)" <<
+                "end"
+            end
+            remember_slot_methods_to_switch_by_name_later(as)
+          end
+
+          #: (String, owner: ActiveSupport::CodeGenerator, as: String) -> void
+          def define_attribute_writer_by_name(canonical_name, owner:, as:)
             ActiveModel::AttributeMethods::AttrNames.define_attribute_accessor_method(
               canonical_name, writer: true,
             ) do |temp_method_name, attr_name_expr|
@@ -40,7 +63,7 @@ module ActiveRecord
           if @primary_key != "id"
             ActiveRecord.deprecator.warn(<<-MSG.squish)
               Using write_attribute(:id, value) to write the primary key value is deprecated
-              and will be removed in Rails 9.0. Use #id= instead.
+              and will be removed in Rails 8.3. Use #id= instead.
             MSG
           end
           @attributes.write_from_user(@primary_key, value)

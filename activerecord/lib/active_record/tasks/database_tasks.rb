@@ -61,6 +61,21 @@ module ActiveRecord
       # It can be used as a string/array (the typical case) or a hash (when you use multiple adapters)
       mattr_accessor :structure_load_flags, instance_accessor: false
 
+      ##
+      # :singleton-method:
+      # The command-line client that db:schema:dump and db:schema:load run for a MySQL or
+      # MariaDB database when the schema format is `:sql`.
+      #
+      # By default the dump runs `mariadb-dump` when it is on the `PATH` and `mysqldump`
+      # otherwise, and the load runs `mariadb` when it is on the `PATH` and `mysql` otherwise.
+      # Set it to `:mysql` to always run `mysqldump` and `mysql`, or to `:mariadb` to always
+      # run `mariadb-dump` and `mariadb`.
+      #
+      # ```
+      # ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client = :mysql
+      # ```
+      mattr_accessor :mysql_structure_client, instance_accessor: false
+
       extend self
 
       attr_writer :db_dir, :migrations_paths, :fixtures_path, :root, :env, :seed_loader
@@ -72,7 +87,28 @@ module ActiveRecord
         return if ENV["DISABLE_DATABASE_ENVIRONMENT_CHECK"]
 
         configs_for(env_name: environment).each do |db_config|
-          database_adapter_for(db_config).check_current_protected_environment!(db_config, migration_class)
+          check_protected_database!(db_config)
+        end
+      end
+
+      def check_additional_protected_environments!(scope, name: nil) # :nodoc:
+        return if ENV["DISABLE_DATABASE_ENVIRONMENT_CHECK"]
+
+        configs = case scope
+        when :current
+          enum_for(:each_current_configuration, env)
+        when :local
+          enum_for(:each_local_configuration, warn: false)
+        when :test
+          Array(configs_for(env_name: "test", name: name))
+        end
+
+        configs.each do |db_config|
+          # The db:check_protected_environments prerequisite already checked the current environment.
+          next if db_config.env_name == env
+          next if block_given? && !yield(db_config)
+
+          check_protected_database!(db_config, expected_environment: db_config.env_name)
         end
       end
 
@@ -635,16 +671,20 @@ module ActiveRecord
           environments.each(&block)
         end
 
-        def each_local_configuration
+        def each_local_configuration(warn: true)
           configs_for.each do |db_config|
             next unless db_config.database
 
             if local_database?(db_config)
               yield db_config
-            else
+            elsif warn
               $stderr.puts "This task only modifies local databases. #{db_config.database} is on a remote host."
             end
           end
+        end
+
+        def check_protected_database!(db_config, **options)
+          database_adapter_for(db_config).check_current_protected_environment!(db_config, migration_class, **options)
         end
 
         def local_database?(db_config)

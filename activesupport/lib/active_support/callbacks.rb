@@ -613,6 +613,9 @@ module ActiveSupport
       class CallbackChain # :nodoc:
         include Enumerable
 
+        MUTEX = Mutex.new
+        private_constant :MUTEX
+
         attr_reader :name, :config
 
         def initialize(name, config)
@@ -624,8 +627,7 @@ module ActiveSupport
           @config[:terminator] = Ractors.try_shareable_proc(@config[:terminator]) if @config[:terminator].is_a?(Proc)
           @chain = []
           @all_callbacks = nil
-          @single_callbacks = {}
-          @mutex = Mutex.new
+          @single_callbacks = nil
         end
 
         def each(&block); @chain.each(&block); end
@@ -634,40 +636,39 @@ module ActiveSupport
 
         def insert(index, o)
           @all_callbacks = nil
-          @single_callbacks.clear
+          @single_callbacks = nil
           @chain.insert(index, o)
         end
 
         def delete(o)
           @all_callbacks = nil
-          @single_callbacks.clear
+          @single_callbacks = nil
           @chain.delete(o)
         end
 
         def clear
           @all_callbacks = nil
-          @single_callbacks.clear
+          @single_callbacks = nil
           @chain.clear
           self
         end
 
         def initialize_copy(other)
           @all_callbacks = nil
-          @single_callbacks = {}
+          @single_callbacks = nil
           @chain     = other.chain.dup
-          @mutex     = Mutex.new
         end
 
         def compile(type)
           if frozen?
             type.nil? ? (@all_callbacks || compile_sequence(nil)) : (@single_callbacks[type] || compile_sequence(type))
           elsif type.nil?
-            @all_callbacks || @mutex.synchronize do
+            @all_callbacks || MUTEX.synchronize do
               @all_callbacks ||= compile_sequence(nil)
             end
           else
-            @single_callbacks[type] || @mutex.synchronize do
-              @single_callbacks[type] ||= compile_sequence(type)
+            @single_callbacks&.[](type) || MUTEX.synchronize do
+              (@single_callbacks ||= {})[type] ||= compile_sequence(type)
             end
           end
         end
@@ -689,7 +690,6 @@ module ActiveSupport
           @chain.freeze
           @config.freeze
           @single_callbacks.freeze
-          @mutex = nil
           super
         end
 
@@ -706,21 +706,21 @@ module ActiveSupport
 
           def append_one(callback)
             @all_callbacks = nil
-            @single_callbacks.clear
+            @single_callbacks = nil
             remove_duplicates(callback)
             @chain.push(callback)
           end
 
           def prepend_one(callback)
             @all_callbacks = nil
-            @single_callbacks.clear
+            @single_callbacks = nil
             remove_duplicates(callback)
             @chain.unshift(callback)
           end
 
           def remove_duplicates(callback)
             @all_callbacks = nil
-            @single_callbacks.clear
+            @single_callbacks = nil
             @chain.delete_if { |c| callback.duplicates?(c) }
           end
 

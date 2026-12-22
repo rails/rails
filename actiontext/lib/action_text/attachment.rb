@@ -64,6 +64,7 @@ module ActionText
     delegate :to_param, to: :attachable
     delegate_missing_to :attachable
 
+    #: (Nokogiri::XML::Element, top) -> void
     def initialize(node, attachable)
       @node = node
       @attachable = attachable

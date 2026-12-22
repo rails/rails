@@ -312,6 +312,36 @@ class ActiveRecord::Relation
       assert_equal expected, h
     end
 
+    test "to_h for a table skips equalities on expressions" do
+      where_clause = WhereClause.new([table["name"].lower.eq("sean"), table["id"].eq(1)])
+
+      assert_equal({ "id" => 1 }, where_clause.to_h(table.name))
+    end
+
+    test "references_other_tables?" do
+      other_table = Arel::Table.new(name: "other")
+
+      assert_not WhereClause.empty.references_other_tables?(table)
+      assert_not WhereClause.new([""]).references_other_tables?(table)
+      assert_not WhereClause.new([table["id"].eq(bind_param(1))]).references_other_tables?(table)
+      assert WhereClause.new([other_table["id"].eq(bind_param(1))]).references_other_tables?(table)
+      assert WhereClause.new([table["id"].eq(bind_param(1)), Arel.sql("other.id = 1")]).references_other_tables?(table)
+    end
+
+    test "partition_by_table" do
+      own = table["id"].eq(bind_param(1))
+      other = Arel::Table.new(name: "other")["id"].eq(bind_param(2))
+
+      where_clause = WhereClause.new([own])
+      own_clause, others_clause = where_clause.partition_by_table(table)
+      assert_same where_clause, own_clause
+      assert_same WhereClause.empty, others_clause
+
+      own_clause, others_clause = WhereClause.new([own, other]).partition_by_table(table)
+      assert_equal WhereClause.new([own]), own_clause
+      assert_equal WhereClause.new([other]), others_clause
+    end
+
     private
       def table
         Arel::Table.new(name: "table")

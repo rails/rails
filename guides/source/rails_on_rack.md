@@ -186,9 +186,9 @@ use Rack::Runtime
 use Rack::MethodOverride
 use ActionDispatch::RequestId
 use ActionDispatch::RemoteIp
+use ActionDispatch::ShowExceptions
 use Propshaft::QuietAssets
 use Rails::Rack::Logger
-use ActionDispatch::ShowExceptions
 use WebConsole::Middleware
 use ActionDispatch::DebugExceptions
 use ActionDispatch::ActionableExceptions

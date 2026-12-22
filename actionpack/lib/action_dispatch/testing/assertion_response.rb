@@ -17,6 +17,8 @@ module ActionDispatch
     # Accepts a specific response status code as an Integer (404) or String ('404')
     # or a response status range as a Symbol pseudo-code (:success, indicating any
     # 200-299 status code).
+    #
+    #: (Integer | String | Symbol) -> void
     def initialize(code_or_name)
       if code_or_name.is_a?(Symbol)
         @name = code_or_name

@@ -27,6 +27,8 @@ module ActiveRecord
       end
 
       def merge(other)
+        return EMPTY if EMPTY.equal?(self) && EMPTY.equal?(other)
+
         predicates = empty? ? self.predicates : except_predicates(other.extract_attributes)
 
         WhereClause.new(predicates | other.predicates)
@@ -57,7 +59,7 @@ module ActiveRecord
 
       def to_h(table_name = nil, equality_only: false)
         equalities(predicates, equality_only).each_with_object({}) do |node, hash|
-          next if table_name&.!= node.left.relation.name
+          next if table_name&.!= node.left.try(:relation)&.name
           name = node.left.name.to_s
           value = extract_node_value(node.right)
           hash[name] = value
@@ -111,6 +113,19 @@ module ActiveRecord
         end
       end
 
+      def references_other_tables?(table)
+        predicates.any? { |node| predicate_references_other_table?(node, table) }
+      end
+
+      # Splits into the predicates only on `table` and the others, such as the
+      # ones on other tables or SQL strings.
+      def partition_by_table(table)
+        return [self, WhereClause.empty] unless references_other_tables?(table)
+
+        others, own = predicates.partition { |node| predicate_references_other_table?(node, table) }
+        [WhereClause.new(own), WhereClause.new(others)]
+      end
+
       def extract_attributes
         attrs = []
         each_attributes { |attr, _| attrs << attr }
@@ -121,6 +136,10 @@ module ActiveRecord
         attr_reader :predicates
 
       private
+        def predicate_references_other_table?(node, table)
+          !node.eql?("") && !Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+        end
+
         def each_attributes
           predicates.each do |node|
             attr = extract_attribute(node) || begin

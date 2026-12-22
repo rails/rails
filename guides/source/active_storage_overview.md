@@ -960,6 +960,50 @@ can use the `process: :later` option (with both `has_one_attached` and
 `has_many_attached`) to specify that Rails should generate them ahead of time
 (and not lazily).
 
+When only some of your records need their variants ahead of time, `process` also
+accepts a proc or the name of a method on the record. Either one is called with
+the record when a file is attached, and must return `:lazily`, `:later`, or
+`:immediately`. With `has_many_attached`, it decides for every file attached to
+that record:
+
+```ruby
+class User < ApplicationRecord
+  has_one_attached :profile_photo do |attachable|
+    attachable.variant :thumb, resize_to_limit: [100, 100],
+      process: ->(user) { user.public_profile? ? :later : :lazily }
+
+    attachable.variant :medium, resize_to_limit: [300, 300],
+      process: :profile_photo_process
+  end
+
+  def profile_photo_process
+    public_profile? ? :later : :lazily
+  end
+end
+```
+
+Transformation values can also depend on the record the file is attached to.
+When a value is a `Proc`, it is called with the record each time the variant is
+requested:
+
+```ruby
+class User < ApplicationRecord
+  has_one_attached :profile_photo do |attachable|
+    # Calls user.thumbnail_size
+    attachable.variant :thumb, resize_to_limit: :thumbnail_size.to_proc
+
+    # Calls the lambda with the user, e.g. returning [left, top, width, height]
+    attachable.variant :cropped, crop: ->(user) { user.crop_area }
+  end
+end
+```
+
+Variants are identified by their transformations, so when a `Proc` returns a
+different value, a new variant is generated instead of reusing the previous one.
+Any other value, including a symbol such as `format: :png`, is used as is. Only
+the top-level values are called, so return the whole value from the `Proc`, as
+in `saver: ->(user) { { quality: user.image_quality } }`.
+
 WARNING: It should be considered unsafe to provide arbitrary user supplied
 transformations or parameters to variant processors. This can potentially enable
 command injection vulnerabilities in your app.
@@ -1265,6 +1309,10 @@ local:
   service: Disk
   root: <%= Rails.root.join("storage") %>
 ```
+
+Tests running in [parallel processes](testing.html#parallel-testing-with-processes)
+store each worker's files in a subdirectory of `root`, for example
+`tmp/storage/worker-0`.
 
 ### S3 Service (Amazon S3 and S3-compatible APIs)
 
@@ -1680,6 +1728,7 @@ The JavaScript library supports events that can be used for the upload form:
 | `direct-upload:before-blob-request` | `<input>` | `{id, file, xhr}` | Before making a request to your application for direct upload metadata. |
 | `direct-upload:before-storage-request` | `<input>` | `{id, file, xhr}` | Before making a request to store a file. |
 | `direct-upload:progress` | `<input>` | `{id, file, progress}` | As requests to store files progress. |
+| `direct-upload:success` | `<input>` | `{id, file, blob, hiddenInput}` | A request succeeded. The `blob` contains upload metadata. The `hiddenInput` is an `<input type="hidden">` element whose `value` stores the signed id. |
 | `direct-upload:error` | `<input>` | `{id, file, error}` | An error occurred. An `alert` will display unless this event is canceled. |
 | `direct-upload:end` | `<input>` | `{id, file}` | A direct upload has ended. |
 | `direct-uploads:end` | `<form>` | None | All direct uploads have ended. |
@@ -1725,6 +1774,13 @@ addEventListener("direct-upload:error", event => {
   const element = document.getElementById(`direct-upload-${id}`)
   element.classList.add("direct-upload--error")
   element.setAttribute("title", error)
+})
+
+addEventListener("direct-upload:success", event => {
+  const { id, blob } = event.detail
+  const element = document.getElementById(`direct-upload-${id}`)
+  element.classList.add("direct-upload--success")
+  element.setAttribute("title", `Uploaded ${blob.signed_id}`)
 })
 
 addEventListener("direct-upload:end", event => {

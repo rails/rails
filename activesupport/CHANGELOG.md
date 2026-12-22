@@ -1,3 +1,158 @@
+*   Add `ActiveSupport::Cache::Store#increment_multi` and `#decrement_multi`.
+
+    They take a hash of names to amounts and return a hash of names to the
+    updated values, with `nil` for counters that couldn't be changed.
+
+    ```ruby
+    cache.increment_multi("views" => 1, "clicks" => 3) # => { "views" => 1, "clicks" => 3 }
+    ```
+
+    *Jean Boussier*
+
+*   Fix `TimeWithZone#strftime` dropping repeated `%Z` directives.
+
+    For example, `strftime("%Z%Z")` on an Eastern Standard Time value now
+    returns `"ESTEST"` instead of `"EST"`.
+
+    *Sampo Kuokkanen*
+
+*   Avoid deserializing cached values during `MemoryStore#cleanup` and decompressing compressed entries during size accounting.
+
+    *Daniele Pestilli*
+
+*   Fix `ActiveSupport::Duration#divmod` and `#modulo` to be consistent with `#%`.
+
+    Previously both were delegated to the underlying number, so `divmod` returned
+    a remainder with incorrect parts and `modulo` with a Numeric argument returned
+    a plain number instead of a `Duration`.
+
+    ```ruby
+    1.day.divmod(7.hours) # => [3, 3 hours] (was [3, -21 hours and 86400 seconds])
+    10.seconds.modulo(3)  # => 1 second     (was 1)
+    ```
+
+    *Orlando Contreras*
+
+*   Add `ActiveSupport::Deadline` and `ActiveSupport.deadline`.
+
+    When the executor is given a timeout, `ActiveSupport.deadline` returns the
+    deadline of the current unit of work, which clients can use to shorten
+    their own timeouts:
+
+    ```ruby
+    http.read_timeout = ActiveSupport.deadline.clamp(5)
+    ```
+
+    `RedisCacheStore` and `MemCacheStore` respect it, and raise
+    `ActiveSupport::Deadline::Exceeded` once it is past. Every error raised
+    because a deadline was exceeded includes `ActiveSupport::Deadline::Error`.
+
+    *Jean Boussier*
+
+*   Event subscribers can define `needs_source_location?` to skip capturing the
+    caller's source location.
+
+    `ActiveSupport::EventReporter#notify` walks the call stack for
+    `event[:source_location]` on every event. When no subscriber receiving an
+    event needs it, the key is now left out. `EventReporter::LogSubscriber`
+    subclasses opt out with `self.needs_source_location = false`, which the
+    framework log subscribers do, saving 5 allocations per event.
+
+    *Sampo Kuokkanen*
+
+*   Avoid evicting live `MemoryStore` entries when removing expired entries brings
+    the cache down to its prune target.
+
+    *Andy Wang*
+
+*   `ActiveSupport::Cache::FileStore#write(name, val, unless_exist: true)` now correctly writes expired keys.
+
+    *Andy Wang*
+
+*   Keep the caller's interrupt mask during a `MemCacheStore` call.
+
+    A cache call made inside `Thread.handle_interrupt(Object => :never)`
+    could be interrupted before it returned, because the store's connection
+    pool ran the call with interrupts enabled. Now the pool defers
+    interrupts only while it checks a connection out and back in.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `ActiveSupport::Configurable`.
+
+    *Rafael Mendonça França*
+
+*   Remove deprecated `config.active_support.to_time_preserves_timezone`.
+
+    *Rafael Mendonça França*
+
+*   Fix `ActiveSupport::CurrentAttributes` subclasses missing attribute defaults added to their parent class later.
+
+    *Carlos Daniel Pohlod*
+
+*   Fix parallel tests hanging forever when a worker stops early.
+
+    A worker that left its loop with an exception other than `Interrupt`
+    (a `parallelize_setup` hook raising `LoadError` or calling `exit`, a
+    test calling `exit` or receiving `SIGTERM`, or a reporter that raises)
+    unregistered itself as if it had finished, so the server waited forever
+    for the tests left in its queue. The worker now reports why it stopped,
+    which fails the run, and the server handles it as a worker that died.
+
+    *Rafael Mendonça França*
+
+*   Add `ActiveSupport::Duration#in_quarters`
+
+    ```ruby
+    3.months.in_quarters # => 1.0
+    1.year.in_quarters # => 4.0
+    ```
+
+    *Sean Doyle*
+
+*   Fix parallel tests hanging forever when a worker dies right after it is forked.
+
+    The server only knew a worker once the worker had registered itself, so
+    when one was killed before that, the server waited forever for the tests
+    in its queue. A worker that registered late could also run a test after
+    the server had given up on it, and the test had no result if the worker
+    died in it. The parent now registers each worker when it forks it, so a
+    worker that dies early fails the run instead of hanging it, and the test
+    of a late worker is reported as not reported. As when a worker dies with
+    tests left in its queue, those tests get no result without work stealing.
+
+    *Rafael Mendonça França*
+
+*   Fix parallel tests passing when a worker exits with a non-zero status.
+
+    A worker whose `parallelize_teardown` raised an exception that is not a
+    `StandardError` (a failed assertion, `NotImplementedError`), called
+    `exit!`, or was killed after recording its last result, exited without
+    reporting a failure, and the run passed. The parent now keeps each
+    worker's exit status when it reaps it, and records a non-zero one as a
+    failed `parallelize_teardown` result, so the run fails.
+
+    *Rafael Mendonça França*
+
+*   Fix parallel tests hanging forever when a worker dies with tests left in its queue.
+
+    When a worker process was killed (a segfault or the OOM killer) while tests
+    were still assigned to it, the server waited forever for its queue to
+    drain. It now reaps dead workers while it waits, and reports the test the
+    worker was running as not reported.
+
+    *Rafael Mendonça França*
+
+*   Fix a worker whose `parallelize_teardown` raises not failing the test run.
+
+    When a cleanup hook raised in a worker, the worker died before calling
+    `stop_worker`, so the server reaped it silently and Minitest reported
+    success. The worker now reports the error to the server (and always calls
+    `stop_worker`), and the server records it as a failed result during
+    shutdown, so the run fails and the summary counts the error.
+
+    *Azmi Muwahid*
+
 *   Add `assert_true` and `assert_false` to `ActiveSupport::Testing::Assertions`.
 
     These assertions require the exact boolean values `true` and `false`,
@@ -559,7 +714,7 @@
 
 *   Deprecate `require_dependency`.
 
-    `require_dependency` is deprecated without replacement and will be removed in Rails 9.
+    `require_dependency` is deprecated without replacement and will be removed in Rails 8.3.
 
     - Recommendations for applications:
 

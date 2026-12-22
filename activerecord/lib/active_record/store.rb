@@ -101,6 +101,41 @@ module ActiveRecord
   #   end
   # end
   # ```
+  #
+  # Transforming store keys
+  # -----------------------
+  #
+  # To use a different key in the stored hash than in the accessor name, pass
+  # `key_transform` anything answering `call`. Every accessor the declaration
+  # names has its key passed through it. For example, an accessor named
+  # `volume_adjustment` can read and write a JSON key named `volumeAdjustment`:
+  #
+  # ```ruby
+  # class Song < ActiveRecord::Base
+  #   store :settings, accessors: [:volume_adjustment], coder: JSON,
+  #     key_transform: ->(key) { key.camelize(:lower) }
+  # end
+  #
+  # song = Song.new(settings: { "volumeAdjustment" => 10 })
+  # song.volume_adjustment # => 10
+  # song.volume_adjustment = 5
+  # song.settings # => { "volumeAdjustment" => 5 }
+  # ```
+  #
+  # `store_accessor` takes it too, which is how a store on a structured column
+  # gets one, and how a subclass gives one to accessors of its own:
+  #
+  # ```ruby
+  # store_accessor :json_options, :enable_friend_requests,
+  #   key_transform: ->(key) { key.camelize(:lower) }
+  # ```
+  #
+  # A transform applies to the keys the declaration names and no others, and is
+  # passed the key rather than the accessor name: an accessor renamed by
+  # `prefix` or `suffix` still has its key transformed.
+  #
+  # The generated methods keep the accessor's own name, dirty tracking included:
+  # `volume_adjustment_changed?`, not `volumeAdjustment_changed?`.
   module Store
     extend ActiveSupport::Concern
 
@@ -119,10 +154,10 @@ module ActiveRecord
       def store(store_attribute, options = {})
         coder = build_column_serializer(store_attribute, options[:coder], Object, options[:yaml])
         serialize store_attribute, coder: IndifferentCoder.new(store_attribute, coder)
-        store_accessor(store_attribute, options[:accessors], **options.slice(:prefix, :suffix)) if options.has_key? :accessors
+        store_accessor(store_attribute, options[:accessors], **options.slice(:prefix, :suffix, :key_transform)) if options.has_key? :accessors
       end
 
-      def store_accessor(store_attribute, *keys, prefix: nil, suffix: nil)
+      def store_accessor(store_attribute, *keys, prefix: nil, suffix: nil, key_transform: nil)
         keys = keys.flatten
 
         accessor_prefix =
@@ -155,6 +190,7 @@ module ActiveRecord
         mod.module_eval do
           keys.each do |key|
             accessor_key = "#{accessor_prefix}#{key}#{accessor_suffix}"
+            key = key_transform.call(key.to_s) if key_transform
 
             define_method("#{accessor_key}=") do |value|
               write_store_attribute(store_attribute, key, value)
@@ -227,12 +263,12 @@ module ActiveRecord
     end
 
     private
-      def read_store_attribute(store_attribute, key) # :doc:
+      def read_store_attribute(store_attribute, key)
         accessor = store_accessor_for(store_attribute)
         accessor.read(self, store_attribute, key)
       end
 
-      def write_store_attribute(store_attribute, key, value) # :doc:
+      def write_store_attribute(store_attribute, key, value)
         accessor = store_accessor_for(store_attribute)
         accessor.write(self, store_attribute, key, value)
       end

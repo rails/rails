@@ -119,6 +119,37 @@ class NormalizedAttributeTest < ActiveModel::TestCase
     assert_equal "0", aircraft.name
   end
 
+  test "normalizations added to a parent are re-applied in place in subclasses that declared their own first" do
+    parent = Class.new(Aircraft)
+    child = Class.new(parent) { normalizes :wheels_owned_at, with: -> time { time.noon } }
+    parent.normalizes :name, with: -> name { name.titlecase }
+
+    aircraft = child.new(name: "fly high")
+    aircraft.name.replace("fly low")
+    aircraft.validate
+
+    assert_equal "Fly Low", aircraft.name
+    assert_equal [:wheels_owned_at, :name], child.normalized_attributes.to_a
+  end
+
+  test "checks serializability of the normalized value" do
+    clamped = Class.new(Aircraft) do
+      normalizes :wheels_count, with: -> count { count.clamp(0, 100) }
+    end
+
+    assert clamped.attribute_types["wheels_count"].serializable?(2**64)
+  end
+
+  test "yields the out of range normalized value when it is not serializable" do
+    scaled = Class.new(Aircraft) do
+      normalizes :wheels_count, with: -> count { count * 2**40 }
+    end
+
+    yielded = nil
+    assert_not scaled.attribute_types["wheels_count"].serializable?(2**24) { |value| yielded = value }
+    assert_equal 2**64, yielded
+  end
+
   test ".normalized_attributes is ractor safe" do
     assert_ractor_shareable NormalizedAircraft.normalized_attributes
   end

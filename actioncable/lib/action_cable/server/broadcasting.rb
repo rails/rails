@@ -32,6 +32,9 @@ module ActionCable
     module Broadcasting
       # Broadcast a hash directly to a named `broadcasting`. This will later be JSON
       # encoded.
+      #
+      # Messages are delivered to subscribers concurrently, so two broadcasts to the
+      # same `broadcasting` are not guaranteed to arrive in the order they were sent.
       def broadcast(broadcasting, message, coder: ActiveSupport::JSON)
         broadcaster_for(broadcasting, coder: coder).broadcast(message)
       end

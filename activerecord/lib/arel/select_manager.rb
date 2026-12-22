@@ -7,7 +7,7 @@ require "arel/nodes/terminal"
 
 module Arel # :nodoc: all
   class SelectManager < Arel::TreeManager
-    FOR_UPDATE = Nodes::SqlLiteral.new("FOR UPDATE").freeze
+    FOR_UPDATE = Nodes::SqlLiteral.new("FOR UPDATE", preparable: true).freeze
     DISTINCT = Nodes::Distinct.new.freeze
 
     include Arel::Crud
@@ -284,7 +284,7 @@ module Arel # :nodoc: all
 
     private
       def collapse(exprs)
-        exprs = exprs.compact
+        exprs.compact!
         exprs.map! { |expr|
           if String === expr
             # FIXME: Don't do this automatically

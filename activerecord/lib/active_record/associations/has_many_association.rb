@@ -26,8 +26,8 @@ module ActiveRecord
 
         when :destroy
           # No point in executing the counter update since we're going to destroy the parent anyway
-          load_target.each { |t| t.destroyed_by_association = reflection }
-          destroy_all
+          with_destroyed_by_association(load_target) { destroy_all }
+          owner.reset_association_on_rollback(reflection.name)
         when :destroy_async
           association_class = scope.model
           primary_key_column = association_class.query_constraints_list || Array(association_class.primary_key)
@@ -44,6 +44,7 @@ module ActiveRecord
           end
         else
           delete_all
+          owner.reset_association_on_rollback(reflection.name)
         end
       end
 
@@ -89,8 +90,9 @@ module ActiveRecord
 
           # If there's nothing in the database, @target should only contain new
           # records or be an empty array. This is a documented side-effect of
-          # the method that may avoid an extra SELECT.
-          if count == 0
+          # the method that may avoid an extra SELECT. A cached counter can be
+          # stale or not selected, so only a count from the database is used.
+          if count == 0 && !reflection.has_active_cached_counter?
             target.select!(&:new_record?)
             loaded!
           end

@@ -196,6 +196,18 @@ class TestController < ActionController::Base
     render action: "hello_world"
   end
 
+  def expires_in_with_reused_options
+    options = { public: true, must_revalidate: true, "s-maxage" => 5.minutes }
+    expires_in 1.minute, options
+    expires_in 2.minutes, options
+    render plain: "hello world"
+  end
+
+  def expires_in_with_frozen_options
+    expires_in 1.minute, { public: true, must_revalidate: true }.freeze
+    render plain: "hello world"
+  end
+
   def conditional_hello_with_expires_now
     expires_now
     render action: "hello_world"
@@ -220,6 +232,11 @@ class TestController < ActionController::Base
 
   def conditional_hello_without_expires_and_public_header
     response.headers["Cache-Control"] = "public, no-cache"
+    render action: "hello_world"
+  end
+
+  def conditional_hello_without_expires_and_private_header
+    response.headers["Cache-Control"] = "private, no-cache"
     render action: "hello_world"
   end
 
@@ -468,6 +485,16 @@ class ExpiresInRenderTest < ActionController::TestCase
     assert_equal "max-age=60, public, s-maxage=18000", @response.headers["Cache-Control"]
   end
 
+  def test_expires_in_with_reused_options
+    get :expires_in_with_reused_options
+    assert_equal "max-age=120, public, must-revalidate, s-maxage=300", @response.headers["Cache-Control"]
+  end
+
+  def test_expires_in_with_frozen_options
+    get :expires_in_with_frozen_options
+    assert_equal "max-age=60, public, must-revalidate", @response.headers["Cache-Control"]
+  end
+
   def test_expires_now
     get :conditional_hello_with_expires_now
     assert_equal "no-cache", @response.headers["Cache-Control"]
@@ -492,6 +519,11 @@ class ExpiresInRenderTest < ActionController::TestCase
   def test_no_expires_now_with_public
     get :conditional_hello_without_expires_and_public_header
     assert_equal "public, no-cache", @response.headers["Cache-Control"]
+  end
+
+  def test_no_expires_now_with_private
+    get :conditional_hello_without_expires_and_private_header
+    assert_equal "private, no-cache", @response.headers["Cache-Control"]
   end
 
   def test_date_header_when_expires_in
@@ -1114,6 +1146,12 @@ class HttpCacheNoStoreTest < ActionController::TestCase
       render plain: "hello world"
     end
 
+    before_action(only: :expires_now_overridden_by_expires_in) { expires_now }
+    def expires_now_overridden_by_expires_in
+      expires_in 30.seconds, public: true, must_revalidate: true
+      render plain: "hello world"
+    end
+
     before_action(only: :expires_in_overridden_by_no_store) { expires_in 30.seconds }
     def expires_in_overridden_by_no_store
       no_store
@@ -1167,6 +1205,11 @@ class HttpCacheNoStoreTest < ActionController::TestCase
   def test_no_store_overridden_by_expires_in
     get :no_store_overridden_by_expires_in
     assert_equal "max-age=30, private", @response.headers["Cache-Control"]
+  end
+
+  def test_expires_now_overridden_by_expires_in
+    get :expires_now_overridden_by_expires_in
+    assert_equal "max-age=30, public, must-revalidate", @response.headers["Cache-Control"]
   end
 
   def test_expires_in_overridden_by_no_store

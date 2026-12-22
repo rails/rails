@@ -91,6 +91,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_json?)
         end
 
+        def supports_lateral_joins?
+          pure_remote_dispatch(:supports_lateral_joins?)
+        end
+
         def supports_lazy_transactions?
           pure_remote_dispatch(:supports_lazy_transactions?)
         end
@@ -109,6 +113,10 @@ module ActiveRecord
 
         def supports_transaction_isolation?
           pure_remote_dispatch(:supports_transaction_isolation?)
+        end
+
+        def supports_values_table?
+          pure_remote_dispatch(:supports_values_table?)
         end
 
         def supports_views?
@@ -186,6 +194,11 @@ module ActiveRecord
         def remove_foreign_key(...)
           remote_dispatch(:remove_foreign_key, ...)
         end
+
+        def remove_reference(...)
+          remote_dispatch(:remove_reference, ...)
+        end
+        alias :remove_belongs_to :remove_reference
 
         def table_alias_length
           remote_dispatch(:table_alias_length)

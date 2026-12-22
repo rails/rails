@@ -83,7 +83,7 @@ module ActiveRecord
       def reset
         super
         @target = []
-        @replaced_or_added_targets = Set.new.compare_by_identity
+        @replaced_or_added_targets = nil
         @association_ids = nil
       end
 
@@ -453,7 +453,7 @@ module ActiveRecord
         end
 
         def replace_on_target(record, skip_callbacks, replace:, inversing: false)
-          if replace && (!record.new_record? || @replaced_or_added_targets.include?(record))
+          if replace && (!record.new_record? || @replaced_or_added_targets&.include?(record))
             index = @target.index(record)
           end
 
@@ -467,11 +467,14 @@ module ActiveRecord
 
           yield(record) if block_given?
 
-          if !index && @replaced_or_added_targets.include?(record)
+          if !index && @replaced_or_added_targets&.include?(record)
             index = @target.index(record)
           end
 
-          @replaced_or_added_targets << record if inversing || index || record.new_record?
+          if inversing || index || record.new_record?
+            @replaced_or_added_targets ||= Set.new.compare_by_identity
+            @replaced_or_added_targets << record
+          end
 
           if index
             target[index] = record

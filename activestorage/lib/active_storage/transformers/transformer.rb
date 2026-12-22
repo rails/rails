@@ -31,13 +31,16 @@ module ActiveStorage
       attr_reader :transformations
 
       # Implement this method in a transformer registered in
-      # `config.active_storage.transformers`. Have it return true when given a blob the transformer
+      # `config.active_storage.transformers`. Have it return `true` when given a blob the transformer
       # can transform. The variant processor is never asked, so a transformer installed only
       # through `config.active_storage.variant_processor` does not need to implement it.
+      #
+      #: (ActiveStorage::Blob) -> bool
       def self.accept?(blob)
         false
       end
 
+      #: (Hash[Symbol, top]) -> void
       def initialize(transformations)
         @transformations = transformations
       end

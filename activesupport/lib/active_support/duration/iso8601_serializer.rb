@@ -7,7 +7,7 @@ module ActiveSupport
     # Serializes duration to string according to ISO 8601 Duration format.
     class ISO8601Serializer # :nodoc:
       DATE_COMPONENTS = %i(years months days).freeze
-      CARRIES = { days: [:hours, 24], hours: [:minutes, 60], minutes: [:seconds, 60] }.freeze
+      CARRIES = { days: [:hours, 24].freeze, hours: [:minutes, 60].freeze, minutes: [:seconds, 60].freeze }.freeze
 
       def initialize(duration, precision: nil)
         @duration = duration

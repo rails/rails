@@ -19,6 +19,8 @@ module ActiveSupport
       attr_reader :active_key # :nodoc:
     end
 
+    attr_reader :deadline # :nodoc:
+
     def self.inherited(subclass)
       subclass.class_eval { @active_key = :"active_execution_wrapper_#{object_id}" }
     end
@@ -72,7 +74,7 @@ module ActiveSupport
     # after the work has been performed.
     #
     # Where possible, prefer `wrap`.
-    def self.run!(reset: false)
+    def self.run!(reset: false, timeout: nil)
       if reset
         lost_instance = IsolatedExecutionState.delete(active_key)
         lost_instance&.complete!
@@ -83,7 +85,7 @@ module ActiveSupport
       new.tap do |instance|
         success = nil
         begin
-          instance.run!
+          instance.run!(timeout: timeout)
           success = true
         ensure
           instance.complete! unless success
@@ -92,10 +94,14 @@ module ActiveSupport
     end
 
     # Perform the work in the supplied block as an execution.
-    def self.wrap(source: "application.active_support")
-      return yield if active?
+    #
+    # `timeout` is the number of seconds the execution is given to complete,
+    # exposed through ActiveSupport.deadline. Defaults to `nil`, no limit.
+    # When nested in another execution, `timeout` can only shorten the current deadline.
+    def self.wrap(source: "application.active_support", timeout: nil, &block)
+      return with_nested_timeout(timeout, &block) if active?
 
-      instance = run!
+      instance = run!(timeout: timeout)
       begin
         yield
       rescue Exception => error
@@ -104,6 +110,15 @@ module ActiveSupport
       ensure
         instance.complete!
       end
+    end
+
+    def self.with_nested_timeout(timeout, &block) # :nodoc:
+      return yield unless timeout
+
+      deadline = Deadline.new([timeout, ActiveSupport.deadline.remaining].min)
+      ActiveSupport.with_deadline(deadline, &block)
+    ensure
+      deadline&.close
     end
 
     def self.perform # :nodoc:
@@ -124,7 +139,12 @@ module ActiveSupport
       IsolatedExecutionState.key?(active_key)
     end
 
-    def run! # :nodoc:
+    def self.deadline # :nodoc:
+      IsolatedExecutionState[active_key]&.deadline
+    end
+
+    def run!(timeout: nil) # :nodoc:
+      @deadline = timeout ? Deadline.new(timeout) : Deadline::Null
       IsolatedExecutionState[self.class.active_key] = self
       run
     end
@@ -140,6 +160,7 @@ module ActiveSupport
     def complete!
       complete
     ensure
+      @deadline.close
       IsolatedExecutionState.delete(self.class.active_key)
     end
 

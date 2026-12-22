@@ -159,10 +159,10 @@ class ActiveRecordSchemaTest < ActiveRecord::TestCase
         end
       end
 
-      assert @connection.column_exists?(:has_timestamps, :default_format, :datetime)
-      assert @connection.column_exists?(:has_timestamps, :without_time_zone, :datetime)
-      assert @connection.column_exists?(:has_timestamps, :also_without_time_zone, :datetime)
-      assert @connection.column_exists?(:has_timestamps, :with_time_zone, :timestamptz)
+      assert_true @connection.column_exists?(:has_timestamps, :default_format, :datetime)
+      assert_true @connection.column_exists?(:has_timestamps, :without_time_zone, :datetime)
+      assert_true @connection.column_exists?(:has_timestamps, :also_without_time_zone, :datetime)
+      assert_true @connection.column_exists?(:has_timestamps, :with_time_zone, :timestamptz)
     end
   end
 
@@ -173,8 +173,8 @@ class ActiveRecordSchemaTest < ActiveRecord::TestCase
       end
     end
 
-    assert @connection.column_exists?(:has_timestamps, :created_at, precision: 6, null: false)
-    assert @connection.column_exists?(:has_timestamps, :updated_at, precision: 6, null: false)
+    assert_true @connection.column_exists?(:has_timestamps, :created_at, precision: 6, null: false)
+    assert_true @connection.column_exists?(:has_timestamps, :updated_at, precision: 6, null: false)
   end
 
   def test_timestamps_with_implicit_default_on_change_table
@@ -186,8 +186,8 @@ class ActiveRecordSchemaTest < ActiveRecord::TestCase
       end
     end
 
-    assert @connection.column_exists?(:has_timestamps, :created_at, precision: 6, null: false)
-    assert @connection.column_exists?(:has_timestamps, :updated_at, precision: 6, null: false)
+    assert_true @connection.column_exists?(:has_timestamps, :created_at, precision: 6, null: false)
+    assert_true @connection.column_exists?(:has_timestamps, :updated_at, precision: 6, null: false)
   end
 
   if ActiveRecord::Base.lease_connection.supports_bulk_alter?
@@ -200,8 +200,8 @@ class ActiveRecordSchemaTest < ActiveRecord::TestCase
         end
       end
 
-      assert @connection.column_exists?(:has_timestamps, :created_at, precision: 6, null: false)
-      assert @connection.column_exists?(:has_timestamps, :updated_at, precision: 6, null: false)
+      assert_true @connection.column_exists?(:has_timestamps, :created_at, precision: 6, null: false)
+      assert_true @connection.column_exists?(:has_timestamps, :updated_at, precision: 6, null: false)
     end
   end
 
@@ -211,8 +211,8 @@ class ActiveRecordSchemaTest < ActiveRecord::TestCase
       add_timestamps :has_timestamps, default: Time.now
     end
 
-    assert @connection.column_exists?(:has_timestamps, :created_at, precision: 6, null: false)
-    assert @connection.column_exists?(:has_timestamps, :updated_at, precision: 6, null: false)
+    assert_true @connection.column_exists?(:has_timestamps, :created_at, precision: 6, null: false)
+    assert_true @connection.column_exists?(:has_timestamps, :updated_at, precision: 6, null: false)
   end
 end
 

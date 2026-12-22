@@ -968,6 +968,21 @@ class DirtyTest < ActiveRecord::TestCase
     end
   end
 
+  test "partial insert on with explicit nil for nullable default function attribute" do
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.database_version < "8.0"
+      skip "MySQL < 8.0 does not preserve explicit NULL for timestamp defaults"
+    end
+
+    with_partial_writes Aircraft, true do
+      aircraft = Aircraft.create!(name: "Boeing")
+      assert_not_nil aircraft.reload.manufactured_at
+      assert_no_queries_match(/INSERT INTO .*wheels_owned_at/i) do
+        aircraft = Aircraft.create!(name: "Boeing", manufactured_at: nil, wheels_owned_at: nil)
+      end
+      assert_nil aircraft.reload.manufactured_at
+    end
+  end
+
   test "partial insert off with explicit nil for nullable default function attribute" do
     if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.database_version < "8.0"
       skip "MySQL < 8.0 does not preserve explicit NULL for timestamp defaults"
@@ -1022,6 +1037,68 @@ class DirtyTest < ActiveRecord::TestCase
 
     assert_equal [1050, 1400], record_with_defaults.previous_changes[:virtual_stored_number]
   end if current_adapter?(:PostgreSQLAdapter) && supports_virtual_columns?
+
+  test "freezing a clone after a dirty check preserves in-place and forced changes" do
+    pirate = Pirate.create!(catchphrase: "arrr")
+    reloaded = Pirate.find(pirate.id)
+    copy = reloaded.clone
+
+    assert_not_predicate reloaded, :changed?
+    copy.parrot_id_will_change!
+    copy.freeze
+    copy.catchphrase << "!"
+
+    assert_equal({ "catchphrase" => ["arrr", "arrr!"], "parrot_id" => [nil, nil] }, copy.changes)
+    copy.clear_attribute_changes(["parrot_id"])
+    assert_equal ["catchphrase"], copy.changed_attribute_names_to_save
+  end
+
+  test "accessed_fields tracks nil attributes read after a dirty check or save" do
+    pirate = Pirate.create!(catchphrase: "arrr")
+    reloaded = Pirate.find(pirate.id)
+
+    assert_not_predicate reloaded, :changed?
+    assert_nil reloaded.parrot_id
+    assert_includes reloaded.accessed_fields, "parrot_id"
+
+    reloaded.save!
+    assert_nil reloaded.parrot_id
+    assert_includes reloaded.accessed_fields, "parrot_id"
+  end
+
+  if current_adapter?(:PostgreSQLAdapter)
+    test "a dirty check detaches model attributes from a query-cache row" do
+      pirate = Pirate.create!(catchphrase: "arrr")
+      sql = "SELECT * FROM pirates WHERE id = #{pirate.id}"
+
+      Pirate.cache do
+        rows = Pirate.lease_connection.select_rows(sql)
+        reloaded = Pirate.find_by_sql(sql).first
+
+        assert_not_predicate reloaded, :changed?
+        rows.first[Pirate.column_names.index("catchphrase")] = "mutated"
+
+        assert_equal "arrr", reloaded.catchphrase
+        assert_equal "arrr", reloaded.catchphrase_in_database
+      end
+    end
+
+    test "saving detaches unread model attributes from a query-cache row" do
+      model = Class.new(ActiveRecord::Base) { self.table_name = "pirates" }
+      pirate = model.create!(catchphrase: "arrr", parrot_id: 1)
+      sql = "SELECT * FROM pirates WHERE id = #{pirate.id}"
+
+      model.cache do
+        rows = model.lease_connection.select_rows(sql)
+        reloaded = model.find_by_sql(sql).first
+        reloaded.update!(parrot_id: 2)
+
+        rows.first[model.column_names.index("catchphrase")] = "mutated"
+        assert_equal "arrr", reloaded.catchphrase
+        assert_equal "arrr", reloaded.catchphrase_before_last_save
+      end
+    end
+  end
 
   private
     def with_partial_writes(klass, on = true)

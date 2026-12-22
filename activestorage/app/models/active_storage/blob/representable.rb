@@ -144,7 +144,9 @@ module ActiveStorage::Blob::Representable
     end
   end
 
-  # Returns true if any registered previewer accepts the blob. By default, this will return true for videos and PDF documents.
+  # Returns `true` if any registered previewer accepts the blob. By default, this will return `true` for videos and PDF documents.
+  #
+  #: () -> bool
   def previewable?
     ActiveStorage.previewers.any? { |klass| klass.accept?(self) }
   end

@@ -5,7 +5,7 @@ module ActiveRecord
     class SchemaContext # :nodoc:
       class MappedTable # :nodoc:
         attr_reader :primary_key_definition, :_primary_key, :_primary_key_definition,
-          :columns_hash, :columns, :column_names, :content_columns,
+          :columns_hash, :columns, :column_names, :content_columns, :nullable_default_function_columns,
           :query_constraints_list, :composite_query_constraints_list,
           :composite_query_constraints_definition, :timestamp_attributes_for_create_in_model,
           :timestamp_attributes_for_update_in_model, :all_timestamp_attributes_in_model
@@ -22,6 +22,7 @@ module ActiveRecord
           @columns_hash = columns_hash.freeze
           @columns = @columns_hash.values.freeze
           @column_names = @columns.map(&:name).freeze
+          @nullable_default_function_columns = @columns.filter_map { |c| c.name if c.null && c.default_function }.freeze
         end
 
         def _returning_columns_for_insert(connection)

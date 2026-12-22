@@ -315,6 +315,8 @@ module ActionDispatch
     # Checks the HTTP request method (or verb) to see if it was of type `QUERY`.
     # QUERY is a safe and idempotent HTTP method for queries with a request body,
     # defined in [RFC 10008: The HTTP QUERY Method](https://www.ietf.org/rfc/rfc10008.txt).
+    #
+    #: () -> bool
     def query?
       request_method == "QUERY"
     end
@@ -414,9 +416,11 @@ module ActionDispatch
       super.to_i
     end
 
-    # Returns true if the `X-Requested-With` header contains "XMLHttpRequest"
+    # Returns `true` if the `X-Requested-With` header contains "XMLHttpRequest"
     # (case-insensitive), which may need to be manually added depending on the
     # choice of JavaScript libraries and frameworks.
+    #
+    #: () -> bool
     def xml_http_request?
       /XMLHttpRequest/i.match?(get_header("HTTP_X_REQUESTED_WITH"))
     end
@@ -493,6 +497,8 @@ module ActionDispatch
     #
     # A request body is not assumed to contain form-data when no `Content-Type`
     # header is provided and the request_method is POST.
+    #
+    #: () -> bool
     def form_data?
       FORM_DATA_MEDIA_TYPES.include?(media_type)
     end
@@ -592,13 +598,17 @@ module ActionDispatch
       authorization.to_s[/\ABearer (.+)\z/i, 1]
     end
 
-    # True if the request method is safe per RFC 9110 §9.2.1 (GET, HEAD,
+    # Returns `true` if the request method is safe per RFC 9110 §9.2.1 (GET, HEAD,
     # OPTIONS, or TRACE) or RFC 10008 (QUERY).
+    #
+    #: () -> bool
     def safe_method?
       get? || head? || query? || options? || trace?
     end
 
-    # True if the request method may modify resources. Inverse of #safe_method?.
+    # Returns `true` if the request method may modify resources. Inverse of #safe_method?.
+    #
+    #: () -> bool
     def unsafe_method?
       !safe_method?
     end

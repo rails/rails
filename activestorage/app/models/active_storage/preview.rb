@@ -42,6 +42,7 @@ class ActiveStorage::Preview
 
   attr_reader :blob, :variation
 
+  #: (ActiveStorage::Blob, ActiveStorage::Variation | String | Hash[String | Symbol, top]) -> void
   def initialize(blob, variation_or_variation_key)
     @blob, @variation = blob, ActiveStorage::Variation.wrap(variation_or_variation_key)
   end

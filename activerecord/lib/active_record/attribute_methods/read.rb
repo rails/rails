@@ -20,14 +20,25 @@ module ActiveRecord
               raise ArgumentError, "#{self.name} has no attribute `#{canonical_name}` to define a reader for"
             end
 
-            if @attribute_reader_layout == false
-              define_proxy_call(owner, canonical_name, "_read_attribute!", nil, canonical_name, namespace: :active_record, as: as)
+            if in_attribute_method_layout?(canonical_name, slot)
+              define_attribute_reader_by_slot(slot, owner: owner, as: as)
             else
-              define_proxy_call(
-                owner, "_read_attribute_#{slot}", "_read_attribute_at!", nil, slot,
-                namespace: :active_record_slot, as: as
-              )
+              define_attribute_reader_by_name(canonical_name, owner: owner, as: as)
             end
+          end
+
+          #: (Integer, owner: ActiveSupport::CodeGenerator, as: String) -> void
+          def define_attribute_reader_by_slot(slot, owner:, as:)
+            define_proxy_call(
+              owner, "_read_attribute_#{slot}", "_read_attribute_at!", nil, slot,
+              namespace: :active_record_slot, as: as
+            )
+            remember_slot_methods_to_switch_by_name_later(as)
+          end
+
+          #: (String, owner: ActiveSupport::CodeGenerator, as: String) -> void
+          def define_attribute_reader_by_name(name, owner:, as:)
+            define_proxy_call(owner, name, "_read_attribute!", nil, name, namespace: :active_record, as: as)
           end
       end
 

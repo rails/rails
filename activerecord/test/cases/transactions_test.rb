@@ -67,14 +67,6 @@ module TransactionCallbacksTests
       raise ActiveRecord::Rollback
     end
     assert_equal 0, called
-
-    called = 0
-    Topic.transaction do |transaction|
-      transaction.instance_variable_get(:@internal_transaction).invalidate!
-      ActiveRecord.after_all_transactions_commit { called += 1 }
-      assert_equal 1, called
-    end
-    assert_equal 1, called
   end
 
   def test_after_current_transaction_commit_multidb_nested_transactions
@@ -394,6 +386,9 @@ class TransactionTest < ActiveRecord::TestCase
 
     author.save!
     assert_equal author, book.reload.author
+  ensure
+    book.destroy
+    author.destroy
   end
 
   def test_persisted_in_a_model_with_custom_primary_key_after_failed_save
@@ -401,18 +396,49 @@ class TransactionTest < ActiveRecord::TestCase
     assert_not_predicate movie, :persisted?
   end
 
+  def test_non_model_transaction_records_are_committed_alongside_models
+    hook = Class.new do
+      attr_reader :before_committed, :committed
+
+      def before_committed! = @before_committed = true
+      def committed!(*) = @committed = true
+      def rolledback!(*); end
+      def trigger_transactional_callbacks? = true
+    end
+
+    [true, false].each do |before_committed_on_all_records|
+      original = ActiveRecord.before_committed_on_all_records
+      ActiveRecord.before_committed_on_all_records = before_committed_on_all_records
+
+      first, second = hook.new, hook.new
+      Topic.transaction do
+        Topic.lease_connection.add_transaction_record(first)
+        topics(:first).touch
+        Topic.lease_connection.add_transaction_record(second)
+        topics(:second).touch
+      end
+
+      [first, second].each do |record|
+        assert record.before_committed
+        assert record.committed
+      end
+    ensure
+      ActiveRecord.before_committed_on_all_records = original
+    end
+  end
+
   def test_raise_after_destroy
-    assert_not_predicate @first, :frozen?
+    assert_false @first.frozen?
 
     assert_raises(RuntimeError) do
       Topic.transaction do
         @first.destroy
-        assert_predicate @first, :frozen?
+        assert_true @first.frozen?
         raise
       end
     end
 
-    assert_not_predicate @first, :frozen?
+    assert_false @first.frozen?
   end
 
   def test_successful
@@ -757,6 +783,18 @@ class TransactionTest < ActiveRecord::TestCase
     assert_nil new_topic.id, "The topic should not have an ID"
   end
 
+  def test_save_when_implicit_persistence_transaction_skips_the_transaction
+    topic_class = Class.new(Topic) {
+      define_method(:implicit_persistence_transaction) do |connection, &block|
+        block.call
+      end
+    }
+
+    topic = topic_class.find(@first.id)
+    assert topic.update(title: "Updated without a transaction")
+    assert_equal "Updated without a transaction", topic.reload.title
+  end
+
   def test_nested_explicit_transactions
     Topic.transaction do
       Topic.transaction do
@@ -990,6 +1028,23 @@ class TransactionTest < ActiveRecord::TestCase
     end
   end if Topic.lease_connection.supports_savepoints?
 
+  def test_named_savepoint_survives_a_nested_transaction_rollback
+    @first.update!(approved: true)
+
+    Topic.transaction do
+      Topic.lease_connection.create_savepoint("first")
+
+      Topic.transaction(requires_new: true) do
+        @first.update!(approved: false)
+        raise ActiveRecord::Rollback
+      end
+
+      @first.update!(approved: false)
+      Topic.lease_connection.rollback_to_savepoint("first")
+      assert_predicate @first.reload, :approved?
+    end
+  end if Topic.lease_connection.supports_savepoints?
+
   def test_releasing_named_savepoints
     Topic.transaction do
       Topic.lease_connection.materialize_transactions
@@ -1053,7 +1108,7 @@ class TransactionTest < ActiveRecord::TestCase
     assert_match(/frozen/i, e.message)
     assert_not topic.persisted?, "not persisted"
     assert_nil topic.id
-    assert_predicate topic, :frozen?, "not frozen"
+    assert_true topic.frozen?, "not frozen"
   end
 
   def test_rollback_when_thread_killed
@@ -1133,8 +1188,8 @@ class TransactionTest < ActiveRecord::TestCase
       raise ActiveRecord::Rollback
     end
 
-    assert_not_predicate reply, :frozen?
-    assert_not_predicate topic, :frozen?
+    assert_false reply.frozen?
+    assert_false topic.frozen?
   end
 
   def test_restore_new_record_after_double_save
@@ -1303,7 +1358,7 @@ class TransactionTest < ActiveRecord::TestCase
       topic.destroy
       raise ActiveRecord::Rollback
     end
-    assert_predicate topic, :frozen?, "frozen"
+    assert_true topic.frozen?, "frozen"
   end
 
   def test_rollback_for_freshly_persisted_records
@@ -1313,6 +1368,129 @@ class TransactionTest < ActiveRecord::TestCase
       raise ActiveRecord::Rollback
     end
     assert_predicate topic, :persisted?, "persisted"
+  end
+
+  def test_rollback_past_the_deadline_restores_records_and_preserves_the_original_error
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    deadline = ActiveSupport::Deadline.new(60)
+    topic = nil
+    rollback_callback_called = false
+
+    ActiveSupport.stub(:deadline, deadline) do
+      error = assert_raises(RuntimeError) do
+        Topic.transaction do
+          Topic.current_transaction.after_rollback { rollback_callback_called = true }
+          topic = Topic.create!(title: "past the deadline")
+          deadline.close
+          raise "original error"
+        end
+      end
+      assert_equal "original error", error.message
+    end
+
+    assert rollback_callback_called
+    assert_predicate topic, :new_record?
+    assert_not Topic.exists?(title: "past the deadline")
+  end
+
+  def test_commit_past_the_deadline_rolls_back_and_restores_records
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    deadline = ActiveSupport::Deadline.new(60)
+    topic = nil
+    rollback_callback_called = false
+
+    ActiveSupport.stub(:deadline, deadline) do
+      assert_raises(ActiveRecord::DeadlineExceededError) do
+        Topic.transaction do
+          Topic.current_transaction.after_rollback { rollback_callback_called = true }
+          topic = Topic.create!(title: "committed past the deadline")
+          deadline.close
+        end
+      end
+    end
+
+    assert rollback_callback_called
+    assert_predicate topic, :new_record?
+    assert_not Topic.exists?(title: "committed past the deadline")
+  end
+
+  def test_savepoint_rollback_past_the_deadline_restores_records_and_preserves_the_original_error
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    deadline = ActiveSupport::Deadline.new(60)
+    inner_topic = nil
+
+    ActiveSupport.stub(:deadline, deadline) do
+      # The Ractor proxy notices the connection was reset before attempting the commit.
+      assert_raises(ActiveRecord::DeadlineExceededError, ActiveRecord::ConnectionNotEstablished) do
+        Topic.transaction do
+          Topic.create!(title: "outer past the deadline")
+
+          error = assert_raises(RuntimeError) do
+            Topic.transaction(requires_new: true) do
+              inner_topic = Topic.create!(title: "inner past the deadline")
+              deadline.close
+              raise "original error"
+            end
+          end
+          assert_equal "original error", error.message
+        end
+      end
+    end
+
+    assert_predicate inner_topic, :new_record?
+    assert_not Topic.exists?(title: ["outer past the deadline", "inner past the deadline"])
+  end
+
+  def test_writes_after_a_rescued_deadline_error_do_not_escape_the_transaction
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    deadline = ActiveSupport::Deadline.new(60)
+
+    assert_raises(ActiveRecord::DeadlineExceededError) do
+      Topic.transaction do
+        Topic.create!(title: "before the deadline")
+
+        ActiveSupport.stub(:deadline, deadline) do
+          deadline.close
+          assert_raises(ActiveRecord::DeadlineExceededError) { Topic.create!(title: "past the deadline") }
+        end
+
+        Topic.create!(title: "after a rescued deadline error")
+      end
+    end
+
+    assert_not Topic.exists?(title: ["before the deadline", "after a rescued deadline error"])
+  end
+
+  def test_restarted_parent_rollback_past_the_deadline_restores_records_and_preserves_the_original_error
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+    skip("Nested transactions use savepoints") unless Topic.lease_connection.restart_parent_transactions?
+
+    deadline = ActiveSupport::Deadline.new(60)
+    topic = nil
+    rollback_callback_called = false
+
+    ActiveSupport.stub(:deadline, deadline) do
+      error = assert_raises(RuntimeError) do
+        Topic.transaction do
+          Topic.transaction(requires_new: true) do
+            assert_kind_of ActiveRecord::ConnectionAdapters::RestartParentTransaction, Topic.lease_connection.current_transaction
+            Topic.current_transaction.after_rollback { rollback_callback_called = true }
+            topic = Topic.create!(title: "restarted past the deadline")
+            deadline.close
+            raise "original error"
+          end
+        end
+      end
+      assert_equal "original error", error.message
+    end
+
+    assert rollback_callback_called
+    assert_predicate topic, :new_record?
+    assert_not Topic.exists?(title: "restarted past the deadline")
   end
 
   if current_adapter?(:SQLite3Adapter)
@@ -1364,13 +1542,13 @@ class TransactionTest < ActiveRecord::TestCase
     transaction = ActiveRecord::ConnectionAdapters::TransactionManager.new(connection).begin_transaction
 
     assert_predicate transaction, :open?
-    assert_not_predicate transaction.state, :rolledback?
-    assert_not_predicate transaction.state, :committed?
+    assert_false transaction.state.rolledback?
+    assert_false transaction.state.committed?
 
     transaction.rollback
 
-    assert_predicate transaction.state, :rolledback?
-    assert_not_predicate transaction.state, :committed?
+    assert_true transaction.state.rolledback?
+    assert_false transaction.state.committed?
   end
 
   def test_transactions_state_from_commit
@@ -1378,13 +1556,13 @@ class TransactionTest < ActiveRecord::TestCase
     transaction = ActiveRecord::ConnectionAdapters::TransactionManager.new(connection).begin_transaction
 
     assert_predicate transaction, :open?
-    assert_not_predicate transaction.state, :rolledback?
-    assert_not_predicate transaction.state, :committed?
+    assert_false transaction.state.rolledback?
+    assert_false transaction.state.committed?
 
     transaction.commit
 
-    assert_not_predicate transaction.state, :rolledback?
-    assert_predicate transaction.state, :committed?
+    assert_false transaction.state.rolledback?
+    assert_true transaction.state.committed?
   end
 
   def test_mark_transaction_state_as_committed
@@ -1421,15 +1599,15 @@ class TransactionTest < ActiveRecord::TestCase
 
     state.full_commit!
     assert_deprecated(/fully_committed\?/, ActiveRecord.deprecator) do
-      assert_predicate state, :fully_committed?
+      assert_true state.fully_committed?
     end
     assert_deprecated(/completed\?/, ActiveRecord.deprecator) do
-      assert_predicate state, :fully_completed?
+      assert_true state.fully_completed?
     end
 
     state.full_rollback!
     assert_deprecated(/fully_rolledback\?/, ActiveRecord.deprecator) do
-      assert_predicate state, :fully_rolledback?
+      assert_true state.fully_rolledback?
     end
   end
 

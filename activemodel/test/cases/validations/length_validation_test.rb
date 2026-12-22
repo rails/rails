@@ -13,8 +13,8 @@ class LengthValidationTest < ActiveModel::TestCase
   def test_validates_length_of_with_allow_nil
     Topic.validates_length_of(:title, is: 5, allow_nil: true)
 
-    assert_predicate Topic.new("title" => "ab"), :invalid?
-    assert_predicate Topic.new("title" => ""), :invalid?
+    assert_true Topic.new("title" => "ab").invalid?
+    assert_true Topic.new("title" => "").invalid?
     assert_predicate Topic.new("title" => nil), :valid?
     assert_predicate Topic.new("title" => "abcde"), :valid?
   end
@@ -22,7 +22,7 @@ class LengthValidationTest < ActiveModel::TestCase
   def test_validates_length_of_with_allow_blank
     Topic.validates_length_of(:title, is: 5, allow_blank: true)
 
-    assert_predicate Topic.new("title" => "ab"), :invalid?
+    assert_true Topic.new("title" => "ab").invalid?
     assert_predicate Topic.new("title" => ""), :valid?
     assert_predicate Topic.new("title" => nil), :valid?
     assert_predicate Topic.new("title" => "abcde"), :valid?
@@ -35,17 +35,17 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "not"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too short (minimum is 5 characters)"], t.errors[:title]
 
     t.title = ""
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too short (minimum is 5 characters)"], t.errors[:title]
 
     t.title = nil
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too short (minimum is 5 characters)"], t.errors["title"]
   end
@@ -73,7 +73,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "notvalid"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too long (maximum is 5 characters)"], t.errors[:title]
 
@@ -95,13 +95,13 @@ class LengthValidationTest < ActiveModel::TestCase
     Topic.validates_length_of(:title, :content, within: 3..5)
 
     t = Topic.new("title" => "a!", "content" => "I'm ooooooooh so very long")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["is too short (minimum is 3 characters)"], t.errors[:title]
     assert_equal ["is too long (maximum is 5 characters)"], t.errors[:content]
 
     t.title = nil
     t.content = nil
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["is too short (minimum is 3 characters)"], t.errors[:title]
     assert_equal ["is too short (minimum is 3 characters)"], t.errors[:content]
 
@@ -117,7 +117,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "Now I'm 10"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["is too long (maximum is 9 characters)"], t.errors[:title]
 
     t.title = "Four"
@@ -144,7 +144,7 @@ class LengthValidationTest < ActiveModel::TestCase
 
       if invalid_length
         t.title = "a" * invalid_length
-        assert_predicate t, :invalid?
+        assert_true t.invalid?
       end
     end
   end
@@ -166,15 +166,15 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "notvalid"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is the wrong length (should be 5 characters)"], t.errors[:title]
 
     t.title = ""
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
 
     t.title = nil
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
   end
 
   def test_optionally_validates_length_of_using_is
@@ -212,7 +212,7 @@ class LengthValidationTest < ActiveModel::TestCase
   def test_validates_length_of_custom_errors_for_minimum_with_message
     Topic.validates_length_of(:title, minimum: 5, message: "boo %{count}")
     t = Topic.new("title" => "uhoh", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["boo 5"], t.errors[:title]
   end
@@ -220,7 +220,7 @@ class LengthValidationTest < ActiveModel::TestCase
   def test_validates_length_of_custom_errors_for_minimum_with_too_short
     Topic.validates_length_of(:title, minimum: 5, too_short: "hoo %{count}")
     t = Topic.new("title" => "uhoh", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["hoo 5"], t.errors[:title]
   end
@@ -228,7 +228,7 @@ class LengthValidationTest < ActiveModel::TestCase
   def test_validates_length_of_custom_errors_for_maximum_with_message
     Topic.validates_length_of(:title, maximum: 5, message: "boo %{count}")
     t = Topic.new("title" => "uhohuhoh", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["boo 5"], t.errors[:title]
   end
@@ -236,12 +236,12 @@ class LengthValidationTest < ActiveModel::TestCase
   def test_validates_length_of_custom_errors_for_in
     Topic.validates_length_of(:title, in: 10..20, message: "hoo %{count}")
     t = Topic.new("title" => "uhohuhoh", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["hoo 10"], t.errors["title"]
 
     t = Topic.new("title" => "uhohuhohuhohuhohuhohuhohuhohuhoh", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["hoo 20"], t.errors["title"]
   end
@@ -249,7 +249,7 @@ class LengthValidationTest < ActiveModel::TestCase
   def test_validates_length_of_custom_errors_for_maximum_with_too_long
     Topic.validates_length_of(:title, maximum: 5, too_long: "hoo %{count}")
     t = Topic.new("title" => "uhohuhoh", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["hoo 5"], t.errors["title"]
   end
@@ -258,12 +258,12 @@ class LengthValidationTest < ActiveModel::TestCase
     Topic.validates_length_of :title, minimum: 3, maximum: 5, too_short: "too short", too_long: "too long"
 
     t = Topic.new(title: "a")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["too short"], t.errors["title"]
 
     t = Topic.new(title: "aaaaaa")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["too long"], t.errors["title"]
   end
@@ -272,11 +272,11 @@ class LengthValidationTest < ActiveModel::TestCase
     Topic.validates_length_of :title, is: 5, minimum: 3
 
     t = Topic.new(title: "ab")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["is the wrong length (should be 5 characters)", "is too short (minimum is 3 characters)"], t.errors[:title]
 
     t = Topic.new(title: "abcd")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["is the wrong length (should be 5 characters)"], t.errors[:title]
 
     t = Topic.new(title: "abcde")
@@ -289,14 +289,14 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate Topic.new(title: "ab"), :valid?
 
     t = Topic.new(title: "abcde")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["is too long (maximum is 4 characters)"], t.errors[:title]
   end
 
   def test_validates_length_of_custom_errors_for_is_with_message
     Topic.validates_length_of(:title, is: 5, message: "boo %{count}")
     t = Topic.new("title" => "uhohuhoh", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["boo 5"], t.errors["title"]
   end
@@ -304,7 +304,7 @@ class LengthValidationTest < ActiveModel::TestCase
   def test_validates_length_of_custom_errors_for_is_with_wrong_length
     Topic.validates_length_of(:title, is: 5, wrong_length: "hoo %{count}")
     t = Topic.new("title" => "uhohuhoh", "content" => "whatever")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["hoo 5"], t.errors["title"]
   end
@@ -316,7 +316,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "一二三四"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too short (minimum is 5 characters)"], t.errors["title"]
   end
@@ -328,7 +328,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "一二34五六"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too long (maximum is 5 characters)"], t.errors["title"]
   end
@@ -337,7 +337,7 @@ class LengthValidationTest < ActiveModel::TestCase
     Topic.validates_length_of(:title, :content, within: 3..5)
 
     t = Topic.new("title" => "一二", "content" => "12三四五六七")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["is too short (minimum is 3 characters)"], t.errors[:title]
     assert_equal ["is too long (maximum is 5 characters)"], t.errors[:content]
     t.title = "一二三"
@@ -365,7 +365,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "一二345六"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is the wrong length (should be 5 characters)"], t.errors["title"]
   end
@@ -374,7 +374,7 @@ class LengthValidationTest < ActiveModel::TestCase
     Topic.validates_length_of(:approved, is: 4)
 
     t = Topic.new("title" => "uhohuhoh", "content" => "whatever", approved: 1)
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:approved], :any?
 
     t = Topic.new("title" => "uhohuhoh", "content" => "whatever", approved: 1234)
@@ -386,7 +386,7 @@ class LengthValidationTest < ActiveModel::TestCase
 
     p = Person.new
     p.karma = "Pix"
-    assert_predicate p, :invalid?
+    assert_true p.invalid?
 
     assert_equal ["is too short (minimum is 5 characters)"], p.errors[:karma]
 
@@ -400,7 +400,7 @@ class LengthValidationTest < ActiveModel::TestCase
     Topic.validates_length_of(:title, within: 5..Float::INFINITY)
 
     t = Topic.new("title" => "1234")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
 
     t.title = "12345"
@@ -417,28 +417,28 @@ class LengthValidationTest < ActiveModel::TestCase
   def test_validates_length_of_using_maximum_should_not_allow_nil_when_nil_not_allowed
     Topic.validates_length_of :title, maximum: 10, allow_nil: false
     t = Topic.new
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
   end
 
   def test_validates_length_of_using_maximum_should_not_allow_nil_and_empty_string_when_blank_not_allowed
     Topic.validates_length_of :title, maximum: 10, allow_blank: false
     t = Topic.new
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
 
     t.title = ""
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
   end
 
   def test_validates_length_of_using_both_minimum_and_maximum_should_not_allow_nil
     Topic.validates_length_of :title, minimum: 5, maximum: 10
     t = Topic.new
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
   end
 
   def test_validates_length_of_using_minimum_0_should_not_allow_nil
     Topic.validates_length_of :title, minimum: 0
     t = Topic.new
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
 
     t.title = ""
     assert_predicate t, :valid?
@@ -447,7 +447,7 @@ class LengthValidationTest < ActiveModel::TestCase
   def test_validates_length_of_using_is_0_should_not_allow_nil
     Topic.validates_length_of :title, is: 0
     t = Topic.new
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
 
     t.title = ""
     assert_predicate t, :valid?
@@ -458,7 +458,7 @@ class LengthValidationTest < ActiveModel::TestCase
     Topic.validates_length_of(:title, is: 5, if: Proc.new { false })
 
     assert_predicate Topic.new("title" => "david"), :valid?
-    assert_predicate Topic.new("title" => "david2"), :invalid?
+    assert_true Topic.new("title" => "david2").invalid?
   end
 
   def test_validates_length_of_using_symbol_as_maximum
@@ -468,7 +468,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "notvalid"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too long (maximum is 5 characters)"], t.errors[:title]
 
@@ -483,7 +483,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "notvalid"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too long (maximum is 5 characters)"], t.errors[:title]
 
@@ -499,7 +499,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "notvalid"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too long (maximum is 5 characters)"], t.errors[:title]
 
@@ -514,7 +514,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = "notvalid"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too long (maximum is 5 characters)"], t.errors[:title]
 
@@ -530,7 +530,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = nil
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is too short (minimum is 5 characters)"], t.errors[:title]
   end
@@ -543,7 +543,7 @@ class LengthValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title = nil
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_predicate t.errors[:title], :any?
     assert_equal ["is the wrong length (should be 5 characters)"], t.errors[:title]
   end

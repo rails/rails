@@ -157,8 +157,9 @@ module ActiveRecord
           end
           grouping_queries(queries)
         elsif value.is_a?(Hash) && !table.has_column?(key)
+          value = value.transform_keys { |k| k.is_a?(Array) ? k.map(&:to_s) : k.to_s }
           table.associated_table(key, &block)
-            .predicate_builder.expand_from_hash(value.stringify_keys, &block)
+            .predicate_builder.expand_from_hash(value, &block)
         elsif (associated_reflection = table.associated_with(key))
           # Find the foreign key when using queries such as:
           # Post.where(author: author)

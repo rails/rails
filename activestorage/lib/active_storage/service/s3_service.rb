@@ -15,6 +15,7 @@ module ActiveStorage
     attr_reader :client, :bucket, :default_digest_type, :default_digest_class
     attr_reader :multipart_upload_threshold, :upload_options
 
+    #: (bucket: String, ?upload: Hash[Symbol, top], ?public: boolish, ?default_digest_type: Symbol | String, **untyped) -> void
     def initialize(bucket:, upload: {}, public: false, default_digest_type: :md5, **options)
       @client = Aws::S3::Resource.new(**options)
       @transfer_manager = Aws::S3::TransferManager.new(client: @client.client) if defined?(Aws::S3::TransferManager)
@@ -224,6 +225,8 @@ module ActiveStorage
           yield object.get(range: "bytes=#{offset}-#{offset + chunk_size - 1}").body.string.force_encoding(Encoding::BINARY)
           offset += chunk_size
         end
+      rescue Aws::S3::Errors::NoSuchKey, Aws::S3::Errors::NotFound
+        raise ActiveStorage::FileNotFoundError
       end
 
       def custom_metadata_headers(metadata)

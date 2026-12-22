@@ -104,7 +104,7 @@ module Rails
         assert_no_file "config/database.yml"
         assert_compose_file do |compose|
           expected_mariadb_config = {
-            "image" => "mariadb:10.5",
+            "image" => "mariadb:12.3",
             "restart" => "unless-stopped",
             "networks" => ["default"],
             "volumes" => ["mariadb-data:/var/lib/mysql"],
@@ -131,7 +131,7 @@ module Rails
         assert_no_file "config/database.yml"
         assert_compose_file do |compose|
           expected_mariadb_config = {
-            "image" => "mariadb:10.5",
+            "image" => "mariadb:12.3",
             "restart" => "unless-stopped",
             "networks" => ["default"],
             "volumes" => ["mariadb-data:/var/lib/mysql"],
@@ -191,7 +191,7 @@ module Rails
 
         assert_compose_file do |compose|
           expected_postgres_config = {
-            "image" => "postgres:18",
+            "image" => "postgres:19",
             "restart" => "unless-stopped",
             "networks" => ["default"],
             "volumes" => ["postgres-data:/var/lib/postgresql"],

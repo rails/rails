@@ -277,6 +277,31 @@ class ActiveJob::TestContinuation < ActiveSupport::TestCase
     assert jobs.all? { |job| job.is_a?(LinearJob) }
   end
 
+  test "Continuation#started? is false without progress and true with completed or current steps" do
+    job = LinearJob.new
+
+    assert_false ActiveJob::Continuation.new(job, {}).started?
+    assert_true ActiveJob::Continuation.new(job, "completed" => ["step_one"]).started?
+    assert_true ActiveJob::Continuation.new(job, "current" => ["step_two", nil]).started?
+  end
+
+  test "Step#resumed? reflects the resumed option" do
+    job = LinearJob.new
+
+    assert_true ActiveJob::Continuation::Step.new(:step_one, nil, job: job, resumed: true).resumed?
+    assert_false ActiveJob::Continuation::Step.new(:step_one, nil, job: job, resumed: false).resumed?
+  end
+
+  test "Step#advanced? is true only once the cursor has changed" do
+    step = ActiveJob::Continuation::Step.new(:step_one, 1, job: LinearJob.new, resumed: false)
+
+    assert_false step.advanced?
+
+    step.set! 2
+
+    assert_true step.advanced?
+  end
+
   test "uses queue adapter stopping reason when interrupting" do
     LinearJob.items = []
     LinearJob.perform_later

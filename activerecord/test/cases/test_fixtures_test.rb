@@ -100,6 +100,59 @@ class TestFixturesTest < ActiveRecord::TestCase
       FileUtils.rm_r(tmp_dir)
     end
 
+    def test_pool_connected_during_a_test_begins_its_transaction_lazily
+      second_database = Class.new(ActiveRecord::Base) do
+        self.abstract_class = true
+
+        def self.name
+          "SecondDatabase"
+        end
+      end
+
+      klass = Class.new(Minitest::Test) do
+        include ActiveRecord::TestFixtures
+
+        self.use_transactional_tests = true
+
+        class << self
+          attr_accessor :second_database, :observed
+        end
+
+        def test_run
+          self.class.second_database.establish_connection(:arunit2)
+          connection = self.class.second_database.lease_connection
+          materialized_before = connection.current_transaction.materialized?
+
+          sql = []
+          ActiveSupport::Notifications.subscribed(->(event) { sql << event.payload[:sql] }, "sql.active_record") do
+            connection.execute("SELECT 1", "Generic name")
+          end
+
+          self.class.observed = {
+            open: connection.transaction_open?,
+            materialized_before: materialized_before,
+            materialized_after: connection.current_transaction.materialized?,
+            sql: sql
+          }
+        end
+      end
+      klass.second_database = second_database
+
+      ActiveSupport::Notifications.unsubscribe(@connection_subscriber)
+      @connection_subscriber = nil
+
+      old_handler = ActiveRecord::Base.connection_handler
+      ActiveRecord::Base.connection_handler = ActiveRecord::ConnectionAdapters::ConnectionHandler.new
+      ActiveRecord::Base.establish_connection(:arunit)
+
+      test_result = klass.new("test_run").run
+      assert_predicate test_result, :passed?, test_result.failures.map(&:message).join("\n")
+      assert_equal({ open: true, materialized_before: false, materialized_after: true, sql: ["SELECT 1"] }, klass.observed)
+    ensure
+      ActiveRecord::Base.connection_handler = old_handler
+      clean_up_connection_handler
+    end
+
     def test_teardown_shared_connection_pool_disconnects_pool_configs_for_removed_roles
       db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
       pool_manager = without_ractor_proxy do

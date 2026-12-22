@@ -131,6 +131,24 @@ module FailureSafetyBehavior
     end
   end
 
+  def test_increment_multi_failure_returns_nil_values
+    key = SecureRandom.uuid
+    @cache.write(key, 1, raw: true)
+
+    emulating_unavailability do |cache|
+      assert_equal({ key => nil, "missing" => nil }, cache.increment_multi(key => 1, "missing" => 1))
+    end
+  end
+
+  def test_decrement_multi_failure_returns_nil_values
+    key = SecureRandom.uuid
+    @cache.write(key, 1, raw: true)
+
+    emulating_unavailability do |cache|
+      assert_equal({ key => nil, "missing" => nil }, cache.decrement_multi(key => 1, "missing" => 1))
+    end
+  end
+
   def test_clear_failure_returns_nil
     emulating_unavailability do |cache|
       assert_nil cache.clear

@@ -137,38 +137,47 @@ module ActiveRecord
         /mariadb/i.match?(full_version)
       end
 
+      #: () -> bool
       def supports_bulk_alter?
         true
       end
 
+      #: () -> bool
       def supports_index_sort_order?
         mariadb? ? database_version >= "10.8.1" : database_version >= "8.0.1"
       end
 
+      #: () -> bool
       def supports_expression_index?
         !mariadb? && database_version >= "8.0.13"
       end
 
+      #: () -> bool
       def supports_transaction_isolation?
         true
       end
 
+      #: () -> bool
       def supports_restart_db_transaction?
         true
       end
 
+      #: () -> bool
       def supports_explain?
         true
       end
 
+      #: () -> bool
       def supports_indexes_in_create?
         true
       end
 
+      #: () -> bool
       def supports_foreign_keys?
         true
       end
 
+      #: () -> bool
       def supports_check_constraints?
         if mariadb?
           database_version >= "10.3.10" || (database_version < "10.3" && database_version >= "10.2.22")
@@ -177,19 +186,24 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
       def supports_enforced_check_constraints?
         !mariadb? && database_version >= "8.0.16"
       end
 
+      #: () -> bool
       def supports_views?
         true
       end
 
+      #: () -> bool
       def supports_virtual_columns?
         true
       end
 
       # See https://dev.mysql.com/doc/refman/en/optimizer-hints.html for more details.
+      #
+      #: () -> bool
       def supports_optimizer_hints?
         !mariadb?
       end
@@ -202,6 +216,7 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
       def supports_common_table_expressions?
         if mariadb?
           database_version >= "10.2.1"
@@ -210,18 +225,32 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
+      def supports_lateral_joins?
+        !mariadb? && database_version >= "8.0.14"
+      end
+
+      #: () -> bool
+      def supports_values_table?
+        true
+      end
+
+      #: () -> bool
       def supports_advisory_locks?
         true
       end
 
+      #: () -> bool
       def supports_insert_on_duplicate_skip?
         true
       end
 
+      #: () -> bool
       def supports_insert_on_duplicate_update?
         true
       end
 
+      #: () -> bool
       def supports_insert_returning?
         mariadb? && database_version >= "10.5.0"
       end
@@ -232,6 +261,8 @@ module ActiveRecord
 
       # See https://dev.mysql.com/doc/refman/8.0/en/invisible-indexes.html for more details on MySQL feature.
       # See https://mariadb.com/kb/en/ignored-indexes/ for more details on the MariaDB feature.
+      #
+      #: () -> bool
       def supports_disabling_indexes?
         if mariadb?
           database_version >= "10.6.0"
@@ -250,26 +281,32 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
       def supports_json?
         !mariadb?
       end
 
+      #: () -> bool
       def supports_comments?
         true
       end
 
+      #: () -> bool
       def supports_comments_in_create?
         true
       end
 
+      #: () -> bool
       def supports_savepoints?
         true
       end
 
+      #: () -> bool
       def savepoint_errors_invalidate_transactions?
         true
       end
 
+      #: () -> bool
       def supports_lazy_transactions?
         true
       end
@@ -315,6 +352,7 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
       def connected?
         !(@raw_connection.nil? || @raw_connection.closed?)
       end
@@ -667,7 +705,7 @@ module ActiveRecord
           @strict_mode_deprecation_warned = true
           ActiveRecord.deprecator.warn(<<~MSG.squish)
             The `strict` option in database configurations is deprecated and
-            will be removed in Rails 9.0. Use `variables: { sql_mode: "..." }`
+            will be removed in Rails 8.3. Use `variables: { sql_mode: "..." }`
             to configure sql_mode directly instead.
           MSG
         end

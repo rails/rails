@@ -58,7 +58,7 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
             assert_equal "price > discounted_price", constraint.expression
           end
 
-          if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+          if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && supports_json_schema_valid?
             begin
               @connection.add_check_constraint(:constraint_test, <<~SQL,
                 json_schema_valid(_utf8mb4'\n        {\n          "oneOf": [\n            {\n              "type": "null"\n            },\n            {\n              "type": "array",\n              "minItems": 1,\n              "items": {\n                "type": "integer",\n                "minimum": 0\n              }\n            }\n          ]\n        }',`options`)
@@ -170,7 +170,7 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
         def test_added_check_constraint_ensures_valid_values
           @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
 
-          assert_raises(ActiveRecord::StatementInvalid) do
+          assert_raises(ActiveRecord::CheckViolation) do
             Trade.create(quantity: -1)
           end
         end
@@ -181,7 +181,7 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
 
             @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", validate: false
 
-            assert_raises(ActiveRecord::StatementInvalid) do
+            assert_raises(ActiveRecord::CheckViolation) do
               Trade.create(quantity: -1)
             end
           end
@@ -196,10 +196,10 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
 
           def test_validated_check_constraint_exists
             @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", validate: false
-            assert_not @connection.check_constraint_exists?(:trades, name: "quantity_check", validate: true)
+            assert_false @connection.check_constraint_exists?(:trades, name: "quantity_check", validate: true)
 
             @connection.validate_check_constraint :trades, name: "quantity_check"
-            assert @connection.check_constraint_exists?(:trades, name: "quantity_check", validate: true)
+            assert_true @connection.check_constraint_exists?(:trades, name: "quantity_check", validate: true)
           end
 
           def test_add_check_constraint_with_if_not_exists_ignores_validate_of_existing_constraint
@@ -293,8 +293,8 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
             end
             assert_not_predicate cc, :enforced?
             assert_not_predicate cc, :validate? if current_adapter?(:PostgreSQLAdapter)
-            assert @connection.check_constraint_exists?(:trades, name: "quantity_check", enforced: false)
-            assert_not @connection.check_constraint_exists?(:trades, name: "quantity_check", enforced: true)
+            assert_true @connection.check_constraint_exists?(:trades, name: "quantity_check", enforced: false)
+            assert_false @connection.check_constraint_exists?(:trades, name: "quantity_check", enforced: true)
           end
 
           def test_not_enforced_check_constraint_allows_invalid_values
@@ -473,8 +473,8 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
             version = ActiveRecord::ConnectionAdapters::AbstractAdapter::Version.new("8.0.15", "8.0.15")
 
             @connection.stub(:database_version, version) do
-              assert_not_predicate @connection, :supports_check_constraints?
-              assert_not_predicate @connection, :supports_enforced_check_constraints?
+              assert_false @connection.supports_check_constraints?
+              assert_false @connection.supports_enforced_check_constraints?
 
               assert_no_queries do
                 @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check", enforced: false
@@ -508,9 +508,16 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
         def test_check_constraint_exists
           @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
 
-          assert @connection.check_constraint_exists?(:trades, name: "quantity_check")
-          assert_not @connection.check_constraint_exists?(:non_trades, name: "quantity_check")
-          assert_not @connection.check_constraint_exists?(:trades, name: "other_check")
+          assert_true @connection.check_constraint_exists?(:trades, name: "quantity_check")
+          assert_false @connection.check_constraint_exists?(:non_trades, name: "quantity_check")
+          assert_false @connection.check_constraint_exists?(:trades, name: "other_check")
+        end
+
+        def test_check_constraint_exists_accepts_a_string_table_name
+          @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
+
+          assert_true @connection.check_constraint_exists?("trades", name: "quantity_check")
+          assert_false @connection.check_constraint_exists?("non_trades", name: "quantity_check")
         end
 
         def test_check_constraint_exists_ensures_required_options
@@ -600,6 +607,15 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
 
           assert_equal 0, @connection.check_constraints("trades").size
         end
+
+        private
+          def supports_json_schema_valid?
+            if @connection.mariadb?
+              @connection.database_version >= "11.1.0"
+            else
+              @connection.database_version >= "8.0.17"
+            end
+          end
       end
     end
   end

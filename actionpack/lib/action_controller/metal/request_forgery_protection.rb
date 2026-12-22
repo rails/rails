@@ -11,7 +11,7 @@ module ActionController # :nodoc:
   include ActiveSupport::Deprecation::DeprecatedConstantAccessor
   deprecate_constant "InvalidAuthenticityToken", "ActionController::InvalidCrossOriginRequest",
     deprecator: ActionController.deprecator,
-    message: "ActionController::InvalidAuthenticityToken has been deprecated and will be removed in Rails 9.0. Use ActionController::InvalidCrossOriginRequest instead."
+    message: "ActionController::InvalidAuthenticityToken has been deprecated and will be removed in Rails 8.3. Use ActionController::InvalidCrossOriginRequest instead."
 
   # # Action Controller Request Forgery Protection
   #
@@ -360,6 +360,7 @@ module ActionController # :nodoc:
 
     module ProtectionMethods
       class NullSession
+        #: (ActionController::Metal & ActionController::RequestForgeryProtection) -> void
         def initialize(controller)
           @controller = controller
         end
@@ -402,6 +403,7 @@ module ActionController # :nodoc:
       end
 
       class ResetSession
+        #: (ActionController::Metal & ActionController::RequestForgeryProtection) -> void
         def initialize(controller)
           @controller = controller
         end
@@ -414,6 +416,7 @@ module ActionController # :nodoc:
       class Exception
         attr_accessor :warning_message
 
+        #: (ActionController::Metal & ActionController::RequestForgeryProtection) -> void
         def initialize(controller)
           @controller = controller
         end
@@ -439,6 +442,7 @@ module ActionController # :nodoc:
     end
 
     class CookieStore
+      #: (?Symbol) -> void
       def initialize(cookie = :csrf_token)
         @cookie_name = cookie
       end

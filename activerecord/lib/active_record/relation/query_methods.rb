@@ -96,19 +96,50 @@ module ActiveRecord
       # # LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id"
       # # WHERE "authors"."id" IS NOT NULL
       # ```
-      def associated(*associations)
+      #
+      # With `config.active_record.where_association_uses_subquery` enabled, the
+      # association is matched with a semi join instead, so that the result set
+      # isn't multiplied by the number of associated records:
+      #
+      # ```
+      # Post.where.associated(:comments)
+      # # SELECT "posts".* FROM "posts"
+      # # WHERE EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id")
+      # ```
+      #
+      # The associated table is then not joined. Conditions on it go in a block
+      # instead, which narrows the subquery. A block matches the association
+      # with the subquery whether the config is enabled or not, since a
+      # condition it holds cannot be expressed as a join:
+      #
+      # ```
+      # Post.where.associated(:comments) { where(approved: true) }
+      # # SELECT "posts".* FROM "posts"
+      # # WHERE EXISTS (
+      # #   SELECT 1 FROM "comments"
+      # #   WHERE "comments"."post_id" = "posts"."id" AND "comments"."approved" = TRUE
+      # # )
+      # ```
+      #
+      # The block is evaluated on a relation of the associated model, so a scope
+      # of its own can be called in it.
+      def associated(*associations, &block)
+        check_association_block(associations, &block)
+
         associations.each do |association|
           reflection = scope_association_reflection(association)
+
+          if block || ActiveRecord.where_association_uses_subquery
+            @scope.where!(semi_join(reflection, &block))
+            next
+          end
+
           unless @scope.joins_values.include?(reflection.name) || @scope.left_outer_joins_values.include?(reflection.name)
             @scope.joins!(association)
           end
 
           association_conditions = reflection.association_primary_key_definition.index_with(nil)
-          if reflection.options[:class_name]
-            self.not(association => association_conditions)
-          else
-            self.not(reflection.table_name => association_conditions)
-          end
+          self.not(association_where_key(reflection, association) => association_conditions)
         end
 
         @scope
@@ -136,22 +167,96 @@ module ActiveRecord
       # # LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id"
       # # WHERE "authors"."id" IS NULL AND "comments"."id" IS NULL
       # ```
-      def missing(*associations)
+      #
+      # With `config.active_record.where_association_uses_subquery` enabled, the
+      # association is matched with an anti join instead, which asks whether the
+      # record has an associated record rather than whether a given row of the
+      # join has one:
+      #
+      # ```
+      # Post.where.missing(:comments)
+      # # SELECT "posts".* FROM "posts"
+      # # WHERE NOT (EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id"))
+      # ```
+      #
+      # The associated table is then not joined. Conditions on it go in a block
+      # instead, which narrows the subquery, so that a record matches when it
+      # has no associated record the block matches. A block matches the
+      # association with the subquery whether the config is enabled or not:
+      #
+      # ```
+      # Post.where.missing(:comments) { where(approved: true) }
+      # # SELECT "posts".* FROM "posts"
+      # # WHERE NOT (EXISTS (
+      # #   SELECT 1 FROM "comments"
+      # #   WHERE "comments"."post_id" = "posts"."id" AND "comments"."approved" = TRUE
+      # # ))
+      # ```
+      def missing(*associations, &block)
+        check_association_block(associations, &block)
+
         associations.each do |association|
           reflection = scope_association_reflection(association)
+
+          if block || ActiveRecord.where_association_uses_subquery
+            @scope._where!(anti_join(reflection, &block))
+            next
+          end
+
           @scope.left_outer_joins!(association)
           association_conditions = reflection.association_primary_key_definition.index_with(nil)
-          if reflection.options[:class_name]
-            @scope._where!(association => association_conditions)
-          else
-            @scope._where!(reflection.table_name => association_conditions)
-          end
+          @scope._where!(association_where_key(reflection, association) => association_conditions)
         end
 
         @scope
       end
 
       private
+        # Matches the association with a correlated `EXISTS` subquery:
+        #
+        #   EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id")
+        def semi_join(reflection, &block)
+          association_subquery(reflection, &block).exists
+        end
+
+        # Matches the association with a correlated `NOT EXISTS` subquery:
+        #
+        #   NOT (EXISTS (SELECT 1 FROM "comments" WHERE "comments"."post_id" = "posts"."id"))
+        def anti_join(reflection, &block)
+          semi_join(reflection, &block).not
+        end
+
+        def association_subquery(reflection, &block)
+          # Unscoped so that a default scope joining another table doesn't put
+          # its own join first.
+          relation = @scope.model.unscoped.joins(reflection.name)
+
+          if block
+            scope = Relation.create(reflection.klass)
+            relation = relation.merge(scope.instance_exec(&block) || scope)
+          end
+
+          arel = relation.arel
+          join_sources = arel.join_sources
+          join = join_sources.shift
+
+          subquery = Arel::SelectManager.new(join.left)
+          subquery.project(Arel::Nodes::SqlLiteral.new("1", retryable: true, preparable: true))
+          subquery.join_sources.concat(join_sources)
+          subquery.where(join.right.expr)
+          arel.constraints.each { |constraint| subquery.where(constraint) }
+
+          subquery
+        end
+
+        # The block narrows the subquery the association is matched with, so it
+        # applies to one association, not to each of several.
+        def check_association_block(associations, &block)
+          return if !block || associations.one?
+
+          raise ArgumentError, "`where.associated` and `where.missing` take a block for a single association, got #{associations.size}."
+        end
+
         def scope_association_reflection(association)
           model = @scope.model
           reflection = model._reflect_on_association(association)
@@ -159,6 +264,34 @@ module ActiveRecord
             raise ArgumentError.new("An association named `:#{association}` does not exist on the model `#{model.name}`.")
           end
           reflection
+        end
+
+        # The key is also the name the join asks to be aliased to, so it decides
+        # which table the condition reads.
+        #
+        # An association with a custom `:class_name` is joined under its own
+        # name, which conditions on the association refer to.
+        #
+        # Otherwise the association's table name is preferred, because it leaves
+        # the join unaliased and a scope merged from the associated model resolves
+        # against it. It only fails to name the join when something else already
+        # holds that table, and the association name aliases the join apart.
+        def association_where_key(reflection, association)
+          if association.to_s != @scope.table.name && (reflection.options[:class_name] || association_table_taken?(reflection))
+            association
+          else
+            reflection.table_name
+          end
+        end
+
+        def association_table_taken?(reflection)
+          return true if reflection.table_name == @scope.table.name
+
+          (@scope.joins_values | @scope.left_outer_joins_values).any? do |name|
+            next false unless name.is_a?(Symbol) && name != reflection.name
+            other = @scope.model._reflect_on_association(name)
+            other && other.table_name == reflection.table_name
+          end
         end
     end
 
@@ -487,12 +620,11 @@ module ActiveRecord
 
       check_if_method_has_arguments!(__callee__, fields, "Call `select' with at least one field.")
 
-      fields = process_select_args(fields)
       spawn._select!(*fields)
     end
 
     def _select!(*fields) # :nodoc:
-      self.select_values |= fields
+      self.select_values |= process_select_args(fields)
       self
     end
 
@@ -624,7 +756,6 @@ module ActiveRecord
     # Note that we're unscoping the entire select statement.
     def reselect(*args)
       check_if_method_has_arguments!(__callee__, args)
-      args = process_select_args(args)
       spawn._reselect!(args)
     end
 
@@ -632,7 +763,7 @@ module ActiveRecord
     def reselect!(*args) = _reselect!(args) # :nodoc:
 
     def _reselect!(args) # :nodoc:
-      self.select_values = args
+      self.select_values = process_select_args(args)
       self
     end
 
@@ -1425,6 +1556,7 @@ module ActiveRecord
     # # => true
     # ```
     #
+    #: (ActiveRecord::Relation) -> bool
     def structurally_compatible?(other)
       structurally_incompatible_values_for(other).empty?
     end
@@ -1792,8 +1924,30 @@ module ActiveRecord
     #   Message.order(:user_id, created_at: :desc).distinct_on(:user_id)
     #   # Returns the latest message of each user
     #
-    # PostgreSQL uses `DISTINCT ON`, so the order must start with the same columns.
-    # Other databases use the `ROW_NUMBER()` window function instead.
+    # The order must start with the same columns. PostgreSQL uses `DISTINCT ON`;
+    # other databases use the `ROW_NUMBER()` window function instead.
+    #
+    # Finders, calculations, batches and #reverse_order work on the records
+    # `distinct_on` keeps, while conditions chained with #where apply before it
+    # picks them:
+    #
+    #   messages = Message.order(:user_id, created_at: :desc).distinct_on(:user_id)
+    #   messages.find_by(read: false)  # The latest message of a user, if it is unread
+    #   messages.where(read: false)    # The latest unread message of each user
+    #
+    # #reverse_order returns a relation over the records `distinct_on` keeps,
+    # so methods chained after it, like #where, apply to those records:
+    #
+    #   messages.reverse_order.where(read: false) # The latest messages that are unread
+    #
+    # Finders and calculations query the records `distinct_on` keeps from a
+    # subquery, so they can only use the columns it selects: not a column of a
+    # joined table, nor one a custom select leaves out.
+    #
+    #   messages.joins(:user).maximum("users.created_at") # Raises
+    #   messages.select(:id, :user_id).find_by(read: false) # Raises
+    #
+    # `distinct_on` can't be combined with #distinct or #lock.
     def distinct_on(*args)
       check_if_method_has_arguments!(:distinct_on, args)
       spawn.distinct_on!(*args)
@@ -1904,7 +2058,13 @@ module ActiveRecord
     # User.order(name: :asc).reverse_order # generated SQL has 'ORDER BY users.name DESC'
     # ```
     def reverse_order
-      spawn.reverse_order!
+      if distinct_on_values.any?
+        # Reversing the order inside DISTINCT ON would keep the last row of
+        # each group, so reverse the order of the rows it keeps instead.
+        distinct_on_rows.order!(reverse_sql_order(effective_order_values))
+      else
+        spawn.reverse_order!
+      end
     end
 
     def reverse_order! # :nodoc:
@@ -1926,6 +2086,11 @@ module ActiveRecord
 
     def skip_preloading! # :nodoc:
       self.skip_preloading_value = true
+      self
+    end
+
+    def skip_limits_per_record! # :nodoc:
+      self.skip_limits_per_record_value = true
       self
     end
 
@@ -1958,7 +2123,7 @@ module ActiveRecord
     def uniq!(name) # :nodoc:
       ActiveRecord.deprecator.warn(<<~MSG.squish)
         `ActiveRecord::Relation#uniq!` is deprecated and will be removed in
-        Rails 9.0. It was added in Rails 6.1 as part of the migration path
+        Rails 8.3. It was added in Rails 6.1 as part of the migration path
         toward Rails 7.0's default deduplication of multi-value query
         methods, which is no longer necessary now that deduplication is
         applied automatically.
@@ -2029,6 +2194,21 @@ module ActiveRecord
     end
 
     protected
+      def distinct_on_subquery # :nodoc:
+        # DISTINCT ON keeps the first row of each group in the order of the
+        # relation, so conditions, orders or aggregates added to it change which
+        # rows it keeps. Query the rows it keeps from a subquery instead.
+        model.unscoped.from(self, model.table_name)
+      end
+
+      def distinct_on_rows # :nodoc:
+        # Like distinct_on_subquery, carrying over only what decides how the
+        # records are loaded. The records get the columns the subquery selects.
+        relation = only(:preload, :includes, :readonly, :strict_loading, :extending).from(self, model.table_name)
+        relation = relation.preload(eager_load_values) if eager_load_values.any?
+        relation
+      end
+
       def build_subquery(subquery_alias, select_value) # :nodoc:
         global_hints, local_hints = model.adapter_class.partition_optimizer_hints(optimizer_hints_values)
         subquery = except(:optimizer_hints).optimizer_hints!(*local_hints).arel.as(subquery_alias)
@@ -2090,15 +2270,15 @@ module ActiveRecord
         self
       end
 
-      def arel_columns(columns) # :nodoc:
+      def arel_columns(columns, references: true) # :nodoc:
         columns.flat_map do |field|
           case field
           when Symbol, String
-            arel_column(field)
+            arel_column(field, references: references)
           when Proc
             field.call
           when Hash
-            arel_columns_from_hash(field)
+            arel_columns_from_hash(field, references: references)
           else
             field
           end
@@ -2111,6 +2291,11 @@ module ActiveRecord
       end
 
       def lookup_table_klass_from_join_dependencies(table_name)
+        each_join_dependencies(build_join_dependencies(eager_loaded: false)) do |join|
+          return join.base_klass if table_name == join.table_name
+        end
+        return if eager_load_values.empty? && includes_values.empty?
+
         each_join_dependencies do |join|
           return join.base_klass if table_name == join.table_name
         end
@@ -2123,10 +2308,12 @@ module ActiveRecord
         end
       end
 
-      def build_join_dependencies
+      def build_join_dependencies(eager_loaded: true)
         joins = joins_values | left_outer_joins_values
-        joins |= eager_load_values unless eager_load_values.empty?
-        joins |= includes_values unless includes_values.empty?
+        if eager_loaded
+          joins |= eager_load_values unless eager_load_values.empty?
+          joins |= includes_values unless includes_values.empty?
+        end
 
         values = classify_join_values(joins)
         [construct_join_dependency(values.association_names, nil), *values.join_dependencies]
@@ -2157,11 +2344,20 @@ module ActiveRecord
           arel.distinct(distinct_value)
         elsif distinct_value
           raise ArgumentError, "Cannot combine distinct with distinct_on"
+        elsif lock_value
+          # PostgreSQL refuses FOR UPDATE with DISTINCT ON, as the rows it
+          # keeps don't belong to one row of the table. Refuse it on every
+          # database rather than lock every row the emulation picks from.
+          raise ArgumentError, "Cannot combine lock with distinct_on"
         else
           arel.distinct_on(*arel_columns(distinct_on_values))
         end
         arel.from(build_from) unless from_clause.empty?
-        arel.lock(lock_value) if lock_value
+        if lock_value
+          # Like a lock on the distinct_on relation itself.
+          raise ArgumentError, "Cannot combine lock with distinct_on" if from_distinct_on?
+          arel.lock(lock_value)
+        end
 
         arel
       end
@@ -2368,15 +2564,15 @@ module ActiveRecord
         ).join_sources.first
       end
 
-      def arel_columns_from_hash(fields)
+      def arel_columns_from_hash(fields, references: true)
         fields.flat_map do |table_name, columns|
           table_name = table_name.name if table_name.is_a?(Symbol)
           case columns
           when Symbol, String
-            arel_column_with_table(table_name, columns)
+            arel_column_with_table(table_name, columns, references: references)
           when Array
             columns.map do |column|
-              arel_column_with_table(table_name, column)
+              arel_column_with_table(table_name, column, references: references)
             end
           else
             raise TypeError, "Expected Symbol, String or Array, got: #{columns.class}"
@@ -2560,8 +2756,33 @@ module ActiveRecord
         references || FROZEN_EMPTY_ARRAY
       end
 
+      # Match a single schema-qualified order term, such as `music.songs.name DESC`
+      # or `"music"."songs"."name"`, to extract `music.songs`. Order lists and
+      # expressions like `(review_posts.address).score` use the prefix match instead.
+      SCHEMA_QUALIFIED_ORDER_COLUMN = /
+        \A
+        (?<schema>(?<identifier>[A-Za-z_]\w*|"\w+"|`\w+`))\.  # schema
+        (?<table>\g<identifier>)\.                            # table
+        \g<identifier>                                        # column
+        (?:::\w+)?                                            # optional ::type cast
+        (?:\s+COLLATE\s+(?:\w+|"\w+"))?                       # optional COLLATE
+        (?:\s+(?:ASC|DESC))?                                  # optional ASC or DESC
+        (?:\s+NULLS\s+(?:FIRST|LAST))?                        # optional NULLS FIRST or LAST
+        \z
+      /ix # :nodoc:
+
+      # The fallback captures the leading name before a dot, such as `songs`
+      # in `songs.name DESC`.
+      ORDER_TABLE_REFERENCE_PREFIX = /^\W?([A-Za-z_]\w*)\W?\./ # :nodoc:
+
       def extract_table_name_from(string)
-        string.match(/^\W?([A-Za-z_]\w*)\W?\./) && $1
+        if (match = string.match(SCHEMA_QUALIFIED_ORDER_COLUMN))
+          "#{match[:schema].delete('"`')}.#{match[:table].delete('"`')}"
+        else
+          # Keep the prefix fallback for order lists: a later term can refer to
+          # an association that still needs a JOIN, even if the first names the owner.
+          string.match(ORDER_TABLE_REFERENCE_PREFIX) && $1
+        end
       end
 
       def order_column(field)
@@ -2637,7 +2858,7 @@ module ActiveRecord
         ActiveRecord.deprecator.warn(<<~MSG.squish)
           Unscoping an unqualified column with `unscope(where: ...)` also removes
           conditions on other tables (#{columns.join(", ")}).
-          This behavior is deprecated and in Rails 9.0 `unscope(where: ...)` will
+          This behavior is deprecated and in Rails 8.3 `unscope(where: ...)` will
           only remove conditions on the `#{table.name}` table for unqualified columns.
           To remove conditions on other tables, qualify the column with the table name
           (e.g. `unscope(where: "#{example}")`).

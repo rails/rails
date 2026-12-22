@@ -31,6 +31,7 @@ module ActionText
 
       attr_reader :url, :content_type, :width, :height
 
+      #: (?Hash[Symbol, String?]) -> void
       def initialize(attributes = {})
         @url = attributes[:url]
         @content_type = attributes[:content_type]

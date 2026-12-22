@@ -55,7 +55,7 @@ module ActiveSupport
           read_timeout: 1,
           write_timeout: 1,
         }.freeze,
-        "ActiveSupport::Cache::RedisCacheStore::DEFAULT_REDIS_OPTIONS is deprecated and will be removed in Rails 9.0. Pass timeout options to RedisCacheStore or a configured RedisClient instead.",
+        "ActiveSupport::Cache::RedisCacheStore::DEFAULT_REDIS_OPTIONS is deprecated and will be removed in Rails 8.3. Pass timeout options to RedisCacheStore or a configured RedisClient instead.",
         ActiveSupport.deprecator,
       )
 
@@ -81,7 +81,7 @@ module ActiveSupport
         if options[:redis]
           ActiveSupport.deprecator.warn(<<~MSG.squish)
             Passing a Redis or ConnectionPool instance via the `:redis` configuration to ActiveSupport::Cache::RedisCacheStore
-            is deprecated and will be removed in Rails 9.0.
+            is deprecated and will be removed in Rails 8.3.
 
             RedisCacheStore no longer depends on the `redis` gem, but use the simpler `redis-client`.
 
@@ -218,11 +218,9 @@ module ActiveSupport
         pattern = namespace_key(matcher, options)
 
         instrument :delete_matched, pattern do
-          redis.nodes.each do |node|
-            node.with do |conn|
-              conn.scan(match: pattern, count: SCAN_BATCH_SIZE).each_slice(SCAN_BATCH_SIZE).each do |keys|
-                conn.call("unlink", *keys)
-              end
+          with_connection_for_each_node do |conn|
+            conn.scan(match: pattern, count: SCAN_BATCH_SIZE).each_slice(SCAN_BATCH_SIZE).each do |keys|
+              conn.call("unlink", *keys)
             end
           end
         end
@@ -256,7 +254,7 @@ module ActiveSupport
 
         instrument :increment, key, amount: amount do
           failsafe :increment do
-            change_counter(key, amount, options)
+            change_counter(key, amount, options, :increment)
           end
         end
       end
@@ -288,8 +286,40 @@ module ActiveSupport
 
         instrument :decrement, key, amount: amount do
           failsafe :decrement do
-            change_counter(key, -amount, options)
+            change_counter(key, -amount, options, :decrement)
           end
+        end
+      end
+
+      # Increments multiple counters, pipelining the commands sent to each
+      # Redis node. Returns a hash of names to the updated values.
+      #
+      #   cache.increment_multi("foo" => 1, "bar" => 10) # => { "foo" => 1, "bar" => 10 }
+      #
+      # Like #increment, +expires_in+ only applies to counters without a TTL.
+      #
+      # Failsafe: Counters that fail, or live on an unavailable Redis server,
+      # are mapped to +nil+.
+      def increment_multi(amounts, options = nil)
+        instrument_counters(:increment_multi, amounts, options) do |keys, options|
+          counts = change_counters(keys.zip(amounts.values).to_h, options, :increment_multi)
+          amounts.keys.zip(keys).to_h { |name, key| [name, counts[key]] }
+        end
+      end
+
+      # Decrements multiple counters, pipelining the commands sent to each
+      # Redis node. Returns a hash of names to the updated values.
+      #
+      #   cache.decrement_multi("foo" => 1, "bar" => 10) # => { "foo" => -1, "bar" => -10 }
+      #
+      # Like #decrement, +expires_in+ only applies to counters without a TTL.
+      #
+      # Failsafe: Counters that fail, or live on an unavailable Redis server,
+      # are mapped to +nil+.
+      def decrement_multi(amounts, options = nil)
+        instrument_counters(:decrement_multi, amounts, options) do |keys, options|
+          counts = change_counters(keys.zip(amounts.values.map(&:-@)).to_h, options, :decrement_multi)
+          amounts.keys.zip(keys).to_h { |name, key| [name, counts[key]] }
         end
       end
 
@@ -310,18 +340,58 @@ module ActiveSupport
           if namespace = merged_options(options)[:namespace]
             delete_matched "*", namespace: namespace
           else
-            redis.nodes.each { |node| node.call("flushdb") }
+            with_connection_for_each_node { |c| c.call("flushdb") }
           end
         end
       end
 
       # Get info from redis servers.
       def stats
-        infos = redis.nodes.map { |node| node.call("info") }
+        infos = []
+        with_connection_for_each_node { |c| infos << c.call("info") }
         infos.size == 1 ? infos.first : infos
       end
 
       private
+        if defined?(::RedisClient::DeadlineExceededError) # redis-client >= 0.32
+          def with_connection(node, deadline, *)
+            remaining = deadline.remaining
+            if remaining.finite?
+              node.with(deadline: remaining) { |connection| yield(connection, *) }
+            else
+              node.with { |connection| yield(connection, *) }
+            end
+          rescue ::RedisClient::DeadlineExceededError => error
+            raise Deadline::Exceeded, error.message
+          end
+        else
+          # Older clients can't bound their commands by the deadline, so a block issuing
+          # many commands, like delete_matched, can run past it. Not worth fixing.
+          def with_connection(node, deadline, *)
+            deadline.check!
+            node.with { |connection| yield(connection, *) }
+          end
+        end
+
+        def with_connection_for(key, &block)
+          with_connection(redis.node_for(key), ActiveSupport.deadline, &block)
+        end
+
+        def with_connection_for_each_node(keys = nil, failsafe_method: nil, returning: nil, &block)
+          deadline = ActiveSupport.deadline
+          nodes = keys ? redis.nodes_for(keys) : redis.nodes.map { |node| [node] }
+          nodes.each do |node, *args|
+            if failsafe_method
+              failsafe(failsafe_method, returning: returning, deadline: deadline) do
+                with_connection(node, deadline, *args, &block)
+              end
+            else
+              with_connection(node, deadline, *args, &block)
+            end
+          end
+          nil
+        end
+
         def instance_variables_to_inspect
           [:@options, :@redis].freeze
         end
@@ -335,7 +405,9 @@ module ActiveSupport
         def read_serialized_entry(key, raw: false, **options)
           failsafe :read_entry do
             command = options[:delete] ? "getdel" : "get"
-            redis.node_for(key).call(command, key)
+            with_connection_for(key) do |c|
+              c.call(command, key)
+            end
           end
         end
 
@@ -349,12 +421,10 @@ module ActiveSupport
 
           results = {}
 
-          redis.nodes_for(keys).each do |node, key_subset|
-            failsafe(:read_multi_entries) do
-              node.call("mget", *key_subset).each_with_index do |value, index|
-                if value
-                  results[names[keys_index[key_subset[index]]]] = value
-                end
+          with_connection_for_each_node(keys, failsafe_method: :read_multi_entries) do |c, keys_subset|
+            c.call("mget", *keys_subset).each_with_index do |value, index|
+              if value
+                results[names[keys_index[keys_subset[index]]]] = value
               end
             end
           end
@@ -393,7 +463,9 @@ module ActiveSupport
             pipeline.call("set", key, payload, *modifiers)
           else
             failsafe :write_entry, returning: nil do
-              redis.node_for(key).call("set", key, payload, *modifiers) == "OK"
+              with_connection_for(key) do |c|
+                c.call("set", key, payload, *modifiers) == "OK"
+              end
             end
           end
         end
@@ -401,7 +473,9 @@ module ActiveSupport
         # Delete an entry from the cache.
         def delete_entry(key, **options)
           failsafe :delete_entry, returning: false do
-            redis.node_for(key).call("unlink", key) == 1
+            with_connection_for(key) do |c|
+              c.call("unlink", key) == 1
+            end
           end
         end
 
@@ -410,10 +484,8 @@ module ActiveSupport
           return 0 if entries.empty?
 
           count = 0
-          redis.nodes_for(*entries).each do |node, keys|
-            failsafe :delete_multi_entries do
-              count += node.call("unlink", *keys)
-            end
+          with_connection_for_each_node(entries, failsafe_method: :delete_multi_entries) do |c, keys_subset|
+            count += c.call("unlink", *keys_subset)
           end
 
           count
@@ -423,12 +495,10 @@ module ActiveSupport
         def write_multi_entries(entries, **options)
           return if entries.empty?
 
-          redis.nodes_for(entries.keys).each do |node, keys|
-            failsafe :write_multi_entries do
-              node.pipelined do |pipeline|
-                entries.slice(*keys).each do |key, entry|
-                  write_entry key, entry, **options, pipeline: pipeline
-                end
+          with_connection_for_each_node(entries.keys, failsafe_method: :write_multi_entries) do |c, keys_subset|
+            c.pipelined do |pipeline|
+              entries.slice(*keys_subset).each do |key, entry|
+                write_entry key, entry, **options, pipeline: pipeline
               end
             end
           end
@@ -450,41 +520,81 @@ module ActiveSupport
           end
         end
 
-        def change_counter(key, amount, options)
-          redis.node_for(key).with do |c|
-            expires_in = options[:expires_in]
-
-            if expires_in
-              if supports_expire_nx?
-                count, _ = c.pipelined do |pipeline|
-                  pipeline.call("incrby", key, amount)
-                  pipeline.call("expire", key, expires_in.to_i, "NX")
-                end
-              else
-                count, ttl = c.pipelined do |pipeline|
-                  pipeline.call("incrby", key, amount)
-                  pipeline.call("ttl", key)
-                end
-                c.call("expire", key, expires_in.to_i) if ttl < 0
-              end
-            else
-              count = c.call("incrby", key, amount)
-            end
-
+        def change_counter(key, amount, options, method)
+          with_connection_for(key) do |c|
+            count = pipeline_counters(c, { key => amount }, options, method)[key]
+            raise count if count.is_a?(::RedisClient::Error)
             count
           end
+        end
+
+        def change_counters(counters, options, method)
+          counts = {}
+          with_connection_for_each_node(counters.keys, failsafe_method: method) do |c, keys|
+            pipeline_counters(c, counters.slice(*keys), options, method).each do |key, count|
+              if count.is_a?(::RedisClient::Error)
+                @error_handler&.call(method: method, exception: count, returning: nil)
+              else
+                counts[key] = count
+              end
+            end
+          end
+          counts
+        end
+
+        # Failed commands are returned in place of their reply, so that a single
+        # invalid counter doesn't fail the others sharing its pipeline.
+        #
+        # A counter whose TTL couldn't be set was still changed, so the error is
+        # reported but its count is returned.
+        def pipeline_counters(c, counters, options, method)
+          expires_in = options[:expires_in]&.to_i
+          expire_nx = expires_in && supports_expire_nx?
+
+          replies = c.pipelined(exception: false) do |pipeline|
+            counters.each do |key, amount|
+              pipeline.call("incrby", key, amount)
+              if expire_nx
+                pipeline.call("expire", key, expires_in, "NX")
+              elsif expires_in
+                pipeline.call("ttl", key)
+              end
+            end
+          end
+          return counters.keys.zip(replies).to_h unless expires_in
+
+          replies = counters.keys.zip(replies.each_slice(2)).to_h
+          counts = replies.transform_values(&:first)
+          expiry_errors = replies.filter_map do |_key, (count, reply)|
+            [reply, count] if count.is_a?(Integer) && reply.is_a?(::RedisClient::Error)
+          end
+
+          unless expire_nx
+            created = replies.filter_map { |key, (count, ttl)| key if count.is_a?(Integer) && ttl.is_a?(Integer) && ttl < 0 }
+            if created.any?
+              results = c.pipelined(exception: false) { |pipeline| created.each { |key| pipeline.call("expire", key, expires_in) } }
+              created.zip(results) { |key, result| expiry_errors << [result, counts[key]] if result.is_a?(::RedisClient::Error) }
+            end
+          end
+
+          expiry_errors.each { |error, count| @error_handler&.call(method: method, exception: error, returning: count) }
+          counts
         end
 
         def supports_expire_nx?
           return @supports_expire_nx if defined?(@supports_expire_nx)
 
-          redis_versions = redis.nodes.map { |n| n.call("info", "server").scan(/edis_version:([\d.]+)/)[0][0] || "0" }
+          redis_versions = []
+          with_connection_for_each_node do |c|
+            redis_versions << (c.call("info", "server").scan(/edis_version:([\d.]+)/)[0][0] || "0")
+          end
           @supports_expire_nx = redis_versions.all? { |v| Gem::Version.new(v) >= Gem::Version.new("7.0.0") }
         end
 
-        def failsafe(method, returning: nil)
+        def failsafe(method, returning: nil, deadline: nil)
           yield
         rescue ::RedisClient::Error => error
+          (deadline || ActiveSupport.deadline).check!
           @error_handler&.call(method: method, exception: error, returning: returning)
           returning
         end

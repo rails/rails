@@ -652,6 +652,7 @@ module ActionMailer
 
     attr_internal :message
 
+    #: () -> void
     def initialize
       super()
       @_mail_was_called = false

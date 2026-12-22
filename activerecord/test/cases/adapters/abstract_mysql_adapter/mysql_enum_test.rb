@@ -44,4 +44,16 @@ class MySQLEnumTest < ActiveRecord::AbstractMysqlTestCase
     enum_test = EnumTest.create!(state: :middle)
     assert_equal "middle", enum_test.state
   end
+
+  def test_enum_with_array_arguments
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "enum_tests"
+      enum :enum_column, [:text, :blob, :tiny, :medium, :long, :unsigned, :bigint]
+    end
+
+    klass.create!(enum_column: :tiny)
+
+    assert_equal "tiny", klass.lease_connection.select_value("SELECT enum_column FROM enum_tests")
+    assert_equal "tiny", klass.take.enum_column
+  end
 end

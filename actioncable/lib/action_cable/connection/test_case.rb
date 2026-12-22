@@ -97,6 +97,10 @@ module ActionCable
         @transmissions << data.with_indifferent_access
       end
 
+      def raw_transmit(data)
+        transmit ActiveSupport::JSON.decode(data)
+      end
+
       def close
         @closed = true
       end
@@ -138,6 +142,7 @@ module ActionCable
       # ActionCable.server, the ActionCable::TestHelper assertions see them.
       delegate :broadcast, to: :@server
 
+      #: (ActionCable::Server::Base) -> void
       def initialize(server)
         @server = server
         @streams = Hash.new { |h, k| h[k] = [] }

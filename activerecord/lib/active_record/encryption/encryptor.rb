@@ -24,6 +24,8 @@ module ActiveRecord
       # :   The compressor to use. It must respond to `deflate` and `inflate`.
       # If not provided, will default to `ActiveRecord::Encryption.config.compressor`,
       # which itself defaults to `Zlib`.
+      #
+      #: (?compress: boolish, ?compressor: Module?) -> void
       def initialize(compress: true, compressor: nil)
         @compress = compress
         @compressor = compressor || ActiveRecord::Encryption.config.compressor
@@ -76,6 +78,8 @@ module ActiveRecord
       end
 
       # Returns whether the text is encrypted or not.
+      #
+      #: (untyped) -> bool
       def encrypted?(text)
         deserialize_message(text)
         true

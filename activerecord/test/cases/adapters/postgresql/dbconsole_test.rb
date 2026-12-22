@@ -82,6 +82,16 @@ module ActiveRecord
         assert_equal "-c search_path=my_schema,\\ default,\\ \\\\my_schema -c statement_timeout=5000", ENV["PGOPTIONS"]
       end
 
+      def test_postgresql_include_variables_skips_nil_values
+        config = make_db_config(adapter: "postgresql", database: "db", variables: { statement_timeout: nil, lock_timeout: 0, idle_in_transaction_session_timeout: ":default", search_path: :default })
+
+        assert_find_cmd_and_exec_called_with(["psql", "db"]) do
+          PostgreSQLAdapter.dbconsole(config)
+        end
+
+        assert_equal "-c lock_timeout=0", ENV["PGOPTIONS"]
+      end
+
       def test_postgresql_include_schema_search_path
         config = make_db_config(adapter: "postgresql", database: "db", schema_search_path: "my_schema, default, \\my_schema")
 

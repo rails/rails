@@ -173,6 +173,14 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     assert_nil blob.checksum
   end
 
+  test "compose uses the service of the given blobs" do
+    blobs = %w[123 456].map { |data| create_blob(data: data, filename: "numbers.txt", content_type: "text/plain", identify: false, service_name: "local_public") }
+    blob = ActiveStorage::Blob.compose(blobs, filename: "all_numbers.txt")
+
+    assert_equal "local_public", blob.reload.service_name
+    assert_equal "123456", blob.download
+  end
+
   test "compose with unpersisted blobs" do
     blobs = 3.times.map { create_blob(data: "123", filename: "numbers.txt", content_type: "text/plain", identify: false).dup }
 
@@ -188,6 +196,18 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
 
     assert_equal "custom_key", blob.key
     assert_equal "123123123", blob.download
+  end
+
+  test "compose does not permit a conflicting blob key to overwrite an existing object" do
+    data = "First file"
+    blob = create_blob data: data
+    blobs = 3.times.map { create_blob(data: "123", filename: "numbers.txt", content_type: "text/plain", identify: false) }
+
+    assert_raises ActiveRecord::RecordNotUnique do
+      ActiveStorage::Blob.compose(blobs, key: blob.key, filename: "all_numbers.txt")
+    end
+
+    assert_equal data, blob.download
   end
 
   test "image?" do

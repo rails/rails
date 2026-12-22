@@ -35,6 +35,7 @@ module ActiveSupport
         # Simple memory backed cache. This cache is not thread safe and is intended only
         # for serving as a temporary memory cache for a single thread.
         class LocalStore
+          #: () -> void
           def initialize
             @data = {}
           end
@@ -97,35 +98,50 @@ module ActiveSupport
         end
 
         def clear(options = nil) # :nodoc:
-          return super unless cache = local_cache
-          cache.clear(options)
+          local_cache&.clear(options)
           super
         end
 
         def cleanup(options = nil) # :nodoc:
-          return super unless cache = local_cache
-          cache.clear(options)
+          local_cache&.clear(options)
           super
         end
 
         def delete_matched(matcher, options = nil) # :nodoc:
-          return super unless cache = local_cache
-          cache.clear(options)
+          local_cache&.clear(options)
           super
         end
 
         def increment(name, amount = 1, **options) # :nodoc:
-          return super unless local_cache
           value = super
-          write_cache_value(name, value, raw: true, **options)
+          if local_cache
+            write_cache_value(name, value, raw: true, **options)
+          end
           value
         end
 
         def decrement(name, amount = 1, **options) # :nodoc:
-          return super unless local_cache
           value = super
-          write_cache_value(name, value, raw: true, **options)
+          if local_cache
+            write_cache_value(name, value, raw: true, **options)
+          end
           value
+        end
+
+        def increment_multi(amounts, options = nil) # :nodoc:
+          values = super
+          if local_cache
+            write_cache_values(values, options)
+          end
+          values
+        end
+
+        def decrement_multi(amounts, options = nil) # :nodoc:
+          values = super
+          if local_cache
+            write_cache_values(values, options)
+          end
+          values
         end
 
         def fetch_multi(*names, &block) # :nodoc:
@@ -219,7 +235,7 @@ module ActiveSupport
           end
 
           def delete_entry(key, **)
-            local_cache.delete_entry(key) if local_cache
+            local_cache&.delete_entry(key)
             super
           end
 
@@ -239,6 +255,11 @@ module ActiveSupport
             else
               cache.delete_entry(name)
             end
+          end
+
+          def write_cache_values(values, options)
+            options = merged_options(options).merge(raw: true)
+            values.each { |name, value| write_cache_value(name, value, **options) }
           end
 
           def use_temporary_local_cache(temporary_cache)

@@ -227,17 +227,17 @@ module ActiveRecord
       end
 
       def test_marshal_dump_and_load_with_schema_ignored_tables
-        assert_not ActiveRecord.schema_ignored_table?("professors")
+        assert_false ActiveRecord.schema_ignored_table?("professors")
 
         ActiveRecord.with(schema_ignored_tables: ["professors"]) do
-          assert ActiveRecord.schema_ignored_table?("professors")
+          assert_true ActiveRecord.schema_ignored_table?("professors")
           assert_professors_ignored
         end
       end
 
       def test_marshal_dump_and_load_with_schema_ignored_tables_regexp
         ActiveRecord.with(schema_ignored_tables: [/^profess/]) do
-          assert ActiveRecord.schema_ignored_table?("professors")
+          assert_true ActiveRecord.schema_ignored_table?("professors")
           assert_professors_ignored
         end
       end
@@ -253,7 +253,7 @@ module ActiveRecord
       def test_schema_ignored_table_with_a_non_array_collection
         assert_deprecated(ActiveRecord.deprecator) do
           ActiveRecord.with(schema_cache_ignored_tables: Set["professors"]) do
-            assert ActiveRecord.schema_ignored_table?("professors")
+            assert_true ActiveRecord.schema_ignored_table?("professors")
           end
         end
       end
@@ -280,7 +280,7 @@ module ActiveRecord
         end
 
         assert_equal ["professors"], ActiveRecord.schema_ignored_tables
-        assert ActiveRecord.schema_ignored_table?("professors")
+        assert_true ActiveRecord.schema_ignored_table?("professors")
 
         assert_deprecated(/schema_cache_ignored_tables/, ActiveRecord.deprecator) do
           assert_equal ["professors"], ActiveRecord.schema_cache_ignored_tables

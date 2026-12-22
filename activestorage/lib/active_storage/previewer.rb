@@ -10,12 +10,15 @@ module ActiveStorage
   class Previewer
     attr_reader :blob
 
-    # Implement this method in a concrete subclass. Have it return true when given a blob from which
+    # Implement this method in a concrete subclass. Have it return `true` when given a blob from which
     # the previewer can generate an image.
+    #
+    #: (ActiveStorage::Blob) -> bool
     def self.accept?(blob)
       false
     end
 
+    #: (ActiveStorage::Blob) -> void
     def initialize(blob)
       @blob = blob
     end

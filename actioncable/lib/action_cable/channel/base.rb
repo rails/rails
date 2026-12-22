@@ -2,6 +2,7 @@
 
 require "active_support/rescuable"
 require "active_support/parameter_filter"
+require "concurrent/atomic/atomic_boolean"
 require "concurrent/atomic/atomic_fixnum"
 
 module ActionCable
@@ -178,6 +179,7 @@ module ActionCable
 
         @reject_subscription = nil
         @subscription_confirmation_sent = nil
+        @subscription_confirmation_claimed = Concurrent::AtomicBoolean.new
         @unsubscribed = false
 
         delegate_connection_identifiers
@@ -219,6 +221,12 @@ module ActionCable
         run_callbacks :unsubscribe do
           unsubscribed
         end
+      ensure
+        # Done here rather than in callbacks, so the timers and streams are stopped
+        # even when #unsubscribed or a callback raises. Nothing else stops them
+        # once the subscription is gone.
+        stop_periodic_timers
+        stop_all_streams
       end
 
       def unsubscribed? # :nodoc:
@@ -243,6 +251,12 @@ module ActionCable
         # wrapped in a JSON envelope with the proper channel identifier marked as the
         # recipient.
         def transmit(data, via: nil) # :doc:
+          instrument_transmit(data, via) do
+            connection.transmit identifier: @identifier, message: data
+          end
+        end
+
+        def instrument_transmit(data, via, &block) # :nodoc:
           logger.debug do
             status = "#{self.class.name} transmitting #{data.inspect.truncate(300)}"
             status += " (via #{via})" if via
@@ -250,9 +264,7 @@ module ActionCable
           end
 
           payload = { channel_class: self.class.name, data: data, via: via }
-          ActiveSupport::Notifications.instrument("transmit.action_cable", payload) do
-            connection.transmit identifier: @identifier, message: data
-          end
+          ActiveSupport::Notifications.instrument("transmit.action_cable", payload, &block)
         end
 
         def ensure_confirmation_sent # :doc:
@@ -325,13 +337,15 @@ module ActionCable
         end
 
         def transmit_subscription_confirmation
-          unless subscription_confirmation_sent?
-            logger.debug "#{self.class.name} is transmitting the subscription confirmation"
+          # Callers can race (subscribe_to_channel and stream_from's pubsub callbacks run on
+          # different threads), so claim the confirmation before sending it.
+          return unless @subscription_confirmation_claimed.make_true
 
-            ActiveSupport::Notifications.instrument("transmit_subscription_confirmation.action_cable", channel_class: self.class.name, identifier: @identifier) do
-              connection.transmit identifier: @identifier, type: ActionCable::INTERNAL[:message_types][:confirmation]
-              @subscription_confirmation_sent = true
-            end
+          logger.debug "#{self.class.name} is transmitting the subscription confirmation"
+
+          ActiveSupport::Notifications.instrument("transmit_subscription_confirmation.action_cable", channel_class: self.class.name, identifier: @identifier) do
+            connection.transmit identifier: @identifier, type: ActionCable::INTERNAL[:message_types][:confirmation]
+            @subscription_confirmation_sent = true
           end
         end
 

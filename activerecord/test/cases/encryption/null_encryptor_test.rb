@@ -16,6 +16,6 @@ class ActiveRecord::Encryption::NullEncryptorTest < ActiveRecord::EncryptionTest
   end
 
   test "encrypted? returns false" do
-    assert_not @encryptor.encrypted?("Some data")
+    assert_false @encryptor.encrypted?("Some data")
   end
 end

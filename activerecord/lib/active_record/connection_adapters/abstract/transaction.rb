@@ -21,30 +21,37 @@ module ActiveRecord
         @state
       end
 
+      #: () -> bool
       def committed?
         @state == :committed || @state == :fully_committed
       end
 
+      #: () -> bool
       def fully_committed?
         @state == :fully_committed
       end
 
+      #: () -> bool
       def rolledback?
         @state == :rolledback || @state == :fully_rolledback
       end
 
+      #: () -> bool
       def fully_rolledback?
         @state == :fully_rolledback
       end
 
+      #: () -> bool
       def invalidated?
         @state == :invalidated
       end
 
+      #: () -> bool
       def fully_completed?
         completed?
       end
 
+      #: () -> bool
       def completed?
         committed? || rolledback?
       end
@@ -60,7 +67,7 @@ module ActiveRecord
       end
 
       def invalidate!
-        @children&.each { |c| c.invalidate! }
+        @children&.each { |c| c.invalidate! unless c.rolledback? }
         @state = :invalidated
       end
 
@@ -81,6 +88,7 @@ module ActiveRecord
     end
 
     class TransactionInstrumenter
+      #: (?Hash[Symbol, top]) -> void
       def initialize(payload = {})
         @handle = nil
         @started = false
@@ -91,15 +99,19 @@ module ActiveRecord
       class InstrumentationNotStartedError < ActiveRecordError; end
       class InstrumentationAlreadyStartedError < ActiveRecordError; end
 
+      def started?
+        @started
+      end
+
       def start
         raise InstrumentationAlreadyStartedError.new("Called start on an already started transaction") if @started
-        @started = true
 
         ActiveSupport::Notifications.instrument("start_transaction.active_record", @base_payload)
 
         @payload = @base_payload.dup # We dup because the payload for a given event is mutated later to add the outcome.
         @handle = ActiveSupport::Notifications.instrumenter.build_handle("transaction.active_record", @payload)
         @handle.start
+        @started = true
       end
 
       def finish(outcome)
@@ -112,6 +124,7 @@ module ActiveRecord
     end
 
     module NullTransactionInstrumenter # :nodoc:
+      def self.started?; false; end
       def self.start; end
       def self.finish(_outcome); end
     end
@@ -127,6 +140,7 @@ module ActiveRecord
       def dirty?; false; end
       def dirty!; end
       def invalidated?; false; end
+      def aborted?; false; end
       def invalidate!; end
       def materialized?; false; end
       def before_commit; yield; end
@@ -156,9 +170,14 @@ module ActiveRecord
         end
       end
 
-      attr_reader :connection, :state, :savepoint_name, :isolation_level, :user_transaction
+      attr_reader :connection, :state, :savepoint_name, :isolation_level, :user_transaction, :invalidated_by
 
-      delegate :invalidate!, :invalidated?, to: :@state
+      delegate :invalidated?, to: :@state
+
+      def invalidate!(error = nil)
+        @invalidated_by = error
+        @state.invalidate!
+      end
 
       # Returns the isolation level if it was explicitly set, nil otherwise
       def isolation
@@ -169,7 +188,7 @@ module ActiveRecord
         @isolation_level = isolation
       end
 
-      def initialize(connection, isolation: nil, joinable: true, run_commit_callbacks: false)
+      def initialize(connection, isolation: nil, joinable: true, run_commit_callbacks: false, instrument: true)
         super()
         @connection = connection
         @state = TransactionState.new
@@ -183,8 +202,9 @@ module ActiveRecord
         @lazy_enrollment_records = nil
         @dirty = false
         @user_transaction = joinable ? ActiveRecord::Transaction.new(self) : ActiveRecord::Transaction::NULL_TRANSACTION
+        @instrument = instrument
         @instrumenter =
-          if connection.proxied?
+          if connection.proxied? || !instrument
             NullTransactionInstrumenter
           else
             TransactionInstrumenter.new(connection: connection, transaction: @user_transaction)
@@ -201,6 +221,10 @@ module ActiveRecord
 
       def open?
         !closed?
+      end
+
+      def aborted?
+        @connection.transaction_manager.aborted?
       end
 
       def closed?
@@ -256,7 +280,10 @@ module ActiveRecord
       end
 
       def incomplete!
-        @instrumenter.finish(:incomplete) if materialized?
+        @instrumenter.finish(:incomplete) if materialized? && @instrumenter.started?
+      end
+
+      def finish_rollback
       end
 
       def materialize!
@@ -266,6 +293,10 @@ module ActiveRecord
 
       def materialized?
         @materialized
+      end
+
+      def restoring? # :nodoc:
+        @restoring
       end
 
       def restore!
@@ -358,6 +389,7 @@ module ActiveRecord
 
       def full_rollback?; true; end
       def joinable?; @joinable; end
+      def instrumented?; @instrument; end
 
       protected
         def append_callbacks(callbacks) # :nodoc:
@@ -365,6 +397,12 @@ module ActiveRecord
         end
 
       private
+        # A transaction begun with `instrument: false` sends its own
+        # statements without `sql.active_record` events.
+        def with_sql_notifications(&block)
+          @instrument ? yield : connection.without_sql_notifications(&block)
+        end
+
         def unique_records
           records.uniq(&:__id__)
         end
@@ -419,11 +457,23 @@ module ActiveRecord
         @parent.state.add_child(@state)
       end
 
-      delegate :materialize!, :materialized?, :restart, :isolation, to: :@parent
+      delegate :materialize!, :materialized?, :restart, :finish_restart, :isolation, to: :@parent
+
+      def restore!
+        # It has no BEGIN of its own to restore: its parent restores it.
+      end
+
+      def incomplete!
+        # It shares its parent's instrumentation.
+      end
 
       def rollback
         @state.rollback!
-        @parent.restart
+        @restarted_parent = !@parent.invalidated? && @parent.restart
+      end
+
+      def finish_rollback
+        @parent.finish_restart if @restarted_parent
       end
 
       def commit
@@ -459,29 +509,35 @@ module ActiveRecord
       end
 
       def materialize!
-        connection.begin_savepoint_transaction(savepoint_name)
+        with_sql_notifications { connection.begin_savepoint_transaction(savepoint_name) }
         super
       end
 
       def restart
-        return unless materialized?
+        return false unless materialized?
 
+        with_sql_notifications { connection.rollback_to_savepoint(savepoint_name) }
+        true
+      end
+
+      def finish_restart
+        # As RealTransaction#finish_restart: after the ROLLBACK TO SAVEPOINT and
+        # after the RestartParentTransaction is off the stack.
         @instrumenter.finish(:restart)
+      ensure
         @instrumenter.start
-
-        connection.rollback_to_savepoint(savepoint_name)
       end
 
       def rollback
         unless @state.invalidated?
-          connection.rollback_savepoint_transaction(savepoint_name) if materialized?
+          with_sql_notifications { connection.rollback_savepoint_transaction(savepoint_name) } if materialized?
         end
         @state.rollback!
-        @instrumenter.finish(:rollback) if materialized?
+        @instrumenter.finish(:rollback) if materialized? && @instrumenter.started?
       end
 
       def commit
-        connection.commit_savepoint_transaction(savepoint_name) if materialized?
+        with_sql_notifications { connection.commit_savepoint_transaction(savepoint_name) } if materialized?
         @state.commit!
         @instrumenter.finish(:commit) if materialized?
       end
@@ -493,50 +549,88 @@ module ActiveRecord
     # ===============================
     class RealTransaction < Transaction
       def materialize!
-        if joinable?
-          if isolation_level
-            connection.begin_isolated_db_transaction(isolation_level)
-          else
-            connection.begin_db_transaction
-          end
-        else
-          connection.begin_deferred_transaction(isolation_level)
-        end
-
+        begin_transaction_on_connection
         super
       end
 
       def restart
-        return unless materialized?
-
-        @instrumenter.finish(:restart)
+        return false unless materialized?
 
         if connection.supports_restart_db_transaction?
-          @instrumenter.start
-          connection.restart_db_transaction
+          with_sql_notifications { connection.restart_db_transaction }
         else
-          connection.rollback_db_transaction
-          materialize!
+          with_sql_notifications { connection.rollback_db_transaction }
+          # The ROLLBACK reconnected and its restore failed: the next query
+          # resumes the restore, which sends the BEGIN.
+          return false if restoring?
+
+          @materialized = false
+          begin
+            begin_transaction_on_connection
+          rescue Exception => error
+            invalidate!(error)
+            @instrumenter.finish(:incomplete) if @instrumenter.started?
+            raise
+          end
+          @materialized = true
         end
+
+        true
+      end
+
+      def finish_restart
+        # Finish the event after the restart and after the RestartParentTransaction
+        # is off the stack, so queries from subscribers run against the restarted
+        # parent transaction.
+        @instrumenter.finish(:restart)
+      ensure
+        @instrumenter.start
       end
 
       def rollback
-        if materialized?
-          connection.rollback_db_transaction unless @state.invalidated?
-          connection.reset_isolation_level if isolation_level
+        if materialized? || @begin_sent
+          unless @state.invalidated?
+            with_sql_notifications do
+              connection.rollback_db_transaction
+              connection.reset_isolation_level if isolation_level && materialized?
+            end
+          end
         end
         @state.full_rollback!
-        @instrumenter.finish(:rollback) if materialized?
+        @instrumenter.finish(:rollback) if materialized? && @instrumenter.started?
       end
 
       def commit
-        if materialized?
-          connection.commit_db_transaction
-          connection.reset_isolation_level if isolation_level
-        end
+        with_sql_notifications { connection.commit_db_transaction } if materialized? || @begin_sent
         @state.full_commit!
         @instrumenter.finish(:commit) if materialized?
+        # Once committed, so that its failure cannot get the transaction rolled back.
+        with_sql_notifications { connection.reset_isolation_level } if isolation_level && materialized?
       end
+
+      private
+        def begin_transaction_on_connection
+          # An interrupt can arrive after the server got the BEGIN and before
+          # we mark the transaction materialized: roll it back all the same.
+          @begin_sent = true
+          begin
+            with_sql_notifications do
+              if joinable?
+                if isolation_level
+                  connection.begin_isolated_db_transaction(isolation_level)
+                else
+                  connection.begin_db_transaction
+                end
+              else
+                connection.begin_deferred_transaction(isolation_level)
+              end
+            end
+          rescue
+            # The BEGIN failed, so the server has no transaction.
+            @begin_sent = false
+            raise
+          end
+        end
     end
 
     class TransactionManager # :nodoc:
@@ -548,7 +642,7 @@ module ActiveRecord
         @lazy_transactions_enabled = true
       end
 
-      def begin_transaction(isolation: nil, joinable: true, _lazy: true)
+      def begin_transaction(isolation: nil, joinable: true, _lazy: true, _instrument: true)
         @connection.lock.synchronize do
           run_commit_callbacks = !current_transaction.joinable?
           transaction =
@@ -557,7 +651,8 @@ module ActiveRecord
                 @connection,
                 isolation: isolation,
                 joinable: joinable,
-                run_commit_callbacks: run_commit_callbacks
+                run_commit_callbacks: run_commit_callbacks,
+                instrument: _instrument
               )
             elsif @connection.restart_parent_transactions? && current_transaction.restartable?
               RestartParentTransaction.new(
@@ -565,7 +660,8 @@ module ActiveRecord
                 current_transaction,
                 isolation: isolation,
                 joinable: joinable,
-                run_commit_callbacks: run_commit_callbacks
+                run_commit_callbacks: run_commit_callbacks,
+                instrument: _instrument
               )
             else
               SavepointTransaction.new(
@@ -574,18 +670,38 @@ module ActiveRecord
                 current_transaction,
                 isolation: isolation,
                 joinable: joinable,
-                run_commit_callbacks: run_commit_callbacks
+                run_commit_callbacks: run_commit_callbacks,
+                instrument: _instrument
               )
             end
 
           unless transaction.materialized?
             if @connection.supports_lazy_transactions? && lazy_transactions_enabled? && _lazy
               @has_unmaterialized_transactions = true
+              @stack.push(transaction)
             else
-              transaction.materialize!
+              materialize_transactions
+              @stack.push(transaction)
+              unless transaction.materialized?
+                begin
+                  @materializing_transactions = true
+                  transaction.materialize!
+                rescue Exception
+                  @materializing_transactions = false
+                  if transaction.materialized?
+                    rollback_transaction(transaction)
+                  else
+                    @stack.pop if @stack.last == transaction
+                  end
+                  raise
+                ensure
+                  @materializing_transactions = false
+                end
+              end
             end
+          else
+            @stack.push(transaction)
           end
-          @stack.push(transaction)
           transaction
         end
       end
@@ -610,20 +726,60 @@ module ActiveRecord
       def restore_transactions
         return false unless restorable?
 
-        @stack.each(&:restore!)
+        # Each restore! sends its own BEGIN or SAVEPOINT, in order. Keep
+        # begin_savepoint_transaction from materializing the rest of the stack in the
+        # middle of it, and put back the guard we found: a restore can run inside
+        # materialize_transactions.
+        materializing = @materializing_transactions
+        @materializing_transactions = true
+        begin
+          @stack.each(&:restore!)
+        ensure
+          @materializing_transactions = materializing
+        end
 
         true
       end
 
       def restorable?
-        @stack.none?(&:dirty?)
+        # The database already rolled back an aborted transaction: a restore
+        # would send a BEGIN that nothing commits or rolls back.
+        !@committing_dirty && !aborted? && @stack.none?(&:dirty?)
+      end
+
+      def abandon!(error)
+        @stack.first&.invalidate!(error)
+      end
+
+      def abort!(error)
+        # When only RestartParentTransactions sit below the first transaction
+        # that ran queries, rolling it back restarts the database transaction,
+        # so nothing outside it is lost.
+        index = @stack.index(&:dirty?) || @stack.size - 1
+
+        if index > 0 && @stack[1..index].all?(RestartParentTransaction)
+          @stack[index].invalidate!(error)
+        else
+          @stack.first&.invalidate!(error)
+        end
+      end
+
+      def aborted?
+        @stack.any?(&:invalidated?)
       end
 
       def materialize_transactions
-        return if @materializing_transactions
+        raise_if_aborted
 
         if @has_unmaterialized_transactions
           @connection.lock.synchronize do
+            return if @materializing_transactions
+            raise_if_aborted
+            # A reconnect that failed inside its restore left a transaction
+            # that is neither materialized nor restored. Its BEGIN belongs to
+            # the restore: reconnect first, or it would be sent twice.
+            @connection.verify! if @stack.any?(&:restoring?)
+
             begin
               @materializing_transactions = true
               @stack.each { |t| t.materialize! unless t.materialized? }
@@ -631,15 +787,34 @@ module ActiveRecord
               @materializing_transactions = false
             end
             @has_unmaterialized_transactions = false
+
+            # A start_transaction.active_record subscriber can rescue an error
+            # that rolled the transaction back.
+            raise_if_aborted
           end
         end
       end
 
       def commit_transaction
+        raise_if_aborted
+
         @connection.lock.synchronize do
           transaction = @stack.last
 
           begin
+            # Once the transaction is popped, a reconnect restores the stack
+            # without it, and its COMMIT or RELEASE SAVEPOINT would go to a
+            # connection that never got its BEGIN or SAVEPOINT. Reconnect, if
+            # needed, while it can still be restored. Not while a query is in
+            # flight: that COMMIT has to wait for it. A transaction that
+            # restarts its parent sends nothing.
+            if transaction.materialized? && !transaction.is_a?(RestartParentTransaction) && !@connection.query_in_progress?
+              @connection.verify
+              # A start_transaction.active_record subscriber of the restore
+              # can rescue an error that rolled the transaction back.
+              raise_if_aborted
+            end
+
             transaction.before_commit_records
           ensure
             @stack.pop
@@ -648,12 +823,19 @@ module ActiveRecord
           dirty_current_transaction if transaction.dirty?
 
           begin
+            # A COMMIT of a transaction that sent queries must not reconnect:
+            # the new connection has nothing to commit. An interrupt can
+            # abandon a query before the transaction is marked dirty.
+            @committing_dirty = transaction.dirty? ||
+              (transaction.materialized? && @connection.query_in_progress?)
             transaction.commit
           rescue ActiveRecord::TransactionRollbackError
             # A failed COMMIT has already ended the transaction, so the caller
             # should skip the ROLLBACK it would otherwise issue.
             transaction.invalidate! unless transaction.state.completed?
             raise
+          ensure
+            @committing_dirty = false
           end
 
           transaction.commit_records
@@ -664,15 +846,27 @@ module ActiveRecord
         @connection.lock.synchronize do
           transaction ||= @stack.last
           begin
-            transaction.rollback
+            begin
+              transaction.rollback
+            rescue DeadlineExceededError => error
+              transaction.invalidate!(error)
+              @connection.abandon_connection(error)
+              transaction.rollback
+            end
           ensure
             @stack.pop if @stack.last == transaction
           end
-          transaction.rollback_records
+          begin
+            transaction.finish_rollback
+          ensure
+            transaction.rollback_records
+          end
         end
       end
 
       def within_new_transaction(isolation: nil, joinable: true)
+        raise_if_aborted
+
         isolation ||= @connection.pool.pool_transaction_isolation_level
         @connection.lock.synchronize do
           transaction = begin_transaction(isolation: isolation, joinable: joinable)
@@ -701,9 +895,18 @@ module ActiveRecord
             end
           end
         ensure
-          unless transaction&.state&.completed?
-            @connection.throw_away!
-            transaction&.incomplete!
+          # First thing, so that an interrupt cannot keep throw_away! from running.
+          Thread.handle_interrupt(Object => :never) do
+            unless transaction&.state&.completed?
+              @connection.throw_away!
+              transaction&.incomplete!
+
+              # An interrupt can leave the block before it popped its
+              # transaction: the block around it must not take it for its own.
+              if transaction && (index = @stack.index(transaction))
+                @stack.slice!(index..)
+              end
+            end
           end
         end
       end
@@ -714,6 +917,19 @@ module ActiveRecord
 
       def current_transaction
         @stack.last || NULL_TRANSACTION
+      end
+
+      def raise_if_aborted # :nodoc:
+        return unless aborted?
+
+        cause = @stack.find(&:invalidated?).invalidated_by
+        if cause.is_a?(DeadlineExceededError)
+          raise DeadlineExceededError, "The database already rolled back this transaction", cause: cause
+        end
+
+        raise ActiveRecord::TransactionAborted.new(
+          "The database already rolled back this transaction", connection_pool: @connection.pool
+        ), cause: cause
       end
 
       private
@@ -734,10 +950,11 @@ module ActiveRecord
         method(:new).to_proc
       end
 
-      @association_depth = ObjectSpace::WeakKeyMap.new
-
+      # Each Ractor keeps its own cache: a class-level map would not be
+      # readable from the others.
       def self.association_depth(model, stack: [])
-        @association_depth[model] ||= begin
+        cache = ActiveSupport::Ractors.store_if_absent(:active_record_association_depths) { ObjectSpace::WeakKeyMap.new }
+        cache[model] ||= begin
           depths = model.reflect_on_all_associations(:belongs_to).filter_map do |belonging|
             next unless belonging.options[:touch]
 
@@ -763,8 +980,17 @@ module ActiveRecord
       end
 
       def <=>(other)
-        by_depth(other) || by_table(other) || by_id(other)
+        if model? && other.model?
+          by_depth(other) || by_table(other) || by_id(other)
+        else
+          (model? ? 0 : 1) <=> (other.model? ? 0 : 1)
+        end
       end
+
+      protected
+        def model?
+          ActiveRecord::Base === object
+        end
 
       private
         def by_depth(other)

@@ -92,10 +92,13 @@ module ActiveRecord
       assert_not_nil post.comment_body_2
     end
 
-    def test_select_with_invalid_nested_field
+    def test_select_with_invalid_nested_field_in_hash
       assert_raises(ActiveRecord::StatementInvalid) do
         Post.select(posts: { "UPPER(title)" => :post_title }).take
       end
+    end
+
+    def test_select_with_invalid_nested_field_in_array
       assert_raises(ActiveRecord::StatementInvalid) do
         Post.select(posts: ["UPPER(title)"]).take
       end
@@ -201,6 +204,38 @@ module ActiveRecord
       end
     ensure
       Post.enumerate_columns_in_select_statements = original_value
+    end
+
+    def test_select_with_hash_argument_does_not_modify_the_receiver
+      posts = Post.includes(:comments)
+      selected = posts.select(comments: { body: :comment_body })
+
+      assert_empty posts.references_values
+      assert_not_predicate posts, :eager_loading?
+      assert_equal ["comments"], selected.references_values
+    end
+
+    def test_select_with_hash_argument_on_loaded_relation
+      posts = Post.joins(:comments).order("comments.id").load
+      selected = posts.select(comments: { body: :comment_body })
+
+      assert_equal comments(:greetings).body, selected.first.comment_body
+    end
+
+    def test_reselect_with_hash_argument_does_not_modify_the_receiver
+      posts = Post.includes(:comments)
+      reselected = posts.reselect(comments: { body: :comment_body })
+
+      assert_empty posts.references_values
+      assert_not_predicate posts, :eager_loading?
+      assert_equal ["comments"], reselected.references_values
+    end
+
+    def test_reselect_with_hash_argument_on_loaded_relation
+      posts = Post.joins(:comments).order("comments.id").load
+      reselected = posts.reselect(comments: { body: :comment_body })
+
+      assert_equal comments(:greetings).body, reselected.first.comment_body
     end
 
     def test_select_without_any_arguments

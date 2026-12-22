@@ -159,12 +159,7 @@ if RUBY_VERSION >= "4.0" && ENV["RACK"] == "head"
         assert_equal({ "xml" => "<a/>" }, on_ractor { ActionDispatch::Request.parameter_parsers[:xml].call("<a/>") })
       end
 
-      test "ractorize! freezes the parameter parsers once ActionDispatch::Request is loaded" do
-        # Drawing any route loads ActionDispatch::Request.
-        use_frameworks %i[activerecord activestorage activejob actionmailer actiontext]
-        add_to_config "config.active_storage.draw_routes = false"
-        app_file "config/routes.rb", "Rails.application.routes.draw { }"
-        add_to_env_config "production", "config.eager_load = false"
+      test "ractorize! freezes the parameter parsers registered in an action_dispatch_request load hook" do
         app_file "config/initializers/parameter_parsers.rb", <<~RUBY
           ActiveSupport.on_load(:action_dispatch_request) do
             parameter_parsers[:xml] = Ractor.shareable_lambda { |raw_post| { "xml" => raw_post } }
@@ -173,9 +168,11 @@ if RUBY_VERSION >= "4.0" && ENV["RACK"] == "head"
 
         app "production"
 
+        assert_not ActionDispatch.autoload?(:Request)
+        assert_not_predicate ActionDispatch::Request.parameter_parsers, :frozen?
+
         ractorize!
 
-        assert ActionDispatch.autoload?(:Request)
         assert_predicate ActionDispatch::Request.parameter_parsers, :frozen?
         assert_equal [:json, :xml], on_ractor { ActionDispatch::Request.parameter_parsers.keys }
       end

@@ -182,25 +182,15 @@ module ActiveRecord
         def define_non_cyclic_method(name, reflection, method)
           return if method_defined?(name, false)
 
-          class_eval <<~RUBY, __FILE__, __LINE__ + 1
-            def #{name}(*args)
-              result = true; @_already_called ||= {}
-              # Loop prevention for validation of associations
-              unless @_already_called[:#{name}]
-                reflection = self.class._reflect_on_association(:#{reflection.name})
-                if reflection
-                  begin
-                    @_already_called[:#{name}] = true
-                    result = #{method}(reflection)
-                  ensure
-                    @_already_called[:#{name}] = false
-                  end
+          ActiveSupport::CodeGenerator.batch(self, __FILE__, __LINE__) do |generator|
+            generator.define_cached_method(name, namespace: :"autosave_#{method}") do |batch|
+              batch << <<~RUBY
+                def #{name}(*)
+                  _call_non_cyclic(:#{name}, :#{reflection.name}, :#{method})
                 end
-              end
-
-              result
+              RUBY
             end
-          RUBY
+          end
         end
 
         # Adds validation and save callbacks for the association as specified by
@@ -281,6 +271,8 @@ module ActiveRecord
     # Returns whether or not this record will be destroyed as part of the parent's save transaction.
     #
     # Only useful if the `:autosave` option on the parent is enabled for this associated model.
+    #
+    #: () -> bool
     def marked_for_destruction?
       @marked_for_destruction
     end
@@ -300,8 +292,15 @@ module ActiveRecord
 
     # Returns whether or not this record has been changed in any way (including whether
     # any of its nested autosave associations are likewise changed)
+    #
+    #: () -> bool
     def changed_for_autosave?
       new_record? || has_changes_to_save? || marked_for_destruction? || nested_records_changed_for_autosave?
+    end
+
+    def initialize_dup(other) # :nodoc:
+      super
+      @_already_called = nil
     end
 
     def validating_belongs_to_for?(association)
@@ -318,6 +317,21 @@ module ActiveRecord
       def init_internals
         super
         @_already_called = nil
+      end
+
+      def _call_non_cyclic(name, association_name, method)
+        @_already_called ||= {}
+        return true if @_already_called[name]
+
+        reflection = self.class._reflect_on_association(association_name)
+        return true unless reflection
+
+        begin
+          @_already_called[name] = true
+          send(method, reflection)
+        ensure
+          @_already_called[name] = false
+        end
       end
 
       # Returns the record for an association collection that should be validated
@@ -462,14 +476,24 @@ module ActiveRecord
               records -= records_to_destroy
             end
 
+            # Saving a record may save its siblings through another association,
+            # so set the inverse instance on all of them first.
+            if autosave != false
+              records.each do |record|
+                next if record.destroyed?
+
+                if new_record_before_save || record.new_record?
+                  association.set_inverse_instance(record)
+                end
+              end
+            end
+
             records.each do |record|
               next if record.destroyed?
 
               saved = true
 
               if autosave != false && (new_record_before_save || record.new_record?)
-                association.set_inverse_instance(record)
-
                 if autosave
                   saved = association.insert_record(record, false)
                 elsif !reflection.nested?
@@ -517,8 +541,14 @@ module ActiveRecord
           inverse_association = reflection.inverse_of && record.association(reflection.inverse_of.name)
           return if inverse_association && record.autosaving_belongs_to_for?(inverse_association)
 
+          was_new_record = record.new_record?
           saved = record.save(validate: !autosave)
-          raise ActiveRecord::Rollback if !saved && autosave
+
+          # Without `:autosave`, a record that could not be inserted is skipped.
+          # But if it failed after the insert, the owner has to fail as well to
+          # roll the insert back.
+          inserted = was_new_record && !record.new_record?
+          raise(RecordInvalid.new(association.owner)) if !saved && (autosave || inserted)
           saved
         end
       end
@@ -542,7 +572,8 @@ module ActiveRecord
             association.association_route(record).clear_reference(self, fixed_values: false)
             record.destroy
           elsif autosave != false
-            saved = if record.new_record? || (autosave && record.changed_for_autosave?)
+            was_new_record = record.new_record?
+            saved = if was_new_record || (autosave && record.changed_for_autosave?)
               begin
                 @autosaving_belongs_to_for ||= {}
                 @autosaving_belongs_to_for[association] = true
@@ -551,6 +582,10 @@ module ActiveRecord
                 @autosaving_belongs_to_for[association] = false
               end
             end
+
+            # See the comment in `save_has_one_association`.
+            inserted = was_new_record && !record.new_record?
+            raise(RecordInvalid.new(association.owner)) if !saved && !autosave && inserted
 
             if association.updated?
               association.association_route(record).write(self, record, force: false)

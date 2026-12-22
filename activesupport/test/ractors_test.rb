@@ -238,6 +238,18 @@ class RactorsTest < ActiveSupport::TestCase
       ActiveSupport::Ractors.unshareable_proc_action = old
     end
 
+    def test_try_make_shareable_warns_when_a_nested_make_shareable_in_freeze_fails
+      unshareable = proc { }
+      obj = Class.new { define_method(:freeze) { ActiveSupport::Ractors.make_shareable(unshareable) } }.new
+
+      ActiveSupport::Ractors.with(unshareable_proc_action: :warn) do
+        assert_deprecated(/Rails attempted to make an object .* Ractor shareable/, ActiveSupport.deprecator) do
+          attempted = ActiveSupport::Ractors.try_make_shareable(obj)
+          assert_same(obj, attempted)
+        end
+      end
+    end
+
     def test_store_if_absent_is_ractor_local
       main_value = ActiveSupport::Ractors.store_if_absent(:as_ractors_test_local) { "main" }
       worker_value = Ractor.new do

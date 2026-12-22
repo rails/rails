@@ -122,6 +122,8 @@ module ActiveModel
     end
 
     # Accepts options that will be made available through the `options` reader.
+    #
+    #: (?Hash[Symbol, top]) -> void
     def initialize(options = {})
       @options = options.except(:class).freeze
     end
@@ -157,6 +159,8 @@ module ActiveModel
     # Returns a new validator instance. All options will be available via the
     # `options` reader, however the `:attributes` option will be removed
     # and instead be made available through the `attributes` reader.
+    #
+    #: (Hash[Symbol, top]) -> void
     def initialize(options)
       @attributes = Array(options.delete(:attributes))
       raise ArgumentError, ":attributes cannot be blank" if @attributes.empty?

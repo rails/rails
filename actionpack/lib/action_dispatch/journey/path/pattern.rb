@@ -22,7 +22,6 @@ module ActionDispatch
           @anchored     = anchored
 
           @names          = ast.names
-          @optional_names = nil
           @required_names = nil
           @re             = nil
           @offsets        = nil
@@ -34,7 +33,6 @@ module ActionDispatch
 
         def eager_load!
           required_names
-          optional_names
           requirements_for_missing_keys_check
           offsets
           to_regexp
@@ -71,11 +69,14 @@ module ActionDispatch
         end
 
         def required_names
-          @required_names ||= names - optional_names
+          @required_names ||= begin
+            optional_names = self.optional_names
+            optional_names.empty? ? names : names - optional_names
+          end
         end
 
         def optional_names
-          @optional_names ||= spec.find_all(&:group?).flat_map { |group|
+          spec.find_all(&:group?).flat_map { |group|
             group.find_all(&:symbol?)
           }.map(&:name).uniq
         end
@@ -150,12 +151,12 @@ module ActionDispatch
           end
 
           def [](x)
-            idx = @offsets[x - 1] + x
+            idx = @offsets ? @offsets[x - 1] + x : x
             @match[idx]
           end
 
           def length
-            @offsets.length
+            @offsets ? @offsets.length : @names.length + 1
           end
 
           def post_match
@@ -186,8 +187,12 @@ module ActionDispatch
         end
 
         def requirements_for_missing_keys_check
-          @requirements_for_missing_keys_check ||= requirements.transform_values do |regex|
-            Pattern.dedup_regexp(/\A#{regex}\Z/)
+          @requirements_for_missing_keys_check ||= if requirements.empty?
+            EMPTY_HASH
+          else
+            requirements.transform_values do |regex|
+              Pattern.dedup_regexp(/\A#{regex}\Z/)
+            end
           end
         end
 
@@ -197,6 +202,8 @@ module ActionDispatch
           end
 
           def offsets
+            return if @requirements.empty?
+
             @offsets ||= begin
               offsets = [0]
 

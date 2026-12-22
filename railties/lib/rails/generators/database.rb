@@ -43,7 +43,7 @@ module Rails
 
         def service
           {
-            "image" => "mariadb:10.5",
+            "image" => "mariadb:12.3",
             "restart" => "unless-stopped",
             "networks" => ["default"],
             "volumes" => ["mariadb-data:/var/lib/mysql"],
@@ -159,7 +159,7 @@ module Rails
 
         def service
           {
-            "image" => "postgres:18",
+            "image" => "postgres:19",
             "restart" => "unless-stopped",
             "networks" => ["default"],
             "volumes" => ["postgres-data:/var/lib/postgresql"],

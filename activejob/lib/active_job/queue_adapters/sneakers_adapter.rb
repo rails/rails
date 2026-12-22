@@ -23,11 +23,12 @@ module ActiveJob
     class SneakersAdapter < AbstractAdapter
       def check_adapter
         ActiveJob.deprecator.warn <<~MSG.squish
-          The built-in `sneakers` adapter is deprecated and will be removed in Rails 9.0.
+          The built-in `sneakers` adapter is deprecated and will be removed in Rails 8.3.
           Please migrate from `sneakers` gem to `kicks` gem version 3.1.1 or later to use `ActiveJob` adapter from `kicks`.
         MSG
       end
 
+      #: () -> void
       def initialize
         @monitor = Monitor.new
       end

@@ -100,6 +100,7 @@ class Post < ActiveRecord::Base
   end
 
   has_many :comments_with_extending, -> { extending(NamedExtension) }, class_name: "Comment", foreign_key: "post_id"
+  has_many :comments_sorted_by_id_limited, -> { order("comments.id").limit(1) }, class_name: "Comment", foreign_key: "post_id"
 
   has_many :comments_with_extend_2, extend: [NamedExtension, NamedExtension2], class_name: "Comment", foreign_key: "post_id"
 
@@ -120,6 +121,10 @@ class Post < ActiveRecord::Base
   }, class_name: "VerySpecialComment"
   has_many :special_comments
   has_many :special_comments_except_sub, -> { where.not(type: "SubSpecialComment") }, class_name: "SpecialComment"
+  has_many :special_comments_unscoping_type, -> { unscope(where: :type) }, class_name: "SpecialComment"
+  has_many :sub_special_comments_by_rewhere, -> { rewhere(type: "SubSpecialComment") }, class_name: "SpecialComment"
+  has_many :special_comments_unscoping_type_ratings, through: :special_comments_unscoping_type, source: :ratings
+  has_many :no_joins_special_comments_unscoping_type_ratings, through: :special_comments_unscoping_type, source: :ratings, disable_joins: true
   has_many :nonexistent_comments, -> { where "comments.id < 0" }, class_name: "Comment"
 
   has_many :special_comments_ratings, through: :special_comments, source: :ratings

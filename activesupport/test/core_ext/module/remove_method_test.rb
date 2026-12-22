@@ -56,4 +56,43 @@ class RemoveMethodTest < ActiveSupport::TestCase
     assert RemoveMethodTests::A.protected_method_defined? :do_something_protected
     assert RemoveMethodTests::A.private_method_defined? :do_something_private
   end
+
+  def test_silence_redefinition_of_method_does_not_copy_inherited_methods
+    parent = Class.new do
+      def do_something; end
+      private def do_something_private; end
+    end
+    child = Class.new(parent)
+
+    child.silence_redefinition_of_method(:do_something)
+    child.silence_redefinition_of_method(:do_something_private)
+
+    assert_not child.method_defined?(:do_something, false)
+    assert_not child.private_method_defined?(:do_something_private, false)
+  end
+
+  def test_silence_redefinition_of_method_silences_warning_for_own_method
+    klass = Class.new do
+      def do_something; end
+    end
+
+    assert_output("", "") do
+      klass.silence_redefinition_of_method(:do_something)
+      klass.define_method(:do_something) { 100 }
+    end
+    assert_equal 100, klass.new.do_something
+  end
+
+  def test_redefine_inherited_method_keeps_visibility
+    parent = Class.new do
+      private def do_something_private; 1; end
+    end
+    child = Class.new(parent)
+
+    child.redefine_method(:do_something_private) { 100 }
+
+    assert_equal 100, child.new.send(:do_something_private)
+    assert child.private_method_defined?(:do_something_private, false)
+    assert_equal 1, parent.new.send(:do_something_private)
+  end
 end

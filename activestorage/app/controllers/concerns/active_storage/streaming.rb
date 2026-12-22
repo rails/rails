@@ -45,11 +45,15 @@ module ActiveStorage::Streaming
 
       send_data(
         data,
-        disposition: blob.forced_disposition_for_serving || disposition || DEFAULT_BLOB_STREAMING_DISPOSITION,
+        disposition: blob_disposition_for_serving(blob, disposition),
         filename: blob.filename.sanitized,
         status: :partial_content,
         type: content_type
       )
+    end
+
+    def blob_disposition_for_serving(blob, disposition)
+      blob.forced_disposition_for_serving || disposition.to_s.presence_in(%w( attachment inline )) || DEFAULT_BLOB_STREAMING_DISPOSITION
     end
 
     def ranges_valid?(ranges)
@@ -58,12 +62,13 @@ module ActiveStorage::Streaming
       ranges.sum { |range| range.end - range.begin } < ActiveStorage.streaming_chunk_max_size
     end
 
-    # Stream the blob from storage directly to the response. The disposition can be controlled by setting `disposition`.
+    # Stream the blob from storage directly to the response. The disposition can be controlled by setting `disposition`
+    # to `:attachment` or `:inline`; any other value falls back to `inline`.
     # The content type and filename is set directly from the `blob`.
     def send_blob_stream(blob, disposition: nil) # :doc:
       send_stream(
           filename: blob.filename.sanitized,
-          disposition: blob.forced_disposition_for_serving || disposition || DEFAULT_BLOB_STREAMING_DISPOSITION,
+          disposition: blob_disposition_for_serving(blob, disposition),
           type: blob.content_type_for_serving) do |stream|
         blob.download do |chunk|
           stream.write chunk

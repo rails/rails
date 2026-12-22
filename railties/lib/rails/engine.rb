@@ -504,6 +504,7 @@ module Rails
     delegate :middleware, :root, :paths, to: :config
     delegate :engine_name, :isolated?, to: :class
 
+    #: () -> void
     def initialize
       @_all_autoload_paths = nil
       @_all_load_paths     = nil

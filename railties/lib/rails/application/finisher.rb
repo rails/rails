@@ -178,7 +178,7 @@ module Rails
           # some sort of reloaders dependency support, to be added.
           require_unload_lock!
           self.class.routes_reloader.execute
-          ActiveSupport.run_load_hooks(:after_routes_loaded, self)
+          ActiveSupport.run_load_hooks(:after_routes_loaded, Rails.application)
         end
 
         reloader.execute_unless_loaded if !app.routes.is_a?(Engine::LazyRouteSet) || app.config.eager_load
@@ -231,8 +231,12 @@ module Rails
       end
 
       initializer :enable_yjit do
-        # Only one JIT can be enabled at a time: ZJIT, when asked for and
-        # available, otherwise YJIT.
+        # Only one JIT can be enabled at a time: keep the one enabled at boot
+        # (e.g. by --zjit or RUBY_ZJIT_ENABLE) if any. Otherwise ZJIT, when
+        # asked for and available, takes precedence over YJIT.
+        next if defined?(RubyVM::ZJIT.enabled?) && RubyVM::ZJIT.enabled?
+        next if defined?(RubyVM::YJIT.enabled?) && RubyVM::YJIT.enabled?
+
         if config.zjit && defined?(RubyVM::ZJIT.enable)
           options = config.zjit.is_a?(Hash) ? config.zjit : {}
           RubyVM::ZJIT.enable(**options)

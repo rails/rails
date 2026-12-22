@@ -254,6 +254,13 @@ class SerializedAttributeTest < ActiveRecord::TestCase
     assert_equal(hash, important_topic.read_attribute(:important))
   end
 
+  def test_serialized_types_are_equal_only_when_serialized_by_the_same_declaration
+    assert_equal Topic.type_for_attribute(:content), ImportantTopic.type_for_attribute(:content)
+
+    reserialized = Class.new(Topic) { serialize :content }
+    assert_not_equal Topic.type_for_attribute(:content), reserialized.type_for_attribute(:content)
+  end
+
   def test_serialized_time_attribute
     myobj = Time.local(2008, 1, 1, 1, 0)
     topic = Topic.create("content" => myobj).reload

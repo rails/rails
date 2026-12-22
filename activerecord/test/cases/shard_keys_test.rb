@@ -74,12 +74,12 @@ module ActiveRecord
     end
 
     def test_sharded?
-      assert_not ActiveRecord::Base.sharded?
-      assert_not UnshardedBase.sharded?
-      assert_not UnshardedModel.sharded?
+      assert_false ActiveRecord::Base.sharded?
+      assert_false UnshardedBase.sharded?
+      assert_false UnshardedModel.sharded?
 
-      assert_predicate ShardedBase, :sharded?
-      assert_predicate ShardedModel, :sharded?
+      assert_true ShardedBase.sharded?
+      assert_true ShardedModel.sharded?
     end
 
     def test_connected_to_all_shards
@@ -113,6 +113,16 @@ module ActiveRecord
       end
 
       assert_equal(["shard_one_reading", "shard_two_reading"], results)
+    end
+
+    def test_connected_to_all_shards_without_a_role_keeps_preventing_writes
+      results = ActiveRecord::Base.while_preventing_writes do
+        ShardedBase.connected_to_all_shards do
+          ShardedBase.current_preventing_writes
+        end
+      end
+
+      assert_equal([true, true], results)
     end
 
     def test_connected_to_all_shards_respects_preventing_writes

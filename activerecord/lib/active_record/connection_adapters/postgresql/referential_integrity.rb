@@ -8,35 +8,39 @@ module ActiveRecord
           if supports_enforced_foreign_keys?
             toggle_foreign_key_enforcement(current_schemas_only: true, &block)
           else
-            original_exception = nil
+            # The triggers are disabled for every connection, and this is meant for migrations and fixtures:
+            # a deadline here could only leave them disabled.
+            ActiveSupport.with_deadline(ActiveSupport::Deadline::Null) do
+              original_exception = nil
 
-            begin
-              transaction(requires_new: true) do
-                execute(search_path_tables.collect { |name, _table| "ALTER TABLE #{quote_table_name(name)} DISABLE TRIGGER ALL" }.join(";"))
-              end
-            rescue ActiveRecord::ActiveRecordError => e
-              original_exception = e
-            end
-
-            begin
-              yield
-            rescue ActiveRecord::InvalidForeignKey => e
-              warn <<~WARNING
-                WARNING: Rails was not able to disable referential integrity.
-
-                This is most likely caused due to missing permissions.
-                The user must be superuser to execute DISABLE TRIGGER ALL.
-
-                    cause: #{original_exception&.message}
-
-              WARNING
-              raise e
-            ensure
               begin
                 transaction(requires_new: true) do
-                  execute(search_path_tables.collect { |name, _table| "ALTER TABLE #{quote_table_name(name)} ENABLE TRIGGER ALL" }.join(";"))
+                  execute(search_path_tables.collect { |name, _table| "ALTER TABLE #{quote_table_name(name)} DISABLE TRIGGER ALL" }.join(";"))
                 end
-              rescue ActiveRecord::ActiveRecordError
+              rescue ActiveRecord::ActiveRecordError => e
+                original_exception = e
+              end
+
+              begin
+                yield
+              rescue ActiveRecord::InvalidForeignKey => e
+                warn <<~WARNING
+                  WARNING: Rails was not able to disable referential integrity.
+
+                  This is most likely caused due to missing permissions.
+                  The user must be superuser to execute DISABLE TRIGGER ALL.
+
+                      cause: #{original_exception&.message}
+
+                WARNING
+                raise e
+              ensure
+                begin
+                  transaction(requires_new: true) do
+                    execute(search_path_tables.collect { |name, _table| "ALTER TABLE #{quote_table_name(name)} ENABLE TRIGGER ALL" }.join(";"))
+                  end
+                rescue ActiveRecord::ActiveRecordError
+                end
               end
             end
           end

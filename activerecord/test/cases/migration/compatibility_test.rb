@@ -103,7 +103,7 @@ module ActiveRecord
         end
 
         assert_match(/add_column\(:testings, :extra, :string, \{:?null(: |=>)false\}\)/, output)
-        assert connection.column_exists?(:testings, :extra, null: false)
+        assert_true connection.column_exists?(:testings, :extra, null: false)
       end
 
       def test_behavior_table_definition_modules_resolve_oldest_version_first
@@ -186,7 +186,7 @@ module ActiveRecord
           ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
         end
 
-        assert connection.column_exists?(:testings, :thing_id, null: false)
+        assert_true connection.column_exists?(:testings, :thing_id, null: false)
       end
 
       def test_verbose_output_shows_table_names_as_written_with_prefix
@@ -634,9 +634,9 @@ module ActiveRecord
           end
         }.new
 
-        assert connection.index_exists?(:testings, :foo, name: "custom_index_name")
+        assert_true connection.index_exists?(:testings, :foo, name: "custom_index_name")
         assert_raise(StandardError) { ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate }
-        assert connection.index_exists?(:testings, :foo, name: "custom_index_name")
+        assert_true connection.index_exists?(:testings, :foo, name: "custom_index_name")
       end
 
       def test_migration_does_remove_unnamed_index
@@ -649,9 +649,9 @@ module ActiveRecord
           end
         }.new
 
-        assert connection.index_exists?(:testings, :bar)
+        assert_true connection.index_exists?(:testings, :bar)
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
-        assert_not connection.index_exists?(:testings, :bar)
+        assert_false connection.index_exists?(:testings, :bar)
       end
 
       def test_references_does_not_add_index_by_default
@@ -666,8 +666,8 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert_not connection.index_exists?(:more_testings, :foo_id)
-        assert_not connection.index_exists?(:more_testings, :bar_id)
+        assert_false connection.index_exists?(:more_testings, :foo_id)
+        assert_false connection.index_exists?(:more_testings, :bar_id)
       ensure
         connection.drop_table :more_testings rescue nil
       end
@@ -683,8 +683,8 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert connection.column_exists?(:more_testings, :created_at, null: true)
-        assert connection.column_exists?(:more_testings, :updated_at, null: true)
+        assert_true connection.column_exists?(:more_testings, :created_at, null: true)
+        assert_true connection.column_exists?(:more_testings, :updated_at, null: true)
       ensure
         connection.drop_table :more_testings rescue nil
       end
@@ -700,8 +700,8 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert connection.column_exists?(:testings, :created_at, null: true)
-        assert connection.column_exists?(:testings, :updated_at, null: true)
+        assert_true connection.column_exists?(:testings, :created_at, null: true)
+        assert_true connection.column_exists?(:testings, :updated_at, null: true)
       end
 
       if ActiveRecord::Base.lease_connection.supports_bulk_alter?
@@ -716,8 +716,8 @@ module ActiveRecord
 
           ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-          assert connection.column_exists?(:testings, :created_at, null: true)
-          assert connection.column_exists?(:testings, :updated_at, null: true)
+          assert_true connection.column_exists?(:testings, :created_at, null: true)
+          assert_true connection.column_exists?(:testings, :updated_at, null: true)
         end
       end
 
@@ -730,8 +730,8 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert connection.column_exists?(:testings, :created_at, null: true)
-        assert connection.column_exists?(:testings, :updated_at, null: true)
+        assert_true connection.column_exists?(:testings, :created_at, null: true)
+        assert_true connection.column_exists?(:testings, :updated_at, null: true)
       end
 
       def test_timestamps_doesnt_set_precision_on_create_table
@@ -745,8 +745,8 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert connection.column_exists?(:more_testings, :created_at, null: false, **precision_implicit_default)
-        assert connection.column_exists?(:more_testings, :updated_at, null: false, **precision_implicit_default)
+        assert_true connection.column_exists?(:more_testings, :created_at, null: false, **precision_implicit_default)
+        assert_true connection.column_exists?(:more_testings, :updated_at, null: false, **precision_implicit_default)
       ensure
         connection.drop_table :more_testings rescue nil
       end
@@ -762,8 +762,8 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert connection.column_exists?(:testings, :created_at, null: false, **precision_implicit_default)
-        assert connection.column_exists?(:testings, :updated_at, null: false, **precision_implicit_default)
+        assert_true connection.column_exists?(:testings, :created_at, null: false, **precision_implicit_default)
+        assert_true connection.column_exists?(:testings, :updated_at, null: false, **precision_implicit_default)
       end
 
       if ActiveRecord::Base.lease_connection.supports_bulk_alter?
@@ -778,8 +778,8 @@ module ActiveRecord
 
           ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-          assert connection.column_exists?(:testings, :created_at, null: false, **precision_implicit_default)
-          assert connection.column_exists?(:testings, :updated_at, null: false, **precision_implicit_default)
+          assert_true connection.column_exists?(:testings, :created_at, null: false, **precision_implicit_default)
+          assert_true connection.column_exists?(:testings, :updated_at, null: false, **precision_implicit_default)
         end
       end
 
@@ -792,8 +792,8 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert connection.column_exists?(:testings, :created_at, null: false, **precision_implicit_default)
-        assert connection.column_exists?(:testings, :updated_at, null: false, **precision_implicit_default)
+        assert_true connection.column_exists?(:testings, :created_at, null: false, **precision_implicit_default)
+        assert_true connection.column_exists?(:testings, :updated_at, null: false, **precision_implicit_default)
       end
 
       def test_legacy_migrations_raises_exception_when_inherited
@@ -828,7 +828,7 @@ module ActiveRecord
           }.new
 
           ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
-          assert connection.column_exists?(:testings, :foo, comment: "comment")
+          assert_true connection.column_exists?(:testings, :foo, comment: "comment")
         end
 
         def test_change_table_comment_can_be_reverted
@@ -894,8 +894,8 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert connection.column_exists?(:more_testings, :created_at, precision: 6)
-        assert connection.column_exists?(:more_testings, :updated_at, precision: 6)
+        assert_true connection.column_exists?(:more_testings, :created_at, precision: 6)
+        assert_true connection.column_exists?(:more_testings, :updated_at, precision: 6)
       ensure
         connection.drop_table :more_testings rescue nil
       end
@@ -909,7 +909,7 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert connection.column_exists?(:testings, :published_at, **precision_implicit_default)
+        assert_true connection.column_exists?(:testings, :published_at, **precision_implicit_default)
       end
 
       def test_datetime_doesnt_set_precision_on_add_column_6_1
@@ -921,7 +921,7 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert connection.column_exists?(:testings, :published_at, **precision_implicit_default)
+        assert_true connection.column_exists?(:testings, :published_at, **precision_implicit_default)
       end
 
       def test_change_table_allows_if_exists_option_on_7_0
@@ -935,7 +935,7 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert_not connection.column_exists?(:testings, :foo)
+        assert_false connection.column_exists?(:testings, :foo)
       end
 
       def test_add_reference_allows_if_exists_option_on_7_0
@@ -947,7 +947,7 @@ module ActiveRecord
 
         ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-        assert connection.column_exists?(:testings, :widget_id)
+        assert_true connection.column_exists?(:testings, :widget_id)
       end
 
       def test_references_on_create_table_on_6_0
@@ -1419,7 +1419,7 @@ module DefaultPrecisionImplicitTestCases
 
     ActiveRecord::Migrator.new(:up, [create_migration, change_migration], @schema_migration, @internal_metadata).migrate
 
-    assert connection.column_exists?(:more_testings, :published_at, **precision_implicit_default)
+    assert_true connection.column_exists?(:more_testings, :published_at, **precision_implicit_default)
   ensure
     connection.drop_table :more_testings rescue nil
   end
@@ -1435,7 +1435,7 @@ module DefaultPrecisionImplicitTestCases
 
     ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-    assert connection.column_exists?(:more_testings, :published_at, **precision_implicit_default)
+    assert_true connection.column_exists?(:more_testings, :published_at, **precision_implicit_default)
   ensure
     connection.drop_table :more_testings rescue nil
   end
@@ -1457,7 +1457,7 @@ module DefaultPrecisionImplicitTestCases
 
     ActiveRecord::Migrator.new(:up, [create_migration, change_migration], @schema_migration, @internal_metadata).migrate
 
-    assert connection.column_exists?(:more_testings, :published_at, **precision_implicit_default)
+    assert_true connection.column_exists?(:more_testings, :published_at, **precision_implicit_default)
   ensure
     connection.drop_table :more_testings rescue nil
   end
@@ -1494,7 +1494,7 @@ module DefaultPrecisionSixTestCases
 
     ActiveRecord::Migrator.new(:up, [create_migration, change_migration], @schema_migration, @internal_metadata).migrate
 
-    assert connection.column_exists?(:more_testings, :published_at, precision: 6)
+    assert_true connection.column_exists?(:more_testings, :published_at, precision: 6)
   ensure
     connection.drop_table :more_testings rescue nil
   end
@@ -1510,7 +1510,7 @@ module DefaultPrecisionSixTestCases
 
     ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-    assert connection.column_exists?(:more_testings, :published_at, precision: 6)
+    assert_true connection.column_exists?(:more_testings, :published_at, precision: 6)
   ensure
     connection.drop_table :more_testings rescue nil
   end
@@ -1532,7 +1532,7 @@ module DefaultPrecisionSixTestCases
 
     ActiveRecord::Migrator.new(:up, [create_migration, change_migration], @schema_migration, @internal_metadata).migrate
 
-    assert connection.column_exists?(:more_testings, :published_at, precision: 6)
+    assert_true connection.column_exists?(:more_testings, :published_at, precision: 6)
   ensure
     connection.drop_table :more_testings rescue nil
   end
@@ -1665,8 +1665,8 @@ module LegacyPolymorphicReferenceIndexTestCases
 
     ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-    assert connection.index_exists?(:more_testings, [:widget_type, :widget_id], name: :index_more_testings_on_widget_type_and_widget_id)
-    assert connection.index_exists?(:more_testings, [:gizmo_type, :gizmo_id], name: :index_more_testings_on_gizmo_type_and_gizmo_id)
+    assert_true connection.index_exists?(:more_testings, [:widget_type, :widget_id], name: :index_more_testings_on_widget_type_and_widget_id)
+    assert_true connection.index_exists?(:more_testings, [:gizmo_type, :gizmo_id], name: :index_more_testings_on_gizmo_type_and_gizmo_id)
   ensure
     connection.drop_table :more_testings rescue nil
   end
@@ -1683,8 +1683,8 @@ module LegacyPolymorphicReferenceIndexTestCases
 
     ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-    assert connection.index_exists?(:testings, [:widget_type, :widget_id], name: :index_testings_on_widget_type_and_widget_id)
-    assert connection.index_exists?(:testings, [:gizmo_type, :gizmo_id], name: :index_testings_on_gizmo_type_and_gizmo_id)
+    assert_true connection.index_exists?(:testings, [:widget_type, :widget_id], name: :index_testings_on_widget_type_and_widget_id)
+    assert_true connection.index_exists?(:testings, [:gizmo_type, :gizmo_id], name: :index_testings_on_gizmo_type_and_gizmo_id)
   end
 
   def test_create_join_table_with_polymorphic_reference_uses_all_column_names_in_index
@@ -1699,8 +1699,8 @@ module LegacyPolymorphicReferenceIndexTestCases
 
     ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-    assert connection.index_exists?(:more_testings, [:widget_type, :widget_id], name: :index_more_testings_on_widget_type_and_widget_id)
-    assert connection.index_exists?(:more_testings, [:gizmo_type, :gizmo_id], name: :index_more_testings_on_gizmo_type_and_gizmo_id)
+    assert_true connection.index_exists?(:more_testings, [:widget_type, :widget_id], name: :index_more_testings_on_widget_type_and_widget_id)
+    assert_true connection.index_exists?(:more_testings, [:gizmo_type, :gizmo_id], name: :index_more_testings_on_gizmo_type_and_gizmo_id)
   ensure
     connection.drop_table :more_testings rescue nil
   end
@@ -1715,8 +1715,8 @@ module LegacyPolymorphicReferenceIndexTestCases
 
     ActiveRecord::Migrator.new(:up, [migration], @schema_migration, @internal_metadata).migrate
 
-    assert connection.index_exists?(:testings, [:widget_type, :widget_id], name: :index_testings_on_widget_type_and_widget_id)
-    assert connection.index_exists?(:testings, [:gizmo_type, :gizmo_id], name: :index_testings_on_gizmo_type_and_gizmo_id)
+    assert_true connection.index_exists?(:testings, [:widget_type, :widget_id], name: :index_testings_on_widget_type_and_widget_id)
+    assert_true connection.index_exists?(:testings, [:gizmo_type, :gizmo_id], name: :index_testings_on_gizmo_type_and_gizmo_id)
   end
 end
 

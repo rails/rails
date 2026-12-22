@@ -121,6 +121,8 @@ module ActiveModel
     #   end
     # end
     # ```
+    #
+    #: (top) -> void
     def initialize(base)
       @base = base
       @errors = []
@@ -625,6 +627,7 @@ module ActiveModel
   class UnknownAttributeError < NoMethodError
     attr_reader :record, :attribute
 
+    #: (ActiveModel::AttributeAssignment, String) -> void
     def initialize(record, attribute)
       @record = record
       @attribute = attribute

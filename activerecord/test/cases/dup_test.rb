@@ -5,20 +5,22 @@ require "models/reply"
 require "models/topic"
 require "models/movie"
 require "models/car"
+require "models/pirate"
+require "models/bird"
 
 module ActiveRecord
   class DupTest < ActiveRecord::TestCase
     fixtures :topics, :cars
 
     def test_dup
-      assert_not_predicate Topic.new.freeze.dup, :frozen?
+      assert_false Topic.new.freeze.dup.frozen?
     end
 
     def test_not_readonly
       topic = Topic.first
 
       duped = topic.dup
-      assert_not duped.readonly?, "should not be readonly"
+      assert_false duped.readonly?, "should not be readonly"
     end
 
     def test_is_readonly
@@ -26,7 +28,7 @@ module ActiveRecord
       topic.readonly!
 
       duped = topic.dup
-      assert_predicate duped, :readonly?, "should be readonly"
+      assert_true duped.readonly?, "should be readonly"
     end
 
     def test_dup_not_persisted
@@ -50,6 +52,26 @@ module ActiveRecord
 
       duped = topic.dup
       assert_not_predicate duped, :destroyed?
+    end
+
+    def test_dup_not_marked_for_destruction
+      topic = Topic.first
+      topic.mark_for_destruction
+
+      duped = topic.dup
+      assert_false duped.marked_for_destruction?
+    end
+
+    def test_dup_of_a_record_marked_for_destruction_is_saved_through_autosave
+      pirate = Pirate.create!(catchphrase: "Don' botharrr talkin' like one, savvy?")
+      bird = pirate.birds.create!(name: "Polly")
+      bird.mark_for_destruction
+
+      other_pirate = Pirate.new(catchphrase: "Arr")
+      other_pirate.birds << bird.dup
+      other_pirate.save!
+
+      assert_equal ["Polly"], other_pirate.reload.birds.map(&:name)
     end
 
     def test_dup_has_no_id
@@ -156,11 +178,11 @@ module ActiveRecord
 
         duped = topic.dup
         duped.title = nil
-        assert_predicate duped, :invalid?
+        assert_true duped.invalid?
 
         topic.title = nil
         duped.title = "Mathematics"
-        assert_predicate topic, :invalid?
+        assert_true topic.invalid?
         assert_predicate duped, :valid?
       end
     end

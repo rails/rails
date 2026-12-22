@@ -397,7 +397,7 @@ class TestNestedAttributesOnAHasOneAssociation < ActiveRecord::TestCase
     @pirate.attributes = { ship_attributes: { id: @ship.id, _destroy: "1" } }
 
     assert_not_predicate @pirate.ship, :destroyed?
-    assert_predicate @pirate.ship, :marked_for_destruction?
+    assert_true @pirate.ship.marked_for_destruction?
 
     @pirate.save
 
@@ -724,7 +724,7 @@ module NestedAttributesOnACollectionAssociationTests
   def test_should_not_remove_scheduled_destroys_when_loading_association
     @pirate.reload
     @pirate.public_send(association_setter, [{ id: @child_1.id, _destroy: "1" }])
-    assert_predicate @pirate.public_send(@association_name).load_target.find { |r| r.id == @child_1.id }, :marked_for_destruction?
+    assert_true @pirate.public_send(@association_name).load_target.find { |r| r.id == @child_1.id }.marked_for_destruction?
   end
 
   def test_should_take_a_hash_with_composite_id_keys_and_assign_the_attributes_to_the_associated_models

@@ -210,6 +210,7 @@ module ActionDispatch
         order.include?(Mime::ALL) ? format : nil
       end
 
+      #: () -> bool
       def should_apply_vary_header?
         !params_readable?
       end

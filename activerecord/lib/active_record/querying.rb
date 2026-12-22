@@ -114,7 +114,7 @@ module ActiveRecord
           }
         else
           # Instantiate a homogeneous set
-          result_set.map_rows(attributes_builder.indexes) { |row, indexes|
+          result_set.map_rows_for_attributes(attributes_builder) { |row, indexes|
             instantiate_instance_of(self, row, indexes, &block)
           }
         end

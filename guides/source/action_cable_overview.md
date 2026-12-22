@@ -689,6 +689,11 @@ class ChatChannel < ApplicationCable::Channel
 end
 ```
 
+NOTE: Broadcasts are delivered to subscribers concurrently, so Action Cable
+doesn't guarantee their order: two broadcasts to the same stream can arrive out
+of order. If your application depends on the order of messages, include a
+sequence number in each message and order them on the client.
+
 As an alternative to broadcasting data to a stream, you can
 [`transmit`](https://api.rubyonrails.org/classes/ActionCable/Channel/Base.html#method-i-transmit)
 a message to a single specific client subscribed to a channel instance:
@@ -748,6 +753,10 @@ consumer.subscriptions.create(
   }
 )
 ```
+
+NOTE: `perform` sets the `action` property of the data object to the first
+argument (`"speak"` in this example). This overwrites any existing value for
+that key. Use a different key, such as `user_action`, for your own data.
 
 #### Handling Exceptions
 
@@ -1047,6 +1056,22 @@ production:
 You can optionally define a `channel_prefix` to avoid channel name collisions
 when using the same Redis server for multiple applications.
 
+Broadcasts go through a pool of Redis connections. By default it holds up to 5
+connections, and a broadcast waits up to 5 seconds for one to be free before it
+raises. Set its `size` and `timeout` with the `pool` option, for example when
+more threads than that broadcast at once, as in a job worker:
+
+```yaml#6-8
+# config/cable.yml
+
+production:
+  adapter: redis
+  url: redis://redis.infra.local:6379/1
+  pool:
+    size: 10
+    timeout: 5
+```
+
 The Redis adapter supports SSL/TLS connections:
 
 ```yaml#5,7,8
@@ -1063,6 +1088,24 @@ production:
 The `ssl_params` are passed directly to
 [`OpenSSL::SSL::SSLContext#set_params`](https://docs.ruby-lang.org/en/master/OpenSSL/SSL/SSLContext.html#method-i-set_params)
 and can be any valid attribute of the SSL context.
+
+When the connection to Redis drops, the adapter reconnects and subscribes again
+to its channels. `reconnect_attempts` sets how long it waits before each
+attempt: an integer retries that many times at once, and an array of delays in
+seconds sets the wait before each attempt. Once those attempts are used up, the
+adapter keeps retrying until Redis can be reached again, waiting one second
+before the next attempt and doubling the wait each time, up to 30 seconds. Each
+of these waits varies by up to 20%, so processes that lost Redis at the same time
+don't all reconnect at once.
+
+```yaml#6
+# config/cable.yml
+
+production:
+  adapter: redis
+  url: redis://redis.infra.local:6379/1
+  reconnect_attempts: [0.1, 0.5, 2]
+```
 
 ### PostgreSQL
 
@@ -1155,7 +1198,10 @@ running [standalone Action Cable servers](#standalone-action-cable-server).
 ```ruby
 # config/environments/production.rb
 
-config.action_cable.allowed_request_origins = ["https://my-app.com", %r{https://*.my-app.com}]
+config.action_cable.allowed_request_origins = [
+  "https://my-app.com",
+  %r{\Ahttps://[a-z0-9-]+\.my-app\.com\z}
+]
 ```
 
 Allow requests from any origin by disabling request forgery protection:
@@ -1243,6 +1289,24 @@ ActionCable.logger.enabled = true
 ```
 
 You can use this logger in your own client-side channels as well.
+
+### Client-side Subscribe Cooldown
+
+Action Cable's server handles each connection's commands in the order they
+arrive. A server that may handle them out of order could run an `unsubscribe`
+after a later `subscribe` to the same channel, leaving the client connected to
+a subscription the server dropped. For such a server, the JavaScript library can
+hold back a `subscribe` for a while after an `unsubscribe` of the same channel:
+
+```js
+// app/javascript/application.js
+
+import * as ActionCable from '@rails/actioncable'
+
+ActionCable.Subscriptions.subscribeCooldownInterval = 250 // milliseconds
+```
+
+The default is `0`, which sends the `subscribe` right away.
 
 ### Log Tags
 

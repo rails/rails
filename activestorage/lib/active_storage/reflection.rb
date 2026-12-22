@@ -30,7 +30,14 @@ module ActiveStorage
 
     module ReflectionExtension # :nodoc:
       def add_attachment_reflection(model, name, reflection)
-        model.attachment_reflections = model.attachment_reflections.merge(name.to_s => reflection)
+        name = name.to_s
+
+        ActiveSupport::ClassAttribute.update(model, :attachment_reflections) do |reflections|
+          existing = reflections[name]
+          next reflections if existing && existing.active_record < model
+
+          reflections.merge(name => reflection)
+        end
       end
 
       private

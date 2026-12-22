@@ -1676,7 +1676,7 @@ irb> person = Person.new
 irb> person.valid?
 => false
 irb> person.errors.first.details
-=> {:error=>:too_short, :count=>3}
+=> {:error=>:blank}
 ```
 
 [`ActiveModel::Error`]:

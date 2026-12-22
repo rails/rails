@@ -12,18 +12,20 @@ module ActionController
     class UnsafeRedirectError < StandardError; end
 
     class OpenRedirectError < UnsafeRedirectError
+      #: (String) -> void
       def initialize(location)
         super("Unsafe redirect to #{location.to_s.truncate(100).inspect}, pass allow_other_host: true to redirect anyway.")
       end
     end
 
     class PathRelativeRedirectError < UnsafeRedirectError
+      #: (String) -> void
       def initialize(url)
         super("Path relative URL redirect detected: #{url.inspect}")
       end
     end
 
-    ILLEGAL_HEADER_VALUE_REGEX = /[\x00-\x08\x0A-\x1F]/
+    ILLEGAL_HEADER_VALUE_REGEX = /[\x00-\x08\x0A-\x1F\x7F]/
 
     included do
       mattr_accessor :raise_on_open_redirects, default: false

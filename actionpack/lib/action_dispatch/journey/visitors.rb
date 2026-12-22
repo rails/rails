@@ -4,24 +4,22 @@ module ActionDispatch
   # :stopdoc:
   module Journey
     class Format
-      ESCAPE_PATH    = ActiveSupport::Ractors.shareable_lambda { |value| Router::Utils.escape_path(value) }
-      ESCAPE_SEGMENT = ActiveSupport::Ractors.shareable_lambda { |value| Router::Utils.escape_segment(value) }
-
-      Parameter = Struct.new(:name, :escaper) do
-        def escape(value); escaper.call value; end
-      end
+      # A glob's value is escaped as a path, so its slashes are kept. Every other
+      # parameter is a bare Symbol, escaped as a segment.
+      Glob = Data.define(:name)
 
       def self.required_path(symbol)
-        Parameter.new symbol, ESCAPE_PATH
+        Glob.new(symbol)
       end
 
       def self.required_segment(symbol)
-        Parameter.new symbol, ESCAPE_SEGMENT
+        symbol
       end
 
       def initialize(parts)
-        @parts      = join_adjacent_literals(parts)
-        @parameters = @parts.grep(Parameter)
+        @parts      = join_adjacent_literals(parts).freeze
+        @parameters = @parts.filter_map { |part| part.is_a?(Symbol) ? part : (part.name if Glob === part) }
+        @parameters = @parameters.empty? ? EMPTY_ARRAY : @parameters.freeze
       end
 
       def evaluate(hash)
@@ -36,16 +34,18 @@ module ActionDispatch
       # shared buffer avoids the intermediate arrays and strings a
       # join-based evaluation allocates on every generated URL.
       protected def add_to(buffer, hash)
-        return if @parameters.any? { |parameter| hash[parameter.name].nil? }
+        return if @parameters.any? { |name| hash[name].nil? }
 
         @parts.each do |part|
           case part
           when String
             buffer << part
+          when Symbol
+            buffer << Router::Utils.escape_segment(hash[part])
           when Journey::Format
             part.add_to(buffer, hash)
           else
-            buffer << part.escape(hash[part.name])
+            buffer << Router::Utils.escape_path(hash[part.name])
           end
         end
       end
@@ -62,6 +62,10 @@ module ActionDispatch
           end
         end
     end
+
+    # The optional `(.:format)` group most routes end with, shared by all of them.
+    Format::OPTIONAL_FORMAT_PARTS = [".", :format].freeze
+    Format::OPTIONAL_FORMAT = Format.new(Format::OPTIONAL_FORMAT_PARTS).freeze
 
     module Visitors # :nodoc:
       class Visitor # :nodoc:
@@ -152,7 +156,10 @@ module ActionDispatch
           visit(node.left) + visit(node.right)
         end
 
-        def visit_GROUP(n); [Journey::Format.new(unary(n))]; end
+        def visit_GROUP(n)
+          parts = unary(n)
+          [parts == Journey::Format::OPTIONAL_FORMAT_PARTS ? Journey::Format::OPTIONAL_FORMAT : Journey::Format.new(parts)]
+        end
 
         def visit_STAR(n)
           [Journey::Format.required_path(n.left.to_sym)]
@@ -170,7 +177,7 @@ module ActionDispatch
           super
         end
 
-        INSTANCE = new
+        INSTANCE = new.freeze
       end
 
       class String # :nodoc:
@@ -202,7 +209,7 @@ module ActionDispatch
           end
         end
 
-        INSTANCE = new
+        INSTANCE = new.freeze
       end
 
       # class String < FunctionalVisitor # :nodoc:

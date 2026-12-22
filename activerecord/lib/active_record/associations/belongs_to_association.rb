@@ -149,6 +149,7 @@ module ActiveRecord
         def replace(record)
           if record
             raise_on_type_mismatch!(record)
+            remove_inverse_instance(target) if target && !target.equal?(record)
             set_inverse_instance(record)
             @updated = true
           elsif target

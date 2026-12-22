@@ -191,7 +191,10 @@ module ActionDispatch
       end
 
       def required_parts
-        @required_parts ||= path.required_names.map(&:to_sym)
+        @required_parts ||= begin
+          required_parts = path.required_names.map(&:to_sym)
+          required_parts.empty? ? EMPTY_ARRAY : required_parts
+        end
       end
 
       def required_default?(key)
@@ -199,8 +202,9 @@ module ActionDispatch
       end
 
       def required_defaults
-        @required_defaults ||= @defaults.dup.delete_if do |k, _|
-          parts.include?(k) || !required_default?(k)
+        @required_defaults ||= begin
+          required = @defaults.reject { |k, _| parts.include?(k) || !required_default?(k) }
+          required.size == @defaults.size ? @defaults : required
         end
       end
 

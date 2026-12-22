@@ -278,6 +278,7 @@ property.
 | `direct-upload:before-blob-request` | `<trix-editor>` | `{id, file, xhr, attachment}` | Before making a request to your application for direct upload metadata. |
 | `direct-upload:before-storage-request` | `<trix-editor>` | `{id, file, xhr, attachment}` | Before making a request to store a file. |
 | `direct-upload:progress` | `<trix-editor>` | `{id, file, progress, attachment}` | As requests to store files progress. |
+| `direct-upload:success` | `<trix-editor>` | `{id, file, blob, hiddenInput, attachment}` | A request succeeded. The `blob` contains upload metadata. The `hiddenInput` is the editor's `<input type="hidden">` element, whose `value` includes the uploaded attachment. |
 | `direct-upload:error` | `<trix-editor>` | `{id, file, error, attachment}` | An error occurred. An `alert` will display unless this event is canceled. |
 | `direct-upload:end` | `<trix-editor>` | `{id, file, attachment}` | A direct upload has ended. |
 

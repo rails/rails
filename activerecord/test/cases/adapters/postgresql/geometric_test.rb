@@ -366,7 +366,7 @@ class PostgreSQLGeometricTypesTest < ActiveRecord::PostgreSQLTestCase
 
   private
     def assert_column_exists(column_name)
-      assert connection.column_exists?(table_name, column_name)
+      assert_true connection.column_exists?(table_name, column_name)
     end
 
     def assert_type_correct(column_name, type)

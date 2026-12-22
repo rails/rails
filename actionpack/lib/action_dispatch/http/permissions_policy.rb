@@ -135,6 +135,7 @@ module ActionDispatch # :nodoc:
 
     attr_reader :directives
 
+    #: () ?{ (self) -> void } -> void
     def initialize
       @directives = {}
       yield self if block_given?

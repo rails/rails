@@ -510,13 +510,13 @@ class AppGeneratorTest < Rails::Generators::TestCase
   def test_config_database_is_added_by_default
     run_generator
     assert_file "config/database.yml", /sqlite3/
-    assert_gem "sqlite3", '">= 2.1"'
+    assert_gem "sqlite3", ">= 2.1"
   end
 
   def test_config_mysql_database
     run_generator([destination_root, "-d", "mysql"])
     assert_file "config/database.yml", /mysql/
-    assert_gem "mysql2", '"~> 0.5"'
+    assert_gem "mysql2", "~> 0.5"
   end
 
   def test_config_database_app_name_with_period
@@ -527,12 +527,12 @@ class AppGeneratorTest < Rails::Generators::TestCase
   def test_config_postgresql_database
     run_generator([destination_root, "-d", "postgresql"])
     assert_file "config/database.yml", /postgresql/
-    assert_gem "pg", '"~> 1.1"'
+    assert_gem "pg", "~> 1.1"
   end
 
   def test_generator_defaults_to_puma_version
     run_generator [destination_root]
-    assert_gem "puma", '">= 7.1"'
+    assert_gem "puma", ">= 7.1"
   end
 
   def test_action_cable_redis_gems
@@ -597,8 +597,8 @@ class AppGeneratorTest < Rails::Generators::TestCase
   def test_system_test_gems_are_not_required_on_boot
     run_generator
 
-    assert_gem "capybara", /require: false/
-    assert_gem "selenium-webdriver", /require: false/
+    assert_gem "capybara", require: false
+    assert_gem "selenium-webdriver", require: false
   end
 
   def test_generator_if_skip_system_test_is_given
@@ -810,6 +810,147 @@ class AppGeneratorTest < Rails::Generators::TestCase
       assert_match(%r{queue:}, content)
       assert_match(%r{cable:}, content)
     end
+  end
+
+  def test_generation_skips_solid_cache_installer_when_solid_cache_gem_is_absent
+    template_path = File.join(destination_root, "remove_solid_cache.rb")
+    File.write(template_path, <<~RUBY)
+      gsub_file "Gemfile", /^gem "solid_cache"\\n/, ""
+    RUBY
+
+    generator [destination_root], ["--template", template_path]
+
+    @rails_command_stub = ->(command, *_) do
+      if command.include?("solid_cache:install")
+        raise Rails::Command::UnrecognizedCommandError.new("solid_cache:install")
+      end
+
+      @rails_commands << command
+    end
+
+    run_generator_instance
+
+    assert_no_gem "solid_cache"
+    assert_gem "solid_queue"
+    assert_gem "solid_cable"
+
+    assert_includes @rails_commands, "solid_queue:install solid_cable:install"
+  end
+
+  def test_generation_runs_solid_installers_when_gems_are_declared_with_parentheses
+    template_path = File.join(destination_root, "parenthesize_solid_gems.rb")
+    File.write(template_path, <<~RUBY)
+      gsub_file "Gemfile", /^gem "solid_cache"$/, 'gem("solid_cache")'
+      gsub_file "Gemfile", /^gem "solid_queue"$/, "gem ('solid_queue', '~> 1.0')"
+      gsub_file "Gemfile", /^gem "solid_cable"$/, 'gem("solid_cable", ">= 3")'
+    RUBY
+
+    generator [destination_root], ["--template", template_path]
+    run_generator_instance
+
+    assert_file "Gemfile" do |content|
+      assert_match(/^gem\("solid_cache"\)$/, content)
+      assert_match(/^gem \('solid_queue', '~> 1.0'\)$/, content)
+      assert_match(/^gem\("solid_cable", ">= 3"\)$/, content)
+    end
+
+    assert_includes @rails_commands, "solid_cache:install solid_queue:install solid_cable:install"
+  end
+
+  def test_generation_runs_solid_installer_when_gem_declaration_spans_lines
+    template_path = File.join(destination_root, "split_solid_gem.rb")
+    File.write(template_path, <<~'RUBY')
+      gsub_file "Gemfile", /^gem "solid_queue"$/, "gem(\n  \"solid_queue\",\n  \"~> 1.0\"\n)"
+    RUBY
+
+    generator [destination_root], ["--template", template_path]
+    run_generator_instance
+
+    assert_file "Gemfile" do |content|
+      assert_match(/^gem\(\n  "solid_queue",\n  "~> 1.0"\n\)$/, content)
+    end
+
+    assert_includes @rails_commands, "solid_cache:install solid_queue:install solid_cable:install"
+  end
+
+  def test_generation_runs_solid_installer_when_gem_is_declared_through_eval_gemfile
+    template_path = File.join(destination_root, "eval_solid_gem.rb")
+    File.write(template_path, <<~'RUBY')
+      gsub_file "Gemfile", /^gem "solid_cache"\n/, ""
+      create_file "Gemfile.solid", %(gem "solid_cache"\n)
+      append_file "Gemfile", %(eval_gemfile "Gemfile.solid"\n)
+    RUBY
+
+    generator [destination_root], ["--template", template_path]
+
+    @bundle_command_stub = ->(command, *) do
+      @bundle_commands << command
+
+      if command.start_with?("install")
+        File.write(File.join(destination_root, "Gemfile.lock"), <<~LOCK)
+          GEM
+            remote: https://rubygems.org/
+            specs:
+              solid_cache (1.0.0)
+              solid_cable (3.0.0)
+              solid_queue (1.0.0)
+
+          PLATFORMS
+            ruby
+
+          DEPENDENCIES
+            solid_cable
+            solid_cache
+            solid_queue
+        LOCK
+      end
+    end
+
+    run_generator_instance
+
+    assert_no_gem "solid_cache"
+    assert_file "Gemfile", /^eval_gemfile "Gemfile\.solid"$/
+
+    assert_includes @rails_commands, "solid_cache:install solid_queue:install solid_cable:install"
+  end
+
+  def test_run_solid_supports_all_solid_gem_combinations
+    all_solid_gems = %w[solid_cache solid_queue solid_cable]
+    combinations = (0..all_solid_gems.length).flat_map { |size| all_solid_gems.combination(size).to_a }
+
+    combinations.each do |configured_gems|
+      generator [destination_root]
+
+      executed_commands = []
+
+      generator.stub(:gemfile_dependencies, configured_gems) do
+        generator.stub(:rails_command, ->(command, *_) { executed_commands << command }) do
+          generator.send(:run_solid)
+        end
+      end
+
+      expected_commands = []
+      expected_commands << "solid_cache:install" if configured_gems.include?("solid_cache")
+      expected_commands << "solid_queue:install" if configured_gems.include?("solid_queue")
+      expected_commands << "solid_cable:install" if configured_gems.include?("solid_cable")
+
+      assert_equal expected_commands.empty? ? [] : [expected_commands.join(" ")], executed_commands,
+        "Expected #{configured_gems.inspect} to map to #{expected_commands.inspect}, got #{executed_commands.inspect}"
+    end
+  end
+
+  def test_run_solid_does_not_run_cable_installer_when_action_cable_is_skipped
+    generator [destination_root], ["--skip-action-cable"]
+
+    executed_commands = []
+
+    generator.stub(:gemfile_dependencies, %w[solid_cache solid_queue solid_cable]) do
+      generator.stub(:rails_command, ->(command, *_) { executed_commands << command }) do
+        generator.send(:run_solid)
+      end
+    end
+
+    assert_equal ["solid_cache:install solid_queue:install"], executed_commands
   end
 
   def test_inclusion_of_kamal_files
@@ -1710,7 +1851,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "postgres"
 
       expected_postgres_config = {
-        "image" => "postgres:18",
+        "image" => "postgres:19",
         "restart" => "unless-stopped",
         "networks" => ["default"],
         "volumes" => ["postgres-data:/var/lib/postgresql"],
@@ -1808,7 +1949,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_compose_file do |compose_config|
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "mariadb"
       expected_mariadb_config = {
-        "image" => "mariadb:10.5",
+        "image" => "mariadb:12.3",
         "restart" => "unless-stopped",
         "networks" => ["default"],
         "volumes" => ["mariadb-data:/var/lib/mysql"],
@@ -1836,7 +1977,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
     assert_compose_file do |compose_config|
       assert_includes compose_config["services"]["rails-app"]["depends_on"], "mariadb"
       expected_mariadb_config = {
-        "image" => "mariadb:10.5",
+        "image" => "mariadb:12.3",
         "restart" => "unless-stopped",
         "networks" => ["default"],
         "volumes" => ["mariadb-data:/var/lib/mysql"],
@@ -1940,7 +2081,7 @@ class AppGeneratorTest < Rails::Generators::TestCase
 
     def assert_gem_for_active_storage
       assert_gem "image_processing"
-      assert_gem "ruby-vips", /.*require: false/
+      assert_gem "ruby-vips", require: false
     end
 
     def assert_frameworks_are_not_required_when_active_storage_is_skipped

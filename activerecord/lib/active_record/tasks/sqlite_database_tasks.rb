@@ -59,7 +59,13 @@ module ActiveRecord
         run_cmd("sqlite3", *args, in: filename)
       end
 
-      def check_current_protected_environment!(db_config, migration_class)
+      def check_current_protected_environment!(db_config, migration_class, expected_environment: nil)
+        database = db_config.database.to_s
+        if expected_environment && database != ":memory:" && !database.start_with?("file:")
+          # A connection would create a missing file; URI names must be resolved by SQLite itself.
+          return unless File.exist?(ConnectionAdapters::SQLite3Adapter.resolve_path(database, root: root))
+        end
+
         super
       rescue ActiveRecord::StatementInvalid => e
         case e.cause

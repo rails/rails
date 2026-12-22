@@ -130,12 +130,12 @@ class TestDistributorTest < ActiveSupport::TestCase
   test "SharedQueueDistributor pending? reflects queue state" do
     distributor = ActiveSupport::Testing::Parallelization::SharedQueueDistributor.new
 
-    assert_not distributor.pending?
+    assert_false distributor.pending?
 
     distributor.add_test(["Test1", "test_a", nil])
-    assert distributor.pending?
+    assert_true distributor.pending?
 
     distributor.take(worker_id: 0)
-    assert_not distributor.pending?
+    assert_false distributor.pending?
   end
 end

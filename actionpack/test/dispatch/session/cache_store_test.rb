@@ -11,9 +11,12 @@ class CacheStoreTest < ActionDispatch::IntegrationTest
   class LocallyCachedStore < ActiveSupport::Cache::Store
     prepend ActiveSupport::Cache::Strategy::LocalCache
 
+    attr_accessor :deserialized_entries
+
     def initialize
       super
       @data = {}
+      @deserialized_entries = 0
     end
 
     private
@@ -32,6 +35,14 @@ class CacheStoreTest < ActionDispatch::IntegrationTest
 
       def delete_entry(key, **)
         !!@data.delete(key)
+      end
+
+      # Like the Redis and Memcached stores, return a raw read as stored.
+      def deserialize_entry(payload, raw: false, **)
+        return ActiveSupport::Cache::Entry.new(payload) if raw && payload
+
+        @deserialized_entries += 1 if payload
+        super(payload)
       end
   end
 
@@ -171,6 +182,19 @@ class CacheStoreTest < ActionDispatch::IntegrationTest
       get "/read_session_while_another_request_logs_out"
       assert_response :success
       assert_nil headers["Set-Cookie"]
+    end
+  end
+
+  def test_checking_that_a_loaded_session_still_exists_does_not_deserialize_it_again
+    @cache = LocallyCachedStore.new
+
+    with_test_route_set do
+      get "/set_session_value"
+      @cache.deserialized_entries = 0
+
+      get "/get_session_value"
+      assert_equal 'foo: "bar"', response.body
+      assert_equal 1, @cache.deserialized_entries
     end
   end
 

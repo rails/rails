@@ -180,6 +180,8 @@ module ActiveModel
     # ActiveModel::Name.new(Foo::Bar).to_s
     # # => "Foo::Bar"
     # ```
+    #
+    #: (Class, ?Module?, ?String?, ?Symbol) -> void
     def initialize(klass, namespace = nil, name = nil, locale = :en)
       @name = name || klass.name
 
@@ -225,6 +227,7 @@ module ActiveModel
       translation
     end
 
+    #: () -> bool
     def uncountable?
       @uncountable
     end

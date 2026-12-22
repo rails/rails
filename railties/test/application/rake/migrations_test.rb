@@ -432,6 +432,30 @@ module ApplicationTests
         assert_match(/up\s+002\s+Two migration/, output)
       end
 
+      test "db:migrate when an environment is left empty next to a shared section" do
+        app_file "config/database.yml", <<~EOS
+          shared:
+            adapter: sqlite3
+            database: storage/shared.sqlite3
+
+          development:
+        EOS
+
+        app_file "db/migrate/01_create_books.rb", <<~MIGRATION
+          class CreateBooks < ActiveRecord::Migration::Current
+            def change
+              create_table :books
+            end
+          end
+        MIGRATION
+
+        Dir.chdir(app_path) do
+          output = rails("db:migrate")
+          assert_match(/CreateBooks: migrated/, output)
+          assert File.exist?("storage/shared.sqlite3")
+        end
+      end
+
       test "schema generation when dump_schema_after_migration and schema_dump are set" do
         add_to_config("config.active_record.dump_schema_after_migration = true")
 

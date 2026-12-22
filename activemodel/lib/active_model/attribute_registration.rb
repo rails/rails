@@ -29,10 +29,13 @@ module ActiveModel
         reset_default_attributes
       end
 
-      def decorate_attributes(names = nil, &decorator) # :nodoc:
+      # An +outermost+ decoration, like encryption, keeps wrapping the decorations declared after it. Its type
+      # exposes what it wraps with +cast_type+ and rewraps another type with +with_cast_type+.
+      def decorate_attributes(names = nil, decorator = nil, outermost: false, &block) # :nodoc:
         names = names&.map { |name| resolve_attribute_name(name) }
+        decorator ||= block
 
-        add_pending_attribute_modification(PendingDecorator.new(names, decorator))
+        add_pending_attribute_modification(PendingDecorator.new(names, decorator, outermost))
 
         reset_default_attributes
       end
@@ -85,8 +88,18 @@ module ActiveModel
         PendingType = Struct.new(:name, :type) do # :nodoc:
           def apply_to(attributes)
             attribute = attributes[name] || Attribute.null(name)
-            attributes[name] = attribute.with_type(type || attribute.type)
+            attributes[name] = attribute.with_type(type ? type_under_outermost(attribute.type) : attribute.type)
           end
+
+          private
+            # A redeclared type replaces the decorations declared before it, but not the outermost ones.
+            def type_under_outermost(previous_type)
+              if previous_type.respond_to?(:with_cast_type)
+                previous_type.with_cast_type(type_under_outermost(previous_type.cast_type))
+              else
+                type
+              end
+            end
         end
 
         PendingDefault = Struct.new(:name, :default) do # :nodoc:
@@ -96,14 +109,24 @@ module ActiveModel
           end
         end
 
-        PendingDecorator = Struct.new(:names, :decorator) do # :nodoc:
+        PendingDecorator = Struct.new(:names, :decorator, :outermost) do # :nodoc:
           def apply_to(attributes)
             (names || attributes.keys.select { |name| attributes[name].initialized? }).each do |name|
               attribute = attributes[name] || Attribute.null(name)
-              type = decorator.call(name, attribute.type)
+              type = outermost ? decorator.call(name, attribute.type) : decorate_under_outermost(name, attribute.type)
               attributes[name] = attribute.with_type(type) if type
             end
           end
+
+          private
+            def decorate_under_outermost(name, type)
+              if type.respond_to?(:with_cast_type)
+                cast_type = decorate_under_outermost(name, type.cast_type)
+                type.with_cast_type(cast_type) if cast_type
+              else
+                decorator.call(name, type)
+              end
+            end
         end
 
         attr_reader :pending_attribute_modifications

@@ -167,6 +167,8 @@ module ActiveSupport
     #
     #   If you don't pass a truthy value, the default is set using
     #   +config.active_support.use_message_serializer_for_metadata+.
+    #
+    #: (String, **untyped) -> void
     def initialize(secret, **options)
       raise ArgumentError, "Secret should not be nil." unless secret
       super(**options)

@@ -49,6 +49,7 @@ require "arel/nodes/function"
 require "arel/nodes/count"
 require "arel/nodes/extract"
 require "arel/nodes/values_list"
+require "arel/nodes/values_table"
 require "arel/nodes/named_function"
 
 # windows
@@ -58,6 +59,7 @@ require "arel/nodes/window"
 require "arel/nodes/case"
 
 # joins
+require "arel/nodes/cross_join"
 require "arel/nodes/full_outer_join"
 require "arel/nodes/inner_join"
 require "arel/nodes/outer_join"

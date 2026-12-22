@@ -843,6 +843,248 @@ class TransactionalFixturesTest < ActiveRecord::TestCase
   end
 end
 
+class LazyTransactionalFixturesTest < ActiveRecord::TestCase
+  self.use_transactional_tests = true
+
+  fixtures :topics
+
+  include WaitForTestHelper
+
+  skip_under_ractor_proxy :test_concurrent_query_retries_a_failed_fixture_begin
+
+  if ractor_proxy?
+    def test_physical_connection_has_the_fixture_transaction_before_first_proxy_query
+      assert_predicate main_ractor_connection(Topic.lease_connection), :transaction_open?
+    end
+  end
+
+  def test_concurrent_query_retries_a_failed_fixture_begin
+    connection = Topic.lease_connection
+    started, resume = Queue.new, Queue.new
+    original = connection.method(:begin_deferred_transaction)
+    attempts = 0
+    fail_once = lambda do |level|
+      attempts += 1
+      if attempts == 1
+        started << true
+        resume.pop
+        raise ActiveRecord::ConnectionFailed
+      end
+      original.call(level)
+    end
+
+    sql = capture_sql_events do
+      connection.stub(:begin_deferred_transaction, fail_once) do
+        first = Thread.new { assert_raises(ActiveRecord::ConnectionFailed) { connection.execute("SELECT 1") } }
+        begin
+          wait_for { !started.empty? }
+          second = Thread.new { connection.execute("SELECT 2") }
+          wait_for { second.status == "sleep" || !second.alive? }
+        ensure
+          resume << true
+          first.value
+          second&.value
+        end
+      end
+    end
+
+    assert_predicate connection.current_transaction, :materialized?
+    assert_equal ["SELECT 2"], sql
+  end
+
+  def test_fixture_transaction_begins_on_the_first_query
+    connection = Topic.lease_connection
+
+    assert_predicate connection, :transaction_open?
+    assert_equal ractor_proxy?, connection.current_transaction.materialized?
+
+    Topic.count
+
+    assert_predicate connection.current_transaction, :materialized?
+  end
+
+  def test_silencing_does_not_affect_other_threads
+    connection = Topic.lease_connection
+    connection.materialize_transactions
+    thread = nil
+    sql = capture_sql_events do
+      connection.without_sql_notifications do
+        thread = Thread.new { connection.execute("SELECT 2") }
+        wait_for { thread.status == "sleep" || !thread.alive? }
+        connection.execute("SELECT 1")
+      end
+      thread.join
+    end
+
+    assert_equal ["SELECT 2"], sql
+  end
+
+  def test_fixture_transaction_sends_no_sql_notifications
+    sql = capture_sql_events { Topic.lease_connection.execute("SELECT 1", "Generic name") }
+
+    assert_equal ["SELECT 1"], sql
+  end
+
+  def test_fixture_transaction_sends_no_transaction_notifications
+    events = []
+    callback = ->(event) { events << event.name }
+
+    ActiveSupport::Notifications.subscribed(callback, /transaction\.active_record\z/) do
+      Topic.count
+    end
+
+    assert_empty events
+  end
+
+  def test_nested_transaction_inside_fixture_transaction
+    sql = capture_sql_events do
+      Topic.transaction(requires_new: true) do
+        Topic.create!(title: "lazy fixtures")
+      end
+      Topic.transaction(requires_new: true) do
+        Topic.create!(title: "rolled back")
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_predicate Topic.lease_connection.current_transaction, :materialized?
+    assert Topic.exists?(title: "lazy fixtures")
+    assert_not Topic.exists?(title: "rolled back")
+    assert_no_match(/\A(BEGIN|START TRANSACTION)/i, sql.first)
+  end
+
+  def test_isolation_inside_fixture_transaction_does_not_change_how_it_begins
+    connection = Topic.lease_connection
+    isolation = connection.transaction_isolation_levels.keys.first
+    isolations = []
+    connection.singleton_class.define_method(:begin_deferred_transaction) do |level = nil|
+      isolations << level
+      super(level)
+    end
+
+    Topic.transaction(isolation: isolation) do
+      assert_equal isolation, connection.current_transaction.isolation
+      Topic.count
+    end
+
+    assert_equal(ractor_proxy? ? [] : [nil], isolations)
+    assert_nil connection.current_transaction.isolation
+  ensure
+    connection.singleton_class.remove_method(:begin_deferred_transaction)
+  end
+
+  def test_first_query_from_another_thread
+    Thread.new { Topic.create!(title: "from a thread") }.join
+
+    assert Topic.exists?(title: "from a thread")
+  end
+
+  private
+    def capture_sql_events(&block)
+      sql = []
+      callback = ->(event) { sql << event.payload[:sql] }
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record", &block)
+      sql
+    end
+end
+
+class LazyTransactionalFixturesWithoutThreadLockTest < ActiveRecord::TestCase
+  self.use_transactional_tests = true
+  self.lock_threads = false
+
+  fixtures :topics
+
+  def test_first_query_from_another_thread
+    Thread.new { Topic.create!(title: "from a thread") }.join
+
+    assert_predicate Topic.lease_connection.current_transaction, :materialized?
+    assert Topic.exists?(title: "from a thread")
+  end
+
+  def test_unlocked_connection_begins_before_threads_can_share_it
+    assert_predicate Topic.lease_connection.current_transaction, :materialized?
+  end
+end
+
+class LazyTransactionalFixturesRollbackTest < ActiveRecord::TestCase
+  self.use_transactional_tests = false
+
+  def test_nested_transaction_inside_fixture_transaction_is_rolled_back
+    assert_rolled_back("nested in fixtures") do
+      Topic.transaction(requires_new: true) { Topic.create!(title: "nested in fixtures") }
+    end
+  end
+
+  def test_first_query_from_another_thread_is_rolled_back
+    assert_rolled_back("from a thread") do
+      Thread.new { Topic.create!(title: "from a thread") }.join
+    end
+  end
+
+  def test_first_query_from_another_thread_is_rolled_back_without_thread_lock
+    assert_rolled_back("from a thread", lock_threads: false) do
+      Thread.new { Topic.create!(title: "from a thread") }.join
+    end
+  end
+
+  private
+    def assert_rolled_back(title, lock_threads: true, &block)
+      klass = Class.new(Minitest::Test) do
+        include ActiveRecord::TestFixtures
+
+        self.use_transactional_tests = true
+        self.lock_threads = lock_threads
+
+        define_method(:write) do
+          instance_exec(&block)
+          assert Topic.exists?(title: title)
+        end
+      end
+
+      result = klass.new("write").run
+      assert_predicate result, :passed?, result.failures.map(&:message).join("\n")
+      assert_not Topic.exists?(title: title), "the row written inside the transactional test survived it"
+    ensure
+      Topic.where(title: title).delete_all
+    end
+end
+
+class LazyTransactionalFixturesBeforeSetupTest < ActiveRecord::TestCase
+  self.use_transactional_tests = false
+
+  def test_uninstrumented_savepoint_sends_no_sql_notifications
+    connection = Topic.lease_connection
+    connection.transaction(joinable: false) do
+      connection.materialize_transactions
+      events = capture_notifications("sql.active_record") do
+        connection.begin_transaction(joinable: false, _instrument: false)
+        begin
+          connection.execute("SELECT 1")
+        ensure
+          connection.rollback_transaction
+        end
+      end
+      assert_equal ["SELECT 1"], events.map { |event| event.payload[:sql] }
+    end
+  end
+
+  def test_uninstrumented_transaction_sends_no_sql_notifications
+    connection = Topic.lease_connection
+
+    sql = []
+    callback = ->(event) { sql << event.payload[:sql] }
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+      connection.begin_transaction(joinable: false, _instrument: false)
+      connection.execute("SELECT 1", "Generic name")
+      connection.rollback_transaction
+    end
+
+    assert_equal ["SELECT 1"], sql
+  ensure
+    connection.rollback_transaction if connection.transaction_open?
+  end
+end
+
 class MultipleFixturesTest < ActiveRecord::TestCase
   fixtures :topics
   fixtures :developers, :accounts

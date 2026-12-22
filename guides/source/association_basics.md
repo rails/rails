@@ -2782,6 +2782,38 @@ class Paperback < ApplicationRecord; end
 Enforces strict loading every time an associated record is loaded through this
 association.
 
+#### `:limits_per_record`
+
+A `limit` or `offset` in an association's scope is ignored when many records
+load the association at once: `eager_load` drops it from its `LEFT OUTER JOIN`
+and returns every associated record, and `preload` applies it to the one query
+that covers every record, so the records come back to the first owners and the
+rest get none.
+
+The `:limits_per_record` option applies it to each record's own associated
+records instead:
+
+```ruby
+class Author < ApplicationRecord
+  has_many :top_posts, -> { order(score: :desc).limit(3) },
+    class_name: "Post", limits_per_record: true
+end
+
+Author.preload(:top_posts) # each author gets their own three posts
+```
+
+This takes running the scope once per record, which `preload` and `eager_load`
+do with a `LATERAL` subquery the scope goes into whole, so it needs a database
+that has one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none,
+or the `limit` is one of a `has_many :through` chain, which belongs to the chain
+rather than to a link of it, it goes on being ignored, and the log says so once
+for each reason, rather than leaving it to the records to tell.
+
+The option is one to leave off where the scope does not come back out of such a
+subquery as the association's own records: one that reads from a `FROM` clause
+of its own, or that `select`s without the columns the records are matched to
+their owners by, returns rows the association cannot be built from.
+
 #### `:association_foreign_key`
 
 The `:association_foreign_key` can be found on a `has_and_belongs_to_many`

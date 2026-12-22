@@ -52,7 +52,8 @@ module ActiveRecord
       NORMAL_VALUES = (Relation::VALUE_METHODS - Relation::CLAUSE_METHODS -
                       [
                         :select, :includes, :preload, :joins, :left_outer_joins,
-                        :order, :fallback_order, :reverse_order, :lock, :create_with, :reordering, :with, :with_recursive
+                        :order, :fallback_order, :reverse_order, :lock, :create_with, :reordering, :with, :with_recursive,
+                        :distinct_on
                       ]).freeze
       NORMAL_VALUE_BANG_METHODS = NORMAL_VALUES.index_with { |name| :"#{name}!" }.freeze
 
@@ -81,6 +82,7 @@ module ActiveRecord
         relation.none! if other.null_relation?
 
         merge_select_values
+        merge_distinct_on_values
         merge_multi_values
         merge_single_values
         merge_clauses
@@ -111,7 +113,19 @@ module ActiveRecord
             relation.select_values |= other.select_values
           else
             relation.select_values |= other.instance_eval do
-              arel_columns(select_values)
+              arel_columns(select_values, references: false)
+            end
+          end
+        end
+
+        def merge_distinct_on_values
+          return if other.distinct_on_values.empty?
+
+          if other.model == relation.model
+            relation.distinct_on_values |= other.distinct_on_values
+          else
+            relation.distinct_on_values |= other.instance_eval do
+              arel_columns(distinct_on_values, references: false)
             end
           end
         end

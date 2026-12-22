@@ -25,7 +25,7 @@ class SchemaMigrationsTest < ActiveRecord::AbstractMysqlTestCase
 
       @schema_migration.create_table
 
-      assert connection.column_exists?(table_name, :version, :string)
+      assert_true connection.column_exists?(table_name, :version, :string)
     end
   end
 
@@ -37,7 +37,7 @@ class SchemaMigrationsTest < ActiveRecord::AbstractMysqlTestCase
 
       internal_metadata.create_table
 
-      assert connection.column_exists?(table_name, :key, :string)
+      assert_true connection.column_exists?(table_name, :key, :string)
     end
   ensure
     @pool.internal_metadata[:environment] = @pool.migration_context.current_environment

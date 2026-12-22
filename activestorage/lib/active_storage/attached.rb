@@ -10,6 +10,7 @@ module ActiveStorage
   class Attached
     attr_reader :name, :record
 
+    #: (String, ActiveRecord::Base) -> void
     def initialize(name, record)
       @name, @record = name, record
     end

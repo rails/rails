@@ -102,11 +102,16 @@ module ActiveRecord
           def source_preloaders
             @source_preloaders ||= ActiveRecord::Associations::Preloader.new(records: middle_records, associations: source_reflection.name, scope: scope, associate_by_default: false).loaders.tap do |loaders|
               loaders.each(&:ignore_loaded_target!) if source_scope_filters_source? || through_scope_skipped?
+              # These keys are the records in between, not the owners here, so
+              # a limit applied per key there is not applied per owner.
+              loaders.each { |loader| loader.ignore_limits_per_record!(reflection.limits_per_record?) }
             end
           end
 
           def middle_records
-            filter_by_source_type(through_records_by_owner.values.flatten)
+            # In the order the through query returned them, not grouped by
+            # owner, as an order on the source table orders that query.
+            filter_by_source_type(through_preloaders.flat_map(&:preloaded_records))
           end
 
           # Already loaded through records aren't filtered by `source_type`.
@@ -124,6 +129,9 @@ module ActiveRecord
           def through_preloaders
             @through_preloaders ||= ActiveRecord::Associations::Preloader.new(records: owners, associations: through_reflection.name, scope: through_scope, associate_by_default: false).loaders.tap do |loaders|
               loaders.each(&:ignore_loaded_target!) if through_scope_filters_source?
+              # A limit of the records in between picks them for the chain as a
+              # whole, which falls back, so this query does not apply it either.
+              loaders.each { |loader| loader.ignore_limits_per_record!(reflection.limits_per_record?) }
             end
           end
 
@@ -178,7 +186,7 @@ module ActiveRecord
           end
 
           def through_scope
-            scope = through_reflection.klass.unscoped
+            scope = Relation.create(through_reflection.klass)
             options = reflection.options
 
             return scope if options[:disable_joins]
@@ -194,6 +202,7 @@ module ActiveRecord
 
             if through_scope_filters_source?
               scope.where_clause += reflection_scope.where_clause
+              scope.skip_limits_per_record!
 
               includes = [*values[:includes], *values[:eager_load]].presence
 

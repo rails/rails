@@ -20,7 +20,7 @@ module Arel # :nodoc: all
       unless NOT_GIVEN.equal?(positional_name)
         ActiveRecord.deprecator.warn(
           "Passing the table name to Arel::Table.new as a positional argument is deprecated " \
-          "and will be removed in Rails 9.0. Use Arel::Table.new(name: table_name) instead."
+          "and will be removed in Rails 8.3. Use Arel::Table.new(name: table_name) instead."
         )
         name = positional_name
       end

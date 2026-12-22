@@ -141,6 +141,7 @@ module ActiveSupport
 
     attr_reader :patterns # :nodoc:
 
+    #: () -> void
     def initialize
       @patterns  = {}
       super

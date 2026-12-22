@@ -247,7 +247,7 @@ end
 ```
 
 The `deserialize` method receives that hash and reconstructs the original
-object. The `klass` method returns the class this serializer handles so Active
+object. The public `klass` method returns the class this serializer handles so Active
 Job can use it to determine which serializer to apply to a given argument.
 
 Once a serializer is defined, it needs to be added to the list of serializers

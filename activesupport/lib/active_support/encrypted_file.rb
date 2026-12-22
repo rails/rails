@@ -8,12 +8,14 @@ require "active_support/inspect_backport"
 module ActiveSupport
   class EncryptedFile
     class MissingContentError < RuntimeError
+      #: (Pathname) -> void
       def initialize(content_path)
         super "Missing encrypted content file in #{content_path}."
       end
     end
 
     class MissingKeyError < RuntimeError
+      #: (key_path: Pathname, env_key: String) -> void
       def initialize(key_path:, env_key:)
         super \
           "Missing encryption key to decrypt file with. " +
@@ -40,6 +42,7 @@ module ActiveSupport
 
     attr_reader :content_path, :key_path, :env_key, :raise_if_missing_key
 
+    #: (content_path: Pathname | String, key_path: Pathname | String, env_key: String, raise_if_missing_key: boolish) -> void
     def initialize(content_path:, key_path:, env_key:, raise_if_missing_key:)
       @content_path = Pathname.new(content_path).yield_self { |path| path.symlink? ? path.realpath : path }
       @key_path = Pathname.new(key_path)

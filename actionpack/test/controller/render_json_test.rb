@@ -54,6 +54,10 @@ class RenderJsonTest < ActionController::TestCase
       render json: { hello: "\u2028\u2029<script>" }
     end
 
+    def render_json_unsafe_chars_with_escape
+      render json: { hello: "\u2028\u2029<script>" }, escape: true
+    end
+
     def render_json_with_custom_content_type
       render json: ActiveSupport::JSON.encode(hello: "world"), content_type: "text/javascript"
     end
@@ -120,43 +124,31 @@ class RenderJsonTest < ActionController::TestCase
     assert_equal "text/javascript", @response.media_type
   end
 
-  def test_render_json_with_new_default_and_without_callback_does_not_escape_js_chars
-    msg = <<~MSG.squish
-      Setting action_controller.escape_json_responses = true is deprecated and will have no effect in Rails 8.2.
-      Set it to `false`, or remove the config.
-    MSG
-
-    assert_deprecated(msg, ActionController.deprecator) do
-      TestController.with(escape_json_responses: false) do
-        get :render_json_unsafe_chars_without_callback
-        assert_equal %({"hello":"\u2028\u2029<script>"}), @response.body
-        assert_equal "application/json", @response.media_type
-      end
-    end
+  def test_render_json_without_callback_does_not_escape_js_chars
+    get :render_json_unsafe_chars_without_callback
+    assert_equal %({"hello":"\u2028\u2029<script>"}), @response.body
+    assert_equal "application/json", @response.media_type
   end
 
-  def test_render_json_with_optional_escape_option_is_not_deprecated
-    @before_escape_json_responses = @controller.class.escape_json_responses
+  def test_render_json_with_escape_option_escapes_js_chars
+    get :render_json_unsafe_chars_with_escape
+    assert_equal '{"hello":"\\u2028\\u2029\\u003cscript\\u003e"}', @response.body
+    assert_equal "application/json", @response.media_type
+  end
 
+  def test_setting_escape_json_responses_to_false_is_a_silent_no_op
     assert_not_deprecated(ActionController.deprecator) do
       @controller.class.escape_json_responses = false
     end
 
     get :render_json_unsafe_chars_without_callback
     assert_equal %({"hello":"\u2028\u2029<script>"}), @response.body
-    assert_equal "application/json", @response.media_type
-  ensure
-    ActionController.deprecator.silence do
-      @controller.class.escape_json_responses = @before_escape_json_responses
-    end
   end
 
-  def test_render_json_with_redundant_escape_option_is_deprecated
-    @before_escape_json_responses = @controller.class.escape_json_responses
-
+  def test_setting_escape_json_responses_to_true_is_deprecated_and_has_no_effect
     msg = <<~MSG.squish
-      Setting action_controller.escape_json_responses = true is deprecated and will have no effect in Rails 8.2.
-      Set it to `false`, or remove the config.
+      Setting action_controller.escape_json_responses = true has no effect and will be removed in Rails 8.3.
+      Remove the config.
     MSG
 
     assert_deprecated(msg, ActionController.deprecator) do
@@ -164,54 +156,7 @@ class RenderJsonTest < ActionController::TestCase
     end
 
     get :render_json_unsafe_chars_without_callback
-    assert_equal '{"hello":"\\u2028\\u2029\\u003cscript\\u003e"}', @response.body
-    assert_equal "application/json", @response.media_type
-  ensure
-    ActionController.deprecator.silence do
-      @controller.class.escape_json_responses = @before_escape_json_responses
-    end
-  end
-
-  def test_set_escape_json_responses_class_method_is_deprecated
-    @before_escape_json_responses = @controller.class.escape_json_responses
-
-    msg = <<~MSG.squish
-      Setting action_controller.escape_json_responses = true is deprecated and will have no effect in Rails 8.2.
-      Set it to `false`, or remove the config.
-    MSG
-
-    assert_deprecated(msg, ActionController.deprecator) do
-      @controller.class.escape_json_responses = true
-    end
-
-    get :render_json_unsafe_chars_without_callback
-    assert_equal '{"hello":"\\u2028\\u2029\\u003cscript\\u003e"}', @response.body
-    assert_equal "application/json", @response.media_type
-  ensure
-    ActionController.deprecator.silence do
-      @controller.class.escape_json_responses = @before_escape_json_responses
-    end
-  end
-
-  def test_set_escape_json_responses_controller_method_is_deprecated
-    @before_escape_json_responses = @controller.class.escape_json_responses
-
-    msg = <<~MSG.squish
-      Setting action_controller.escape_json_responses = true is deprecated and will have no effect in Rails 8.2.
-      Set it to `false`, or remove the config.
-    MSG
-
-    assert_deprecated(msg, ActionController.deprecator) do
-      @controller.class.escape_json_responses = true
-    end
-
-    get :render_json_unsafe_chars_without_callback
-    assert_equal '{"hello":"\\u2028\\u2029\\u003cscript\\u003e"}', @response.body
-    assert_equal "application/json", @response.media_type
-  ensure
-    ActionController.deprecator.silence do
-      @controller.class.escape_json_responses = @before_escape_json_responses
-    end
+    assert_equal %({"hello":"\u2028\u2029<script>"}), @response.body
   end
 
   def test_render_json_with_custom_content_type

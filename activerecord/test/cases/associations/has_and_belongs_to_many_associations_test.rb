@@ -562,7 +562,7 @@ class HasAndBelongsToManyAssociationsTest < ActiveRecord::TestCase
     developer = Developer.create name: "Bryan", salary: 50_000
 
     assert_not_predicate project.developers, :loaded?
-    assert_not project.developers.include?(developer)
+    assert_false project.developers.include?(developer)
   end
 
   def test_find_with_merged_options

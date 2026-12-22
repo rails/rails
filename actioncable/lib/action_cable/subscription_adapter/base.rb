@@ -5,6 +5,7 @@ module ActionCable
     class Base
       delegate :logger, to: :config
 
+      #: (ActionCable::Server::Base) -> void
       def initialize(server)
         @executor = server.executor
         @config = server.config

@@ -45,6 +45,21 @@ module ActiveRecord
       autoload :Deprecation
     end
 
+    @scope_limits_ignored = Concurrent::Map.new
+
+    # Say once for each reason the limit cannot be applied per record, rather
+    # than quietly loading the records the option was enabled to stop loading.
+    def self.warn_scope_limits_ignored(reason) # :nodoc:
+      # The reasons said so far, and the logger, are the main Ractor's own.
+      return unless ActiveSupport::Ractors.main?
+      return unless @scope_limits_ignored.put_if_absent(reason, true).nil?
+
+      ActiveRecord::Base.logger&.warn(
+        "An association is declared with limits_per_record, but #{reason}, " \
+        "so the scope's limit or offset is not applied to each record's own associated records."
+      )
+    end
+
     def self.eager_load!
       super
       Preloader.eager_load!
@@ -819,6 +834,10 @@ module ActiveRecord
       #
       #   Picture.includes(:most_recent_comments).first.most_recent_comments # => returns all associated comments.
       #
+      # Declare the association with <tt>limits_per_record: true</tt> to apply such a
+      # <tt>:limit</tt> (or <tt>:offset</tt>) to each record's own associated objects
+      # instead, which takes a database that supports a +LATERAL+ subquery.
+      #
       # Eager loading is supported with polymorphic associations.
       #
       #   class Address < ActiveRecord::Base
@@ -1398,6 +1417,22 @@ module ActiveRecord
         # [+:strict_loading+]
         #   When set to +true+, enforces strict loading every time the associated record is loaded through this
         #   association.
+        # [+:limits_per_record+]
+        #   When set to +true+, a <tt>limit</tt> or <tt>offset</tt> in the scope picks each record's own
+        #   associated records, rather than being ignored by +eager_load+ and applied to the batch as a whole
+        #   by +preload+.
+        #
+        #     has_many :top_posts, -> { order(score: :desc).limit(3) }, class_name: "Post",
+        #       limits_per_record: true
+        #
+        #   This takes running the scope once per record, which +preload+ and +eager_load+ do with a +LATERAL+
+        #   subquery the scope goes into whole, on a database that has one (PostgreSQL, MySQL 8.0.14+). Where
+        #   there is no such subquery, or the <tt>limit</tt> is one of a <tt>has_many :through</tt> chain, which
+        #   belongs to the chain rather than to a link of it, it goes on being ignored, and the log says so once.
+        #
+        #   The option is one to leave off where the scope does not come back out of such a subquery as the
+        #   association's own records: one that reads from a <tt>FROM</tt> clause of its own, or that
+        #   <tt>select</tt>s without the columns the records are matched to their owners by.
         # [+:ensuring_owner_was+]
         #   Specifies an instance method to be called on the owner. The method must return true in order for the
         #   associated records to be deleted in a background job.

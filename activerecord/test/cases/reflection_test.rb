@@ -953,6 +953,17 @@ class ReflectionTest < ActiveRecord::TestCase
     assert_not_same parent.reflect_on_association(:comments), child.reflect_on_association(:comments)
   end
 
+  def test_polymorphic_reflection_warns_that_association_scope_removes_sti_type_condition
+    reflection = Author.reflect_on_association(:best_hardbacks).chain.second
+    assert_kind_of ActiveRecord::Reflection::PolymorphicReflection, reflection
+
+    ActiveRecord.with(association_scope_keeps_sti_type_condition: false) do
+      assert_deprecated(/of the `Author#books` association/, ActiveRecord.deprecator) do
+        reflection.keep_sti_type_condition(SpecialComment.unscope(where: :type), SpecialComment, SpecialComment.arel_table)
+      end
+    end
+  end
+
   private
     def assert_reflection(klass, association, options)
       assert reflection = klass.reflect_on_association(association)

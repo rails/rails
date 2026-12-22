@@ -64,6 +64,7 @@ module ActiveRecord
             scope
           end
           reflection.keep_owner_conditions(scope, key_clause, type_clause)
+          reflection.keep_sti_type_condition(scope, scope.model, scope.table)
 
           if order_rank(scope) < lookup.order_rank
             split_scope = DisableJoinsAssociationRelation.create(scope.model, key, lookup.ids)

@@ -90,6 +90,63 @@ class CookieJarTest < ActiveSupport::TestCase
     assert_nil request.cookie_jar.encrypted[:missing]
     assert_nil request.cookie_jar.signed_or_encrypted[:missing]
   end
+
+  def test_cookie_jar_does_not_mutate_the_options_hash
+    set_options = { value: "david", domain: :all }
+    request.cookie_jar["user_name"] = set_options
+    assert_equal({ value: "david", domain: :all }, set_options)
+
+    delete_options = { domain: :all }
+    request.cookie_jar.delete("user_name", delete_options)
+    assert request.cookie_jar.deleted?("user_name", delete_options)
+    assert_equal({ domain: :all }, delete_options)
+  end
+
+  def test_cookie_jar_accepts_a_frozen_options_hash
+    request.cookie_jar["user_name"] = { value: "david", domain: :all }.freeze
+    assert_equal "david", request.cookie_jar["user_name"]
+
+    request.cookie_jar.delete("user_name", { domain: :all }.freeze)
+    assert_not request.cookie_jar.key?("user_name")
+    assert request.cookie_jar.deleted?("user_name", { domain: :all }.freeze)
+  end
+
+  def test_chained_cookie_jars_do_not_mutate_the_options_hash
+    configure_cookie_keys
+
+    [:permanent, :signed, :encrypted, :signed_or_encrypted].each do |jar_name|
+      jar = request.cookie_jar.public_send(jar_name)
+      options = { value: "david", domain: :all }
+
+      jar[:first] = options
+      assert_equal({ value: "david", domain: :all }, options)
+
+      jar[:second] = options
+      assert_equal "david", jar[:first]
+      assert_equal "david", jar[:second]
+    end
+  end
+
+  def test_chained_cookie_jars_accept_a_frozen_options_hash
+    configure_cookie_keys
+
+    [:permanent, :signed, :encrypted, :signed_or_encrypted].each do |jar_name|
+      jar = request.cookie_jar.public_send(jar_name)
+      jar[:user_name] = { value: "david", domain: :all }.freeze
+
+      assert_equal "david", jar[:user_name]
+    end
+  end
+
+  private
+    def configure_cookie_keys
+      request.env["action_dispatch.key_generator"] = ActiveSupport::KeyGenerator.new("secret", iterations: 1)
+      request.env["action_dispatch.signed_cookie_salt"] = "signed cookie"
+      request.env["action_dispatch.encrypted_cookie_salt"] = "encrypted cookie"
+      request.env["action_dispatch.encrypted_signed_cookie_salt"] = "signed encrypted cookie"
+      request.env["action_dispatch.authenticated_encrypted_cookie_salt"] = "authenticated encrypted cookie"
+      request.env["action_dispatch.cookies_rotations"] = ActiveSupport::Messages::RotationConfiguration.new
+    end
 end
 
 class CookiesMiddlewareTest < ActiveSupport::TestCase

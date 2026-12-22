@@ -889,6 +889,18 @@ class InverseBelongsToTests < ActiveRecord::TestCase
     end
   end
 
+  def test_with_has_many_inversing_sets_foreign_keys_before_saving_records_through_another_new_parent
+    with_has_many_inversing(Interest) do
+      human = Human.new
+      zine = Zine.new
+      human.interests.build(zine: zine)
+      human.interests.build(zine: zine)
+
+      assert_no_queries_match(/\AUPDATE/i) { human.save! }
+      assert_equal [[human.id, zine.id]] * 2, Interest.where(human: human).pluck(:human_id, :zine_id)
+    end
+  end
+
   def test_with_has_many_inversing_does_not_add_saved_duplicate_records_when_collection_is_loaded
     with_has_many_inversing(Interest) do
       human = Human.create!
@@ -1105,7 +1117,7 @@ class InversePolymorphicBelongsToTests < ActiveRecord::TestCase
 
     face = human.polymorphic_face_with_partial_select
 
-    assert_not face.has_attribute?(:polymorphic_human_type)
+    assert_false face.has_attribute?(:polymorphic_human_type)
     assert_no_queries { assert_same human, face.polymorphic_human }
   end
 
@@ -1113,7 +1125,7 @@ class InversePolymorphicBelongsToTests < ActiveRecord::TestCase
     human = Human.where(id: humans(:gordon).id).preload(:polymorphic_face_with_partial_select).first
     face = human.polymorphic_face_with_partial_select
 
-    assert_not face.has_attribute?(:description)
+    assert_false face.has_attribute?(:description)
     assert_equal Human.polymorphic_name, face.polymorphic_human_type
     assert_no_queries { assert_same human, face.polymorphic_human }
   end

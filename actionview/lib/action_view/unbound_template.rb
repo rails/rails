@@ -7,6 +7,7 @@ module ActionView
     attr_reader :virtual_path, :details
     delegate :locale, :format, :variant, :handler, to: :@details
 
+    #: (ActionView::Template::Sources::File | String, String, details: ActionView::TemplateDetails, virtual_path: String) -> void
     def initialize(source, identifier, details:, virtual_path:)
       @source = source
       @identifier = identifier

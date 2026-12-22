@@ -237,7 +237,7 @@ class HasOneAssociationsTest < ActiveRecord::TestCase
 
     new_order = Cpk::Order.new(shop_id: 1)
     assert_predicate new_order, :new_record?
-    assert_not new_order.attribute_present?(:id)
+    assert_false new_order.attribute_present?(:id)
 
     assert_nil new_order.book
   end
@@ -592,7 +592,7 @@ class HasOneAssociationsTest < ActiveRecord::TestCase
 
   def test_cant_save_readonly_association
     assert_raise(ActiveRecord::ReadOnlyRecord) { companies(:first_firm).readonly_account.save!  }
-    assert_predicate companies(:first_firm).readonly_account, :readonly?
+    assert_true companies(:first_firm).readonly_account.readonly?
   end
 
   def test_has_one_proxy_should_not_respond_to_private_methods
@@ -650,7 +650,7 @@ class HasOneAssociationsTest < ActiveRecord::TestCase
     assert_not_equal ships(:black_pearl), new_ship
     assert_equal new_ship, pirate.ship
     assert_predicate new_ship, :new_record?
-    assert_predicate new_ship, :invalid?
+    assert_true new_ship.invalid?
     assert_nil orig_ship.pirate_id
     assert_not orig_ship.changed? # check it was saved
   end
@@ -661,7 +661,7 @@ class HasOneAssociationsTest < ActiveRecord::TestCase
 
     new_ship = pirate.create_dependent_ship
     assert_predicate new_ship, :new_record?
-    assert_predicate new_ship, :invalid?
+    assert_true new_ship.invalid?
     assert_predicate orig_ship, :destroyed?
   end
 

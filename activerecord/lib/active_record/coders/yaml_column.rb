@@ -65,7 +65,7 @@ module ActiveRecord
         # from a previous version of Rails.
         @coder ||= begin
           permitted_classes = defined?(@permitted_classes) ? @permitted_classes : []
-          unsafe_load = defined?(@unsafe_load) && @unsafe_load.nil?
+          unsafe_load = defined?(@unsafe_load) ? @unsafe_load : nil
           SafeCoder.new(permitted_classes: permitted_classes, unsafe_load: unsafe_load)
         end
       end

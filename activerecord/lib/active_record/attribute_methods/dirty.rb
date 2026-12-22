@@ -84,12 +84,14 @@ module ActiveRecord
       # #### Options
       #
       # `from`
-      # :   When specified, this method will return false unless the original
+      # :   When specified, this method will return `false` unless the original
       # value is equal to the given value.
       #
       # `to`
-      # :   When specified, this method will return false unless the value will be
+      # :   When specified, this method will return `false` unless the value will be
       # changed to the given value.
+      #
+      #: (String | Symbol, **untyped) -> bool
       def saved_change_to_attribute?(attr_name, **options)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_before_last_save.changed?(attr_name.to_s, **options)
@@ -141,12 +143,14 @@ module ActiveRecord
       # #### Options
       #
       # `from`
-      # :   When specified, this method will return false unless the original
+      # :   When specified, this method will return `false` unless the original
       # value is equal to the given value.
       #
       # `to`
-      # :   When specified, this method will return false unless the value will be
+      # :   When specified, this method will return `false` unless the value will be
       # changed to the given value.
+      #
+      #: (String | Symbol, **untyped) -> bool
       def will_save_change_to_attribute?(attr_name, **options)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_from_database.changed?(attr_name.to_s, **options)
@@ -267,7 +271,11 @@ module ActiveRecord
 
         def attribute_names_for_partial_inserts
           if partial_inserts?
-            changed_attribute_names_to_save
+            names = changed_attribute_names_to_save | attribute_names_to_always_insert
+            self.class.mapped_table.nullable_default_function_columns.each do |name|
+              names << name if user_provided_nil?(name) && !names.include?(name)
+            end
+            names
           else
             attribute_names.reject do |attr_name|
               if column_for_attribute(attr_name).auto_populated_on_insert? ||

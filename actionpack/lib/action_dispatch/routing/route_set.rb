@@ -5,6 +5,7 @@ require "active_support/core_ext/object/to_query"
 require "active_support/core_ext/module/redefine_method"
 require "active_support/core_ext/module/remove_method"
 require "active_support/core_ext/array/extract_options"
+require "active_support/hash_with_indifferent_access"
 require "action_controller/metal/exceptions"
 require "action_dispatch/routing/endpoint"
 
@@ -35,6 +36,7 @@ module ActionDispatch
       alias inspect to_s
 
       class Dispatcher < Routing::Endpoint
+        #: () -> bool
         def dispatcher?; true; end
 
         def serve(req)
@@ -54,6 +56,8 @@ module ActionDispatch
           end
       end
 
+      DISPATCHER = Dispatcher.new.freeze # :nodoc:
+
       class StaticDispatcher < Dispatcher
         def initialize(controller_class)
           @controller_class = controller_class
@@ -71,6 +75,7 @@ module ActionDispatch
         attr_reader :routes, :url_helpers_module, :path_helpers_module
         private :routes
 
+        #: () -> void
         def initialize
           @routes = {}
           @path_helpers = Set.new
@@ -79,6 +84,7 @@ module ActionDispatch
           @path_helpers_module = Module.new
         end
 
+        #: (Symbol) -> bool
         def route_defined?(name)
           key = name.to_sym
           @path_helpers.include?(key) || @url_helpers.include?(key)
@@ -187,6 +193,7 @@ module ActionDispatch
             ActiveSupport::Ractors.try_make_shareable(helper)
           end
 
+          #: (ActionDispatch::Journey::Route) -> bool
           def self.optimize_helper?(route)
             return false if route.glob?
             # A route with requirements is optimized only without optional segments
@@ -262,6 +269,9 @@ module ActionDispatch
               def optimizable_options?(inner_options)
                 return true if inner_options.nil?
                 return false unless @options_optimizable
+                # The general path adds a format with a string key to the query string.
+                # Indifferent access, as in permitted params, would also find it here.
+                return false if inner_options.is_a?(ActiveSupport::HashWithIndifferentAccess) && inner_options.key?(:format)
                 return @format_optimizable && inner_options[:format] if sole_format?(inner_options)
 
                 !inner_options.any? do |key, value|
@@ -457,6 +467,7 @@ module ActionDispatch
 
       DEFAULT_CONFIG = Config.new(nil, false, nil)
 
+      #: (?ActionDispatch::Routing::RouteSet::Config) -> void
       def initialize(config = DEFAULT_CONFIG.dup)
         self.named_routes = NamedRouteCollection.new
         self.resources_path_names = self.class.default_resources_path_names
@@ -739,6 +750,7 @@ module ActionDispatch
         end
       end
 
+      #: () -> bool
       def empty?
         routes.empty?
       end
@@ -887,6 +899,7 @@ module ActionDispatch
           @set.formatter.generate(named_route, options, recall)
         end
 
+        #: () -> bool
         def different_controller?
           return false unless current_controller
           controller.to_param != current_controller.to_param

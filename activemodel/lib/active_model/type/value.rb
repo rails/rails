@@ -15,6 +15,8 @@ module ActiveModel
       # limit, and scale. The Value base class does not define behavior for
       # these settings. It uses them for equality comparison and hash key
       # generation only.
+      #
+      #: (?precision: ::Integer?, ?limit: ::Integer?, ?scale: ::Integer?) -> void
       def initialize(precision: nil, limit: nil, scale: nil)
         super()
         @precision = precision
@@ -65,6 +67,10 @@ module ActiveModel
       # `nil`.
       def serialize(value)
         value
+      end
+
+      def value_for_enum_predicate(attribute) # :nodoc:
+        attribute.value_for_database
       end
 
       # Type casts a value for schema dumping. This method is private, as we are

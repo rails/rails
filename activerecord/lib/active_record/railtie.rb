@@ -22,10 +22,11 @@ module ActiveRecord
                                               timestamps: true
 
     config.action_dispatch.rescue_responses.merge!(
-      "ActiveRecord::RecordNotFound"   => :not_found,
-      "ActiveRecord::StaleObjectError" => :conflict,
-      "ActiveRecord::RecordInvalid"    => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
-      "ActiveRecord::RecordNotSaved"   => ActionDispatch::Constants::UNPROCESSABLE_CONTENT
+      "ActiveRecord::RecordNotFound"        => :not_found,
+      "ActiveRecord::StaleObjectError"      => :conflict,
+      "ActiveRecord::RecordInvalid"         => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
+      "ActiveRecord::RecordNotSaved"        => ActionDispatch::Constants::UNPROCESSABLE_CONTENT,
+      "ActiveRecord::DeadlineExceededError" => :service_unavailable,
     )
 
     config.active_record.use_schema_cache_dump = true
@@ -39,6 +40,7 @@ module ActiveRecord
     config.active_record.query_log_tags_prepend_comment = false
     config.active_record.raise_on_assign_to_attr_readonly = false
     config.active_record.shuffle_unordered_selects = false
+    config.active_record.where_association_uses_subquery = false
     config.active_record.belongs_to_required_validates_foreign_key = true
     config.active_record.generate_secure_token_on = :create
     config.active_record.use_legacy_signed_id_verifier = :generate_and_verify
@@ -221,6 +223,16 @@ To keep using the current cache store, you can turn off cache versioning entirel
       end
     end
 
+    initializer "active_record.postgresql_adapter_unqualified_extension_names" do
+      config.after_initialize do
+        unqualified_extension_names = config.active_record.postgresql_adapter_unqualified_extension_names
+
+        ActiveSupport.on_load(:active_record_postgresqladapter) do
+          self.unqualified_extension_names = true if unqualified_extension_names
+        end
+      end
+    end
+
     initializer "active_record.set_configs" do |app|
       configs = app.config.active_record
 
@@ -253,6 +265,7 @@ To keep using the current cache store, you can turn off cache versioning entirel
           :postgresql_adapter_decode_dates,
           :postgresql_adapter_decode_money,
           :postgresql_adapter_decode_bytea,
+          :postgresql_adapter_unqualified_extension_names,
           :use_legacy_signed_id_verifier,
         )
 

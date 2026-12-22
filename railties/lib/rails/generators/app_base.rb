@@ -747,10 +747,29 @@ module Rails
       def run_solid
         return if skip_solid? || !bundle_install?
 
-        commands = "solid_cache:install solid_queue:install"
-        commands += " solid_cable:install" unless skip_action_cable?
+        # A template can remove some of the Solid gems from the Gemfile, and
+        # the installer of a missing gem would abort the whole command.
+        dependencies = gemfile_dependencies
 
-        rails_command commands
+        commands = []
+        commands << "solid_cache:install" if dependencies.include?("solid_cache")
+        commands << "solid_queue:install" if dependencies.include?("solid_queue")
+        commands << "solid_cable:install" if !skip_action_cable? && dependencies.include?("solid_cable")
+
+        rails_command commands.join(" ") unless commands.empty?
+      end
+
+      def gemfile_dependencies
+        in_root do
+          if File.exist?("Gemfile.lock")
+            require "bundler"
+            Bundler::LockfileParser.new(File.read("Gemfile.lock")).dependencies.keys
+          elsif File.exist?("Gemfile")
+            File.read("Gemfile").scan(/^\s*gem(?:\s+|\s*\(\s*)["']([^"']+)["']/).flatten
+          else
+            []
+          end
+        end
       end
 
       def add_bundler_platforms

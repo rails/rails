@@ -71,6 +71,25 @@ class ActiveStorage::VariationTest < ActiveSupport::TestCase
     assert_equal({ format: :jpg, resize_to_limit: [100, 100] }, variation.transformations)
   end
 
+  test "variations have the same digest whether the format is a Symbol or a String" do
+    symbol_variation = ActiveStorage::Variation.new(format: :webp, resize_to_limit: [100, 100])
+    string_variation = ActiveStorage::Variation.new(format: "webp", resize_to_limit: [100, 100])
+
+    assert_equal symbol_variation.digest, string_variation.digest
+  end
+
+  test "variations have the same digest when decoded from their signed key" do
+    variation = ActiveStorage::Variation.new(resize_to_fill: [100, 100, { crop: :low }], format: :webp, saver: { subsample_mode: :on })
+
+    assert_equal variation.digest, ActiveStorage::Variation.decode(variation.key).digest
+  end
+
+  test "digest is unchanged for transformations without Symbol values" do
+    variation = ActiveStorage::Variation.new(resize_to_limit: [100, 100], format: "webp", saver: { quality: 80, strip: true })
+
+    assert_equal OpenSSL::Digest::SHA1.base64digest(Marshal.dump(variation.transformations)), variation.digest
+  end
+
   test "format defaults to png" do
     variation = ActiveStorage::Variation.new(resize_to_limit: [100, 100])
 

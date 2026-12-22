@@ -77,7 +77,7 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
 
     with_real_execute do
       add_index(:people, :first_name)
-      assert index_exists?(:people, :first_name)
+      assert_true index_exists?(:people, :first_name)
 
       assert_nothing_raised do
         add_index(:people, :first_name, if_not_exists: true)
@@ -113,7 +113,7 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
       ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.string :name }
       ActiveRecord::Base.lease_connection.add_index(:delete_me, :name)
       ActiveRecord::Base.lease_connection.remove_index(:delete_me, :name, algorithm: :inplace, lock: :none)
-      assert_not ActiveRecord::Base.lease_connection.index_exists?(:delete_me, :name)
+      assert_false ActiveRecord::Base.lease_connection.index_exists?(:delete_me, :name)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
     end
@@ -150,7 +150,7 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
     with_real_execute do
       ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.string :name }
       ActiveRecord::Base.lease_connection.rename_column(:delete_me, :name, :full_name, algorithm: :inplace, lock: :none)
-      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :full_name)
+      assert_true ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :full_name)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
     end
@@ -163,7 +163,7 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
       assert_queries_match(expected) do
         ActiveRecord::Base.lease_connection.remove_column(:delete_me, :name, algorithm: :inplace, lock: :none)
       end
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :name)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :name)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
     end
@@ -176,13 +176,13 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
       assert_queries_match(expected) do
         ActiveRecord::Base.lease_connection.remove_columns(:delete_me, :name, :email, algorithm: :inplace, lock: :none)
       end
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :name)
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :email)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :name)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :email)
 
       assert_raises(ArgumentError) do
         ActiveRecord::Base.lease_connection.remove_columns(:delete_me, :phone, algorithm: :invalid)
       end
-      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :phone)
+      assert_true ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :phone)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
     end
@@ -204,8 +204,8 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
       assert_queries_match(expected) do
         ActiveRecord::Base.lease_connection.remove_timestamps(:delete_me, algorithm: :inplace, lock: :none)
       end
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
     end
@@ -217,8 +217,8 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
       assert_raises(ArgumentError) do
         ActiveRecord::Base.lease_connection.remove_timestamps(:delete_me, algorithm: :invalid)
       end
-      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
-      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+      assert_true ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert_true ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
     end
@@ -230,8 +230,8 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
       assert_raises(ArgumentError) do
         ActiveRecord::Base.lease_connection.remove_timestamps(:delete_me, lock: :invalid)
       end
-      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
-      assert ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+      assert_true ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert_true ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
     end
@@ -247,9 +247,9 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
           t.remove_timestamps algorithm: :inplace, lock: :none
         end
       end
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :name)
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :name)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
     end
@@ -264,8 +264,8 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
           t.remove_timestamps algorithm: :inplace, lock: :none
         end
       end
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
     end
@@ -287,10 +287,175 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
           migration.migrate(:down)
         end
       end
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :updated_at)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :created_at)
     ensure
       ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_algorithm_and_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) do |t|
+        t.references :user
+      end
+
+      expected = "ALTER TABLE `delete_me` DROP COLUMN `user_id`, ALGORITHM = INPLACE, LOCK = NONE"
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :user, algorithm: :inplace, lock: :none)
+      end
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :user_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_references_with_algorithm_and_lock_in_bulk_change
+    expected = "ALTER TABLE `people` DROP COLUMN `best_friend_id`, ALGORITHM = INPLACE, LOCK = NONE"
+    assert_queries_match(expected) do
+      ActiveRecord::Base.lease_connection.change_table(:people, bulk: true) do |t|
+        t.remove_references :best_friend, algorithm: :inplace, lock: :none
+      end
+    end
+  end
+
+  def test_add_foreign_key_with_algorithm_and_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent }
+
+      expected = /\AALTER TABLE `delete_me` ADD CONSTRAINT `fk_rails_\w+`\s+FOREIGN KEY \(`parent_id`\)\s+REFERENCES `delete_me` \(`id`\)\s*, ALGORITHM = COPY, LOCK = SHARED\z/
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.add_foreign_key(:delete_me, :delete_me, column: :parent_id, algorithm: :copy, lock: :shared)
+      end
+      assert_true ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_foreign_key_with_algorithm_and_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      expected = /\AALTER TABLE `delete_me` DROP FOREIGN KEY `?fk_rails_\w+`?, ALGORITHM = INPLACE, LOCK = NONE\z/
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.remove_foreign_key(:delete_me, column: :parent_id, algorithm: :inplace, lock: :none)
+      end
+      assert_false ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_foreign_key_with_invalid_algorithm
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      assert_raises(ArgumentError) do
+        ActiveRecord::Base.lease_connection.remove_foreign_key(:delete_me, column: :parent_id, algorithm: :invalid)
+      end
+      assert_true ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_add_foreign_key_with_algorithm_and_lock_in_bulk_change
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent }
+
+      expected = /\AALTER TABLE `delete_me` ADD CONSTRAINT `fk_rails_\w+`\s+FOREIGN KEY \(`parent_id`\)\s+REFERENCES `delete_me` \(`id`\)\s*, ALGORITHM = COPY\z/
+      assert_queries_match(expected) do
+        ActiveRecord::Base.lease_connection.change_table(:delete_me, bulk: true) do |t|
+          t.foreign_key :delete_me, column: :parent_id, algorithm: :copy
+        end
+      end
+      assert_true ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_foreign_key_and_algorithm_and_lock
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      expected = /\AALTER TABLE `delete_me` DROP FOREIGN KEY `?fk_rails_\w+`?, DROP COLUMN `parent_id`, ALGORITHM = INPLACE, LOCK = NONE\z/
+      assert_queries_match(expected, count: 1) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me }, algorithm: :inplace, lock: :none)
+      end
+      assert_false ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_foreign_key_and_invalid_algorithm_drops_nothing
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      assert_raises(ArgumentError) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me }, algorithm: :invalid)
+      end
+      assert_true ActiveRecord::Base.lease_connection.foreign_key_exists?(:delete_me, column: :parent_id)
+      assert_true ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_foreign_key_and_algorithm_and_lock_if_exists
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      ActiveRecord::Base.lease_connection.remove_foreign_key(:delete_me, column: :parent_id)
+      expected = "ALTER TABLE `delete_me` DROP COLUMN `parent_id`, ALGORITHM = INPLACE, LOCK = NONE"
+      assert_queries_match(expected, count: 1) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me }, if_exists: true, algorithm: :inplace, lock: :none)
+      end
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :parent_id)
+
+      assert_no_queries_match(/ALTER TABLE/) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me }, if_exists: true, algorithm: :inplace, lock: :none)
+      end
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_foreign_key_if_exists_option
+    with_real_execute do
+      ActiveRecord::Base.lease_connection.create_table(:delete_me) { |t| t.references :parent, foreign_key: { to_table: :delete_me } }
+
+      ActiveRecord::Base.lease_connection.remove_foreign_key(:delete_me, column: :parent_id)
+      expected = "ALTER TABLE `delete_me` DROP COLUMN `parent_id`, ALGORITHM = INPLACE, LOCK = NONE"
+      assert_queries_match(expected, count: 1) do
+        ActiveRecord::Base.lease_connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me, if_exists: true }, algorithm: :inplace, lock: :none)
+      end
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:delete_me, :parent_id)
+    ensure
+      ActiveRecord::Base.lease_connection.drop_table(:delete_me) rescue nil
+    end
+  end
+
+  def test_remove_reference_with_foreign_key_drops_other_foreign_keys_on_the_column
+    with_real_execute do
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:delete_me_too)
+      connection.create_table(:delete_me) { |t| t.references :parent }
+      connection.add_foreign_key :delete_me, :delete_me, column: :parent_id, name: "fk_delete_me_a"
+      connection.add_foreign_key :delete_me, :delete_me_too, column: :parent_id, name: "fk_delete_me_b"
+
+      expected = /\AALTER TABLE `delete_me` DROP FOREIGN KEY `?fk_delete_me_a`?, DROP FOREIGN KEY `?fk_delete_me_b`?, DROP COLUMN `parent_id`\z/
+      assert_queries_match(expected, count: 1) do
+        connection.remove_reference(:delete_me, :parent, foreign_key: { to_table: :delete_me })
+      end
+      assert_false connection.foreign_key_exists?(:delete_me, column: :parent_id)
+      assert_false connection.column_exists?(:delete_me, :parent_id)
+    ensure
+      connection.drop_table(:delete_me) rescue nil
+      connection.drop_table(:delete_me_too) rescue nil
     end
   end
 
@@ -384,8 +549,8 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
     with_real_execute do
       ActiveRecord::Base.lease_connection.create_table :delete_me
       ActiveRecord::Base.lease_connection.add_timestamps :delete_me, null: true
-      assert column_exists?("delete_me", "updated_at", "datetime")
-      assert column_exists?("delete_me", "created_at", "datetime")
+      assert_true column_exists?("delete_me", "updated_at", "datetime")
+      assert_true column_exists?("delete_me", "created_at", "datetime")
     ensure
       ActiveRecord::Base.lease_connection.drop_table :delete_me rescue nil
     end
@@ -397,8 +562,8 @@ class ActiveSchemaTest < ActiveRecord::AbstractMysqlTestCase
         t.timestamps null: true
       end
       ActiveRecord::Base.lease_connection.remove_timestamps :delete_me, null: true
-      assert_not column_exists?("delete_me", "updated_at", "datetime")
-      assert_not column_exists?("delete_me", "created_at", "datetime")
+      assert_false column_exists?("delete_me", "updated_at", "datetime")
+      assert_false column_exists?("delete_me", "created_at", "datetime")
     ensure
       ActiveRecord::Base.lease_connection.drop_table :delete_me rescue nil
     end

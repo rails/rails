@@ -155,14 +155,18 @@ module ActionDispatch
       rescue NameError => exc
       end
 
-      wrapper = ExceptionWrapper.new(nil, exc)
+      if Thread::Backtrace::Location.error_highlight_supported?
+        wrapper = ExceptionWrapper.new(nil, exc)
 
-      code = {}
-      File.foreach(__FILE__).to_a.drop(lineno - 1).take(6).each_with_index do |line, i|
-        code[lineno + i] = line
+        code = {}
+        File.foreach(__FILE__).to_a.drop(lineno - 1).take(6).each_with_index do |line, i|
+          code[lineno + i] = line
+        end
+        code[lineno + 2] = ["        1", ".time", "\n"]
+        assert_equal({ code: code, line_number: lineno + 2, trace: wrapper.source_extracts.first[:trace] }, wrapper.source_extracts.first)
+      else
+        assert_nil exc.backtrace_locations.first.spot(exc)
       end
-      code[lineno + 2] = ["        1", ".time", "\n"]
-      assert_equal({ code: code, line_number: lineno + 2, trace: wrapper.source_extracts.first[:trace] }, wrapper.source_extracts.first)
     end
 
     test "#source_extracts works without error_highlight" do
@@ -302,6 +306,12 @@ module ActionDispatch
       exception = Rack::Utils::ParameterTypeError.new
       wrapper = ExceptionWrapper.new(@cleaner, exception)
       assert_equal 400, wrapper.status_code
+    end
+
+    test "#status_code returns 503 for ActiveSupport::Deadline::Exceeded" do
+      exception = ActiveSupport::Deadline::Exceeded.new
+      wrapper = ExceptionWrapper.new(@cleaner, exception)
+      assert_equal 503, wrapper.status_code
     end
 
     test "#rescue_response? returns false for an exception that's not in rescue_responses" do

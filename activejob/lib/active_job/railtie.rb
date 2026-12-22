@@ -97,7 +97,7 @@ module ActiveJob
       ActiveSupport.on_load(:active_job) do
         reloader = app.reloader
         ActiveJob::Callbacks.singleton_class.set_callback(:execute, :around, prepend: true) do |_, inner|
-          reloader.wrap do
+          reloader.wrap(timeout: ActiveJob.execution_timeout) do
             inner.call
           end
         end

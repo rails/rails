@@ -14,18 +14,20 @@ module Rails
     class Configuration < ::Rails::Engine::Configuration
       attr_accessor :allow_concurrency, :asset_host, :assume_ssl, :autoflush_log,
                     :cache_classes, :cache_store, :consider_all_requests_local, :console,
-                    :eager_load, :exceptions_app, :file_watcher, :filter_parameters, :precompile_filter_parameters,
+                    :eager_load, :exceptions_app, :file_watcher, :filter_parameters,
+                    :precompile_filter_parameters,
                     :force_ssl, :helpers_paths, :hosts, :host_authorization, :logger, :log_formatter,
                     :log_tags, :silence_healthcheck_path, :railties_order, :relative_url_root,
                     :ssl_options, :public_file_server,
                     :session_options, :time_zone, :reload_classes_only_on_change,
                     :beginning_of_week, :filter_redirect, :x,
-                    :content_security_policy_report_only,
                     :content_security_policy_nonce_generator, :content_security_policy_nonce_directives,
                     :content_security_policy_nonce_auto,
                     :require_master_key, :credentials, :disable_sandbox, :sandbox_by_default,
                     :add_autoload_paths_to_load_path, :rake_eager_load, :server_timing, :log_file_size,
                     :dom_testing_default_html_version, :yjit, :zjit, :action_on_early_load_hook
+
+      attr_writer :content_security_policy_report_only
 
       attr_reader :encoding, :api_only, :loaded_config_version, :log_level
 
@@ -353,10 +355,6 @@ module Rails
             action_controller.action_on_path_relative_redirect = :raise
           end
 
-          if respond_to?(:active_record)
-            active_record.raise_on_missing_required_finder_order_columns = true
-          end
-
           if respond_to?(:active_support)
             active_support.escape_js_separators_in_json = false
           end
@@ -391,7 +389,11 @@ module Rails
           if respond_to?(:active_record)
             active_record.postgresql_adapter_decode_bytea = true
             active_record.postgresql_adapter_decode_money = true
+            active_record.postgresql_adapter_unqualified_extension_names = true
             active_record.association_scope_keeps_owner_conditions = true
+            active_record.association_scope_keeps_sti_type_condition = true
+            active_record.enum_array_uses_column_type = true
+            active_record.where_association_uses_subquery = true
           end
 
           if respond_to?(:active_storage)
@@ -482,7 +484,11 @@ module Rails
 
           begin
             Rails.application.config = DummyConfig.new(original_rails_config)
-            ActiveSupport::ConfigurationFile.parse(Pathname.new(path))
+            yaml = ActiveSupport::ConfigurationFile.parse(Pathname.new(path))
+            if (shared = yaml["shared"])
+              yaml.merge!(configs_for_nil_environments(yaml, shared))
+            end
+            yaml
           ensure
             Rails.application.config = original_rails_config
           end
@@ -500,8 +506,12 @@ module Rails
         config = if yaml&.exist?
           loaded_yaml = ActiveSupport::ConfigurationFile.parse(yaml)
           if (shared = loaded_yaml.delete("shared"))
+            # In-place merges can change shared values through YAML aliases.
+            inherited_configs = configs_for_nil_environments(loaded_yaml, shared)
             loaded_yaml.each do |env, config|
-              if config.is_a?(Hash) && config.values.all?(Hash)
+              if config.nil?
+                loaded_yaml[env] = inherited_configs.fetch(env)
+              elsif config.is_a?(Hash) && config.values.all?(Hash)
                 if shared.is_a?(Hash) && shared.values.all?(Hash)
                   config.map do |name, sub_config|
                     sub_config.reverse_merge!(shared[name]) if shared[name]
@@ -643,6 +653,17 @@ module Rails
         end
       end
 
+      # Configures a separate ActionDispatch::ContentSecurityPolicy that is sent in
+      # the `Content-Security-Policy-Report-Only` header. Set to `true` instead to
+      # send the `content_security_policy` as report-only.
+      def content_security_policy_report_only(&block)
+        if block_given?
+          @content_security_policy_report_only = ActionDispatch::ContentSecurityPolicy.new(&block)
+        else
+          @content_security_policy_report_only
+        end
+      end
+
       # Configures the ActionDispatch::PermissionsPolicy.
       def permissions_policy(&block)
         if block_given?
@@ -691,6 +712,10 @@ module Rails
       private
         def instance_variables_to_inspect
           [].freeze
+        end
+
+        def configs_for_nil_environments(yaml, shared)
+          yaml.select { |_, config| config.nil? }.transform_values! { shared.deep_dup }
         end
 
         def credentials_defaults

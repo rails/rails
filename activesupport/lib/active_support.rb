@@ -39,12 +39,12 @@ module ActiveSupport
   autoload :Concern
   autoload :CodeGenerator
   autoload :ActionableError
-  autoload :Configurable
   autoload :ConnectionPool
   autoload :ConfigurationFile
   autoload :ContinuousIntegration
   autoload :CurrentAttributes
   autoload :DateFormats
+  autoload :Deadline
   autoload :Dependencies
   autoload :DescendantsTracker
   autoload :Editor
@@ -136,21 +136,6 @@ module ActiveSupport
     Cache.format_version = value
   end
 
-  def self.to_time_preserves_timezone
-    ActiveSupport.deprecator.warn(
-      "`config.active_support.to_time_preserves_timezone` is deprecated and will be removed in Rails 8.2"
-    )
-    @to_time_preserves_timezone
-  end
-
-  def self.to_time_preserves_timezone=(value)
-    ActiveSupport.deprecator.warn(
-      "`config.active_support.to_time_preserves_timezone` is deprecated and will be removed in Rails 8.2"
-    )
-
-    @to_time_preserves_timezone = value
-  end
-
   # Change the output of `ActiveSupport::TimeZone.utc_to_local`.
   #
   # When `true`, it returns local times with a UTC offset, with `false` local
@@ -174,6 +159,35 @@ module ActiveSupport
   # recognizable date information.
   singleton_class.attr_accessor :raise_on_invalid_time_zone_parse
   @raise_on_invalid_time_zone_parse = false
+
+  singleton_class.attr_accessor :executor # :nodoc:
+
+  # Returns the ActiveSupport::Deadline of the current unit of work (request or job),
+  # as configured by `config.action_dispatch.request_timeout` or
+  # `config.active_job.execution_timeout`, or a null deadline that never expires.
+  #
+  # Clients that Rails doesn't integrate with can use it to respect the deadline:
+  #
+  # ```
+  # http = Net::HTTP.new(host, port)
+  # http.read_timeout = ActiveSupport.deadline.clamp(5)
+  # http.request(request)
+  # ```
+  #
+  # Once the deadline is exceeded, `clamp` raises ActiveSupport::Deadline::Exceeded.
+  def self.deadline
+    IsolatedExecutionState[:active_support_deadline] || @executor&.deadline || Deadline::Null
+  end
+
+  # Makes `deadline` the current deadline for the duration of the block, for work
+  # done outside of the unit of work's execution context, like in a background thread.
+  def self.with_deadline(deadline) # :nodoc:
+    previous = IsolatedExecutionState[:active_support_deadline]
+    IsolatedExecutionState[:active_support_deadline] = deadline
+    yield
+  ensure
+    IsolatedExecutionState[:active_support_deadline] = previous
+  end
 end
 
 autoload :I18n, "active_support/i18n"

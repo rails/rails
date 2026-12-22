@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "active_record/associations/join_dependency/join_part"
-require "active_support/core_ext/array/extract"
 
 module ActiveRecord
   module Associations
@@ -45,6 +44,10 @@ module ActiveRecord
 
             scope = reflection.join_scope(table, foreign_table, foreign_klass)
 
+            if scope.distinct_on_values.any?
+              raise ArgumentError, "Cannot join or eager load the association '#{reflection.name}', its scope uses distinct_on. Use preload instead."
+            end
+
             unless scope.references_values.empty?
               associations = scope.eager_load_values | scope.includes_values
 
@@ -53,6 +56,18 @@ module ActiveRecord
               end
             end
 
+            lateral = lateral_join?(scope, table, alias_tracker)
+
+            # The fallback order picks the rows the `LIMIT` keeps, in the subquery.
+            if lateral && (fallback_order = reflection.options[:fallback_order]).present?
+              scope = scope.fallback_order(fallback_order)
+            end
+
+            # A plain join takes only the scope's `ON` clause, so a `lock` of its
+            # own never reached the query. Leave it behind here too, rather than
+            # start locking rows the same query did not lock before.
+            scope = scope.except(:lock) if lateral && scope.lock_value
+
             # Build the scope with a copy of the aliases, and keep the copy only
             # if its joins are used below. Otherwise the tables of the unused
             # joins would make later joins of the same tables use an alias.
@@ -60,21 +75,30 @@ module ActiveRecord
             unless scope.joins_values.empty? && scope.left_outer_joins_values.empty?
               aliases = aliases.dup
             end
+
+            # The predicates not on this table, such as the ones on the tables of
+            # the joins of the scope, are appended to the last of those joins.
+            # A `LATERAL` subquery takes the scope whole, so they stay in it.
+            scope.where_clause, others = scope.where_clause.partition_by_table(table) unless lateral
+
             arel = scope.arel(aliases)
-            nodes = arel.constraints.first
 
-            if nodes.is_a?(Arel::Nodes::And)
-              others = nodes.children.extract! do |node|
-                !Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+            if lateral
+              # An `ON` clause cannot express a `LIMIT`/`OFFSET` per owner. Run
+              # the whole scope once per row of the foreign table instead,
+              # correlated on the join keys, so its `ORDER BY` comes along.
+              joins << join_type.new(
+                Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(arel.ast), table.name),
+                Arel::Nodes::On.new(Arel::Nodes::True.new)
+              )
+            else
+              joins << join_type.new(table, Arel::Nodes::On.new(arel.constraints.first))
+
+              unless others.empty?
+                joins.concat arel.join_sources
+                append_constraints(joins.last, [others.ast])
+                alias_tracker.aliases.replace(aliases) unless aliases.equal?(alias_tracker.aliases)
               end
-            end
-
-            joins << join_type.new(table, Arel::Nodes::On.new(nodes))
-
-            if others && !others.empty?
-              joins.concat arel.join_sources
-              append_constraints(joins.last, others)
-              alias_tracker.aliases.replace(aliases) unless aliases.equal?(alias_tracker.aliases)
             end
 
             # The current table in this iteration becomes the foreign table in the next
@@ -103,6 +127,46 @@ module ActiveRecord
         end
 
         private
+          # Running the scope once per owner takes a `LATERAL` subquery it can
+          # be put in whole. Without one the join drops its `LIMIT` as before.
+          def lateral_join?(scope, table, alias_tracker)
+            return false unless reflection.limits_per_record?
+            return false unless scope.limit_value || scope.offset_value
+
+            # A query of ours that opted out: the limit is applied where the
+            # records it picks for are loaded.
+            return false unless alias_tracker.limits_per_record?
+
+            reason = no_lateral_join_reason(alias_tracker)
+            return true unless reason
+
+            Associations.warn_scope_limits_ignored(reason)
+            false
+          end
+
+          def no_lateral_join_reason(alias_tracker)
+            unless alias_tracker.supports_lateral_joins?
+              return "#{base_klass.with_connection(&:adapter_name)} has no LATERAL subquery to apply it with"
+            end
+
+            association = "#{reflection.active_record.name}##{reflection.name}"
+
+            # An association joined through this one shares its join, and a
+            # chain's middle records are not what this limit picks for.
+            if alias_tracker.joined_through?(reflection)
+              return "another association is joined through #{association}"
+            end
+
+            # A limit anywhere in a chain is merged into its first link, where
+            # the table joined before it owns neither the limit nor the records
+            # it picks, so correlating it there would pick the wrong rows.
+            if reflection.through_reflection?
+              return "the scope of #{association} is on a through association"
+            end
+
+            nil
+          end
+
           def append_constraints(join, constraints)
             if join.is_a?(Arel::Nodes::StringJoin)
               join_string = Arel::Nodes::And.new(constraints.unshift join.left)

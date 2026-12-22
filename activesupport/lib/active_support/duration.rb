@@ -113,20 +113,22 @@ module ActiveSupport
         end
     end
 
-    SECONDS_PER_MINUTE = 60
-    SECONDS_PER_HOUR   = 3600
-    SECONDS_PER_DAY    = 86400
-    SECONDS_PER_WEEK   = 604800
-    SECONDS_PER_MONTH  = 2629746  # 1/12 of a gregorian year
-    SECONDS_PER_YEAR   = 31556952 # length of a gregorian year (365.2425 days)
+    SECONDS_PER_MINUTE  = 60
+    SECONDS_PER_HOUR    = 3600
+    SECONDS_PER_DAY     = 86400
+    SECONDS_PER_WEEK    = 604800
+    SECONDS_PER_MONTH   = 2629746  # 1/12 of a gregorian year
+    SECONDS_PER_QUARTER = 7889238  # 1/4 of a gregorian year
+    SECONDS_PER_YEAR    = 31556952 # length of a gregorian year (365.2425 days)
 
-    SECONDS_PER_MINUTE_F = SECONDS_PER_MINUTE.to_f
-    SECONDS_PER_HOUR_F   = SECONDS_PER_HOUR.to_f
-    SECONDS_PER_DAY_F    = SECONDS_PER_DAY.to_f
-    SECONDS_PER_WEEK_F   = SECONDS_PER_WEEK.to_f
-    SECONDS_PER_MONTH_F  = SECONDS_PER_MONTH.to_f
-    SECONDS_PER_YEAR_F   = SECONDS_PER_YEAR.to_f
-    private_constant :SECONDS_PER_MINUTE_F, :SECONDS_PER_HOUR_F, :SECONDS_PER_DAY_F, :SECONDS_PER_WEEK_F, :SECONDS_PER_MONTH_F, :SECONDS_PER_YEAR_F
+    SECONDS_PER_MINUTE_F  = SECONDS_PER_MINUTE.to_f
+    SECONDS_PER_HOUR_F    = SECONDS_PER_HOUR.to_f
+    SECONDS_PER_DAY_F     = SECONDS_PER_DAY.to_f
+    SECONDS_PER_WEEK_F    = SECONDS_PER_WEEK.to_f
+    SECONDS_PER_MONTH_F   = SECONDS_PER_MONTH.to_f
+    SECONDS_PER_QUARTER_F = SECONDS_PER_QUARTER.to_f
+    SECONDS_PER_YEAR_F    = SECONDS_PER_YEAR.to_f
+    private_constant :SECONDS_PER_MINUTE_F, :SECONDS_PER_HOUR_F, :SECONDS_PER_DAY_F, :SECONDS_PER_WEEK_F, :SECONDS_PER_MONTH_F, :SECONDS_PER_QUARTER_F, :SECONDS_PER_YEAR_F
 
     PARTS_IN_SECONDS = {
       seconds: 1,
@@ -333,6 +335,29 @@ module ActiveSupport
         raise_type_error(other)
       end
     end
+    alias :modulo :%
+
+    # Returns an array containing the quotient and the remainder of dividing
+    # this Duration by another Duration or Numeric. The quotient is an Integer
+    # and the remainder is a Duration, consistent with #%.
+    # Numeric values are treated as seconds.
+    #
+    # ```
+    # 1.day.divmod(7.hours) # => [3, 3 hours]
+    # 10.seconds.divmod(3) # => [3, 1 second]
+    # ```
+    def divmod(other)
+      case other
+      when Duration, Scalar
+        quotient, remainder = value.divmod(other.value)
+      when Numeric
+        quotient, remainder = value.divmod(other)
+      else
+        raise_type_error(other)
+      end
+
+      [quotient, Duration.build(remainder)]
+    end
 
     def -@ # :nodoc:
       Duration.new(-value, @parts.transform_values(&:-@), @variable)
@@ -445,6 +470,15 @@ module ActiveSupport
       value / SECONDS_PER_MONTH_F
     end
 
+    # Returns the amount of quarters a duration covers as a float
+    #
+    # ```
+    # 6.weeks.in_quarters # => 0.46
+    # ```
+    def in_quarters
+      value / SECONDS_PER_QUARTER_F
+    end
+
     # Returns the amount of years a duration covers as a float
     #
     # ```
@@ -456,6 +490,8 @@ module ActiveSupport
 
     # Returns `true` if `other` is also a Duration instance, which has the
     # same parts as this one.
+    #
+    #: (top) -> bool
     def eql?(other)
       Duration === other && other.value.eql?(value)
     end

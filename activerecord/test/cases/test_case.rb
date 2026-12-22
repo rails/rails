@@ -13,7 +13,6 @@ require_relative "../support/config"
 require_relative "../support/connection"
 require_relative "../support/adapter_helper"
 require_relative "../support/load_schema_helper"
-require_relative "../support/postgresql_config"
 
 module ActiveRecord
   # = Active Record Test Case
@@ -117,7 +116,7 @@ module ActiveRecord
         pool.synchronize do
           executor = pool.async_executor
 
-          return if pool.instance_variable_get(:@maintaining).zero? &&
+          return if pool.instance_variable_get(:@maintaining).empty? &&
             executor&.completed_task_count == executor&.scheduled_task_count
         end
 

@@ -18,7 +18,6 @@ class Object
   # address.blank?
   # ```
   #
-  # @return [true, false]
   #: () -> bool
   def blank?
     respond_to?(:empty?) ? !!empty? : false
@@ -26,7 +25,6 @@ class Object
 
   # An object is present if it's not blank.
   #
-  # @return [true, false]
   #: () -> bool
   def present?
     !blank?
@@ -53,7 +51,6 @@ class Object
   # region = params[:state].presence || params[:country].presence || 'US'
   # ```
   #
-  # @return [Object]
   #: () -> self?
   def presence
     self if present?
@@ -67,7 +64,6 @@ class NilClass
   # nil.blank? # => true
   # ```
   #
-  # @return [true]
   #: () -> true
   def blank?
     true
@@ -85,7 +81,6 @@ class FalseClass
   # false.blank? # => true
   # ```
   #
-  # @return [true]
   #: () -> true
   def blank?
     true
@@ -103,7 +98,6 @@ class TrueClass
   # true.blank? # => false
   # ```
   #
-  # @return [false]
   #: () -> false
   def blank?
     false
@@ -121,8 +115,6 @@ class Array
   # [].blank?      # => true
   # [1,2,3].blank? # => false
   # ```
-  #
-  # @return [true, false]
   alias_method :blank?, :empty?
 
   def present? # :nodoc:
@@ -137,8 +129,6 @@ class Hash
   # {}.blank?                # => true
   # { key: 'value' }.blank?  # => false
   # ```
-  #
-  # @return [true, false]
   alias_method :blank?, :empty?
 
   def present? # :nodoc:
@@ -181,7 +171,6 @@ class String
   # "\u00a0".blank? # => true
   # ```
   #
-  # @return [true, false]
   #: () -> bool
   def blank?
     return true if empty?
@@ -222,7 +211,7 @@ class Numeric # :nodoc:
   # 0.blank? # => false
   # ```
   #
-  # @return [false]
+  #: () -> false
   def blank?
     false
   end
@@ -239,7 +228,7 @@ class Time # :nodoc:
   # Time.now.blank? # => false
   # ```
   #
-  # @return [false]
+  #: () -> false
   def blank?
     false
   end

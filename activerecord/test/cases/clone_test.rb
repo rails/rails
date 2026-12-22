@@ -25,7 +25,7 @@ module ActiveRecord
       cloned = topic.clone
       assert_predicate cloned, :persisted?, "topic persisted"
       assert_not cloned.new_record?, "topic is not new"
-      assert_predicate cloned, :frozen?, "topic should be frozen"
+      assert_true cloned.frozen?, "topic should be frozen"
       assert_raise(FrozenError) { cloned.author_name = "Aaron" }
     end
 
@@ -39,7 +39,7 @@ module ActiveRecord
     def test_clone_accepts_freeze_option
       topic = Topic.first
 
-      assert_not_predicate topic.clone(freeze: false), :frozen?
+      assert_false topic.clone(freeze: false).frozen?
     end
 
     def test_shallow_associated_record_when_cloning_before_association_access
@@ -56,7 +56,7 @@ module ActiveRecord
       cloned = Topic.new
       clone = cloned.clone
       cloned.freeze
-      assert_not_predicate clone, :frozen?
+      assert_false clone.frozen?
       assert_raise(FrozenError) { cloned.author_name = "Aaron" }
     end
   end

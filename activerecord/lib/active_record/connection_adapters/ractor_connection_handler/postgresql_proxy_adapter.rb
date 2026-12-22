@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
 require "active_record/connection_adapters/ractor_connection_handler/abstract_proxy_adapter"
+require "active_record/connection_adapters/postgresql/explain"
 require "active_record/connection_adapters/postgresql/referential_integrity"
 
 module ActiveRecord
   module ConnectionAdapters
     class RactorConnectionHandler # :nodoc:
       class PostgreSQLProxyAdapter < AbstractProxyAdapter # :nodoc:
+        include PostgreSQL::Explain
         include PostgreSQL::ReferentialIntegrity
 
         # CAPABILITIES ============================================
@@ -103,6 +105,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_json?)
         end
 
+        def supports_lateral_joins?
+          pure_remote_dispatch(:supports_lateral_joins?)
+        end
+
         def supports_lazy_transactions?
           pure_remote_dispatch(:supports_lazy_transactions?)
         end
@@ -155,6 +161,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_validate_constraints?)
         end
 
+        def supports_values_table?
+          pure_remote_dispatch(:supports_values_table?)
+        end
+
         def supports_views?
           pure_remote_dispatch(:supports_views?)
         end
@@ -171,6 +181,10 @@ module ActiveRecord
 
         def lookup_cast_type(...)
           remote_dispatch(:lookup_cast_type, ...)
+        end
+
+        def values_table_cast_type(...)
+          pure_remote_dispatch(:values_table_cast_type, ...)
         end
 
         def quote(...)
@@ -202,13 +216,6 @@ module ActiveRecord
         end
 
         # DATABASE STATEMENTS =====================================
-
-        def explain(arel_or_sql, binds = [], options = [])
-          sql, binds = to_sql_and_binds(arel_or_sql, binds)
-          sql = pure_remote_dispatch(:build_explain_clause, options) + " " + sql
-          result = select_all(sql, "EXPLAIN", binds)
-          PostgreSQL::ExplainPrettyPrinter.new.pp(result)
-        end
 
         def high_precision_current_timestamp
           remote_dispatch(:high_precision_current_timestamp)
@@ -350,6 +357,10 @@ module ActiveRecord
           remote_dispatch(:create_enum, ...)
         end
 
+        def database_version
+          pure_remote_dispatch(:database_version)
+        end
+
         def default_index_type?(...)
           remote_dispatch(:default_index_type?, ...)
         end
@@ -465,6 +476,10 @@ module ActiveRecord
 
           def valid_primary_key_options
             remote_dispatch(:valid_primary_key_options)
+          end
+
+          def valid_table_definition_options
+            remote_dispatch(:valid_table_definition_options)
           end
 
           def validate_table_length!(...)

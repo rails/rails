@@ -973,22 +973,6 @@ class TestRoutingMapper < ActionDispatch::IntegrationTest
     assert_equal "replies#unmark_as_answer", @response.body
   end
 
-  def test_scope_with_deprecated_except_hash_option
-    assert_deprecated(ActionDispatch.deprecator) do
-      draw do
-        scope({ except: :destroy }) do
-          resources :posts
-        end
-      end
-    end
-
-    get "/posts"
-    assert_equal "posts#index", @response.body
-
-    delete "/posts/1"
-    assert_equal "pass", @response.headers["x-cascade"]
-  end
-
   def test_resource_routes_with_only_and_except
     draw do
       resources :posts, only: [:index, :show] do
@@ -1285,52 +1269,6 @@ class TestRoutingMapper < ActionDispatch::IntegrationTest
     get "/usuarios"
     assert_equal "/usuarios", users_root_path
     assert_equal "users/home#index", @response.body
-  end
-
-  def test_namespace_with_deprecated_path_hash_option
-    assert_deprecated(ActionDispatch.deprecator) do
-      draw do
-        namespace :users, { path: "usuarios" } do
-          root to: "home#index"
-        end
-      end
-    end
-
-    get "/usuarios"
-    assert_equal "/usuarios", users_root_path
-    assert_equal "users/home#index", @response.body
-  end
-
-  def test_namespace_with_deprecated_shallow_path_hash_option
-    assert_deprecated(ActionDispatch.deprecator) do
-      draw do
-        namespace :foo, { shallow_path: "bar" } do
-          resources :posts, only: [:index, :show] do
-            resources :comments, only: [:index, :show], shallow: true
-          end
-        end
-      end
-    end
-
-    get "/bar/comments/2"
-    assert_equal "/bar/comments/2", foo_comment_path("2")
-    assert_equal "foo/comments#show", @response.body
-  end
-
-  def test_namespace_with_deprecated_shallow_prefix_hash_option
-    assert_deprecated(ActionDispatch.deprecator) do
-      draw do
-        namespace :foo, { shallow_prefix: "bar" } do
-          resources :posts, only: [:index, :show] do
-            resources :comments, only: [:index, :show], shallow: true
-          end
-        end
-      end
-    end
-
-    get "/foo/comments/2"
-    assert_equal "/foo/comments/2", bar_comment_path("2")
-    assert_equal "foo/comments#show", @response.body
   end
 
   def test_namespaced_shallow_routes_with_module_option
@@ -4793,6 +4731,33 @@ class TestOptimizedNamedRoutes < ActionDispatch::IntegrationTest
       general_path = helper.start_with?("report") ? Routes.method(:url_for) : ->(*) { flunk "#{call} called the general path" }
       assert_equal expected, Routes.stub(:url_for, general_path) { public_send(helper, 1, **options) }, call
     end
+  end
+
+  test "options with indifferent access generate the same URL as the general path" do
+    [
+      { format: "json" },
+      { format: "" },
+      { format: nil },
+      { format: "json", page: 2 },
+      { format: "", page: 2 },
+      { format: "json", trailing_slash: true },
+      { format: "json", host: "example.org", anchor: "x" },
+      { page: 2 },
+      { id: 2 },
+    ].product([:article_url, :article_path, :report_url, :report_path]).each do |options, helper|
+      [options.with_indifferent_access, ActionController::Parameters.new(options).permit!].each do |argument|
+        expected = Routes.stub(:optimize_routes_generation?, false) { public_send(helper, 1, argument) }
+        assert_equal expected, public_send(helper, 1, argument), "#{helper}(1, #{argument.inspect})"
+      end
+    end
+  end
+
+  test "a format in permitted params is only added to the query string" do
+    params = ActionController::Parameters.new(format: "json", page: "2", other: "x")
+
+    assert_equal "/articles/1?format=json", article_path(1, params.permit(:format))
+    assert_equal "/articles/1?format=json&page=2", article_path(1, params.permit(:format, :page))
+    assert_equal "/articles/1?format=json&page=2", article_path(1, params.permit(:format, :page).to_h)
   end
 
   test "a format option on a route with another optional segment fills it from the request as the general path" do

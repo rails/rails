@@ -100,6 +100,7 @@ module ActiveSupport
       abort unless success?
     end
 
+    #: () -> void
     def initialize
       @results = []
       @groups = []

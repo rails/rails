@@ -16,6 +16,7 @@ module ActiveModel
         :binary
       end
 
+      #: () -> bool
       def binary?
         true
       end
@@ -35,6 +36,7 @@ module ActiveModel
         Data.new(super)
       end
 
+      #: (top, top) -> bool
       def changed_in_place?(raw_old_value, value)
         old_value = deserialize(raw_old_value)
         old_value != value
