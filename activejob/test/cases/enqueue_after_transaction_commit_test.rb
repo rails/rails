@@ -134,7 +134,7 @@ class EnqueueAfterTransactionCommitTest < ActiveSupport::TestCase
     end
 
     def enqueue(job)
-      @enqueued << { job: job, queue_name: job.queue_name, priority: job.priority }
+      @enqueued << { job: job, queue_name: job.queue_name, priority: job.priority, locale: job.serialize["locale"] }
     end
 
     def enqueue_at(job, timestamp)
@@ -179,6 +179,34 @@ class EnqueueAfterTransactionCommitTest < ActiveSupport::TestCase
       assert_nil job.scheduled_at
       assert_equal "default", job.queue_name
       assert_nil job.priority
+    end
+  end
+
+  test "#perform_later uses the current locale when enqueue is deferred" do
+    fake_active_record = FakeActiveRecord.new(false)
+    stub_const(Object, :ActiveRecord, fake_active_record, exists: false) do
+      CapturingJob.enqueue_after_transaction_commit = true
+
+      I18n.with(available_locales: [:en, :de]) do
+        I18n.with_locale(:de) { CapturingJob.perform_later }
+        fake_active_record.run_after_commit_callbacks
+      end
+
+      assert_equal "de", CapturingJob.queue_adapter.enqueued.last[:locale]
+    end
+  end
+
+  test "ActiveJob.perform_all_later uses the current locale when enqueue is deferred" do
+    fake_active_record = FakeActiveRecord.new(false)
+    stub_const(Object, :ActiveRecord, fake_active_record, exists: false) do
+      CapturingJob.enqueue_after_transaction_commit = true
+
+      I18n.with(available_locales: [:en, :de]) do
+        I18n.with_locale(:de) { ActiveJob.perform_all_later(CapturingJob.new, CapturingJob.new) }
+        fake_active_record.run_after_commit_callbacks
+      end
+
+      assert_equal ["de", "de"], CapturingJob.queue_adapter.enqueued.last(2).pluck(:locale)
     end
   end
 

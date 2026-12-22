@@ -16,7 +16,12 @@ module ActiveJob
         jobs.flatten!
         deferred_jobs, immediate_jobs = jobs.partition { |job| job.class.enqueue_after_transaction_commit }
         super(immediate_jobs) if immediate_jobs.any?
-        ActiveRecord.after_all_transactions_commit { super(deferred_jobs) } if deferred_jobs.any?
+        if deferred_jobs.any?
+          deferred_locale = I18n.locale
+          ActiveRecord.after_all_transactions_commit do
+            I18n.with_locale(deferred_locale) { super(deferred_jobs) }
+          end
+        end
         nil
       end
     end
@@ -28,13 +33,14 @@ module ActiveJob
           deferred_scheduled_at = scheduled_at
           deferred_queue_name = queue_name
           deferred_priority = priority
+          deferred_locale = I18n.locale
           ActiveRecord.after_all_transactions_commit do
             previous_scheduled_at, previous_queue_name, previous_priority = scheduled_at, queue_name, priority
             self.scheduled_at = deferred_scheduled_at
             self.queue_name = deferred_queue_name
             self.priority = deferred_priority
             self.successfully_enqueued = false
-            super
+            I18n.with_locale(deferred_locale) { super }
           ensure
             self.scheduled_at = previous_scheduled_at
             self.queue_name = previous_queue_name

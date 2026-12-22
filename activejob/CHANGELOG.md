@@ -1,3 +1,12 @@
+*   Keep the current locale of jobs enqueued after the transaction commits.
+
+    With `enqueue_after_transaction_commit`, a job enqueued in a transaction
+    inside `I18n.with_locale` was serialized after the block had ended, so it
+    ran in the locale current at commit time instead. This also affected
+    emails sent with `deliver_later`.
+
+    *Andy Wang*
+
 *   Fix durations with a `BigDecimal` value passed as job arguments.
 
     A duration such as `BigDecimal("1.5").days` came back from JSON with a
