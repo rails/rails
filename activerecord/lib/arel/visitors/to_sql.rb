@@ -569,6 +569,53 @@ module Arel # :nodoc: all
           collector << ")"
         end
 
+        def visit_Arel_Nodes_RowValueIn(o, collector)
+          return visit(Nodes::Grouping.new(o.expr), collector) if emulate_row_value_in?
+
+          rows, others = o.expr.children.partition { |condition| row_comparable?(condition) }
+          groups = rows.group_by { |row| row.children.map(&:left) }
+
+          collector << "("
+          groups.each_with_index do |(attributes, conditions), i|
+            collector << " OR " unless i == 0
+            if conditions.one?
+              visit(conditions.first, collector)
+            else
+              collector.preparable = false
+              collect_row_value_in(attributes, conditions.map { |row| row.children.map(&:right) }, collector)
+            end
+          end
+          unless others.empty?
+            collector << " OR " unless groups.empty?
+            visit(Nodes::Or.new(others), collector)
+          end
+          collector << ")"
+        end
+
+        # Not every database can compare a row with a list of rows (SQL Server
+        # can't, for example), so visitors have to opt in.
+        def emulate_row_value_in?
+          true
+        end
+
+        # NULL never matches in a list, so only non-NULL equalities can be combined.
+        def row_comparable?(condition)
+          condition.is_a?(Nodes::And) && condition.children.all? do |node|
+            node.instance_of?(Nodes::Equality) && node.left.instance_of?(Attributes::Attribute) &&
+              node.right.is_a?(ActiveModel::Attribute) && !unboundable?(node.right) && !node.right.nil?
+          end
+        end
+
+        def collect_row_value_in(attributes, rows, collector)
+          collector << "("
+          inject_join(attributes, collector, ", ") << ") IN ("
+          rows.each_with_index do |row, i|
+            collector << (i == 0 ? "(" : ", (")
+            inject_join(row, collector, ", ") << ")"
+          end
+          collector << ")"
+        end
+
         def visit_Arel_SelectManager(o, collector)
           collector << "("
           visit(o.ast, collector) << ")"

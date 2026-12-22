@@ -203,13 +203,68 @@ module ActiveRecord
     end
 
     def test_with_tuple_syntax_and_large_values_list
-      # sqlite3 raises "Expression tree is too large (maximum depth 1000)"
-      skip if current_adapter?(:SQLite3Adapter)
+      book = Cpk::Book.create!(id: [1, 2])
+      ids = Array.new(1500) { |i| [1, i + 1] }
 
-      assert_nothing_raised do
-        ids = [[1, 2]] * 1500
-        Cpk::Book.where([:author_id, :id] => ids).to_sql
-      end
+      assert_equal [book], Cpk::Book.where([:author_id, :id] => ids)
+    end
+
+    def test_where_with_tuple_syntax_sql
+      author_id = Regexp.escape(quote_table_name("cpk_books.author_id"))
+      id = Regexp.escape(quote_table_name("cpk_books.id"))
+
+      sql = Cpk::Book.where([:author_id, :id] => [[1, 2], [3, 4]]).to_sql
+      expected =
+        if current_adapter?(:PostgreSQLAdapter)
+          /\(#{author_id} = 1 AND #{id} = 2 OR #{author_id} = 3 AND #{id} = 4\)/
+        elsif current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+          /\(\(#{author_id}, #{id}\) IN \(\(1, 2\), \(3, 4\)\) AND #{id} IN \(2, 4\)\)/
+        else
+          /\(\(#{author_id}, #{id}\) IN \(\(1, 2\), \(3, 4\)\)\)/
+        end
+      assert_match(/WHERE #{expected}\z/, sql)
+
+      sql = Cpk::Book.where([:author_id, :id] => [[1, 2]]).to_sql
+      assert_match(/WHERE #{author_id} = 1 AND #{id} = 2\z/, sql)
+    end
+
+    def test_where_with_tuple_syntax_and_values_that_do_not_fit_in_a_list
+      books = [[1, 1], [2, 2], [3, 3], [4, 4]].map { |id| Cpk::Book.create!(id: id, shop_id: id.first) }
+      books.third.update!(shop_id: nil)
+      key = [:author_id, :shop_id]
+      relation = Cpk::Book.where(author_id: 1..4)
+
+      assert_equal books.first(3), relation.where(key => [[1, 1], [2, 2], [3, nil]]).sort
+      assert_equal [books.fourth], relation.where.not(key => [[1, 1], [2, 2], [3, nil]])
+      assert_equal [books.first, books.second, books.fourth], relation.where(key => [[1, 1], [2, 2], [3..4, 4]]).sort
+      assert_equal books.first(2), relation.where(key => [[1, 1], [2, 2], [3, 2**70]]).sort
+      assert_empty relation.where(key => [[1, 2], [2, 1]])
+    end
+
+    def test_where_with_tuple_syntax_and_different_columns_per_tuple
+      david, mary, bob = authors(:david, :mary, :bob)
+      posts = [david, mary, bob].map { |author| author.posts.create!(title: "tuple", body: "tuple") }
+      names_and_ids = [{ name: david.name }, { id: mary.id }, { name: bob.name }]
+
+      relation = Post.joins(:author).where([:authors, :id] => names_and_ids.zip(posts.map(&:id)))
+      assert_equal posts, relation.order(:id)
+
+      relation = Post.joins(:author).where([:authors, :id] => names_and_ids.zip(posts.rotate.map(&:id)))
+      assert_empty relation
+    end
+
+    def test_where_not_with_tuple_syntax
+      books = [[1, 2], [3, 4], [1, 4]].map { |id| Cpk::Book.create!(id: id) }
+
+      assert_equal [books.last], Cpk::Book.where(author_id: [1, 3]).where.not([:author_id, :id] => [[1, 2], [3, 4]])
+    end
+
+    def test_unscope_and_merge_with_tuple_syntax
+      relation = Cpk::Book.where([:author_id, :id] => [[1, 2], [3, 4]])
+
+      assert_empty relation.unscope(where: [:author_id, :id]).where_clause
+      assert_equal relation.where_clause, relation.unscope(where: :author_id).where_clause
+      assert_equal relation.where_clause, relation.merge(relation).where_clause
     end
 
     def test_where_with_tuple_syntax_referencing_another_table

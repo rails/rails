@@ -1,3 +1,22 @@
+*   Match several tuples in `where` with a list of rows on MySQL and SQLite.
+
+    ```ruby
+    Article.where([:author_id, :id] => [[15, 1], [15, 2]])
+    # Before: WHERE (author_id = 15 AND id = 1 OR author_id = 15 AND id = 2)
+    # After:  WHERE ((author_id, id) IN ((15, 1), (15, 2)))
+    ```
+
+    This is much faster on MySQL with thousands of tuples, and no longer raises
+    "Expression tree is too large" on SQLite with more than about 1,000. MySQL
+    also gets `id IN (1, 2)`, so that it can use an index on either column.
+
+    Tuples with `nil` or a range are still matched one by one, as are tuples
+    with a `time` column on MySQL. PostgreSQL keeps using `OR`, and so do
+    adapters outside of Rails unless their Arel visitor inherits from the MySQL
+    or SQLite one.
+
+    *Ryuta Kamizono*
+
 *   Fix joining an association after a join on `Arel::SelectManager#lateral` with
     a name.
 

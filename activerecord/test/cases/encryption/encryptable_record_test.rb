@@ -509,6 +509,21 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_equal [unnamed], books.where(name: [""]).to_a
   end
 
+  test "tuples of normalized encrypted values are encrypted when the query runs" do
+    klass = Class.new(EncryptedBook) do
+      normalizes :name, with: ->(value) { value.strip }
+    end
+    books = ["Dune", "Emma"].map { |name| klass.create!(name: name) }
+    tuples = books.map { |book| [book.id, book.name] }
+
+    one, all = ActiveRecord::Encryption.without_encryption do
+      [klass.where([:id, :name] => tuples.first(1)), klass.where([:id, :name] => tuples)]
+    end
+
+    assert_equal books.first(1), one.to_a
+    assert_equal books, all.order(:id).to_a
+  end
+
   test "encrypts attribute data" do
     assert_encrypted_attribute EncryptedBookAttribute.create!(name: "2024-01-01"), :name, Date.new(2024, 1, 1)
   end
