@@ -16,6 +16,7 @@ require "models/friendship"
 require "models/reference"
 require "models/job"
 require "models/item"
+require "models/user"
 
 class InnerJoinAssociationTest < ActiveRecord::TestCase
   fixtures :authors, :author_addresses, :essays, :posts, :comments, :categories, :categories_posts, :categorizations,
@@ -142,6 +143,19 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
   def test_join_with_reserved_word
     assert_equal [categories_posts(:technology_welcome)],
       Post::CategoryPost.joins(:group).where("group.id": categories(:technology))
+  end
+
+  def test_where_references_association_name_same_as_join_table_name
+    user, other_user = User.create!, User.create!
+    job = user.jobs_pool.create!
+    other_user.jobs_pool.create!
+
+    assert_equal [user], User.joins(:jobs_pool).where(jobs_pool: { id: job.id })
+    assert_equal [user], User.left_joins(:jobs_pool).where(jobs_pool: { id: job.id })
+
+    users = User.includes(:jobs_pool).where(jobs_pool: { id: job.id }).to_a
+    assert_equal [user], users
+    assert_equal [job], users.first.jobs_pool
   end
 
   def test_find_with_implicit_inner_joins_without_select_does_not_imply_readonly
