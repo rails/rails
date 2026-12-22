@@ -9,13 +9,16 @@ module ActiveModel
     extend ActiveSupport::Concern
 
     included do
+      class_attribute :registered_accessor_types, instance_accessor: false, default: {}.freeze # :nodoc:
       @pending_attribute_modifications = []
+      @pending_accessor_modifications = []
     end
 
     module ClassMethods # :nodoc:
       def inherited(base)
         super
         base.instance_variable_set(:@pending_attribute_modifications, [])
+        base.instance_variable_set(:@pending_accessor_modifications, [])
       end
 
       def attribute(name, type = nil, default: (no_default = true), **options)
@@ -62,6 +65,30 @@ module ActiveModel
         end
       end
 
+      # Registers the types that accessors which aren't attributes cast with, like the keys of a JSON attribute.
+      # Modules can override it to reject names they don't support.
+      def register_accessor_types(types) # :nodoc:
+        add_pending_accessor_modifications(types.map { |name, type| PendingType.new(name.to_s, type) })
+      end
+
+      # Like +decorate_attributes+, but a name with a registered accessor type gets that type decorated instead
+      # of the attribute's.
+      def decorate_accessors(names, &decorator) # :nodoc:
+        accessors, attributes = names.partition { |name| registered_accessor_types.key?(resolve_attribute_name(name)) }
+
+        if accessors.any?
+          accessors.map! { |name| resolve_attribute_name(name) }
+          add_pending_accessor_modifications([PendingDecorator.new(accessors, decorator, false)])
+        end
+
+        decorate_attributes(attributes, decorator) if attributes.any?
+      end
+
+      # The type a value goes through when it's assigned with the accessor of that name.
+      def type_for_accessor(name) # :nodoc:
+        registered_accessor_types[resolve_attribute_name(name)] || type_for_attribute(name)
+      end
+
       # Applies this class's (and its ancestors') attribute declarations to
       # +attributes+, a hash of name => Attribute, and returns it.
       def apply_pending_attribute_modifications(attributes) # :nodoc:
@@ -82,6 +109,7 @@ module ActiveModel
         end
 
         @pending_attribute_modifications = ActiveSupport::Ractors.try_make_shareable(@pending_attribute_modifications)
+        ActiveSupport::Ractors.try_make_shareable(registered_accessor_types)
       end
 
       private
@@ -130,6 +158,29 @@ module ActiveModel
         end
 
         attr_reader :pending_attribute_modifications
+
+        def add_pending_accessor_modifications(modifications)
+          @pending_accessor_modifications += modifications
+          reset_accessor_types
+          reset_default_attributes
+        end
+
+        def reset_accessor_types
+          types = apply_pending_accessor_modifications({}).transform_values(&:type)
+          self.registered_accessor_types = ActiveSupport::Ractors.try_make_shareable(types.freeze)
+          subclasses.each { |subclass| subclass.send(:reset_accessor_types) }
+        end
+
+        # Replays the declarations from the parent down, so accessor types follow the same rules as attributes
+        # when a parent class declares something after its subclasses.
+        def apply_pending_accessor_modifications(accessors)
+          if superclass.respond_to?(:apply_pending_accessor_modifications, true)
+            superclass.send(:apply_pending_accessor_modifications, accessors)
+          end
+
+          @pending_accessor_modifications.each { |modification| modification.apply_to(accessors) }
+          accessors
+        end
 
         def add_pending_attribute_modification(modification)
           @pending_attribute_modifications = [*@pending_attribute_modifications, modification]

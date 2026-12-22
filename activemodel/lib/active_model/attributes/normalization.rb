@@ -4,6 +4,7 @@ module ActiveModel
   module Attributes
     module Normalization
       extend ActiveSupport::Concern
+      include ActiveModel::AttributeRegistration
 
       included do
         include ActiveModel::Validations::Callbacks
@@ -114,7 +115,7 @@ module ActiveModel
         # User.normalize_value_for(:phone, "+1 (555) 867-5309") # => "5558675309"
         # ```
         def normalizes(*names, with:, apply_to_nil: false)
-          decorate_attributes(names) do |name, cast_type|
+          decorate_accessors(names) do |name, cast_type|
             NormalizedValueType.new(cast_type: cast_type, normalizer: with, normalize_nil: apply_to_nil)
           end
 
@@ -142,7 +143,20 @@ module ActiveModel
         # # => "cruise-control@example.com"
         # ```
         def normalize_value_for(name, value)
-          type_for_attribute(name).cast(value)
+          type_for_accessor(name).cast(value)
+        end
+
+        def register_accessor_types(types) # :nodoc:
+          [self, *descendants].each do |klass|
+            normalized = klass.normalized_attributes.map { |name| klass.send(:resolve_attribute_name, name) }
+            types.each_key do |name|
+              if normalized.include?(name.to_s) && !klass.registered_accessor_types.key?(name.to_s)
+                raise ArgumentError, "Declare `normalizes :#{name}` in #{klass} after the accessor it applies to"
+              end
+            end
+          end
+
+          super
         end
       end
 

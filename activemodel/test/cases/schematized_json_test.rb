@@ -2,6 +2,8 @@
 
 require "cases/helper"
 require "active_support/core_ext/kernel/reporting"
+require "active_support/core_ext/object/with"
+require "active_support/testing/ractors_assertions"
 
 class Account
   include ActiveModel::Attributes
@@ -70,6 +72,8 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_equal({ "premium" => true }, @account.attributes["flags"])
     assert_not_includes @account.attributes, "premium"
     assert_not_includes @account.attribute_names, "premium"
+    assert_not_includes Account.attribute_names, "premium"
+    assert_not_respond_to @account, :premium_changed?
   end
 
   test "mass assignment" do
@@ -285,6 +289,8 @@ class AccountWithNormalization
 end
 
 class SchematizedJsonNormalizationTest < ActiveModel::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
+
   setup do
     @account = AccountWithNormalization.new
   end
@@ -321,4 +327,151 @@ class SchematizedJsonNormalizationTest < ActiveModel::TestCase
     assert_equal "Bob", AccountWithNormalization.normalize_value_for(:nickname, "  Bob  ")
     assert_equal 6, AccountWithNormalization.normalize_value_for(:invites, "3")
   end
+
+  test "delegated key types are Ractor shareable" do
+    ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+      klass = normalized_model do
+        attribute :count, :integer
+        has_delegated_json :flags, nickname: :string
+        normalizes :nickname, with: -> value { value.strip }
+      end
+
+      assert_ractor_shareable klass.attribute_types
+      assert_ractor_shareable klass.registered_accessor_types
+      assert_equal 5, klass.normalize_value_for(:count, "5")
+      assert_equal "Bob", klass.normalize_value_for(:nickname, "  Bob  ")
+
+      # Prior to 4.1 exiting single ractor mode breaks require decorators:
+      # - https://bugs.ruby-lang.org/issues/22263
+      # - https://github.com/fxn/zeitwerk/pull/344
+      if RUBY_VERSION >= "4.1"
+        assert_equal 5, on_ractor(klass) { |k| k.normalize_value_for(:count, "5") }
+        assert_equal "Bob", on_ractor(klass) { |k| k.normalize_value_for(:nickname, "  Bob  ") }
+      end
+    end
+  end
+
+  test "normalizes before has_delegated_json raises" do
+    error = assert_raises(ArgumentError) do
+      normalized_model do
+        normalizes :nickname, with: -> nickname { nickname.strip }
+        has_delegated_json :flags, nickname: :string
+      end
+    end
+    assert_match(/Declare `normalizes :nickname` in .* after the accessor/, error.message)
+  end
+
+  test "normalizes before has_delegated_json raises when Normalization is included first" do
+    assert_raises(ArgumentError) do
+      Class.new do
+        include ActiveModel::Attributes::Normalization
+        include ActiveModel::Attributes
+        include ActiveModel::SchematizedJson
+
+        attribute :flags
+        normalizes :nickname, with: -> nickname { nickname.strip }
+        has_delegated_json :flags, nickname: :string
+      end
+    end
+  end
+
+  test "subclass normalizes before the parent's has_delegated_json raises" do
+    parent = normalized_model { }
+    children = [
+      Class.new(parent) { normalizes :nickname, with: -> nickname { nickname.strip } },
+      Class.new(parent) { alias_attribute :handle, :nickname; normalizes :handle, with: -> nickname { nickname.strip } }
+    ]
+
+    children.each { |child| assert_raises(ArgumentError) { child.has_delegated_json :flags, nickname: :string } }
+    assert_raises(ArgumentError) { parent.has_delegated_json :flags, nickname: :string }
+    assert_empty parent.registered_accessor_types
+  end
+
+  test "subclass redeclaring a normalized key replaces its type and normalization" do
+    parent = normalized_model do
+      has_delegated_json :flags, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
+    end
+
+    child = Class.new(parent) do
+      attribute :extras
+      has_delegated_json :extras, nickname: :integer
+    end
+
+    assert_equal 5, child.new(nickname: "5").nickname
+    assert_equal "Bob", parent.new(nickname: " Bob ").nickname
+  end
+
+  test "normalize_value_for resolves an alias of a delegated key" do
+    klass = normalized_model do
+      has_delegated_json :flags, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
+      alias_attribute :handle, :nickname
+    end
+
+    assert_equal "Bob", klass.normalize_value_for(:handle, "  Bob  ")
+  end
+
+  test "parent normalizes after subclass delegated key reaches subclass" do
+    parent = normalized_model do
+      has_delegated_json :flags, nickname: :string
+    end
+
+    child = Class.new(parent) do
+      attribute :extras
+      has_delegated_json :extras, motto: :string
+    end
+
+    parent.normalizes :nickname, with: -> nickname { nickname.strip }
+
+    record = child.new
+    record.nickname = "  Bob  "
+    assert_equal "Bob", record.nickname
+    assert_equal "Bob", child.normalize_value_for(:nickname, "  Bob  ")
+    assert_equal "Bob", parent.normalize_value_for(:nickname, "  Bob  ")
+  end
+
+  test "normalize_value_for prefers delegated key over retained attribute" do
+    klass = normalized_model do
+      attribute :nickname, :integer
+      has_delegated_json :flags, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
+    end
+
+    record = klass.new
+    record.nickname = 5
+    assert_equal "5", record.nickname
+    assert_equal "5", klass.normalize_value_for(:nickname, 5)
+  end
+
+  test "parent normalizes after subclass normalizes inherited delegated key" do
+    parent = normalized_model do
+      has_delegated_json :flags, nickname: :string
+    end
+
+    child = Class.new(parent) do
+      normalizes :nickname, with: -> nickname { nickname.downcase }
+    end
+
+    parent.normalizes :nickname, with: -> nickname { nickname.strip }
+
+    record = child.new
+    record.nickname = "  BOB  "
+    assert_equal "bob", record.nickname
+    assert_equal "bob", child.normalize_value_for(:nickname, "  BOB  ")
+    assert_equal "BOB", parent.normalize_value_for(:nickname, "  BOB  ")
+  end
+
+  private
+    def normalized_model(&block)
+      Class.new do
+        include ActiveModel::Model
+        include ActiveModel::Attributes
+        include ActiveModel::Attributes::Normalization
+        include ActiveModel::SchematizedJson
+
+        attribute :flags
+        class_eval(&block)
+      end
+    end
 end
