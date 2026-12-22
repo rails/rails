@@ -63,6 +63,7 @@ Below are the default values associated with each target version. In cases of co
 - [`ActiveSupport.raise_on_invalid_time_zone_parse`](#activesupport-raise-on-invalid-time-zone-parse): `true`
 - [`config.action_controller.default_protect_from_forgery_with`](#config-action-controller-default-protect-from-forgery-with): `:exception`
 - [`config.action_controller.forgery_protection_verification_strategy`](#config-action-controller-forgery-protection-verification-strategy): `:header_only`
+- [`config.action_controller.rate_limit_clock_aligned_windows`](#config-action-controller-rate-limit-clock-aligned-windows): `true`
 - [`config.action_controller.rescue_from_event_backtrace`](#config-action-controller-rescue-from-event-backtrace): `:array`
 - [`config.action_dispatch.default_headers`](#config-action-dispatch-default-headers): `{ "X-Frame-Options" => "SAMEORIGIN", "X-Content-Type-Options" => "nosniff", "X-Permitted-Cross-Domain-Policies" => "none", "Referrer-Policy" => "strict-origin-when-cross-origin" }`
 - [`config.action_dispatch.strict_accept_header`](#config-action-dispatch-strict-accept-header): `true`
@@ -2359,6 +2360,28 @@ config.action_controller.default_protect_from_forgery_with = :exception
 | --------------------- | -------------------- |
 | (original)            | `:null_session`      |
 | 8.2                   | `:exception`         |
+
+#### `config.action_controller.rate_limit_clock_aligned_windows`
+
+Configures how the windows of time declared by [`rate_limit`][] are aligned.
+
+When `true`, windows are aligned to the clock, beginning at fixed intervals of
+the `within:` duration. For example, with `within: 10.minutes`, windows begin
+at `:00`, `:10`, `:20`, and so on. Since the end of the current window can be
+calculated from the time, this makes it possible to know when a client can
+retry its request.
+
+When `false`, a window begins with the first request and ends after the
+`within:` duration.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+[`rate_limit`]: https://api.rubyonrails.org/classes/ActionController/RateLimiting/ClassMethods.html#method-i-rate_limit
 
 #### `config.action_controller.relative_url_root`
 

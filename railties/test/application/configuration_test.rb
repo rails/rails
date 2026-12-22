@@ -2009,6 +2009,25 @@ module ApplicationTests
       assert_equal :reset_session, ActionController::Base.default_protect_from_forgery_with
     end
 
+    test "config.action_controller.rate_limit_clock_aligned_windows is true by default in 8.2" do
+      app "development"
+
+      require "action_controller/base"
+      require "action_controller/api"
+      assert_equal true, ActionController::Base.rate_limit_clock_aligned_windows
+      assert_equal true, ActionController::API.rate_limit_clock_aligned_windows
+    end
+
+    test "config.action_controller.rate_limit_clock_aligned_windows is false by default before 8.2" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+
+      app "development"
+
+      require "action_controller/base"
+      assert_equal false, ActionController::Base.rate_limit_clock_aligned_windows
+    end
+
     test "config.action_controller.permit_all_parameters can be configured in an initializer" do
       app_file "config/initializers/permit_all_parameters.rb", <<-RUBY
         Rails.application.config.action_controller.permit_all_parameters = true

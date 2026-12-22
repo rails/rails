@@ -370,6 +370,7 @@ module Rails
             action_controller.forgery_protection_verification_strategy = :header_only
             action_controller.default_protect_from_forgery_with = :exception
             action_controller.rescue_from_event_backtrace = :array
+            action_controller.rate_limit_clock_aligned_windows = true
           end
 
           if respond_to?(:action_dispatch)

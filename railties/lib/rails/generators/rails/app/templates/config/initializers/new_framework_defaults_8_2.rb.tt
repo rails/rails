@@ -185,6 +185,15 @@
 # Rails.application.config.action_controller.rescue_from_event_backtrace = :array
 
 ###
+# Align rate limit windows to the clock rather than to the first request.
+#
+# For example, with `rate_limit to: 10, within: 10.minutes`, windows begin at
+# `:00`, `:10`, `:20`, and so on. Changing this setting changes the cache keys
+# used to count requests, so existing counts are reset.
+#++
+# Rails.application.config.action_controller.rate_limit_clock_aligned_windows = true
+
+###
 # Honor specific formats in the `Accept` header even when it contains the `*/*`
 # wildcard, instead of always defaulting to HTML. For example, a request with
 # `Accept: application/json, */*` now returns JSON.
