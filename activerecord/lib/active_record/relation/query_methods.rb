@@ -9,6 +9,9 @@ module ActiveRecord
   module QueryMethods
     include ActiveModel::ForbiddenAttributesProtection
 
+    class DotNotationReference < String # :nodoc:
+    end
+
     # `WhereChain` objects act as placeholder for queries in which `where` does not have any parameter.
     # In this case, `where` can be chained to return a new relation.
     class WhereChain
@@ -2246,9 +2249,23 @@ module ActiveRecord
               attribute_aliases[key] || key
             end
           end
+          hash_tables = opts.filter_map { |key, value| key if value.is_a?(Hash) }
+          dot_tables = opts.filter_map do |key, value|
+            if !value.is_a?(Hash) && (idx = key.rindex("."))
+              key[0, idx]
+            end
+          end
+
           opts = predicate_builder.convert_dot_notation_to_hash(opts)
 
           if (references = PredicateBuilder.references(opts))
+            references = references.map do |reference|
+              if dot_tables.include?(reference.to_s) && !hash_tables.include?(reference.to_s)
+                DotNotationReference.new(reference.to_s)
+              else
+                reference
+              end
+            end
             self.references_values |= references
           end
 

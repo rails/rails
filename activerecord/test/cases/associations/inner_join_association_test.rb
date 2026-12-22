@@ -158,6 +158,14 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     assert_equal [job], users.first.jobs_pool
   end
 
+  def test_join_does_not_alias_target_table_to_an_existing_join_table_name
+    user = User.create!
+    job = Job.create!
+    user.jobs_pool << job
+
+    assert_equal [user], User.joins(:jobs_pool).where("jobs_pool.job_id" => job.id)
+  end
+
   def test_find_with_implicit_inner_joins_without_select_does_not_imply_readonly
     authors = Author.joins(:posts)
     assert_not authors.empty?, "expected authors to be non-empty"

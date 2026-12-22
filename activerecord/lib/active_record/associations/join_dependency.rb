@@ -90,13 +90,25 @@ module ActiveRecord
         @alias_tracker = alias_tracker
         @joined_tables = {}
         @references = {}
+        @dot_notation_references = []
 
         references.each do |table_name|
-          @references[table_name.to_sym] = table_name if table_name.is_a?(Arel::Nodes::SqlLiteral)
+          if table_name.is_a?(ActiveRecord::QueryMethods::DotNotationReference)
+            @references[table_name.to_sym] = table_name
+            @dot_notation_references << table_name.to_sym
+          elsif table_name.is_a?(Arel::Nodes::SqlLiteral)
+            @references[table_name.to_sym] = table_name
+          end
         end unless references.empty?
 
         alias_tracker.joined_through(joined_through_reflections(join_root))
         joins_to_add.each { |oj| alias_tracker.joined_through(joined_through_reflections(oj.join_root)) }
+
+        @join_table_names = []
+        if @dot_notation_references.any?
+          @join_table_names.concat(join_table_names(self))
+          joins_to_add.each { |dependency| @join_table_names.concat(join_table_names(dependency)) }
+        end
 
         joins = make_join_constraints(join_root, join_type)
 
@@ -203,6 +215,17 @@ module ActiveRecord
           }
         end
 
+        def join_table_names(dependency)
+          names = []
+          dependency.each do |join_part|
+            names << join_part.base_klass.table_name
+            if join_part.is_a?(JoinAssociation)
+              join_part.reflection.chain.each { |reflection| names << reflection.table_name }
+            end
+          end
+          names
+        end
+
         def make_join_constraints(join_root, join_type)
           join_root.children.flat_map do |child|
             make_constraints(join_root, child, join_type)
@@ -223,6 +246,13 @@ module ActiveRecord
             end
 
             table_name = @references[reflection.name.to_sym]&.to_s
+            # A dot-notation condition references a real joined table name, so do
+            # not hide that table behind an association alias with the same name.
+            if @dot_notation_references.include?(reflection.name.to_sym) &&
+                table_name && table_name != reflection.klass.table_name &&
+                @join_table_names.include?(table_name)
+              table_name = nil
+            end
 
             table = alias_tracker.aliased_table_for(reflection.klass.arel_table, table_name) do
               name = reflection.alias_candidate(parent.table_name)
