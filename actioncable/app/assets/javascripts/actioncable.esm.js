@@ -386,6 +386,8 @@ class SubscriptionGuarantor {
 
 const state = Symbol("state");
 
+const isActive = subscription => subscription[state] === "pending" || subscription[state] === "subscribed";
+
 class Subscriptions {
   constructor(consumer) {
     this.consumer = consumer;
@@ -407,12 +409,13 @@ class Subscriptions {
     this.subscriptions.push(subscription);
     this.consumer.ensureActiveConnection();
     this.notify(subscription, "initialized");
-    this.subscribe(subscription);
+    if (this.subscriptions.includes(subscription)) this.subscribe(subscription);
     return subscription;
   }
   remove(subscription) {
+    const wasActive = isActive(subscription);
     this.forget(subscription);
-    if (!this.findAll(subscription.identifier).length) {
+    if (wasActive && !this.findAll(subscription.identifier).some(isActive)) {
       this.unsubscribe(subscription);
     }
     return subscription;
