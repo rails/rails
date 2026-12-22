@@ -234,6 +234,27 @@ class RelationMergingTest < ActiveRecord::TestCase
     assert_equal true, Post.all.merge(Post.all.skip_query_cache!).skip_query_cache_value
   end
 
+  def test_relation_merging_with_table_qualified_select_does_not_modify_the_other_relation
+    comments = Comment.joins(:post).select("posts.title")
+
+    assert_no_changes -> { comments.references_values } do
+      Post.joins(:comments).merge(comments)
+    end
+  end
+
+  def test_relation_merging_with_table_qualified_select_of_a_loaded_relation
+    comments = Comment.joins(:post).select("posts.title")
+    expected = Post.joins(:comments).merge(comments).to_sql
+    assert_equal expected, Post.joins(:comments).merge(comments.load).to_sql
+  end
+
+  def test_relation_merging_with_table_qualified_select_twice_generates_the_same_query
+    comments = Comment.select("comments.body")
+    posts = Post.includes(:comments)
+
+    assert_equal posts.merge(comments).to_sql, posts.merge(comments).to_sql
+  end
+
   def test_relation_merging_with_association
     assert_queries_count(2) do  # one for loading post, and another one merged query
       post = Post.where(body: "Such a lovely day").first

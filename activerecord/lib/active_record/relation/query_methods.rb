@@ -1692,15 +1692,15 @@ module ActiveRecord
         self
       end
 
-      def arel_columns(columns) # :nodoc:
+      def arel_columns(columns, references: true) # :nodoc:
         columns.flat_map do |field|
           case field
           when Symbol, String
-            arel_column(field)
+            arel_column(field, references: references)
           when Proc
             field.call
           when Hash
-            arel_columns_from_hash(field)
+            arel_columns_from_hash(field, references: references)
           else
             field
           end
@@ -1988,15 +1988,15 @@ module ActiveRecord
         ).join_sources.first
       end
 
-      def arel_columns_from_hash(fields)
+      def arel_columns_from_hash(fields, references: true)
         fields.flat_map do |table_name, columns|
           table_name = table_name.name if table_name.is_a?(Symbol)
           case columns
           when Symbol, String
-            arel_column_with_table(table_name, columns)
+            arel_column_with_table(table_name, columns, references: references)
           when Array
             columns.map do |column|
-              arel_column_with_table(table_name, column)
+              arel_column_with_table(table_name, column, references: references)
             end
           else
             raise TypeError, "Expected Symbol, String or Array, got: #{columns.class}"
@@ -2004,8 +2004,8 @@ module ActiveRecord
         end
       end
 
-      def arel_column_with_table(table_name, column_name)
-        self.references_values |= [Arel.sql(table_name, retryable: true)]
+      def arel_column_with_table(table_name, column_name, references: true)
+        self.references_values |= [Arel.sql(table_name, retryable: true)] if references
 
         if column_name.is_a?(Symbol) || !column_name.match?(/\W/)
           predicate_builder.resolve_arel_attribute(table_name, column_name) do
@@ -2016,7 +2016,7 @@ module ActiveRecord
         end
       end
 
-      def arel_column(field)
+      def arel_column(field, references: true)
         field = field.name if is_symbol = field.is_a?(Symbol)
 
         field = model.attribute_aliases[field] || field
@@ -2025,7 +2025,7 @@ module ActiveRecord
         if model.columns_hash.key?(field) && (!from || table_name_matches?(from))
           table[field]
         elsif /\A(?<table>(?:\w+\.)?\w+)\.(?<column>\w+)\z/ =~ field
-          arel_column_with_table(table, column)
+          arel_column_with_table(table, column, references: references)
         elsif block_given?
           yield field
         elsif Arel.arel_node?(field)
