@@ -142,6 +142,14 @@ module ActiveRecord
       end
     end
 
+    def test_associated_with_class_name_and_condition_on_the_association
+      author = authors(:david)
+      expected = author.posts.ids.sort
+
+      assert_equal expected, Post.where.associated(:author_with_address).where(author_with_address: { name: author.name }).ids.sort
+      assert_equal expected, Post.joins(:author_with_address).where(author_with_address: { name: author.name }).where.associated(:author_with_address).ids.sort
+    end
+
     def test_missing_with_association
       assert_predicate posts(:authorless).author, :blank?
       assert_equal [posts(:authorless)], Post.where.missing(:author).to_a
@@ -160,6 +168,26 @@ module ActiveRecord
         assert_includes     relation, posts(:welcome)
         assert_not_includes relation, posts(:thinking)
       end
+    end
+
+    def test_missing_with_class_name_and_the_same_table_joined_by_a_nested_association
+      post = posts(:authorless)
+      post.standard_categorizations.create!(author: authors(:david))
+
+      assert_equal [post], Post.joins(standard_categorizations: :author).where.missing(:author_with_address)
+      assert_equal [post], Post.where.missing(:author_with_address).joins(standard_categorizations: :author)
+    end
+
+    def test_missing_with_class_name_and_the_same_table_joined_by_a_string
+      post = posts(:authorless)
+      post.standard_categorizations.create!(author: authors(:david))
+
+      relation = Post.joins(<<~SQL).where.missing(:author_with_address)
+        INNER JOIN categorizations ON categorizations.post_id = posts.id
+        INNER JOIN authors ON authors.id = categorizations.author_id
+      SQL
+
+      assert_equal [post], relation
     end
 
     def test_missing_with_an_included_instance_dependent_association
