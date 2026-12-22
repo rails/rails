@@ -1198,7 +1198,10 @@ running [standalone Action Cable servers](#standalone-action-cable-server).
 ```ruby
 # config/environments/production.rb
 
-config.action_cable.allowed_request_origins = ["https://my-app.com", %r{https://*.my-app.com}]
+config.action_cable.allowed_request_origins = [
+  "https://my-app.com",
+  %r{\Ahttps://[a-z0-9-]+\.my-app\.com\z}
+]
 ```
 
 Allow requests from any origin by disabling request forgery protection:
