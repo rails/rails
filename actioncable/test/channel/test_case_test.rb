@@ -129,6 +129,34 @@ class StreamsTestChannelTest < ActionCable::Channel::TestCase
   end
 end
 
+class OverriddenStopStreamTestChannel < ActionCable::Channel::Base
+  attr_reader :stopped
+
+  def subscribed
+    stream_from "test"
+  end
+
+  def leave
+    stop_stream_from "test"
+  end
+
+  private
+    def stop_stream_from(broadcasting)
+      @stopped = broadcasting
+      super
+    end
+end
+
+class OverriddenStopStreamTestChannelTest < ActionCable::Channel::TestCase
+  def test_stop_stream_from_runs_the_override
+    subscribe
+    perform :leave
+
+    assert_no_streams
+    assert_equal "test", subscription.stopped
+  end
+end
+
 class StreamsForTestChannel < ActionCable::Channel::Base
   def subscribed
     stream_for User.new(params[:id])

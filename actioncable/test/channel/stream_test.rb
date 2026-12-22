@@ -310,6 +310,68 @@ module ActionCable::StreamTests
       end
     end
 
+    test "disconnecting stops the streams left when stop_all_streams raises" do
+      run_in_eventmachine do
+        connection = TestConnection.new
+        channel = ChatChannel.new connection, "{id: 3}"
+        channel.subscribe_to_channel
+
+        channel.stream_from "room_one"
+        channel.stream_from "room_two"
+        wait_for_async
+
+        unsubscribe = connection.pubsub.method(:unsubscribe)
+        failing_unsubscribe = ->(*args) do
+          unsubscribe.call(*args)
+          raise "connection lost"
+        end
+
+        connection.pubsub.stub(:unsubscribe, failing_unsubscribe) do
+          assert_raises(RuntimeError) { channel.stop_all_streams }
+        end
+        assert_equal ["room_two"], subscribers_of(connection).keys
+
+        channel.unsubscribe_from_channel
+
+        assert_empty subscribers_of(connection)
+      end
+    end
+
+    test "a pending stream doesn't start when disconnecting raises" do
+      connection = TestConnection.new
+      channel = ChatChannel.new connection, "{id: 3}"
+      channel.subscribe_to_channel
+      tasks = []
+
+      connection.server.event_loop.stub(:post, ->(&task) { tasks << task }) do
+        channel.stream_from "room_one"
+        tasks.shift.call
+        channel.stream_from "room_two"
+
+        connection.pubsub.stub(:unsubscribe, ->(*) { raise "connection lost" }) do
+          assert_raises(RuntimeError) { channel.unsubscribe_from_channel }
+        end
+        tasks.shift.call
+      end
+
+      assert_not_includes subscribers_of(connection), "room_two"
+    end
+
+    test "confirmation waits for a stream whose handler is still being built" do
+      connection = TestConnection.new
+      channel = ChatChannel.new connection, "{id: 3}"
+      building_handler = ->(*, **) do
+        channel.subscribe_to_channel
+        ->(message) { }
+      end
+
+      connection.server.event_loop.stub(:post, nil) do
+        channel.stub(:stream_handler, building_handler) { channel.stream_from "room_one" }
+      end
+
+      assert_empty connection.transmissions
+    end
+
     %w[stop_stream_from stop_all_streams unsubscribe_from_channel].each do |action|
       test "#{action} stops repeated streams still pending in the async adapter" do
         connection = TestConnection.new(subscription_adapter: ActionCable::SubscriptionAdapter::Async)
