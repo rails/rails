@@ -749,6 +749,37 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal 4, Account.joins(:firm).distinct.select(Company.arel_table[:id]).count
   end
 
+  def test_count_with_selected_field_in_joined_table_does_not_modify_receiver
+    [
+      Post.joins(:comments).select("comments.body"),
+      Post.joins(:comments).distinct.select("comments.body"),
+      Post.joins(:comments).includes(:comments).select("comments.body"),
+      Post.includes(:comments).references(:comments).select("comments.body"),
+    ].each do |posts|
+      assert_no_changes -> { posts.references_values } do
+        posts.count
+        posts.count(:all)
+      end
+    end
+  end
+
+  def test_count_with_selected_field_in_joined_table_on_loaded_relation
+    posts = Post.joins(:comments).select("comments.body").load
+    assert_equal 12, posts.count
+    assert_equal 12, posts.count(:all)
+
+    posts = Post.joins(:comments).includes(:comments).select("comments.body").load
+    assert_equal 5, posts.count
+    assert_equal 5, posts.count(:all)
+  end
+
+  def test_count_with_selected_field_in_joined_table_by_association_name
+    posts = Post.joins(:special_comments).select("special_comments.id")
+    assert_equal 6, posts.count
+    assert_equal 6, posts.distinct.count
+    assert_empty posts.references_values
+  end
+
   def test_should_count_field_in_joined_table_with_group_by
     c = Account.group("accounts.firm_id").joins(:firm).count("companies.id")
 
