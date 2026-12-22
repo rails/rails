@@ -263,7 +263,7 @@ module ActionController
 
     class << self
       def nested_attribute?(key, value) # :nodoc:
-        /\A-?\d+\z/.match?(key) && (value.is_a?(Hash) || value.is_a?(Parameters))
+        /\A-?\d+\z/.match?(key) && (value.is_a?(Hash) || value.is_a?(Parameters) || value.is_a?(Array))
       end
     end
 
@@ -1222,9 +1222,18 @@ module ActionController
         @parameters.any? { |k, v| Parameters.nested_attribute?(k, v) }
       end
 
-      def each_nested_attribute(&block)
+      def each_nested_attribute
         hash = self.class.new
-        self.each { |k, v| hash[k] = yield v if Parameters.nested_attribute?(k, v) }
+        self.each do |k, v|
+          next unless Parameters.nested_attribute?(k, v)
+
+          if v.is_a?(Array)
+            permitted_elements = v.filter_map { |element| yield element if element.is_a?(Parameters) }
+            hash[k] = permitted_elements if permitted_elements.any?
+          else
+            hash[k] = yield v
+          end
+        end
         hash.permitted = true
         hash
       end
