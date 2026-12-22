@@ -709,7 +709,8 @@ module ActiveRecord
           if !order_columns.empty?
             # Ordering by other columns inside DISTINCT ON would change the rows it keeps.
             relation = distinct_on_values.any? ? distinct_on_rows : self
-            return relation.order(order_columns.map { |column| predicate_builder.predicate_attribute(table[column]).asc })
+            orders = order_columns.map { |column| predicate_builder.predicate_attribute(table[column]).asc }
+            return relation.spawn._order!(orders)
           end
 
           raise MissingRequiredOrderError, <<~MSG.squish

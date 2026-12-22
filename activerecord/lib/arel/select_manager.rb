@@ -284,7 +284,7 @@ module Arel # :nodoc: all
 
     private
       def collapse(exprs)
-        exprs = exprs.compact
+        exprs.compact!
         exprs.map! { |expr|
           if String === expr
             # FIXME: Don't do this automatically
