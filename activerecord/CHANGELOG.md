@@ -1,3 +1,32 @@
+*   Apply `normalizes` to store accessors.
+
+    A store key takes `normalizes` the way an attribute does, as long as the
+    accessor is declared first. The normalization runs when the accessor is
+    written, and not on a value read from the database or mutated in place.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      store :settings, accessors: [:email]
+
+      normalizes :email, with: ->(email) { email.strip.downcase }
+    end
+
+    user = User.new(email: " CRUISE-CONTROL@EXAMPLE.COM\n")
+    user.email # => "cruise-control@example.com"
+    ```
+
+    An accessor whose name would replace a method Active Record defines, such
+    as `save`, now raises `ActiveRecord::DangerousAttributeError` instead of
+    overriding it.
+
+    `encrypts` on a store key now raises
+    `ActiveRecord::Encryption::Errors::Configuration` when the schema loads.
+    An accessor is written into the store column before serialization, so the
+    value went in unencrypted while `type_for_attribute` reported it as
+    encrypted. Encrypt the store column itself instead.
+
+    *Ryuta Kamizono*
+
 *   Reject `normalizes` on a delegated JSON key that shadows a column.
 
     When a `has_delegated_json` key goes by the name of a column, a
