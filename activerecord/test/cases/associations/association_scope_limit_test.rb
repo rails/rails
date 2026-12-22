@@ -394,26 +394,68 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       end
     end
 
+    # The keys of the query are the records in between, so the subquery is
+    # correlated to the owners at the end of the chain instead, through the
+    # links it reads them by, and the records still come back under the key
+    # of the record in between that the owner reaches them through.
+    def test_preload_a_limit_on_a_through_association
+      klass = through_limit_author
 
-    # Where the scope or the key is not one a `LATERAL` subquery and a table
-    # of owner keys can stand in for, the `LIMIT` goes on covering the batch.
-    def test_preload_falls_back_for_a_limit_on_a_through_association
-      klass = Class.new(Author) do
-        has_many :posts, foreign_key: :author_id, class_name: "Post"
-        has_many :top_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
-          limits_per_record: true
+      authors = klass.preload(:top_comments).order(:id).to_a
+      assert_predicate authors, :any?
 
-        def self.name
-          "ThroughLimitAuthor"
-        end
-      end
-
-      assert_preload_falls_back "Comment is preloaded through another association" do
-        klass.preload(:top_comments).to_a
+      authors.each do |author|
+        assert_equal klass.find(author.id).top_comments.to_a, author.top_comments
       end
     end
 
+    def test_preload_a_limit_on_a_through_association_runs_one_query_for_the_source
+      klass = through_limit_author
 
+      queries = capture_sql { klass.preload(:top_comments).to_a }
+      assert_equal 1, queries.count { |sql| sql.include?("__preload_owners") }
+    end
+
+    # The records in between are read under the owners' limit, which is not
+    # what the association means on one of them, so none are left to reuse.
+    def test_preload_a_limit_on_a_through_association_leaves_the_middle_records_alone
+      klass = through_limit_author
+      author = klass.preload(:top_comments).order(:id).first
+
+      author.posts.each do |post|
+        assert_not_predicate post.association(:comments), :loaded?
+      end
+    end
+
+    # Where the scope or the key is not one a `LATERAL` subquery and a table
+    # of owner keys can stand in for, the `LIMIT` goes on covering the batch.
+    # Preloading reads the records back under the key of the record in between
+    # they are read through, which several of an owner's share where it is
+    # their own, so neither strategy applies the limit rather than one alone.
+    def test_falls_back_for_a_through_association_whose_source_is_a_belongs_to
+      klass = Class.new(Author) do
+        has_many :commented_posts, -> { order(id: :desc).limit(2) },
+          through: :comments, source: :post, limits_per_record: true
+
+        def self.name
+          "BelongsToSourceAuthor"
+        end
+      end
+
+      assert_falls_back klass.eager_load(:commented_posts),
+        "the source of BelongsToSourceAuthor#commented_posts is a belongs_to association"
+
+      assert_preload_falls_back "Post is preloaded through another association" do
+        klass.preload(:commented_posts).to_a
+      end
+    end
+
+    # The limit is the link's own, where it covers the batch of its owners.
+    def test_preload_falls_back_for_a_limit_on_a_link_of_a_through_association
+      assert_preload_falls_back "Post is preloaded through another association" do
+        LimitedAuthor.preload(:unordered_comments).to_a
+      end
+    end
 
     # Nothing comes back, so there is nothing to tell apart either.
     def test_preload_an_association_whose_limited_scope_matches_nothing
@@ -423,14 +465,12 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       assert_equal [], authors.flat_map(&:limited_posts)
     end
 
-
     def test_preload_an_association_whose_scope_returns_nothing
       authors = NoRecordsAuthor.preload(:no_records_posts).order(:id).to_a
 
       assert_predicate authors, :any?
       assert_equal [], authors.flat_map(&:no_records_posts)
     end
-
 
     if current_adapter?(:PostgreSQLAdapter)
       # A row the keys brought back a second time is a copy to drop, and the
@@ -444,8 +484,6 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       end
     end
 
-
-
     # A scope that is not to apply the limits per record reads differently
     # for what it joins, so it is not a query another can be run as, even
     # where every value of the two is the same.
@@ -457,7 +495,6 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       assert_not plain.eql?(skipped)
       assert_not_equal plain.hash, skipped.hash
     end
-
 
     # The lock goes where the scope goes, which is inside the subquery: there
     # it locks the rows the scope picks for each record, rather than every row
@@ -760,6 +797,18 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     end
 
     # The query goes back to the one without the option, and the log says why.
+    def through_limit_author
+      Class.new(Author) do
+        has_many :posts, foreign_key: :author_id, class_name: "Post"
+        has_many :top_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
+          limits_per_record: true
+
+        def self.name
+          "ThroughLimitAuthor"
+        end
+      end
+    end
+
     def assert_preload_falls_back(reason, &block)
       log = StringIO.new
 

@@ -2802,12 +2802,26 @@ end
 Author.preload(:top_posts) # each author gets their own three posts
 ```
 
+A `has_many :through` association takes the option too, where the `limit` picks
+each record's own associated records from across the whole chain:
+
+```ruby
+class Author < ApplicationRecord
+  has_many :posts
+  has_many :top_comments, -> { order(id: :desc).limit(3) },
+    through: :posts, source: :comments, limits_per_record: true
+end
+```
+
 This takes running the scope once per record, which `preload` and `eager_load`
 do with a `LATERAL` subquery the scope goes into whole, so it needs a database
 that has one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none,
-or the `limit` is one of a `has_many :through` chain, which belongs to the chain
-rather than to a link of it, it goes on being ignored, and the log says so once
-for each reason, rather than leaving it to the records to tell.
+where the `limit` belongs to a link of a `has_many :through` chain or to the
+association read as its source rather than to the association itself, which
+loading the association leaves behind too, or where that source is a
+`belongs_to` association, which the records cannot be read back from one by
+one, it goes on being ignored, and the log says so once for each reason, rather
+than leaving it to the records to tell.
 
 The option is one to leave off where the scope does not come back out of such a
 subquery as the association's own records: one that reads from a `FROM` clause
