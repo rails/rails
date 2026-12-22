@@ -14,9 +14,15 @@ here](https://edgeguides.rubyonrails.org/contributing_to_ruby_on_rails.html#cont
 About this template
 
 The following template aims to help contributors write a good description for their pull requests.
-We'd like you to provide a description of the changes in your pull request (i.e. bugs fixed or features added), the motivation behind the changes, and complete the checklist below before opening a pull request.
+We'd like you to provide a description of the changes in your pull request (i.e. bugs fixed or features added) and the motivation behind the changes.
+Feel free to discard the template if you need to (e.g. when you just fix a typo).
 
-Feel free to discard it if you need to (e.g. when you just fix a typo). -->
+Before opening a pull request, please make sure that:
+
+* It contains one change. Open separate pull requests for unrelated changes.
+* The commit message explains what changed and why, and includes the related issue number if there is one.
+* Tests that fail without your code, and pass with it, are included if you fix a bug or add a feature.
+* A CHANGELOG entry is added to the top of the CHANGELOG of each changed library if you add, remove, or change a feature, or add a deprecation notice. Refactorings, minor bug fixes, and documentation changes generally should not go to the CHANGELOG. -->
 
 ### Motivation / Background
 
@@ -34,12 +40,3 @@ This Pull Request changes [REPLACE ME]
 ### Additional information
 
 <!-- Provide additional information such as benchmarks, references to other repositories, or alternative solutions. -->
-
-### Checklist
-
-Before submitting the PR make sure the following are checked:
-
-* [ ] This Pull Request is related to one change. Unrelated changes should be opened in separate PRs.
-* [ ] Commit message has a detailed description of what changed and why. If this PR fixes a related issue include it in the commit message. Ex: `[Fix #issue-number]`
-* [ ] Tests are added or updated if you fix a bug or add a feature.
-* [ ] CHANGELOG files are updated for the changed libraries if there is a behavior change or additional feature. Minor bug fixes and documentation changes should not be included.
