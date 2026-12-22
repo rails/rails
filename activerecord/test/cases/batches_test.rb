@@ -1,13 +1,15 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "models/author"
+require "models/comment"
 require "models/post"
 require "models/subscriber"
 require "models/developer"
 require "models/cpk"
 
 class EachTest < ActiveRecord::TestCase
-  fixtures :posts, :subscribers, :developers, :cpk_orders
+  fixtures :authors, :author_addresses, :posts, :comments, :subscribers, :developers, :cpk_orders
 
   skip_under_ractor_proxy :"test_.find_each_with_multiple_column_ordering_and_using_composite_primary_key",
     :"test_.in_batches_should_start_from_the_start_option_when_using_composite_primary_key_with_multiple_column_ordering",
@@ -1016,6 +1018,40 @@ class EachTest < ActiveRecord::TestCase
     assert_equal 4, Post.find_in_batches(batch_size: 2, start: 4).size
     assert_equal 4, Post.find_in_batches(batch_size: 3).size
     assert_equal 1, Post.find_in_batches(batch_size: 10_000).size
+  end
+
+  def test_find_each_visits_every_record_when_an_eager_loaded_has_one_matches_several_rows
+    assert Post.where(author_id: authors(:david).id).count > 3
+
+    [1, 2, 3].each do |batch_size|
+      visited = Author.eager_load(:post).find_each(batch_size: batch_size).to_a
+      assert_equal Author.order(:id).to_a, visited
+    end
+  end
+
+  def test_find_in_batches_visits_every_record_when_an_eager_loaded_has_one_matches_several_rows
+    authors = Author.includes(:post).where("posts.id > 0").references(:posts)
+
+    assert_equal Author.order(:id).to_a, authors.find_in_batches(batch_size: 2).to_a.flatten
+    assert_equal Author.order(:id).to_a, authors.in_batches(of: 2, load: true).flat_map(&:to_a)
+  end
+
+  def test_find_each_visits_every_record_when_eager_loading_with_a_join_matching_several_rows
+    posts = Post.eager_load(:author).joins("INNER JOIN comments ON comments.post_id = posts.id")
+
+    assert_equal Post.where(id: Comment.select(:post_id)).order(:id).to_a, posts.find_each(batch_size: 2).to_a
+  end
+
+  def test_in_batches_should_not_query_again_after_a_short_batch_when_eager_loading_without_load
+    assert_queries_count(1) do
+      Author.eager_load(:post).in_batches(of: 100) { }
+    end
+  end
+
+  def test_find_each_applies_the_limit_when_an_eager_loaded_has_one_matches_several_rows
+    visited = Author.eager_load(:post).limit(2).find_each(batch_size: 2).to_a
+
+    assert_equal Author.order(:id).first(2), visited
   end
 
   [true, false].each do |load|

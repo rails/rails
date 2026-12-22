@@ -1,3 +1,18 @@
+*   Fix `find_each` and `find_in_batches` skipping records when eager loading
+    matches several rows per record.
+
+    ```ruby
+    class User < ActiveRecord::Base
+      has_one :profile
+    end
+
+    User.eager_load(:profile).find_each { |user| user.sync }
+    # Before: stopped at the first batch with a user who has two profiles.
+    # After: visits every user.
+    ```
+
+    *Andy Wang*
+
 *   Add a `limits_per_record` option to apply an association scope's
     `limit`/`offset` to each record's own associated records.
 
