@@ -29,7 +29,11 @@ module ActionController # :nodoc:
       # In addition to specifically named browser versions, you can also pass
       # `:modern` as the set to restrict support to browsers natively supporting webp
       # images, web push, badges, import maps, CSS nesting, and CSS :has. This
-      # includes Safari 17.2+, Chrome 120+, Firefox 121+, Opera 106+.
+      # includes Safari 17.2+, Chrome 120+, Firefox 121+, Opera 106+ (80+ on Android).
+      #
+      # On Android, Opera has version numbers of its own. When there's a minimum
+      # version of Opera, the version of Chrome it's based on is compared instead,
+      # with the minimum version of Chrome, if there's one.
       #
       # You can use https://caniuse.com to check for browser versions supporting the
       # features you use.
@@ -126,7 +130,8 @@ module ActionController # :nodoc:
 
           def version_below_minimum_required?
             if minimum_browser_version_for_browser
-              user_agent_version < UserAgent::Version.new(minimum_browser_version_for_browser.to_s)
+              version = opera_for_android? ? parsed_user_agent.chrome.version : user_agent_version
+              version < UserAgent::Version.new(minimum_browser_version_for_browser.to_s)
             else
               true
             end
@@ -134,7 +139,9 @@ module ActionController # :nodoc:
 
           def minimum_browser_version_for_browser
             return @minimum_browser_version_for_browser if defined?(@minimum_browser_version_for_browser)
-            @minimum_browser_version_for_browser = expanded_versions[normalized_browser_name]
+            minimum_version = expanded_versions[normalized_browser_name]
+            minimum_version = expanded_versions[:chrome].presence if minimum_version && opera_for_android?
+            @minimum_browser_version_for_browser = minimum_version
           end
 
           def expanded_versions
@@ -142,10 +149,15 @@ module ActionController # :nodoc:
           end
 
           def normalized_browser_name
-            case name = parsed_user_agent.browser.downcase
+            @normalized_browser_name ||= case name = parsed_user_agent.browser.downcase
             when "internet explorer" then "ie"
             else name
             end
+          end
+
+          def opera_for_android?
+            normalized_browser_name == "opera" &&
+              request.user_agent.include?("Android") && parsed_user_agent.respond_to?(:chrome)
           end
       end
   end

@@ -19,6 +19,26 @@ class AllowBrowserController < ActionController::Base
     head :ok
   end
 
+  allow_browser versions: { opera: "106" }, block: -> { head :upgrade_required }, only: :opera_106
+  def opera_106
+    head :ok
+  end
+
+  allow_browser versions: { opera: "106", chrome: false }, block: -> { head :upgrade_required }, only: :opera_106_no_chrome
+  def opera_106_no_chrome
+    head :ok
+  end
+
+  allow_browser versions: { chrome: "120" }, block: -> { head :upgrade_required }, only: :chrome_120
+  def chrome_120
+    head :ok
+  end
+
+  allow_browser versions: { opera: false, vivaldi: "6", chrome: "119" }, block: -> { head :upgrade_required }, only: :no_opera
+  def no_opera
+    head :ok
+  end
+
   private
     def head_upgrade_required
       head :upgrade_required
@@ -34,7 +54,14 @@ class AllowBrowserTest < ActionController::TestCase
   SAFARI_17_2_0 = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2.0 Safari/605.1.15"
   FIREFOX_114   = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/114.0"
   IE_11         = "Mozilla/5.0 (Windows NT 10.0; WOW64; Trident/7.0; rv:11.0) like Gecko"
+  OPERA_105     = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36 OPR/105.0.0.0"
   OPERA_106     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 OPR/106.0.0.0"
+  OPERA_ANDROID_CHROME_119 = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Mobile Safari/537.36 OPR/79.0.0.0"
+  OPERA_ANDROID_CHROME_149 = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36 OPR/100.0.0.0"
+  OPERA_TABLET_CHROME_149  = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36 OPR/100.0.0.0"
+  OPERA_MINI_WEBVIEW_CHROME_149 = "Mozilla/5.0 (Linux; U; Android 14; M-KOPA M10 Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/149.0.7827.93 Mobile Safari/537.36 OPR/99.3.2254.1265"
+  VIVALDI_ANDROID_CHROME_118 = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Mobile Safari/537.36 Vivaldi/6.4"
+  OPERA_MINI    = "Opera/9.80 (Android; Opera Mini/36.2.2254/119.132; U; en) Presto/2.12.423 Version/12.16"
   GOOGLE_BOT    = "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/W.X.Y.Z Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
   APPLE_PREVIEW = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0"
 
@@ -75,6 +102,41 @@ class AllowBrowserTest < ActionController::TestCase
     assert_response :ok
 
     get_with_agent :modern, OPERA_106
+    assert_response :ok
+  end
+
+  test "Opera for Android is matched by the version of Chrome it's based on" do
+    [OPERA_ANDROID_CHROME_149, OPERA_TABLET_CHROME_149, OPERA_MINI_WEBVIEW_CHROME_149].each do |agent|
+      get_with_agent :modern, agent
+      assert_response :ok
+    end
+
+    [OPERA_ANDROID_CHROME_119, OPERA_MINI].each do |agent|
+      get_with_agent :modern, agent
+      assert_response :upgrade_required
+    end
+
+    get_with_agent :hello, OPERA_ANDROID_CHROME_119
+    assert_response :ok
+  end
+
+  test "Opera for Android is allowed without a minimum version of both Opera and Chrome, unless it's blocked by name" do
+    [:opera_106, :opera_106_no_chrome, :chrome_120].each do |action|
+      get_with_agent action, OPERA_ANDROID_CHROME_119
+      assert_response :ok
+    end
+
+    get_with_agent :no_opera, OPERA_ANDROID_CHROME_149
+    assert_response :upgrade_required
+  end
+
+  test "Opera for desktop is matched by its own version" do
+    get_with_agent :opera_106, OPERA_105
+    assert_response :upgrade_required
+  end
+
+  test "other browsers for Android are matched by their own version" do
+    get_with_agent :no_opera, VIVALDI_ANDROID_CHROME_118
     assert_response :ok
   end
 

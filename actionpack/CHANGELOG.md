@@ -1,3 +1,16 @@
+*   Fix `allow_browser` blocking recent versions of Opera for Android.
+
+    Opera for Android has version numbers of its own: version 100 is based on
+    Chrome 149. It was compared with the minimum version of Opera for desktop,
+    which is 106 with `allow_browser versions: :modern`, so versions up to 105
+    were blocked. Now the version of Chrome it's based on is compared with the
+    minimum version of Chrome. The same goes for Opera Mini when it uses the
+    WebView of Android: it was taken for version 4.0, so it was always blocked.
+
+    Fixes #58499.
+
+    *Marcello Costagliola*
+
 *   Let the link previews of Apple's apps through `allow_browser`.
 
     To preview a link, Messages, Mail and Notes fetch the page with the user agent
