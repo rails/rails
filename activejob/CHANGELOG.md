@@ -1,3 +1,10 @@
+*   Raise `ActiveJob::EnqueueError` when a job can't be enqueued to be retried.
+
+    Previously the error was only set on the job, so the failed execution
+    finished without an error and the job was lost.
+
+    *Samer Masry*
+
 *   Fix durations with a `BigDecimal` value passed as job arguments.
 
     A duration such as `BigDecimal("1.5").days` came back from JSON with a
