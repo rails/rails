@@ -2823,10 +2823,10 @@ loading the association leaves behind too, or where that source is a
 one, it goes on being ignored, and the log says so once for each reason, rather
 than leaving it to the records to tell.
 
-The option is one to leave off where the scope does not come back out of such a
-subquery as the association's own records: one that reads from a `FROM` clause
-of its own, or that `select`s without the columns the records are matched to
-their owners by, returns rows the association cannot be built from.
+A join reads every column of the table it stands in for, and leaves a `select`
+of the scope's own behind. A subquery in its place projects what that `select`
+named instead, so a scope that leaves out a column the query reads cannot be
+read back from one, and the option is one to leave off there.
 
 #### `:association_foreign_key`
 
