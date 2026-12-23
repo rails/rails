@@ -299,7 +299,7 @@ module ActionController
 
       def _url_host_allowed?(url)
         url_to_s = url.to_s
-        host = URI(url_to_s).host
+        host = url_to_s[ActionDispatch::Http::URL::PLAIN_HTTP_URL, 1] || URI(url_to_s).host
 
         if host.nil?
           url_to_s.start_with?("/") && !url_to_s.start_with?("//")

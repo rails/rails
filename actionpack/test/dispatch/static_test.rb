@@ -2,6 +2,7 @@
 
 require "abstract_unit"
 require "zlib"
+require "tmpdir"
 
 class StaticTest < ActiveSupport::TestCase
   DummyApp = lambda { |env|
@@ -288,14 +289,74 @@ class StaticTest < ActiveSupport::TestCase
   end
 
   def test_probes_root_once_for_missing_nested_or_incompressible_files
-    %w[ /users/1 /users/1.json /users.json ].each do |path|
-      probed = []
+    with_settled_root do |root|
+      @app = build_app(DummyApp, root)
 
-      File.stub(:exist?, ->(file) { probed << file; false }) do
-        assert_equal "Hello, World!", get(path).body
+      %w[ /users/1 /users/1.json /users.json /users ].each do |path|
+        probed = []
+        exist, stat = File.method(:exist?), File.method(:stat)
+
+        File.stub(:exist?, ->(file) { probed << file; exist.(file) }) do
+          File.stub(:stat, ->(file) { probed << file; stat.(file) }) do
+            assert_equal "Hello, World!", get(path).body
+          end
+        end
+
+        assert_equal 1, probed.size, path
+      end
+    end
+  end
+
+  def test_finds_top_level_files_added_to_or_removed_from_a_listed_root
+    with_settled_root do |root|
+      @app = build_app(DummyApp, root)
+      assert_equal "Hello, World!", get("/added").body
+
+      File.write("#{root}/added.html", "added")
+      assert_html "added", get("/added")
+      assert_html "added", get("/added.html")
+
+      File.delete("#{root}/added.html")
+      assert_equal "Hello, World!", get("/added").body
+    end
+  end
+
+  def test_checks_top_level_names_like_entries_of_a_listed_root
+    with_settled_root do |root|
+      @app = build_app(DummyApp, root)
+
+      %w[ /index /Index /INDEX.html /index.html ].each do |path|
+        probed = []
+        exist = File.method(:exist?)
+
+        File.stub(:exist?, ->(file) { probed << file; exist.(file) }) do
+          get(path)
+        end
+
+        assert_not_empty probed, path
+      end
+    end
+  end
+
+  def test_serves_files_when_frozen_to_be_shared_between_ractors
+    with_settled_root do |root|
+      handler = ActionDispatch::FileHandler.new(root).freeze
+      assert_nil handler.attempt(Rack::MockRequest.env_for("/users"))
+      assert_equal 200, handler.attempt(Rack::MockRequest.env_for("/")).first
+    end
+  end
+
+  def test_probes_each_top_level_candidate_of_a_root_that_just_changed
+    Dir.mktmpdir do |root|
+      @app = build_app(DummyApp, root)
+      probed = []
+      exist = File.method(:exist?)
+
+      File.stub(:exist?, ->(file) { probed << file; exist.(file) }) do
+        assert_equal "Hello, World!", get("/users").body
       end
 
-      assert_equal 1, probed.size, path
+      assert_operator probed.size, :>, 1
     end
   end
 
@@ -396,6 +457,21 @@ class StaticTest < ActiveSupport::TestCase
 
     def get(path, headers = {})
       Rack::MockRequest.new(@app).request("GET", path, headers)
+    end
+
+    # Yields a root with an index file that, like any change made to it while
+    # yielding, looks to the static file handler like it was made a while ago,
+    # so that it lists the root's entries.
+    def with_settled_root
+      skip "Static roots aren't listed on Windows" if Gem.win_platform?
+
+      Dir.mktmpdir do |root|
+        File.write("#{root}/index.html", "index")
+
+        Time.stub(:now, Time.now + 60) do
+          yield root
+        end
+      end
     end
 
     def with_static_file(file)

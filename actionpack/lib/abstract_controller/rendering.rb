@@ -3,6 +3,8 @@
 require "abstract_controller/error"
 require "action_view"
 require "action_view/view_paths"
+require "active_support/ractors"
+require "concurrent/map"
 
 module AbstractController
   class DoubleRenderError < Error
@@ -58,10 +60,24 @@ module AbstractController
     # This method should return a hash with assigns. You can overwrite this
     # configuration per controller.
     def view_assigns
-      variables = instance_variables - _protected_ivars
+      protected_ivars = Rendering.protected_ivars_set(_protected_ivars)
 
-      variables.each_with_object({}) do |name, hash|
-        hash[name.slice(1, name.length)] = instance_variable_get(name)
+      assigns = {}
+      instance_variables.each do |name|
+        assigns[name.slice(1, name.length)] = instance_variable_get(name) unless protected_ivars.include?(name)
+      end
+      assigns
+    end
+
+    # Returns a Set of the names in a frozen list, which is faster to look them up
+    # in. There is one list per kind of controller.
+    def self.protected_ivars_set(names) # :nodoc:
+      return names unless names.frozen?
+
+      sets = ActiveSupport::Ractors.store_if_absent(:abstract_controller_protected_ivars_sets) { Concurrent::Map.new }
+      sets[names.object_id] || begin
+        sets.clear if sets.size >= 100
+        sets[names.object_id] = names.to_set.freeze
       end
     end
 

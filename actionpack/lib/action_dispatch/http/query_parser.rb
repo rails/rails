@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "uri"
+require "cgi/escape"
 require "rack"
 
 module ActionDispatch
@@ -21,7 +21,8 @@ module ActionDispatch
         if separator
           COMMON_SEP[separator] || /[#{separator}] */n
         else
-          DEFAULT_SEP
+          # Without spaces to skip, splitting on a string gives the same parts.
+          s.ascii_only? && !s.include?(" ") ? "&" : DEFAULT_SEP
         end
 
       s.split(splitter).each do |part|
@@ -29,13 +30,19 @@ module ActionDispatch
 
         k, v = part.split("=", 2)
 
-        k = URI.decode_www_form_component(k)
-        v &&= URI.decode_www_form_component(v)
+        k = unescape(k)
+        v &&= unescape(v)
 
         yield k, v
       end
 
       nil
+    end
+
+    # Same as URI.decode_www_form_component, with the decoding done in C.
+    def self.unescape(string) # :nodoc:
+      raise ArgumentError, "invalid %-encoding (#{string})" if /%(?!\h\h)/.match?(string)
+      CGI.unescape(string, Encoding::UTF_8).force_encoding(Encoding::UTF_8)
     end
   end
 end

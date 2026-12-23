@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "concurrent/map"
+
 module ActionDispatch
   module Http
     module MimeNegotiation
@@ -19,6 +21,27 @@ module ActionDispatch
       included do
         singleton_class.delegate(*accessors, to: MimeNegotiation)
       end
+
+      # Returns the types of an Accept header. Most requests send one of a few
+      # headers, so the results are kept until the registered types change.
+      def self.parse_accept_header(header) # :nodoc:
+        # A client can send anything, so don't keep what is longer than browsers send.
+        return Mime::Type.parse(header) if header.bytesize > 512
+
+        headers = ActiveSupport::Ractors.store_if_absent(:action_dispatch_accept_headers) { Concurrent::Map.new }
+        types_version, types = headers[header]
+        unless types_version == @types_version
+          types_version = @types_version
+          types = Mime::Type.parse(header).freeze
+          headers.clear if headers.size >= 100
+          headers[header] = [types_version, types]
+        end
+        types.dup
+      end
+
+      # Every Ractor sees this number, while each keeps its own headers.
+      @types_version = 0
+      Mime::Type.on_change { @types_version += 1 }
 
       # The MIME type of the HTTP request, such as [Mime](:xml).
       def content_mime_type
@@ -45,7 +68,7 @@ module ActionDispatch
           v = if header.empty?
             [content_mime_type]
           else
-            Mime::Type.parse(header)
+            MimeNegotiation.parse_accept_header(header)
           end
           set_header k, v
         rescue ::Mime::Type::InvalidMimeType => e

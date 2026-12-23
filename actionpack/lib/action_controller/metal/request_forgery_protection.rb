@@ -576,6 +576,8 @@ module ActionController # :nodoc:
 
         if vary.nil? || vary.empty?
           response.headers["Vary"] = "Sec-Fetch-Site"
+        elsif vary.match?(/\A[\w-]+(?:, [\w-]+)*\z/) && !vary.include?("Sec-Fetch-Site")
+          response.headers["Vary"] = "#{vary}, Sec-Fetch-Site"
         else
           vary_header = vary.split(",").map(&:strip).reject(&:blank?)
           unless vary_header.include?("Sec-Fetch-Site")
@@ -699,7 +701,7 @@ module ActionController # :nodoc:
 
       # Returns the normalized value of the Sec-Fetch-Site header.
       def sec_fetch_site_value # :doc:
-        if value = request.headers["Sec-Fetch-Site"]
+        if value = request.get_header("HTTP_SEC_FETCH_SITE")
           value.to_s.downcase.presence
         end
       end
@@ -828,7 +830,16 @@ module ActionController # :nodoc:
       private_constant :GLOBAL_CSRF_TOKEN_IDENTIFIER
 
       def global_csrf_token(session = nil) # :doc:
-        csrf_token_hmac(session, GLOBAL_CSRF_TOKEN_IDENTIFIER)
+        key = real_csrf_token(session)
+
+        # Computed once per real token, as a page asks for it once per form.
+        keyed_with, token = @_global_csrf_token
+        unless keyed_with.equal?(key)
+          token = csrf_token_hmac(session, GLOBAL_CSRF_TOKEN_IDENTIFIER)
+          @_global_csrf_token = [key, token]
+        end
+
+        token.dup
       end
 
       def csrf_token_hmac(session, identifier) # :doc:
@@ -872,7 +883,7 @@ module ActionController # :nodoc:
       # request is checked against a token, so none is rendered unless a form asks
       # for one with `authenticity_token: true`.
       def embed_authenticity_token? # :doc:
-        protect_against_forgery? && !using_header_only_for_forgery_protection?
+        !using_header_only_for_forgery_protection? && protect_against_forgery?
       end
 
       NULL_ORIGIN_MESSAGE = <<~MSG

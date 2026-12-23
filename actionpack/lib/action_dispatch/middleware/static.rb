@@ -64,6 +64,7 @@ module ActionDispatch
       @compressible_content_types = compressible_content_types
 
       @file_server = ::Rack::Files.new(@root, headers)
+      @root_listing = nil
     end
 
     def call(env)
@@ -176,6 +177,38 @@ module ActionDispatch
         end
       end
 
+      # The downcased names of the root directory's entries, with and without
+      # their extensions: "index.html.gz" gives "index.html.gz", "index.html" and
+      # "index". Adding, removing or renaming an entry changes the times in the
+      # directory's status, so the names are kept until it changes.
+      #
+      # Returns nil when the names can't be relied on: on Windows, where the change
+      # time is the creation time, when an entry could go by another name than the
+      # one listed, and for a few seconds after a change, as another one could
+      # leave the same times.
+      def root_names
+        return if Gem.win_platform? || frozen?
+
+        stat = File.stat(@root)
+        status = [stat.dev, stat.ino, stat.mtime, stat.ctime]
+        listed_status, names = @root_listing
+        return names if status == listed_status
+        return if Time.now - [stat.mtime, stat.ctime].max < 2
+
+        entries = Dir.children(@root)
+        names = if entries.size <= 1000 && entries.all?(&:ascii_only?)
+          entries.each_with_object(Set.new) do |name, set|
+            name = name.downcase
+            set << name
+            set << name while name = name[/.+(?=\.)/m]
+          end
+        end
+        @root_listing = [status, names].freeze
+        names
+      rescue SystemCallError
+        nil
+      end
+
       def compressible?(content_type)
         @compressible_content_types.match?(content_type)
       end
@@ -189,8 +222,19 @@ module ActionDispatch
         nil
       end
 
+      # Paths that are already clean and have no extension, like most dynamic routes.
+      PLAIN_PATH = %r{\A(?:/[\w-]+)+/?\z}
+      private_constant :PLAIN_PATH
+
       def each_candidate_filepath(path_info)
-        return unless path = clean_path(path_info)
+        if PLAIN_PATH.match?(path_info)
+          path, ext, content_type = path_info.chomp("/"), "", nil
+        else
+          return unless path = clean_path(path_info)
+
+          ext = ::File.extname(path)
+          content_type = ::Rack::Mime.mime_type(ext, nil)
+        end
 
         # Most requests are for dynamic routes with nothing like them under the
         # root directory. Probe the path's first segment once before building
@@ -200,8 +244,13 @@ module ActionDispatch
         slash = path.index("/", 1)
         top_level = slash ? path[1...slash] : path[1..]
 
-        ext = ::File.extname(path)
-        content_type = ::Rack::Mime.mime_type(ext, nil)
+        # Skip probing for a top-level name, with and without extensions, when the
+        # root has no entry like it.
+        if !slash && (names = root_names)
+          name = root ? @index : top_level
+          return if name.ascii_only? && !name.include?("/") && !names.include?(name.downcase)
+        end
+
         path_content_type = content_type || "text/plain"
         top_level_exists = !root && (slash ? root_entry?(top_level) : root_entry_or_precompressed?(top_level, path_content_type))
         yield path, path_content_type if top_level_exists

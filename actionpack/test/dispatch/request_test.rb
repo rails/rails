@@ -32,6 +32,15 @@ class BaseRequestTest < ActiveSupport::TestCase
 
       assert local
     end
+
+    test "remote ip addresses are remembered on a non-main Ractor" do
+      addresses = on_ractor do
+        Array.new(2) { ActionDispatch::RemoteIp::GetIp.address("1.2.3.4") }
+      end
+
+      assert_equal [IPAddr.new("1.2.3.4")], addresses.uniq
+      assert_same(*addresses)
+    end
   end
 
   private
@@ -99,6 +108,21 @@ class RequestUrlFor < BaseRequestTest
 end
 
 class RequestIP < BaseRequestTest
+  test "remote ip from REMOTE_ADDR alone" do
+    assert_equal "127.0.0.1", stub_request("REMOTE_ADDR" => "127.0.0.1").remote_ip
+    assert_equal "::1", stub_request("REMOTE_ADDR" => "::1").remote_ip
+    assert_equal "1.2.3.4", stub_request("REMOTE_ADDR" => " 1.2.3.4\n").remote_ip
+    assert_equal "3.4.5.6", stub_request("REMOTE_ADDR" => "1.2.3.4 3.4.5.6").remote_ip
+    assert_equal "1.2.3.4", stub_request("REMOTE_ADDR" => "1.2.3.4, unknown").remote_ip
+    assert_nil stub_request("REMOTE_ADDR" => "unknown").remote_ip
+    assert_nil stub_request("REMOTE_ADDR" => "").remote_ip
+
+    remote_addr = "1.2.3.4"
+    remote_ip = stub_request("REMOTE_ADDR" => remote_addr).remote_ip
+    assert_not_same remote_addr, remote_ip
+    assert_not_predicate remote_ip, :frozen?
+  end
+
   test "remote ip" do
     request = stub_request "REMOTE_ADDR" => "1.2.3.4"
     assert_equal "1.2.3.4", request.remote_ip
@@ -500,10 +524,56 @@ class RequestIP < BaseRequestTest
     assert_equal "3.4.5.6", get_ip.calculate_ip
   end
 
+  test "remote ip of addresses seen before is checked against the trusted proxies of each request" do
+    env = { "REMOTE_ADDR" => "10.0.0.1", "HTTP_X_FORWARDED_FOR" => "5.6.7.8, 1.2.3.4" }
+
+    2.times do
+      assert_equal "1.2.3.4", ActionDispatch::RemoteIp::GetIp.new(stub_request(env), true, ActionDispatch::RemoteIp::TRUSTED_PROXIES).to_s
+      assert_equal "5.6.7.8", ActionDispatch::RemoteIp::GetIp.new(stub_request(env), true, [IPAddr.new("1.2.3.4")]).to_s
+    end
+
+    2.times do
+      assert_equal "10.0.0.1", stub_request("REMOTE_ADDR" => "10.0.0.1", "HTTP_CLIENT_IP" => "1.2.3.0/24").remote_ip
+      assert_equal "10.0.0.1", stub_request("REMOTE_ADDR" => "10.0.0.1", "HTTP_CLIENT_IP" => "not an address").remote_ip
+    end
+  end
+
+  test "remote ip skips anything too long for an address without remembering it" do
+    long = "1" * 5_000
+
+    assert_equal "3.4.5.6", stub_request("HTTP_X_FORWARDED_FOR" => "3.4.5.6, #{long}").remote_ip
+    assert_not_includes remembered_addresses.keys, long
+  end
+
+  test "a limited number of remote ip addresses is remembered" do
+    2001.times do |i|
+      address = "1.2.#{i / 256}.#{i % 256}"
+      assert_equal address, ActionDispatch::RemoteIp::GetIp.address(address).to_s
+    end
+
+    assert_operator remembered_addresses.size, :<=, 1000
+  end
+
+  test "threads remember remote ip addresses together" do
+    addresses = Array.new(1200) { |i| "1.2.#{i / 256}.#{i % 256}" }
+    remote_ips = Array.new(8) do
+      Thread.new do
+        addresses.map { |address| ActionDispatch::RemoteIp::GetIp.address(address).to_s }
+      end
+    end.map(&:value)
+
+    assert_equal [addresses], remote_ips.uniq
+  end
+
   test "remote ip middleware not present still returns an IP" do
     request = stub_request("REMOTE_ADDR" => "127.0.0.1")
     assert_equal "127.0.0.1", request.remote_ip
   end
+
+  private
+    def remembered_addresses
+      ActiveSupport::Ractors.store_if_absent(:action_dispatch_remote_ip_addresses) { Concurrent::Map.new }
+    end
 end
 
 class RequestDomain < BaseRequestTest
@@ -1314,6 +1384,79 @@ class RequestFormat < BaseRequestTest
     assert_equal [Mime[:html]], request.formats
   end
 
+  test "accepts are parsed again after a MIME type is registered" do
+    accept = "text/x-wibble, text/html"
+    assert_equal ["text/x-wibble", "text/html"], stub_request("HTTP_ACCEPT" => accept).accepts.map(&:to_s)
+    assert_nil stub_request("HTTP_ACCEPT" => accept).accepts.first.symbol
+
+    stub_request("HTTP_ACCEPT" => accept).accepts.clear
+    assert_equal 2, stub_request("HTTP_ACCEPT" => accept).accepts.size
+
+    Mime::Type.register "text/x-wibble", :wibble
+    assert_equal [:wibble, :html], stub_request("HTTP_ACCEPT" => accept).accepts.map(&:symbol)
+  ensure
+    Mime::Type.unregister :wibble
+  end
+
+  test "accepts longer than browsers send aren't remembered" do
+    accept = "text/html, " + "text/plain, " * 100
+    headers = remembered_accept_headers
+
+    assert_no_difference -> { headers.size } do
+      assert_equal ["text/html", "text/plain"], stub_request("HTTP_ACCEPT" => accept).accepts.map(&:to_s).uniq
+    end
+  end
+
+  test "a limited number of accept headers is remembered" do
+    201.times do |i|
+      assert_equal ["text/x-#{i}"], stub_request("HTTP_ACCEPT" => "text/x-#{i}").accepts.map(&:to_s)
+    end
+
+    assert_operator remembered_accept_headers.size, :<=, 100
+  end
+
+  test "threads remember accept headers together" do
+    accepts = Array.new(8) do
+      Thread.new do
+        Array.new(150) { |i| ActionDispatch::Request.new("HTTP_ACCEPT" => "text/x-#{i}").accepts.map(&:to_s) }
+      end
+    end.map(&:value)
+
+    assert_equal [Array.new(150) { |i| ["text/x-#{i}"] }], accepts.uniq
+  end
+
+  class RactorTest < ActiveSupport::TestCase
+    include ActiveSupport::Testing::Isolation
+    include ActiveSupport::Testing::RactorsAssertions
+
+    test "accepts are parsed again on a non-main Ractor after a MIME type is registered" do
+      Mime.eager_load!
+      accepts = -> { ActionDispatch::Request.new("HTTP_ACCEPT" => "text/x-wibble").accepts.map(&:symbol) }
+
+      if RUBY_VERSION >= "4.0"
+        accepts = Ractor.shareable_proc(&accepts)
+        results = Ractor::Port.new
+        ractor = Ractor.new(accepts, results) do |accepts, results|
+          2.times do
+            results << accepts.call
+            Ractor.receive
+          end
+        end
+
+        assert_equal [nil], results.receive
+        assert_deprecated(ActionDispatch.deprecator) { Mime::Type.register "text/x-wibble", :wibble }
+        ractor << :registered
+        assert_equal [:wibble], results.receive
+        ractor << :done
+        ractor.join
+      else
+        assert_equal [nil], accepts.call
+        assert_deprecated(ActionDispatch.deprecator) { Mime::Type.register "text/x-wibble", :wibble }
+        assert_equal [:wibble], accepts.call
+      end
+    end
+  end
+
   test "formats blank with accept header" do
     request = stub_request "HTTP_ACCEPT" => ""
     assert_equal [Mime[:html]], request.formats
@@ -1439,6 +1582,11 @@ class RequestFormat < BaseRequestTest
 
     assert_equal [Mime[:json]], request.formats
   end
+
+  private
+    def remembered_accept_headers
+      ActiveSupport::Ractors.store_if_absent(:action_dispatch_accept_headers) { Concurrent::Map.new }
+    end
 end
 
 class RequestMimeType < BaseRequestTest

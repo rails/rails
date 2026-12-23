@@ -102,17 +102,74 @@ class AllowBrowserTest < ActionController::TestCase
     parse = UserAgent.method(:parse)
 
     UserAgent.stub(:parse, ->(string) { counting_agent.new(parse.(string)) }) do
-      get_with_agent :modern, CHROME_118
+      get_with_agent :modern, "#{CHROME_118} ReadOnce"
     end
 
     assert_response :upgrade_required
     assert_equal({ version: 1, browser: 1 }, reads)
   end
 
+  test "the same user agent gets the answer for each action's versions" do
+    chrome_119 = CHROME_120.sub("120", "119")
+
+    2.times do
+      get_with_agent :hello, chrome_119
+      assert_response :ok
+
+      get_with_agent :modern, chrome_119
+      assert_response :upgrade_required
+    end
+  end
+
+  test "user agents longer than browsers send aren't remembered" do
+    remembered = remembered_user_agents
+
+    assert_no_difference -> { remembered.size } do
+      2.times do
+        get_with_agent :modern, "#{CHROME_118} #{"a" * 512}"
+        assert_response :upgrade_required
+      end
+    end
+  end
+
+  test "a limited number of user agents is remembered" do
+    1001.times do |i|
+      request = ActionDispatch::Request.new("HTTP_USER_AGENT" => "#{CHROME_118} #{i}")
+      assert_predicate ActionController::AllowBrowser::BrowserBlocker.new(request, versions: :modern), :blocked?
+    end
+
+    assert_operator remembered_user_agents.size, :<=, 500
+  end
+
+  test "threads remember user agents together" do
+    answers = Array.new(8) do
+      Thread.new do
+        Array.new(600) do |j|
+          request = ActionDispatch::Request.new("HTTP_USER_AGENT" => (j.even? ? CHROME_118 : CHROME_120) + " Threads/#{j}")
+          ActionController::AllowBrowser::BrowserBlocker.new(request, versions: :modern).blocked? == j.even?
+        end
+      end
+    end.flat_map(&:value)
+
+    assert answers.all?
+  end
+
+  test "missing and blank user agents" do
+    get_with_agent :modern, nil
+    assert_response :ok
+
+    get_with_agent :modern, " "
+    assert_response :ok
+  end
+
   private
     def get_with_agent(action, agent)
       @request.headers["User-Agent"] = agent
       get action
+    end
+
+    def remembered_user_agents
+      ActiveSupport::Ractors.store_if_absent(:action_controller_blocked_browsers) { Concurrent::Map.new }
     end
 end
 

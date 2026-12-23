@@ -145,25 +145,6 @@ class ResponseTest < ActiveSupport::TestCase
     assert_equal "utf-8", @response.charset
   end
 
-  def test_parsed_content_type_is_memoized_while_the_header_is_unchanged
-    @response.content_type = "text/html"
-    assert_same @response.send(:parsed_content_type_header), @response.send(:parsed_content_type_header)
-
-    @response.headers["Content-Type"] = "text/html"
-    assert_same @response.send(:parsed_content_type_header), @response.send(:parsed_content_type_header)
-  end
-
-  test "a Content-Type written with the default charset as an Encoding is not parsed again on read" do
-    ActionDispatch::Response.with(default_charset: Encoding::UTF_8) do
-      @response.content_type = :html
-
-      @response.stub(:parse_content_type, ->(*) { flunk "the header was parsed again" }) do
-        assert_equal "text/html", @response.media_type
-        assert_equal "utf-8", @response.charset
-      end
-    end
-  end
-
   def test_content_type_set_through_the_writers_reads_back_like_a_parsed_header
     [
       ["text/html", nil],
@@ -194,6 +175,74 @@ class ResponseTest < ActiveSupport::TestCase
       label = "content_type=#{content_type.inspect} charset=#{charset.inspect} header=#{written.headers["Content-Type"].inspect}"
       read = ->(response) { [response.media_type, response.charset, response.content_type].map { |value| [value, value&.encoding] } }
       assert_equal read.(parsed), read.(written), label
+    end
+  end
+
+  def test_responses_do_not_share_changes_to_their_content_type
+    first = ActionDispatch::Response.new
+    first.content_type = :html
+    first.headers["Content-Type"] << "; a=b"
+    first.media_type << "x"
+    first.charset << "x"
+
+    second = ActionDispatch::Response.new
+    second.content_type = :html
+    assert_equal "text/html; charset=utf-8", second.headers["Content-Type"]
+    assert_equal "text/html", second.media_type
+    assert_equal "utf-8", second.charset
+  end
+
+  def test_content_type_follows_the_default_charset
+    original = ActionDispatch::Response.default_charset
+
+    [Encoding::UTF_8, "utf-8", "UTF-8", Encoding::Shift_JIS, "iso-8859-1", Encoding::UTF_8].each do |charset|
+      ActionDispatch::Response.default_charset = charset
+      response = ActionDispatch::Response.new
+      response.content_type = "text/html"
+      name = charset.to_s.downcase
+      assert_equal "text/html; charset=#{name}", response.content_type
+      assert_equal name, response.charset
+      assert_equal Encoding::UTF_8, response.charset.encoding
+    end
+  ensure
+    ActionDispatch::Response.default_charset = original
+  end
+
+  def test_content_types_equal_in_another_encoding_keep_their_own
+    [Encoding::UTF_8, Encoding::US_ASCII, Encoding::BINARY, Encoding::UTF_8].each do |encoding|
+      response = ActionDispatch::Response.new
+      response.headers["Content-Type"] = "text/html; charset=utf-16".encode(encoding)
+      assert_equal encoding, response.media_type.encoding
+      assert_equal encoding, response.charset.encoding
+    end
+  end
+
+  def test_more_content_types_than_are_remembered
+    201.times do |i|
+      response = ActionDispatch::Response.new
+      response.content_type = "multipart/mixed; boundary=#{i}"
+      assert_equal "multipart/mixed; boundary=#{i}", response.media_type
+      assert_equal "utf-8", response.charset
+    end
+
+    parsed = ActiveSupport::Ractors.store_if_absent(:action_dispatch_response_parsed_content_types) { Concurrent::Map.new }
+    assert_operator parsed.size, :<=, 100
+  end
+
+  def test_filtered_location
+    @response.request = ActionDispatch::Request.new("action_dispatch.parameter_filter" => [:token])
+
+    {
+      "http://www.example.com" => "http://www.example.com",
+      "https://www.example.com/posts/1;a=b/%C3%A9" => "https://www.example.com/posts/1;a=b/%C3%A9",
+      "http://www.example.com/posts?token=a&page=2" => "http://www.example.com/posts?token=[FILTERED]&page=2",
+      "http://www.example.com/%zz" => "[FILTERED]",
+      "http://www.example.com/a b" => "[FILTERED]",
+      "http://www.example.com/\xFF" => "[FILTERED]",
+    }.each do |location, filtered_location|
+      @response.location = location
+      assert_equal filtered_location, @response.filtered_location
+      assert_not_same location, @response.filtered_location
     end
   end
 

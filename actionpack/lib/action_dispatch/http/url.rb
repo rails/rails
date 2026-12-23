@@ -9,6 +9,10 @@ module ActionDispatch
       HOST_REGEXP     = /(^[^:]+:\/\/)?(\[[^\]]+\]|[^:]+)(?::(\d+$))?/
       PROTOCOL_REGEXP = /^([^:]+)(:)?(\/\/)?$/
 
+      # An absolute http(s) URL of a host name, the first capture, and a path. The
+      # URI parser would return it unchanged.
+      PLAIN_HTTP_URL = %r{\Ahttps?://([A-Za-z0-9.-]+)(?:/(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/]|%[0-9A-Fa-f]{2})*)?\z} # :nodoc:
+
       # DomainExtractor provides utility methods for extracting domain and subdomain
       # information from host strings. This module is used internally by Action Dispatch
       # to parse host names and separate the domain from subdomains based on the

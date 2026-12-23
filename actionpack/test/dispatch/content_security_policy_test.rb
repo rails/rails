@@ -23,6 +23,25 @@ class ContentSecurityPolicyTest < ActiveSupport::TestCase
     assert_equal copied.build, @policy.build
   end
 
+  def test_build_after_changing_sources_in_place
+    @policy.script_src :self, +"https://example.com"
+    assert_equal "script-src 'self' https://example.com", @policy.build
+
+    @policy.directives["script-src"] << "https://example.org"
+    assert_equal "script-src 'self' https://example.com https://example.org", @policy.build
+
+    @policy.directives["script-src"][1] << ":8080"
+    assert_equal "script-src 'self' https://example.com:8080 https://example.org", @policy.build
+
+    copied = @policy.dup
+    copied.script_src :none
+    assert_equal "script-src 'none'", copied.build
+    assert_equal "script-src 'self' https://example.com:8080 https://example.org", @policy.build
+
+    @policy.directives["script-src"] << "invalid;source"
+    assert_raises(ActionDispatch::ContentSecurityPolicy::InvalidDirectiveError) { @policy.build }
+  end
+
   def test_whitespace_validation
     @policy.base_uri "https://some.url https://other.url"
 

@@ -189,6 +189,7 @@ module ActionDispatch # :nodoc:
     #: () ?{ (self) -> void } -> void
     def initialize
       @directives = {}
+      @static_directives = {}.freeze
       yield self if block_given?
     end
 
@@ -339,9 +340,9 @@ module ActionDispatch # :nodoc:
         @directives.map do |directive, sources|
           if sources.is_a?(Array)
             if nonce && nonce_directive?(directive, nonce_directives)
-              "#{directive} #{build_directive(directive, sources, context).join(' ')} 'nonce-#{nonce}'"
+              "#{build_directive(directive, sources, context)} 'nonce-#{nonce}'"
             else
-              "#{directive} #{build_directive(directive, sources, context).join(' ')}"
+              build_directive(directive, sources, context)
             end
           elsif sources
             directive
@@ -363,12 +364,21 @@ module ActionDispatch # :nodoc:
         end
       end
 
+      # Without procs, a directive only changes with its sources. Those can be
+      # changed in place, so compare them with a copy.
       def build_directive(directive, sources, context)
+        static_sources, static_directive = @static_directives[directive]
+        return static_directive if static_sources == sources
+
         resolved_sources = sources.flat_map { |source| resolve_source(source, context) }
 
         validate(directive, resolved_sources)
 
-        resolved_sources
+        built_directive = "#{directive} #{resolved_sources.join(" ")}"
+        if !frozen? && sources.all?(String)
+          @static_directives = @static_directives.merge(directive => [sources.map(&:dup), built_directive]).freeze
+        end
+        built_directive
       end
 
       def resolve_source(source, context)

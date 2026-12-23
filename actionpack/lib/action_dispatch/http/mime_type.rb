@@ -52,7 +52,7 @@ module Mime
     end
 
     def valid_symbols?(symbols) # :nodoc
-      symbols.all? { |s| @symbols_set.include?(s) }
+      symbols == @symbols || symbols.all? { |s| @symbols_set.include?(s) }
     end
   end
 

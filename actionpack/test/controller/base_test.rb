@@ -181,6 +181,19 @@ class ControllerInstanceTests < ActiveSupport::TestCase
     assert_predicate @empty, :performed?
   end
 
+  def test_view_assigns_leave_out_protected_instance_variables
+    @empty.instance_variable_set(:@user, "david")
+    @empty.instance_variable_set(:@_hidden, "secret")
+    assert_equal({ "user" => "david", "_hidden" => "secret" }, @empty.view_assigns)
+
+    protected_ivars = ActionController::Base::PROTECTED_IVARS + [:@_hidden]
+    [protected_ivars, protected_ivars.dup.freeze].each do |list|
+      @empty.stub(:_protected_ivars, list) do
+        2.times { assert_equal({ "user" => "david" }, @empty.view_assigns) }
+      end
+    end
+  end
+
   def test_empty_controller_action_methods
     @empty_controllers.each do |c|
       assert_equal Set.new, c.class.action_methods, "#{c.controller_path} should be empty!"

@@ -204,12 +204,10 @@ module ActionDispatch # :nodoc:
 
       self.body, self.status = body, status
 
-      @cv           = new_cond
+      @cv           = nil
       @committed    = false
       @sending      = false
       @sent         = false
-      @parsed_content_type = nil
-      @parsed_content_type_raw = nil
 
       prepare_cache_control!
 
@@ -223,19 +221,19 @@ module ActionDispatch # :nodoc:
 
     def await_commit
       synchronize do
-        @cv.wait_until { @committed }
+        state_change.wait_until { @committed }
       end
     end
 
     def await_sent
-      synchronize { @cv.wait_until { @sent } }
+      synchronize { state_change.wait_until { @sent } }
     end
 
     def commit!
       synchronize do
         before_committed
         @committed = true
-        @cv.broadcast
+        @cv&.broadcast
       end
     end
 
@@ -243,14 +241,14 @@ module ActionDispatch # :nodoc:
       synchronize do
         before_sending
         @sending = true
-        @cv.broadcast
+        @cv&.broadcast
       end
     end
 
     def sent!
       synchronize do
         @sent = true
-        @cv.broadcast
+        @cv&.broadcast
       end
     end
 
@@ -296,7 +294,7 @@ module ActionDispatch # :nodoc:
         raise ArgumentError, "Unknown MIME type #{content_type}" unless mime_type
         new_header_info = ContentTypeHeader.new(mime_type.to_s)
       else
-        new_header_info = parse_content_type(content_type.to_s)
+        new_header_info = cached_content_type(content_type.to_s)
       end
 
       prev_header_info = parsed_content_type_header
@@ -492,71 +490,43 @@ module ActionDispatch # :nodoc:
     /x # :nodoc:
 
     def parse_content_type(content_type)
-      # Without parameters or whitespace, the whole value is the media type, which
-      # is what CONTENT_TYPE_PARSER would return.
-      if String === content_type && !content_type.empty? && !content_type.match?(/[;\s]/)
-        ContentTypeHeader.new(String.new(content_type), nil)
-      elsif content_type && match = CONTENT_TYPE_PARSER.match(content_type)
+      if content_type && match = CONTENT_TYPE_PARSER.match(content_type)
         ContentTypeHeader.new(match[:mime_type], match[:charset])
       else
         NullContentTypeHeader
       end
     end
 
-    # Small internal convenience method to get the parsed version of the current
-    # content type header. The result is memoized per raw header value, since
-    # the header is read several times per request (content negotiation,
-    # charset, committing the response) and parsing allocates a MatchData and
-    # its captures each time. A missing header is not memoized: it parses to
-    # a shared null object without allocating.
-    def parsed_content_type_header
-      raw = get_header(CONTENT_TYPE)
-      return NullContentTypeHeader unless raw
-      # Only a String is memoized. Any other value, such as a Mime::Type, is
-      # parsed on each read.
-      return parse_content_type(raw) unless String === raw
+    # Apps only use a few content types, so what they parse to is shared by all
+    # responses. A String in another encoding can be equal to one in UTF-8, so it
+    # is parsed on each read.
+    def cached_content_type(content_type)
+      return parse_content_type(content_type) unless String === content_type && content_type.encoding == Encoding::UTF_8
 
-      # The memo key is a frozen copy, so changing the header in place misses it.
-      # It is stored only once parsing succeeds, and the encoding is compared
-      # because == ignores it for ASCII-only strings.
-      memoized_raw = @parsed_content_type_raw
-      if raw == memoized_raw && raw.encoding == memoized_raw.encoding
-        @parsed_content_type
-      else
-        @parsed_content_type = parse_content_type(raw)
-        @parsed_content_type_raw = -raw
-        @parsed_content_type
+      parsed = ActiveSupport::Ractors.store_if_absent(:action_dispatch_response_parsed_content_types) { Concurrent::Map.new }
+      parsed[content_type] || begin
+        parsed.clear if parsed.size >= 100
+        parsed[content_type] = parse_content_type(content_type).freeze
       end
     end
 
-    # Parts of a Content-Type header that the parser could read differently
-    # than they were given: parameters, whitespace, quoting.
-    AMBIGUOUS_CONTENT_TYPE_PART = /[;\s"]/
-    private_constant :AMBIGUOUS_CONTENT_TYPE_PART
+    # Small internal convenience method to get the parsed version of the current
+    # content type header.
+    def parsed_content_type_header
+      content_type = get_header(CONTENT_TYPE)
+      content_type ? cached_content_type(content_type) : NullContentTypeHeader
+    end
 
     def set_content_type(content_type, charset)
       type = content_type || ""
-      if charset
-        charset = charset.to_s.downcase
-        type = "#{type}; charset=#{charset}"
-        # Encoding#to_s and Symbol#to_s return US-ASCII strings. Retag ASCII-only names
-        # to the header's encoding so the parsed-header memo below can be primed.
-        charset.force_encoding(type.encoding) if charset.ascii_only?
-      else
-        charset = nil
-      end
+      type = "#{type}; charset=#{charset.to_s.downcase}" if charset
       set_header CONTENT_TYPE, type
+    end
 
-      # We serialized the parts ourselves, so prime the parsed-header memo
-      # instead of letting the reader regexp-parse our own output back apart.
-      # Parts the parser could read differently, or that aren't in the encoding
-      # of the header it would read them from, go through the parser.
-      mime_type = content_type.presence
-      unless mime_type&.match?(AMBIGUOUS_CONTENT_TYPE_PART) || charset&.match?(AMBIGUOUS_CONTENT_TYPE_PART) || charset == "" ||
-          (mime_type && mime_type.encoding != type.encoding) || (charset && charset.encoding != type.encoding)
-        @parsed_content_type_raw = -type
-        @parsed_content_type = ContentTypeHeader.new(mime_type, charset)
-      end
+    # Only made when a thread waits, which is rare. Without it there is no one for
+    # the methods above to wake, as they hold the monitor too.
+    def state_change
+      @cv ||= new_cond
     end
 
     def before_committed

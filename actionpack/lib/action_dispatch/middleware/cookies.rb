@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "cgi/escape"
+require "concurrent/map"
 require "active_support/core_ext/hash/keys"
 require "active_support/core_ext/integer/time"
 require "active_support/key_generator"
@@ -16,6 +18,26 @@ module ActionDispatch
     end
 
     # :stopdoc:
+    # Same as Rack::Request::Helpers#cookies, but values are unescaped in C, which
+    # is many times faster for values as long as those of session cookies.
+    def cookies # :nodoc:
+      header = get_header(::Rack::HTTP_COOKIE)
+
+      if header && header != get_header(::Rack::RACK_REQUEST_COOKIE_STRING)
+        parsed = {}
+        header.split(/; */n) do |cookie|
+          name, value = cookie.split("=", 2)
+          next if name.nil? || parsed.key?(name)
+          parsed[name] = (value && QueryParser.unescape(value) rescue value)
+        end
+
+        fetch_header(::Rack::RACK_REQUEST_COOKIE_HASH) { |key| set_header(key, {}) }.replace(parsed)
+        set_header(::Rack::RACK_REQUEST_COOKIE_STRING, header)
+      end
+
+      super
+    end
+
     prepend Module.new {
       def commit_cookie_jar!
         cookie_jar.commit!
@@ -441,7 +463,7 @@ module ActionDispatch
           next if @upgraded_cookies.include?(name) && request.session_options[:skip]
 
           if write_cookie?(value)
-            response.set_cookie(name, value)
+            set_cookie(response, name, value)
           end
         end
 
@@ -457,8 +479,21 @@ module ActionDispatch
           ::Rack::Utils.escape(string)
         end
 
+        # Same as Rack::Response::Helpers#set_cookie, but escapes the value in C,
+        # which only treats "*" and "~" differently. Rack 2 has no method for the line.
+        def set_cookie(response, name, options)
+          value = options[:value]
+
+          if String === value && value.ascii_only? && !value.match?(/[*~]/) && ::Rack::Utils.respond_to?(:set_cookie_header)
+            line = ::Rack::Utils.set_cookie_header(name, options.merge(value: ""))
+            response.add_header(::Rack::SET_COOKIE, line.insert(line.index("=") + 1, CGI.escape(value)))
+          else
+            response.set_cookie(name, options)
+          end
+        end
+
         def write_cookie?(cookie)
-          request.ssl? || !cookie[:secure] || always_write_cookie || request.host.end_with?(".onion")
+          !cookie[:secure] || request.ssl? || always_write_cookie || request.host.end_with?(".onion")
         end
 
         def handle_options(options)
@@ -637,6 +672,17 @@ module ActionDispatch
         end
     end
 
+    # Returns the verifier or encryptor built by the block for requests with the
+    # same +config+. Building one takes longer than decoding a cookie with it.
+    def self.message_codec(*config) # :nodoc:
+      codecs = ActiveSupport::Ractors.store_if_absent(:action_dispatch_cookies_message_codecs) { Concurrent::Map.new }
+      codecs.fetch(config) do
+        # Guard against unbounded growth, e.g. with a secret per tenant.
+        codecs.clear if codecs.size >= 100
+        codecs[config] = yield
+      end
+    end
+
     class SignedKeyRotatingCookieJar < AbstractCookieJar # :nodoc:
       include SerializedCookieJars
 
@@ -646,14 +692,18 @@ module ActionDispatch
         def verifier
           @verifier ||= begin
             secret = request.key_generator.generate_key(request.signed_cookie_salt)
-            verifier = ActiveSupport::MessageVerifier.new(secret, digest: signed_cookie_digest, serializer: SERIALIZER)
+            rotations = request.cookies_rotations.signed
 
-            request.cookies_rotations.signed.each do |(*secrets)|
-              options = secrets.extract_options!
-              verifier.rotate(*secrets, serializer: SERIALIZER, **options)
+            Cookies.message_codec(:signed, secret, signed_cookie_digest, rotations) do
+              verifier = ActiveSupport::MessageVerifier.new(secret, digest: signed_cookie_digest, serializer: SERIALIZER)
+
+              rotations.each do |(*secrets)|
+                options = secrets.extract_options!
+                verifier.rotate(*secrets, serializer: SERIALIZER, **options)
+              end
+
+              verifier
             end
-
-            verifier
           end
         end
 
@@ -677,7 +727,7 @@ module ActionDispatch
         # Built on first use: reading a cookie the request doesn't have never
         # needs it.
         def encryptor
-          @encryptor ||= begin
+          @encryptor ||= Cookies.message_codec(:encrypted, *encryptor_config) do
             if request.use_authenticated_cookie_encryption
               key_len = ActiveSupport::MessageEncryptor.key_len(encrypted_cookie_cipher)
               secret = request.key_generator.generate_key(request.authenticated_encrypted_cookie_salt, key_len)
@@ -709,6 +759,18 @@ module ActionDispatch
 
             encryptor
           end
+        end
+
+        # Everything the encryptor depends on. The generated key stands for the
+        # secret of the key generator, which may depend on the request.
+        def encryptor_config
+          salt = request.use_authenticated_cookie_encryption ? request.authenticated_encrypted_cookie_salt : request.encrypted_cookie_salt
+
+          [
+            request.key_generator.generate_key(salt), request.use_authenticated_cookie_encryption,
+            request.authenticated_encrypted_cookie_salt, request.encrypted_cookie_salt, request.encrypted_signed_cookie_salt,
+            request.secret_key_base, encrypted_cookie_cipher, digest, request.cookies_rotations.encrypted
+          ]
         end
 
         def parse(name, encrypted_message, purpose: nil)

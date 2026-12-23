@@ -1069,6 +1069,24 @@ class PerFormTokensControllerTest < ActionController::TestCase
     end
   end
 
+  def test_global_csrf_token_is_computed_once_per_real_token
+    get :index
+
+    2.times do
+      expected = OpenSSL::HMAC.digest("SHA256", @controller.send(:real_csrf_token), "!real_csrf_token")
+      assert_equal expected, @controller.send(:global_csrf_token)
+      assert_not_same @controller.send(:global_csrf_token), @controller.send(:global_csrf_token)
+
+      assert_called(@controller, :csrf_token_hmac, times: 0) do
+        @controller.send(:global_csrf_token)
+        @controller.send(:form_authenticity_token)
+      end
+
+      assert_not_includes @controller.view_assigns, "_global_csrf_token"
+      @controller.reset_csrf_token(@request)
+    end
+  end
+
   def test_csrf_token_hmac_keying_that_fails_does_not_keep_the_previous_key
     get :index
     @controller.reset_csrf_token(@request)
@@ -1744,6 +1762,11 @@ end
 class HeaderOnlyProtectionController < ActionController::Base
   include RequestForgeryProtectionActions
   protect_from_forgery using: :header_only, with: :exception
+
+  def custom_vary
+    response.headers["Vary"] = params[:vary]
+    head :ok
+  end
 end
 
 class HeaderOrLegacyTokenProtectionController < ActionController::Base
@@ -1823,6 +1846,20 @@ class HeaderOnlyProtectionControllerTest < ActionController::TestCase
 
     vary_values = response.headers["Vary"].split(",").map(&:strip)
     assert_includes vary_values, "Sec-Fetch-Site"
+  end
+
+  test "appends Sec-Fetch-Site to the Vary header set by the action" do
+    @request.set_header "HTTP_SEC_FETCH_SITE", "same-origin"
+    {
+      "Accept, Origin" => "Accept, Origin, Sec-Fetch-Site",
+      " accept ,, Origin " => "accept, Origin, Sec-Fetch-Site",
+      "Accept,Origin" => "Accept, Origin, Sec-Fetch-Site",
+      "Accept, Sec-Fetch-Site" => "Accept, Sec-Fetch-Site",
+      "Accept, X-Sec-Fetch-Site" => "Accept, X-Sec-Fetch-Site, Sec-Fetch-Site",
+    }.each do |vary, expected|
+      get :custom_vary, params: { vary: vary }
+      assert_equal expected, response.headers["Vary"], vary
+    end
   end
 
   test "does not duplicate Sec-Fetch-Site in Vary header" do

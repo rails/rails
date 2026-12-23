@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "ipaddr"
+require "concurrent/map"
 
 module ActionDispatch
   # # Action Dispatch RemoteIp
@@ -109,6 +110,34 @@ module ActionDispatch
           end
       end
 
+      # Returns the IPAddr of a single address, or a false value if it isn't one.
+      # Parsing takes longer than the rest of GetIp, and most requests come from few
+      # distinct addresses, like those of proxies, so the results are kept.
+      def self.address(raw_ip) # :nodoc:
+        # A client can send anything, so don't keep what is too long for an address.
+        return parse_address(raw_ip) if raw_ip.nil? || raw_ip.bytesize > 64
+
+        addresses = ActiveSupport::Ractors.store_if_absent(:action_dispatch_remote_ip_addresses) { Concurrent::Map.new }
+        addresses.fetch(raw_ip) do
+          addresses.clear if addresses.size >= 1000
+          addresses[raw_ip] = parse_address(raw_ip)
+        end
+      end
+
+      def self.parse_address(raw_ip)
+        ip = IPAddr.new(raw_ip)
+        # We want to make sure nobody is sneaking a netmask in, which can only be
+        # given after a slash.
+        if raw_ip.include?("/")
+          range = ip.to_range
+          return false unless range.begin == range.end
+        end
+        ip.freeze
+      rescue ArgumentError
+        false
+      end
+      private_class_method :parse_address
+
       #: (ActionDispatch::Request, boolish, Enumerable[IPAddr | Regexp]) -> void
       def initialize(req, check_ip, proxies)
         @req      = req
@@ -135,6 +164,11 @@ module ActionDispatch
       # list of IPs, remove known and trusted proxies, and then take the last address
       # left, which was presumably set by one of those proxies.
       def calculate_ip
+        # Without forwarding headers, a valid REMOTE_ADDR is the only candidate.
+        if !@req.client_ip && !@req.x_forwarded_for && !@req.forwarded_for && GetIp.address(@req.remote_addr)
+          return @req.remote_addr.dup
+        end
+
         # Set by the Rack web server, this is a single value.
         remote_addr = sanitize_ips(ips_from(@req.remote_addr)).last
 
@@ -214,22 +248,8 @@ module ActionDispatch
       end
 
       def sanitize_ips(ips) # :doc:
-        ips.select! do |ip|
-          # Only return IPs that are valid according to the IPAddr#new method.
-          addr = IPAddr.new(ip)
-          # We want to make sure nobody is sneaking a netmask in, which can only be
-          # given after a slash.
-          if ip.include?("/")
-            range = addr.to_range
-            next false unless range.begin == range.end
-          end
-          # Keep the parsed address for #first_non_proxy, by identity since the
-          # same strings are checked there.
-          (@parsed_ips ||= {}.compare_by_identity)[ip] = addr
-          true
-        rescue ArgumentError
-          nil
-        end
+        # Only return IPs that are valid according to the IPAddr#new method.
+        ips.select! { |ip| GetIp.address(ip) }
         ips
       end
 
@@ -237,7 +257,7 @@ module ActionDispatch
         ips.find do |raw_ip|
           return unless raw_ip
 
-          ip = @parsed_ips&.[](raw_ip) || IPAddr.new(raw_ip)
+          ip = GetIp.address(raw_ip) || IPAddr.new(raw_ip)
           @proxies.none? do |proxy|
             if proxy.is_a?(IPAddr)
               proxy.include?(ip)

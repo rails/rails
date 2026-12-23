@@ -35,12 +35,15 @@ module ActionDispatch
       end
 
       def parameter_filtered_location
+        # Without a query there are no parameters to filter.
+        return location.dup if URL::PLAIN_HTTP_URL.match?(location)
+
         uri = URI.parse(location)
         unless uri.query.nil? || uri.query.empty?
           uri.query = FilterParameters.filter_query_string(uri.query, request.parameter_filter)
         end
         uri.to_s
-      rescue URI::Error
+      rescue ArgumentError, URI::Error
         FILTERED
       end
     end

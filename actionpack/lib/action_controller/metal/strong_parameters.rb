@@ -1418,7 +1418,7 @@ module ActionController
       ].freeze
 
       def permitted_scalar?(value)
-        PERMITTED_SCALAR_TYPES.any? { |type| value.is_a?(type) }
+        String === value || PERMITTED_SCALAR_TYPES.any? { |type| value.is_a?(type) }
       end
 
       # Adds existing keys to the params if their values are scalar.
@@ -1434,8 +1434,9 @@ module ActionController
       def permitted_scalar_filter(params, permitted_key, multi_parameter_keys)
         permitted_key = permitted_key.to_s
 
-        if has_key?(permitted_key) && permitted_scalar?(self[permitted_key])
-          params[permitted_key] = self[permitted_key]
+        if @parameters.key?(permitted_key)
+          value = self[permitted_key]
+          params[permitted_key] = value if permitted_scalar?(value)
         end
 
         multi_parameter_keys.each do |key|

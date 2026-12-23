@@ -228,8 +228,10 @@ module ActionController
 
       def _set_vary_header
         if request.should_apply_vary_header?
-          vary_headers = response.headers["Vary"].to_s.split(",").map(&:strip).reject(&:blank?)
+          existing = response.headers["Vary"].to_s
+          return response.headers["Vary"] = request.vary_headers.join(", ") if existing.empty?
 
+          vary_headers = existing.split(",").map(&:strip).reject(&:blank?)
           unless vary_headers.include?("*")
             request.vary_headers.each do |header|
               vary_headers << header unless vary_headers.any? { |existing| existing.casecmp?(header) }

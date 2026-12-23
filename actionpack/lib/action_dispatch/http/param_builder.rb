@@ -139,9 +139,11 @@ module ActionDispatch
             params[k] << store_nested_param(make_params, child_key, v, depth + 1)
           end
         else
-          params[k] ||= make_params
-          raise ParameterTypeError, "expected Hash (got #{params[k].class.name}) for param `#{k}'" unless params_hash_type?(params[k])
-          params[k] = store_nested_param(params[k], after, v, depth + 1)
+          child = (params[k] ||= make_params)
+          raise ParameterTypeError, "expected Hash (got #{child.class.name}) for param `#{k}'" unless params_hash_type?(child)
+          nested = store_nested_param(child, after, v, depth + 1)
+          # Most often the child itself, filled in place.
+          params[k] = nested unless nested.equal?(child)
         end
 
         params

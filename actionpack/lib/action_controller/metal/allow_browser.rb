@@ -2,6 +2,7 @@
 
 require "active_support/core_ext/hash/indifferent_access"
 require "active_support/ractors"
+require "concurrent/map"
 
 module ActionController # :nodoc:
   module AllowBrowser
@@ -89,11 +90,25 @@ module ActionController # :nodoc:
           @request, @versions = request, versions
         end
 
+        # Parsing a user agent takes much of the time of a small request, while
+        # most requests come from few distinct ones, so keep the answers. Longer
+        # user agents than browsers send are left out to bound the memory used.
         def blocked?
-          user_agent_version_reported? && unsupported_browser?
+          user_agent = request.user_agent
+          return outdated? if user_agent.to_s.bytesize > 512
+
+          answers = ActiveSupport::Ractors.store_if_absent(:action_controller_blocked_browsers) { Concurrent::Map.new }
+          answers.fetch([versions, user_agent]) do |key|
+            answers.clear if answers.size >= 500
+            answers[key] = outdated?
+          end
         end
 
         private
+          def outdated?
+            user_agent_version_reported? && unsupported_browser?
+          end
+
           def parsed_user_agent
             @parsed_user_agent ||= UserAgent.parse(request.user_agent)
           end

@@ -171,6 +171,58 @@ class CookiesMiddlewareTest < ActiveSupport::TestCase
   end
 end
 
+class CookieCodingTest < ActiveSupport::TestCase
+  PARTS = ["a", "Z", "0", "f", "%", "+", "*", "~", ";", "; ", ";  ", ",", "=", " ", "/", "-", "%2", "%25", "%2B", "%7e", "%C3%A9", "%FF"].freeze
+
+  test "cookie headers are parsed as Rack parses them" do
+    random_strings(500).push("", "a", "=1", "a=1; a=2", "a=\xFF%41", "a=\u00E9%41").each do |header|
+      [header.b, (header if header.ascii_only?)].compact.each do |header|
+        request = ActionDispatch::Request.new(Rack::MockRequest.env_for("/", "HTTP_COOKIE" => header))
+
+        assert_equal with_encodings(Rack::Utils.parse_cookies_header(header)), with_encodings(request.cookies), header.inspect
+        assert_same request.cookies, Rack::Request.new(request.env).cookies
+      end
+    end
+  end
+
+  test "a changed cookie header is parsed again" do
+    request = ActionDispatch::Request.new(Rack::MockRequest.env_for("/", "HTTP_COOKIE" => "a=1"))
+    cookies = request.cookies
+    assert_equal({ "a" => "1" }, cookies)
+
+    request.set_header("HTTP_COOKIE", "b=2")
+    assert_equal({ "b" => "2" }, request.cookies)
+    assert_same cookies, request.cookies
+  end
+
+  test "Set-Cookie headers are written as Rack writes them" do
+    attributes = { path: "/", domain: "example.com", secure: true, httponly: true, same_site: :lax, expires: Time.utc(2030, 1, 1) }
+
+    random_strings(500).push("", 1, "a\nb", "a\\0b", "\u00E9", ["a", "b*"]).each do |value|
+      request = ActionDispatch::Request.new(Rack::MockRequest.env_for("https://example.com"))
+      request.cookie_jar["a"] = { value: value, **attributes }
+      request.cookie_jar["b"] = { value: value, path: "/b" }
+      actual = Rack::Response.new
+      request.cookie_jar.write(actual)
+
+      expected = Rack::Response.new
+      expected.set_cookie("a", { value: value, **attributes })
+      expected.set_cookie("b", { value: value, path: "/b" })
+      assert_equal expected.headers, actual.headers, value.inspect
+    end
+  end
+
+  private
+    def random_strings(count)
+      random = Random.new(42)
+      Array.new(count) { Array.new(random.rand(1..20)) { PARTS.sample(random: random) }.join }
+    end
+
+    def with_encodings(cookies)
+      cookies.map { |name, value| [name, name.encoding, value, value&.encoding] }
+    end
+end
+
 class CookiesTest < ActionController::TestCase
   include CookieAssertions
 
@@ -230,6 +282,11 @@ class CookiesTest < ActionController::TestCase
 
     def authenticate_with_http_only
       cookies["user_name"] = { value: "david", httponly: true }
+      head :ok
+    end
+
+    def set_cookie_with_brackets
+      cookies["user[id]"] = "1"
       head :ok
     end
 
@@ -604,6 +661,17 @@ class CookiesTest < ActionController::TestCase
     assert_equal({ "user_name" => "david" }, @response.cookies)
   end
 
+  def test_setting_cookie_with_a_name_that_rack_escapes
+    begin
+      header = Rack::Utils.set_cookie_header("user[id]", "1")
+    rescue ArgumentError, NoMethodError
+      skip "This version of Rack doesn't escape the names of cookies"
+    end
+
+    get :set_cookie_with_brackets
+    assert_set_cookie_header "#{header}; path=/; SameSite=Lax"
+  end
+
   def test_setting_cookie_with_secure
     @request.env["HTTPS"] = "on"
     get :authenticate_with_secure
@@ -905,6 +973,74 @@ class CookiesTest < ActionController::TestCase
     assert_not_equal "bar", controller_cookies[:foo]
     assert_nil controller_cookies.signed[:foo]
     assert_equal "bar", controller_cookies.encrypted[:foo]
+  end
+
+  def test_encrypted_cookie_is_not_read_under_another_name
+    @request.env["action_dispatch.use_cookies_with_metadata"] = true
+    get :set_encrypted_cookie
+    message = ::Rack::Utils.escape(@response.cookies["foo"])
+
+    @request.headers["Cookie"] = "foo=#{message}; bar=#{message}"
+    get :get_encrypted_cookie
+    assert_equal "bar", controller_cookies.encrypted[:foo]
+    assert_nil controller_cookies.encrypted[:bar]
+  end
+
+  def test_signed_and_encrypted_cookies_follow_the_secrets_of_the_request
+    get :set_encrypted_cookie
+    @controller.send(:cookies).signed[:baz] = "qux"
+    encrypted, signed = @response.cookies["foo"], controller_cookies[:baz]
+    @request.headers["Cookie"] = "foo=#{::Rack::Utils.escape encrypted}; baz=#{::Rack::Utils.escape signed}"
+
+    key_generator = @request.env["action_dispatch.key_generator"]
+    @request.env["action_dispatch.key_generator"] = ActiveSupport::KeyGenerator.new("another tenant's secret", iterations: 2)
+    get :get_encrypted_cookie
+    assert_nil controller_cookies.encrypted[:foo]
+    assert_nil controller_cookies.signed[:baz]
+
+    @request.env["action_dispatch.key_generator"] = key_generator
+    get :get_encrypted_cookie
+    assert_equal "bar", controller_cookies.encrypted[:foo]
+    assert_equal "qux", controller_cookies.signed[:baz]
+  end
+
+  def test_signed_and_encrypted_cookies_follow_rotations_added_later
+    get :set_encrypted_cookie
+    secret = "b3c631c314c0bbca50c1b2843150fe33"
+    old_signed = ActiveSupport::MessageVerifier.new(secret, digest: "SHA1", serializer: Marshal).generate("qux")
+    @request.headers["Cookie"] = "baz=#{::Rack::Utils.escape old_signed}"
+    get :get_encrypted_cookie
+    assert_nil controller_cookies.signed[:baz]
+
+    cookies_rotations.rotate :signed, secret, digest: "SHA1"
+    get :get_encrypted_cookie
+    assert_equal "qux", controller_cookies.signed[:baz]
+  end
+
+  def test_a_limited_number_of_verifiers_and_encryptors_is_shared
+    201.times do |i|
+      assert_equal i, ActionDispatch::Cookies.message_codec(:signed, "secret #{i}") { i }
+    end
+
+    codecs = ActiveSupport::Ractors.store_if_absent(:action_dispatch_cookies_message_codecs) { Concurrent::Map.new }
+    assert_operator codecs.size, :<=, 100
+  end
+
+  def test_threads_share_verifiers_and_encryptors
+    key_generator = ActiveSupport::KeyGenerator.new(SECRET_KEY_BASE, iterations: 2)
+
+    cookies = Array.new(8) do |i|
+      Thread.new do
+        Array.new(50) do |j|
+          jar = ActionDispatch::Request.new(@request.env.merge("action_dispatch.key_generator" => key_generator)).cookie_jar
+          jar.encrypted[:foo] = "bar #{i} #{j}"
+          jar.signed[:baz] = "qux #{i} #{j}"
+          [jar.encrypted[:foo], jar.signed[:baz]] == ["bar #{i} #{j}", "qux #{i} #{j}"]
+        end
+      end
+    end.flat_map(&:value)
+
+    assert cookies.all?
   end
 
   def test_encrypted_cookie_using_marshal_serializer

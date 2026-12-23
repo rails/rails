@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "concurrent/map"
-require "uri"
 require "active_support/parameter_filter"
 
 module ActionDispatch
@@ -37,14 +36,9 @@ module ActionDispatch
         end
 
         def filter_query_string(query_string, parameter_filter) # :nodoc:
-          query_string.split(/([&;])/).map do |part|
-            if part.include?("=")
-              key, value = part.split("=", 2)
-              "#{key}=#{filter_query_value(key, value, parameter_filter)}"
-            else
-              part
-            end
-          end.join("")
+          query_string.gsub(/(?<![^&;])([^&;=]*)=\K[^&;]*/) do |value|
+            filter_query_value($1, value, parameter_filter)
+          end
         end
 
         private
@@ -57,7 +51,7 @@ module ActionDispatch
           end
 
           def decoded_query_key(key)
-            decoded_key = URI.decode_www_form_component(key)
+            decoded_key = QueryParser.unescape(key)
             decoded_key if decoded_key.valid_encoding?
           rescue ArgumentError
             nil

@@ -844,6 +844,19 @@ class RedirectTest < ActionController::TestCase
     end
   end
 
+  def test_hosts_of_redirect_urls
+    @controller.request = @request
+
+    ["http://test.host", "https://test.host/", "http://test.host/a@b//c:d%20", "http://test.host:80/?a#b", "http://user@test.host/", "//test.host/"].each do |url|
+      assert @controller.send(:_url_host_allowed?, url), "#{url} is on another host"
+    end
+
+    ["http://test.host.example.com/", "http://example.com/test.host", "http://test.host@example.com/", "http://example.com\\@test.host/",
+     "http://test.host%2eexample.com/", "http://example.com\nhttp://test.host/", "http:///test.host", "http://test.host/\xFF"].each do |url|
+      assert_not @controller.send(:_url_host_allowed?, url), "#{url.inspect} is on the same host"
+    end
+  end
+
   def test_redirect_to_external_with_action_on_open_redirect_log
     with_action_on_open_redirect(:log) do
       with_logger do |logger|
