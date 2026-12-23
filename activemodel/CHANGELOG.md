@@ -1,3 +1,9 @@
+*   Add `param_to_key` and `key_to_param` to `ActiveModel::Conversion`.
+    The methods convert between param strings and key arrays using each class's
+    `param_delimiter`. `Conversion#to_param` now calls `key_to_param`.
+
+    *Andrei Makarov*, *Andrii Furmanets*
+
 *   Fix `accessed_fields` missing attributes that were read as `nil`.
 
     ```ruby
