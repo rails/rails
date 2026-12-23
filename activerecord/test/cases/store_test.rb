@@ -527,4 +527,128 @@ class StoreTest < ActiveRecord::TestCase
     assert_equal ["Coffee", "Tea"], user.saved_change_to_favorite_drink
     assert_equal "Coffee", user.favorite_drink_before_last_save
   end
+
+  test "normalizes applies to a store accessor" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    user = model.new(homepage: "  37SIGNALS.COM \n")
+
+    assert_equal "37signals.com", user.homepage
+    assert_equal({ "homepage" => "37signals.com" }, user.settings)
+  end
+
+  test "normalizes is not applied to a store accessor read from the database" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    @john.update!(homepage: "  37SIGNALS.COM \n")
+
+    assert_equal "  37SIGNALS.COM \n", model.find(@john.id).homepage
+  end
+
+  test "normalizing a store accessor does not give it an attribute" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    assert_not_includes model.attribute_names, "homepage"
+    assert_not model.has_attribute?(:homepage)
+    assert_not_includes model.new.as_json.keys, "homepage"
+  end
+
+  test "an accessor on a singleton class" do
+    user = Admin::User.new
+    user.singleton_class.store_accessor :settings, :scratch
+    user.scratch = "value"
+
+    assert_equal "value", user.scratch
+  end
+
+  test "normalizing an accessor named after a column raises" do
+    error = assert_raises ActiveRecord::ConfigurationError do
+      Class.new(Admin::User) do
+        store_accessor :settings, :name
+        normalizes :name, with: ->(name) { name.strip }
+      end.new
+    end
+
+    assert_match(/`normalizes :name`/, error.message)
+  end
+
+  test "an accessor named after a method Active Record defines raises" do
+    assert_raises ActiveRecord::DangerousAttributeError do
+      Class.new(Admin::User) { store_accessor :settings, :save }
+    end
+  end
+
+  test "normalize_value_for returns the normalized value of a store accessor" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    assert_equal "37signals.com", model.normalize_value_for(:homepage, "  37SIGNALS.COM \n")
+  end
+
+  test "normalizes declared before the accessor it names raises" do
+    error = assert_raises ArgumentError do
+      Class.new(Admin::User) do
+        normalizes :favorite_drink, with: ->(drink) { drink.strip.downcase }
+        store_accessor :settings, :favorite_drink
+      end
+    end
+
+    assert_match(/Declare `normalizes :favorite_drink`/, error.message)
+  end
+
+  test "normalizes composes and takes apply_to_nil for a store accessor" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.to_s.strip }
+      normalizes :homepage, with: ->(homepage) { homepage.upcase }
+      normalizes :favorite_food, with: ->(food) { food || "anything" }, apply_to_nil: true
+    end
+
+    user = model.new(homepage: "  37signals.com ", favorite_food: nil)
+
+    assert_equal "37SIGNALS.COM", user.homepage
+    assert_equal "anything", user.favorite_food
+  end
+
+  test "normalizes applies to a store accessor renamed by prefix" do
+    model = Class.new(Admin::User) do
+      normalizes :parent_name, with: ->(name) { name.strip.downcase }
+    end
+
+    assert_equal "quinn", model.new(parent_name: "  QUINN \n").parent_name
+  end
+
+  test "normalizing a store accessor leaves a column of the same model alone" do
+    model = Class.new(Admin::User) do
+      normalizes :name, with: ->(name) { name.strip.upcase }
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    user = model.new(name: "  john doe ", homepage: "  37SIGNALS.COM \n")
+
+    assert_equal "JOHN DOE", user.name
+    assert_equal "37signals.com", user.homepage
+    assert_includes model.attribute_names, "name"
+    assert_not_includes model.attribute_names, "homepage"
+  end
+
+  test "dirty tracking of a normalized store accessor" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    @john.update!(homepage: "37signals.com")
+    user = model.find(@john.id)
+    user.homepage = "  BASECAMP.COM \n"
+
+    assert_predicate user, :homepage_changed?
+    assert_equal ["37signals.com", "basecamp.com"], user.homepage_change
+    assert_equal "37signals.com", user.homepage_was
+  end
 end

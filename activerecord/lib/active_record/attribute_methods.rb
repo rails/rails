@@ -274,6 +274,17 @@ module ActiveRecord
         super
       end
 
+      def apply_pending_attribute_modifications(attributes) # :nodoc:
+        # Checked before `super`, where `attributes` still holds the table's columns alone: a
+        # declaration a key shadows is written next to it, while a column it shadows is not.
+        registered_accessor_types.each_key do |name|
+          if attributes.key?(name) && normalized_attributes.include?(name.to_sym)
+            raise ConfigurationError, "`normalizes :#{name}` in #{self} applies to the accessor of that name, not the #{name} column it shadows. Rename one of them."
+          end
+        end
+        super
+      end
+
       # Raises an ActiveRecord::DangerousAttributeError exception when an
       # \Active \Record method is defined in the model, otherwise `false`.
       #

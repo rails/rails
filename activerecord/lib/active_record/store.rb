@@ -136,6 +136,22 @@ module ActiveRecord
   #
   # The generated methods keep the accessor's own name, dirty tracking included:
   # `volume_adjustment_changed?`, not `volumeAdjustment_changed?`.
+  #
+  # Normalizing store keys
+  # ----------------------
+  #
+  # A key takes `normalizes`, applied when the accessor is written:
+  #
+  # ```ruby
+  # class User < ActiveRecord::Base
+  #   store :settings, accessors: [:email]
+  #
+  #   normalizes :email, with: ->(email) { email.strip.downcase }
+  # end
+  #
+  # user = User.new(email: " CRUISE-CONTROL@EXAMPLE.COM\n")
+  # user.email # => "cruise-control@example.com"
+  # ```
   module Store
     extend ActiveSupport::Concern
 
@@ -187,13 +203,16 @@ module ActiveRecord
           mod
         end
 
+        names = []
+
         mod.module_eval do
           keys.each do |key|
             accessor_key = "#{accessor_prefix}#{key}#{accessor_suffix}"
             key = key_transform.call(key.to_s) if key_transform
+            names << accessor_key
 
             define_method("#{accessor_key}=") do |value|
-              write_store_attribute(store_attribute, key, value)
+              write_store_attribute(store_attribute, key, self.class.type_for_accessor(accessor_key).cast(value))
             end
 
             define_method(accessor_key) do
@@ -244,6 +263,11 @@ module ActiveRecord
               accessor.get(prev_store, key)
             end
           end
+        end
+
+        unless singleton_class?
+          # A key has no attribute of its own, so a `normalizes` for it rides on this.
+          register_accessor_types(names.index_with { ActiveModel::Type.default_value })
         end
 
         # assign new store attribute and create new hash to ensure that each class in the hierarchy

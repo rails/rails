@@ -348,6 +348,39 @@ class JsonAttributeTest < ActiveRecord::TestCase
     assert_equal [1, 2], klass.find(model.id).read_attribute(:payload)
   end
 
+  # The other order is rejected as it is declared, by the check that a normalization names an
+  # accessor the model already has.
+  def test_normalizes_rejects_a_delegated_key_that_shadows_a_column
+    error = assert_raises(ActiveRecord::ConfigurationError) do
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "json_data_type"
+        attribute :settings, :json
+
+        has_delegated_json :settings, payload: :string
+        normalizes :payload, with: -> payload { payload.strip }
+      end.new
+    end
+
+    assert_match(/`normalizes :payload`/, error.message)
+  end
+
+  def test_normalizes_allows_a_delegated_key_that_shadows_an_attribute_the_model_declares
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      attribute :nickname, :integer
+
+      has_delegated_json :settings, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
+    end
+
+    record = model.new
+    record.nickname = 5
+
+    assert_equal "5", record.nickname
+    assert_equal "5", model.normalize_value_for(:nickname, 5)
+  end
+
   private
     def assert_encryption_rejected
       parent = Class.new(ActiveRecord::Base) do
