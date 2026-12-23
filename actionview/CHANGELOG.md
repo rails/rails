@@ -1,3 +1,21 @@
+*   Render non-boolean values of HTML boolean attributes as is.
+
+    Previously, any truthy value of a boolean attribute other than `hidden` was
+    replaced with the attribute's name. Now only `true` is, and other truthy
+    values are rendered like those of any other attribute. `false` and `nil`
+    still omit the attribute.
+
+    ```ruby
+    tag.div(multiple: "custom")
+    # Before: <div multiple="multiple"></div>
+    # After:  <div multiple="custom"></div>
+
+    tag.div(multiple: true)
+    # => <div multiple="multiple"></div>
+    ```
+
+    *Alex Gusev*
+
 *   Introduce `label_text` form helper
 
     Generate the text-only label contents for a field:
