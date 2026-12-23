@@ -109,6 +109,13 @@ module ActiveRecord
         loaded!
       end
 
+      # Sets the target the preloader found, and the stale state it was found by.
+      def preloaded(target, stale_state) # :nodoc:
+        @target = target
+        @loaded = true
+        @stale_state = stale_state
+      end
+
       def scope(routes = nil)
         if disable_joins
           DisableJoinsAssociationScope.create.scope(self, routes)

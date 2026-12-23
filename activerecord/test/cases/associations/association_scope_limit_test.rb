@@ -31,6 +31,8 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     self.inheritance_column = nil
 
     has_many :first_comments, -> { order(:id).limit(1) }, class_name: "Comment", foreign_key: :post_id
+    has_many :first_comments_per_post, -> { order(:id).limit(1) }, class_name: "Comment", foreign_key: :post_id,
+      limits_per_record: true
   end
 
   class ThroughSourceAuthor < ActiveRecord::Base
@@ -41,6 +43,8 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       through: :source_posts, source: :first_comments, limits_per_record: true
     has_many :plain_late_first_comments, -> { where.not(body: "Thank you for the welcome") },
       through: :source_posts, source: :first_comments
+    has_many :late_first_comments_per_post, -> { where.not(body: "Thank you for the welcome") },
+      through: :source_posts, source: :first_comments_per_post
   end
 
   # A model that does not read every column of its table projects the ones it
@@ -216,13 +220,12 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     # between, which that query does not load, and applying it per record of
     # the owners would pick the source records before the scope filtered them.
     def test_preload_a_through_association_whose_scope_filters_the_source
-      applied = ThroughSourceAuthor.preload(:late_first_comments).order(:id)
-        .map { |author| author.late_first_comments.map(&:id).sort }
-      ignored = ThroughSourceAuthor.preload(:plain_late_first_comments).order(:id)
-        .map { |author| author.plain_late_first_comments.map(&:id).sort }
+      ignored, *applied = [:plain_late_first_comments, :late_first_comments, :late_first_comments_per_post].map do |name|
+        ThroughSourceAuthor.preload(name).order(:id).map { |author| author.public_send(name).map(&:id).sort }
+      end
 
       assert_predicate ignored.flatten, :any?
-      assert_equal ignored, applied
+      assert_equal [ignored, ignored], applied
     end
 
     def test_eager_load_falls_back_for_a_limit_on_a_through_association

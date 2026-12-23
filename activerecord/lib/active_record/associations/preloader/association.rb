@@ -290,7 +290,7 @@ module ActiveRecord
 
         def initialize(klass, owners, reflection, preload_scope, reflection_scope, associate_by_default)
           @klass         = klass
-          @owners        = owners.uniq(&:__id__)
+          @owners        = owners
           @reflection    = reflection
           @preload_scope = preload_scope
           @reflection_scope = reflection_scope
@@ -326,24 +326,21 @@ module ActiveRecord
           return self if run?
           @run = true
 
-          records = records_by_owner
-
-          owners.each do |owner|
-            associate_records_to_owner(owner, records[owner] || [])
-          end if @associate
+          associate_records_to_owners if @associate
 
           self
         end
 
         def records_by_owner
-          load_records unless defined?(@records_by_owner)
-
-          @records_by_owner
+          # owners can be duplicated when a relation has a collection association join
+          # #compare_by_identity makes such owners different hash keys
+          @records_by_owner ||= records_by_key.each_with_object({}.compare_by_identity) do |(key, records), result|
+            owners_by_key[key].each { |owner| result[owner] = records }
+          end
         end
 
         def preloaded_records
           load_records unless defined?(@preloaded_records)
-
           @preloaded_records
         end
 
@@ -362,11 +359,17 @@ module ActiveRecord
 
         def owners_by_key
           @owners_by_key ||= begin
+            column = origin_key_column
             route = association_route
             owners.each_with_object({}) do |owner, result|
-              next unless route.origin_reference_complete?(owner)
-
-              (result[origin_key_value(owner)] ||= []) << owner
+              if column
+                key = owner._read_attribute(column)
+                next if key.nil?
+              else
+                next unless route.origin_reference_complete?(owner)
+                key = origin_key_value(owner)
+              end
+              (result[key] ||= []) << owner
             end
           end
         end
@@ -388,8 +391,9 @@ module ActiveRecord
           @associate = false if @limits_per_record
         end
 
+        # An association is loaded only once it's been built.
         def loaded?(owner)
-          @reuse_loaded_target && owner.association(reflection.name).loaded?
+          @reuse_loaded_target && owner.association_cached?(reflection.name) && owner.association(reflection.name).loaded?
         end
 
         def target_for(owner)
@@ -409,30 +413,25 @@ module ActiveRecord
           end
         end
 
+        # The owners of a key all get the same records, and there are usually
+        # fewer keys than owners.
         def load_records(raw_records = nil)
-          # owners can be duplicated when a relation has a collection association join
-          # #compare_by_identity makes such owners different hash keys
-          @records_by_owner = {}.compare_by_identity
+          @records_by_key = {}
           raw_records ||= loader_query.records_for([self])
           @preloaded_records = raw_records.select do |record|
-            assignments = false
+            key = destination_key_value(record)
 
-            owners_by_key[destination_key_value(record)]&.each do |owner|
-              entries = (@records_by_owner[owner] ||= [])
-
-              if reflection.collection? || entries.empty?
-                entries << record
-                assignments = true
-              end
+            if records = @records_by_key[key]
+              records << record if reflection.collection?
+            elsif owners_by_key.key?(key)
+              @records_by_key[key] = [record]
             end
-
-            assignments
           end
         end
 
         def associate_records_from_unscoped(unscoped_records)
           return if unscoped_records.nil? || unscoped_records.empty?
-          return if !reflection_scope.empty_scope?
+          return if reflection_scoped?
           return if preload_scope && !preload_scope.empty_scope?
           return if reflection.collection?
 
@@ -456,16 +455,68 @@ module ActiveRecord
             @association_route ||= self.class.association_route_for(reflection, model, klass)
           end
 
-          def associate_records_to_owner(owner, records)
-            return if loaded?(owner)
+          def records_by_key
+            load_records unless defined?(@records_by_key)
+            @records_by_key
+          end
 
-            association = owner.association(reflection.name)
+          def associate_records_to_owners
+            records_by_key = self.records_by_key
+            associated = 0
+            owners_by_key.each do |key, owners|
+              records = records_by_key[key] || []
+              owners.each { |owner| associate_records_to_owner(owner, records, key) }
+              associated += owners.size
+            end
+
+            # Owners without a complete key have no records.
+            if associated < owners.size
+              keyed = owners_by_key.each_value.with_object({}.compare_by_identity) do |owners, keyed|
+                owners.each { |owner| keyed[owner] = true }
+              end
+              owners.each do |owner|
+                associate_records_to_owner(owner, []) unless keyed.key?(owner)
+              end
+            end
+          end
+
+          def associate_records_to_owner(owner, records, key = nil)
+            association = owner.association_for(reflection)
+            return if @reuse_loaded_target && association.loaded?
 
             if reflection.collection?
-              not_persisted_records = association.target.reject(&:persisted?)
-              association.target = records + not_persisted_records
+              target = association.target
+              association.target = target.empty? ? records.dup : records + target.reject(&:persisted?)
+            elsif key.is_a?(Integer) && stale_state_is_key?(association)
+              association.preloaded(records.first, key)
             else
               association.target = records.first
+            end
+          end
+
+          # Whether the stale state of the owners' association is the value of
+          # their key, as read by #owners_by_key: then it's not read again. An
+          # Integer key is the owner's own value, though another object.
+          def stale_state_is_key?(association)
+            owner_class = association.owner.class
+            unless owner_class.equal?(@stale_state_owner_class)
+              @stale_state_owner_class = owner_class
+              column = origin_key_column
+              @stale_state_is_key = !column.nil? && association.instance_of?(BelongsToAssociation) &&
+                association.foreign_key.columns == [column]
+            end
+            @stale_state_is_key
+          end
+
+          # The owners' key, when it is a single column that is also the whole
+          # reference, so that an owner has a complete reference if it has a
+          # key, and is matched as it is read.
+          def origin_key_column
+            route = association_route
+            key = route._origin_key
+            if !key.composite? && route._reference_origin_key.columns == key.columns &&
+                route.origin_fixed_values.empty? && match_normalizers.first.nil?
+              key.name
             end
           end
 
@@ -477,10 +528,22 @@ module ActiveRecord
           # Loaded records can be subclasses of klass with their own aliases.
           def destination_key_value(record)
             if record.class.equal?(klass)
-              association_route._destination_key._value_of(record, match_normalizers.last)
+              if column = destination_key_column
+                record._read_attribute(column)
+              else
+                association_route._destination_key._value_of(record, match_normalizers.last)
+              end
             else
               association_route.destination_key.value_of(record, match_normalizers.last)
             end
+          end
+
+          # The column of the key on the associated records, when it's read as is.
+          def destination_key_column
+            return @destination_key_column if defined?(@destination_key_column)
+
+            key = association_route._destination_key
+            @destination_key_column = key.name if !key.composite? && match_normalizers.last.nil?
           end
 
           def match_normalizers
@@ -489,6 +552,10 @@ module ActiveRecord
 
           def reflection_scope
             @reflection_scope ||= self.class.reflection_scope_for(reflection, klass)
+          end
+
+          def reflection_scoped?
+            (@reflection_scope || reflection.has_scope? || klass.finder_needs_type_condition?) && !reflection_scope.empty_scope?
           end
 
           def destination_fixed_values
@@ -504,7 +571,7 @@ module ActiveRecord
               fixed_clause = scope.where_clause - where_clause
             end
 
-            unless reflection_scope.empty_scope?
+            if reflection_scoped?
               scope.merge!(reflection_scope)
               reflection.keep_owner_conditions(scope, Relation::WhereClause.empty, fixed_clause) if fixed_clause
             end

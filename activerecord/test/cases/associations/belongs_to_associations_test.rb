@@ -62,6 +62,16 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
            :developers_projects, :computers, :authors, :author_addresses,
            :essays, :posts, :tags, :taggings, :comments, :sponsors, :members, :nodes, :cpk_books
 
+  def test_preloaded_association_is_stale_after_its_foreign_key_changes
+    comment = Comment.preload(:post).find(comments(:greetings).id)
+    assert_predicate comment.association(:post), :loaded?
+    assert_not_predicate comment.association(:post), :stale_target?
+
+    comment.post_id = posts(:thinking).id
+    assert_predicate comment.association(:post), :stale_target?
+    assert_equal posts(:thinking), comment.post
+  end
+
   def test_belongs_to
     client = Client.find(3)
     first_firm = companies(:first_firm)

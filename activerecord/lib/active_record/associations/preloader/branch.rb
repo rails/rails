@@ -83,10 +83,22 @@ module ActiveRecord
         def grouped_records
           h = {}
           polymorphic_parent = !root? && parent.polymorphic?
+          record_class = reflection = has_class = group = nil
           source_records.each do |record|
-            reflection = record.class._reflect_on_association(association)
-            next if polymorphic_parent && !reflection || !record.association(association).klass
-            (h[reflection] ||= []) << record
+            unless record.class.equal?(record_class)
+              record_class = record.class
+              reflection = record_class._reflect_on_association(association)
+              # Only a polymorphic association can have no class. The others
+              # are built by the loaders, so check they're valid here.
+              has_class = reflection && !reflection.polymorphic?
+              reflection.check_validity! if has_class
+              group = nil
+            end
+            next if polymorphic_parent && !reflection
+            next unless has_class || record.association(association).klass
+
+            group ||= h[reflection] ||= []
+            group << record
           end
           h
         end
@@ -95,7 +107,8 @@ module ActiveRecord
           loader = preloader_for(reflection)
           # An inherited reflection can resolve differently for each owner class,
           # so include the route when grouping those owners into loaders.
-          group_by_route = reflection_records.any? { |record| record.class != reflection.active_record }
+          active_record = reflection.active_record
+          group_by_route = reflection_records.any? { |record| !record.class.equal?(active_record) }
           if reflection.scope && reflection.scope.arity != 0
             reflection_records.map do |record|
               klass = record.association(association).klass
@@ -127,12 +140,14 @@ module ActiveRecord
             end.map do |(rhs_klass, _), records|
               loader.new(rhs_klass, records, reflection, scope, nil, associate_by_default)
             end
-          else
+          elsif reflection.polymorphic?
             reflection_records.group_by do |record|
               record.association(association).klass
             end.map do |rhs_klass, records|
               loader.new(rhs_klass, records, reflection, scope, nil, associate_by_default)
             end
+          else
+            [loader.new(reflection.klass, reflection_records, reflection, scope, nil, associate_by_default)]
           end
         end
 

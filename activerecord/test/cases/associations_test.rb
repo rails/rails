@@ -1134,6 +1134,24 @@ class PreloaderTest < ActiveRecord::TestCase
     assert_equal [comment3], bob.comments_on_posts_mentioning_author
   end
 
+  # An ordered scope sorts the records in the order of their query, which is
+  # also sent when the through records had them eager loaded.
+  def test_preload_ordered_nested_through_association_queries_its_eager_loaded_through_records
+    author = authors(:david)
+    post = author.posts.create!(title: "misc post by bob", body: "hello")
+    blue = tags(:misc)
+    green = Tag.create!(name: "Blue")
+    [blue, green].each { |tag| post.taggings.create!(comment: "first", tag: tag) }
+    blue.update!(name: "Blue")
+    scope = Tag.order(id: :desc)
+
+    assert_queries_count(2) do
+      ActiveRecord::Associations::Preloader.new(records: [author], associations: :misc_post_first_blue_tags, scope: scope).call
+    end
+
+    assert_equal [blue.id, green.id].sort, author.misc_post_first_blue_tags.map(&:id).sort
+  end
+
   def test_some_already_loaded_associations
     item_discount = Discount.create(amount: 5)
     shipping_discount = Discount.create(amount: 20)

@@ -14,19 +14,23 @@ module ActiveRecord
           until branches.empty?
             loaders = branches.flat_map(&:runnable_loaders)
 
-            loaders.each { |loader| loader.associate_records_from_unscoped(@available_records[loader.klass.base_class]) }
+            unless @available_records.empty?
+              loaders.each { |loader| loader.associate_records_from_unscoped(@available_records[loader.klass.base_class]) }
+            end
 
-            if loaders.any?
+            target_loaders = loaders
+            # A lone loader has none to wait for.
+            if loaders.size > 1 || loaders.any? && branches.any? { |branch| branch.children.any? }
               future_tables = branches.flat_map do |branch|
                 branch.future_classes - branch.runnable_loaders.map(&:klass)
               end.map(&:table_name).uniq
 
               target_loaders = loaders.reject { |l| future_tables.include?(l.table_name)  }
               target_loaders = loaders if target_loaders.empty?
-
-              group_and_load_similar(target_loaders)
-              target_loaders.each(&:run)
             end
+
+            group_and_load_similar(target_loaders)
+            target_loaders.each(&:run)
 
             finished, in_progress = branches.partition(&:done?)
 
@@ -35,17 +39,19 @@ module ActiveRecord
         end
 
         private
-          attr_reader :loaders
-
           def group_and_load_similar(loaders)
-            non_through = loaders.grep_v(ThroughAssociation)
+            loaders = loaders.grep_v(ThroughAssociation)
 
-            grouped = non_through.group_by do |loader|
-              [loader.loader_query, loader.klass]
+            # Only loaders of the same class can share a query, so when every
+            # loader has a class of its own, skip hashing their scopes' values.
+            groups = if loaders.uniq(&:klass).size == loaders.size
+              loaders.map { |loader| [loader] }
+            else
+              loaders.group_by { |loader| [loader.loader_query, loader.klass] }.values
             end
 
-            grouped.each do |(query, _klass), similar_loaders|
-              query.load_records_in_batch(similar_loaders)
+            groups.each do |similar_loaders|
+              similar_loaders.first.loader_query.load_records_in_batch(similar_loaders)
             end
           end
       end

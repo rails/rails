@@ -5,17 +5,22 @@ module ActiveRecord
     # Active Record Belongs To Association
     # ====================================
     class BelongsToAssociation < SingularAssociation # :nodoc:
-      attr_reader :foreign_key, :foreign_type
+      attr_reader :foreign_type
 
       # The foreign key and type are physical names for the owner's class, for
       # use with the non-resolving attribute APIs and dirty tracking.
       def initialize(owner, reflection)
         super
-        @foreign_key = reflection.association_route(origin_class: owner.class)._reference_origin_key
+        @foreign_key = nil
         @foreign_type = nil
         if reflection.polymorphic?
           @foreign_type = owner.resolve_alias(reflection.foreign_type)
         end
+      end
+
+      # Found when first needed: a preloaded association can do without it.
+      def foreign_key
+        @foreign_key ||= reflection.association_route(origin_class: owner.class)._reference_origin_key
       end
 
       def association_route(record = nil)

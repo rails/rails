@@ -81,6 +81,15 @@ module ActiveRecord
       association
     end
 
+    # Like #association, for a reflection of the record's class.
+    def association_for(reflection) # :nodoc:
+      if association_cached?(reflection.name)
+        association(reflection.name)
+      else
+        association_instance_set(reflection.name, reflection.association_class.new(self, reflection))
+      end
+    end
+
     def association_cached?(name) # :nodoc:
       @association_cache&.key?(name) || false
     end

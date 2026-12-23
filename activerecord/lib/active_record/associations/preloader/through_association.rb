@@ -17,7 +17,11 @@ module ActiveRecord
         end
 
         def preloaded_records
-          @preloaded_records ||= owners.flat_map { |owner| records_by_owner[owner] }.uniq(&:__id__)
+          # Unlike uniq(&:__id__), this doesn't give every record an object id,
+          # which changes its shape.
+          @preloaded_records ||= owners.each_with_object({}.compare_by_identity) do |owner, seen|
+            records_by_owner[owner].each { |record| seen[record] = true }
+          end.keys
         end
 
         def records_by_owner
@@ -92,6 +96,14 @@ module ActiveRecord
         private
           def destination_fixed_values
             EMPTY_FIXED_VALUES
+          end
+
+          def associate_records_to_owners
+            records = records_by_owner
+
+            owners.each do |owner|
+              associate_records_to_owner(owner, records[owner] || [])
+            end
           end
 
           def data_available?
