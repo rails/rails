@@ -31,7 +31,14 @@ module ActiveModel
       ##
       # :singleton-method:
       #
-      # Accepts a string that will be used as a delimiter of object's key values in the `to_param` method.
+      # Accepts a string that will be used as a delimiter of the object's key values in the `to_param` method,
+      # and when parsing params back with `param_to_key`. Default is `"-"`.
+      #
+      # Note: Parsing by splitting on `param_delimiter` is ambiguous if a single id can contain the
+      # delimiter. For example, with the default `"-"`, an id of `"a-b"` would be
+      # serialized as `"a-b"`, and `param_to_key("a-b")` would return `["a", "b"]`,
+      # not `["a-b"]`. Avoid using delimiter characters in composite key segments, or use a
+      # custom delimiter that does not appear in your ids.
       class_attribute :param_delimiter, instance_reader: false, default: "-"
     end
 
@@ -97,7 +104,7 @@ module ActiveModel
     # person.to_param # => "1"
     # ```
     def to_param
-      (persisted? && (key = to_key) && key.all?) ? key.join(self.class.param_delimiter) : nil
+      persisted? ? self.class.key_to_param(to_key) : nil
     end
 
     # Returns a `string` identifying the path associated with the object.
@@ -128,6 +135,37 @@ module ActiveModel
             "#{collection}/#{element}".freeze
           end
         end
+      end
+
+      # Converts a param string (e.g. from a URL or form) back into a key array using the
+      # class's `param_delimiter`. Returns `nil` when `param` is `nil`. An empty string
+      # returns an empty array.
+      #
+      # ```
+      # Person.param_to_key("1")           # => ["1"]
+      # Person.param_to_key("1-2")         # => ["1", "2"]
+      # Person.param_to_key("")            # => []
+      # Person.param_to_key(nil)           # => nil
+      # ```
+      #
+      # See `param_delimiter` for the note on ambiguity when a single id contains the delimiter.
+      def param_to_key(param)
+        param&.split(param_delimiter)
+      end
+
+      # Converts a key array (e.g. from `to_key`) into a param string using the class's
+      # `param_delimiter`. Returns `nil` unless `key` is an Array whose elements are all truthy.
+      # An empty Array joins to an empty string. Integer segments are stringified.
+      #
+      # ```
+      # Person.key_to_param([1])           # => "1"
+      # Person.key_to_param([1, 2])        # => "1-2"
+      # Person.key_to_param([])            # => ""
+      # Person.key_to_param(nil)           # => nil
+      # Person.key_to_param([1, nil])      # => nil
+      # ```
+      def key_to_param(key)
+        (key.is_a?(Array) && key.all?) ? key.join(param_delimiter) : nil
       end
     end
   end
