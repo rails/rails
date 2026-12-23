@@ -300,6 +300,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'HTTP_HOST' => 'example.com'
       #     req.url # => "http://example.com"
+      #
+      #: () -> String
       def url
         protocol + host_with_port + fullpath
       end
@@ -311,6 +313,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'HTTP_HOST' => 'example.com', 'HTTPS' => 'on'
       #     req.protocol # => "https://"
+      #
+      #: () -> String
       def protocol
         @protocol ||= ssl? ? "https://" : "http://"
       end
@@ -325,6 +329,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'HTTP_HOST' => 'example.com:8080'
       #     req.raw_host_with_port # => "example.com:8080"
+      #
+      #: () -> String
       def raw_host_with_port
         @raw_host_with_port ||= if forwarded = x_forwarded_host&.split(/,\s?/)&.last.presence
           forwarded
@@ -337,6 +343,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'HTTP_HOST' => 'example.com:8080'
       #     req.host # => "example.com"
+      #
+      #: () -> String
       def host
         @host ||= begin
           raw = raw_host_with_port
@@ -359,6 +367,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'HTTP_HOST' => 'example.com:8080'
       #     req.host_with_port # => "example.com:8080"
+      #
+      #: () -> String
       def host_with_port
         "#{host}#{port_string}"
       end
@@ -370,6 +380,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'HTTP_HOST' => 'example.com:8080'
       #     req.port # => 8080
+      #
+      #: () -> Integer
       def port
         @port ||= if raw_host_with_port =~ /:(\d+)$/
           $1.to_i
@@ -382,6 +394,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'HTTP_HOST' => 'example.com:8080'
       #     req.standard_port # => 80
+      #
+      #: () -> Integer
       def standard_port
         if "https://" == protocol
           443
@@ -411,6 +425,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'HTTP_HOST' => 'example.com:8080'
       #     req.optional_port # => 8080
+      #
+      #: () -> Integer?
       def optional_port
         standard_port? ? nil : port
       end
@@ -423,6 +439,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'HTTP_HOST' => 'example.com:8080'
       #     req.port_string # => ":8080"
+      #
+      #: () -> String
       def port_string
         standard_port? ? "" : ":#{port}"
       end
@@ -434,6 +452,8 @@ module ActionDispatch
       #
       #     req = ActionDispatch::Request.new 'SERVER_PORT' => '8080'
       #     req.server_port # => 8080
+      #
+      #: () -> Integer
       def server_port
         get_header("SERVER_PORT").to_i
       end

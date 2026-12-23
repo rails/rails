@@ -73,11 +73,15 @@ module ActionDispatch
       end
 
       # Shortcut for `tempfile.path`.
+      #
+      #: () -> String?
       def path
         @tempfile.path
       end
 
       # Shortcut for `tempfile.to_path`.
+      #
+      #: () -> String?
       def to_path
         @tempfile.to_path
       end
@@ -88,6 +92,8 @@ module ActionDispatch
       end
 
       # Shortcut for `tempfile.size`.
+      #
+      #: () -> Integer
       def size
         @tempfile.size
       end

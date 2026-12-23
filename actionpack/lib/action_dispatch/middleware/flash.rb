@@ -52,6 +52,8 @@ module ActionDispatch
       # Access the contents of the flash. Returns an ActionDispatch::Flash::FlashHash.
       #
       # See ActionDispatch::Flash for example usage.
+      #
+      #: () -> ActionDispatch::Flash::FlashHash
       def flash
         flash = flash_hash
         return flash if flash

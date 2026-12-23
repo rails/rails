@@ -86,6 +86,8 @@ module ActionDispatch
       # Returned hash keys are symbols:
       #
       #     { action: "my_action", controller: "my_controller" }
+      #
+      #: () -> Hash[Symbol, top]
       def path_parameters
         @env[PARAMETERS_KEY] ||= {}
       end

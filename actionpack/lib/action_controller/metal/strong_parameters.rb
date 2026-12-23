@@ -441,6 +441,8 @@ module ActionController
     end
 
     # Returns a new array of the values of the parameters.
+    #
+    #: () -> Array[top]
     def values
       to_enum(:each_value).to_a
     end
@@ -1064,24 +1066,32 @@ module ActionController
 
     # Returns a new `ActionController::Parameters` instance with `nil` values
     # removed.
+    #
+    #: () -> instance
     def compact
       new_instance_with_inherited_permitted_status(@parameters.compact)
     end
 
     # Removes all `nil` values in place and returns `self`, or `nil` if no changes
     # were made.
+    #
+    #: () -> self?
     def compact!
       self if @parameters.compact!
     end
 
     # Returns a new `ActionController::Parameters` instance without the blank
     # values. Uses Object#blank? for determining if a value is blank.
+    #
+    #: () -> instance
     def compact_blank
       reject { |_k, v| v.blank? }
     end
 
     # Removes all blank values in place and returns self. Uses Object#blank? for
     # determining if a value is blank.
+    #
+    #: () -> self
     def compact_blank!
       reject! { |_k, v| v.blank? }
     end

@@ -74,6 +74,8 @@ module ActionDispatch
       end
 
       # Returns a hash of parameters with all sensitive data replaced.
+      #
+      #: () -> Hash[String, top]
       def filtered_parameters
         @filtered_parameters ||= parameter_filter.filter(parameters)
       rescue ActionDispatch::Http::Parameters::ParseError
@@ -81,17 +83,23 @@ module ActionDispatch
       end
 
       # Returns a hash of request.env with all sensitive data replaced.
+      #
+      #: () -> Hash[String, top]
       def filtered_env
         @filtered_env ||= env_filter.filter(@env)
       end
 
       # Reconstructs a path with all sensitive GET parameters replaced.
+      #
+      #: () -> String
       def filtered_path
         @filtered_path ||= query_string.empty? ? path : "#{path}?#{filtered_query_string}"
       end
 
       # Returns the `ActiveSupport::ParameterFilter` object used to filter in this
       # request.
+      #
+      #: () -> ActiveSupport::ParameterFilter
       def parameter_filter
         @parameter_filter ||= if has_header?("action_dispatch.parameter_filter")
           parameter_filter_for get_header("action_dispatch.parameter_filter")
