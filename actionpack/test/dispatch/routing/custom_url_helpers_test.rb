@@ -316,6 +316,39 @@ class TestCustomUrlHelpers < ActionDispatch::IntegrationTest
     assert_equal("test_custom_url_helpers_models_url", values[0])
   end
 
+  def test_polymorphic_cache_shares_builders_between_string_and_symbol_actions
+    builder_class = ActionDispatch::Routing::PolymorphicRoutes::HelperMethodBuilder
+
+    [:path, :url].product([:new, :edit]) do |type, action|
+      builder = builder_class.get(action, type)
+
+      assert_same builder_class.get(action.name, type), builder
+      assert_ractor_shareable(builder)
+      assert_equal "#{action}_", builder.prefix
+      assert_equal type.name, builder.suffix
+    end
+  end
+
+  def test_polymorphic_symbol_actions_can_be_used_from_a_ractor
+    Model.model_name
+
+    values = on_ractor do
+      builder_class = ActionDispatch::Routing::PolymorphicRoutes::HelperMethodBuilder
+
+      [:path, :url].product([:new, :edit]).map do |type, action|
+        builder = builder_class.get(action, type)
+        [builder.equal?(builder_class.get(action.name, type)), builder.handle_class(Model).first]
+      end
+    end
+
+    assert_equal [
+      [true, "new_test_custom_url_helpers_model_path"],
+      [true, "edit_test_custom_url_helpers_models_path"],
+      [true, "new_test_custom_url_helpers_model_url"],
+      [true, "edit_test_custom_url_helpers_models_url"],
+    ], values
+  end
+
   def test_url_helpers_module_can_be_included_directly_in_an_active_support_concern
     concern = Module.new do
       extend ActiveSupport::Concern

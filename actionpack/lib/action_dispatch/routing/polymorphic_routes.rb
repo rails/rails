@@ -365,8 +365,8 @@ module ActionDispatch
             end
 
             [nil, "new", "edit"].each do |action|
-              CACHE[:url][action]  = build action, "url"
-              CACHE[:path][action] = build action, "path"
+              CACHE[:url][action]  = CACHE[:url][action&.to_sym]  = build action, "url"
+              CACHE[:path][action] = CACHE[:path][action&.to_sym] = build action, "path"
             end
             ActiveSupport::Ractors.make_shareable(CACHE)
         end
