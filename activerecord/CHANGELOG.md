@@ -1,3 +1,22 @@
+*   Respect `validate: false` when an association is declared again.
+
+    ```ruby
+    class Firm < ActiveRecord::Base
+      has_many :projects
+    end
+
+    class Agency < Firm
+      has_many :projects, foreign_key: :firm_id, validate: false
+    end
+
+    agency.projects.build # an invalid project
+    agency.valid?
+    # Before: false, because the validation added by Firm still ran.
+    # After: true.
+    ```
+
+    *Rafael Mendonça França*
+
 *   Keep saving nested attributes when a subclass redeclares the association.
 
     ```ruby
