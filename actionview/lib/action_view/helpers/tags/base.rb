@@ -92,6 +92,8 @@ module ActionView
           def add_default_name_and_field_for_value(tag_value, options, field = "id")
             specified_field = options[field]
             add_default_name_and_field(options, field)
+            return if tag_value.nil?
+
             sanitized = sanitized_value(tag_value)
 
             if !sanitized.empty? && specified_field.blank? && options[field].present?
@@ -102,7 +104,7 @@ module ActionView
 
           def add_default_name_and_field(options, field = "id")
             index = name_and_id_index(options)
-            options["name"] = options.fetch("name") { tag_name(options["multiple"], index) }
+            options["name"] = tag_name(options["multiple"], index) unless options.key?("name")
 
             if generate_ids?
               options[field] = options.fetch(field) { tag_id(index, options.delete("namespace")) }

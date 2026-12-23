@@ -138,6 +138,18 @@ class NavigationHelperTest < ActiveSupport::TestCase
     assert_dom_equal %{<form method="post" action="http://www.example.com" accept-charset="UTF-8" class="button_to"><button type="submit">Hello</button></form>}, button_to("Hello", "http://www.example.com")
   end
 
+  def test_button_to_attribute_order_and_escaping
+    assert_equal(
+      %{<form data-turbo-confirm="Sure?" id="f" class="a&amp;b" action="/a?b=1&amp;c=&quot;2&quot;" accept-charset="UTF-8" method="post">} +
+        %{<input type="hidden" name="_method" value="delete" autocomplete="off" /><button type="submit">&lt;Delete&gt;</button></form>},
+      button_to("<Delete>", %{/a?b=1&c="2"}, method: :delete, form_class: "a&b", form: { data: { turbo_confirm: "Sure?" }, id: "f" })
+    )
+    assert_equal(
+      %{<form id="f" class="c" action="/a" accept-charset="UTF-8" method="get"><button type="submit">Go</button></form>},
+      button_to("Go", "/a", method: :get, form: { id: "f", class: "c" })
+    )
+  end
+
   def test_button_to_with_path
     assert_dom_equal(
       %{<form method="post" action="/article/Hello" accept-charset="UTF-8" class="button_to"><button type="submit">Hello</button></form>},
@@ -538,6 +550,15 @@ class NavigationHelperTest < ActiveSupport::TestCase
     assert_dom_equal %{<a href="/">Hello</a>}, link
   end
 
+  def test_link_tag_with_string_attributes_writes_them_before_the_href
+    link = link_to("<Hello>", "/a?b=1&c=\"2\"", class: "nav \"main\"", id: "", title: "<x>", data: nil)
+    assert_equal %{<a class="nav &quot;main&quot;" id="" title="&lt;x&gt;" href="/a?b=1&amp;c=&quot;2&quot;">&lt;Hello&gt;</a>}, link
+
+    link = link_to("Hello", "/a", class: "nav", target: "_blank", rel: "noopener")
+    assert_equal %{<a class="nav" target="_blank" rel="noopener" href="/a">Hello</a>}, link
+    assert_predicate link, :html_safe?
+  end
+
   def test_link_tag_with_custom_onclick
     link = link_to("Hello", "http://www.example.com", onclick: "alert('yay!')")
     expected = %{<a href="http://www.example.com" onclick="alert(&#39;yay!&#39;)">Hello</a>}
@@ -666,6 +687,11 @@ class NavigationHelperTest < ActiveSupport::TestCase
   def test_link_tag_escapes_content
     assert_dom_equal %{<a href="/">Malicious &lt;script&gt;content&lt;/script&gt;</a>},
       link_to("Malicious <script>content</script>", "/")
+  end
+
+  def test_link_tag_escapes_url
+    assert_equal %{<a href="/?a=&quot;1&quot;&amp;b=&lt;2&gt;">/?a=&quot;1&quot;&amp;b=&lt;2&gt;</a>}, link_to(nil, %{/?a="1"&b=<2>})
+    assert_equal %{<a href="/&quot;x&quot;"><b>Safe</b></a>}, link_to("<b>Safe</b>".html_safe, %{/"x"}.html_safe)
   end
 
   def test_link_tag_does_not_escape_html_safe_content

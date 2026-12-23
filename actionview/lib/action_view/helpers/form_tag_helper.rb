@@ -110,12 +110,15 @@ module ActionView
           object_name = object_name.model_name.singular
         end
 
-        sanitized_object_name = object_name.to_s
-        sanitized_object_name = sanitized_object_name.gsub(/\]\[|[^-a-zA-Z0-9:.]/, "_") if sanitized_object_name.match?(/[^-a-zA-Z0-9:._]/)
-        sanitized_object_name = sanitized_object_name.delete_suffix("_") if sanitized_object_name.end_with?("_")
+        sanitized_object_name = sanitize_object_name(object_name.to_s)
 
         sanitized_method_name = method_name.to_s
         sanitized_method_name = sanitized_method_name.delete_suffix("?") if sanitized_method_name.end_with?("?")
+
+        # The id of a plain field, with nothing to join but the two names.
+        if namespace.nil? && index.nil? && suffixes.empty?
+          return sanitized_object_name.empty? ? sanitized_method_name.dup : "#{sanitized_object_name}_#{sanitized_method_name}"
+        end
 
         [
           namespace,
@@ -1120,27 +1123,42 @@ module ActionView
       end
 
       private
-        def html_options_for_form(url_for_options, options)
-          options.stringify_keys.tap do |html_options|
-            html_options["enctype"] = "multipart/form-data" if html_options.delete("multipart")
-            # The following URL is unescaped, this is just a hash of options, and it is the
-            # responsibility of the caller to escape all the values.
-            if url_for_options == false || html_options["action"] == false
-              html_options.delete("action")
-            else
-              html_options["action"] = url_for(url_for_options)
-            end
-            html_options["accept-charset"] = "UTF-8"
-
-            html_options["data-remote"] = true if html_options.delete("remote")
-
-            if html_options["data-remote"] &&
-               embed_authenticity_token_in_remote_forms == false &&
-               html_options["authenticity_token"].blank?
-              # The authenticity token is taken from the meta tag in this case
-              html_options["authenticity_token"] = false
-            end
+        # The fields of a form share a few object names, so the sanitized names
+        # are remembered.
+        def sanitize_object_name(object_name)
+          names = ActiveSupport::Ractors.store_if_absent(:action_view_sanitized_object_names) { Concurrent::Map.new }
+          names[object_name] || begin
+            sanitized = object_name.gsub(/\]\[|[^-a-zA-Z0-9:.]/, "_").delete_suffix("_")
+            names[object_name] = sanitized if names.size < 1000
+            sanitized
           end
+        end
+
+        def html_options_for_form(url_for_options, options)
+          html_options_for_form!(url_for_options, options.stringify_keys)
+        end
+
+        def html_options_for_form!(url_for_options, html_options)
+          html_options["enctype"] = "multipart/form-data" if html_options.delete("multipart")
+          # The following URL is unescaped, this is just a hash of options, and it is the
+          # responsibility of the caller to escape all the values.
+          if url_for_options == false || html_options["action"] == false
+            html_options.delete("action")
+          else
+            html_options["action"] = url_for(url_for_options)
+          end
+          html_options["accept-charset"] = "UTF-8"
+
+          html_options["data-remote"] = true if html_options.delete("remote")
+
+          if html_options["data-remote"] &&
+             embed_authenticity_token_in_remote_forms == false &&
+             html_options["authenticity_token"].blank?
+            # The authenticity token is taken from the meta tag in this case
+            html_options["authenticity_token"] = false
+          end
+
+          html_options
         end
 
         def extra_tags_for_form(html_options)
@@ -1161,10 +1179,12 @@ module ActionView
               })
             else
               html_options["method"] = "post"
-              method_tag(method) + token_tag(authenticity_token, form_options: {
+              method_tag = method_tag(method)
+              token_tag = token_tag(authenticity_token, form_options: {
                 action: html_options["action"],
                 method: method
               })
+              token_tag.blank? ? method_tag : method_tag << token_tag
             end
 
           if html_options.delete("enforce_utf8") { default_enforce_utf8 }
@@ -1175,32 +1195,37 @@ module ActionView
         end
 
         def token_tag(token = nil, form_options: {})
-          if token != false && defined?(protect_against_forgery?) && protect_against_forgery? &&
-              (token || !defined?(embed_authenticity_token?) || embed_authenticity_token?)
+          if token != false && defined?(protect_against_forgery?) &&
+              (token || !defined?(embed_authenticity_token?) || embed_authenticity_token?) && protect_against_forgery?
             token = form_authenticity_token(form_options: form_options) if token == true || token.nil?
-            options = { type: "hidden", name: request_forgery_protection_token.to_s, value: token }
-            options[:autocomplete] = "off" unless ActionView::Base.remove_hidden_field_autocomplete
-            tag(:input, options)
+            hidden_input_tag(request_forgery_protection_token.to_s, token)
           else
             ""
           end
         end
 
         def method_tag(method)
-          options = { type: "hidden", name: "_method", value: method.to_s }
-          options[:autocomplete] = "off" unless ActionView::Base.remove_hidden_field_autocomplete
-          tag("input", options)
+          hidden_input_tag("_method", method.to_s)
+        end
+
+        def hidden_input_tag(name, value)
+          builder = tag_builder
+          value = " value=\"#{builder.attribute_value(value)}\"" unless value.nil?
+          autocomplete = ' autocomplete="off"' unless ActionView::Base.remove_hidden_field_autocomplete
+          "<input type=\"hidden\" name=\"#{builder.attribute_value(name)}\"#{value}#{autocomplete} />".freeze.html_safe
         end
 
         def form_tag_html(html_options)
-          extra_tags = extra_tags_for_form(html_options)
-          html = tag(:form, html_options, true) + extra_tags
+          extra_tags = tag_builder.escape_content(extra_tags_for_form(html_options))
+          html = "<form#{tag_builder.tag_options(html_options)}>#{extra_tags}".freeze.html_safe
           prevent_content_exfiltration(html)
         end
 
         def form_tag_with_body(html_options, content)
-          extra_tags = extra_tags_for_form(html_options)
-          html = content_tag(:form, safe_join([extra_tags, content]), html_options)
+          builder = tag_builder
+          extra_tags = builder.escape_content(extra_tags_for_form(html_options))
+          content = builder.escape_content(content)
+          html = "<form#{builder.tag_options(html_options)}>#{extra_tags}#{content}</form>".freeze.html_safe
           prevent_content_exfiltration(html)
         end
 

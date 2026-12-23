@@ -12,6 +12,26 @@ module ActionView
       mattr_accessor :collection_cache, default: ActiveSupport::Cache::MemoryStore.new
     end
 
+    # Expands the parts of a cache key once, however often the store reads it.
+    class FragmentKey # :nodoc:
+      attr_reader :parts
+
+      def initialize(store, parts)
+        @store = store
+        @parts = parts
+      end
+
+      def cache_key
+        @cache_key ||= @store.send(:expanded_key, @parts)
+      end
+
+      def cache_version
+        return @cache_version if defined?(@cache_version)
+        @cache_version = @store.send(:expanded_version, @parts)
+      end
+    end
+    private_constant :FragmentKey
+
     private
       def will_cache?(options, view)
         options[:cached] && view.controller.respond_to?(:perform_caching) && view.controller.perform_caching
@@ -69,8 +89,12 @@ module ActionView
         digest_path = view.digest_path_from_template(template)
         collection.preload! if callable_cache_key?
 
+        # Equal keys share one FragmentKey, which is otherwise compared by identity.
+        fragment_keys = {} if collection_cache.is_a?(ActiveSupport::Cache::Store)
+
         collection.each_with_object([{}, []]) do |item, (hash, ordered_keys)|
           key = expanded_cache_key(seed.call(item), view, digest_path)
+          key = fragment_keys[key] ||= FragmentKey.new(collection_cache, key) if fragment_keys
           ordered_keys << key
           hash[key] = item
         end
@@ -113,7 +137,8 @@ module ActionView
               body = body.to_str
             end
 
-            entries_to_write[cache_key] = body
+            # Rendering may have changed the item's key, so expand it anew.
+            entries_to_write[cache_key.is_a?(FragmentKey) ? cache_key.parts : cache_key] = body
             rendered_partial
           end
         end

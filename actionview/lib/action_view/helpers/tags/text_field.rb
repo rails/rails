@@ -10,9 +10,9 @@ module ActionView
 
         def render
           options = @options.stringify_keys
-          options["size"] = options["maxlength"] unless options.key?("size")
+          options["size"] = options["maxlength"] if options.key?("maxlength") && !options.key?("size")
           options["type"] ||= field_type
-          options["value"] = options.fetch("value") { fallback_value } unless field_type == "file"
+          options["value"] = fallback_value unless field_type == "file" || options.key?("value")
           add_default_name_and_field(options)
           tag("input", options)
         end

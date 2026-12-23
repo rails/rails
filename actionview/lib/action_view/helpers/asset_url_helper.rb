@@ -191,7 +191,7 @@ module ActionView
 
         source = source.to_s
         return "" if source.blank?
-        return source if URI_REGEXP.match?(source)
+        return source if (source.include?(":") || source.include?("//")) && URI_REGEXP.match?(source)
 
         if (tail = source[/[?#].+$/])
           source = source[0, source.length - tail.length]
@@ -209,8 +209,7 @@ module ActionView
           end
         end
 
-        relative_url_root = defined?(config.relative_url_root) && config.relative_url_root
-        if relative_url_root
+        if relative_url_root = asset_setting(:relative_url_root)
           source = File.join(relative_url_root, source) unless source.start_with?("#{relative_url_root}/")
         end
 
@@ -280,8 +279,7 @@ module ActionView
       # (proc or otherwise).
       def compute_asset_host(source = "", options = {})
         request = self.request if respond_to?(:request)
-        host = options[:host]
-        host ||= config.asset_host if defined? config.asset_host
+        host = options[:host] || asset_setting(:asset_host)
 
         if host
           if host.respond_to?(:call)
@@ -472,6 +470,18 @@ module ActionView
         url_to_asset(source, { type: :font }.merge!(options))
       end
       alias_method :url_to_font, :font_url # aliased to avoid conflicts with a font_url named route
+
+      private
+        def asset_setting(name)
+          return unless defined?(config)
+
+          settings = config
+          if ActiveSupport::OrderedOptions === settings
+            settings[name] # Spares its method_missing.
+          elsif settings.respond_to?(name)
+            settings.public_send(name)
+          end
+        end
     end
   end
 end

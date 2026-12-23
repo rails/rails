@@ -308,20 +308,29 @@ module ActionView
       end
 
       def render_partial_template(view, locals, template, layout, block)
+        unless ActiveSupport::Notifications.notifier.listening?("render_partial.action_view")
+          return build_rendered_template(render_with_layout(view, locals, template, layout, block), template)
+        end
+
         ActiveSupport::Notifications.instrument(
           "render_partial.action_view",
           identifier: template.identifier,
           layout: layout && layout.virtual_path,
           locals: locals
         ) do |payload|
-          content = template.render(view, locals, add_to_stack: !block) do |*name|
-            view._layout_for(*name, &block)
-          end
-
-          content = layout.render(view, locals) { content } if layout
+          content = render_with_layout(view, locals, template, layout, block)
           payload[:cache_hit] = view.view_renderer.cache_hits[template.virtual_path]
           build_rendered_template(content, template)
         end
+      end
+
+      def render_with_layout(view, locals, template, layout, block)
+        content = template.render(view, locals, add_to_stack: !block) do |*name|
+          view._layout_for(*name, &block)
+        end
+
+        content = layout.render(view, locals) { content } if layout
+        content
       end
 
       EMPTY_PREFIXES = [].freeze

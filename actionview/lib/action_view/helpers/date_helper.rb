@@ -109,8 +109,9 @@ module ActionView
         from_time = normalize_distance_of_time_argument_to_time(from_time)
         to_time = normalize_distance_of_time_argument_to_time(to_time)
         from_time, to_time = to_time, from_time if from_time > to_time
-        distance_in_minutes = ((to_time - from_time) / 60.0).round
-        distance_in_seconds = (to_time - from_time).round
+        distance = to_time - from_time
+        distance_in_minutes = (distance / 60.0).round
+        distance_in_seconds = distance.round
 
         case distance_in_minutes
         when 0..1
@@ -773,6 +774,8 @@ module ActionView
         def normalize_distance_of_time_argument_to_time(value)
           if value.is_a?(Numeric)
             Time.at(value)
+          elsif value.instance_of?(ActiveSupport::TimeWithZone)
+            value
           elsif value.respond_to?(:to_time)
             value.to_time
           else

@@ -10,10 +10,13 @@ module ActiveSupport
       end
 
       def round(number)
-        precision = absolute_precision(number)
-        return number unless precision
+        return number unless precision = options[:precision]
 
-        rounded_number = convert_to_decimal(number).round(precision, options.fetch(:round_mode, :default).to_sym)
+        significant = options[:significant] && precision > 0
+        decimal = convert_to_decimal(number)
+        precision -= digit_count(decimal) if significant
+
+        rounded_number = decimal.round(precision, options.fetch(:round_mode, :default).to_sym)
         rounded_number.zero? ? rounded_number.abs : rounded_number # prevent showing negative zeros
       end
 
@@ -32,14 +35,6 @@ module ActiveSupport
             BigDecimal(number, digit_count(number.to_i) + options[:precision])
           else
             number.to_d
-          end
-        end
-
-        def absolute_precision(number)
-          if options[:significant] && options[:precision] && options[:precision] > 0
-            options[:precision] - digit_count(convert_to_decimal(number))
-          else
-            options[:precision]
           end
         end
     end

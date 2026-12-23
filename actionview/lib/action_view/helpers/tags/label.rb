@@ -53,6 +53,7 @@ module ActionView
           options = @options.stringify_keys
           tag_value = options.delete("value")
 
+          options["name"] = nil # Labels don't have one, so skip building it.
           add_default_name_and_field_for_value(tag_value, options, "for")
           options.delete("index")
           options.delete("name")
@@ -68,7 +69,7 @@ module ActionView
             render_component(builder)
           end
 
-          label_tag(options["for"], content, options)
+          content_tag(:label, content || options["for"].to_s.humanize, options)
         end
 
         private

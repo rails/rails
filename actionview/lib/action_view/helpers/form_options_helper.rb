@@ -375,11 +375,13 @@ module ActionView
           Array(r).map(&:to_s)
         end
 
+        disabled = nil if disabled.empty?
+
         output = +""
         container.each do |element|
           output << "\n" unless output.empty?
 
-          if Array === element && element.any?(Hash)
+          if Array === element && option_with_html_attributes?(element)
             html_attributes = option_html_attributes(element)
             text, value = option_text_and_value(element).map(&:to_s)
 
@@ -396,8 +398,8 @@ module ActionView
             else text, value = option_text_and_value(element)
             end
             value = value.to_s
-            is_selected = option_value_selected?(value, selected)
-            is_disabled = disabled && option_value_selected?(value, disabled)
+            is_selected = selected.include?(value)
+            is_disabled = disabled&.include?(value)
 
             append_option_tag(output, text.to_s, value, is_selected, is_disabled)
           end
@@ -437,7 +439,7 @@ module ActionView
       def options_from_collection_for_select(collection, value_method, text_method, selected = nil)
         options = collection.map do |element|
           option = [value_for_collection(element, text_method), value_for_collection(element, value_method)]
-          option << option_html_attributes(element) if Array === element && element.any?(Hash)
+          option << option_html_attributes(element) if Array === element && option_with_html_attributes?(element)
           option
         end
         selected, disabled = extract_selected_and_disabled(selected)
@@ -826,6 +828,10 @@ module ActionView
       alias_method :collection_check_boxes, :collection_checkboxes
 
       private
+        def option_with_html_attributes?(element)
+          element.size == 2 ? Hash === element[0] || Hash === element[1] : element.any?(Hash)
+        end
+
         def option_html_attributes(element)
           if Array === element
             element.select { |e| Hash === e }.reduce({}, :merge!)
@@ -851,14 +857,12 @@ module ActionView
         # Appends the same markup as <tt>tag.option(text, selected:, disabled:, value:)</tt>
         # to +output+, without a Hash, a SafeBuffer, and an attribute String per option.
         def append_option_tag(output, text, value, selected, disabled)
-          value = ERB::Util.unwrapped_html_escape(value)
-          value = value.gsub('"', "&quot;") if value.include?('"')
+          text = text.instance_of?(String) ? ERB::Escape.html_escape(text) : ERB::Util.unwrapped_html_escape(text)
 
           output << "<option"
           output << ' selected="selected"' if selected
           output << ' disabled="disabled"' if disabled
-          output << ' value="' << value << '">'
-          output << ERB::Util.unwrapped_html_escape(text) << "</option>"
+          output << ' value="' << tag_builder.attribute_value(value) << '">' << text << "</option>"
         end
 
         def extract_selected_and_disabled(selected)

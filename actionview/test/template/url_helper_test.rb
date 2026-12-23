@@ -105,6 +105,15 @@ class UrlHelperTest < ActiveSupport::TestCase
                  mail_to("david@loudthinking.com", "David Heinemeier Hansson", class: "admin")
   end
 
+  def test_mail_to_without_options
+    assert_dom_equal %{<a href="mailto:me@example.com">&lt;b&gt;Me&lt;/b&gt;</a>}, mail_to("me@example.com", "<b>Me</b>")
+    assert_dom_equal %{<a href="mailto:me@example.com"><b>Me</b></a>}, mail_to("me@example.com", raw("<b>Me</b>"), nil)
+    assert_dom_equal %{<a href="mailto:me%2Brails@example.com">me+rails@example.com</a>}, mail_to("me+rails@example.com", nil, {})
+    assert_dom_equal %{<a href="mailto:%C3%BC@example.com">ü@example.com</a>}, mail_to("ü@example.com")
+    assert_dom_equal %{<a href="mailto:me@example.com">Me</a>}, mail_to("me@example.com", nil) { "Me" }
+    assert_nothing_raised { mail_to("a\xFF@example.com", "Me") }
+  end
+
   def test_mail_to_with_special_characters
     assert_dom_equal(
       %{<a href="mailto:%23%21%24%25%26%27%2A%2B-%2F%3D%3F%5E_%60%7B%7D%7C@example.org">#!$%&amp;&#39;*+-/=?^_`{}|@example.org</a>},

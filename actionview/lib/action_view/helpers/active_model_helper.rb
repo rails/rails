@@ -22,7 +22,7 @@ module ActionView
         select_markup_helper?(type) ? super : error_wrapping(super)
       end
 
-      def tag(type, options, *)
+      def tag(type, options, open = false, escape = true)
         tag_generate_errors?(options) ? error_wrapping(super) : super
       end
 
@@ -44,7 +44,7 @@ module ActionView
         end
 
         def select_markup_helper?(type)
-          ["optgroup", "option"].include?(type)
+          type == "optgroup" || type == "option"
         end
 
         def tag_generate_errors?(options)

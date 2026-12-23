@@ -116,6 +116,11 @@ class LookupContextTest < ActiveSupport::TestCase
     assert_equal :pt, @lookup_context.locale
   end
 
+  test "finds the same template when given the formats of the lookup" do
+    template = @lookup_context.find("hello_world", %w(test), false, [], formats: @lookup_context.formats.dup)
+    assert_same @lookup_context.find("hello_world", %w(test)), template
+  end
+
   test "changing lookup_context locale, changes I18n.locale" do
     @lookup_context.locale = :pt
     assert_equal :pt, I18n.locale

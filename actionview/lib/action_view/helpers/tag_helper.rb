@@ -4,6 +4,7 @@ require "active_support/code_generator"
 require "active_support/core_ext/enumerable"
 require "active_support/core_ext/string/output_safety"
 require "active_support/core_ext/string/inflections"
+require "active_support/ractors"
 require "action_view/helpers/capture_helper"
 require "action_view/helpers/output_safety_helper"
 
@@ -1532,71 +1533,64 @@ module ActionView
         def content_tag_string(name, content, options, escape = true) # :nodoc:
           tag_options = tag_options(options, escape) if options
 
-          if escape && content.present?
-            content = ERB::Util.unwrapped_html_escape(content)
-          end
+          content = escape_content(content) if escape
           # Freezing first lets the SafeBuffer share this string's contents, instead
           # of Ruby allocating a hidden string for both to share.
           "<#{name}#{tag_options}>#{PRE_CONTENT_STRINGS[name]}#{content}</#{name}>".freeze.html_safe
         end
 
+        def escape_content(content) # :nodoc:
+          if content.instance_of?(String) && content.valid_encoding?
+            ERB::Escape.html_escape(content)
+          elsif content.present?
+            ERB::Util.unwrapped_html_escape(content)
+          else
+            content
+          end
+        end
+
         def tag_options(options, escape = true) # :nodoc:
           return if options.blank?
+
           output = +""
-          sep    = " "
-          options.each_pair do |key, value|
-            next if key.blank?
+          starts = attribute_starts[nil]
+          options.keys.each do |key|
+            next if (value = options[key]).nil?
 
-            name = key.to_s
-            next if name.blank?
-
-            type = TAG_TYPES[key]
-            if type != :aria && type != :class && value.is_a?(Hash)
-              value.each_pair do |k, v|
-                next if k.blank? || v.nil?
-
-                nested_name = k.to_s
-                next if nested_name.blank?
-
-                output << sep
-                append_prefix_tag_option(output, name, nested_name, v, escape)
+            start = starts[key]
+            if start && escape && value.instance_of?(String)
+              output << start << ERB::Escape.html_escape(value) << '"'
+            elsif value.is_a?(Hash) && TAG_TYPES[key] != :class
+              append_nested_attributes(output, key, value, escape)
+            elsif start.nil? && TAG_TYPES[key] == :boolean
+              if (key == :hidden || key == "hidden") && (String === value || Symbol === value)
+                # hidden also takes a keyword, such as "until-found"
+                output << ' hidden="' << attribute_value(value, escape) << '"'
+              elsif value
+                output << " #{key}=\"#{key}\""
               end
-            elsif type == :aria && value.is_a?(Hash)
-              value.each_pair do |k, v|
-                next if k.blank? || v.nil?
-
-                nested_name = k.to_s
-                next if nested_name.blank?
-
-                case v
-                when Array, Hash
-                  tokens = TagHelper.build_tag_values(v)
-                  next if tokens.none?
-
-                  v = @view_context.safe_join(tokens, " ")
-                else
-                  v = v.to_s
-                end
-
-                output << sep
-                append_prefix_tag_option(output, name, nested_name, v, escape)
-              end
-            elsif type == :boolean
-              if value
-                output << sep
-                if (String === value || Symbol === value) && (key == :hidden || key == "hidden")
-                  # hidden also takes a keyword, such as "until-found"
-                  append_tag_option(output, name, value, escape)
-                else
-                  append_boolean_tag_option(output, name)
-                end
-              end
-            elsif !value.nil?
-              output << sep
-              append_tag_option(output, name, value, escape)
+            elsif start ||= attribute_start(key, escape)
+              output << start << attribute_value(value, escape, key) << '"'
             end
           end
           output unless output.empty?
+        end
+
+        def attribute_value(value, escape = true, key = nil) # :nodoc:
+          # A plain String is never html_safe, so escaping leaves no quotes in it.
+          return ERB::Escape.html_escape(value) if escape && value.instance_of?(String)
+
+          case value
+          when Integer
+            return value.to_s
+          when Array, Hash, Set
+            value = Hash === value ? TagHelper.build_tag_values(value) : TagHelper.build_tag_values(*value) if TAG_TYPES[key] == :class
+            value = escape ? @view_context.safe_join(value, " ") : value.join(" ")
+          else
+            value = value.source if Regexp === value
+            value = escape ? ERB::Util.unwrapped_html_escape(value) : value.to_s
+          end
+          value.include?('"') ? value.gsub('"', "&quot;") : value
         end
 
         private
@@ -1614,63 +1608,56 @@ module ActionView
             "<#{name}#{tag_options(options, escape)}#{tag_suffix}".freeze.html_safe
           end
 
-          def boolean_tag_option(key)
-            output = +""
-            append_boolean_tag_option(output, key)
-            output
-          end
+          def append_nested_attributes(output, prefix, attributes, escape)
+            return if prefix.blank? || (prefix = prefix.to_s).blank?
 
-          def append_boolean_tag_option(output, key)
-            key = key.to_s
-            output << key
-            output << "=\""
-            output << key
-            output << "\""
-          end
+            starts = attribute_starts[prefix]
+            attributes.each_pair do |key, value|
+              next if value.nil? || !(start = starts&.[](key) || attribute_start(key, escape, prefix))
 
-          def tag_option(key, value, escape)
-            output = +""
-            append_tag_option(output, key, value, escape)
-            output
-          end
+              if prefix == "aria"
+                if Array === value || Hash === value
+                  tokens = TagHelper.build_tag_values(value)
+                  next if tokens.none?
 
-          # Appends a single attribute to +output+ without allocating an
-          # intermediate string per attribute.
-          def append_tag_option(output, key, value, escape)
-            key = key.to_s
-            key = ERB::Util.xml_name_escape(key) if escape
+                  value = @view_context.safe_join(tokens, " ")
+                else
+                  value = value.to_s
+                end
+              else
+                case value
+                when String, Symbol, BigDecimal, Integer, true, false
+                  # Integers and booleans encode to their string form, so they skip the encoder.
+                else
+                  value = value.to_json
+                end
+              end
 
-            case value
-            when String
-              value = escape ? ERB::Util.unwrapped_html_escape(value) : value.to_s
-            when Array, Hash, Set
-              value = TagHelper.build_tag_values(value) if key == "class"
-              value = escape ? @view_context.safe_join(value, " ") : value.join(" ")
-            when Regexp
-              value = escape ? ERB::Util.unwrapped_html_escape(value.source) : value.source
-            else
-              value = escape ? ERB::Util.unwrapped_html_escape(value) : value.to_s
+              output << start << attribute_value(value, escape) << '"'
             end
-            value = value.gsub('"', "&quot;") if value.include?('"')
-
-            output << key
-            output << "=\""
-            output << value
-            output << "\""
           end
 
-          def prefix_tag_option(prefix, key, value, escape)
-            output = +""
-            append_prefix_tag_option(output, prefix, key, value, escape)
-            output
-          end
+          # Returns the start of an attribute, <tt> name="</tt>, or nil if the
+          # name is blank. Templates use the same few names over and over, so
+          # the names that need no escaping are remembered.
+          def attribute_start(key, escape, prefix = nil)
+            name = key.to_s
+            return if key.blank? || name.blank?
 
-          def append_prefix_tag_option(output, prefix, key, value, escape)
-            key = "#{prefix}-#{key.to_s.dasherize}"
-            unless value.is_a?(String) || value.is_a?(Symbol) || value.is_a?(BigDecimal)
-              value = value.to_json
+            name = "#{prefix}-#{name.dasherize}" if prefix
+            escaped = escape ? ERB::Util.xml_name_escape(name) : name
+            start = " #{escaped}=\"".freeze
+            starts = attribute_starts[prefix]
+            if starts && escape && escaped == name && starts.size < 1000 && (key.instance_of?(Symbol) || key.instance_of?(String))
+              starts[key] = start
             end
-            append_tag_option(output, key, value, escape)
+            start
+          end
+
+          def attribute_starts
+            @attribute_starts ||= ActiveSupport::Ractors.store_if_absent(:action_view_attribute_starts) do
+              [nil, "data", "aria"].index_with { Concurrent::Map.new }.freeze
+            end
           end
 
           def respond_to_missing?(*args)
@@ -1873,8 +1860,14 @@ module ActionView
         ERB::Util.html_escape_once(html)
       end
 
+      # The names of the methods for elements, which are all valid tag names.
+      ELEMENT_NAMES = TagBuilder.public_instance_methods(false).flat_map { |name| [name, name.name] }.index_with(true).freeze
+      private_constant :ELEMENT_NAMES
+
       private
         def ensure_valid_html5_tag_name(name)
+          return if ELEMENT_NAMES.key?(name)
+
           raise ArgumentError, "Invalid HTML5 tag name: #{name.inspect}" unless /\A[a-zA-Z][^\s\/>]*\z/.match?(name)
         end
         module_function :ensure_valid_html5_tag_name

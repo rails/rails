@@ -106,6 +106,10 @@ module ActionView
       # ```
       def mail_to(email_address, name = nil, html_options = {}, &block)
         html_options, name = name, nil if name.is_a?(Hash)
+        encoded_email_address = ERB::Util.url_encode(email_address)
+        encoded_email_address["%40"] = "@" while encoded_email_address.include?("%40")
+        return link_tag(name || email_address, "mailto:#{encoded_email_address}") if html_options.blank? && !block
+
         html_options = (html_options || {}).stringify_keys
 
         extras = %w{ cc bcc body subject reply_to }.map! { |item|
@@ -114,7 +118,6 @@ module ActionView
         }.compact
         extras = extras.empty? ? "" : "?" + extras.join("&")
 
-        encoded_email_address = ERB::Util.url_encode(email_address).gsub("%40", "@")
         html_options["href"] = "mailto:#{encoded_email_address}#{extras}"
 
         content_tag("a", name || email_address, html_options, &block)

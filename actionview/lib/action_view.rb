@@ -45,7 +45,6 @@ module ActionView
     autoload :PathRegistry
     autoload :PathSet
     autoload :RecordIdentifier
-    autoload :RenderParser
     autoload :Rendering
     autoload :RoutingUrlFor
     autoload :Template
@@ -91,6 +90,7 @@ module ActionView
   end
 
   autoload :CacheExpiry
+  autoload :RenderParser
   autoload :TestCase
 
   singleton_class.attr_reader :render_tracker
@@ -110,6 +110,8 @@ module ActionView
 
   def self.eager_load!
     super
+    # Only the Ruby render tracker needs the parser, which loads Prism.
+    RenderParser if render_tracker == :ruby
     ActionView::Helpers.eager_load!
     ActionView::Template.eager_load!
     ActionView::DependencyTracker.eager_load!

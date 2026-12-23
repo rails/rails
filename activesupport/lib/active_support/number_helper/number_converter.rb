@@ -149,7 +149,7 @@ module ActiveSupport
       def execute
         if !number
           nil
-        elsif validate_float? && !valid_bigdecimal
+        elsif validate_float? && !(Float === number) && !valid_bigdecimal
           number
         else
           convert

@@ -291,6 +291,18 @@ module SanitizeHelperVendorTests
     assert_not_includes(result, "script")
   end
 
+  def test_sanitize_plain_text
+    ["plain text", " spaced\tand\nlined ", %(quotes "double", 'single' and `back` = ok)].each do |input|
+      result = @subject.sanitize(input.b)
+
+      assert_equal input, result
+      assert_equal Encoding::UTF_8, result.encoding
+      assert_predicate result, :html_safe?
+    end
+
+    assert_equal "a &amp; b", @subject.sanitize("a & b")
+  end
+
   def test_sanitize_with_tags_option
     input = %(<b>bold</b> <i>italic</i> <div>hello</div>)
 

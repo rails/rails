@@ -265,6 +265,25 @@ class FormTagHelperTest < ActionView::TestCase
     assert_equal "post_author_name", value
   end
 
+  def test_field_id_with_nested_attributes_object_names
+    2.times do
+      assert_equal "post_comments_attributes_0_body", field_id("post[comments_attributes][0]", :body)
+      assert_equal "post_comments_attributes_1_body_error", field_id("post[comments_attributes][1]", :body, :error)
+      assert_equal "post_a_b_c__d_body", field_id("post]a b[c]][d", :body)
+    end
+  end
+
+  def test_field_id_with_plain_object_names
+    name = +"post_"
+    2.times do
+      assert_equal "post_title", field_id(name, :title)
+      assert_equal "title", field_id("", :title)
+      assert_equal "post.x:y-z_title", field_id("post.x:y-z", :title)
+      assert_equal "post_title", field_id(:post, :title)
+    end
+    assert_equal "post_", name
+  end
+
   def test_field_name_with_nil_object_name
     value = field_name(nil, :title)
 

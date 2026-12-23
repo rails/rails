@@ -162,6 +162,16 @@ class DateHelperTest < ActionView::TestCase
     )
   end
 
+  def test_distance_in_words_with_time_zones_counts_years_in_the_zone
+    # 2004-02-29 15:30 UTC is already March 1st in Tokyo.
+    from = Time.utc(2004, 2, 29, 15, 30).in_time_zone("Tokyo")
+    [1.year, 4.years - 1.day, 4.years + 3.months, 7.years + 9.months + 1.day].each do |distance|
+      to = from + distance
+      assert_equal distance_of_time_in_words(from.to_time, to.to_time), distance_of_time_in_words(from, to)
+      assert_equal distance_of_time_in_words(to.to_time, from.to_time), distance_of_time_in_words(to, from)
+    end
+  end
+
   def test_distance_in_words_with_dates
     start_date = Date.new 1975, 1, 31
     end_date = Date.new 1977, 1, 31

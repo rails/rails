@@ -308,9 +308,14 @@ module ActionView
         html_options, options, name = options, name, block if block_given?
         options ||= {}
 
+        if !(Hash === options) && (html_options.nil? || plain_link_options?(html_options))
+          url = url_target(name, options)
+          return link_tag(block_given? ? capture(&block) : name || url, url, html_options) if String === url
+        end
+
         html_options = convert_options_to_data_attributes(options, html_options)
 
-        url = url_target(name, options)
+        url ||= url_target(name, options)
         html_options["href"] ||= url
 
         content_tag("a", name || url, html_options, &block)
@@ -420,7 +425,7 @@ module ActionView
         params = html_options.delete("params")
         method = (html_options.delete("method").presence || method_for_options(options)).to_s
 
-        html_options = convert_options_to_data_attributes(options, html_options)
+        html_options["data-remote"] = "true" if link_to_remote_options?(options) || link_to_remote_options?(html_options)
 
         url =
           case options
@@ -446,6 +451,8 @@ module ActionView
 
         button = if block_given?
           content_tag("button", html_options, &block)
+        elsif button_to_generates_button_tag && html_options.size == 1
+          "<button type=\"submit\">#{tag_builder.escape_content(name || url)}</button>".freeze.html_safe
         elsif button_to_generates_button_tag
           content_tag("button", name || url, html_options, &block)
         else
@@ -459,7 +466,7 @@ module ActionView
             inner_tags.safe_concat hidden_field_tag(param[:name], param[:value], id: nil)
           end
         end
-        form_tag(url || false, form_options) { inner_tags }
+        form_tag_with_body(html_options_for_form!(url || false, form_options), inner_tags)
       end
 
       # Creates a link tag of the given `name` using a URL created by the set of
@@ -575,6 +582,19 @@ module ActionView
       end
 
       private
+        # Whether link_to has nothing to do with the options but to write them
+        # before the href.
+        def plain_link_options?(html_options)
+          html_options.instance_of?(Hash) && html_options.each_key do |name|
+            return false if !(Symbol === name) || name == :method || name == :remote || name == :href
+          end
+        end
+
+        def link_tag(content, url, html_options = nil)
+          attributes = tag_builder.tag_options(html_options) if html_options
+          "<a#{attributes} href=\"#{tag_builder.attribute_value(url)}\">#{tag_builder.escape_content(content)}</a>".freeze.html_safe
+        end
+
         def convert_options_to_data_attributes(options, html_options)
           if html_options
             html_options = html_options.stringify_keys

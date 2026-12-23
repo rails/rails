@@ -212,6 +212,8 @@ module ActionView
       def detail_args_for(options) # :doc:
         return @details, details_key if options.empty? # most common path.
         user_details = @details.merge(options)
+        # Layouts are looked up with formats that are usually those of the lookup.
+        return @details, details_key if user_details == @details
 
         if @cache
           details_key = DetailsKey.details_cache_key(user_details)

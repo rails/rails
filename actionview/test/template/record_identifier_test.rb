@@ -35,6 +35,13 @@ class RecordIdentifierTest < ActiveSupport::TestCase
     assert_equal("cpk_book_1_123", dom_id(record))
   end
 
+  def test_dom_id_with_key_values
+    assert_equal "comment_abc", dom_id(@klass.new("abc"))
+    assert_equal "comment_", dom_id(@klass.new(""))
+    assert_equal "comment_1.5", dom_id(@klass.new(1.5))
+    assert_equal "comment_1_2", dom_id(@klass.new([1, 2]))
+  end
+
   def test_dom_id_with_prefix
     @record.save
     assert_equal "edit_#{@singular}_1", dom_id(@record, :edit)

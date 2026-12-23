@@ -1205,6 +1205,30 @@ class CachedCollectionViewRenderTest < ActiveSupport::TestCase
     ], splited_result
   end
 
+  test "collection caching reads the cache key and version of each cached item once" do
+    reads = []
+    customer_class = Struct.new(:name, :id) do
+      define_method(:cache_key) do
+        reads << :cache_key
+        "customers/#{id}"
+      end
+
+      define_method(:cache_version) do
+        reads << :cache_version
+        "1"
+      end
+    end
+    david = customer_class.new("david", 1)
+    collection = [david, customer_class.new("david", 1)]
+
+    assert_equal "Hello: davidHello: david", @view.render(partial: "test/customer", collection: collection, cached: true)
+    assert_equal "Hello: david", ActionView::PartialRenderer.collection_cache.read(cache_key(david, "test/_customer"))
+
+    reads.clear
+    assert_equal "Hello: davidHello: david", @view.render(partial: "test/customer", collection: collection, cached: true)
+    assert_equal [:cache_key, :cache_version], reads
+  end
+
   class ObjectRenderingRactorTest < ActiveSupport::TestCase
     include ActiveSupport::Testing::Isolation
     include ActiveSupport::Testing::RactorsAssertions
@@ -1278,4 +1302,21 @@ class CachedCollectionViewRenderTest < ActiveSupport::TestCase
       digest = ActionView::Digestor.digest name: virtual_path, format: :html, finder: @view.lookup_context, dependencies: []
       @view.combined_fragment_cache_key([ "#{virtual_path}:#{digest}", *names ])
     end
+end
+
+class PartialEventRenderTest < ActiveSupport::TestCase
+  test "partials get the event payload only when someone listens" do
+    events = []
+    subscriber = ->(_name, _start, _finish, _id, payload) { events << payload }
+    resolver = ActionView::FixtureResolver.new("_item.html.erb" => "<%= item %>")
+    view = ActionView::Base.with_empty_template_cache.with_view_paths([resolver])
+
+    assert_equal "a", view.render(partial: "item", locals: { item: "a" })
+    ActiveSupport::Notifications.subscribed(subscriber, "render_partial.action_view") do
+      assert_equal "a", view.render(partial: "item", locals: { item: "a" })
+    end
+    assert_equal 1, events.size
+    assert_equal [:identifier, :layout, :locals, :cache_hit], events[0].keys
+    assert_equal({ item: "a" }, events[0][:locals])
+  end
 end

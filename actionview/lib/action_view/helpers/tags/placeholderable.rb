@@ -4,7 +4,7 @@ module ActionView
   module Helpers
     module Tags # :nodoc:
       module Placeholderable # :nodoc:
-        def initialize(*)
+        def initialize(object_name, method_name, template_object, options = {})
           super
 
           if tag_value = @options[:placeholder]

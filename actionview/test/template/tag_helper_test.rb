@@ -98,6 +98,17 @@ class TagHelperTest < ActionView::TestCase
     assert_equal("<input value=\"hello\" />", str)
   end
 
+  def test_tag_options_with_the_same_names_again
+    2.times do
+      assert_equal %(<p title="a &amp; &quot;b&quot;" class="c" />), tag("p", title: %(a & "b"), "class" => "c")
+      assert_equal %(<p title="<b>&quot;safe&quot;</b>" />), tag("p", title: %(<b>"safe"</b>).html_safe)
+      assert_equal %(<p title="a & &quot;b&quot;" />), tag("p", { title: %(a & "b") }, false, false)
+      assert_equal %(<p title="x" required="required" />), tag("p", title: "x", required: "yes")
+      assert_equal %(<p class="a b" />), tag("p", class: %w(a b))
+      assert_equal %(<p a_b="x" />), tag("p", "a\"b" => "x")
+    end
+  end
+
   def test_tag_options_rejects_nil_option
     assert_equal "<p />", tag("p", ignored: nil)
   end
@@ -431,6 +442,15 @@ class TagHelperTest < ActionView::TestCase
   def test_content_tag_nested_in_content_tag_with_data_attributes_out_of_erb
     assert_equal "<div data-controller=\"read-more\" data-read-more-more-text-value=\"Read more\" data-read-more-less-text-value=\"Read less\"\>\n  <p class=\"content-class\" data-test-name=\"content\">Content text</p>\n  <button class=\"expand-button\" data-action=\"read-more#toggle\">Read more</button>\n</div>",
                   view.render("test/content_tag_nested_in_content_tag_with_data_attributes_out_of_erb")
+  end
+
+  def test_invalid_content_raises
+    text = "a\xFF"
+    assert_raises(ArgumentError) { content_tag("p", text) }
+    assert_raises(ArgumentError) { tag.p(text) }
+    assert_raises(ArgumentError) { view.link_to(text, "/") }
+    assert_raises(ArgumentError) { view.button_to(text, "/") }
+    assert_raises(ArgumentError) { view.form_tag("/") { text } }
   end
 
   def test_content_tag_with_escaped_array_class
@@ -798,6 +818,11 @@ class TagHelperTest < ActionView::TestCase
     }
   end
 
+  def test_data_attributes_with_integer_and_boolean_values
+    assert_dom_equal '<a data-count="-1" data-id="18446744073709551616" data-turbo="false" data-visible="true"></a>',
+      tag.a(data: { count: -1, id: 2**64, turbo: false, visible: true })
+  end
+
   def test_aria_attributes
     ["aria", :aria].each { |aria|
       assert_dom_equal '<a aria-a-float="3.14" aria-a-big-decimal="-123.456" aria-a-number="1" aria-truthy="true" aria-falsey="false" aria-array="1 2 3" aria-hash="a b" aria-tokens="a b" aria-string-with-quotes="double&quot;quote&quot;party&quot;" aria-string="hello" aria-symbol="foo" />',
@@ -830,5 +855,27 @@ class TagHelperTest < ActionView::TestCase
 
   def test_respond_to
     assert_respond_to tag, :any_tag
+  end
+
+  def test_data_attribute_names_and_values
+    key = +"sortable_id"
+    2.times do
+      assert_equal '<div data-sortable-id="1" data-done="false" data-x-y="true" data-a-b="&lt;&quot;&gt;"></div>',
+        tag.div(data: { key => 1, done: false, "x_y" => true, a_b: '<">' })
+    end
+    key << "_more"
+    assert_equal '<div data-sortable-id-more="1"></div>', tag.div(data: { key => 1 })
+    assert_equal '<div data-x"y="1"></div>', tag.div(data: { 'x"y': 1 }, escape: false)
+  end
+
+  def test_common_attribute_values
+    assert_equal '<input type="text" value="&lt;a&gt; &quot;b&quot;" min="0" max="10" />',
+      tag("input", type: "text", value: '<a> "b"', size: nil, min: 0, "max" => 10, id: nil)
+    assert_equal '<input value="<a> &quot;b&quot;" min="0" />', tag("input", { "value" => '<a> "b"', "min" => 0 }, false, false)
+    assert_equal '<input value="1.5" title="x" />', tag("input", value: 1.5, title: "x".html_safe)
+    assert_equal '<input value-a="1" />', tag("input", value: { a: 1 })
+    assert_equal '<input value="<a &quot;b&quot;>" alt="&#39;&amp;" />', tag("input", value: '<a "b">'.html_safe, alt: "'&")
+    assert_equal '<p title="&lt;&quot;">&lt;&quot;</p>', content_tag(:p, "<\"", title: "<\"")
+    assert_equal '<p title="x&quot;"><b>"</b></p>', content_tag(:p, '<b>"</b>'.html_safe, title: 'x"'.html_safe)
   end
 end

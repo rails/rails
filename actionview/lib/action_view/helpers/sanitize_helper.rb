@@ -141,8 +141,21 @@ module ActionView
       # NOTE: `Rails::HTML5::Sanitizer` is not supported on JRuby, so on JRuby platforms \Rails will
       # fall back to using `Rails::HTML4::Sanitizer`.
       def sanitize(html, options = {})
-        self.class.safe_list_sanitizer.sanitize(html, options)&.html_safe
+        sanitizer = self.class.safe_list_sanitizer
+
+        if options.empty? && html.is_a?(String) && html.ascii_only? && PLAIN_TEXT.match?(html) && PLAIN_TEXT_SANITIZERS.include?(sanitizer.class)
+          # Parsing and serializing text without markup or entities gives it back unchanged.
+          String.new(html, encoding: Encoding::UTF_8).html_safe
+        else
+          sanitizer.sanitize(html, options)&.html_safe
+        end
       end
+
+      # ASCII text without markup or entities, nor characters that HTML parsing
+      # replaces, like carriage returns and null bytes.
+      PLAIN_TEXT = /\A[\t\n\x20-\x25\x27-\x3B\x3D\x3F-\x7E]+\z/
+      PLAIN_TEXT_SANITIZERS = [Rails::HTML4::SafeListSanitizer, (Rails::HTML5::SafeListSanitizer if Rails::HTML::Sanitizer.html5_support?)].compact.freeze
+      private_constant :PLAIN_TEXT, :PLAIN_TEXT_SANITIZERS
 
       # Sanitizes a block of CSS code. Used by #sanitize when it comes across a style attribute.
       def sanitize_css(style)

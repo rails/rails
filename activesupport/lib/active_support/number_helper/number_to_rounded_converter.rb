@@ -29,20 +29,18 @@ module ActiveSupport
             precision = 0 if precision < 0 # don't let it be negative
           end
 
-          formatted_string =
-            if rounded_number.finite?
-              s = rounded_number.to_s("F")
-              a, b = s.split(".", 2)
-              if precision != 0
-                b << "0" * precision
-                a << "."
-                a << b[0, precision]
-              end
-              a
-            else
-              # Infinity/NaN
-              "%f" % rounded_number
+          if rounded_number.finite?
+            digits, fraction = rounded_number.to_s("F").split(".", 2)
+            NumberToDelimitedConverter.delimit(digits, options)
+            if precision != 0
+              fraction << "0" * precision
+              digits = "#{digits}#{options[:separator]}#{fraction[0, precision]}"
             end
+            return format_number(digits)
+          end
+
+          # Infinity/NaN
+          formatted_string = "%f" % rounded_number
         else
           formatted_string = rounded_number
         end

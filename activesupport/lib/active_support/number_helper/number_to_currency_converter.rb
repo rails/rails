@@ -22,7 +22,13 @@ module ActiveSupport
           format = options[:negative_format] if number_s.sub!(/^-/, "")
         end
 
-        format.gsub("%n", number_s).gsub("%u", options[:unit])
+        unit = options[:unit]
+
+        if number_d && format == "%u%n" && String === unit && !number_s.match?(/[%\\]/) && !unit.include?("\\")
+          "#{unit}#{number_s}"
+        else
+          format.gsub("%n", number_s).gsub("%u", unit)
+        end
       end
 
       private
