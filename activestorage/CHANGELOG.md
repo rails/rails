@@ -1,3 +1,9 @@
+*   Support HTTP conditional requests with Disk service
+
+    Currently supported `ETag` and `Last-Modified` headers.
+
+    *Ali Ismayilov*
+
 *   Give each parallel test worker its own directory for Disk services.
 
     When tests run in parallel processes, each worker uses a subdirectory of the
