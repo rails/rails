@@ -305,10 +305,16 @@ module ActiveSupport
             # Dalli has no multi counterpart to add.
             return super if options[:unless_exist]
 
-            entries = entries.transform_values { |entry| serialize_entry(entry, **options) }
+            payloads = entries.transform_values { |entry| serialize_entry(entry, **options) }
+            write_multi_serialized_entries(payloads, **options)
+          end
+
+          def write_multi_serialized_entries(payloads, **options)
             expires_in, dalli_options = dalli_write_options(options)
             rescue_error_with(nil) do
-              with_connection { |c| c.set_multi(entries, expires_in, dalli_options) }
+              # set_multi raises on failure, its return value carries no information.
+              with_connection { |c| c.set_multi(payloads, expires_in, dalli_options) }
+              true
             end
           end
         end
@@ -326,24 +332,23 @@ module ActiveSupport
         # Reads multiple entries from the cache implementation.
         def read_multi_entries(names, **options)
           keys_to_names = names.index_by { |name| normalize_key(name, options) }
+          payloads = read_multi_serialized_entries(keys_to_names.keys, **options)
 
-          rescue_error_with({}) do
-            raw_values = with_connection { |c| c.get_multi(keys_to_names.keys) }
+          keys_to_names.each_with_object({}) do |(key, name), values|
+            entry = deserialize_entry(payloads[key], raw: options[:raw])
 
-            values = {}
-
-            raw_values.each do |key, value|
-              entry = deserialize_entry(value, raw: options[:raw])
-
-              unless entry.nil? || entry.expired? || entry.mismatched?(normalize_version(keys_to_names[key], options))
-                begin
-                  values[keys_to_names[key]] = entry.value
-                rescue DeserializationError
-                end
+            unless entry.nil? || entry.expired? || entry.mismatched?(normalize_version(name, options))
+              begin
+                values[name] = entry.value
+              rescue DeserializationError
               end
             end
+          end
+        end
 
-            values
+        def read_multi_serialized_entries(keys, **options)
+          rescue_error_with({}) do
+            with_connection { |c| c.get_multi(keys) }
           end
         end
 
