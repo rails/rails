@@ -35,7 +35,7 @@ module ActiveRecord
         end
 
         def commit_db_transaction # :nodoc:
-          query_command("COMMIT TRANSACTION", "TRANSACTION", allow_retry: true, materialize_transactions: false)
+          query_command("COMMIT TRANSACTION", "TRANSACTION", prepare: prepared_statements, allow_retry: true, materialize_transactions: false)
         end
 
         def exec_rollback_db_transaction # :nodoc:
@@ -102,7 +102,7 @@ module ActiveRecord
               raise StandardError, "You need to enable the shared-cache mode in SQLite mode before attempting to change the transaction isolation level" unless shared_cache?
             end
 
-            query_command("BEGIN #{mode} TRANSACTION", "TRANSACTION", allow_retry: true, materialize_transactions: false)
+            query_command("BEGIN #{mode} TRANSACTION", "TRANSACTION", prepare: prepared_statements, allow_retry: true, materialize_transactions: false)
             if isolation
               @previous_read_uncommitted = query_value("PRAGMA read_uncommitted", "TRANSACTION")
               query_command("PRAGMA read_uncommitted=ON", "TRANSACTION", allow_retry: true, materialize_transactions: false)
@@ -118,15 +118,20 @@ module ActiveRecord
             if intent.batch
               raw_connection.execute_batch2(intent.processed_sql)
             else
+              sql = intent.processed_sql
               stmt = if intent.prepare
-                (@statements[intent.processed_sql] ||= raw_connection.prepare(intent.processed_sql)).reset!
+                (@statements[sql] ||= raw_connection.prepare(sql)).reset!
               else
                 # Don't cache statements if they are not prepared.
-                raw_connection.prepare(intent.processed_sql)
+                raw_connection.prepare(sql)
               end
               begin
                 if intent.has_binds?
-                  stmt.bind_params(intent.type_casted_binds)
+                  # Statement#bind_params flattens the values, and looks for a Hash.
+                  index = 0
+                  intent.type_casted_binds.each do |value|
+                    stmt.bind_param(index += 1, value)
+                  end
                 end
                 result = if stmt.column_count.zero? # No return
                   stmt.step
@@ -139,7 +144,11 @@ module ActiveRecord
 
                   ActiveRecord::Result.empty(affected_rows: affected_rows)
                 else
-                  rows = stmt.to_a
+                  # Statement#to_a does the same with two blocks for each row.
+                  rows = []
+                  while row = stmt.step
+                    rows << row
+                  end
 
                   affected_rows = if raw_connection.total_changes > total_changes_before_query
                     raw_connection.changes

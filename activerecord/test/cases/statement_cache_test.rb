@@ -128,6 +128,22 @@ module ActiveRecord
       end
     end
 
+    def test_overridden_find_by_sql_is_used
+      book = Book.create!(name: "my book")
+      calls = 0
+      klass = Class.new(Book) do
+        def self.name = "Book"
+        define_singleton_method(:find_by_sql) do |*args, **options, &block|
+          calls += 1
+          super(*args, **options, &block)
+        end
+      end
+
+      assert_equal book.id, klass.find(book.id).id
+      assert_equal book.id, klass.find_by(name: "my book").id
+      assert_equal 2, calls
+    end
+
     def test_find_or_create_by
       Book.create(name: "my book")
 

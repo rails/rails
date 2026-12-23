@@ -20,6 +20,16 @@ module Arel
 
         assert_equal ["VALUES ($1, $2, $3, $4)", ["one", "TWO", "THREE", "four"]], collector.value
       end
+
+      test "collects lists of binds whose placeholder ignores the bind index" do
+        collector = Collectors::SQLStringWithBinds.new
+        collector.add_binds([1, 2, 3]) { "?" } << "; "
+        collector.add_binds([4]) { "?" } << "; "
+        collector.add_binds([]) { "?" } << "; "
+        collector.add_bind(5) { |index| "$#{index}" }
+
+        assert_equal ["?, ?, ?; ?; ; $5", [1, 2, 3, 4, 5]], collector.value
+      end
     end
   end
 end

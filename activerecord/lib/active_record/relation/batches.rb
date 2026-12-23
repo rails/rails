@@ -173,7 +173,8 @@ module ActiveRecord
         end
       end
 
-      in_batches(of: batch_size, start: start, finish: finish, load: true, error_on_ignore: error_on_ignore, cursor: cursor, order: order) do |batch|
+      # With load: :records, a batch may be an array of records instead of a relation.
+      in_batches(of: batch_size, start: start, finish: finish, load: :records, error_on_ignore: error_on_ignore, cursor: cursor, order: order) do |batch|
         yield batch.to_a
       end
     end
@@ -430,10 +431,11 @@ module ActiveRecord
       def batch_on_loaded_relation(relation:, start:, finish:, cursor:, order:, batch_limit:)
         records = relation.to_a
         order = build_batch_directions(cursor, order)
+        cursor_values = Hash.new { |hash, record| hash[record] = record.attributes.slice(*cursor).values }.compare_by_identity
 
         if start || finish
           records = records.filter do |record|
-            values = record_cursor_values(record, cursor)
+            values = cursor_values[record]
 
             (start.nil? || compare_values_for_order(values, Array(start), order) >= 0) &&
               (finish.nil? || compare_values_for_order(values, Array(finish), order) <= 0)
@@ -441,9 +443,7 @@ module ActiveRecord
         end
 
         records.sort! do |record1, record2|
-          values1 = record_cursor_values(record1, cursor)
-          values2 = record_cursor_values(record2, cursor)
-          compare_values_for_order(values1, values2, order)
+          compare_values_for_order(cursor_values[record1], cursor_values[record2], order)
         end
 
         base_relation = relation.except(:limit, :offset, :order, :fallback_order, :distinct_on)
@@ -472,10 +472,6 @@ module ActiveRecord
         end
 
         nil
-      end
-
-      def record_cursor_values(record, cursor)
-        record.attributes.slice(*cursor).values
       end
 
       # This is a custom implementation of `<=>` operator,
@@ -515,12 +511,15 @@ module ActiveRecord
 
         relation.skip_query_cache! # Retaining the results in the query cache would undermine the point of batching
         batch_relation = relation
-        empty_scope = to_sql == model.unscoped.all.to_sql
         operators = build_batch_continuation_operators(batch_directions)
-        use_ranges = !load && ((empty_scope && use_ranges != false) || use_ranges)
+        use_ranges = to_sql == model.unscoped.all.to_sql if use_ranges.nil? && !load
 
         loop do
-          if use_ranges
+          if load == :records
+            yielded_relation = batch_relation.to_a
+            values_size = yielded_relation.size
+            values_last = yielded_relation.last(1).pluck(*cursor).last
+          elsif use_ranges && !load
             # Efficiently peek at the last value for the next batch using offset and limit.
             values_size = remaining ? [batch_limit, remaining].min : batch_limit
             values_last = batch_relation.offset(values_size - 1).pick(*cursor)

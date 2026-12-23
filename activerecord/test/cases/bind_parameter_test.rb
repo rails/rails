@@ -102,7 +102,13 @@ if ActiveRecord::Base.lease_connection.prepared_statements
 
         topics = Topic.where(id: [1, 3]).order(:id)
         assert_equal [1, 3], topics.map(&:id)
-        assert_not_includes statement_cache, to_sql_key(topics.arel)
+
+        # SQLite prepares statements in process, so it caches IN lists too.
+        if current_adapter?(:SQLite3Adapter)
+          assert_includes statement_cache, to_sql_key(topics.arel)
+        else
+          assert_not_includes statement_cache, to_sql_key(topics.arel)
+        end
       end
 
       def test_statement_cache_with_sql_string_literal

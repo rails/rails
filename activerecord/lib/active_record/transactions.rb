@@ -257,9 +257,17 @@ module ActiveRecord
       # See the ConnectionAdapters::DatabaseStatements#transaction API docs.
       def transaction(**options, &block)
         with_connection do |connection|
-          connection.pool.with_pool_transaction_isolation_level(ActiveRecord.default_transaction_isolation_level, connection.transaction_open?) do
+          with_default_transaction_isolation_level(connection) do
             connection.transaction(**options, &block)
           end
+        end
+      end
+
+      def with_default_transaction_isolation_level(connection, &block) # :nodoc:
+        if level = ActiveRecord.default_transaction_isolation_level
+          connection.pool.with_pool_transaction_isolation_level(level, connection.transaction_open?, &block)
+        else
+          yield
         end
       end
 
@@ -462,14 +470,14 @@ module ActiveRecord
     # instance.
     def with_transaction_returning_status # :nodoc:
       self.class.with_connection do |connection|
-        connection.pool.with_pool_transaction_isolation_level(ActiveRecord.default_transaction_isolation_level, connection.transaction_open?) do
+        self.class.with_default_transaction_isolation_level(connection) do
           status = nil
           transaction = nil
           ensure_finalize = !connection.transaction_open?
 
           implicit_persistence_transaction(connection) do
             transaction = connection.current_transaction
-            add_to_transaction(ensure_finalize || has_transactional_callbacks?)
+            connection.add_transaction_record(self, ensure_finalize || has_transactional_callbacks?)
             remember_transaction_record_state
 
             status = yield

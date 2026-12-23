@@ -4,6 +4,12 @@ module ActiveRecord
   class PredicateBuilder # :nodoc:
     NO_MATCH = Arel.sql("1=0", retryable: true).freeze
 
+    LITERAL_CLASSES = [
+      String, Symbol, Integer, Float, BigDecimal, TrueClass, FalseClass, NilClass, Date, DateTime, Time
+    ].index_with(true).compare_by_identity.freeze
+    DEFAULT_HANDLED_CLASSES = [Set, Array, Relation, Range, BasicObject].freeze
+    private_constant :LITERAL_CLASSES, :DEFAULT_HANDLED_CLASSES
+
     require "active_record/relation/predicate_builder/comparison"
     require "active_record/relation/predicate_builder/array_handler"
     require "active_record/relation/predicate_builder/basic_object_handler"
@@ -17,6 +23,7 @@ module ActiveRecord
       @handlers = []
 
       register_handlers
+      @default_handlers_size = @handlers.size if @handlers.map(&:first) == DEFAULT_HANDLED_CLASSES
 
       ActiveSupport::Ractors.make_shareable(self)
     end
@@ -103,9 +110,15 @@ module ActiveRecord
       attribute = predicate_attribute(attribute, type)
 
       if operator ||= type.force_equality?(value) && :eq
-        attribute.public_send(operator, predicate_value(attribute, value))
+        attribute.public_send(operator, predicate_value(attribute, value, type))
+      elsif @handlers.size == @default_handlers_size && LITERAL_CLASSES[value.class]
+        # What BasicObjectHandler does. No other default handler takes these.
+        attribute.eq(build_bind_attribute(attribute, value, type))
+      elsif (handler = handler_for(value)).instance_of?(BasicObjectHandler)
+        # As BasicObjectHandler#call, without looking up the type again.
+        attribute.eq(predicate_value(attribute, value, type))
       else
-        handler_for(value).call(attribute, value)
+        handler.call(attribute, value)
       end
     end
 
@@ -117,16 +130,16 @@ module ActiveRecord
       end
     end
 
-    def predicate_value(attribute, value)
+    def predicate_value(attribute, value, type = nil)
       if Arel.arel_node?(value)
         attribute.is_a?(ComparisonAttribute) ? attribute.comparison_expression(value) : value
       else
-        build_bind_attribute(attribute, value)
+        build_bind_attribute(attribute, value, type)
       end
     end
 
-    def build_bind_attribute(attribute, value)
-      bind = Relation::QueryAttribute.new(attribute.name, value, attribute.type_caster)
+    def build_bind_attribute(attribute, value, type = nil)
+      bind = Relation::QueryAttribute.new(attribute.name, value, type || attribute.type_caster)
       attribute.is_a?(ComparisonAttribute) ? ComparisonValue.new(bind) : bind
     end
 
@@ -249,7 +262,10 @@ module ActiveRecord
       end
 
       def handler_for(object)
-        @handlers.detect { |klass, _| klass === object }.last
+        # Every condition looks up its handler, and a loop is faster than #detect.
+        index = 0
+        index += 1 until @handlers[index][0] === object
+        @handlers[index][1]
       end
 
       def aggregate_attribute_value(object, attribute)

@@ -52,7 +52,11 @@ module ActiveRecord
       class Store # :nodoc:
         Key = Struct.new(:sql, :binds, :hash) do
           def initialize(sql, binds)
-            super(sql, binds, [sql, binds].hash)
+            # Hashing an attribute hashes its class, name and type too. The values
+            # are enough to tell queries with the same SQL apart, and equal binds
+            # have equal ones.
+            values = binds.map { |bind| ActiveModel::Attribute === bind ? bind.value_before_type_cast : bind }
+            super(sql, binds, [sql, values].hash)
           end
         end
 

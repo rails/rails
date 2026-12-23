@@ -1599,7 +1599,7 @@ module ActiveRecord
             "timestamp" => PG::TextDecoder::TimestampUtc,
             "timestamptz" => PG::TextDecoder::TimestampWithTimeZone,
           }
-          coders_by_name["date"] = PG::TextDecoder::Date if decode_dates
+          coders_by_name["date"] = DateDecoder if decode_dates
           coders_by_name["money"] = MoneyDecoder if decode_money
           coders_by_name["bytea"] = decode_bytea ? ByteaDecoder : ByteaMarker
 
@@ -1622,6 +1622,21 @@ module ActiveRecord
           # extract timestamp decoder for use in update_typemap_for_default_timezone
           @timestamp_decoder = coders.find { |coder| coder.name == "timestamp" }
           update_typemap_for_default_timezone
+        end
+
+        class DateDecoder < PG::SimpleDecoder # :nodoc:
+          # Only decodes YYYY-MM-DD. Infinity, years BC or past 9999, and the
+          # formats of other DateStyles stay strings.
+          def decode(value, tuple = nil, field = nil)
+            if value.bytesize == 10 && value.getbyte(4) == 45 # "-"
+              # Two digits as bytes are 11 * 48 more than their value.
+              month = value.getbyte(5) * 10 + value.getbyte(6) - 528
+              day   = value.getbyte(8) * 10 + value.getbyte(9) - 528
+              ::Date.new(value.to_i, month, day)
+            else
+              value
+            end
+          end
         end
 
         class MoneyDecoder < PG::SimpleDecoder # :nodoc:

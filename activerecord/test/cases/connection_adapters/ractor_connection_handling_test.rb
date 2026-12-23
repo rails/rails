@@ -824,10 +824,6 @@ module ActiveRecord
 
               connection.stub(:perform_query, deadlock_once, &block)
             end
-
-            def bind_placeholder(position)
-              current_adapter?(:PostgreSQLAdapter) ? "$#{position}" : "?"
-            end
         end
 
         class WorkerRactorTest < RactorConnectionHandlingTest
@@ -906,6 +902,24 @@ module ActiveRecord
               ActiveRecord::Base.with_connection { |conn| conn.select_value("SELECT 41 + 1") }
             end
             assert_equal 42, result
+          end
+
+          def test_query_cache_serves_queries_with_binds
+            sql = "SELECT COUNT(*) + 10 FROM #{widgets_table} WHERE price = #{bind_placeholder(1)}".freeze
+
+            counts, cache_sizes = on_ractor(sql) do |query|
+              ActiveRecord::Base.with_connection do |conn|
+                conn.cache do
+                  [1, 1, 2].map do |price|
+                    bind = Relation::QueryAttribute.new("price", price, Type::Integer.new)
+                    [conn.select_value(query, "SQL", [bind]), conn.query_cache.size]
+                  end.transpose
+                end
+              end
+            end
+
+            assert_equal [10, 10, 10], counts
+            assert_equal [1, 1, 2], cache_sizes
           end
 
           if supports_explain_generic_plan?
@@ -1254,6 +1268,10 @@ module ActiveRecord
 
         def proxy_connection
           RactorConnectionHandler.instance.retrieve_connection("ActiveRecord::Base")
+        end
+
+        def bind_placeholder(position)
+          current_adapter?(:PostgreSQLAdapter) ? "$#{position}" : "?"
         end
     end
   end

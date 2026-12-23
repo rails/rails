@@ -1153,6 +1153,24 @@ class QueryCacheExpiryTest < ActiveRecord::TestCase
     end
   end
 
+  def test_query_cache_keys_of_equal_binds_are_equal
+    integer = ActiveModel::Type::Integer.new
+    bind = ->(value, name: "id", type: integer) { ActiveRecord::Relation::QueryAttribute.new(name, value, type) }
+    key = ->(*binds) { ActiveRecord::ConnectionAdapters::QueryCache::Store::Key.new("SELECT ?, ?", binds) }
+
+    [[bind.(1), bind.(2)], [1, "a"], [bind.(1), nil]].each do |binds|
+      assert_operator key.(*binds), :eql?, key.(*binds.map(&:dup))
+      assert_equal key.(*binds).hash, key.(*binds.map(&:dup)).hash
+    end
+
+    [
+      [bind.(2), bind.(1)], [bind.(1), bind.(3)], [1, 2], [bind.(1)],
+      [bind.(1), bind.(2, name: "other")], [bind.(1), bind.(2, type: ActiveModel::Type::String.new)],
+    ].each do |binds|
+      assert_not_operator key.(bind.(1), bind.(2)), :eql?, key.(*binds)
+    end
+  end
+
   test "threads use the same connection" do
     @connection_1 = ActiveRecord::Base.lease_connection.object_id
 

@@ -724,11 +724,15 @@ module ActiveRecord
       end
 
       def _order_columns
-        columns = Array(model.implicit_order_column)
+        implicit_order_column = model.implicit_order_column
+        query_constraints = model.query_constraints_list || model.primary_key
+        return [query_constraints] if implicit_order_column.nil? && query_constraints.is_a?(String)
+
+        columns = Array(implicit_order_column)
 
         return columns.compact if columns.length.positive? && columns.last.nil?
 
-        columns += Array(model.query_constraints_list || model.primary_key)
+        columns += Array(query_constraints)
 
         columns.uniq.compact
       end

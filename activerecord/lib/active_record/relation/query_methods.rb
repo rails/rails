@@ -2246,10 +2246,12 @@ module ActiveRecord
               attribute_aliases[key] || key
             end
           end
-          opts = predicate_builder.convert_dot_notation_to_hash(opts)
+          if opts.any? { |key, value| value.is_a?(Hash) || key.is_a?(Array) || key.include?(".") }
+            opts = predicate_builder.convert_dot_notation_to_hash(opts)
 
-          if (references = PredicateBuilder.references(opts))
-            self.references_values |= references
+            if (references = PredicateBuilder.references(opts))
+              self.references_values |= references
+            end
           end
 
           parts = predicate_builder.expand_from_hash(opts) do |table_name|
@@ -2692,11 +2694,23 @@ module ActiveRecord
         args.flat_map { |e| (e.is_a?(Hash) || e.is_a?(Array)) ? flattened_args(e.to_a) : e }
       end
 
+      # Symbols and Arel nodes are never refused by .disallow_raw_sql!.
+      def raw_sql_order?(arg)
+        case arg
+        when Symbol then false
+        when Array then arg.any? { |element| raw_sql_order?(element) }
+        when Hash then arg.any? { |key, value| raw_sql_order?(key) || raw_sql_order?(value) }
+        else !Arel.arel_node?(arg)
+        end
+      end
+
       def preprocess_order_args(order_args)
-        model.disallow_raw_sql!(
-          flattened_args(order_args),
-          permit: model.adapter_class.column_name_with_order_matcher
-        )
+        if raw_sql_order?(order_args)
+          model.disallow_raw_sql!(
+            flattened_args(order_args),
+            permit: model.adapter_class.column_name_with_order_matcher
+          )
+        end
 
         validate_order_args(order_args)
 

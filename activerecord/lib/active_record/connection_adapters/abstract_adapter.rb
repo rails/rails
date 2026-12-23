@@ -262,6 +262,7 @@ module ActiveRecord
         @prepared_statements = !ActiveRecord.disable_prepared_statements && self.class.type_cast_config_to_boolean(
           @config.fetch(:prepared_statements) { default_prepared_statements }
         )
+        @unprepared_statement_used = false
 
         @advisory_locks_enabled = self.class.type_cast_config_to_boolean(
           @config.fetch(:advisory_locks, true)
@@ -388,13 +389,13 @@ module ActiveRecord
       # the value of `current_preventing_writes`.
       def preventing_writes?
         return true if replica?
-        return false if connection_descriptor.nil?
+        return false unless descriptor = connection_descriptor
 
-        connection_descriptor.current_preventing_writes
+        descriptor.current_preventing_writes
       end
 
       def prepared_statements?
-        @prepared_statements && !prepared_statements_disabled_cache.include?(object_id)
+        @prepared_statements && !(@unprepared_statement_used && prepared_statements_disabled_cache.include?(object_id))
       end
       alias :prepared_statements :prepared_statements?
 
@@ -564,7 +565,12 @@ module ActiveRecord
       end
 
       def unprepared_statement
-        cache = prepared_statements_disabled_cache.add?(object_id) if @prepared_statements
+        if @prepared_statements
+          # Stays set. Most connections never get here, so their queries don't
+          # have to look at what is disabled for the current thread or fiber.
+          @unprepared_statement_used = true
+          cache = prepared_statements_disabled_cache.add?(object_id)
+        end
         yield
       ensure
         cache&.delete(object_id)

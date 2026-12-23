@@ -172,7 +172,9 @@ module ActiveRecord
 
       attr_reader :connection, :state, :savepoint_name, :isolation_level, :user_transaction, :invalidated_by
 
-      delegate :invalidated?, to: :@state
+      def invalidated?
+        @state.invalidated?
+      end
 
       def invalidate!(error = nil)
         @invalidated_by = error
@@ -337,8 +339,12 @@ module ActiveRecord
       def before_commit_records
         if @run_commit_callbacks
           if records
-            if ActiveRecord.before_committed_on_all_records
-              ite = unique_records.sort_by!(&DeadlockPreventionOrder)
+            ite = unique_records
+
+            if ite.one?
+              ite.first.before_committed!
+            elsif ActiveRecord.before_committed_on_all_records
+              ite.sort_by!(&DeadlockPreventionOrder)
 
               instances_to_run_callbacks_on = records.each_with_object({}) do |record, candidates|
                 candidates[record] = record
@@ -363,7 +369,10 @@ module ActiveRecord
           begin
             ite = unique_records
 
-            if @run_commit_callbacks
+            if @run_commit_callbacks && ite.one?
+              record = ite.shift
+              record.committed!(should_run_callbacks: record.trigger_transactional_callbacks?)
+            elsif @run_commit_callbacks
               instances_to_run_callbacks_on = prepare_instances_to_run_callbacks_on(ite)
 
               run_action_on_records(ite, instances_to_run_callbacks_on) do |record, should_run_callbacks|
@@ -744,7 +753,7 @@ module ActiveRecord
       def restorable?
         # The database already rolled back an aborted transaction: a restore
         # would send a BEGIN that nothing commits or rolls back.
-        !@committing_dirty && !aborted? && @stack.none?(&:dirty?)
+        !@committing_dirty && !aborted? && @stack.none? { |transaction| transaction.dirty? }
       end
 
       def abandon!(error)
@@ -765,7 +774,9 @@ module ActiveRecord
       end
 
       def aborted?
-        @stack.any?(&:invalidated?)
+        # A block is faster than Symbol#to_proc, and every query checks this
+        # several times.
+        @stack.any? { |transaction| transaction.invalidated? }
       end
 
       def materialize_transactions
@@ -893,18 +904,22 @@ module ActiveRecord
                 end
               end
             end
+            completed = transaction.state.completed?
           end
         ensure
-          # First thing, so that an interrupt cannot keep throw_away! from running.
-          Thread.handle_interrupt(Object => :never) do
-            unless transaction&.state&.completed?
-              @connection.throw_away!
-              transaction&.incomplete!
+          # First thing, so that an interrupt cannot keep throw_away! from running:
+          # reading a local variable is no point where one can arrive.
+          unless completed
+            Thread.handle_interrupt(Object => :never) do
+              unless transaction&.state&.completed?
+                @connection.throw_away!
+                transaction&.incomplete!
 
-              # An interrupt can leave the block before it popped its
-              # transaction: the block around it must not take it for its own.
-              if transaction && (index = @stack.index(transaction))
-                @stack.slice!(index..)
+                # An interrupt can leave the block before it popped its
+                # transaction: the block around it must not take it for its own.
+                if transaction && (index = @stack.index(transaction))
+                  @stack.slice!(index..)
+                end
               end
             end
           end
@@ -992,17 +1007,31 @@ module ActiveRecord
           ActiveRecord::Base === object
         end
 
+        # A record is compared with several others while sorting: each of
+        # these is read once, when first compared.
+        def depth
+          @depth ||= association_depth(object.class)
+        end
+
+        def table_name
+          @table_name ||= object.class.table_name
+        end
+
+        def id
+          defined?(@id) ? @id : (@id = object.id)
+        end
+
       private
         def by_depth(other)
-          (association_depth(other.object.class) <=> association_depth(object.class)).nonzero?
+          (other.depth <=> depth).nonzero?
         end
 
         def by_table(other)
-          (object.class.table_name <=> other.object.class.table_name).nonzero?
+          (table_name <=> other.table_name).nonzero?
         end
 
         def by_id(other)
-          (object.id <=> other.object.id) || 0
+          (id <=> other.id) || 0
         end
     end
   end

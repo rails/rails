@@ -173,17 +173,20 @@ module ActiveRecord
         end
       end
 
+      # Shared by the leases of a LeaseRegistry until it drops them all.
+      LeaseTermination = Struct.new(:terminated) # :nodoc:
+
       class Lease # :nodoc:
         attr_accessor :connection, :sticky
 
-        def initialize(terminated_flag)
+        def initialize(termination)
           @connection = nil
           @sticky = nil
-          @terminated_flag = terminated_flag
+          @termination = termination
         end
 
         def terminated?
-          @terminated_flag.true?
+          @termination.terminated
         end
 
         def release
@@ -207,25 +210,24 @@ module ActiveRecord
       class LeaseRegistry < ActiveSupport::WeakKeyMap # :nodoc:
         def initialize
           super()
-          @terminated_flag = Concurrent::AtomicBoolean.new(false)
+          @termination = LeaseTermination.new(false)
           @lease_mutex = Mutex.new
         end
 
         def lease(context)
           self[context] || @lease_mutex.synchronize do
             fetch_or_store(context) do
-              Lease.new(@terminated_flag)
+              Lease.new(@termination)
             end
           end
         end
 
         def clear
           @lease_mutex.synchronize do
-            result = super
-            old_flag = @terminated_flag
-            @terminated_flag = Concurrent::AtomicBoolean.new(false)
-            old_flag.make_true
-            result
+            # First, so that a lease that isn't terminated is still registered.
+            @termination.terminated = true
+            @termination = LeaseTermination.new(false)
+            super
           end
         end
       end
@@ -308,6 +310,7 @@ module ActiveRecord
         @db_config = pool_config.db_config
         @role = pool_config.role
         @shard = pool_config.shard
+        @isolation_level_key = :"activerecord_pool_transaction_isolation_level_#{db_config.name}"
 
         @checkout_timeout = db_config.checkout_timeout
         @idle_timeout = db_config.idle_timeout
@@ -492,8 +495,10 @@ module ActiveRecord
       def release_connection(existing_lease = nil)
         return if self.discarded?
 
-        if conn = connection_lease.release
-          checkin conn
+        # A disconnect may have replaced the lease.
+        lease = existing_lease && !existing_lease.terminated? ? existing_lease : connection_lease
+        if conn = lease.release
+          return_connection(conn, lease)
           return true
         end
         false
@@ -723,8 +728,6 @@ module ActiveRecord
       #
       # - ActiveRecord::ConnectionTimeoutError no connection can be obtained from the pool.
       def checkout(checkout_timeout = @checkout_timeout)
-        ConnectionPool.used_pools!.add(self)
-
         while (connection = @pinned_connection)
           lock = connection.lock
           # Only a connection no one pins has the check for concurrent use: it
@@ -742,6 +745,7 @@ module ActiveRecord
                   @connections << connection
                 end
 
+                ConnectionPool.used_pools!.add(self)
                 return connection
               end
             end
@@ -757,15 +761,7 @@ module ActiveRecord
       # `conn`: an AbstractAdapter object, which was obtained by earlier by
       # calling #checkout on this pool.
       def checkin(conn)
-        return if @pinned_connection.equal?(conn)
-
-        conn.lock.synchronize do
-          synchronize do
-            connection_lease.clear(conn)
-            conn.expire
-            @available.add conn
-          end
-        end
+        return_connection(conn, connection_lease)
       end
 
       # Remove a connection from the connection pool. The connection will
@@ -1033,13 +1029,11 @@ module ActiveRecord
       end
 
       def pool_transaction_isolation_level
-        isolation_level_key = "activerecord_pool_transaction_isolation_level_#{db_config.name}"
-        ActiveSupport::IsolatedExecutionState[isolation_level_key]
+        ActiveSupport::IsolatedExecutionState[@isolation_level_key]
       end
 
       def pool_transaction_isolation_level=(isolation_level)
-        isolation_level_key = "activerecord_pool_transaction_isolation_level_#{db_config.name}"
-        ActiveSupport::IsolatedExecutionState[isolation_level_key] = isolation_level
+        ActiveSupport::IsolatedExecutionState[@isolation_level_key] = isolation_level
       end
 
       private
@@ -1053,6 +1047,17 @@ module ActiveRecord
           lease = connection_lease if lease.terminated?
           lease.connection = connection
           lease
+        end
+
+        def return_connection(conn, lease)
+          return if @pinned_connection.equal?(conn)
+
+          conn.lock.synchronize do
+            @available.add(conn) do
+              lease.clear(conn)
+              conn.expire
+            end
+          end
         end
 
         def build_async_executor

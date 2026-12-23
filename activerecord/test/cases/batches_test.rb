@@ -157,6 +157,16 @@ class EachTest < ActiveRecord::TestCase
     end
   end
 
+  def test_find_each_with_eager_load_and_limit_does_not_execute_queries_to_build_batches
+    expected = Post.eager_load(:comments).order(:id).limit(3).to_a
+
+    # Each batch runs a query for the ids and one for the records.
+    assert_queries_count(4) do
+      posts = Post.eager_load(:comments).limit(3).find_each(batch_size: 2).to_a
+      assert_equal expected, posts
+    end
+  end
+
   def test_find_in_batches_should_quote_batch_order
     assert_queries_match(/ORDER BY #{Regexp.escape(quote_table_name("posts.id"))}/i) do
       Post.find_in_batches(batch_size: 1) do |batch|

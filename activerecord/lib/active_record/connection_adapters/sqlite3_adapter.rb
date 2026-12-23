@@ -156,6 +156,28 @@ module ActiveRecord
       }.freeze
 
       class StatementPool < ConnectionAdapters::StatementPool # :nodoc:
+        def initialize(statement_limit = nil)
+          super
+          @in_lists = {}
+          @in_list_limit = [@statement_limit / 4, 1].max
+        end
+
+        # Every length of an IN list is a statement of its own, so they only
+        # get a share of the pool.
+        def []=(sql, stmt)
+          super
+
+          if sql.include?("IN (?, ")
+            @in_lists.delete(sql)
+            @in_lists[sql] = true
+            delete(@in_lists.shift.first) if @in_lists.size > @in_list_limit
+          end
+        end
+
+        def clear
+          super
+          @in_lists.clear
+        end
         alias reset clear
 
         private
@@ -987,6 +1009,13 @@ module ActiveRecord
 
         def arel_visitor
           Arel::Visitors::SQLite.new(self)
+        end
+
+        # SQLite prepares statements in process, into the adapter's bounded
+        # statement pool, so an INSERT returning its id doesn't need parsing
+        # every time.
+        def prepare_returning?
+          true
         end
 
         def build_statement_pool

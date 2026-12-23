@@ -47,6 +47,10 @@ module ActiveRecord
         end
 
         def queries_for_route(query_value, route)
+          if query_value.is_a?(Base)
+            return [route.origin_key.where_hash(route.destination_key.value_of(query_value))]
+          end
+
           id_list = ids(query_value, route)
           id_list = id_list.pluck(route.destination_key.name) if route.origin_key.composite? && id_list.is_a?(Relation)
 

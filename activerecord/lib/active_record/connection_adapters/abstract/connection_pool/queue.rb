@@ -36,11 +36,13 @@ module ActiveRecord
           end
         end
 
-        # Add `element` to the queue.  Never blocks.
+        # Add `element` to the queue, after calling the block if there is one.
+        # Never blocks.
         def add(element)
           synchronize do
+            yield if block_given?
             @queue.push element
-            @cond.signal
+            @cond.signal if @num_waiting > 0
           end
         end
 
@@ -48,7 +50,7 @@ module ActiveRecord
         def add_back(element)
           synchronize do
             @queue.unshift element
-            @cond.signal
+            @cond.signal if @num_waiting > 0
           end
         end
 

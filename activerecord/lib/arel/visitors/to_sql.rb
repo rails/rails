@@ -542,7 +542,7 @@ module Arel # :nodoc: all
         end
 
         def visit_Arel_Nodes_HomogeneousIn(o, collector)
-          collector.preparable = false
+          collector.preparable = false unless prepare_in_lists?
 
           visit o.left, collector
 
@@ -980,6 +980,12 @@ module Arel # :nodoc: all
         private_constant :BIND_BLOCK
 
         def bind_block; BIND_BLOCK; end
+
+        # Every length of an IN list is a statement of its own, so preparing
+        # them can fill the database's prepared statement cache.
+        def prepare_in_lists?
+          false
+        end
 
         def visit_ActiveModel_Attribute(o, collector)
           collector.add_bind(o, &bind_block)

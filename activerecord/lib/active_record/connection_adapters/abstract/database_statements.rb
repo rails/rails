@@ -21,6 +21,11 @@ module ActiveRecord
       end
 
       def to_sql_and_binds(arel_or_sql, binds = [], preparable = nil, allow_retry = false) # :nodoc:
+        # Nothing to compile, as for the statements that are reused.
+        if arel_or_sql.instance_of?(String) && arel_or_sql.frozen?
+          return [arel_or_sql, binds, preparable, allow_retry]
+        end
+
         # Arel::TreeManager -> Arel::Node
         if arel_or_sql.respond_to?(:ast)
           arel_or_sql = arel_or_sql.ast
@@ -143,8 +148,8 @@ module ActiveRecord
         intent.cast_result
       end
 
-      def query_command(sql, name = nil, allow_retry: false, materialize_transactions: true) # :nodoc:
-        intent = internal_build_intent(sql, name, allow_retry: allow_retry, materialize_transactions: materialize_transactions)
+      def query_command(sql, name = nil, prepare: false, allow_retry: false, materialize_transactions: true) # :nodoc:
+        intent = internal_build_intent(sql, name, prepare: prepare, allow_retry: allow_retry, materialize_transactions: materialize_transactions)
         intent.execute!
         intent.finish
       end
@@ -334,7 +339,7 @@ module ActiveRecord
       # Executes the update statement and returns an ActiveRecord::Result
       # Some adapters support the `returning` keyword argument
       def update_with_result(arel, name = nil, returning:) # :nodoc:
-        arel.returning(returning.map { |column| Arel.sql(quote_column_name(column)) })
+        arel.returning(returning_columns_literals(returning))
 
         intent = QueryIntent.new(adapter: self, arel: arel, name: name)
 
@@ -553,10 +558,23 @@ module ActiveRecord
 
       attr_reader :transaction_manager # :nodoc:
 
-      delegate :within_new_transaction, :open_transactions, :current_transaction, :begin_transaction,
-               :commit_transaction, :rollback_transaction, :materialize_transactions,
-               :disable_lazy_transactions!, :enable_lazy_transactions!, :dirty_current_transaction,
+      delegate :within_new_transaction, :open_transactions, :begin_transaction,
+               :commit_transaction, :rollback_transaction,
+               :disable_lazy_transactions!, :enable_lazy_transactions!,
                to: :transaction_manager
+
+      # Every query calls these, and a delegated method is slower.
+      def current_transaction # :nodoc:
+        @transaction_manager.current_transaction
+      end
+
+      def materialize_transactions # :nodoc:
+        @transaction_manager.materialize_transactions
+      end
+
+      def dirty_current_transaction # :nodoc:
+        @transaction_manager.dirty_current_transaction
+      end
 
       #: () -> bool
       def transaction_open?
@@ -1066,8 +1084,21 @@ module ActiveRecord
             returning_statement = returning.map { |c| quote_column_name(c) }.join(", ")
             intent.raw_sql = "#{arel_or_sql} RETURNING #{returning_statement}"
           else
-            arel_or_sql.returning(returning.map { |column| Arel.sql(quote_column_name(column)) })
+            arel_or_sql.returning(returning_columns_literals(returning))
           end
+        end
+
+        def returning_columns_literals(columns)
+          preparable = prepare_returning?
+          columns.map { |column| Arel::Nodes::SqlLiteral.new(quote_column_name(column), preparable: preparable) }
+        end
+
+        # Whether the columns of a RETURNING clause let its statement be
+        # prepared. They are only quoted names, but a prepared statement takes
+        # room on the database server, so only adapters that prepare in
+        # process do.
+        def prepare_returning?
+          false
         end
 
         def primary_key_for_insert(arel_or_sql)

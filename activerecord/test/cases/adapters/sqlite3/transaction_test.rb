@@ -154,6 +154,16 @@ class SQLite3TransactionTest < ActiveRecord::SQLite3TestCase
     end
   end
 
+  test "the statements of transactions are only kept with prepared statements" do
+    { true => 2, false => 0 }.each do |prepared_statements, count|
+      with_connection(prepared_statements: prepared_statements) do |conn|
+        2.times { conn.transaction { conn.materialize_transactions } }
+
+        assert_equal count, conn.instance_variable_get(:@statements).length
+      end
+    end
+  end
+
   private
     def read_uncommitted?(conn)
       conn.instance_variable_get(:@raw_connection).get_first_value("PRAGMA read_uncommitted") != 0

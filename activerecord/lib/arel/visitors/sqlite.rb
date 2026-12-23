@@ -49,6 +49,12 @@ module Arel # :nodoc: all
           collector << quote_table_name(o.name)
         end
 
+        # SQLite prepares statements in process, into the adapter's bounded
+        # statement pool, so an IN list doesn't need parsing on every query.
+        def prepare_in_lists?
+          true
+        end
+
         # Locks are not supported in SQLite
         def visit_Arel_Nodes_Lock(o, collector)
           collector

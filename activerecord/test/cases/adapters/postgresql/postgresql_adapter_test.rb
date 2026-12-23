@@ -1587,6 +1587,14 @@ module ActiveRecord
             date = connection.select_value("select '2024-01-01'::date")
             assert_equal Date.new(2024, 01, 01), date
             assert_equal Date, date.class
+
+            values = connection.select_rows("select null::date, 'infinity'::date, '0044-03-15 BC'::date, '12024-01-01'::date").first
+            assert_equal [nil, "infinity", "0044-03-15 BC", "12024-01-01"], values
+
+            %w[SQL German Postgres].each do |style|
+              connection.execute("SET datestyle TO #{style}")
+              assert_instance_of String, connection.select_value("select '2024-01-02'::date")
+            end
           end
         end
       end

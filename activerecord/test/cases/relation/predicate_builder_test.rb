@@ -208,6 +208,19 @@ module ActiveRecord
       assert_match %r{#{Regexp.escape(quote_table_name("topics.title"))} ~ 'rails'}i, Topic.where(title: /rails/).to_sql
     end
 
+    def test_registering_handlers_for_the_classes_of_literals
+      klass = Class.new(PredicateBuilder) do
+        def register_handlers
+          super
+          register_handler(String, ActiveSupport::Ractors.shareable_proc { |column, value| column.not_eq(value) })
+        end
+      end
+      builder = klass.new(TableMetadata.new(Topic, Topic.arel_table))
+      Topic.class_eval { @predicate_builder = builder }
+
+      assert_match %r{#{Regexp.escape(quote_table_name("topics.title"))} != 'rails'}i, Topic.where(title: "rails").to_sql
+    end
+
     def test_registering_new_handlers_for_association
       assert_match %r{#{Regexp.escape(quote_table_name("topics.title"))} ~ 'rails'}i, Reply.joins(:topic).where(topics: { title: /rails/ }).to_sql
     end

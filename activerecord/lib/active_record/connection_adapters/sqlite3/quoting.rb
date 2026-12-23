@@ -103,6 +103,8 @@ module ActiveRecord
 
         def type_cast(value) # :nodoc:
           case value
+          when Integer, nil
+            value
           when BigDecimal, Rational
             value.to_f
           when String

@@ -1580,6 +1580,8 @@ module ActiveRecord
       end
 
       def references_eager_loaded_tables?
+        return false if references_values.empty? && joins_values.empty? && left_outer_joins_values.empty?
+
         joined_tables = build_joins([]).flat_map do |join|
           if join.is_a?(Arel::Nodes::StringJoin)
             tables_in_string(join.left)

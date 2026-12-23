@@ -7,7 +7,9 @@ require "active_record/relation/merger"
 module ActiveRecord
   module SpawnMethods
     def spawn # :nodoc:
-      already_in_scope?(model.scope_registry) ? model.all : clone
+      # Only a relation delegated to by the model can be in scope, so the
+      # scope registry is only looked up for those.
+      @delegate_to_model && already_in_scope?(model.scope_registry) ? model.all : clone
     end
 
     # Merges in the conditions from `other`, if `other` is an ActiveRecord::Relation.

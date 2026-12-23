@@ -18,14 +18,19 @@ module Arel # :nodoc: all
         self
       end
 
-      def add_binds(binds, proc_for_binds = nil, &)
+      def add_binds(binds, proc_for_binds = nil, &block)
         bind_count = binds.size
         bind_index = @bind_index
         @bind_index += bind_count
 
-        bind_count.times do |i|
-          self << ", " unless i == 0
-          self << yield(bind_index + i)
+        if block.arity == 0 && bind_count > 0
+          # Without the bind index, the placeholder is the same for every bind.
+          self << ([yield] * bind_count).join(", ")
+        else
+          bind_count.times do |i|
+            self << ", " unless i == 0
+            self << yield(bind_index + i)
+          end
         end
         self
       end

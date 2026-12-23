@@ -59,8 +59,9 @@ module ActiveRecord
 
     class PartialQuery < Query # :nodoc:
       def initialize(values, retryable:)
-        @values = values
-        @indexes = values.each_with_index.find_all { |thing, i|
+        # The fragments between two values never change, so join them once.
+        @values = values.slice_when { |a, b| Substitute === a || Substitute === b }.map { |part| part.one? ? part.first : part.join }
+        @indexes = @values.each_with_index.find_all { |thing, i|
           Substitute === thing
         }.map(&:last)
         @retryable = retryable
@@ -179,6 +180,12 @@ module ActiveRecord
 
       if async
         @model.async_find_by_sql(sql, bind_values, preparable: true, allow_retry: @query_builder.retryable, &block)
+      elsif @model.method(:find_by_sql).owner.equal?(Querying)
+        # What it does, on the connection we already have.
+        @model._load_from_sql(
+          @model._query_by_sql(connection, sql, bind_values, preparable: true, allow_retry: @query_builder.retryable),
+          &block
+        )
       else
         @model.find_by_sql(sql, bind_values, preparable: true, allow_retry: @query_builder.retryable, &block)
       end

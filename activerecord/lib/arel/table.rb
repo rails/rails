@@ -113,7 +113,7 @@ module Arel # :nodoc: all
     end
 
     def eql?(other)
-      self.class == other.class &&
+      equal?(other) || self.class == other.class &&
         self.name == other.name &&
         self.table_alias == other.table_alias
     end
