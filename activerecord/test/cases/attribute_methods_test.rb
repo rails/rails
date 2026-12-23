@@ -1492,6 +1492,14 @@ class AttributeMethodsTest < ActiveRecord::TestCase
     assert_equal ["title"], model.accessed_fields
   end
 
+  test "accessed_fields includes attributes read as nil" do
+    model = @target.find(@target.create!(title: "Hello").id)
+
+    assert_nil model.author_name
+
+    assert_equal ["author_name"], model.accessed_fields
+  end
+
   test "generated attribute methods ancestors have correct module" do
     mod = Topic.send(:generated_attribute_methods)
     assert_equal "Topic::GeneratedAttributeMethods", mod.inspect
