@@ -95,6 +95,24 @@ class ActionCable::Channel::BaseTest < ActionCable::TestCase
     @channel = ChatChannel.new @connection, "{id: 1}", id: 1
   end
 
+  test "identifiers of the connection can be read but are not actions" do
+    assert_equal @user, @channel.current_user
+    assert_empty @channel.singleton_methods
+    assert_not_includes ChatChannel.action_methods, "current_user"
+  end
+
+  test "identifiers of the connection replace the methods of the channel" do
+    channel_class = Class.new(ChatChannel) do
+      private
+        def current_user
+          "private"
+        end
+    end
+
+    assert_equal @user, channel_class.new(@connection, "{id: 1}", id: 1).current_user
+    assert_equal @user, @channel.current_user
+  end
+
   test "should subscribe to a channel" do
     @channel.subscribe_to_channel
     assert_equal 1, @channel.room.id

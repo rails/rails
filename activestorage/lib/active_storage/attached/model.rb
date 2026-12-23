@@ -229,7 +229,7 @@ module ActiveStorage
 
         before_validation { attachment_changes[name.to_s]&.analyze }
 
-        after_save { attachment_changes[name.to_s]&.save }
+        after_save { save_attachment_change(name, :"#{name}_attachment", :"#{name}_blob") }
 
         after_commit(on: %i[ create update ]) { attachment_changes.delete(name.to_s).try(:upload) }
 
@@ -373,7 +373,7 @@ module ActiveStorage
 
         before_validation { attachment_changes[name.to_s]&.analyze }
 
-        after_save { attachment_changes[name.to_s]&.save }
+        after_save { save_attachment_change(name, :"#{name}_attachments", :"#{name}_blobs") }
 
         after_commit(on: %i[ create update ]) { attachment_changes.delete(name.to_s).try(:upload) }
 
@@ -436,5 +436,14 @@ module ActiveStorage
         became.attachment_changes = attachment_changes
       end
     end
+
+    private
+      def save_attachment_change(name, *association_names)
+        if change = attachment_changes[name.to_s]
+          # A record that was just inserted has no attachments to look for.
+          association_names.each { |association_name| association(association_name).loaded! } if previously_new_record?
+          change.save
+        end
+      end
   end
 end

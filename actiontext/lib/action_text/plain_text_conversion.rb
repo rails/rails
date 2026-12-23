@@ -114,7 +114,7 @@ module ActionText
       end
 
       def list_node_name_for_li_node(node)
-        node.ancestors.lazy.map(&:name).grep(/^[uo]l$/).first
+        list_node_names_for_node(node).first
       end
 
       def indentation_for_li_node(node)
@@ -125,7 +125,16 @@ module ActionText
       end
 
       def list_node_depth_for_node(node)
-        node.ancestors.map(&:name).grep(/^[uo]l$/).count
+        list_node_names_for_node(node).size
+      end
+
+      def list_node_names_for_node(node)
+        names = []
+        while (node = node.parent) && !node.document?
+          name = node.name
+          names << name if name == "ul" || name == "ol"
+        end
+        names
       end
 
       def break_if_nested_list(node, text)

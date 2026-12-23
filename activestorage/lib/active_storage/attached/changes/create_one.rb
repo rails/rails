@@ -42,7 +42,8 @@ module ActiveStorage
       end
 
       def find_attachment
-        if record.public_send("#{name}_blob") == blob
+        # A new blob can only be the current one if it was assigned to this record before.
+        if (blob.persisted? || record.association(:"#{name}_blob").loaded?) && record.public_send("#{name}_blob") == blob
           record.public_send("#{name}_attachment")
         end
       end

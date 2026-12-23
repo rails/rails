@@ -214,6 +214,23 @@ class BaseTest < ActiveSupport::TestCase
     assert_equal("This is test File content", email.parts[1].decoded)
   end
 
+  test "parts named by their content type are attachments" do
+    mailer = Class.new(BaseMailer) do
+      self.mailer_name = "base_mailer"
+
+      def named_part
+        mail(to: "a@example.com") do |format|
+          format.text { "text" }
+          format.custom(Mime[:csv], content_type: 'text/csv; name="a.csv"') { "a,b" }
+        end
+      end
+    end
+
+    email = mailer.named_part
+    assert_equal ["a.csv"], email.attachments.map(&:filename)
+    assert_equal "multipart/mixed", email.mime_type
+  end
+
   test "can embed an inline attachment" do
     email = BaseMailer.inline_attachment
     # Need to call #encoded to force the JIT sort on parts
@@ -1013,7 +1030,36 @@ class BaseTest < ActiveSupport::TestCase
     end
   end
 
+  test "a mail is encoded once when nothing subscribes to its delivery" do
+    without_subscribers do
+      mail = BaseMailer.welcome(body: "Hello there").message
+
+      assert_called(mail, :encoded, times: 1, returns: "Hello there") { mail.deliver }
+      assert_not_nil mail.message_id
+    end
+  end
+
+  test "a mail is encoded for a delivery method that might not do it, or if it isn't delivered" do
+    without_subscribers do
+      mail = BaseMailer.welcome(body: "Hello there").message
+      mail.delivery_method Class.new(Mail::TestMailer) { def deliver!(mail); end }
+      assert_called(mail, :encoded, times: 1) { mail.deliver }
+
+      mail = BaseMailer.welcome(body: "Hello there").message
+      mail.perform_deliveries = false
+      assert_called(mail, :encoded, times: 1) { mail.deliver }
+    end
+  end
+
   private
+    def without_subscribers
+      notifier = ActiveSupport::Notifications.notifier
+      ActiveSupport::Notifications.notifier = ActiveSupport::Notifications::Fanout.new
+      yield
+    ensure
+      ActiveSupport::Notifications.notifier = notifier
+    end
+
     # Execute the block setting the given values and restoring old values after
     # the block is executed.
     def swap(klass, new_values)

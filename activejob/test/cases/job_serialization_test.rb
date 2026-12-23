@@ -144,6 +144,27 @@ class JobSerializationTest < ActiveSupport::TestCase
     assert_equal "en", job.locale
   end
 
+  test "deserialize keeps the job_id" do
+    job_data = HelloJob.new.serialize
+
+    assert_equal job_data["job_id"], HelloJob.deserialize(job_data).job_id
+    assert_nil HelloJob.deserialize(job_data.merge("job_id" => nil)).job_id
+  end
+
+  test "a copy of a job has the same job_id" do
+    job = HelloJob.new
+    copy = job.dup
+
+    assert_equal job.job_id, copy.job_id
+  end
+
+  test "a frozen job has a job_id" do
+    job = HelloJob.new.freeze
+
+    assert_not_nil job.job_id
+    assert_equal job.job_id, job.job_id
+  end
+
   test "serialize stores provider_job_id" do
     job = HelloJob.new
     assert_nil job.serialize["provider_job_id"]
@@ -170,6 +191,30 @@ class JobSerializationTest < ActiveSupport::TestCase
     assert_equal Time.now.utc, enqueued_at
   end
 
+  test "deserializes times like Time.iso8601" do
+    [
+      "2024-02-28T23:59:59.123456789Z", "2024-02-29T00:00:00.000000000Z", "2024-04-30T12:00:00.000000001Z",
+      "2024-12-31T23:59:60.000000000Z", "0099-01-31T00:00:00.500000000Z", "2024-01-01T24:00:00.000000000Z",
+      "2024-01-01T00:00:00Z", "2024-01-01T00:00:00.123Z", "2024-01-01T00:00:00.123456789+02:00",
+    ].each do |string|
+      expected = Time.iso8601(string)
+      time = HelloJob.deserialize(HelloJob.new.serialize.merge("enqueued_at" => string)).enqueued_at
+
+      assert_equal expected, time, string
+      assert_equal expected.inspect, time.inspect
+      assert_equal expected.utc_offset, time.utc_offset
+    end
+
+    [
+      "2023-02-29T00:00:00.000000000Z", "2024-02-30T00:00:00.000000000Z", "2024-04-31T00:00:00.000000000Z",
+      "2024-13-01T00:00:00.000000000Z", "2024-01-01T25:00:00.000000000Z", "2024-01-01", "",
+    ].each do |string|
+      result = time_or_error { Time.iso8601(string) }
+      job = HelloJob.new.serialize.merge("enqueued_at" => string)
+      assert_equal result, time_or_error { HelloJob.deserialize(job).enqueued_at }, string
+    end
+  end
+
   test "serializes and deserializes scheduled_at as Time" do
     freeze_time
     current_time = Time.now
@@ -188,6 +233,12 @@ class JobSerializationTest < ActiveSupport::TestCase
   end
 
   private
+    def time_or_error
+      yield
+    rescue ArgumentError => error
+      [error.class, error.message]
+    end
+
     def with_parse_json_times(value)
       old_value = ActiveSupport.parse_json_times
       ActiveSupport.parse_json_times = value

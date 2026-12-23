@@ -42,7 +42,10 @@ module ActionText
     # the element while canonicalizing: anything carrying it at that point came from outside
     # the framework.
     def fragment_by_unwrapping_raw_markdown_tags(fragment)
-      ActionText::Fragment.wrap(fragment).update do |source|
+      fragment = ActionText::Fragment.wrap(fragment)
+      return fragment if fragment.find_all(RAW_MARKDOWN_TAG_NAME).empty?
+
+      fragment.update do |source|
         source.css(RAW_MARKDOWN_TAG_NAME).each do |node|
           node.replace(node.children)
         end

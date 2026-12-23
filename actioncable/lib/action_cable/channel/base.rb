@@ -120,6 +120,10 @@ module ActionCable
       include Broadcasting
       include ActiveSupport::Rescuable
 
+      # Shares the readers of the connection's identifiers between channels.
+      ConnectionIdentifiers = Module.new # :nodoc:
+      include ConnectionIdentifiers
+
       attr_reader :params, :connection, :identifier
       delegate :logger, to: :connection
 
@@ -295,6 +299,12 @@ module ActionCable
 
         def delegate_connection_identifiers
           connection.identifiers.each do |identifier|
+            unless respond_to?(identifier, true)
+              ConnectionIdentifiers.define_method(identifier) { connection.send(identifier) }
+            end
+            next if method(identifier).owner == ConnectionIdentifiers
+
+            # The channel has its own method with this name.
             define_singleton_method(identifier) do
               connection.send(identifier)
             end

@@ -29,7 +29,11 @@ module ActionText
 
     class << self
       def fragment_by_canonicalizing_content(content)
-        fragment = ActionText::Attachment.fragment_by_canonicalizing_attachments(content)
+        fragment = ActionText::Fragment.wrap(content)
+        # The caller holds this tree, and can change it later.
+        fragment = fragment.update { } if fragment.equal?(content) || fragment.source.equal?(content)
+
+        fragment = ActionText::Attachment.fragment_by_canonicalizing_attachments(fragment)
         fragment = ActionText::AttachmentGallery.fragment_by_canonicalizing_attachment_galleries(fragment)
         fragment = ActionText::MarkdownConversion.fragment_by_unwrapping_raw_markdown_tags(fragment)
         fragment
@@ -164,7 +168,7 @@ module ActionText
 
     def to_editor_html # :nodoc:
       canonical_content = render_attachments(&:to_editor_attachment)
-      canonical_fragment = Fragment.wrap(canonical_content.fragment)
+      canonical_fragment = canonical_content.fragment.update { } # An editor can change it in place.
 
       RichText.editor.as_editable(canonical_fragment).to_html
     end

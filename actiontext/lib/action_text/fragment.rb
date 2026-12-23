@@ -19,6 +19,16 @@ module ActionText
       end
     end
 
+    TAG_OR_ATTRIBUTE_SELECTOR = /\A(?:([a-z][\w-]*)|\[([a-z][\w-]*)\])\z/
+
+    # Whether XPath can match a tag in any namespace by name, as CSS does. Nokogiri's own libxml2 can.
+    WILDCARD_NAMESPACES = begin
+      Nokogiri::HTML::DocumentFragment.parse("<a></a>").xpath("descendant::*:a").any?
+    rescue Nokogiri::XML::XPath::SyntaxError
+      false
+    end
+    private_constant :TAG_OR_ATTRIBUTE_SELECTOR, :WILDCARD_NAMESPACES
+
     attr_reader :source
 
     delegate :deconstruct, to: "source.elements"
@@ -29,7 +39,13 @@ module ActionText
     end
 
     def find_all(selector)
-      source.css(selector)
+      if WILDCARD_NAMESPACES && TAG_OR_ATTRIBUTE_SELECTOR =~ selector &&
+          source.is_a?(Nokogiri::XML::DocumentFragment) && source.document.html?
+        # One query for the whole tree. DocumentFragment#css runs two for each top-level node.
+        source.xpath("descendant::#{$1 ? "*:#{$1}" : "*[@#{$2}]"}")
+      else
+        source.css(selector)
+      end
     end
 
     def update
@@ -37,9 +53,12 @@ module ActionText
       self.class.new(source)
     end
 
+    # Shares the source when nothing matches: copying the tree costs more than searching it.
     def replace(selector)
+      return self.class.new(source) if find_all(selector).empty?
+
       update do |source|
-        source.css(selector).each do |node|
+        self.class.new(source).find_all(selector).each do |node|
           replacement_node = yield(node)
           node.replace(replacement_node.to_s) if node != replacement_node
         end

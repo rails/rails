@@ -540,6 +540,31 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     assert_equal "Could not find or build blob: expected attachable, got :foo", error.message
   end
 
+  test "doesn't look for the attachments of a new record" do
+    [ { io: StringIO.new("STUFF"), filename: "town.jpg" }, create_blob ].each do |attachable|
+      User.transaction do
+        assert_queries_match(/SELECT.*active_storage_attachments/, count: 0) do
+          @user = User.create!(name: "Jason", avatar: attachable, highlights: [ attachable ])
+        end
+      end
+
+      assert_equal 1, User.find(@user.id).highlights.size
+      assert_equal @user.avatar_blob, User.find(@user.id).avatar_blob
+    end
+  end
+
+  test "attaching to a new record twice in its callbacks" do
+    model = Class.new(User) do
+      def self.name = "User"
+      after_create { avatar.attach(io: StringIO.new("first"), filename: "first.txt") }
+      after_create { avatar.attach(io: StringIO.new("second"), filename: "second.txt") }
+    end
+
+    user = model.create!(name: "Jason")
+    assert_equal "second.txt", user.avatar.filename.to_s
+    assert_equal [ "second.txt" ], ActiveStorage::Attachment.where(record_id: user.id, name: "avatar").map { |attachment| attachment.filename.to_s }
+  end
+
   test "analyzing a new blob from an uploaded file after attaching it to a new record" do
     perform_enqueued_jobs do
       user = User.create!(name: "Jason", avatar: fixture_file_upload("racecar.jpg"))

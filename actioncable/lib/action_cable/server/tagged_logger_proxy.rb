@@ -42,6 +42,10 @@ module ActionCable
         end
 
         def log(type, message, &block) # :doc:
+          # Skip the tags for debug messages that won't be logged, as there are some
+          # for every message sent to a client.
+          return true if type == :debug && @logger.respond_to?(:debug?) && !@logger.debug?
+
           tag(@logger) { @logger.send type, message, &block }
         end
     end

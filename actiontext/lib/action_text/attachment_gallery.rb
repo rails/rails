@@ -15,7 +15,10 @@ module ActionText
       end
 
       def fragment_by_replacing_attachment_gallery_nodes(content)
-        Fragment.wrap(content).update do |source|
+        fragment = Fragment.wrap(content)
+        return Fragment.new(fragment.source) if find_attachment_gallery_nodes(fragment).empty?
+
+        fragment.update do |source|
           find_attachment_gallery_nodes(source).each do |node|
             node.replace(yield(node).to_s)
           end
@@ -23,7 +26,10 @@ module ActionText
       end
 
       def find_attachment_gallery_nodes(content)
-        Fragment.wrap(content).find_all(selector).select do |node|
+        fragment = Fragment.wrap(content)
+        return [] if fragment.find_all(ActionText::Attachment.tag_name).none? { |node| node["presentation"] == "gallery" }
+
+        fragment.find_all(selector).select do |node|
           node.children.all? do |child|
             if child.text?
               /\A(\n|\ )*\z/.match?(child.text)

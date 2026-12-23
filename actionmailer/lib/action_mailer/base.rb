@@ -594,6 +594,11 @@ module ActionMailer
       # calling +deliver_mail+ directly and passing a +Mail::Message+ will do
       # nothing except tell the logger you sent the email.
       def deliver_mail(mail) # :nodoc:
+        if encoded_by_delivery_method?(mail) && !ActiveSupport::Notifications.notifier.listening?("deliver.action_mailer")
+          mail.ready_to_send!
+          return yield
+        end
+
         ActiveSupport::Notifications.instrument("deliver.action_mailer") do |payload|
           set_payload_for_mail(payload, mail)
           yield # Let Mail do the delivery actions
@@ -624,6 +629,16 @@ module ActionMailer
       end
 
     private
+      ENCODING_DELIVERY_METHODS = [Mail::SMTP, Mail::Sendmail, Mail::FileDelivery, Mail::TestMailer].freeze
+      private_constant :ENCODING_DELIVERY_METHODS
+
+      # Whether delivering the mail encodes it, and raises if that fails.
+      # Then it's only encoded for the payload if there is a subscriber.
+      def encoded_by_delivery_method?(mail)
+        mail.perform_deliveries && mail.raise_delivery_errors &&
+          ENCODING_DELIVERY_METHODS.include?(mail.delivery_method.class)
+      end
+
       def set_payload_for_mail(payload, mail)
         payload[:mail]               = mail.encoded
         payload[:mailer]             = name
@@ -933,7 +948,7 @@ module ActionMailer
         case
         when user_content_type.present?
           user_content_type
-        when m.has_attachments?
+        when attachments?(m)
           if m.attachments.all?(&:inline?)
             ["multipart", "related", params]
           else
@@ -1033,6 +1048,8 @@ module ActionMailer
       end
 
       def wrap_inline_attachments(message)
+        return if templates_only?(message)
+
         # If we have both types of attachment, wrap all the inline attachments
         # in multipart/related, but not the actual attachments
         if message.attachments.detect(&:inline?) && message.attachments.detect { |a| !a.inline? }
@@ -1051,6 +1068,26 @@ module ActionMailer
           message.parts.clear
           mixed.each { |c| message.add_part(c) }
         end
+      end
+
+      # Like <tt>m.has_attachments?</tt>, which parses several headers of every
+      # part, but quick for a message whose parts are all made from templates.
+      def attachments?(m)
+        !templates_only?(m) && m.has_attachments?
+      end
+
+      def templates_only?(m)
+        m.parts.all? { |part| content_type_only?(part) }
+      end
+
+      # A part is an attachment when one of its headers names a file, and has
+      # attachments when it has parts or is a message.
+      def content_type_only?(part)
+        return false unless part.instance_of?(Mail::Part) && part.header.fields.size == 1 && part.parts.empty?
+
+        content_type = part.header.fields.first.field
+        content_type.is_a?(Mail::ContentTypeField) && content_type.string != "message/rfc822" &&
+          content_type.parameters.each_key.all?("charset")
       end
 
       def create_parts_from_responses(m, responses)

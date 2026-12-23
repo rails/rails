@@ -9,6 +9,9 @@
 module ActionMailbox::InboundEmail::MessageId
   extend ActiveSupport::Concern
 
+  HEADER = /\A[\s\0]*+.*?(?>\r\n?|\n){2}/m # :nodoc:
+  private_constant :HEADER
+
   class_methods do
     # Create a new `InboundEmail` from the raw `source` of the email, which is uploaded as an Active Storage
     # attachment called `raw_email`. Before the upload, extract the Message-ID from the `source` and set
@@ -25,7 +28,8 @@ module ActionMailbox::InboundEmail::MessageId
 
     private
       def extract_message_id(source)
-        Mail.from_source(source).message_id rescue nil
+        # The header ends at the first blank line, so attachments aren't read.
+        Mail.from_source(source[HEADER] || source).message_id rescue nil
       end
 
       def generate_missing_message_id(message_checksum)

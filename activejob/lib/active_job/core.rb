@@ -25,7 +25,7 @@ module ActiveJob
     attr_accessor :scheduled_at
 
     # Job Identifier
-    attr_accessor :job_id
+    attr_writer :job_id
 
     # Queue in which the job will reside.
     attr_writer :queue_name
@@ -108,13 +108,29 @@ module ActiveJob
     def initialize(*arguments, **kwargs)
       arguments << Arguments::KeywordArguments[kwargs] unless kwargs.empty?
       @arguments  = arguments
-      @job_id     = SecureRandom.uuid
       @queue_name = self.class.queue_name
       @scheduled_at = nil
       @priority   = self.class.priority
       @executions = 0
       @exception_executions = {}
       @timezone   = Time.zone&.name
+    end
+
+    def initialize_copy(other) # :nodoc:
+      @job_id = other.job_id
+      super
+    end
+
+    # Generated when it's first read, so that jobs loaded from a queue, which
+    # have one already, don't generate another.
+    def job_id
+      return @job_id if defined?(@job_id)
+      @job_id = SecureRandom.uuid
+    end
+
+    def freeze # :nodoc:
+      job_id
+      super
     end
 
     # Returns a hash with the job data that can safely be passed to the
@@ -219,9 +235,22 @@ module ActiveJob
         @serialized_arguments
       end
 
+      # The times that #serialize writes: in UTC and with nanoseconds. Only lists
+      # existing dates and times, as +Time.new+ doesn't check them like +iso8601+.
+      SERIALIZED_TIME = /\A\d{4}-
+        (?:
+          (?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8]) |
+          (?:0[13-9]|1[0-2])-(?:29|30) |
+          (?:0[13578]|1[02])-31
+        )
+        T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{9}Z\z/x
+      private_constant :SERIALIZED_TIME
+
       def deserialize_time(time)
         if time.is_a?(Time)
           time
+        elsif time.is_a?(String) && SERIALIZED_TIME.match?(time)
+          Time.at(Time.new(time)).utc
         else
           Time.iso8601(time)
         end
