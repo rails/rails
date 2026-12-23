@@ -20,18 +20,6 @@ module ActiveSupport # :nodoc:
     # Execute the supplied block while holding an exclusive lock,
     # preventing any other thread from being inside a #run_interlock
     # block at the same time.
-    def self.load_interlock(&block)
-      ActiveSupport.deprecator.warn(
-        "ActiveSupport::Dependencies.load_interlock is deprecated and " \
-        "will be removed in Rails 8.3. The loading interlock is no longer " \
-        "used since Rails switched to Zeitwerk for autoloading."
-      )
-      yield if block
-    end
-
-    # Execute the supplied block while holding an exclusive lock,
-    # preventing any other thread from being inside a #run_interlock
-    # block at the same time.
     def self.unload_interlock(&block)
       interlock.unloading(&block)
     end

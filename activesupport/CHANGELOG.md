@@ -1,3 +1,7 @@
+*   Remove deprecated `ActiveSupport::Dependencies.load_interlock`.
+
+    *Rafael Mendonça França*
+
 *   Add `ActiveSupport::Cache::Store#increment_multi` and `#decrement_multi`.
 
     They take a hash of names to amounts and return a hash of names to the
