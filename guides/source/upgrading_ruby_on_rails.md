@@ -86,6 +86,20 @@ For more information on changes made to Rails 8.1 please see the [release notes]
 
 Active Record now alphabetically sorts table columns in `schema.rb` by default, so dumps are consistent across machines and don’t flip-flop with migration order -- meaning fewer noisy diffs. `structure.sql` can still be leveraged to preserve exact column order. [See #53281 for more details on alphabetizing schema changes.](https://github.com/rails/rails/pull/53281)
 
+### Replace `raise_on_open_redirects`
+
+Rails 8.1 deprecates `config.action_controller.raise_on_open_redirects`. When
+versioned defaults select `:raise`, setting the deprecated option to `false`
+can allow a redirect to another host in one of `ActionController::Base` and
+`ActionController::API` while raising `OpenRedirectError` in the other.
+
+Remove the deprecated setting and use
+[`config.action_controller.action_on_open_redirect`](configuring.html#config-action-controller-action-on-open-redirect)
+instead:
+
+* Use `:log` if you previously set `false` to log and allow redirects to other hosts.
+* Use `:raise` if you previously set `true` to block unapproved redirects to other hosts.
+
 Upgrading from Rails 7.2 to Rails 8.0
 -------------------------------------
 
