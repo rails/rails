@@ -533,6 +533,32 @@ module CallbacksTest
         ].join("\n"), call_stack.map(&:label).join("\n")
       end
     end
+
+    def test_before_and_after_callbacks_are_called_without_a_closure
+      [:before, :after].each do |kind|
+        callers = {}
+
+        klass = Class.new do
+          include ActiveSupport::Callbacks
+
+          define_callbacks :save
+          set_callback :save, kind, :callback, if: :yes, unless: :no
+
+          define_method(:callback) { callers[:callback] = caller_locations(1, 1).first }
+          define_method(:yes) { callers[:if] = caller_locations(1, 1).first; true }
+          define_method(:no) { callers[:unless] = caller_locations(1, 1).first; false }
+          def save; run_callbacks(:save); end
+        end
+
+        klass.new.save
+
+        assert_equal [:if, :unless, :callback], callers.keys
+        callers.each do |type, location|
+          assert_equal "call", location.base_label, "#{kind} #{type}"
+          assert_no_match(/block/, location.label, "#{kind} #{type}")
+        end
+      end
+    end
   end
 
   class AroundCallbackResultTest < ActiveSupport::TestCase
@@ -576,6 +602,13 @@ module CallbacksTest
         [:after_save, :proc],
         [:after_save, :symbol]
       ], person.history
+    end
+  end
+
+  class TrueCondition
+    class << self
+      def before(_record); true; end
+      def after(_record); true; end
     end
   end
 
@@ -636,6 +669,83 @@ module CallbacksTest
               record.events
             }.value
           end
+        end
+      end
+
+      def test_every_kind_of_callback_and_condition_is_ractor_shareable
+        ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+          klass = Class.new(Record) do
+            [:before, :after].each do |kind|
+              filters = [
+                :log_symbol,
+                -> { history << :arity_0 },
+                ->(record) { record.history << :arity_1 },
+                CallbackClass
+              ]
+
+              set_callback :save, kind, *filters,
+                if: [:yes, -> { yes }, ->(record) { record.yes }, TrueCondition],
+                unless: [:no, -> { no }, ->(record) { record.no }]
+              set_callback :save, kind, -> { history << :never }, unless: TrueCondition
+            end
+
+            def log_symbol; history << :symbol; end
+            def yes; true; end
+            def no; false; end
+
+            def save
+              run_callbacks(:save) { history << :save }
+            end
+          end
+
+          assert_ractor_shareable klass
+          assert_ractor_shareable klass._save_callbacks
+
+          history = Ractor.new(klass) { |callback_class|
+            record = callback_class.new
+            record.save
+            record.history
+          }.value
+
+          assert_equal [
+            :symbol, :arity_0, :arity_1, [:before_save, :class],
+            :save,
+            [:after_save, :class], :arity_1, :arity_0, :symbol
+          ], history
+        end
+      end
+
+      def test_callbacks_can_be_made_shareable_without_an_unshareable_proc_action
+        klass = Class.new(Record) do
+          before_save :yes, if: :yes, unless: -> { false }
+          after_save ->(record) { record.history << :after }
+
+          def yes; true; end
+        end
+
+        assert_not_ractor_shareable klass._save_callbacks
+        klass.freeze
+        assert_ractor_shareable klass._save_callbacks
+      end
+
+      def test_halting_inside_a_ractor
+        ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+          klass = Class.new(Record) do
+            before_save -> { throw :abort }
+            before_save -> { history << :before }
+            after_save -> { history << :after }
+
+            def save
+              run_callbacks(:save) { history << :save }
+            end
+          end
+
+          result = Ractor.new(klass) { |callback_class|
+            record = callback_class.new
+            [record.save, record.history]
+          }.value
+
+          assert_equal [false, [:after]], result
         end
       end
 
@@ -1451,6 +1561,364 @@ module CallbacksTest
       klass = AllSaveCallbacks.new
       klass.run_callbacks :save, :after
       assert_equal ["after_save_2", "after_save_1"], klass.history
+    end
+  end
+
+  class HaltingTest < ActiveSupport::TestCase
+    class HaltingRecord < Record
+      class << self
+        def build(**options, &block)
+          Class.new(self) do
+            define_callbacks :save, **options
+            class_eval(&block)
+          end.new
+        end
+      end
+
+      def save
+        run_callbacks(:save) do
+          history << :saved
+          :result
+        end
+      end
+
+      def halt; throw :abort; end
+      def pass; history << :pass; end
+      def finish; history << :finish; end
+      def condition; history << :condition; end
+
+      def halted_callback_hook(filter, name)
+        history << [:halted, filter, name]
+      end
+    end
+
+    def test_halting_skips_the_remaining_before_callbacks_and_their_conditions
+      record = HaltingRecord.build do
+        before_save :pass
+        before_save :halt
+        before_save :finish, if: :condition
+        before_save :finish, unless: :condition
+        after_save :pass
+      end
+
+      assert_equal false, record.save
+      assert_equal [:pass, [:halted, :halt, :save], :pass], record.history
+    end
+
+    def test_halting_skips_after_callbacks_when_configured_to
+      record = HaltingRecord.build(skip_after_callbacks_if_terminated: true) do
+        before_save :halt
+        after_save :finish, if: :condition
+      end
+
+      assert_equal false, record.save
+      assert_equal [[:halted, :halt, :save]], record.history
+    end
+
+    def test_a_callback_whose_conditions_are_not_met_does_not_halt
+      record = HaltingRecord.build do
+        before_save :halt, if: -> { false }
+        before_save :halt, unless: -> { true }
+        before_save :halt, if: -> { true }, unless: -> { true }
+      end
+
+      assert_equal :result, record.save
+      assert_equal [:saved], record.history
+    end
+
+    def test_terminator_can_run_the_callback_any_number_of_times
+      terminators = {
+        ->(_, _callback) { false } => [:saved],
+        ->(_, callback) { 2.times { callback.call }; false } => [:pass, :pass, :saved],
+        ->(_, callback) { callback.call; 1 } => [:pass, [:halted, :pass, :save]],
+        ->(_, callback) { callback.call; nil } => [:pass, :saved],
+      }
+
+      terminators.each do |terminator, history|
+        record = HaltingRecord.build(terminator: terminator) { before_save :pass }
+        record.save
+        assert_equal history, record.history
+      end
+    end
+
+    def test_terminator_receives_the_target_and_a_lambda
+      arguments = nil
+      terminator = ->(*args) { arguments = args; false }
+      record = HaltingRecord.build(terminator: terminator) { before_save :pass }
+      record.save
+
+      target, callback = arguments
+      assert_same record, target
+      assert_predicate callback, :lambda?
+      assert_equal 0, callback.arity
+    end
+
+    def test_halting_inside_an_around_callback
+      record = HaltingRecord.build(skip_after_callbacks_if_terminated: true) do
+        set_callback :save, :around, ->(record, block) {
+          record.history << :around_before
+          record.history << [:yielded, block.call]
+        }
+        before_save :halt
+        before_save :finish
+        set_callback :save, :around, ->(record, _block) { record.history << :skipped_around }
+        after_save :finish
+      end
+
+      assert_equal false, record.save
+      assert_equal [:around_before, [:halted, :halt, :save], [:yielded, false]], record.history
+    end
+
+    def test_chain_stays_halted_when_an_around_callback_rescues_the_halted_callback_hook
+      record = HaltingRecord.build(skip_after_callbacks_if_terminated: true) do
+        define_method(:halted_callback_hook) { |*| raise "halted" }
+
+        after_save :finish
+        set_callback :save, :around, ->(record, block) {
+          begin
+            block.call
+          rescue => error
+            record.history << error.message
+          end
+        }
+        before_save :halt
+      end
+
+      assert_nil record.save
+      assert_equal ["halted"], record.history
+    end
+  end
+
+  class AroundYieldTest < ActiveSupport::TestCase
+    def build_class(&around)
+      Class.new(Record) do
+        set_callback :save, :around, around
+        before_save { |record| record.history << :before }
+        after_save { |record| record.history << :after }
+
+        def save
+          run_callbacks(:save) do
+            history << :saved
+            history.count(:saved)
+          end
+        end
+      end
+    end
+
+    def test_around_callback_that_does_not_yield
+      record = build_class { |_record, _block| :ignored }.new
+
+      assert_nil record.save
+      assert_equal [], record.history
+    end
+
+    def test_around_callback_that_yields_more_than_once
+      record = build_class { |_record, block| block.call; block.call; :ignored }.new
+
+      assert_equal 2, record.save
+      assert_equal [:before, :saved, :after, :before, :saved, :after], record.history
+    end
+
+    def test_around_callback_that_changes_the_receiver_of_its_block
+      record = build_class { |_record, block| Object.new.instance_exec(&block) }.new
+
+      assert_equal 1, record.save
+      assert_equal [:before, :saved, :after], record.history
+    end
+  end
+
+  # An around callback can store the block it's given, letting other callbacks
+  # call it again while the chain is still running.
+  class AroundReentryTest < ActiveSupport::TestCase
+    class ReentrantRecord < Record
+      class << self
+        def build(**options, &block)
+          Class.new(self) do
+            define_callbacks :save, **options
+            set_callback :save, :around, :store_continuation
+            class_eval(&block)
+          end.new
+        end
+      end
+
+      def save
+        run_callbacks(:save) do
+          history << :saved
+          history.count(:saved)
+        end
+      end
+
+      def store_continuation(&block)
+        @continuation = block
+        block.call
+      end
+
+      def reenter
+        return if @reentered
+
+        @reentered = true
+        history << :reenter
+        @continuation.call.tap { history << :reentered }
+      end
+
+      # Only halts the chain when it's running for the second time.
+      def halt_when_reentered
+        throw :abort if history.last == :reenter
+        history << :not_halted
+      end
+
+      def before; history << :before; end
+      def after; history << :after; end
+      def after_first_save; history << :after_first_save; end
+      def after_second_save; history << :after_second_save; end
+
+      def halted_callback_hook(filter, name)
+        history << [:halted, filter, name]
+      end
+    end
+
+    FIRST_SAVE = ActiveSupport::Callbacks::Conditionals::Value.new { |value| value == 1 }
+    SECOND_SAVE = ActiveSupport::Callbacks::Conditionals::Value.new { |value| value == 2 }
+
+    def test_chain_stays_halted_when_halted_by_reentering_from_a_before_condition
+      record = ReentrantRecord.build do
+        before_save :before, if: :reenter
+        before_save :halt_when_reentered
+        after_save :after
+      end
+
+      assert_equal false, record.save
+      assert_equal [
+        :reenter, [:halted, :halt_when_reentered, :save], :after, :reentered,
+        :after
+      ], record.history
+    end
+
+    def test_after_callbacks_observe_the_value_set_by_reentering_from_an_after_callback
+      record = ReentrantRecord.build do
+        after_save :after_first_save, if: FIRST_SAVE
+        after_save :after_second_save, if: SECOND_SAVE
+        after_save :reenter
+      end
+
+      assert_equal 2, record.save
+      assert_equal [
+        :saved, :reenter, :saved, :after_second_save, :reentered,
+        :after_second_save
+      ], record.history
+    end
+
+    def test_after_callbacks_are_skipped_when_halted_by_reentering_from_an_after_callback
+      record = ReentrantRecord.build(skip_after_callbacks_if_terminated: true) do
+        before_save :halt_when_reentered
+        after_save :after
+        after_save :reenter
+      end
+
+      assert_equal false, record.save
+      assert_equal [
+        :not_halted, :saved, :reenter, [:halted, :halt_when_reentered, :save], :reentered
+      ], record.history
+    end
+  end
+
+  class ConditionCombinationsTest < ActiveSupport::TestCase
+    class Condition
+      def initialize(result)
+        @result = result
+      end
+
+      def before(_record); @result; end
+      alias_method :after, :before
+    end
+
+    def conditions_returning(result)
+      {
+        symbol: result ? :yes : :no,
+        proc: proc { result },
+        lambda_arity_0: -> { result },
+        lambda_arity_1: ->(record) { record.is_a?(Record) && result },
+        lambda_splat: ->(*args) { args.empty? && result },
+        object: Condition.new(result),
+      }
+    end
+
+    def run_with(kind, **options)
+      klass = Class.new(Record) do
+        set_callback :save, kind, -> { history << :called }, **options
+
+        def yes; true; end
+        def no; false; end
+      end
+
+      record = klass.new
+      record.run_callbacks(:save)
+      record.history == [:called]
+    end
+
+    def test_if_and_unless_combinations
+      [:before, :after].product([true, false], [true, false]).each do |kind, if_result, unless_result|
+        ifs = conditions_returning(if_result)
+        unlesses = conditions_returning(unless_result)
+
+        ifs.each_key do |type|
+          message = "#{kind} callback with #{type} conditions if: #{if_result}, unless: #{unless_result}"
+
+          assert_equal if_result, run_with(kind, if: ifs[type]), message
+          assert_equal !unless_result, run_with(kind, unless: unlesses[type]), message
+          assert_equal if_result && !unless_result, run_with(kind, if: ifs[type], unless: unlesses[type]), message
+        end
+      end
+    end
+
+    def test_every_condition_must_be_met
+      assert run_with(:before, if: [:yes, -> { true }], unless: [:no, -> { false }])
+      assert_not run_with(:before, if: [:yes, -> { false }], unless: [:no, -> { false }])
+      assert_not run_with(:before, if: [:yes, -> { true }], unless: [:no, -> { true }])
+    end
+
+    def test_conditions_with_arity_2_are_not_supported
+      [:before, :after].each do |kind|
+        assert_raises(ArgumentError) { run_with(kind, if: ->(_a, _b) { true }) }
+        assert_raises(ArgumentError) { run_with(kind, unless: ->(_a, _b) { true }) }
+      end
+    end
+  end
+
+  class CallbackChainCompileTest < ActiveSupport::TestCase
+    def setup
+      @chain = Class.new(AllSaveCallbacks)._save_callbacks.dup
+    end
+
+    def test_compile_is_memoized
+      [nil, :before, :after, :around].each do |type|
+        assert_same @chain.compile(type), @chain.compile(type)
+      end
+    end
+
+    def test_compile_is_memoized_when_frozen
+      @chain.freeze
+
+      [nil, :before, :after, :around].each do |type|
+        assert_same @chain.compile(type), @chain.compile(type)
+      end
+    end
+
+    def test_changing_the_chain_resets_the_compiled_sequences
+      compiled = [nil, :before].index_with { |type| @chain.compile(type) }
+      @chain.delete(@chain.first)
+
+      compiled.each do |type, sequence|
+        assert_not_same sequence, @chain.compile(type)
+      end
+    end
+
+    def test_compile_on_a_frozen_clone
+      clone = @chain.freeze.clone
+
+      assert_predicate clone, :frozen?
+      assert_predicate clone.compile(:before), :final?
+      assert_not_predicate clone.compile(nil), :final?
     end
   end
 end
