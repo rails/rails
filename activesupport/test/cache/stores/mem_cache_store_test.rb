@@ -285,6 +285,31 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     end
   end
 
+  if Dalli::Client.method_defined?(:incr_multi)
+    def test_increment_multi_calls_incr_multi_once
+      cache = lookup_store(raw: true, namespace: nil)
+      counters = { "foo" => 1, "bar" => 3 }
+
+      assert_called_with client(cache), :incr_multi, [counters, 60, counters], returns: {} do
+        cache.increment_multi(counters, expires_in: 60)
+      end
+    end
+
+    def test_decrement_multi_calls_decr_multi_once
+      cache = lookup_store(raw: true, namespace: nil)
+
+      assert_called_with client(cache), :decr_multi, [{ "foo" => 1, "bar" => 3 }, 60, 0], returns: {} do
+        cache.decrement_multi({ "foo" => 1, "bar" => 3 }, expires_in: 60)
+      end
+    end
+
+    def test_increment_multi_with_a_non_numeric_counter
+      @cache.write("bad", "not a number", raw: true)
+
+      assert_equal({ "bad" => nil, "good" => 1, "other" => 2 }, @cache.increment_multi("bad" => 1, "good" => 1, "other" => 2))
+    end
+  end
+
   def test_dalli_cache_nils
     cache = lookup_store(cache_nils: false)
     cache.fetch("nil_foo") { nil }

@@ -209,6 +209,42 @@ module ActiveSupport
         end
       end
 
+      if Client.method_defined?(:incr_multi) # Dalli >= 5.6.0
+        # Increments multiple counters using Dalli's `incr_multi`, in one round
+        # trip per memcached server. Returns a hash of names to the updated
+        # values, like #increment.
+        #
+        # ```
+        # cache.increment_multi("foo" => 1, "bar" => 10) # => { "foo" => 1, "bar" => 10 }
+        # ```
+        def increment_multi(amounts, options = nil)
+          instrument_counters(:increment_multi, amounts, options) do |keys, options|
+            counters = keys.zip(amounts.values).to_h
+            # Passing the amounts as the defaults creates a missing counter at its amount.
+            counts = rescue_error_with({}) do
+              with_connection { |c| c.incr_multi(counters, options[:expires_in], counters) }
+            end
+            amounts.keys.zip(keys).to_h { |name, key| [name, counts[key]] }
+          end
+        end
+
+        # Decrements multiple counters using Dalli's `decr_multi`, in one round
+        # trip per memcached server. Returns a hash of names to the updated
+        # values, like #decrement.
+        #
+        # ```
+        # cache.decrement_multi("foo" => 1, "bar" => 10) # => { "foo" => 0, "bar" => 0 }
+        # ```
+        def decrement_multi(amounts, options = nil)
+          instrument_counters(:decrement_multi, amounts, options) do |keys, options|
+            counts = rescue_error_with({}) do
+              with_connection { |c| c.decr_multi(keys.zip(amounts.values).to_h, options[:expires_in], 0) }
+            end
+            amounts.keys.zip(keys).to_h { |name, key| [name, counts[key]] }
+          end
+        end
+      end
+
       # Clear the entire cache on all memcached servers. This method should
       # be used with care when shared cache is being used.
       def clear(options = nil)
