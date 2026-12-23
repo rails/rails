@@ -290,7 +290,9 @@ module ActiveModel
 
     def init_attributes(other) # :nodoc:
       attrs = super
-      if self.class.respond_to?(:_default_attributes)
+      # A persisted record's duplicate needs every attribute marked as changed
+      # so saving it writes all values. New records keep their original state.
+      if other.respond_to?(:persisted?) && other.persisted? && self.class.respond_to?(:_default_attributes)
         da = self.class._default_attributes
         # mutate the copied @attributes object rather than calling `map` on
         # the default attributes. This way we can keep the "LazyIndexedAttributeSet"

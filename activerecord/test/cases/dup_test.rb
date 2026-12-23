@@ -87,6 +87,16 @@ module ActiveRecord
       assert_equal "Aaron", duped.author_name
     end
 
+    def test_dup_preserves_came_from_user_state
+      topic = Topic.new(title: "Hello")
+      assert_predicate topic, :title_came_from_user?
+      assert_not_predicate topic, :author_name_came_from_user?
+
+      duped = topic.dup
+      assert_predicate duped, :title_came_from_user?
+      assert_not_predicate duped, :author_name_came_from_user?
+    end
+
     def test_dup_with_changes
       dbtopic = Topic.first
       topic = Topic.new

@@ -1,3 +1,11 @@
+*   Preserve `came_from_user?` state when duplicating a new record.
+
+    Duplicating a new record no longer marks attributes that were not set by
+    the user as user-assigned. Persisted records still reset all attributes
+    as changed for the duplicate.
+
+    *Bindles*
+
 *   Fix `accessed_fields` missing attributes that were read as `nil`.
 
     ```ruby
