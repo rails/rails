@@ -131,6 +131,8 @@ module ActiveRecord
     alias_method :blank?, :closed?
 
     # Returns a UUID for this transaction or `nil` if no transaction is open.
+    #
+    #: () -> String?
     def uuid
       if @internal_transaction
         @uuid ||= Digest::UUID.uuid_v4

@@ -58,6 +58,8 @@ module ActiveRecord
     # user = User.find_by(name: 'Phusion')
     # user_path(user)  # => "/users/Phusion"
     # ```
+    #
+    #: () -> String?
     def to_param
       id = self.id
       return unless id
@@ -129,6 +131,8 @@ module ActiveRecord
     end
 
     # Returns a cache key along with the version.
+    #
+    #: () -> String
     def cache_key_with_version
       if version = cache_version
         "#{cache_key}-#{version}"

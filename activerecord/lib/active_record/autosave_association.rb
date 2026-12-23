@@ -265,6 +265,8 @@ module ActiveRecord
     # when `parent.save` is called.
     #
     # Only useful if the `:autosave` option on the parent is enabled for this associated model.
+    #
+    #: () -> void
     def mark_for_destruction
       @marked_for_destruction = true
     end

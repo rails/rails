@@ -291,6 +291,8 @@ module ActiveRecord
       # To check if a transaction was opened, use `current_transaction.open?`.
       #
       # See the ActiveRecord::Transaction documentation for detailed behavior.
+      #
+      #: () -> ActiveRecord::Transaction
       def current_transaction
         connection_pool.active_connection&.current_transaction&.user_transaction || Transaction::NULL_TRANSACTION
       end

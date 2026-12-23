@@ -305,6 +305,8 @@ module ActiveRecord
       #   self.table_name = "mice"
       # end
       # ```
+      #
+      #: () -> String?
       def table_name
         reset_table_name unless defined?(@table_name)
         @table_name
@@ -335,6 +337,8 @@ module ActiveRecord
       end
 
       # Returns a quoted version of the table name.
+      #
+      #: () -> String
       def quoted_table_name
         adapter_class.quote_table_name(table_name)
       end
@@ -556,17 +560,23 @@ module ActiveRecord
 
       # Returns a hash where the keys are column names and the values are
       # default values when instantiating the Active Record object for this table.
+      #
+      #: () -> Hash[String, top]
       def column_defaults
         schema_attributes.column_defaults
       end
 
       # Returns an array of column names as strings.
+      #
+      #: () -> Array[String]
       def column_names
         mapped_table.column_names
       end
 
       # Returns an array of column objects where the primary id, all columns ending in "\_id" or "\_count",
       # and columns used for single table inheritance have been removed.
+      #
+      #: () -> Array[ActiveRecord::ConnectionAdapters::Column]
       def content_columns
         mapped_table.content_columns
       end
@@ -599,6 +609,8 @@ module ActiveRecord
       #   end
       # end
       # ```
+      #
+      #: () -> void
       def reset_column_information
         connection_pool.active_connection&.clear_cache!
         ([self] + descendants).each(&:undefine_attribute_methods)
@@ -609,6 +621,8 @@ module ActiveRecord
 
       # Load the model's schema information either from the schema cache
       # or directly from the database.
+      #
+      #: () -> void
       def load_schema
         return if schema_loaded?
         schema_context.mapped_table
