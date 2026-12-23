@@ -99,6 +99,18 @@ module ActionDispatch
       ActionDispatch.test_app = app
     end
 
+    config.after_initialize do |app|
+      case show_exceptions = app.config.action_dispatch.show_exceptions
+      when :all, :rescuable, :none, nil
+      when true, false
+        raise ArgumentError, "Setting config.action_dispatch.show_exceptions to #{show_exceptions} is no longer supported. " \
+          "Use #{show_exceptions ? ":all" : ":none"} instead."
+      else
+        raise ArgumentError, "Unrecognized value for config.action_dispatch.show_exceptions: #{show_exceptions.inspect}. " \
+          "Use :all, :rescuable, or :none."
+      end
+    end
+
     initializer "action_dispatch.ractorize" do
       ActiveSupport.on_load(:before_ractorize) do
         ActiveSupport::Ractors.make_shareable(ActionDispatch::ExceptionWrapper.rescue_responses)

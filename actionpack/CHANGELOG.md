@@ -1,3 +1,14 @@
+*   Raise an `ArgumentError` at boot for an invalid `config.action_dispatch.show_exceptions`.
+
+    Support for `true` and `false` was removed in Rails 7.2, but setting them
+    still booted, and every value other than `:rescuable` and `:none` was
+    treated as `:all`. An app that kept `show_exceptions = false` from an older
+    `config/environments/test.rb` silently got error pages instead of raised
+    exceptions. Values other than `:all`, `:rescuable`, `:none`, and `nil` now
+    raise at boot. `nil` is still treated as unset.
+
+    *Vikash Agarwal*
+
 *   Add `set_current_time_zone_from` to controllers to run actions in the visitor's time zone.
 
     It takes a lambda or a method name returning the time zone, and the same options
