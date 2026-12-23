@@ -168,7 +168,7 @@ module ActionDispatch
 
         # If every single IP option is in the trusted list, return the IP that's
         # furthest away
-        first_non_proxy(ips) || ips[-2] || ips.last
+        filter_proxies(ips).first || ips[-2] || ips.last
       end
 
       # Memoizes the value returned by #calculate_ip and returns it for
@@ -233,17 +233,25 @@ module ActionDispatch
         ips
       end
 
-      def first_non_proxy(ips) # :doc:
-        ips.find do |raw_ip|
-          return unless raw_ip
+      def filter_proxies(ips) # :doc:
+        ips.reject { |ip| proxy?(ip) }
+      end
 
-          ip = @parsed_ips&.[](raw_ip) || IPAddr.new(raw_ip)
-          @proxies.none? do |proxy|
-            if proxy.is_a?(IPAddr)
-              proxy.include?(ip)
-            else
-              proxy === raw_ip
-            end
+      def first_non_proxy(ips)
+        ips.find { |ip| !proxy?(ip) }
+      end
+
+      def proxy?(raw_ip)
+        return false unless raw_ip
+
+        ip = @parsed_ips[raw_ip] if @parsed_ips
+        ip ||= IPAddr.new(raw_ip)
+
+        @proxies.any? do |proxy|
+          if proxy.is_a?(IPAddr)
+            proxy.include?(ip)
+          else
+            proxy === raw_ip
           end
         end
       end

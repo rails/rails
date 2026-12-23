@@ -500,6 +500,19 @@ class RequestIP < BaseRequestTest
     assert_equal "3.4.5.6", get_ip.calculate_ip
   end
 
+  test "remote ip can be customized by overriding filter_proxies" do
+    get_ip_class = Class.new(ActionDispatch::RemoteIp::GetIp) do
+      private
+        def filter_proxies(ips)
+          super.drop(1)
+        end
+    end
+
+    request = stub_request "REMOTE_ADDR" => "10.0.0.1", "HTTP_X_FORWARDED_FOR" => "1.2.3.4, 3.4.5.6"
+    assert_equal "3.4.5.6", ActionDispatch::RemoteIp::GetIp.new(request, true, ActionDispatch::RemoteIp::TRUSTED_PROXIES).calculate_ip
+    assert_equal "1.2.3.4", get_ip_class.new(request, true, ActionDispatch::RemoteIp::TRUSTED_PROXIES).calculate_ip
+  end
+
   test "remote ip middleware not present still returns an IP" do
     request = stub_request("REMOTE_ADDR" => "127.0.0.1")
     assert_equal "127.0.0.1", request.remote_ip
