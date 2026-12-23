@@ -1,3 +1,13 @@
+*   Let the link previews of Apple's apps through `allow_browser`.
+
+    To preview a link, Messages, Mail and Notes fetch the page with the user agent
+    of Safari 9 followed by `facebookexternalhit/1.1 Facebot Twitterbot/1.0`. It was
+    taken for that version of Safari, so with `allow_browser versions: :modern` the
+    preview got a 406 instead of the page's title and image. Now a user agent is
+    also a bot when the name of any of its products ends with `bot`.
+
+    *Marcello Costagliola*
+
 *   Remove the deprecated `config.action_controller.raise_on_open_redirects`.
 
     Use `config.action_controller.action_on_open_redirect = :raise` to block
