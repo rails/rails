@@ -88,7 +88,7 @@ module ActionDispatch
       def test_mapping_requirements
         options = {}
         scope = Mapper::Scope.new({})
-        ast = Journey::Parser.parse "/store/:name(*rest)"
+        ast = Journey::Ast.parse "/store/:name(*rest)", nil
         m = Mapper::Mapping.build(scope, FakeSet.new, ast, "foo", "bar", nil, [:get], nil, {}, true, nil, options)
         assert_equal(/.+?/m, m.requirements[:rest])
       end

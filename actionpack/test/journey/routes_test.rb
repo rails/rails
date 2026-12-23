@@ -42,6 +42,36 @@ module ActionDispatch
         assert_not_equal ast, routes.ast
       end
 
+      def test_routes_with_the_same_path_share_their_pattern
+        mapper.get "/foo/:id", to: "foo#show"
+        mapper.delete "/foo/:id", to: "foo#destroy"
+        mapper.get "/foo/:id", to: "foo#number", id: /\d+/
+        mapper.patch "/foo/:id", to: "foo#update"
+        mapper.get "/foo/:id", to: "foo#anything", anchor: false
+        show, destroy, number, update, anything = routes.map(&:path)
+
+        assert_same show, destroy
+        assert_same show, update
+        assert_not_same show, number
+        assert_not_same show, anything
+        assert_equal routes.anchored_routes, routes.simulator.memos("/foo/1").sort_by(&:precedence)
+        assert_equal routes.anchored_routes.values_at(0, 1, 3), routes.simulator.memos("/foo/a").sort_by(&:precedence)
+      end
+
+      def test_nodes_are_parsed_again_after_eager_loading
+        mapper.get "/bar/:id(/*rest)", to: "foo#bar", id: /\d+/
+        spec = routes.first.path.spec.to_s
+        memos = routes.simulator.memos("/bar/1/a/b") { flunk }
+        @route_set.eager_load!
+
+        mapper.get "/foo/:id", to: "foo#show"
+
+        assert_equal spec, routes.first.path.spec.to_s
+        assert_equal memos, routes.simulator.memos("/bar/1/a/b") { flunk }
+        assert_empty routes.simulator.memos("/bar/a") { [] }
+        assert_equal [routes.last], routes.simulator.memos("/foo/1")
+      end
+
       def test_simulator_changes
         mapper.get "/foo(/:id)", to: "foo#bar", as: "aaron"
         sim = routes.simulator

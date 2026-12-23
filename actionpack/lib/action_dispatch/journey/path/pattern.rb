@@ -10,34 +10,73 @@ module ActionDispatch
           def dedup_regexp(regexp)
             REGEXP_CACHE[regexp.source] ||= regexp
           end
+
+          # Compiles +source+ unless that has been done before, e.g. for a route with
+          # the same path and another verb.
+          def compile_regexp(source)
+            REGEXP_CACHE[source] ||= /#{source}/
+          end
+
+          # The pattern for +ast+, shared by successive routes with the same path,
+          # requirements and anchoring.
+          def for(ast, requirements, separators, anchored)
+            if pattern = ast.pattern
+              return pattern if pattern.requirements == requirements && pattern.anchored == anchored
+              ast = Ast.parse(ast.path, ast.formatted)
+            end
+
+            ast.requirements = requirements
+            ast.pattern = new(ast, requirements, separators, anchored)
+          end
         end
 
-        attr_reader :ast, :names, :requirements, :anchored, :spec
+        attr_reader :names, :requirements, :anchored
 
         def initialize(ast, requirements, separators, anchored)
           @ast          = ast
-          @spec         = ast.root
+          @path         = ast.path
           @requirements = requirements
           @separators   = separators
           @anchored     = anchored
 
           @names          = ast.names
           @required_names = nil
+          @parts          = nil
+          @required_parts = nil
           @re             = nil
           @offsets        = nil
+          @formatter      = nil
         end
 
-        def build_formatter
-          Visitors::FormatBuilder.new.accept(spec)
+        # The nodes are only needed to define and match routes, so they aren't
+        # kept once that is done. They're parsed again if anyone asks for them.
+        def ast
+          @ast || begin
+            ast = Ast.parse(@path, nil)
+            ast.requirements = @requirements
+            @ast = ast unless frozen?
+            ast
+          end
+        end
+
+        def spec
+          ast.root
+        end
+
+        def formatter
+          @formatter ||= Visitors::FormatBuilder.new.accept(spec)
         end
 
         def eager_load!
-          required_names
+          return if frozen?
+
+          parts
+          required_parts
           requirements_for_missing_keys_check
           offsets
           to_regexp
-          spec.to_s
-          @ast = nil if @ast
+          formatter
+          @ast = nil if @path
         end
 
         def freeze
@@ -53,7 +92,7 @@ module ActionDispatch
 
           terminals.each_with_index { |s, index|
             next if index < 1
-            next if s.type == :DOT || s.type == :SLASH
+            next unless s.literal? || s.symbol?
 
             back = terminals[index - 1]
             fwd = terminals[index + 1]
@@ -75,6 +114,14 @@ module ActionDispatch
           end
         end
 
+        def parts
+          @parts ||= names.map(&:to_sym)
+        end
+
+        def required_parts
+          @required_parts ||= required_names.equal?(names) ? parts : required_names.map(&:to_sym)
+        end
+
         def optional_names
           spec.find_all(&:group?).flat_map { |group|
             group.find_all(&:symbol?)
@@ -90,7 +137,7 @@ module ActionDispatch
           end
 
           def accept(node)
-            Pattern.dedup_regexp(%r{\A#{visit node}\Z})
+            Pattern.compile_regexp("\\A#{visit node}\\Z")
           end
 
           def visit_CAT(node)
@@ -133,7 +180,7 @@ module ActionDispatch
         class UnanchoredRegexp < AnchoredRegexp # :nodoc:
           def accept(node)
             path = visit node
-            path == "/" ? %r{\A/} : Pattern.dedup_regexp(%r{\A#{path}(?:\b|\Z|/)})
+            path == "/" ? %r{\A/} : Pattern.compile_regexp("\\A#{path}(?:\\b|\\Z|/)")
           end
         end
 

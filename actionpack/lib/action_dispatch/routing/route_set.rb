@@ -195,7 +195,7 @@ module ActionDispatch
 
           #: (ActionDispatch::Journey::Route) -> bool
           def self.optimize_helper?(route)
-            return false if route.glob?
+            return false if route.glob? && !route.positional_parts
             # A route with requirements is optimized only without optional segments
             # other than the format, which the general path fills from the current
             # request.
@@ -205,6 +205,9 @@ module ActionDispatch
           attr_reader :route_name
 
           class OptimizedUrlHelper < UrlHelper
+            # URL options that a path depends on, besides the route's segments.
+            PATH_OPTIONS = [:script_name, :original_script_name, :trailing_slash, :anchor, :params].freeze
+
             # Options the general path reads besides the route's segments and defaults.
             GENERAL_PATH_OPTIONS = [:controller, :action, :params, :path_params, :_recall, :user, :password].freeze
 
@@ -216,7 +219,8 @@ module ActionDispatch
               @arg_size       = @required_parts.size
               # The general path omits a format equal to the route's default, and fills
               # optional segments before the format from the current request.
-              @format_optimizable = !route.defaults.key?(:format) && @segment_keys - @required_parts == [:format]
+              @glob = route.glob?
+              @format_optimizable = !@glob && !route.defaults.key?(:format) && @segment_keys - @required_parts == [:format]
               # As in the general path, a trailing slash isn't added after a format,
               # including a format passed as a required segment.
               @format_required = @required_parts.include?(:format)
@@ -229,11 +233,22 @@ module ActionDispatch
               # the route's requirements.
               @requirements = route.path.requirements_for_missing_keys_check.slice(*@required_parts)
               @requirements = nil if @requirements.empty?
+              # A path made of literals and the required segments is built straight from
+              # the arguments: these are its literals, and each segment's argument index.
+              @path_parts = route.positional_parts
+              @path_requirements = @requirements && @required_parts.map { |part| @requirements[part] }
+              # Without URL options among its defaults, the route takes them only from the
+              # context, so a call without options builds its URL from them directly.
+              @plain_path = @path_parts && @options_optimizable && !@options.keys.intersect?(RESERVED_OPTIONS + [:user, :password])
             end
 
             def call(t, method_name, args, inner_options, url_strategy)
-              if args.size == arg_size && optimizable_options?(inner_options) && optimize_routes_generation?(t) &&
+              if args.size == arg_size && (optimizable = optimizable_options(inner_options)) && optimize_routes_generation?(t) &&
                   (@options_optimizable || !default_url_options?(t))
+                if @plain_path && optimizable == :query && (url = plain_url(t, args, inner_options, url_strategy))
+                  return url
+                end
+
                 options = t.url_options.merge @options
                 # As in RouteSet#url_for, the route set's default URL options come last.
                 route_set_defaults = t._routes.default_url_options
@@ -243,7 +258,7 @@ module ActionDispatch
                 if path.nil?
                   # With options or default URL options, the general path handles a
                   # missing argument, as it does any argument that fails a requirement.
-                  return super if inner_options || @requirements || default_url_options?(t)
+                  return super if inner_options || @requirements || @glob || default_url_options?(t)
                   raise_generation_error(args)
                 end
                 merge_url_and_query_options!(options, inner_options) if inner_options && !sole_format?(inner_options)
@@ -266,17 +281,28 @@ module ActionDispatch
             end
 
             private
-              def optimizable_options?(inner_options)
-                return true if inner_options.nil?
-                return false unless @options_optimizable
+              # Returns +:query+ if there is nothing but query parameters in the options,
+              # +:url+ if there are other options that don't take the general path, and
+              # +nil+ otherwise.
+              def optimizable_options(inner_options)
+                return :query if inner_options.nil?
+                return unless @options_optimizable
                 # The general path adds a format with a string key to the query string.
                 # Indifferent access, as in permitted params, would also find it here.
-                return false if inner_options.is_a?(ActiveSupport::HashWithIndifferentAccess) && inner_options.key?(:format)
-                return @format_optimizable && inner_options[:format] if sole_format?(inner_options)
+                return if inner_options.is_a?(ActiveSupport::HashWithIndifferentAccess) && inner_options.key?(:format)
 
-                !inner_options.any? do |key, value|
-                  key == :format ? !(@format_optimizable && value) : general_path_option?(key)
+                result = :query
+                inner_options.each do |key, value|
+                  if key == :format
+                    return unless @format_optimizable && value
+                    result = :url
+                  elsif general_path_option?(key)
+                    return
+                  elsif result == :query && RESERVED_OPTIONS.include?(key)
+                    result = :url
+                  end
                 end
+                result
               end
 
               def sole_format?(inner_options)
@@ -300,15 +326,66 @@ module ActionDispatch
                 options[:params] = query_params if query_params
               end
 
+              # The URL as the general path builds it, straight from the context's URL
+              # options, when they have nothing but a script name to add to the path.
+              def plain_url(t, args, query_params, url_strategy)
+                path_only = url_strategy.equal?(PATH)
+                return unless path_only || url_strategy.equal?(UNKNOWN)
+
+                options = t.url_options
+                return if options.key?(:trailing_slash) || options.key?(:anchor) || options.key?(:params)
+                routes = t._routes
+                route_set_defaults = routes.default_url_options
+                unless route_set_defaults.empty?
+                  return if PATH_OPTIONS.any? { |key| route_set_defaults.key?(key) }
+                  # As in RouteSet#url_for, the route set's default URL options come last.
+                  options = route_set_defaults.merge(options) unless path_only
+                end
+
+                original_script_name = options[:original_script_name]
+                script_name = options[:script_name] || routes.relative_url_root || ""
+                script_name = original_script_name + script_name if original_script_name
+
+                path = append_path(script_name.to_s.chomp("/"), args)
+                ActionDispatch::Http::URL.add_params(path, query_params) if path && query_params
+
+                if path.nil? || path_only || options[:only_path]
+                  path
+                else
+                  ActionDispatch::Http::URL.full_url_for(options, path)
+                end
+              end
+
+              # Appends the path to +buffer+, or returns +nil+ for an argument that is
+              # missing or fails a requirement, as #optimized_helper does.
+              def append_path(buffer, args)
+                @path_parts.each do |part|
+                  if String === part
+                    buffer << part
+                  else
+                    value = args[part].to_param
+                    return if value.nil? || (@glob && !(String === value)) || value.empty?
+                    return if @path_requirements && (test = @path_requirements[part]) && !test.match?(value)
+                    buffer << (part < 0 ? Journey::Router::Utils.escape_path(value) : Journey::Router::Utils.escape_segment(value))
+                  end
+                end
+                buffer
+              end
+
               def optimized_helper(args, format = nil)
+                # As in the general path, a blank format is dropped rather than
+                # rendered as a trailing dot.
+                format = format.to_param.presence if format
+
+                if @path_parts
+                  path = append_path(+"", args)
+                  path << "." << Journey::Router::Utils.escape_segment(format) if path && format
+                  return path
+                end
+
                 params = parameterize_args(args) { return }
                 return if @requirements && !@requirements.all? { |key, test| test.match?(params[key]) }
-                if format
-                  # As in the general path, a blank format is dropped rather than
-                  # rendered as a trailing dot.
-                  format = format.to_param
-                  params[:format] = format if format.present?
-                end
+                params[:format] = format if format
 
                 @route.format params
               end
@@ -673,8 +750,13 @@ module ActionDispatch
           end
 
           @_proxy = proxy_class.new(routes).freeze
+          # Read by the _routes methods below, which helpers call several times
+          # each.
+          @_routes = routes
 
           class << self
+            attr_reader :_routes
+
             def url_for(options)
               @_proxy.url_for(options)
             end
@@ -699,7 +781,6 @@ module ActionDispatch
               @_proxy.polymorphic_path(record_or_hash_or_array, options)
             end
 
-            def _routes; @_proxy._routes; end
             def url_options; {}; end
           end
 
@@ -947,6 +1028,8 @@ module ActionDispatch
       OPTIMIZABLE_DEFAULT_URL_OPTIONS = (RESERVED_OPTIONS - [:params]).freeze
 
       def self.optimizable_default_url_options?(options) # :nodoc:
+        return true if options.empty?
+
         options.each_key { |key| return false unless OPTIMIZABLE_DEFAULT_URL_OPTIONS.include?(key) }
         true
       end
@@ -965,7 +1048,11 @@ module ActionDispatch
 
       # The `options` argument must be a hash whose keys are **symbols**.
       def url_for(options, route_name = nil, url_strategy = UNKNOWN, method_name = nil, reserved = RESERVED_OPTIONS)
-        options = default_url_options.merge options
+        if default_url_options.empty? && options.instance_of?(Hash)
+          options = options.dup
+        else
+          options = default_url_options.merge options
+        end
 
         has_auth = options[:user] && options[:password]
 

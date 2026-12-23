@@ -5,11 +5,19 @@ require "action_dispatch/journey/visitors"
 module ActionDispatch
   module Journey # :nodoc:
     class Ast # :nodoc:
-      attr_reader :names, :path_params, :tree, :wildcard_options, :terminals
+      attr_reader :names, :path_params, :tree, :wildcard_options, :terminals, :path, :formatted
+      attr_accessor :pattern
       alias :root :tree
 
-      def initialize(tree, formatted)
+      def self.parse(path, formatted)
+        new(Parser.parse(path), formatted, path)
+      end
+
+      def initialize(tree, formatted, path = nil)
         @tree = tree
+        @formatted = formatted
+        @path = path
+        @pattern = nil
         @path_params = []
         @names = []
         @symbols = []
@@ -75,8 +83,10 @@ module ActionDispatch
           @to_s = nil
         end
 
+        # Yields this node, then its descendants from left to right.
         def each(&block)
-          Visitors::Each::INSTANCE.accept(self, block)
+          yield self
+          left.each(&block)
         end
 
         def to_s
@@ -103,6 +113,21 @@ module ActionDispatch
           raise NotImplementedError
         end
 
+        # Whether this node can match an empty string.
+        def nullable?
+          raise NotImplementedError
+        end
+
+        # The terminals that can match the start of a string this node matches.
+        def firstpos
+          left.firstpos
+        end
+
+        # The terminals that can match the end of a string this node matches.
+        def lastpos
+          left.lastpos
+        end
+
         def symbol?; false; end
         def literal?; false; end
         def terminal?; false; end
@@ -112,6 +137,18 @@ module ActionDispatch
 
       class Terminal < Node # :nodoc:
         alias :symbol :left
+
+        def each
+          yield self
+        end
+
+        def nullable?; !left; end
+
+        def firstpos
+          nullable? ? [] : [self]
+        end
+        alias :lastpos :firstpos
+
         def terminal?; true; end
       end
 
@@ -155,11 +192,13 @@ module ActionDispatch
 
       class Unary < Node # :nodoc:
         def children; [left] end
+        def nullable?; left.nullable?; end
       end
 
       class Group < Unary # :nodoc:
         def type; :GROUP; end
         def group?; true; end
+        def nullable?; true; end
       end
 
       class Star < Unary # :nodoc:
@@ -175,6 +214,11 @@ module ActionDispatch
         def star?; true; end
         def type; :STAR; end
 
+        # The default regexp doesn't match an empty string, but a constraint may.
+        def nullable?
+          regexp.match?("")
+        end
+
         def name
           left.name.tr "*:", ""
         end
@@ -188,11 +232,29 @@ module ActionDispatch
           @right = right
         end
 
+        def each(&block)
+          yield self
+          left.each(&block)
+          right.each(&block)
+        end
+
         def children; [left, right] end
       end
 
       class Cat < Binary # :nodoc:
         def type; :CAT; end
+
+        def nullable?
+          left.nullable? && right.nullable?
+        end
+
+        def firstpos
+          left.nullable? ? left.firstpos | right.firstpos : left.firstpos
+        end
+
+        def lastpos
+          right.nullable? ? left.lastpos | right.lastpos : right.lastpos
+        end
       end
 
       class Or < Node # :nodoc:
@@ -202,7 +264,24 @@ module ActionDispatch
           @children = children
         end
 
+        def each(&block)
+          yield self
+          children.each { |child| child.each(&block) }
+        end
+
         def type; :OR; end
+
+        def nullable?
+          children.any?(&:nullable?)
+        end
+
+        def firstpos
+          children.flat_map(&:firstpos).tap(&:uniq!)
+        end
+
+        def lastpos
+          children.flat_map(&:lastpos).tap(&:uniq!)
+        end
       end
     end
   end

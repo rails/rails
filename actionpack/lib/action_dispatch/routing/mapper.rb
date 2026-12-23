@@ -88,8 +88,8 @@ module ActionDispatch
         def self.build(scope, set, ast, controller, default_action, to, via, formatted, options_constraints, anchor, internal, options)
           scope_params = {
             blocks: scope[:blocks] || [],
-            constraints: scope[:constraints] || {},
-            defaults: (scope[:defaults] || {}).dup,
+            constraints: scope[:constraints] || Journey::EMPTY_HASH,
+            defaults: scope[:defaults] || Journey::EMPTY_HASH,
             module: scope[:module],
             options: scope[:options] || Journey::EMPTY_HASH
           }
@@ -137,43 +137,56 @@ module ActionDispatch
           @via                = via
           @internal           = internal
           @scope_options      = scope_params[:options]
-          ast                 = Journey::Ast.new(ast, formatted)
 
-          options = ast.wildcard_options.merge!(options)
+          options = ast.wildcard_options.merge(options)
 
           options = normalize_options!(options, ast, scope_params[:module])
 
-          split_options = constraints(options, ast.path_params)
+          path_params = ast.path_params
+          constraints = scope_params[:constraints].dup
+          option_defaults = {}
+          @required_defaults = []
 
-          constraints = scope_params[:constraints].merge Hash[split_options[:constraints] || []]
+          options.each do |key, option|
+            if Regexp === option
+              constraints[key] = option
+            else
+              option_defaults[key] = option
+              @required_defaults << key unless path_params.include?(key)
+            end
+          end
 
           if options_constraints.is_a?(Hash)
-            @defaults = Hash[options_constraints.find_all { |key, default|
-              URL_OPTIONS.include?(key) && (String === default || Integer === default)
-            }].merge @defaults
+            unless options_constraints.empty?
+              @defaults = options_constraints.select { |key, default|
+                URL_OPTIONS.include?(key) && (String === default || Integer === default)
+              }.merge @defaults
+              constraints.merge! options_constraints
+            end
             @blocks = scope_params[:blocks]
-            constraints.merge! options_constraints
           else
             @blocks = blocks(options_constraints)
           end
 
-          requirements, conditions = split_constraints ast.path_params, constraints
-          verify_regexp_requirements requirements, ast.wildcard_options
+          @requirements, format_defaults = normalize_format(formatted)
+          @conditions = {}
 
-          formats = normalize_format(formatted)
+          unless constraints.empty?
+            requirements, conditions = constraints.partition { |key, _| path_params.include?(key) }
+            verify_regexp_requirements requirements, ast.wildcard_options
 
-          @requirements = formats[:requirements].merge Hash[requirements]
+            @requirements = @requirements.merge requirements.to_h
+            @conditions = conditions.to_h
+          end
+
           @requirements = Journey::EMPTY_HASH if @requirements.empty?
-          @conditions = Hash[conditions]
-          @defaults = formats[:defaults].merge(@defaults).merge(normalize_defaults(options))
+          @defaults = format_defaults.merge(@defaults, option_defaults)
 
-          @required_defaults = (split_options[:required_defaults] || []).map(&:first)
-
-          ast.requirements = @requirements
-          @path = Journey::Path::Pattern.new(ast, @requirements, JOINED_SEPARATORS, @anchor)
+          @path = Journey::Path::Pattern.for(ast, @requirements, JOINED_SEPARATORS, @anchor)
         end
 
         JOINED_SEPARATORS = "/.?" # :nodoc:
+        ACTION_DISPATCH_DIR = File.expand_path("..", __dir__).freeze # :nodoc:
 
         def make_route(name, precedence)
           Journey::Route.new(name: name, app: application, path: path, constraints: conditions,
@@ -191,6 +204,8 @@ module ActionDispatch
         end
 
         def build_conditions(current_conditions, request_class)
+          return Journey::EMPTY_HASH if current_conditions.empty?
+
           conditions = current_conditions.select do |k, _|
             request_class.public_method_defined?(k)
           end
@@ -218,7 +233,8 @@ module ActionDispatch
             if to.respond_to?(:action)
               # A bare controller class, e.g. `to: PhotosController`. The action used to
               # come from a dynamic :action segment, so it has to be given explicitly now.
-              options.merge!(check_part(:action, default_action, {}) { |part| part.to_s })
+              options[:action] = check_part(:action, default_action) { |part| part.to_s }
+              options
             elsif to.respond_to?(:call)
               options
             else
@@ -238,11 +254,13 @@ module ActionDispatch
                 raise ArgumentError, ":to must respond to `action` or `call`, or it must be a String that includes '#', or the controller should be implicit"
               end
 
-              # A Regexp controller is rejected by +check_controller_and_action+; skip
+              # A Regexp controller is rejected by +check_part+; skip
               # the module prefixing so it gets there with a useful error message.
               controller = add_controller_module(controller, modyoule) unless Regexp === controller
 
-              options.merge! check_controller_and_action(controller, action)
+              options[:controller] = check_controller(controller)
+              options[:action] = check_part(:action, action) { |part| part.to_s }
+              options
             end
           end
 
@@ -251,26 +269,18 @@ module ActionDispatch
               'Specify the controller and action explicitly, e.g. `get "/photos/:id", to: "photos#show"`.'
           end
 
-          def split_constraints(path_params, constraints)
-            constraints.partition do |key, requirement|
-              path_params.include?(key)
-            end
-          end
-
+          # The requirements and the defaults that the +:format+ option stands for.
           def normalize_format(formatted)
             case formatted
             when true
-              { requirements: { format: /.+/ },
-                defaults:     {} }
+              [{ format: /.+/ }, {}]
             when Regexp
-              { requirements: { format: formatted },
-                defaults:     { format: nil } }
+              [{ format: formatted }, { format: nil }]
             when String, Symbol
               format = formatted.to_s
-              { requirements: { format: Regexp.compile(format) },
-                defaults:     { format: format } }
+              [{ format: Regexp.compile(format) }, { format: format }]
             else
-              { requirements: {}, defaults: {} }
+              [Journey::EMPTY_HASH, {}]
             end
           end
 
@@ -290,10 +300,6 @@ module ActionDispatch
             end
           end
 
-          def normalize_defaults(options)
-            Hash[options.reject { |_, default| Regexp === default }]
-          end
-
           def app(blocks)
             if to.respond_to?(:action)
               Routing::RouteSet::StaticDispatcher.new to
@@ -306,8 +312,8 @@ module ActionDispatch
             end
           end
 
-          def check_controller_and_action(controller, action)
-            hash = check_part(:controller, controller, {}) do |part|
+          def check_controller(controller)
+            check_part(:controller, controller) do |part|
               translate_controller(part) {
                 message = +"'#{part}' is not a supported controller name. This can lead to potential routing problems."
                 message << " See https://guides.rubyonrails.org/routing.html#specifying-a-controller-to-use"
@@ -315,11 +321,9 @@ module ActionDispatch
                 raise ArgumentError, message
               }
             end
-
-            check_part(:action, action, hash) { |part| part.to_s }
           end
 
-          def check_part(name, part, hash)
+          def check_part(name, part)
             case part
             when nil
               raise ArgumentError, "Missing :#{name} key on routes definition, please check your routes."
@@ -327,8 +331,7 @@ module ActionDispatch
               raise ArgumentError, "Using a Regexp for :#{name} is not supported, please specify a literal :#{name}."
             end
 
-            hash[name] = yield(part)
-            hash
+            yield(part)
           end
 
           def add_controller_module(controller, modyoule)
@@ -356,29 +359,14 @@ module ActionDispatch
             [callable_constraint]
           end
 
-          def constraints(options, path_params)
-            options.group_by do |key, option|
-              if Regexp === option
-                :constraints
-              else
-                if path_params.include?(key)
-                  :path_params
-                else
-                  :required_defaults
-                end
-              end
-            end
-          end
-
           def dispatcher
             Routing::RouteSet::DISPATCHER
           end
 
           def route_source_location
             if Mapper.route_source_locations
-              action_dispatch_dir = File.expand_path("..", __dir__)
               Thread.each_caller_location do |location|
-                next if location.path.start_with?(action_dispatch_dir)
+                next if location.path.start_with?(ACTION_DISPATCH_DIR)
 
                 cleaned_path = Mapper.backtrace_cleaner.clean_frame(location.path)
                 next if cleaned_path.nil?
@@ -395,6 +383,7 @@ module ActionDispatch
       # one.
       def self.normalize_path(path)
         path = Journey::Router::Utils.normalize_path(path)
+        return path unless path.include?("(")
 
         # the path for a root URL at this point can be something like
         # "/(/:locale)(/:platform)/(:browser)", and we would want
@@ -2049,10 +2038,17 @@ module ActionDispatch
 
             as   = name_for_action(as, action) if as
             path = Mapping.normalize_path URI::RFC2396_PARSER.escape(path), formatted
-            ast  = Journey::Parser.parse path
 
-            mapping = Mapping.build(@scope, @set, ast, controller, default_action, to, via, formatted, options_constraints, anchor, internal, options_mapping)
+            mapping = Mapping.build(@scope, @set, parse_path(path, formatted), controller, default_action, to, via, formatted, options_constraints, anchor, internal, options_mapping)
             @set.add_route(mapping, as)
+          end
+
+          # Routes with the same path tend to follow each other, like those of a
+          # resource, so they share its nodes.
+          def parse_path(path, formatted)
+            return @ast if @ast && @ast.path == path && @ast.formatted == formatted
+
+            @ast = Journey::Ast.parse(path, formatted)
           end
 
           def match_root_route(options)
@@ -2373,6 +2369,7 @@ module ActionDispatch
         @draw_paths = set.draw_paths
         @scope = Scope.new(path_names: @set.resources_path_names)
         @concerns = {}
+        @ast = nil
       end
 
       include Base

@@ -50,6 +50,24 @@ module ActionDispatch
         end
       end
 
+      # The parts of a format made of literals and the parameters +names+, each once
+      # and in order, optionally followed by the optional format, with every
+      # parameter replaced by its index in +names+, counted from the end for a
+      # glob. Returns +nil+ for any other format.
+      def positional_parts(names)
+        parts = @parts.last.equal?(OPTIONAL_FORMAT) ? @parts[0...-1] : @parts
+        return if parts.any?(Journey::Format)
+        return unless parts.grep_v(String).map { |part| Glob === part ? part.name : part } == names && names.uniq.size == names.size
+
+        parts.map do |part|
+          case part
+          when String then -part
+          when Symbol then names.index(part)
+          else names.index(part.name) - names.size
+          end
+        end.freeze
+      end
+
       private
         # Joins adjacent literals, so "/", "posts", "/" is appended as one "/posts/".
         def join_adjacent_literals(parts)
@@ -148,36 +166,30 @@ module ActionDispatch
         end
       end
 
-      class FormatBuilder < Visitor # :nodoc:
-        def accept(node); Journey::Format.new(super); end
-        def terminal(node); [node.left]; end
-
-        def binary(node)
-          visit(node.left) + visit(node.right)
+      class FormatBuilder # :nodoc:
+        def accept(node)
+          Journey::Format.new(add_parts(node, []))
         end
 
-        def visit_GROUP(n)
-          parts = unary(n)
-          [parts == Journey::Format::OPTIONAL_FORMAT_PARTS ? Journey::Format::OPTIONAL_FORMAT : Journey::Format.new(parts)]
-        end
-
-        def visit_STAR(n)
-          [Journey::Format.required_path(n.left.to_sym)]
-        end
-
-        def visit_SYMBOL(n)
-          [Journey::Format.required_segment(n.to_sym)]
-        end
-      end
-
-      # Loop through the requirements AST.
-      class Each < FunctionalVisitor # :nodoc:
-        def visit(node, block)
-          block.call(node)
-          super
-        end
-
-        INSTANCE = new.freeze
+        private
+          def add_parts(node, parts)
+            case node.type
+            when :CAT
+              add_parts(node.left, parts)
+              add_parts(node.right, parts)
+            when :SYMBOL
+              parts << Journey::Format.required_segment(node.to_sym)
+            when :GROUP
+              group = add_parts(node.left, [])
+              parts << (group == Journey::Format::OPTIONAL_FORMAT_PARTS ? Journey::Format::OPTIONAL_FORMAT : Journey::Format.new(group))
+            when :STAR
+              parts << Journey::Format.required_path(node.left.to_sym)
+            when :OR
+              parts.concat(node.children)
+            else
+              parts << node.left
+            end
+          end
       end
 
       class String # :nodoc:

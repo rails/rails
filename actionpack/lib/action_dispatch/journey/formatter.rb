@@ -8,6 +8,15 @@ module ActionDispatch
     # The Formatter class is used for formatting URLs. For example, parameters
     # passed to `url_for` in Rails will eventually call Formatter#generate.
     class Formatter
+      # Holds the routes with the same required defaults, and the nodes for one
+      # more default by its key and then its value.
+      Node = Struct.new(:routes, :non_dispatchers, :children)
+      EMPTY_NODE = Node.new(EMPTY_ARRAY, EMPTY_ARRAY, EMPTY_HASH).freeze
+      private_constant :Node, :EMPTY_NODE
+
+      NOT_GIVEN = Object.new.freeze
+      private_constant :NOT_GIVEN
+
       attr_reader :routes
 
       def initialize(routes)
@@ -122,23 +131,23 @@ module ActionDispatch
 
       private
         def extract_parameterized_parts(route, options, recall)
-          parameterized_parts = recall.merge(options)
-
           # Keep the prefix through the last supplied part, plus all required parts.
           parts = route.parts
+          return {} if parts.empty?
+
           last_kept = parts.rindex { |part|
             (options.key?(part) || route.scope_options.key?(part)) && !(options[part].nil? && recall[part].nil?)
-          } || -1
-          keys_to_keep = parts.take(last_kept + 1) | route.required_parts
+          }
+          keys_to_keep = last_kept ? parts.take(last_kept + 1) | route.required_parts : route.required_parts
 
-          parameterized_parts.delete_if do |bad_key, _|
-            !keys_to_keep.include?(bad_key)
+          unless options.instance_of?(Hash) && recall.instance_of?(Hash)
+            options, recall = {}.merge(recall.merge(options)), {}
           end
 
-          parameterized_parts.transform_values!(&:to_param)
-
-          parameterized_parts.compact!
-          parameterized_parts
+          keys_to_keep.each_with_object({}) do |key, parameterized_parts|
+            value = options.fetch(key) { recall[key] }.to_param
+            parameterized_parts[key] = value unless value.nil?
+          end
         end
 
         def named_routes
@@ -149,39 +158,40 @@ module ActionDispatch
           if named_routes.key?(name)
             yield named_routes[name]
           else
-            routes = non_recursive(cache, options, dispatchers_only: !name)
+            # Defaults have Symbol keys, and indifferent access would find Strings.
+            options = {}.merge(options) unless options.instance_of?(Hash)
+            candidates = candidates(cache, options, [], dispatchers_only: !name)
+            return if candidates.empty?
 
-            supplied_keys = options.each_with_object({}) do |(k, v), h|
-              h[k.to_s] = true if v
+            supplied_keys = {}
+            options.each { |k, v| supplied_keys[Symbol === k ? k.name : k.to_s] = true if v }
+
+            # The best score comes first, and the first route of those with the same.
+            count = self.routes.routes.size
+            ranked = candidates.filter_map do |route|
+              score = route.score(supplied_keys)
+              [route.precedence - score * count, route] if score >= 0
             end
+            ranked.sort_by!(&:first) if ranked.size > 1
 
-            hash = routes.group_by { |_, r| r.score(supplied_keys) }
-
-            hash.keys.sort.reverse_each do |score|
-              break if score < 0
-
-              hash[score].sort_by { |i, _| i }.each do |_, route|
-                yield route
-              end
-            end
+            ranked.each { |_, route| yield route }
           end
         end
 
-        def non_recursive(cache, options, dispatchers_only:)
-          routes = []
-          queue  = [cache]
+        # Adds the routes whose required defaults are all among the options to
+        # +found+.
+        def candidates(node, options, found, dispatchers_only:)
+          found.concat(node.routes)
+          found.concat(node.non_dispatchers) unless dispatchers_only
 
-          while queue.any?
-            c = queue.shift
-            routes.concat(c[:___routes]) if c.key?(:___routes)
-            routes.concat(c[:___non_dispatchers]) if !dispatchers_only && c.key?(:___non_dispatchers)
-
-            options.each do |pair|
-              queue << c[pair] if c.key?(pair)
+          node.children.each do |key, nodes|
+            value = options.fetch(key, NOT_GIVEN)
+            if !NOT_GIVEN.equal?(value) && child = nodes[value]
+              candidates(child, options, found, dispatchers_only: dispatchers_only)
             end
           end
 
-          routes
+          found
         end
 
         # Returns an array populated with missing keys if any are present.
@@ -206,16 +216,18 @@ module ActionDispatch
         end
 
         def build_cache
-          root = { ___routes: [] }
-          routes.routes.each_with_index do |route, i|
-            leaf = route.required_defaults.inject(root) do |h, tuple|
-              h[tuple] ||= {}
+          root = EMPTY_NODE.dup
+          routes.routes.each do |route|
+            leaf = route.required_defaults.inject(root) do |node, (key, value)|
+              node.children = {} if node.children.empty?
+              (node.children[key] ||= {})[value] ||= EMPTY_NODE.dup
             end
             # Rack applications and redirects are only candidates when a route name is
             # given, since we can't determine whether an options hash passed to url_for
             # matches them.
-            bucket = route.dispatcher? ? :___routes : :___non_dispatchers
-            (leaf[bucket] ||= []) << [i, route]
+            group = route.dispatcher? ? :routes : :non_dispatchers
+            leaf[group] = [] if leaf[group].empty?
+            leaf[group] << route
           end
           root
         end

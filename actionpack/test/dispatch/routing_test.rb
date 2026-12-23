@@ -4664,6 +4664,19 @@ class TestOptimizedNamedRoutes < ActionDispatch::IntegrationTest
     assert_equal "/wiki/foo/bar", wiki_path("foo/bar")
   end
 
+  test "glob segments generate the same path as the general path" do
+    [["a/b c.png"], ["/a//b/"], ["a.b/ü?#%2F"], [["a", "b/c"]], [[]], [""], [nil], [1], [:a], [true], ["a", { format: :json }],
+     ["a/b", { q: "x y" }], ["a", { trailing_slash: true }], ["a", { page: "b/c" }], [{ page: "b/c" }]].each do |args|
+      outcome = -> do
+        wiki_path(*args)
+      rescue ActionController::UrlGenerationError, TypeError => error
+        [error.class, error.message]
+      end
+      expected = Routes.stub(:optimize_routes_generation?, false) { outcome.call }
+      assert_equal expected, outcome.call, "wiki_path(#{args.map(&:inspect).join(", ")})"
+    end
+  end
+
   test "a sole format option is rendered by the optional format segment" do
     assert_equal "/articles/1.json", Routes.url_helpers.article_path(1, format: :json)
     assert_equal "/articles/1.json", article_path(1, format: :json)

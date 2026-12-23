@@ -155,7 +155,7 @@ module ActionDispatch
           end
         end
 
-        def full_url_for(options)
+        def full_url_for(options, path = path_for(options))
           host     = options[:host]
           protocol = options[:protocol]
           port     = options[:port]
@@ -164,7 +164,7 @@ module ActionDispatch
             raise ArgumentError, "Missing host to link to! Please provide the :host parameter, set default_url_options[:host], or set :only_path to true"
           end
 
-          build_host_url(host, port, protocol, options, path_for(options))
+          build_host_url(host, port, protocol, options, path)
         end
 
         def path_for(options)
@@ -179,14 +179,16 @@ module ActionDispatch
           path
         end
 
-        private
-          def add_params(path, params)
-            params = { params: params } unless params.is_a?(Hash)
-            params = params.reject { |_, v| v.to_param.nil? }
-            query = params.to_query
-            path << "?#{query}" unless query.empty?
-          end
+        def add_params(path, params) # :nodoc:
+          params = { params: params } unless params.is_a?(Hash)
+          return if params.empty?
 
+          params = params.reject { |_, v| v.to_param.nil? }
+          query = params.to_query
+          path << "?" << query unless query.empty?
+        end
+
+        private
           def add_anchor(path, anchor)
             if anchor
               path << "##{Journey::Router::Utils.escape_fragment(anchor.to_param)}"
@@ -204,7 +206,6 @@ module ActionDispatch
           def build_host_url(host, port, protocol, options, path)
             # Keep regexp encoding validation while avoiding captures for ordinary Strings.
             if String === host && host.instance_of?(String) && !host.empty? && !host.match?(/[:\[]/)
-              host = host.dup
               port = nil unless options.key?(:port)
             elsif match = host.match(HOST_REGEXP)
               protocol_from_host = match[1] if protocol.nil?
@@ -257,14 +258,16 @@ module ActionDispatch
           end
 
           def normalize_host(_host, options)
-            return _host unless named_host?(_host)
-
-            tld_length = options[:tld_length] || self.tld_length
             subdomain  = options.fetch :subdomain, true
             domain     = options[:domain]
             subdomain_from_host = subdomain == true
 
             return _host if subdomain_from_host && domain.nil?
+            return _host unless named_host?(_host)
+
+            # The extractor may change the String it's given.
+            _host = _host.dup
+            tld_length = options[:tld_length] || self.tld_length
 
             host = +""
             if subdomain_from_host
@@ -313,6 +316,24 @@ module ActionDispatch
       #     req.protocol # => "https://"
       def protocol
         @protocol ||= ssl? ? "https://" : "http://"
+      end
+
+      # Same as Rack's, but doesn't look for a scheme in the forwarding headers when
+      # the request has none.
+      def scheme # :nodoc:
+        if has_header?("HTTP_X_FORWARDED_PROTO") || has_header?("HTTP_X_FORWARDED_SCHEME") || has_header?("HTTP_FORWARDED")
+          super
+        elsif get_header("HTTPS") == "on" || get_header("HTTP_X_FORWARDED_SSL") == "on"
+          "https"
+        else
+          get_header("rack.url_scheme")
+        end
+      end
+
+      # Same as Rack's, but only works out the scheme once.
+      def ssl? # :nodoc:
+        scheme = self.scheme
+        scheme == "https" || scheme == "wss"
       end
 
       # Returns the host and port for this request, such as "example.com:8080".

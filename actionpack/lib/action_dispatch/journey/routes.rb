@@ -11,7 +11,6 @@ module ActionDispatch
 
       def initialize(routes = [])
         @routes             = routes
-        @ast                = nil
         @anchored_routes    = []
         @custom_routes      = []
         @simulator          = nil
@@ -19,7 +18,6 @@ module ActionDispatch
       end
 
       def freeze
-        ast
         simulator
         static_exact_map
 
@@ -58,11 +56,15 @@ module ActionDispatch
         end
       end
 
+      # The nodes of all anchored routes. Routes that share a pattern share its
+      # nodes too, whose memo is then a list of those routes.
       def ast
-        @ast ||= begin
-          nodes = anchored_routes.map(&:ast)
-          Nodes::Or.new(nodes)
+        nodes = anchored_routes.group_by(&:path).map do |path, routes|
+          ast = path.ast
+          ast.route = routes
+          ast.root
         end
+        Nodes::Or.new(nodes)
       end
 
       def simulator
@@ -118,7 +120,6 @@ module ActionDispatch
 
       private
         def clear_cache!
-          @ast                = nil
           @simulator          = nil
           @static_exact_map   = nil
         end

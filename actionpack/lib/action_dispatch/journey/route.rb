@@ -5,7 +5,7 @@ module ActionDispatch
   module Journey
     class Route
       attr_reader :app, :path, :defaults, :name, :precedence, :constraints,
-                  :internal, :scope_options, :ast, :source_location
+                  :internal, :scope_options, :source_location
 
       alias :conditions :constraints
 
@@ -129,22 +129,20 @@ module ActionDispatch
         @defaults    = defaults
         @required_defaults = nil
         @_required_defaults = required_defaults
-        @required_parts    = nil
-        @parts             = nil
         @precedence        = precedence
-        @path_formatter    = @path.build_formatter
         @scope_options     = scope_options
         @internal          = internal
         @source_location   = source_location
+      end
 
-        @ast = @path.ast.root
-        @path.ast.route = self
+      def ast
+        ast = path.ast
+        ast.route = self
+        ast.root
       end
 
       def eager_load!
         path.eager_load!
-        parts
-        required_parts
         required_defaults
         nil
       end
@@ -182,19 +180,21 @@ module ActionDispatch
       end
 
       def parts
-        @parts ||= segments.map(&:to_sym)
+        path.parts
       end
       alias :segment_keys :parts
 
       def format(path_options)
-        @path_formatter.evaluate path_options
+        path.formatter.evaluate path_options
+      end
+
+      # See Journey::Format#positional_parts.
+      def positional_parts # :nodoc:
+        path.formatter.positional_parts(required_parts)
       end
 
       def required_parts
-        @required_parts ||= begin
-          required_parts = path.required_names.map(&:to_sym)
-          required_parts.empty? ? EMPTY_ARRAY : required_parts
-        end
+        path.required_parts
       end
 
       def required_default?(key)

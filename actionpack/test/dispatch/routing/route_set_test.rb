@@ -51,6 +51,43 @@ module ActionDispatch
         assert_equal "/bar/2.json", @set.path_for(controller: "bar", action: "show", id: 2, format: :json)
       end
 
+      test "routes that match the same options are tried by score and then in order" do
+        draw do
+          get "first", to: "foo#show"
+          get "second", to: "foo#show"
+          get "third/:id", to: "foo#show"
+          get "fourth/:id/:kind", to: "foo#show"
+          get "fifth", to: "foo#show", kind: "x"
+          get "sixth/:id", to: "foo#show", constraints: { id: /[a-z]+/ }
+          get "old", to: redirect("/"), controller: "foo", action: "show"
+        end
+
+        assert_equal "/first", @set.path_for(controller: "foo", action: "show")
+        assert_equal "/first?kind=y", @set.path_for(controller: "foo", action: "show", kind: "y")
+        assert_equal "/third/1", @set.path_for(controller: "foo", action: "show", id: 1)
+        assert_equal "/third/1", @set.path_for(controller: "foo", action: "show", _recall: { controller: "foo", action: "show", id: 1 })
+        assert_equal "/fourth/1/y", @set.path_for(controller: "foo", action: "show", id: 1, kind: "y")
+        assert_equal "/fifth", @set.path_for(controller: "foo", action: "show", kind: "x")
+        assert_raises(ActionController::UrlGenerationError) { @set.path_for(controller: "foo", action: "index") }
+      end
+
+      test "query parameters of a named route" do
+        draw do
+          resources :posts
+          get "with/:id", to: "posts#show", as: :with, defaults: { user: "u", password: "p" }
+        end
+
+        assert_equal "/posts?a%5B%5D=1&a%5B%5D=2&b%5Bc%5D=x+y&page=2", url_helpers.posts_path(page: 2, a: [1, 2], b: { c: "x y" }, d: nil, e: [])
+        assert_equal "/posts/1", url_helpers.post_path(1, q: nil)
+        assert_equal "/posts/1?q=", url_helpers.post_path(1, q: "")
+        assert_equal "/posts/1?q=x#top", url_helpers.post_path(1, q: "x", anchor: "top")
+
+        @set.default_url_options = { host: "example.com" }
+        assert_equal "http://example.com/posts?page=2", url_helpers.posts_url(page: 2)
+        assert_equal "http://u:p@example.com/with/1", url_helpers.with_url(1)
+        assert_equal "http://u:p@example.com/with/1?page=2", url_helpers.with_url(1, page: 2)
+      end
+
       class FooController < ActionController::Base
       end
 
