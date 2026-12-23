@@ -252,7 +252,14 @@ module ActiveJob
         # NOTE: HashWithIndifferentAccess#transform_keys always
         # returns stringified keys with indifferent access
         # so we call #to_h here to ensure keys are symbolized.
-        hash.to_h.transform_keys do |key|
+        hash = hash.to_h
+
+        # Some queues don't preserve the order of the keys, like the ones that
+        # store the arguments in a PostgreSQL jsonb column. symbol_keys is an
+        # Array, so it still has the original order.
+        hash = hash.slice(*symbol_keys) if (hash.keys - symbol_keys).empty?
+
+        hash.transform_keys do |key|
           if symbol_keys.include?(key)
             key.to_sym
           else

@@ -1,3 +1,15 @@
+*   Restore the order of symbol keys when deserializing a Hash job argument.
+
+    Queue backends that keep job arguments in a PostgreSQL `jsonb` column, like
+    GoodJob, don't preserve the order of the keys. Active Storage variants with
+    more than one transformation were then generated under a digest that is never
+    looked up. The order is now taken from the list of symbol keys serialized
+    with the Hash, so jobs already in the queue are fixed too, unless an older
+    version enqueued them from arguments that had already lost their order.
+    Hashes with String keys are still deserialized in the order the queue returns.
+
+    *Shoaib Malik*
+
 *   Keep the current locale of jobs enqueued after the transaction commits.
 
     With `enqueue_after_transaction_commit`, a job enqueued in a transaction
