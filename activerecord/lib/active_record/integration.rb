@@ -206,22 +206,8 @@ module ActiveRecord
       def can_use_fast_cache_version?(timestamp)
         timestamp.is_a?(String) &&
           cache_timestamp_format == :usec &&
-          updated_at_stored_in_utc? &&
+          self.class.connection_db_config.default_timezone == :utc &&
           !updated_at_came_from_user?
-      end
-
-      # The type that casts the raw value to a time is built with the
-      # default timezone of the database, so a connection is only checked
-      # out when the attribute has no such type, e.g. a computed column.
-      def updated_at_stored_in_utc?
-        type = @attributes[resolve_alias("updated_at")].type
-        type = type.subtype if type.is_a?(AttributeMethods::TimeZoneConversion::TimeZoneConverter)
-
-        if type.is_a?(Type::Internal::Timezone)
-          type.is_utc?
-        else
-          self.class.with_connection(&:default_timezone) == :utc
-        end
       end
 
       # Converts a raw database string to `:usec`
