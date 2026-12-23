@@ -15,6 +15,15 @@
 
     *Rafael Mendonça França*, *Ali Romman*
 
+*   Preserve missing attributes when caching a partially selected record.
+
+    After a Marshal or MessagePack round trip, reading an unselected column
+    now raises `ActiveModel::MissingAttributeError` as it does before caching.
+    Previously, the column appeared to contain `nil` or a serialized default
+    that could overwrite the stored value on save.
+
+    *Andy Wang*
+
 *   Deprecate `ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables`.
 
     To create unlogged tables, pass `unlogged: true` to `create_table` instead:

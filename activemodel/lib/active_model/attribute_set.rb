@@ -124,6 +124,12 @@ module ActiveModel
       attributes.transform_values(&:value_for_database)
     end
 
+    def initialized_values_for_database
+      hash = {}
+      attributes.each_pair { |name, attribute| hash[name] = attribute.value_for_database if attribute.initialized? }
+      hash
+    end
+
     def to_hash
       hash = {}
       attributes.each_pair { |name, attribute| hash[name] = attribute.value if attribute.initialized? }
@@ -410,6 +416,19 @@ module ActiveModel
     #: () -> Hash[String, untyped]
     def values_for_database
       attributes_to_hash { |attribute| attribute.value_for_database }
+    end
+
+    #: () -> Hash[String, untyped]
+    def initialized_values_for_database
+      snapshot = materialize_attribute_slots&.dup
+      hash = {}
+      return hash unless snapshot
+
+      indexes.each_pair do |name, index|
+        attribute = snapshot[index]
+        hash[name] = attribute.value_for_database if attribute&.initialized?
+      end
+      hash
     end
 
     #: (String) ?{ (String) -> untyped } -> untyped
@@ -885,6 +904,7 @@ module ActiveModel
     def values_for_database
       keys.index_with { |name| self[name].value_for_database }
     end
+    alias :initialized_values_for_database :values_for_database
 
     #: () -> Array[String]
     def accessed

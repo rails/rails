@@ -343,6 +343,31 @@ module ActiveModel
       assert_equal({ "foo" => "value serialized" }, attributes.values_for_database)
     end
 
+    test "initialized_values_for_database keeps nil and skips uninitialized attributes" do
+      attributes = AttributeSet.new(IndexedRow::Mutable[
+        "foo" => Attribute.from_user("foo", nil, Type::Integer.new),
+        "bar" => Attribute.uninitialized("bar", Type::Integer.new)
+      ])
+
+      assert_equal({ "foo" => nil }, attributes.initialized_values_for_database)
+      assert_equal({ "foo" => nil, "bar" => nil }, attributes.values_for_database)
+    end
+
+    test "initialized_values_for_database skips unselected columns in a database row" do
+      attributes = attributes_with_uninitialized_key
+
+      assert_equal({ "foo" => 1 }, attributes.initialized_values_for_database)
+      assert_equal({ "foo" => 1, "bar" => nil }, attributes.values_for_database)
+    end
+
+    test "initialized_values_for_database skips empty slots in a projection" do
+      builder = AttributeSet::Builder.new({}, AttributeSet.new(IndexedRow::Mutable[{}]), [])
+      indexes = { "first" => 0, "second" => 1 }
+
+      assert_equal({}, builder.build_from_row([], indexes).initialized_values_for_database)
+      assert_equal({ "first" => 1 }, builder.build_from_row([1], indexes).initialized_values_for_database)
+    end
+
     test "freezing doesn't prevent the set from materializing" do
       builder = AttributeSet::Builder.new({ "foo" => Type::String.new }, AttributeSet.new(IndexedRow::Mutable[{}]), ["foo"])
       attributes = builder.build_from_indexed_row(builder.row_from_hash("foo" => "1"))

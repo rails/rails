@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "models/admin"
+require "models/admin/user"
 require "models/author"
 require "models/binary"
 require "models/comment"
@@ -61,6 +63,28 @@ class ActiveRecordMessagePackTest < ActiveRecord::TestCase
       assert_equal post.author, roundtripped_post.author
       assert_equal post.author.new_record?, roundtripped_post.author.new_record?
     end
+  end
+
+  test "keeps unselected columns missing" do
+    post = Post.select(:id, "title AS headline", "NULL AS subtitle").find(posts(:welcome).id)
+    post = roundtrip(post)
+
+    assert_equal posts(:welcome).title, post.headline
+    assert post.has_attribute?(:subtitle)
+    assert_nil post.subtitle
+    assert_not post.has_attribute?(:body)
+    assert_raises(ActiveModel::MissingAttributeError) { post.body }
+  end
+
+  test "does not replace an unselected serialized column with a default" do
+    user = Admin::User.create!(preferences: { "theme" => "dark" })
+    restored = roundtrip(Admin::User.select(:id).find(user.id))
+
+    assert_raises(ActiveModel::MissingAttributeError) do
+      restored.preferences["lang"] = "fr"
+      restored.save!
+    end
+    assert_equal({ "theme" => "dark" }, user.reload.preferences)
   end
 
   test "roundtrips binary attribute" do
