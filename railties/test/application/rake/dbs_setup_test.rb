@@ -245,6 +245,7 @@ module ApplicationTests
         Dir.chdir(app_path) do
           rails "generate", "model", "book", "title:string"
           rails "db:create", "db:migrate"
+          rails "generate", "model", "recipe", "title:string"
 
           app_file "db/schema.rb", "# Not touched"
           app_file "config/initializers/disable_dumping_schema.rb", <<-RUBY
@@ -254,6 +255,67 @@ module ApplicationTests
           rails "db:prepare"
 
           assert_equal("# Not touched", File.read("db/schema.rb").strip)
+        end
+      end
+
+      test "db:prepare does not dump the test database schema over the development one" do
+        Dir.chdir(app_path) do
+          rails "generate", "model", "book", "title:string"
+          rails "db:create", "db:migrate"
+
+          app_file "db/schema.rb", "# Not touched"
+
+          output = rails("db:prepare")
+          assert_match(/CreateBooks: migrated/, output) # the test database only
+
+          assert_equal("# Not touched", File.read("db/schema.rb").strip)
+        end
+      end
+
+      test "db:prepare does not dump the test database schema to its own file" do
+        app_file "config/database.yml", <<-YAML
+          development:
+            adapter: sqlite3
+            database: storage/development.sqlite3
+          test:
+            adapter: sqlite3
+            database: storage/test.sqlite3
+            schema_dump: test_schema.rb
+        YAML
+
+        Dir.chdir(app_path) do
+          rails "generate", "model", "book", "title:string"
+          rails "db:prepare"
+
+          assert_match(/create_table "books"/, File.read("db/schema.rb"))
+          assert_not File.exist?("db/test_schema.rb")
+        end
+      end
+
+      test "db:prepare dumps the test database schema when run in the test environment" do
+        Dir.chdir(app_path) do
+          rails "generate", "model", "book", "title:string"
+          rails "db:prepare", "RAILS_ENV=test"
+
+          assert_match(/create_table "books"/, File.read("db/schema.rb"))
+        end
+      end
+
+      test "db:prepare dumps the development database schema when migrating the test database fails" do
+        Dir.chdir(app_path) do
+          app_file "db/migrate/01_create_books.rb", <<-RUBY
+            class CreateBooks < ActiveRecord::Migration::Current
+              def change
+                raise "Failed in test" if connection.pool.db_config.env_name == "test"
+                create_table(:books) { |t| t.string :title }
+              end
+            end
+          RUBY
+
+          output = rails("db:prepare", allow_failure: true)
+          assert_match(/Failed in test/, output)
+
+          assert_match(/create_table "books"/, File.read("db/schema.rb"))
         end
       end
 
