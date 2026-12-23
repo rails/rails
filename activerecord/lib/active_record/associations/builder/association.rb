@@ -105,22 +105,22 @@ module ActiveRecord::Associations::Builder # :nodoc:
     def self.define_accessors(model, reflection, mixin)
       name = reflection.name
 
-      mixin.define_cached_method(name, namespace: :association_reader) do |batch|
-        batch << <<~RUBY
-          def #{name}
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :#{name})
-            association.reader
-          end
-        RUBY
-      end
+      define_association_method(mixin, reflection, name, "reader")
+      define_association_method(mixin, reflection, "#{name}=", "writer", "value")
+    end
 
-      mixin.define_cached_method(:"#{name}=", namespace: :association_writer) do |batch|
+    # Only a deprecated association, or one that goes through others that may
+    # be, has something to report when its methods are called.
+    def self.define_association_method(mixin, reflection, name, target, parameters = "", as: name)
+      guarded = reflection.deprecated? || reflection.through_reflection?
+      namespace = :"#{"guarded_" if guarded}association_#{target}"
+
+      mixin.define_cached_method(name, as: as, namespace: namespace) do |batch|
         batch << <<~RUBY
-          def #{name}=(value)
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :#{name}=)
-            association.writer(value)
+          def #{name}(#{parameters})
+            association = association(:#{reflection.name})
+            #{"deprecated_associations_api_guard(association, :#{as})" if guarded}
+            association.#{target}(#{parameters})
           end
         RUBY
       end
@@ -182,7 +182,7 @@ module ActiveRecord::Associations::Builder # :nodoc:
     end
 
     private_class_method :build_scope, :macro, :valid_options, :validate_options, :define_extensions,
-      :define_callbacks, :define_accessors, :define_validations,
+      :define_callbacks, :define_accessors, :define_association_method, :define_validations,
       :define_change_tracking_methods, :valid_dependent_options, :check_dependent_options,
       :add_destroy_callbacks, :add_after_commit_jobs_callback
   end

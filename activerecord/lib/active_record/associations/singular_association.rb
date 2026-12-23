@@ -5,7 +5,8 @@ module ActiveRecord
     class SingularAssociation < Association # :nodoc:
       # Implements the reader method, e.g. foo.bar for Foo.has_one :bar
       def reader
-        reload_target = !loaded? || stale_target?
+        # Same as !loaded? || stale_target?, on the path of every read.
+        reload_target = !@loaded || @stale_state != stale_state
         ensure_klass_exists! if reload_target || !@stale_state
         reload if reload_target
 

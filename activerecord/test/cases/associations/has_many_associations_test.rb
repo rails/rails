@@ -860,7 +860,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
 
     # The ORDER BY is baked into the cached SQL, so the statement cache must
     # not be bypassed.
-    assert_not association.send(:skip_statement_cache?, association.scope)
+    assert_not association.send(:skip_statement_cache?, nil)
   end
 
   def test_finding

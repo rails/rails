@@ -71,8 +71,14 @@ module ActiveRecord
       end
 
       def exec_queries
+        # A single record isn't worth it.
+        inverse_setter = @association.inverse_setter unless limit_value == 1
         super do |record|
-          @association.set_inverse_instance_from_queries(record)
+          if inverse_setter
+            inverse_setter.set_from_queries(@association.owner, record)
+          else
+            @association.set_inverse_instance_from_queries(record)
+          end
           @association.set_strict_loading(record)
           yield record if block_given?
         end

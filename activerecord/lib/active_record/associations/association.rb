@@ -109,6 +109,13 @@ module ActiveRecord
         loaded!
       end
 
+      # Sets the target the preloader found, and the stale state it was found by.
+      def preloaded(target, stale_state) # :nodoc:
+        @target = target
+        @loaded = true
+        @stale_state = stale_state
+      end
+
       def scope(routes = nil)
         if disable_joins
           DisableJoinsAssociationScope.create.scope(self, routes)
@@ -148,11 +155,24 @@ module ActiveRecord
         record
       end
 
+      # Sets the inverse associations of many records.
+      def inverse_setter # :nodoc:
+        if collection? && !reflection.through_reflection?
+          route = reflection.association_route(origin_class: owner.class, destination_class: klass)
+          InverseSetter.new(reflection, route, owner.class, klass)
+        end
+      end
+
       # Remove the inverse association, if possible
       def remove_inverse_instance(record)
         if inverse = inverse_association_for(record)
           inverse.inversed_from(nil)
         end
+      end
+
+      # The name of the association of +record+ that #set_inverse_instance sets, if any.
+      def inverse_name_for(record)
+        inverse_reflection_for(record).name if invertible_for?(record)
       end
 
       def inversed_from(record)
@@ -270,8 +290,8 @@ module ActiveRecord
           end
 
           routes = reflection.association_route_chain(origin_class: owner.class, destination_class: klass)
-          scope = self.scope(routes)
-          if skip_statement_cache?(scope)
+          if skip_statement_cache?(routes)
+            scope = self.scope(routes)
             if async
               return scope.load_async.then(&:to_a)
             else
@@ -285,8 +305,9 @@ module ActiveRecord
               target_scope.merge!(as.scope(self, routes))
             end
 
+            inverse_setter = self.inverse_setter
             sc.execute(->(name) { owner.read_attr(name) }, c, async: async) do |record|
-              set_inverse_instance(record)
+              inverse_setter ? inverse_setter.set(owner, record) : set_inverse_instance(record)
               set_strict_loading(record)
             end
           end
@@ -402,11 +423,17 @@ module ActiveRecord
         end
 
         # Returns true if statement cache should be skipped on the association reader.
-        def skip_statement_cache?(scope)
+        def skip_statement_cache?(routes)
           reflection.has_scope? ||
-            scope.eager_loading? ||
             klass.scope_attributes? ||
-            reflection.source_reflection.active_record.has_default_scope?
+            reflection.source_reflection.active_record.has_default_scope? ||
+            merges_other_scopes? && scope(routes).eager_loading?
+        end
+
+        # Whether #scope has more than the scopes that #skip_statement_cache?
+        # looks at and the conditions on the owner's keys, which never eager load.
+        def merges_other_scopes?
+          reflection.through_reflection? || klass.global_current_scope
         end
 
         def with_destroyed_by_association(records)

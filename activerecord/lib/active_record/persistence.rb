@@ -515,7 +515,7 @@ module ActiveRecord
         becoming.errors.copy!(errors)
       end
 
-      @association_cache&.each do |name, assoc|
+      build_preloaded_inverses&.each do |name, assoc|
         next unless assoc.loaded? && assoc.reflection.strict_loading?
         next unless assoc.reflection.equal?(klass.reflect_on_association(name))
         became.association(name).target = assoc.target
@@ -896,7 +896,7 @@ module ActiveRecord
       def strict_loaded_associations
         return [] unless @association_cache
 
-        @association_cache.find_all do |_, assoc|
+        build_preloaded_inverses.find_all do |_, assoc|
           assoc.owner.strict_loading? && !assoc.owner.strict_loading_n_plus_one_only?
         end.map(&:first)
       end

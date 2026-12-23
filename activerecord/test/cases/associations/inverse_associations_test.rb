@@ -459,6 +459,36 @@ class InverseHasManyTests < ActiveRecord::TestCase
     end
   end
 
+  def test_loaded_child_moved_to_another_parent_reads_the_new_parent
+    interest = humans(:gordon).interests.first
+    interest.human_id = humans(:steve).id
+    assert_equal humans(:steve), interest.human
+  end
+
+  if current_adapter?(:SQLite3Adapter)
+    def test_loaded_child_whose_key_differs_in_case_gets_the_key_of_the_parent
+      connection = ActiveRecord::Base.lease_connection
+      connection.create_table(:nocase_interests, force: true) { |t| t.string :human_name, collation: "NOCASE" }
+      interest_class = Class.new(Interest) do
+        self.table_name = "nocase_interests"
+        def self.name; "NocaseInterest"; end
+        belongs_to :human, foreign_key: :human_name, primary_key: :name
+      end
+      human_class = Class.new(Human) do
+        def self.name; "Human"; end
+        has_many :interests, anonymous_class: interest_class, foreign_key: :human_name, primary_key: :name, inverse_of: :human
+      end
+      interest_class.insert!({ human_name: "GORDON" })
+      human = human_class.find(humans(:gordon).id)
+      interest = human.interests.to_a.first
+
+      assert_equal "Gordon", interest.human_name
+      assert_same human, interest.human
+    ensure
+      connection.drop_table(:nocase_interests, if_exists: true)
+    end
+  end
+
   def test_parent_instance_should_be_shared_with_eager_loaded_children
     human = Human.all.merge!(where: { name: "Gordon" }, includes: :interests).first
     interests = human.interests
@@ -479,6 +509,92 @@ class InverseHasManyTests < ActiveRecord::TestCase
       interest.human.name = "Mungo"
       assert_equal human.name, interest.human.name, "Name of human should be the same after changes to child-owned instance"
     end
+  end
+
+  def test_preloaded_inverse_is_loaded_without_a_query
+    human = Human.preload(:interests).find(humans(:gordon).id)
+    interest = human.interests.first
+
+    assert interest.association_cached?(:human)
+    assert_no_queries do
+      assert_predicate interest.association(:human), :loaded?
+      assert_same human, interest.human
+    end
+  end
+
+  def test_preloaded_inverse_is_stale_after_its_foreign_key_changes
+    human = Human.preload(:interests).find(humans(:gordon).id)
+    interest = human.interests.first
+    other = Human.create!(name: "Other")
+
+    interest.human_id = other.id
+    assert_equal other, interest.human
+  end
+
+  def test_preloaded_inverse_of_a_clone_belongs_to_the_original
+    human = Human.preload(:interests).find(humans(:gordon).id)
+    interest = human.interests.first
+    clone = interest.clone
+
+    assert_same human, clone.human
+    assert_same interest, clone.association(:human).owner
+    assert_same interest.association(:human), clone.association(:human)
+  end
+
+  def test_preloaded_inverse_after_reload_belongs_to_the_reloaded_record
+    human = Human.preload(:interests).find(humans(:gordon).id)
+    interest = human.interests.first
+    interest.reload
+
+    assert_same interest, interest.association(:human).owner
+    assert_equal human, interest.human
+  end
+
+  def test_preloaded_inverse_survives_marshal
+    human = Human.preload(:interests).find(humans(:gordon).id)
+    interest = Marshal.load(Marshal.dump(human.interests.first))
+
+    assert_no_queries do
+      assert_equal human, interest.human
+    end
+  end
+
+  def test_preloaded_polymorphic_inverse_is_loaded_without_a_query
+    human = Human.preload(:polymorphic_interests).find(humans(:gordon).id)
+    interest = human.polymorphic_interests.first
+
+    assert interest.association_cached?(:polymorphic_human)
+    assert_no_queries do
+      association = interest.association(:polymorphic_human)
+      assert_predicate association, :loaded?
+      assert_not_predicate association, :stale_target?
+      assert_same human, interest.polymorphic_human
+    end
+    assert_not_predicate interest, :changed?
+  end
+
+  def test_preloaded_polymorphic_inverse_is_stale_after_its_type_changes
+    human = Human.preload(:polymorphic_interests).find(humans(:gordon).id)
+    interest = human.polymorphic_interests.first
+
+    interest.polymorphic_human_type = "Face"
+    assert_predicate interest.association(:polymorphic_human), :stale_target?
+  end
+
+  # Databases that compare case-insensitively can match a type that's
+  # spelled differently, which setting the inverse writes.
+  def test_preloaded_polymorphic_inverse_of_another_spelling_of_the_type_writes_it
+    human = humans(:gordon)
+    interest = Interest.find(interests(:llama_wrangling).id)
+    interest.assign_attributes(polymorphic_human_id: human.id, polymorphic_human_type: "human")
+    interest.clear_changes_information
+
+    reflection = Human.reflect_on_association(:polymorphic_interests)
+    loader = ActiveRecord::Associations::Preloader::Association.new(Interest, [human], reflection, nil, nil, true)
+    loader.set_inverse(interest)
+
+    assert_equal "Human", interest.polymorphic_human_type
+    assert_same human, interest.polymorphic_human
   end
 
   def test_parent_instance_should_be_shared_with_newly_block_style_built_child

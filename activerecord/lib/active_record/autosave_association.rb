@@ -34,7 +34,7 @@ module ActiveRecord
   # ----------
   #
   # Association with autosave option defines several callbacks on your
-  # model (around_save, before_save, after_create, after_update). Please note that
+  # model (before_save, after_create, after_update). Please note that
   # callbacks are executed in the order they were defined in
   # model. You should avoid modifying the association content before
   # autosave callbacks are executed. Placing your callbacks after
@@ -179,14 +179,16 @@ module ActiveRecord
 
     module ClassMethods # :nodoc:
       private
+        # Every +method+ starts by fetching the cached association, and does nothing
+        # without it. Most saves touch few of a model's associations.
         def define_non_cyclic_method(name, reflection, method)
           return if method_defined?(name, false)
 
           ActiveSupport::CodeGenerator.batch(self, __FILE__, __LINE__) do |generator|
             generator.define_cached_method(name, namespace: :"autosave_#{method}") do |batch|
               batch << <<~RUBY
-                def #{name}(*)
-                  _call_non_cyclic(:#{name}, :#{reflection.name}, :#{method})
+                def #{name}
+                  _call_non_cyclic(:#{name}, :#{reflection.name}, :#{method}) if association_cached?(:#{reflection.name})
                 end
               RUBY
             end
@@ -208,8 +210,6 @@ module ActiveRecord
           save_method = :"autosave_associated_records_for_#{reflection.name}"
 
           if reflection.collection?
-            around_save :around_save_collection_association
-
             define_non_cyclic_method(save_method, reflection, :save_collection_association)
             # Doesn't use after_save as that would save associations added in after_create/after_update twice
             after_create save_method
@@ -439,13 +439,13 @@ module ActiveRecord
         errors.any?
       end
 
-      # Is used as an around_save callback to check while saving a collection
-      # association whether or not the parent was a new record before saving.
-      def around_save_collection_association
-        previously_new_record_before_save = (@new_record_before_save ||= false)
+      # Remembers whether the record was new before saving, to check while saving
+      # its collection associations.
+      def create_or_update(**)
+        previously_new_record_before_save = @new_record_before_save
         @new_record_before_save = !previously_new_record_before_save && new_record?
 
-        yield
+        super
       ensure
         @new_record_before_save = previously_new_record_before_save
       end

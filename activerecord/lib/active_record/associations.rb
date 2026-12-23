@@ -15,6 +15,7 @@ module ActiveRecord
     autoload :CollectionAssociation
     autoload :ForeignAssociation
     autoload :CollectionProxy
+    autoload :InverseSetter
     autoload :ThroughAssociation
 
     module Builder # :nodoc:
@@ -68,14 +69,15 @@ module ActiveRecord
 
     # Returns the association instance for the given name, instantiating it if it doesn't already exist
     def association(name) # :nodoc:
-      association = association_instance_get(name)
+      association = (@association_cache ||= {})[name]
 
       if association.nil?
         unless reflection = self.class._reflect_on_association(name)
           raise AssociationNotFoundError.new(self, name)
         end
-        association = reflection.association_class.new(self, reflection)
-        association_instance_set(name, association)
+        association = @association_cache[name] = reflection.association_class.new(self, reflection)
+      elsif PreloadedInverse === association
+        association = build_preloaded_inverse(name, association)
       end
 
       association
@@ -83,6 +85,26 @@ module ActiveRecord
 
     def association_cached?(name) # :nodoc:
       @association_cache&.key?(name) || false
+    end
+
+    # Left in the association cache of a record loaded for the inverse of its
+    # association, which is often never read. The association is built from it
+    # when it is.
+    class PreloadedInverse # :nodoc:
+      attr_reader :target, :stale_state
+
+      def initialize(target, stale_state)
+        @target = target
+        @stale_state = stale_state
+      end
+    end
+
+    def set_preloaded_inverse(name, target, stale_state) # :nodoc:
+      if association_cached?(name)
+        association(name).preloaded(target, stale_state)
+      else
+        association_instance_set(name, PreloadedInverse.new(target, stale_state))
+      end
     end
 
     def initialize_dup(*) # :nodoc:
@@ -98,6 +120,12 @@ module ActiveRecord
     protected
       def association_cache # :nodoc:
         @association_cache ||= {}
+        build_preloaded_inverses
+      end
+
+      # Builds the preloaded inverses, for code that goes through all the associations.
+      def build_preloaded_inverses # :nodoc:
+        @association_cache&.each_key { |name| association(name) }
       end
 
     private
@@ -110,12 +138,19 @@ module ActiveRecord
 
       # Returns the specified association instance if it exists, +nil+ otherwise.
       def association_instance_get(name)
-        association_cache[name]
+        association(name) if association_cached?(name)
+      end
+
+      def build_preloaded_inverse(name, inverse)
+        reflection = self.class._reflect_on_association(name)
+        association = reflection.association_class.new(self, reflection)
+        association.preloaded(inverse.target, inverse.stale_state)
+        association_instance_set(name, association)
       end
 
       # Set the specified association instance.
       def association_instance_set(name, association)
-        association_cache[name] = association
+        (@association_cache ||= {})[name] = association
       end
 
       def deprecated_associations_api_guard(association, method_name)

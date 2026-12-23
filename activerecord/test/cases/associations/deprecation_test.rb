@@ -107,6 +107,30 @@ module AssociationDeprecationTest
     end
   end
 
+  class RedefinitionTest < TestCase
+    class Vehicle < ActiveRecord::Base
+      self.table_name = "cars"
+      has_many :tires, class_name: "DATS::Tire", foreign_key: :car_id
+      has_many :bulbs, class_name: "DATS::Bulb", foreign_key: :car_id, deprecated: true
+    end
+
+    class Truck < Vehicle
+      has_many :tires, class_name: "DATS::Tire", foreign_key: :car_id, deprecated: true
+      has_many :bulbs, class_name: "DATS::Bulb", foreign_key: :car_id
+    end
+
+    test "a subclass deprecates or undeprecates an association it redefines" do
+      ActiveRecord::Associations::Deprecation.mode = :raise
+
+      assert_nothing_raised { Vehicle.new.tires }
+      assert_nothing_raised { Truck.new.bulbs }
+
+      [-> { Truck.new.tires }, -> { Truck.new.tire_ids }, -> { Vehicle.new.bulbs = [] }].each do |use|
+        assert_raises(ActiveRecord::DeprecatedAssociationError, &use)
+      end
+    end
+  end
+
   class WarnModeTest < TestCase
     def setup
       super

@@ -12,60 +12,18 @@ module ActiveRecord::Associations::Builder # :nodoc:
       super
       name = reflection.name
 
-      define_constructors(mixin, name) unless reflection.polymorphic?
-
-      mixin.define_cached_method(:"reload_#{name}", namespace: :association_reload) do |batch|
-        batch << <<~RUBY
-          def reload_#{name}
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :reload_#{name})
-            association.force_reload_reader
-          end
-        RUBY
-      end
-
-      mixin.define_cached_method(:"reset_#{name}", namespace: :association_reset) do |batch|
-        batch << <<~RUBY
-          def reset_#{name}
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :reset_#{name})
-            association.reset
-          end
-        RUBY
-      end
+      define_constructors(mixin, reflection) unless reflection.polymorphic?
+      define_association_method(mixin, reflection, "reload_#{name}", "force_reload_reader")
+      define_association_method(mixin, reflection, "reset_#{name}", "reset")
     end
 
     # Defines the (build|create)\_association methods for belongs_to or has_one association
-    def self.define_constructors(mixin, name)
-      mixin.define_cached_method(:"build_#{name}", namespace: :association_build) do |batch|
-        batch << <<~RUBY
-          def build_#{name}(*args, &block)
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :build_#{name})
-            association.build(*args, &block)
-          end
-        RUBY
-      end
+    def self.define_constructors(mixin, reflection)
+      name = reflection.name
 
-      mixin.define_cached_method(:"create_#{name}", namespace: :association_create) do |batch|
-        batch << <<~RUBY
-          def create_#{name}(*args, &block)
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :create_#{name})
-            association.create(*args, &block)
-          end
-        RUBY
-      end
-
-      mixin.define_cached_method(:"create_#{name}!", namespace: :association_create_bang) do |batch|
-        batch << <<~RUBY
-          def create_#{name}!(*args, &block)
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :create_#{name}!)
-            association.create!(*args, &block)
-          end
-        RUBY
-      end
+      define_association_method(mixin, reflection, "build_#{name}", "build", "*args, &block")
+      define_association_method(mixin, reflection, "create_#{name}", "create", "*args, &block")
+      define_association_method(mixin, reflection, "create_#{name}!", "create!", "*args, &block")
     end
 
     def self.define_callbacks(model, reflection)

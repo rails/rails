@@ -60,25 +60,8 @@ module ActiveRecord::Associations::Builder # :nodoc:
       name = reflection.name
       singular = name.to_s.singularize
 
-      mixin.define_cached_method(:"_#{name}_ids", as: :"#{singular}_ids", namespace: :association_ids) do |batch|
-        batch << <<~RUBY
-          def _#{name}_ids
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :#{singular}_ids)
-            association.ids_reader
-          end
-        RUBY
-      end
-
-      mixin.define_cached_method(:"_#{name}_ids=", as: :"#{singular}_ids=", namespace: :association_ids) do |batch|
-        batch << <<~RUBY
-          def _#{name}_ids=(ids)
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :#{singular}_ids=)
-            association.ids_writer(ids)
-          end
-        RUBY
-      end
+      define_association_method(mixin, reflection, "_#{name}_ids", "ids_reader", as: "#{singular}_ids")
+      define_association_method(mixin, reflection, "_#{name}_ids=", "ids_writer", "ids", as: "#{singular}_ids=")
     end
 
     private_class_method :valid_options, :define_callback, :define_extensions, :define_accessors

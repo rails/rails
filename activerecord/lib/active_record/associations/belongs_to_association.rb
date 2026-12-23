@@ -214,11 +214,17 @@ module ActiveRecord
           inverse && (inverse.has_one? || inverse.klass.has_many_inversing)
         end
 
+        # Every read of the association checks this, so a single-column key,
+        # by far the most common, is read without going through the key's
+        # block-taking methods.
         def stale_state
-          value = foreign_key.map_value do |fk|
-            owner._read_attribute!(fk)
+          foreign_key = self.foreign_key
+          if foreign_key.composite?
+            value = foreign_key.map_value { |fk| owner._read_attribute!(fk) }
+            value if value.any?
+          else
+            owner._read_attribute!(foreign_key.name)
           end
-          foreign_key.composite? ? (value if value.any?) : value
         end
     end
   end

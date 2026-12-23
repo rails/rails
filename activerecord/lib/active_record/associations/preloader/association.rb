@@ -401,11 +401,14 @@ module ActiveRecord
         end
 
         def set_inverse(record)
-          if owners = owners_by_key[destination_key_value(record)]
+          return unless reflection.has_inverse?
+
+          key = destination_key_value(record)
+          if owners = owners_by_key[key]
             # Processing only the first owner
             # because the record is modified but not an owner
-            association = owners.first.association(reflection.name)
-            association.set_inverse_instance(record)
+            @inverse_setter ||= InverseSetter.new(reflection, association_route, model, klass)
+            @inverse_setter.set(owners.first, record, key)
           end
         end
 

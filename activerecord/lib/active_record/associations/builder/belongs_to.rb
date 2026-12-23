@@ -170,25 +170,8 @@ module ActiveRecord::Associations::Builder # :nodoc:
     def self.define_change_tracking_methods(model, reflection, mixin)
       name = reflection.name
 
-      mixin.define_cached_method(:"#{name}_changed?", namespace: :association_changed) do |batch|
-        batch << <<~RUBY
-          def #{name}_changed?
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :#{name}_changed?)
-            association.target_changed?
-          end
-        RUBY
-      end
-
-      mixin.define_cached_method(:"#{name}_previously_changed?", namespace: :association_previously_changed) do |batch|
-        batch << <<~RUBY
-          def #{name}_previously_changed?
-            association = association(:#{name})
-            deprecated_associations_api_guard(association, :#{name}_previously_changed?)
-            association.target_previously_changed?
-          end
-        RUBY
-      end
+      define_association_method(mixin, reflection, "#{name}_changed?", "target_changed?")
+      define_association_method(mixin, reflection, "#{name}_previously_changed?", "target_previously_changed?")
     end
 
     private_class_method :macro, :valid_options, :valid_dependent_options, :define_callbacks,
