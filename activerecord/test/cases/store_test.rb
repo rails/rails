@@ -5,6 +5,7 @@ require "models/admin"
 require "models/admin/user"
 require "models/admin/user_json"
 require "models/account"
+require "models/keyboard"
 
 class StoreTest < ActiveRecord::TestCase
   fixtures :'admin/users'
@@ -565,6 +566,7 @@ class StoreTest < ActiveRecord::TestCase
     user.scratch = "value"
 
     assert_equal "value", user.scratch
+    assert_equal [nil, "value"], user.scratch_change_to_be_saved
   end
 
   test "normalizing an accessor named after a column raises" do
@@ -650,5 +652,187 @@ class StoreTest < ActiveRecord::TestCase
     assert_predicate user, :homepage_changed?
     assert_equal ["37signals.com", "basecamp.com"], user.homepage_change
     assert_equal "37signals.com", user.homepage_was
+  end
+
+  test "accessors have every dirty tracking method an attribute has" do
+    not_generated = %w[ color_will_change! clear_color_change ]
+    dirty_patterns = Admin::User.attribute_method_patterns.select do |pattern|
+      ActiveRecord::AttributeMethods::Dirty.method_defined?(pattern.proxy_target) ||
+        ActiveRecord::AttributeMethods::Dirty.private_method_defined?(pattern.proxy_target)
+    end
+
+    methods = dirty_patterns.map { |pattern| pattern.method_name("color") } - not_generated
+
+    assert_includes methods, "color_in_database"
+    assert_empty methods.reject { |name| @john.respond_to?(name) }
+  end
+
+  test "changes to be saved for accessors" do
+    assert_not @john.will_save_change_to_color?
+    assert_nil @john.color_change_to_be_saved
+    assert_equal "black", @john.color_in_database
+
+    @john.color = "red"
+
+    assert_predicate @john, :will_save_change_to_color?
+    assert_equal ["black", "red"], @john.color_change_to_be_saved
+    assert_equal "black", @john.color_in_database
+  end
+
+  test "previous changes for accessors" do
+    @john.color = "red"
+    @john.save!
+
+    assert_predicate @john, :color_previously_changed?
+    assert_equal ["black", "red"], @john.color_previous_change
+    assert_equal "black", @john.color_previously_was
+  end
+
+  test "from and to options for accessor changes" do
+    @john.color = "red"
+
+    assert @john.color_changed?(from: "black", to: "red")
+    assert_not @john.color_changed?(from: "blue")
+    assert_not @john.will_save_change_to_color?(to: "blue")
+
+    @john.save!
+
+    assert @john.saved_change_to_color?(from: "black", to: "red")
+    assert_not @john.color_previously_changed?(to: "blue")
+  end
+
+  test "restoring an accessor puts back the stored value" do
+    @john.color = "red"
+    @john.restore_color!
+
+    assert_equal "black", @john.color
+    assert_not_predicate @john, :settings_changed?
+  end
+
+  test "restoring an accessor removes a key the store didn't have" do
+    @john.favorite_food = "Pizza"
+    @john.restore_favorite_food!
+
+    assert_not @john.settings.key?(:favorite_food)
+    assert_not_predicate @john, :settings_changed?
+  end
+
+  test "an accessor named after a column leaves the column alone" do
+    model = Class.new(Admin::User) { store_accessor :settings, :name }
+    user = model.find(@john.id)
+    user.name = "from the store"
+
+    assert_equal ["settings"], user.changed
+
+    user.save!
+
+    assert_equal "John Doe", Admin::User.where(id: @john.id).pick(:name)
+    assert_equal "from the store", user.reload.name
+  end
+
+  test "incrementing a column that shares its name with an accessor" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :account_id
+      def account_id
+        self[:account_id]
+      end
+    end
+    Admin::User.where(id: @john.id).update_all(account_id: 5)
+    @john.reload.update!(settings: { account_id: 100 })
+
+    model.find(@john.id).increment!(:account_id)
+
+    assert_equal 6, Admin::User.where(id: @john.id).pick(:account_id)
+  end
+
+  test "an accessor does not replace a column named like its _in_database method" do
+    model = Class.new(Admin::User) { attribute :color_in_database, :boolean, default: false }
+
+    assert_equal false, model.new(color: "red").color_in_database
+  end
+
+  test "_in_database of an accessor that shares its name with an attribute of a subclass" do
+    model = Class.new(Admin::User) { attribute :color, :string, default: "from the attribute" }
+
+    assert_equal "from the attribute", model.new.color_in_database
+  end
+
+  test "an accessor named id does not change which row is saved" do
+    model = Class.new(Admin::User) { store_accessor :settings, :id }
+    other = Admin::User.create!(name: "Other")
+    @john.update!(settings: { id: other.id })
+
+    model.find(@john.id).update!(color: "green")
+
+    assert_equal "green", @john.reload.color
+    assert_equal({}, other.reload.settings)
+  end
+
+  test "an accessor named id does not replace the primary key of another name" do
+    model = Class.new(Keyboard) { store :name, accessors: [:id], coder: JSON }
+    keyboard = model.create!(name: { id: "from the store" })
+
+    assert_equal keyboard.key_number, keyboard.id_in_database
+  end
+
+  test "restoring a normalized accessor puts back the value as it was stored" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+    @john.update!(homepage: "  37SIGNALS.COM \n")
+    user = model.find(@john.id)
+    user.homepage = "basecamp.com"
+    user.restore_homepage!
+
+    assert_equal "  37SIGNALS.COM \n", user.homepage
+    assert_not_predicate user, :settings_changed?
+  end
+
+  test "from and to options of a normalized accessor are normalized" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+    @john.update!(homepage: "37signals.com")
+    user = model.find(@john.id)
+    user.homepage = "basecamp.com"
+
+    assert user.homepage_changed?(from: " 37SIGNALS.COM ", to: " BASECAMP.COM ")
+    assert_not user.homepage_changed?(to: "37signals.com")
+
+    user.save!
+
+    assert user.saved_change_to_homepage?(from: " 37SIGNALS.COM ", to: " BASECAMP.COM ")
+  end
+
+  test "restoring an accessor on a null serialized column leaves it null" do
+    model = Class.new(Admin::User) do
+      serialize :settings, coder: JSON
+    end
+    user = model.find(model.create!(settings: nil).id)
+    user.color = "red"
+    user.restore_color!
+
+    assert_nil user.settings
+    assert_not_predicate user, :changed?
+  end
+
+  test "restoring an accessor on a null structured column leaves it null" do
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.mariadb?
+      skip "MariaDB doesn't support JSON store_accessor"
+    end
+
+    user = Admin::User.find(Admin::User.create!.id)
+    user.enable_friend_requests = true
+    user.restore_enable_friend_requests!
+
+    assert_nil user.json_options
+    assert_not_predicate user, :changed?
+  end
+
+  test "reading _previously_was after saving another attribute returns the value" do
+    @john.update!(name: "Johnny")
+
+    assert_not_predicate @john, :color_previously_changed?
+    assert_equal "black", @john.color_previously_was
   end
 end
