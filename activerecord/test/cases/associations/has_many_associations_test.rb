@@ -899,6 +899,20 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert posts.all? { |post| post.association(:comments).loaded? }
   end
 
+  def test_reader_applies_a_scoping_for_all_queries_inside_a_named_scope_body
+    author = authors(:david)
+    post = posts(:welcome)
+    posts = nil
+
+    assert_operator author.posts.to_a.size, :>, 1
+
+    Post.where(id: post.id).scoping(all_queries: true) do
+      Post.all._exec_scope { posts = author.posts.reload.to_a; self }
+    end
+
+    assert_equal [post], posts
+  end
+
   def test_reader_eager_loads_from_a_private_default_scope_method
     post_class = Class.new(ActiveRecord::Base) do
       self.table_name = "posts"
