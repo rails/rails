@@ -2816,12 +2816,15 @@ end
 This takes running the scope once per record, which `preload` and `eager_load`
 do with a `LATERAL` subquery the scope goes into whole, so it needs a database
 that has one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none,
-where the `limit` belongs to a link of a `has_many :through` chain or to the
+or where the `limit` belongs to a link of a `has_many :through` chain or to the
 association read as its source rather than to the association itself, which
-loading the association leaves behind too, or where that source is a
-`belongs_to` association, which the records cannot be read back from one by
-one, it goes on being ignored, and the log says so once for each reason, rather
-than leaving it to the records to tell.
+loading the association leaves behind too, it goes on being ignored, and the
+log says so once for each reason, rather than leaving it to the records to
+tell.
+
+A `belongs_to` source reads one record back under a key several of a record's
+own associated records share, so `preload` takes a query of its own there to
+read which record each row came back for.
 
 A join reads every column of the table it stands in for, and leaves a `select`
 of the scope's own behind. A subquery in its place projects what that `select`

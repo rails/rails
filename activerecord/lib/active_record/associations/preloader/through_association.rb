@@ -28,11 +28,15 @@ module ActiveRecord
               next
             end
 
-            through_records = filter_by_source_type(through_records_by_owner[owner] || [])
+            records =
+              if source_names_owners?
+                # The query read them for this owner, not for one in between.
+                (source_records_by_owner[owner] || []).dup
+              else
+                through_records = filter_by_source_type(through_records_by_owner[owner] || [])
 
-            records = through_records.flat_map do |record|
-              source_records_by_owner[record]
-            end
+                through_records.flat_map { |record| source_records_by_owner[record] }
+              end
 
             records.compact!
             # The through scope eager loads the source records with the scope of
@@ -113,6 +117,13 @@ module ActiveRecord
             end
           end
 
+          # Whether the source query named the owner of each row it read.
+          def source_names_owners?
+            return @source_names_owners if defined?(@source_names_owners)
+
+            @source_names_owners = limits_per_owner? && source_preloaders.any?(&:pairs_owners?)
+          end
+
           # The limit picks the owners' records only where it is the
           # association's own: loading it leaves any other behind too.
           def limits_per_owner?
@@ -121,10 +132,6 @@ module ActiveRecord
             # Without a join there is no chain to correlate, and a through
             # query that loads the source does so under a scope of its own.
             return false if reflection.options[:disable_joins] || through_scope_filters_source?
-            # The records come back under the key of the record in between,
-            # which several of an owner's share here: one for each of them.
-            return false if source_reflection.belongs_to?
-
             own_scope = reflection.scope
             # One that takes the owner reads a different limit for each of them.
             return false unless own_scope && own_scope.arity == 0
