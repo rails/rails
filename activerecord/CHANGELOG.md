@@ -1,3 +1,12 @@
+*   Include connection pool identity and state in `ConnectionTimeoutError`
+    messages.
+
+    Checkout timeout errors now report the pool `stat` values. They also include
+    the connection name, database configuration name, role, and shard when those
+    differ from the defaults.
+
+    *Andrei Makarov*
+
 *   Fix `dup` of a new record marking attributes that were never assigned as
     coming from the user.
 
