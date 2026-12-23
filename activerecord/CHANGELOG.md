@@ -1,3 +1,16 @@
+*   Dump only the current environment's databases in `bin/rails db:prepare`.
+
+    When run in development, `db:prepare` also migrates the test database. It no
+    longer dumps the test database schema, which overwrote the development dump
+    when both use the same schema file. On PostgreSQL, test tables created as
+    unlogged with `create_unlogged_tables` enabled in the test environment were
+    dumped as `unlogged: true`.
+
+    If the test environment has its own schema file, run
+    `RAILS_ENV=test bin/rails db:migrate` to update it.
+
+    *Yasuo Honda*
+
 *   Use `bigint` for generated references when `primary_key_type` is `bigserial`.
 
     The generators used `bigserial` for references too. On PostgreSQL, such a

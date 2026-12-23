@@ -225,7 +225,7 @@ module ActiveRecord
 
         each_current_environment(env) do |environment|
           db_configs_with_versions(environment).sort.each do |version, db_configs|
-            dump_db_configs |= db_configs
+            dump_db_configs |= db_configs if environment == env
 
             db_configs.each do |db_config|
               with_temporary_pool(db_config) do
