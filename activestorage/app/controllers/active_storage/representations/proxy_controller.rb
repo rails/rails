@@ -40,9 +40,6 @@ class ActiveStorage::Representations::ProxyController < ActiveStorage::Represent
   include ActiveStorage::DisableSession
 
   def show
-    process_representation
-    return if performed?
-
     cache_blob_forever do
       send_blob_stream @representation, disposition: params[:disposition]
     end

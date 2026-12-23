@@ -16,12 +16,16 @@ class ActiveStorage::Representations::BaseController < ActiveStorage::BaseContro
       head :not_found
     end
 
-    # Called from the actions so that any before_action can halt the request
-    # before the blob is downloaded and processed.
-    def process_representation
-      @representation = @representation.processed
+    # Process here instead of in a before_action, so that any before_action can halt
+    # the request before the blob is downloaded, and actions defined by subclasses
+    # still get a processed representation.
+    def send_action(...)
+      # Applications can override set_representation without assigning @representation.
+      @representation&.processed
     rescue ActiveStorage::FileNotFoundError
       no_store
       head :not_found
+    else
+      super
     end
 end

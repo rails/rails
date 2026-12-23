@@ -39,9 +39,6 @@
 # ```
 class ActiveStorage::Representations::RedirectController < ActiveStorage::Representations::BaseController
   def show
-    process_representation
-    return if performed?
-
     expires_in ActiveStorage.service_urls_expire_in
     redirect_to @representation.url(disposition: params[:disposition]), allow_other_host: true
   end
