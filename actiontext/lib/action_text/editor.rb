@@ -31,6 +31,9 @@ module ActionText
 
     # Convert fragments from the canonical form that Action Text stores into a format that is supported by the editor.
     #
+    # Attachments of files like videos and PDFs may have a `preview-url` attribute with the URL of an image to display
+    # instead of their `url`. It's only meant for editing and is never stored.
+    #
     # ```
     # def as_editable(canonical_fragment)
     #   canonical_fragment.replace ActionText::Attachment.tag_name do |action_text_attachment|
