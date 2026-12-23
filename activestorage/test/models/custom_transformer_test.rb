@@ -29,6 +29,12 @@ class ActiveStorage::CustomTransformerTest < ActiveSupport::TestCase
     end
   end
 
+  class HtmlTransformer < AudioTransformer
+    def self.accept?(blob)
+      blob.content_type == "text/html"
+    end
+  end
+
   class RejectingTransformer < ActiveStorage::Transformers::Transformer
     def self.accept?(blob)
       false
@@ -140,6 +146,20 @@ class ActiveStorage::CustomTransformerTest < ActiveSupport::TestCase
 
     assert_equal "mp3", variant.variation.format
     assert_equal "audio/mpeg", variant.content_type
+  end
+
+  test "untracked variant of a content type served as binary is uploaded and served as a binary attachment" do
+    ActiveStorage.transformers += [ HtmlTransformer ]
+    blob = create_blob(filename: "page.html", content_type: "text/html")
+    variant = blob.variant({})
+    binary_attachment = { content_type: "application/octet-stream", disposition: :attachment, filename: variant.filename }
+
+    uploaded_with = served_with = nil
+    blob.service.stub(:upload, ->(_key, _io, **options) { uploaded_with = options }) { variant.processed }
+    blob.service.stub(:url, ->(_key, **options) { served_with = options }) { variant.url }
+
+    assert_equal binary_attachment, uploaded_with
+    assert_equal binary_attachment, served_with.except(:expires_in)
   end
 
   test "variant of a custom media type with no known extension requires an explicit format" do
