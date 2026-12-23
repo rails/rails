@@ -1,3 +1,11 @@
+*   Fix `main_app` URL helpers ignoring host constraints on routes.
+
+    `main_app` merged its URL options into the explicit route options, so an
+    application host default overrode a route's host constraint. It now uses
+    those URL options as defaults, matching direct URL helper calls.
+
+    *Bindles*
+
 *   Report a `SyntaxError` raised during a request as itself.
 
     Previously, the error reporter raised an `ArgumentError` for it, which hid
