@@ -1410,6 +1410,16 @@ module ActiveRecord
         end
       end
 
+      def association_scope_cache(klass, routes, connection, &block)
+        # The default scopes of the through models are part of the statement and
+        # can change between loads.
+        if chain.drop(1).any? { |reflection| reflection.klass.has_default_scope? }
+          StatementCache.create(connection, &block)
+        else
+          super
+        end
+      end
+
       # This is for clearing cache on the reflection. Useful for tests that need to compare
       # SQL queries on associations.
       def clear_association_scope_cache # :nodoc:

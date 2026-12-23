@@ -1,3 +1,34 @@
+*   Fix `has_many :through` and `has_one :through` associations keeping the first
+    value of a default scope that changes between loads.
+
+    The association reader looked for a default scope only on the target model
+    and on the model that defines the source association. It missed one on any
+    other model that the association goes through, such as in a nested
+    `:through`, or on a subclass of the model that defines the source
+    association:
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :posts
+      has_many :comments, through: :posts
+      has_many :likes, through: :comments
+    end
+
+    class Post < ActiveRecord::Base
+      default_scope { where(blog_id: Current.blog) }
+    end
+
+    Current.blog = 1
+    author.likes.to_a # => likes on posts of blog 1
+
+    Current.blog = 2
+    author.reload.likes.to_a
+    # Before: likes on posts of blog 1
+    # After:  likes on posts of blog 2
+    ```
+
+    *Rafael Mendonça França*
+
 *   Respect `validate: false` when an association is declared again.
 
     ```ruby
