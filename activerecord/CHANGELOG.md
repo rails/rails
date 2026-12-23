@@ -1,9 +1,9 @@
 *   Include connection pool identity and state in `ConnectionTimeoutError`
     messages.
 
-    Checkout timeout errors now report the pool `stat` values. They also include
-    the connection name, database configuration name, role, and shard when those
-    differ from the defaults.
+    When a checkout times out, the message now ends with the environment,
+    database configuration name, role and shard of the pool, and its `stat`
+    values. The `primary` name and the `default` shard are left out.
 
     *Andrei Makarov*
 

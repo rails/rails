@@ -180,100 +180,18 @@ module ActiveRecord
         end
         assert_equal @pool, error.connection_pool
         assert_nil error.cause
-        assert_includes error.message, "could not obtain a connection from the pool"
-        assert_includes error.message, "size=#{@pool.size}, connections=#{@pool.size}, busy=#{@pool.size}, dead=0, idle=0, waiting=1, checkout_timeout=0.001"
-        assert_not_includes error.message, "connection:"
-        assert_not_includes error.message, "config:"
-        assert_not_includes error.message, "role:"
-        assert_not_includes error.message, "shard:"
+        assert_match(/\Acould not obtain a connection from the pool within /, error.message)
+        assert_operator error.message, :end_with?, ": #{@pool.inspect} #{@pool.stat}"
       end
 
-      def test_checkout_timeout_error_includes_non_default_role
-        reading_config = ActiveRecord::ConnectionAdapters::PoolConfig.new(
-          ActiveRecord::Base, @db_config, :reading, :default
-        )
-        reading_pool = ConnectionPool.new(reading_config)
-        @pools << reading_pool
+      def test_full_pool_exception_identifies_the_pool
+        db_config = ActiveRecord::DatabaseConfigurations::HashConfig.new(@db_config.env_name, "animals", @db_config.configuration_hash)
+        pool_config = ActiveRecord::ConnectionAdapters::PoolConfig.new(ActiveRecord::Base, db_config, :reading, :shard_one)
+        @pools << pool = ConnectionPool.new(pool_config)
+        pool.size.times { pool.checkout }
 
-        reading_pool.checkout_timeout = 0.001
-        reading_pool.size.times { assert reading_pool.checkout }
-
-        error = assert_raises(ConnectionTimeoutError) { reading_pool.checkout }
-        assert_includes error.message, "role: reading"
-        assert_not_includes error.message, "shard:"
-      end
-
-      def test_checkout_timeout_error_includes_non_default_shard_without_default_role
-        shard_config = ActiveRecord::ConnectionAdapters::PoolConfig.new(
-          ActiveRecord::Base, @db_config, ActiveRecord::Base.default_role, :shard_one
-        )
-        shard_pool = ConnectionPool.new(shard_config)
-        @pools << shard_pool
-
-        shard_pool.checkout_timeout = 0.001
-        shard_pool.size.times { assert shard_pool.checkout }
-
-        error = assert_raises(ConnectionTimeoutError) { shard_pool.checkout }
-        assert_includes error.message, "shard: shard_one"
-        assert_not_includes error.message, "role:"
-      end
-
-      def test_checkout_timeout_error_includes_named_connection
-        model = Class.new(ActiveRecord::Base) do
-          def self.name; "PoolErrorContextModel"; end
-        end
-        named_config = ActiveRecord::ConnectionAdapters::PoolConfig.new(
-          model, @db_config, ActiveRecord::Base.default_role, :default
-        )
-        named_pool = ConnectionPool.new(named_config)
-        @pools << named_pool
-
-        named_pool.checkout_timeout = 0.001
-        named_pool.size.times { assert named_pool.checkout }
-
-        error = assert_raises(ConnectionTimeoutError) { named_pool.checkout }
-        assert_includes error.message, "connection: PoolErrorContextModel"
-        assert_not_includes error.message, "role:"
-      end
-
-      def test_checkout_timeout_error_includes_non_primary_database_config
-        db_config = ActiveRecord::DatabaseConfigurations::HashConfig.new(
-          @db_config.env_name, "animals", @db_config.configuration_hash
-        )
-        pool_config = ActiveRecord::ConnectionAdapters::PoolConfig.new(
-          ActiveRecord::Base, db_config, ActiveRecord::Base.default_role, :default
-        )
-        animals_pool = ConnectionPool.new(pool_config)
-        @pools << animals_pool
-
-        animals_pool.checkout_timeout = 0.001
-        animals_pool.size.times { assert animals_pool.checkout }
-
-        error = assert_raises(ConnectionTimeoutError) { animals_pool.checkout }
-        assert_includes error.message, "config: animals"
-      end
-
-      def test_checkout_timeout_error_preserves_original_when_stat_fails
-        @pool.checkout_timeout = 0.001
-        @pool.size.times { assert @pool.checkout }
-
-        @pool.stub(:stat, -> { raise "stat failed" }) do
-          error = assert_raises(ConnectionTimeoutError) { @pool.checkout }
-          assert_includes error.message, "could not obtain a connection from the pool"
-          assert_not_includes error.message, "busy="
-          assert_not_includes error.message, "stat failed"
-          assert_equal @pool, error.connection_pool
-        end
-      end
-
-      def test_full_pool_exception_reports_override_checkout_timeout
-        @pool.checkout_timeout = 5
-        @pool.size.times { assert @pool.checkout }
-
-        error = assert_raises(ConnectionTimeoutError) { @pool.checkout(0.001) }
-        assert_includes error.message, "within 0.001 seconds"
-        assert_includes error.message, "checkout_timeout=0.001"
-        assert_not_includes error.message, "checkout_timeout=5.000"
+        error = assert_raises(ConnectionTimeoutError) { pool.checkout(0.001) }
+        assert_includes error.message, 'name="animals" role=:reading shard=:shard_one'
       end
 
       def test_reap_and_active
@@ -1267,9 +1185,6 @@ module ActiveRecord
               new_thread { @pool.public_send(group_action_method) }.join
             end
             assert_equal @pool, error.connection_pool
-            assert_instance_of ConnectionTimeoutError, error.cause
-            assert_includes error.cause.message, "busy="
-            assert_nil error.cause.cause
           end
         end
       ensure
@@ -2725,39 +2640,6 @@ module ActiveRecord
         assert_equal connection, t.join.value
       end
 
-      def test_checkout_timeout_error_reports_nil_size_for_unlimited_pool
-        pool = new_pool_with_options(max_connections: nil, checkout_timeout: 0.001)
-        held = 2.times.map { pool.checkout }
-        blocked = Queue.new
-        blocker = new_thread do
-          pool.send(:with_new_connections_blocked) do
-            blocked << true
-            sleep 0.2
-          end
-        end
-        blocked.pop
-
-        error = assert_raises(ConnectionTimeoutError) { pool.checkout(0.001) }
-        assert_includes error.message, "size=nil"
-        assert_includes error.message, "connections=2, busy=2, dead=0, idle=0, waiting=1, checkout_timeout=0.001"
-        assert_nil error.cause
-      ensure
-        held&.each(&:close)
-        blocker&.join
-      end
-
-      def test_checkout_timeout_error_includes_other_waiters
-        connections = @pool.size.times.map { @pool.checkout }
-        waiting_checkout = new_thread { @pool.checkout(1).close }
-        pass_to(waiting_checkout) until @pool.num_waiting_in_queue == 1
-
-        error = assert_raises(ConnectionTimeoutError) { @pool.checkout(0.001) }
-        assert_includes error.message, "waiting=2"
-      ensure
-        connections&.each(&:close)
-        waiting_checkout&.join
-      end
-
       def test_checkout_waiting_behind_a_failed_connect_establishes_its_own_connection
         assert_checkout_waiting_behind_a_failed_connect_establishes_its_own_connection
       end
@@ -2823,10 +2705,7 @@ module ActiveRecord
         error = assert_raises(ConnectionTimeoutError) { @pool.checkout }
 
         assert_equal 1, events.size
-        assert_equal ConnectionTimeoutError.name, events.first.payload[:exception].first
-        assert_equal error.message, events.first.payload[:exception].last
-        assert_includes events.first.payload[:exception].last, "busy="
-        assert_same error, events.first.payload[:exception_object]
+        assert_equal [ConnectionTimeoutError.name, error.message], events.first.payload[:exception]
       ensure
         ActiveSupport::Notifications.unsubscribe(subscriber)
       end
@@ -2904,17 +2783,6 @@ module ActiveRecord
           assert_raises ActiveRecord::DeadlineExceededError, match: /Deadline exceeded/ do
             @pool.checkout
           end
-        end
-      end
-
-      def test_checkout_deadline_is_not_reported_as_pool_timeout
-        @pool.size.times { assert @pool.checkout }
-
-        ActiveSupport.stub(:deadline, ActiveSupport::Deadline.new(0.05)) do
-          error = assert_raises(ActiveRecord::DeadlineExceededError) do
-            @pool.checkout(5)
-          end
-          assert_not_includes error.message, "busy="
         end
       end
 

@@ -1362,83 +1362,12 @@ module ActiveRecord
             else
               ActiveSupport::Notifications.instrument("checkout_wait.active_record", connection_pool: self, checkout_timeout: checkout_timeout) do
                 try_to_checkout_new_connection([deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max)
-              rescue ConnectionTimeoutError => ex
-                # Enrich before the instrumenter records +:exception+, so the
-                # event and the raised error carry the same message.
-                raise_checkout_timeout_error(ex, checkout_timeout)
               end
             end
           end
         rescue ConnectionTimeoutError => ex
           executor_deadline.check!(error: DeadlineExceededError) # raise DeadlineExceededError instead if it applies.
-          raise_checkout_timeout_error(ex, checkout_timeout)
-        end
-
-        # Queue#wait_poll removes this waiter before the timeout reaches
-        # +acquire_connection+, so the reported waiting count adds it back.
-        # +checkout_timeout+ is the wait that failed, which can differ from the
-        # pool default and from the executor deadline clamp.
-        def raise_checkout_timeout_error(exception, checkout_timeout)
-          exception = exception.set_pool(self)
-          enriched = checkout_timeout_error_with_pool_context(exception, checkout_timeout)
-          raise enriched, cause: exception.cause
-        end
-
-        def checkout_timeout_error_with_pool_context(exception, checkout_timeout)
-          return exception if checkout_timeout_error_enriched?(exception)
-
-          context = checkout_timeout_error_context(checkout_timeout)
-          return exception if context.empty?
-
-          message = exception.message.to_s
-          enriched_message = "#{message.rstrip} (#{context})"
-          return exception if enriched_message == message
-
-          enriched = exception.exception(enriched_message)
-          return exception unless enriched.is_a?(exception.class)
-
-          enriched.set_pool(exception.connection_pool || self)
-          enriched.set_backtrace(exception.backtrace)
-          enriched
-        rescue StandardError
-          exception
-        end
-
-        def checkout_timeout_error_enriched?(exception)
-          exception.message.to_s.include?("checkout_timeout=")
-        end
-
-        def checkout_timeout_error_context(checkout_timeout)
-          (checkout_timeout_identity_fields + checkout_timeout_pool_fields(checkout_timeout)).join(", ")
-        end
-
-        def checkout_timeout_identity_fields
-          fields = []
-
-          connection_name = connection_descriptor.name
-          fields << "connection: #{connection_name}" unless connection_name == "ActiveRecord::Base"
-
-          config_name = db_config.name
-          fields << "config: #{config_name}" unless config_name == "primary"
-
-          fields << "role: #{role}" unless role == ActiveRecord::Base.default_role
-          fields << "shard: #{shard}" unless shard == ActiveRecord::Base.default_shard
-
-          fields
-        end
-
-        def checkout_timeout_pool_fields(checkout_timeout)
-          pool_stat = stat
-          size = pool_stat[:size]
-          [
-            "size=#{size.nil? ? "nil" : size}",
-            "connections=#{pool_stat[:connections]}",
-            "busy=#{pool_stat[:busy]}",
-            "dead=#{pool_stat[:dead]}",
-            "idle=#{pool_stat[:idle]}",
-            "waiting=#{pool_stat[:waiting] + 1}",
-            "checkout_timeout=#{"%0.3f" % checkout_timeout}",
-          ]
+          raise ex.set_pool(self)
         end
 
         #--
@@ -1523,6 +1452,8 @@ module ActiveRecord
 
               @now_connecting += 1
             end
+          rescue ConnectionTimeoutError => ex
+            raise ex.exception("#{ex.message}: #{inspect} #{stat}"), cause: ex.cause
           end
           if do_checkout
             begin
