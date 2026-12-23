@@ -1,3 +1,17 @@
+*   Fix `DateTime` binds losing their offset with `mysql2` prepared statements.
+
+    A `DateTime` given to a SQL fragment was sent with its own date and time
+    fields, without being converted to `ActiveRecord.default_timezone`, so the
+    query could silently match the wrong rows. The same happened to a `Time`
+    with an explicit offset when `default_timezone` is `:local`.
+
+    ```ruby
+    datetime = DateTime.new(2024, 1, 1, 12, 0, 0, "+03:00")
+    Post.where("published_at = ?", datetime) # now looks for 09:00:00 UTC
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix `foreign_key_exists?` and `remove_foreign_key` on PostgreSQL when the
     target table is schema qualified and its schema is on the `search_path`.
 

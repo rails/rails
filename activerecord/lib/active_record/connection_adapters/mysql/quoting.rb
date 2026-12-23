@@ -93,7 +93,10 @@ module ActiveRecord
         # of Strings since MySQL adapters are able to handle those classes more efficiently.
         def type_cast(value) # :nodoc:
           case value
-          when ActiveSupport::TimeWithZone
+          when ActiveSupport::TimeWithZone, DateTime
+            # mysql2 sends the date and time fields and ignores the offset, so
+            # the value has to be in the default timezone already.
+            #
             # We need to check explicitly for ActiveSupport::TimeWithZone because
             # we need to transform it to Time objects but we don't want to
             # transform Time objects to themselves.
@@ -106,7 +109,7 @@ module ActiveRecord
             if default_timezone == :utc
               value.utc? ? value : value.getutc
             else
-              value.utc? ? value.getlocal : value
+              value.getlocal
             end
           when Date
             value
