@@ -320,6 +320,9 @@ module ActiveRecord
       end
 
       def _call_non_cyclic(name, association_name, method)
+        # The methods called from here do nothing without a cached association.
+        return unless association_cached?(association_name)
+
         @_already_called ||= {}
         return true if @_already_called[name]
 
