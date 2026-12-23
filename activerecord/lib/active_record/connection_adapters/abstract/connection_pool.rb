@@ -1362,19 +1362,31 @@ module ActiveRecord
             else
               ActiveSupport::Notifications.instrument("checkout_wait.active_record", connection_pool: self, checkout_timeout: checkout_timeout) do
                 try_to_checkout_new_connection([deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0].max)
+              rescue ConnectionTimeoutError => ex
+                # Enrich before the instrumenter records +:exception+, so the
+                # event and the raised error carry the same message.
+                raise_checkout_timeout_error(ex, checkout_timeout)
               end
             end
           end
         rescue ConnectionTimeoutError => ex
           executor_deadline.check!(error: DeadlineExceededError) # raise DeadlineExceededError instead if it applies.
-          raise checkout_timeout_error_with_pool_context(ex.set_pool(self), checkout_timeout)
+          raise_checkout_timeout_error(ex, checkout_timeout)
         end
 
         # Queue#wait_poll removes this waiter before the timeout reaches
         # +acquire_connection+, so the reported waiting count adds it back.
         # +checkout_timeout+ is the wait that failed, which can differ from the
         # pool default and from the executor deadline clamp.
+        def raise_checkout_timeout_error(exception, checkout_timeout)
+          exception = exception.set_pool(self)
+          enriched = checkout_timeout_error_with_pool_context(exception, checkout_timeout)
+          raise enriched, cause: exception.cause
+        end
+
         def checkout_timeout_error_with_pool_context(exception, checkout_timeout)
+          return exception if checkout_timeout_error_enriched?(exception)
+
           context = checkout_timeout_error_context(checkout_timeout)
           return exception if context.empty?
 
@@ -1390,6 +1402,10 @@ module ActiveRecord
           enriched
         rescue StandardError
           exception
+        end
+
+        def checkout_timeout_error_enriched?(exception)
+          exception.message.to_s.include?("checkout_timeout=")
         end
 
         def checkout_timeout_error_context(checkout_timeout)
@@ -1413,8 +1429,9 @@ module ActiveRecord
 
         def checkout_timeout_pool_fields(checkout_timeout)
           pool_stat = stat
+          size = pool_stat[:size]
           [
-            "size=#{pool_stat[:size]}",
+            "size=#{size.nil? ? "nil" : size}",
             "connections=#{pool_stat[:connections]}",
             "busy=#{pool_stat[:busy]}",
             "dead=#{pool_stat[:dead]}",

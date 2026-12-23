@@ -179,6 +179,7 @@ module ActiveRecord
           @pool.checkout
         end
         assert_equal @pool, error.connection_pool
+        assert_nil error.cause
         assert_includes error.message, "could not obtain a connection from the pool"
         assert_includes error.message, "size=#{@pool.size}, connections=#{@pool.size}, busy=#{@pool.size}, dead=0, idle=0, waiting=1, checkout_timeout=0.001"
         assert_not_includes error.message, "connection:"
@@ -1266,6 +1267,9 @@ module ActiveRecord
               new_thread { @pool.public_send(group_action_method) }.join
             end
             assert_equal @pool, error.connection_pool
+            assert_instance_of ConnectionTimeoutError, error.cause
+            assert_includes error.cause.message, "busy="
+            assert_nil error.cause.cause
           end
         end
       ensure
@@ -2721,6 +2725,27 @@ module ActiveRecord
         assert_equal connection, t.join.value
       end
 
+      def test_checkout_timeout_error_reports_nil_size_for_unlimited_pool
+        pool = new_pool_with_options(max_connections: nil, checkout_timeout: 0.001)
+        held = 2.times.map { pool.checkout }
+        blocked = Queue.new
+        blocker = new_thread do
+          pool.send(:with_new_connections_blocked) do
+            blocked << true
+            sleep 0.2
+          end
+        end
+        blocked.pop
+
+        error = assert_raises(ConnectionTimeoutError) { pool.checkout(0.001) }
+        assert_includes error.message, "size=nil"
+        assert_includes error.message, "connections=2, busy=2, dead=0, idle=0, waiting=1, checkout_timeout=0.001"
+        assert_nil error.cause
+      ensure
+        held&.each(&:close)
+        blocker&.join
+      end
+
       def test_checkout_timeout_error_includes_other_waiters
         connections = @pool.size.times.map { @pool.checkout }
         waiting_checkout = new_thread { @pool.checkout(1).close }
@@ -2795,10 +2820,13 @@ module ActiveRecord
 
         @pool.checkout_timeout = 0.001
         @pool.size.times { @pool.checkout }
-        assert_raises(ConnectionTimeoutError) { @pool.checkout }
+        error = assert_raises(ConnectionTimeoutError) { @pool.checkout }
 
         assert_equal 1, events.size
         assert_equal ConnectionTimeoutError.name, events.first.payload[:exception].first
+        assert_equal error.message, events.first.payload[:exception].last
+        assert_includes events.first.payload[:exception].last, "busy="
+        assert_same error, events.first.payload[:exception_object]
       ensure
         ActiveSupport::Notifications.unsubscribe(subscriber)
       end
