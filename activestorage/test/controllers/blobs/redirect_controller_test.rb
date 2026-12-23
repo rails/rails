@@ -24,6 +24,13 @@ class ActiveStorage::Blobs::RedirectControllerTest < ActionDispatch::Integration
     assert_redirected_to(/racecar\.jpg/)
   end
 
+  test "disposition nested within disposition" do
+    get rails_storage_redirect_url(@blob, disposition: { disposition: "attachment" })
+    assert_redirected_to(/racecar\.jpg/)
+    follow_redirect!
+    assert_match(/^attachment; filename="racecar\.jpg";/, response.headers["Content-Disposition"])
+  end
+
   test "Expired signed ID within expiration duration" do
     url = rails_storage_redirect_url(@blob, expires_in: 1.minute)
     travel 2.minutes

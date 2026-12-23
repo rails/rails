@@ -572,6 +572,15 @@ you can use in the form of `rails_storage_proxy_path` and
 <%= image_tag rails_storage_proxy_path(@user.profile_photo) %>
 ```
 
+In proxy mode, you can also specify the name of the downloaded file by nesting
+a `filename` within the `disposition`. The `filename` chooses the base name of
+the file, and the blob's extension is always kept:
+
+```ruby
+# Downloads as "profile_photo.png" when the blob's filename is "IMG_1234.png"
+rails_storage_proxy_path(user.profile_photo, disposition: { disposition: "attachment", filename: "profile_photo" })
+```
+
 #### Putting a CDN in Front of Active Storage
 
 To use a CDN in front of Active Storage attachments, you must generate URLs

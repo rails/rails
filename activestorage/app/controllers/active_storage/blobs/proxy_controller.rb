@@ -30,14 +30,16 @@ class ActiveStorage::Blobs::ProxyController < ActiveStorage::BaseController
   include ActiveStorage::DisableSession
 
   def show
+    disposition, filename = disposition_and_filename_from_params
+
     if request.headers["Range"].present?
-      send_blob_byte_range_data @blob, request.headers["Range"]
+      send_blob_byte_range_data @blob, request.headers["Range"], disposition: disposition, filename: filename
     else
       http_cache_forever public: true, last_modified: @blob.created_at do
         response.headers["Accept-Ranges"] = "bytes"
         response.headers["Content-Length"] = @blob.byte_size.to_s
 
-        send_blob_stream @blob, disposition: params[:disposition]
+        send_blob_stream @blob, disposition: disposition, filename: filename
       end
     end
   end
