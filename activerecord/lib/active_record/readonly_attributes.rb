@@ -9,6 +9,7 @@ module ActiveRecord
 
     included do
       class_attribute :_attr_readonly, instance_accessor: false, default: [].freeze
+      class_attribute :_attr_readonly_except, instance_accessor: false
     end
 
     module ClassMethods
@@ -29,10 +30,35 @@ module ActiveRecord
       # post.title = "a different title" # raises ActiveRecord::ReadonlyAttributeError
       # post.update(title: "a different title") # raises ActiveRecord::ReadonlyAttributeError
       # ```
-      def attr_readonly(*attributes)
+      #
+      # Use `:except` to make every column readonly but the given ones, including
+      # columns added to the table later. The columns are not read until they are
+      # needed, so this doesn't load the schema when the class is defined.
+      #
+      # ```
+      # class Report < ActiveRecord::Base
+      #   attr_readonly except: [:status, :published_at]
+      # end
+      # ```
+      #
+      # Columns that Active Record maintains itself, which are `updated_at`,
+      # `updated_on`, the optimistic locking column and counter caches, are not
+      # made readonly by `:except`. Attributes that are not backed by a column are
+      # not either.
+      #
+      # Declarations add up: a column has to be excepted by all the declarations
+      # with `:except`, and not be listed as readonly by another, to be writable.
+      def attr_readonly(*attributes, except: nil)
         attributes = attributes.map(&:to_s)
         ActiveSupport::ClassAttribute.update(self, :_attr_readonly) do |readonly|
           ActiveSupport::Ractors.make_shareable(readonly | attributes)
+        end
+
+        unless except.nil?
+          except = Array(except).map(&:to_s)
+          ActiveSupport::ClassAttribute.update(self, :_attr_readonly_except) do |current|
+            ActiveSupport::Ractors.make_shareable(current ? current & except : except)
+          end
         end
 
         if ActiveRecord._raise_on_assign_to_attr_readonly
@@ -46,14 +72,26 @@ module ActiveRecord
 
       # Returns an array of all the attributes that have been specified as readonly.
       def readonly_attributes
-        _attr_readonly
+        if _attr_readonly_except
+          _attr_readonly | column_names.select { |name| readonly_by_exception?(name) }
+        else
+          _attr_readonly
+        end
       end
 
       def readonly_attribute?(name) # :nodoc:
-        _attr_readonly.include?(name)
+        _attr_readonly.include?(name) || (!_attr_readonly_except.nil? && readonly_by_exception?(name))
       end
 
       private
+        def readonly_by_exception?(name)
+          !_attr_readonly_except.include?(name) &&
+            columns_hash.key?(name) &&
+            name != locking_column &&
+            !counter_cache_column?(name) &&
+            !timestamp_attributes_for_update_in_model.include?(name)
+        end
+
         def define_method_attribute=(canonical_name, owner:, as: canonical_name)
           if ActiveRecord._raise_on_assign_to_attr_readonly && readonly_attribute?(canonical_name)
             ActiveModel::AttributeMethods::AttrNames.define_attribute_accessor_method(

@@ -1,3 +1,16 @@
+*   Add an `:except` option to `attr_readonly`.
+
+    It makes every column readonly but the given ones, including columns added
+    to the table later, without loading the schema when the class is defined:
+
+    ```ruby
+    class Report < ActiveRecord::Base
+      attr_readonly except: [:status, :published_at]
+    end
+    ```
+
+    *Yaro Shm*
+
 *   Fix `has_many :through` and `has_one :through` associations keeping the first
     value of a default scope that changes between loads.
 

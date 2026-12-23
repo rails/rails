@@ -566,6 +566,21 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_equal 0, t2.custom_lock_version
   end
 
+  def test_attr_readonly_except_keeps_locking
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "people"
+      attr_readonly except: :first_name
+    end
+
+    person = klass.create!(first_name: "Anika")
+    stale = klass.find(person.id)
+
+    assert_difference -> { person.reload.lock_version } do
+      person.update!(first_name: "Stephen")
+    end
+    assert_raises(ActiveRecord::StaleObjectError) { stale.update!(first_name: "Sean") }
+  end
+
   def test_readonly_attributes
     assert_equal [ "name" ], ReadonlyNameShip.readonly_attributes
 
