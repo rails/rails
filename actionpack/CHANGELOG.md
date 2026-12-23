@@ -1,3 +1,9 @@
+*   Include `has_and_belongs_to_many` `*_ids` attributes in `wrap_parameters`.
+
+    Fixes #32803.
+
+    *Bindles*
+
 *   Report a `SyntaxError` raised during a request as itself.
 
     Previously, the error reporter raised an `ArgumentError` for it, which hid
