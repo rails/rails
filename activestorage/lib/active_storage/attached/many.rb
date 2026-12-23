@@ -59,13 +59,15 @@ module ActiveStorage
           record.public_send("#{name}=", blobs + attachables)
           return if !record.save
         else
+          record.public_send("#{name}=", attachables)
+          change = record.attachment_changes[name.to_s]
+
           record.class.base_class.transaction do
             locked_record = record.class.base_class.unscoped.lock.find(record.id)
             record.assign_attributes(locked_record.attributes)
             record.clear_changes_information
             record.public_send("#{name}_attachments").reload
-            current_blobs = record.public_send("#{name}_blobs").reload
-            record.public_send("#{name}=", current_blobs + attachables)
+            change.prepend_blobs(record.public_send("#{name}_blobs").reload.to_a)
             return if !record.save
           end
         end

@@ -49,6 +49,12 @@ module ActiveStorage
       existing_attachments_by_blob_id[blob.id]
     end
 
+    def prepend_blobs(blobs)
+      @attachables = blobs + @attachables
+      @subchanges = blobs.collect { |blob| build_subchange_from(blob) } + @subchanges
+      @attachments = @blobs = @existing_attachments_by_blob_id = nil
+    end
+
     private
       def subchanges
         @subchanges ||= attachables.collect { |attachable| build_subchange_from(attachable) }
