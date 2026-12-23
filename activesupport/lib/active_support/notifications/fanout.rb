@@ -19,11 +19,11 @@ module ActiveSupport
 
     module FanoutIteration # :nodoc:
       private
-        def iterate_guarding_exceptions(collection, &block)
+        def iterate_guarding_exceptions(collection)
           case collection.size
           when 0
           when 1
-            collection.each(&block)
+            yield collection.first
           else
             exceptions = nil
 
@@ -262,6 +262,13 @@ module ActiveSupport
         private
           def build_event(name, id)
             ActiveSupport::Notifications::Event.new name, nil, nil, id, nil
+          end
+      end
+
+      class WallClockEventObjectGroup < EventObjectGroup # :nodoc:
+        private
+          def build_event(name, id)
+            ActiveSupport::Notifications::WallClockEvent.new name, nil, nil, id, nil
           end
       end
 
@@ -553,8 +560,14 @@ module ActiveSupport
         end
 
         class EventObject < Evented
-          def group_class
-            EventObjectGroup
+          attr_reader :group_class
+
+          def initialize(pattern, delegate)
+            super
+            # Subscribers that only read the wall clock and GC times of events
+            # get events that don't measure CPU time and allocations.
+            wall_clock = delegate.respond_to?(:wall_clock_events?) && delegate.wall_clock_events?
+            @group_class = wall_clock ? WallClockEventObjectGroup : EventObjectGroup
           end
 
           def publish_event(event)

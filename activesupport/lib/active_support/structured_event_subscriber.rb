@@ -85,8 +85,11 @@ module ActiveSupport
     # * `payload` - The event payload as a hash or object
     # * `caller_depth` - Stack depth for source location (default: 1)
     # * `kwargs` - Additional payload data merged with the payload hash
-    def emit_event(name, payload = nil, caller_depth: 1, **kwargs)
-      ActiveSupport.event_reporter.notify(name, payload, caller_depth: caller_depth + 1, filter_payload: false, **kwargs)
+    #
+    # Instead of a payload, a block that returns it can be given, which is only
+    # called if a subscriber consumes the event.
+    def emit_event(name, payload = nil, caller_depth: 1, **kwargs, &block)
+      ActiveSupport.event_reporter.notify(name, payload, caller_depth: caller_depth + 1, filter_payload: false, **kwargs, &block)
     rescue => e
       handle_event_error(name, e)
     end

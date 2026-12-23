@@ -268,5 +268,20 @@ module ActiveSupport
           end
         end
     end
+
+    # An event for subscribers that only read its wall clock and GC times,
+    # such as the framework's structured event subscribers, which skips
+    # measuring its CPU time and allocations.
+    class WallClockEvent < Event # :nodoc:
+      def start!
+        @time = now
+        @gc_time_start = now_gc
+      end
+
+      def finish!
+        @gc_time_finish = now_gc
+        @end = now
+      end
+    end
   end
 end

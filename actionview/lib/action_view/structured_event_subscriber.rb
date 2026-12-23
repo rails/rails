@@ -4,6 +4,8 @@ require "active_support/structured_event_subscriber"
 
 module ActionView
   class StructuredEventSubscriber < ActiveSupport::StructuredEventSubscriber # :nodoc:
+    self.wall_clock_events = true
+
     VIEWS_PATTERN = /^app\/views\//
 
     def render_template(event)

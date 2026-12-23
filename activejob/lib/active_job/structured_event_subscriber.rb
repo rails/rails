@@ -4,6 +4,8 @@ require "active_support/structured_event_subscriber"
 
 module ActiveJob
   class StructuredEventSubscriber < ActiveSupport::StructuredEventSubscriber # :nodoc:
+    self.wall_clock_events = true
+
     def enqueue(event)
       job = event.payload[:job]
       adapter = event.payload[:adapter]

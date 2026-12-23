@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/class/attribute"
 require "active_support/notifications"
 
 module ActiveSupport
@@ -138,6 +139,10 @@ module ActiveSupport
           subscriber.public_methods(inherit_all) - Subscriber.public_instance_methods(true)
         end
     end
+
+    # Whether the handlers only read the wall clock and GC times of events,
+    # not their CPU time or allocations, which then aren't measured.
+    class_attribute :wall_clock_events, instance_writer: false, default: false # :nodoc:
 
     attr_reader :patterns # :nodoc:
 

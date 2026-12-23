@@ -103,6 +103,33 @@ class ActiveSupport::EventReporter::LogSubscriberTest < ActiveSupport::TestCase
     assert reporter.emitting?("test.info_only")
   end
 
+  test "subscribers overriding emit or consumes? are called through them" do
+    subscriber_class = Class.new(MyLogSubscriber) do
+      attr_reader :emitted
+
+      def emit(event)
+        (@emitted ||= []) << event[:name]
+        super
+      end
+
+      def consumes?(name)
+        name == "test.debug_only" || super
+      end
+    end
+    subscriber_class.logger = @logger
+    subscriber = subscriber_class.new
+    reporter = ActiveSupport::EventReporter.new(raise_on_error: true)
+    reporter.subscribe(subscriber, &MyLogSubscriber.subscription_filter)
+    @logger.level = Logger::INFO
+
+    assert reporter.emitting?("test.debug_only")
+    reporter.notify("test.debug_only")
+    reporter.notify("test.info_only")
+    assert_equal ["test.debug_only", "test.info_only"], subscriber.emitted
+    assert_equal ["hello test.info_only"], @logger.logged(:info)
+    assert_empty @logger.logged(:debug)
+  end
+
   test "event_method_for maps an event name to its handler method" do
     assert_equal "info_only", ActiveSupport::EventReporter::LogSubscriber.event_method_for("test.info_only")
     assert_equal "info_only", ActiveSupport::EventReporter::LogSubscriber.event_method_for("other.info_only")

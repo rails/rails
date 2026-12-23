@@ -102,41 +102,41 @@ module ActiveSupport
       if callbacks.empty?
         yield if block_given?
       else
-        env = Filters::Environment.new(self, false, nil)
-
         next_sequence = callbacks.compile(type)
+        halted = false
+        value = nil
 
         # Common case: no 'around' callbacks defined
         if next_sequence.final?
-          next_sequence.invoke_before(env)
-          env.value = !env.halted && (!block_given? || yield)
-          next_sequence.invoke_after(env)
-          env.value
+          halted = next_sequence.invoke_before(self, halted, value)
+          value = !halted && (!block_given? || yield)
+          next_sequence.invoke_after(self, halted, value)
+          value
         else
           invoke_sequence = Proc.new do
             skipped = nil
 
             while true
               current = next_sequence
-              current.invoke_before(env)
+              halted = current.invoke_before(self, halted, value)
               if current.final?
-                env.value = !env.halted && (!block_given? || yield)
-              elsif current.skip?(env)
+                value = !halted && (!block_given? || yield)
+              elsif current.skip?(self, halted, value)
                 (skipped ||= []) << current
                 next_sequence = next_sequence.nested
                 next
               else
                 next_sequence = next_sequence.nested
                 begin
-                  target, block, method, *arguments = current.expand_call_template(env, invoke_sequence)
+                  target, block, method, *arguments = current.expand_call_template(self, value, invoke_sequence)
                   target.send(method, *arguments, &block)
                 ensure
                   next_sequence = current
                 end
               end
-              current.invoke_after(env)
-              skipped.pop.invoke_after(env) while skipped&.first
-              break env.value
+              current.invoke_after(self, halted, value)
+              skipped.pop.invoke_after(self, halted, value) while skipped&.first
+              break value
             end
           end
 
@@ -159,43 +159,27 @@ module ActiveSupport
             freeze
           end
           def call(target, value); @block.call(value); end
+          def source(compiler); "#{compiler.ref(@block)}.call(value)"; end
         end
       end
 
       module Filters # :nodoc: all
-        Environment = Struct.new(:target, :halted, :value)
-
         class Before
+          attr_reader :user_callback, :user_conditions, :terminator, :filter, :name
+
           def initialize(user_callback, user_conditions, chain_config, filter, name)
-            halted_lambda = chain_config[:terminator]
-            @direct_terminator = halted_lambda.respond_to?(:call_direct)
-            @user_callback, @user_conditions, @halted_lambda, @filter, @name = user_callback, user_conditions, halted_lambda, filter, name
+            @user_callback, @user_conditions, @terminator, @filter, @name =
+              user_callback, user_conditions, chain_config[:terminator], filter, name
             freeze
           end
-          attr_reader :user_callback, :user_conditions, :halted_lambda, :filter, :name
 
-          def call(env)
-            target = env.target
-            value  = env.value
-            halted = env.halted
+          def default_terminator?
+            CallbackChain::DEFAULT_TERMINATOR.equal?(terminator)
+          end
 
-            if !halted && user_conditions.all? { |c| c.call(target, value) }
-              # Terminators that implement call_direct receive the callback
-              # and its arguments as-is, sparing the thunk that the classic
-              # two-argument terminator interface requires allocating on
-              # every callback invocation.
-              env.halted = if @direct_terminator
-                halted_lambda.call_direct(target, user_callback, value)
-              else
-                result_lambda = -> { user_callback.call target, value }
-                halted_lambda.call(target, result_lambda)
-              end
-              if env.halted
-                target.send :halted_callback_hook, filter, name
-              end
-            end
-
-            env
+          # Whether the callback runs unless one before it throws +:abort+.
+          def simple?
+            user_conditions.empty? && default_terminator?
           end
 
           def apply(callback_sequence)
@@ -205,22 +189,15 @@ module ActiveSupport
 
         class After
           attr_reader :user_callback, :user_conditions, :halting
+
           def initialize(user_callback, user_conditions, chain_config)
-            halting = chain_config[:skip_after_callbacks_if_terminated]
-            @user_callback, @user_conditions, @halting = user_callback, user_conditions, halting
+            @user_callback, @user_conditions, @halting =
+              user_callback, user_conditions, chain_config[:skip_after_callbacks_if_terminated]
             freeze
           end
 
-          def call(env)
-            target = env.target
-            value  = env.value
-            halted = env.halted
-
-            if (!halted || !@halting) && user_conditions.all? { |c| c.call(target, value) }
-              user_callback.call target, value
-            end
-
-            env
+          def same_conditions?(other)
+            halting == other.halting && user_conditions == other.user_conditions
           end
 
           def apply(callback_sequence)
@@ -295,15 +272,14 @@ module ActiveSupport
         def compiled
           @compiled ||=
             begin
-              user_conditions = conditions_lambdas
+              user_conditions = condition_templates
               user_callback = CallTemplate.build(@filter, self)
-              lambda = Ractors.try_shareable_lambda(user_callback, &user_callback.make_lambda)
 
               case kind
               when :before
-                Filters::Before.new(lambda, user_conditions, chain_config, @filter, name)
+                Filters::Before.new(user_callback, user_conditions, chain_config, @filter, name)
               when :after
-                Filters::After.new(lambda, user_conditions, chain_config)
+                Filters::After.new(user_callback, user_conditions, chain_config)
               when :around
                 Filters::Around.new(user_callback, user_conditions)
               end
@@ -351,10 +327,10 @@ module ActiveSupport
             conditionals.map { |conditional| try_shareable_proc(conditional) }
           end
 
-          def conditions_lambdas
+          def condition_templates
             conditions =
-              @if.map { |c| CallTemplate.build(c, self).make_lambda } +
-              @unless.map { |c| CallTemplate.build(c, self).inverted_lambda }
+              @if.map { |c| CallTemplate.build(c, self) } +
+              @unless.map { |c| CallTemplate::Inverted.new(CallTemplate.build(c, self)) }
             conditions.empty? ? EMPTY_ARRAY : conditions.freeze
           end
 
@@ -371,6 +347,9 @@ module ActiveSupport
 
       # A future invocation of user-supplied code (either as a callback,
       # or a condition filter).
+      #
+      # #call makes the call, and #source returns Ruby code that does the same
+      # for the compiler, given +target+ and +value+ locals.
       module CallTemplate # :nodoc: all
         class MethodCall
           def initialize(method)
@@ -394,16 +373,12 @@ module ActiveSupport
             [target, block, @method_name]
           end
 
-          def make_lambda
-            lambda do |target, value, &block|
-              target.send(@method_name, &block)
-            end
+          def call(target, value)
+            target.send(@method_name)
           end
 
-          def inverted_lambda
-            lambda do |target, value, &block|
-              !target.send(@method_name, &block)
-            end
+          def source(compiler)
+            "target.send(#{@method_name.inspect})"
           end
         end
 
@@ -417,16 +392,12 @@ module ActiveSupport
             [@override_target || target, block, @method_name, target]
           end
 
-          def make_lambda
-            lambda do |target, value, &block|
-              (@override_target || target).send(@method_name, target, &block)
-            end
+          def call(target, value)
+            (@override_target || target).send(@method_name, target)
           end
 
-          def inverted_lambda
-            lambda do |target, value, &block|
-              !(@override_target || target).send(@method_name, target, &block)
-            end
+          def source(compiler)
+            "#{compiler.ref(@override_target)}.send(#{@method_name.inspect}, target)"
           end
         end
 
@@ -439,16 +410,12 @@ module ActiveSupport
             [target, @override_block, :instance_exec]
           end
 
-          def make_lambda
-            lambda do |target, value, &block|
-              target.instance_exec(&@override_block)
-            end
+          def call(target, value)
+            target.instance_exec(&@override_block)
           end
 
-          def inverted_lambda
-            lambda do |target, value, &block|
-              !target.instance_exec(&@override_block)
-            end
+          def source(compiler)
+            "target.instance_exec(&#{compiler.ref(@override_block)})"
           end
         end
 
@@ -461,16 +428,12 @@ module ActiveSupport
             [target, @override_block, :instance_exec, target]
           end
 
-          def make_lambda
-            lambda do |target, value, &block|
-              target.instance_exec(target, &@override_block)
-            end
+          def call(target, value)
+            target.instance_exec(target, &@override_block)
           end
 
-          def inverted_lambda
-            lambda do |target, value, &block|
-              !target.instance_exec(target, &@override_block)
-            end
+          def source(compiler)
+            "target.instance_exec(target, &#{compiler.ref(@override_block)})"
           end
         end
 
@@ -484,40 +447,28 @@ module ActiveSupport
             [target, @override_block || block, :instance_exec, target, block]
           end
 
-          def make_lambda
-            lambda do |target, value, &block|
-              raise ArgumentError unless block
-              target.instance_exec(target, block, &@override_block)
-            end
+          def call(target, value)
+            raise ArgumentError
           end
 
-          def inverted_lambda
-            lambda do |target, value, &block|
-              raise ArgumentError unless block
-              !target.instance_exec(target, block, &@override_block)
-            end
+          def source(compiler)
+            "raise ArgumentError"
           end
         end
 
-        class ProcCall
-          def initialize(target)
-            @override_target = target
+        # An +:unless+ condition.
+        class Inverted
+          def initialize(template)
+            @template = template
+            freeze
           end
 
-          def expand(target, value, block)
-            [@override_target || target, block, :call, target, value]
+          def call(target, value)
+            !@template.call(target, value)
           end
 
-          def make_lambda
-            lambda do |target, value, &block|
-              (@override_target || target).call(target, value, &block)
-            end
-          end
-
-          def inverted_lambda
-            lambda do |target, value, &block|
-              !(@override_target || target).call(target, value, &block)
-            end
+          def source(compiler)
+            "!(#{@template.source(compiler)})"
           end
         end
 
@@ -534,7 +485,7 @@ module ActiveSupport
           when Symbol
             MethodCall.new(filter)
           when Conditionals::Value
-            ProcCall.new(filter)
+            filter
           when ::Proc
             case filter.arity
             when 2
@@ -561,18 +512,16 @@ module ActiveSupport
           @call_template = call_template
           @user_conditions = user_conditions
 
-          @before = nil
-          @after = nil
+          @before = []
+          @after = []
         end
 
         def before(before)
-          @before ||= []
           @before.unshift(before)
           self
         end
 
         def after(after)
-          @after ||= []
           @after.push(after)
           self
         end
@@ -581,8 +530,16 @@ module ActiveSupport
           CallbackSequence.new(self, call_template, user_conditions)
         end
 
-        def skip?(arg)
-          arg.halted || !@user_conditions.all? { |c| c.call(arg.target, arg.value) }
+        # Replaces the before and after filters with compiled ones.
+        def compile
+          @nested&.compile
+          @before = CompiledFilters.before(@before)
+          @after = CompiledFilters.after(@after)
+          freeze
+        end
+
+        def skip?(target, halted, value)
+          halted || !@user_conditions.all? { |c| c.call(target, value) }
         end
 
         attr_reader :nested
@@ -591,22 +548,121 @@ module ActiveSupport
           !@call_template
         end
 
-        def expand_call_template(arg, block)
-          @call_template.expand(arg.target, arg.value, block)
+        def expand_call_template(target, value, block)
+          @call_template.expand(target, value, block)
         end
 
-        def invoke_before(arg)
-          @before&.each { |b| b.call(arg) }
+        # Returns whether the chain is halted.
+        def invoke_before(target, halted, value)
+          @before ? @before.call(target, halted, value) : halted
         end
 
-        def invoke_after(arg)
-          @after&.each { |a| a.call(arg) }
+        def invoke_after(target, halted, value)
+          @after&.call(target, halted, value)
+        end
+      end
+
+      # The before or after filters of a sequence, compiled to a single method.
+      # Unlike in a loop over the filters, each call to a callback or condition
+      # has an inline cache of its own.
+      #
+      # The code only depends on the kinds of filters and the methods they call.
+      # It reads anything else, such as procs, from instance variables, so that
+      # sequences with the same code share a class.
+      class CompiledFilters # :nodoc:
+        MAX_CLASSES = 1000
+
+        @classes = {}
+
+        class << self
+          def before(filters)
+            build(filters.chunk_while { |a, b| a.simple? && b.simple? }, :before_source)
+          end
+
+          def after(filters)
+            build(filters.chunk_while { |a, b| a.same_conditions?(b) }, :after_source)
+          end
+
+          private
+            def build(groups, source_method)
+              return if groups.none?
+
+              compiler = Compiler.new
+              source = groups.map { |group| compiler.public_send(source_method, group) }.join
+              class_for(source).new(compiler.refs)
+            end
+
+            def class_for(source)
+              return define_class(source) unless Ractors.main?
+
+              @classes.clear if @classes.size >= MAX_CLASSES
+              @classes[source] ||= define_class(source)
+            end
+
+            def define_class(source)
+              Class.new(self) { class_eval("def call(target, halted, value)\n#{source}halted\nend", __FILE__, __LINE__) }
+            end
         end
 
-        def freeze
-          @before&.freeze
-          @after&.freeze
-          super
+        def initialize(refs)
+          refs.each { |object, name| instance_variable_set(name, object) }
+          freeze
+        end
+
+        class Compiler
+          # The objects that the code refers to, and their instance variables.
+          attr_reader :refs
+
+          def initialize
+            @refs = {}.compare_by_identity
+          end
+
+          def ref(object)
+            Symbol === object ? object.inspect : @refs[object] ||= "@_#{@refs.size}"
+          end
+
+          # Simple callbacks in a row share a catch, as throwing +:abort+ from
+          # one of them skips the rest anyway.
+          def before_source(group)
+            before = group.first
+            terminator = before.terminator
+
+            run =
+              if before.default_terminator?
+                calls = group.map { |b| "filter = #{ref(b.filter)}\n#{b.user_callback.source(self)}\n" }
+                "halted = true\ncatch(:abort) do\n#{calls.join}halted = false\nend"
+              elsif terminator.respond_to?(:call_direct)
+                # Terminators that implement call_direct receive the callback
+                # and its arguments as-is, sparing the thunk that the classic
+                # two-argument terminator interface requires allocating on
+                # every callback invocation.
+                "halted = #{ref(terminator)}.call_direct(target, #{ref(before.user_callback)}, value)"
+              else
+                "halted = #{ref(terminator)}.call(target, -> { #{before.user_callback.source(self)} })"
+              end
+
+            <<~RUBY
+              if #{["!halted", *conditions(before)].join(" && ")}
+              filter = #{ref(before.filter)}
+              #{run}
+              target.send(:halted_callback_hook, filter, #{ref(before.name)}) if halted
+              end
+            RUBY
+          end
+
+          def after_source(group)
+            after = group.first
+            calls = group.map { |a| "#{a.user_callback.source(self)}\n" }.join
+            guards = conditions(after)
+            guards.unshift("!halted") if after.halting
+
+            guards.empty? ? calls : "if #{guards.join(" && ")}\n#{calls}end\n"
+          end
+
+          private
+            def conditions(filter)
+              filter.user_conditions.map { |condition| "(#{condition.source(self)})" }
+            end
         end
       end
 
@@ -701,7 +757,7 @@ module ActiveSupport
             final_sequence = CallbackSequence.new
             @chain.reverse.inject(final_sequence) do |callback_sequence, callback|
               type.nil? || type == callback.kind ? callback.apply(callback_sequence) : callback_sequence
-            end
+            end.compile
           end
 
           def append_one(callback)

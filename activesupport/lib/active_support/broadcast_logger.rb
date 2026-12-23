@@ -143,10 +143,11 @@ module ActiveSupport
       class_eval <<~RUBY, __FILE__, __LINE__ + 1
         def #{method}(...)
           return if @broadcasts.empty?
+          return @broadcasts[0].#{method}(...) if @broadcasts.size == 1
 
           # One logger can't execute a block twice, so it needs to be memoized
           # before being handed to more than one logger.
-          return dispatch_block(:#{method}, ...) if block_given? && @broadcasts.size > 1
+          return dispatch_block(:#{method}, ...) if block_given?
 
           # Call all loggers, but only return the first logger's value
           result = @broadcasts[0].#{method}(...)
@@ -178,7 +179,7 @@ module ActiveSupport
     #
     #: () -> bool
     def debug?
-      @broadcasts.any? { |logger| logger.debug? }
+      @broadcasts.size == 1 ? @broadcasts[0].debug? : @broadcasts.any? { |logger| logger.debug? }
     end
 
     # Sets the log level to `Logger::DEBUG` for the whole broadcast.
@@ -191,7 +192,7 @@ module ActiveSupport
     #
     #: () -> bool
     def info?
-      @broadcasts.any? { |logger| logger.info? }
+      @broadcasts.size == 1 ? @broadcasts[0].info? : @broadcasts.any? { |logger| logger.info? }
     end
 
     # Sets the log level to `Logger::INFO` for the whole broadcast.
@@ -204,7 +205,7 @@ module ActiveSupport
     #
     #: () -> bool
     def warn?
-      @broadcasts.any? { |logger| logger.warn? }
+      @broadcasts.size == 1 ? @broadcasts[0].warn? : @broadcasts.any? { |logger| logger.warn? }
     end
 
     # Sets the log level to `Logger::WARN` for the whole broadcast.
@@ -217,7 +218,7 @@ module ActiveSupport
     #
     #: () -> bool
     def error?
-      @broadcasts.any? { |logger| logger.error? }
+      @broadcasts.size == 1 ? @broadcasts[0].error? : @broadcasts.any? { |logger| logger.error? }
     end
 
     # Sets the log level to `Logger::ERROR` for the whole broadcast.
@@ -230,7 +231,7 @@ module ActiveSupport
     #
     #: () -> bool
     def fatal?
-      @broadcasts.any? { |logger| logger.fatal? }
+      @broadcasts.size == 1 ? @broadcasts[0].fatal? : @broadcasts.any? { |logger| logger.fatal? }
     end
 
     # Sets the log level to `Logger::FATAL` for the whole broadcast.
@@ -306,6 +307,8 @@ module ActiveSupport
       end
 
       def method_missing(name, ...)
+        return @broadcasts[0].send(name, ...) if @broadcasts.size == 1 && @broadcasts[0].respond_to?(name)
+
         loggers = @broadcasts.select { |logger| logger.respond_to?(name) }
 
         if loggers.none?

@@ -4,6 +4,8 @@ require "active_support/structured_event_subscriber"
 
 module ActiveRecord
   class StructuredEventSubscriber < ActiveSupport::StructuredEventSubscriber # :nodoc:
+    self.wall_clock_events = true
+
     IGNORE_PAYLOAD_NAMES = ["SCHEMA", "EXPLAIN"].freeze
 
     def strict_loading_violation(event)

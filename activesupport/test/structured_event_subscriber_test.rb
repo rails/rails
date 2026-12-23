@@ -66,6 +66,16 @@ class StructuredEventSubscriberTest < ActiveSupport::TestCase
     end
   end
 
+  def test_emit_event_only_builds_the_payload_of_a_block_when_consumed
+    ActiveSupport.stub(:event_reporter, ActiveSupport::EventReporter.new(raise_on_error: true)) do
+      @subscriber.emit_event("test.event") { flunk }
+    end
+
+    assert_event_reported("test.event", payload: { key: "value" }) do
+      @subscriber.emit_event("test.event") { { key: "value" } }
+    end
+  end
+
   def test_emit_event_calls_event_reporter_notify
     event = assert_event_reported("test.event", payload: { key: "value" }) do
       @subscriber.emit_event("test.event", { key: "value" })

@@ -472,6 +472,20 @@ class LoggerTest < ActiveSupport::TestCase
     assert_includes @output.string, "THIS IS HERE"
   end
 
+  def test_temporarily_logging_at_a_level_for_the_current_fiber
+    @logger.level = Logger::INFO
+
+    @logger.with_level(:debug) do
+      @logger.debug "THIS IS HERE"
+      Fiber.new { @logger.debug "NOT THERE" }.resume
+    end
+    @logger.debug "NOT THERE"
+
+    assert_not_includes @output.string, "NOT THERE"
+    assert_includes @output.string, "THIS IS HERE"
+    assert_equal Logger::INFO, @logger.level
+  end
+
   def test_log_at_only_impact_receiver
     logger2 = Logger.new(StringIO.new)
     assert_equal Logger::DEBUG, logger2.level

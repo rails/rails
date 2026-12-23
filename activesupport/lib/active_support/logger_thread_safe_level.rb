@@ -38,7 +38,9 @@ module ActiveSupport
     end
 
     def level
-      local_level || super
+      # Logger looks up an override for the current Fiber (see Logger#with_level),
+      # which is slow, even when there are none.
+      IsolatedExecutionState[@local_level_key] || (@level_override&.empty? ? @level : super)
     end
 
     # Change the thread-local level for the duration of the given block.

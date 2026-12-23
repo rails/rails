@@ -314,6 +314,22 @@ module ActiveSupport
 
     autoload :LogSubscriber
 
+    # A filter for the events of a namespace. The reporter compares the prefix
+    # itself, which is much cheaper than calling the filter for every event.
+    class NamespaceFilter < Proc # :nodoc:
+      attr_reader :prefix
+
+      def self.new(namespace)
+        prefix = "#{namespace}.".freeze
+        super(prefix) { |event| event[:name].start_with?(prefix) }
+      end
+
+      def initialize(prefix)
+        @prefix = prefix
+        super()
+      end
+    end
+
     # Sets whether to raise an error if a subscriber raises an error during
     # event emission, or when unexpected arguments are passed to `notify`.
     attr_writer :raise_on_error
@@ -405,11 +421,9 @@ module ActiveSupport
     #: (String | Symbol) -> bool
     def emitting?(name)
       name = resolve_name(name)
-      event = { name: name }
 
       @subscribers.any? do |subscriber_entry|
-        filter = subscriber_entry[:filter]
-        (!filter || filter.call(event)) && subscriber_consumes?(subscriber_entry[:subscriber], name)
+        passes_filter?(subscriber_entry[:filter], name) && subscriber_consumes?(subscriber_entry[:subscriber], name)
       end
     end
 
@@ -452,14 +466,12 @@ module ActiveSupport
     # * `:kwargs` - Additional payload data when using string/symbol event names.
     def notify(name_or_object, payload = nil, caller_depth: 1, filter_payload: true, **kwargs)
       name = resolve_name(name_or_object)
-      event = { name: name }
 
       subscribers = []
       consumed = false
       needs_source_location = false
       @subscribers.each do |subscriber_entry|
-        filter = subscriber_entry[:filter]
-        if !filter || filter.call(event)
+        if passes_filter?(subscriber_entry[:filter], name)
           subscriber = subscriber_entry[:subscriber]
           subscribers << subscriber
           consumed ||= subscriber_consumes?(subscriber, name)
@@ -471,6 +483,7 @@ module ActiveSupport
       # (e.g. log subscribers whose logger level silences this event).
       return unless consumed
 
+      payload ||= yield if block_given?
       payload = resolve_payload(name_or_object, payload, filter_payload, kwargs)
 
       event = {
@@ -665,6 +678,14 @@ module ActiveSupport
     end
 
     private
+      def passes_filter?(filter, name)
+        if NamespaceFilter === filter
+          name.start_with?(filter.prefix)
+        else
+          !filter || filter.call({ name: name })
+        end
+      end
+
       # Errors here must not bypass the per-subscriber error handling in
       # #notify: a subscriber whose consumes? blows up is treated as
       # consuming, so the error surfaces in #emit where it is rescued.

@@ -2,7 +2,6 @@
 
 require "concurrent/map"
 require "active_support/core_ext/class/attribute"
-require "active_support/core_ext/enumerable"
 
 module ActiveSupport
   class EventReporter
@@ -10,7 +9,6 @@ module ActiveSupport
       include ColorizeLogging
 
       LOG_LEVELS = [:debug, :info, :warn, :error].freeze
-      LOG_LEVEL_PREDICATES = LOG_LEVELS.index_with { |level| :"#{level}?" }.freeze # :nodoc:
 
       class << self
         def event_method_for(name) # :nodoc:
@@ -50,10 +48,7 @@ module ActiveSupport
         attr_accessor :namespace
 
         def subscription_filter
-          prefix = "#{namespace}.".freeze
-          proc do |event|
-            event[:name].start_with?(prefix)
-          end
+          NamespaceFilter.new(namespace)
         end
       end
 
@@ -65,7 +60,6 @@ module ActiveSupport
       class_attribute :needs_source_location, default: true, instance_writer: false
 
       def emit(event)
-        return unless logger
         event_method = self.class.event_method_for(event[:name])
 
         public_send(event_method, event) if log_level_satisfied?(event_method)
@@ -76,8 +70,6 @@ module ActiveSupport
       # discard. Deliberately not memoized: the answer changes with the
       # logger's level.
       def consumes?(name)
-        return false unless logger
-
         log_level_satisfied?(self.class.event_method_for(name))
       end
 
@@ -91,13 +83,18 @@ module ActiveSupport
         end
 
         def log_level_satisfied?(event_method)
-          predicate = LOG_LEVEL_PREDICATES[log_levels[event_method]]
-          return false unless predicate
+          return false unless logger = self.logger
 
           condition = log_conditions[event_method]
           return false if condition && !condition.call
 
-          logger.public_send(predicate)
+          case log_levels[event_method]
+          when :debug then logger.debug?
+          when :info then logger.info?
+          when :warn then logger.warn?
+          when :error then logger.error?
+          else false
+          end
         end
     end
   end

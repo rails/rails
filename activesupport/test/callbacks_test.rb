@@ -1233,6 +1233,22 @@ module CallbacksTest
         object.run
       end
     end
+
+    test "after callbacks with the same condition each check it" do
+      checked, ran = 0, []
+      condition = proc { (checked += 1) != 2 }
+      klass = Class.new {
+        include ActiveSupport::Callbacks
+        define_callbacks :foo
+        %w(first second third).each do |name|
+          set_callback(:foo, :after, -> { ran << name }, if: condition)
+        end
+        def run; run_callbacks :foo; end
+      }
+      klass.new.run
+      assert_equal 3, checked
+      assert_equal ["third", "first"], ran
+    end
   end
 
   class ResetCallbackTest < ActiveSupport::TestCase
@@ -1426,6 +1442,57 @@ module CallbacksTest
     def after_save_2
       @history << __method__.to_s
     end
+  end
+
+  class CompiledCallbacksTest < ActiveSupport::TestCase
+    test "halted_callback_hook receives the callback that threw :abort" do
+      klass = Class.new {
+        include ActiveSupport::Callbacks
+        define_callbacks :save
+        set_callback :save, :before, :pass
+        set_callback :save, :before, :fail
+        set_callback :save, :before, :pass, if: :itself
+        def pass; end
+        def fail; throw :abort; end
+        def halted_callback_hook(*args); @halted = args; end
+        attr_reader :halted
+      }
+      record = klass.new
+
+      assert_equal false, record.run_callbacks(:save) { flunk }
+      assert_equal [:fail, :save], record.halted
+    end
+
+    test ":abort thrown from a condition does not halt the chain" do
+      klass = Class.new {
+        include ActiveSupport::Callbacks
+        define_callbacks :save
+        set_callback :save, :before, -> { flunk }, if: -> { throw :abort, :from_condition }
+      }
+
+      assert_equal :from_condition, catch(:abort) { klass.new.run_callbacks(:save) { flunk } }
+    end
+
+    test "callbacks still run after more of them were compiled than are kept" do
+      limit = ActiveSupport::Callbacks::CompiledFilters::MAX_CLASSES
+      record = record_with_callback(:first_callback)
+      record.run_callbacks(:save)
+
+      limit.times { |i| record_with_callback(:"callback_#{i}").run_callbacks(:save) }
+      record.run_callbacks(:save)
+      assert_equal [:first_callback, :first_callback], record.history
+    end
+
+    private
+      def record_with_callback(name)
+        Class.new do
+          include ActiveSupport::Callbacks
+          define_callbacks :save
+          set_callback :save, :before, name
+          define_method(name) { history << name }
+          def history = @history ||= []
+        end.new
+      end
   end
 
   class RunSpecificCallbackTest < ActiveSupport::TestCase

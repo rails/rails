@@ -236,6 +236,17 @@ module ActiveSupport
       assert_empty second_subscriber.events.select(&event_matcher(name: "last_event", payload: { key: "value" }))
     end
 
+    test "#notify calls filters for every event" do
+      reporter = ActiveSupport::EventReporter.new
+      enabled = true
+      reporter.subscribe(@subscriber) { |event| enabled }
+
+      reporter.notify("user.created")
+      enabled = false
+      reporter.notify("user.created")
+      assert_equal 1, @subscriber.events.size
+    end
+
     test "#notify with name" do
       assert_called_with(@subscriber, :emit, [
         event_matcher(name: "test_event")

@@ -228,4 +228,34 @@ class SubscriberTest < ActiveSupport::TestCase
   ensure
     ActiveSupport::Notifications.unsubscribe(subscription)
   end
+
+  def test_wall_clock_subscribers_get_events_without_cpu_time_and_allocations
+    events = []
+    subscriber = Class.new(ActiveSupport::Subscriber) do
+      self.wall_clock_events = true
+      define_method(:timed) { |event| events << event }
+    end
+    blocks = []
+    subscriber.attach_to :wall_clock
+    block_subscription = ActiveSupport::Notifications.subscribe("timed.wall_clock") { |event| blocks << event }
+
+    ActiveSupport::Notifications.instrument("timed.wall_clock", key: "value") do
+      Object.new
+      sleep 0.001
+    end
+
+    event = events.sole
+    assert_equal "timed.wall_clock", event.name
+    assert_equal({ key: "value" }, event.payload)
+    assert_operator event.duration, :>, 0
+    assert_operator event.gc_time, :>=, 0
+    assert_equal 0, event.allocations
+    assert_equal 0, event.cpu_time
+
+    assert_operator blocks.sole.allocations, :>, 0
+    assert_not_same event, blocks.sole
+  ensure
+    subscriber.detach_from :wall_clock
+    ActiveSupport::Notifications.unsubscribe(block_subscription)
+  end
 end
