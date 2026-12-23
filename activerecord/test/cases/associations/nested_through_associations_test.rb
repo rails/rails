@@ -727,6 +727,22 @@ class NestedThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal original.ordered_post_comments.ids, preloaded.ordered_post_comments.ids
   end
 
+  def test_nested_has_many_through_do_not_cache_association_reader_if_any_through_model_has_default_scopes
+    club = Club.create!
+    member_detail = MemberDetail.create!(member: Member.create!)
+    other_member_detail = MemberDetail.create!(member: Member.create!)
+    TenantMembership.create!(member: member_detail.member, club: club)
+    TenantMembership.create!(member: other_member_detail.member, club: club)
+
+    TenantMembership.current_member = member_detail.member
+    assert_equal [member_detail], club.tenant_member_details
+
+    TenantMembership.current_member = other_member_detail.member
+    assert_equal [other_member_detail], Club.find(club.id).tenant_member_details
+  ensure
+    TenantMembership.current_member = nil
+  end
+
   private
     def assert_includes_and_joins_equal(query, expected, association)
       query = query.order(:id)

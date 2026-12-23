@@ -1767,6 +1767,22 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     TenantMembership.current_member = nil
   end
 
+  def test_has_many_through_do_not_cache_association_reader_if_the_through_model_inherits_the_source_association
+    club = Club.create!
+    member = Member.create!
+    other_member = Member.create!
+    TenantMembership.create!(member: member, club: club)
+    TenantMembership.create!(member: other_member, club: club)
+
+    TenantMembership.current_member = member
+    assert_equal [member.id], club.tenant_simple_members.map(&:id)
+
+    TenantMembership.current_member = other_member
+    assert_equal [other_member.id], Club.find(club.id).tenant_simple_members.map(&:id)
+  ensure
+    TenantMembership.current_member = nil
+  end
+
   def test_has_many_through_do_not_cache_association_reader_if_the_though_model_has_a_default_scope_method
     member = Member.create!
     favorite_club = Club.create!
