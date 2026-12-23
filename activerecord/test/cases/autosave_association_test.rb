@@ -220,7 +220,79 @@ class TestAutosaveAssociationsInGeneral < ActiveRecord::TestCase
     assert_equal 1, reference.where(person_id: person.id).count
   end
 
+  def test_redeclaring_a_has_many_with_validate_false_skips_the_validation
+    model = pirate_class do
+      has_many :birds, foreign_key: :pirate_id
+      has_many :birds, foreign_key: :pirate_id, validate: false
+    end
+    pirate = model.new(catchphrase: "Arr")
+    pirate.birds.build
+
+    assert_predicate pirate, :valid?
+  end
+
+  def test_redeclaring_a_has_one_with_validate_false_skips_the_validation
+    model = pirate_class do
+      has_one :ship, foreign_key: :pirate_id, validate: true
+      has_one :ship, foreign_key: :pirate_id, validate: false
+    end
+
+    assert_predicate model.new(catchphrase: "Arr", ship: Ship.new), :valid?
+  end
+
+  def test_redeclaring_a_belongs_to_with_validate_false_skips_the_validation
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+      belongs_to :pirate, validate: true
+      belongs_to :pirate, validate: false
+    end
+
+    assert_predicate model.new(name: "Black Pearl", pirate: Pirate.new), :valid?
+  end
+
+  def test_redeclaring_an_association_with_validate_false_in_a_subclass_skips_the_validation
+    parent = pirate_class { has_many :birds, foreign_key: :pirate_id }
+    model = Class.new(parent) { has_many :birds, foreign_key: :pirate_id, validate: false }
+
+    pirate = model.new(catchphrase: "Arr")
+    pirate.birds.build
+    assert_predicate pirate, :valid?
+
+    pirate = parent.new(catchphrase: "Arr")
+    pirate.birds.build
+    assert_not_predicate pirate, :valid?
+  end
+
+  def test_redeclaring_an_association_with_validate_true_runs_the_validation
+    model = pirate_class do
+      has_many :birds, foreign_key: :pirate_id, validate: false
+      has_many :birds, foreign_key: :pirate_id, validate: true
+    end
+    pirate = model.new(catchphrase: "Arr")
+    pirate.birds.build
+
+    assert_not_predicate pirate, :valid?
+  end
+
+  def test_redeclaring_an_association_validates_records_that_were_already_loaded
+    model = pirate_class { has_many :birds, foreign_key: :pirate_id, validate: false }
+    pirate = model.new(catchphrase: "Arr")
+    pirate.birds.build
+    model.has_many :birds, foreign_key: :pirate_id, autosave: true
+
+    assert_not_predicate pirate, :valid?
+  end
+
   private
+    def pirate_class(&block)
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "pirates"
+        def self.name; "Pirate"; end
+        class_eval(&block)
+      end
+    end
+
     def assert_no_difference_when_adding_callbacks_twice_for(model, association_name)
       reflection = model.reflect_on_association(association_name)
       assert_not_nil reflection
@@ -230,9 +302,7 @@ class TestAutosaveAssociationsInGeneral < ActiveRecord::TestCase
     end
 
     def callbacks_for_model(model)
-      model.instance_variables.grep(/_callbacks$/).flat_map do |ivar|
-        model.instance_variable_get(ivar)
-      end
+      model.__callbacks.values.flat_map(&:to_a)
     end
 end
 

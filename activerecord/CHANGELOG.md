@@ -7,6 +7,44 @@
 
     *Roman Basinschi*
 
+*   Respect `validate: false` when an association is declared again.
+
+    ```ruby
+    class Firm < ActiveRecord::Base
+      has_many :projects
+    end
+
+    class Agency < Firm
+      has_many :projects, foreign_key: :firm_id, validate: false
+    end
+
+    agency.projects.build # an invalid project
+    agency.valid?
+    # Before: false, because the validation added by Firm still ran.
+    # After: true.
+    ```
+
+    *Rafael Mendonça França*
+
+*   Keep saving nested attributes when a subclass redeclares the association.
+
+    ```ruby
+    class Firm < ActiveRecord::Base
+      has_many :projects
+      accepts_nested_attributes_for :projects
+    end
+
+    class Agency < Firm
+      has_many :projects, -> { order(:name) }, foreign_key: :firm_id
+    end
+
+    agency.update(projects_attributes: [{ id: project.id, name: "New name" }])
+    # Before: returned true without updating the project.
+    # After: updates the project.
+    ```
+
+    *Rafael Mendonça França*
+
 *   Apply `scoping(all_queries: true)` to an association loaded inside a named scope.
 
     ```ruby
