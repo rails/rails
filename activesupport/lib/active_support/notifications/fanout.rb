@@ -19,11 +19,11 @@ module ActiveSupport
 
     module FanoutIteration # :nodoc:
       private
-        def iterate_guarding_exceptions(collection, &block)
+        def iterate_guarding_exceptions(collection)
           case collection.size
           when 0
           when 1
-            collection.each(&block)
+            yield collection[0]
           else
             exceptions = nil
 
@@ -198,8 +198,8 @@ module ActiveSupport
           @listeners = listeners
         end
 
-        def each(&block)
-          iterate_guarding_exceptions(@listeners, &block)
+        def each(&)
+          iterate_guarding_exceptions(@listeners, &)
         end
       end
 
@@ -265,21 +265,45 @@ module ActiveSupport
           end
       end
 
+      NO_GROUPS = {}.freeze # :nodoc:
+
       def group_listeners(listeners) # :nodoc:
+        return NO_GROUPS if listeners.empty?
+
         listeners.group_by(&:group_class).transform_values do |s|
           s.map(&:delegate).freeze
         end.freeze
       end
 
       def groups_for(name) # :nodoc:
-        silenceable_groups, groups, sole_silenceable, all_groups = @groups_for.compute_if_absent(name) do
-          silenceable, others = all_listeners_for(name).partition(&:silenceable)
-          grouped = [group_listeners(silenceable), group_listeners(others)]
-          if silenceable.size == 1
-            grouped.push(silenceable.first.delegate, group_listeners(others + silenceable))
+        # Double-checked locking, like in #all_listeners_for. `compute_if_absent`
+        # would lock the map before @mutex, which can deadlock because #subscribe
+        # and #unsubscribe lock @mutex before the map.
+        cached = @groups_for[name]
+        cached ||= if instance_of?(Fanout)
+          @mutex.synchronize do
+            @groups_for[name] ||= build_groups_for(find_listeners_for(name))
           end
-          grouped
+        else
+          # Subclasses can override #all_listeners_for to filter subscribers.
+          # Resolve it outside @mutex so `super` can acquire @mutex safely, and
+          # retry if @registry changed before we stored the result.
+          loop do
+            registry = @mutex.synchronize { @registry }
+            listeners = all_listeners_for(name)
+            result = @mutex.synchronize do
+              if @registry.equal?(registry)
+                @groups_for[name] ||= build_groups_for(listeners)
+              end
+            end
+            break result if result
+          end
         end
+
+        # Only silenceable subscribers need more than the groups.
+        return cached if Hash === cached
+
+        groups, silenceable_groups, sole_silenceable, all_groups = cached
 
         # Few events have more than one silenceable subscriber. With only one,
         # the result is either of two sets of groups, so both are built upfront.
@@ -287,21 +311,19 @@ module ActiveSupport
           return sole_silenceable.silenced?(name) ? groups : all_groups
         end
 
-        unless silenceable_groups.empty?
-          silenceable_groups.each do |group_class, subscriptions|
-            # Built in a single pass so that events whose silenceable
-            # subscribers are all silenced (debug-level subscribers in
-            # production, on every SQL and render event) allocate nothing.
-            active_subscriptions = nil
-            subscriptions.each do |s|
-              (active_subscriptions ||= []) << s unless s.silenced?(name)
-            end
+        silenceable_groups.each do |group_class, subscriptions|
+          # Built in a single pass so that events whose silenceable
+          # subscribers are all silenced (debug-level subscribers in
+          # production, on every SQL and render event) allocate nothing.
+          active_subscriptions = nil
+          subscriptions.each do |s|
+            (active_subscriptions ||= []) << s unless s.silenced?(name)
+          end
 
-            if active_subscriptions
-              groups = groups.dup if groups.frozen?
-              base_groups = groups[group_class]
-              groups[group_class] = base_groups ? base_groups + active_subscriptions : active_subscriptions
-            end
+          if active_subscriptions
+            groups = groups.dup if groups.frozen?
+            base_groups = groups[group_class]
+            groups[group_class] = base_groups ? base_groups + active_subscriptions : active_subscriptions
           end
         end
 
@@ -365,6 +387,33 @@ module ActiveSupport
           end
       end
 
+      # A `Handle` for when all listeners take an `Event`, which is the most
+      # common case. It holds the event itself, so it doesn't need any group.
+      class EventObjectHandle < Handle # :nodoc:
+        def initialize(name, id, listeners, payload)
+          super(name, id, nil, payload)
+          @listeners = listeners
+          @event = Event.new(name, nil, nil, id, nil)
+        end
+
+        def start
+          ensure_state! :initialized
+          @state = :started
+
+          @event.start!
+        end
+
+        def finish_with_values(_name, _id, payload)
+          ensure_state! :started
+          @state = :finished
+
+          @event.payload = payload
+          @event.finish!
+
+          iterate_guarding_exceptions(@listeners) { |listener| listener.call(@event) }
+        end
+      end
+
       module NullHandle # :nodoc:
         extend self
 
@@ -386,12 +435,33 @@ module ActiveSupport
         if groups.empty?
           NullHandle
         else
+          build_handle_for_groups(groups, name, id, payload)
+        end
+      end
+
+      def build_handle_for_groups(groups, name, id, payload) # :nodoc:
+        if listeners = sole_event_object_listeners(groups)
+          EventObjectHandle.new(name, id, listeners, payload)
+        else
           instances = []
           groups.each do |group_klass, grouped_listeners|
             instances << group_klass.new(grouped_listeners, name, id, payload)
           end
           Handle.new(name, id, instances, payload)
         end
+      end
+
+      # Returns the listeners in `groups` if all of them take an `Event`.
+      def sole_event_object_listeners(groups) # :nodoc:
+        groups[EventObjectGroup] if groups.size == 1
+      end
+
+      # Records the block with `event`, and then calls `listeners` with it, unless
+      # an exception prevented the event itself from starting or finishing.
+      def record_event(event, listeners, &) # :nodoc:
+        event.record(&)
+      ensure
+        iterate_guarding_exceptions(listeners) { |listener| listener.call(event) } if event.end
       end
 
       def start(name, id, payload)
@@ -419,8 +489,7 @@ module ActiveSupport
         # this is correctly done double-checked locking (Concurrent::Map's lookups have volatile semantics)
         @all_listeners_for[name] || @mutex.synchronize do
           # use synchronisation when accessing @registry
-          @all_listeners_for[name] ||=
-            @registry[name] + @registry.other_subscribers.select { |s| s.subscribed_to?(name) }
+          @all_listeners_for[name] ||= find_listeners_for(name)
         end
       end
 
@@ -562,6 +631,28 @@ module ActiveSupport
           end
         end
       end
+
+      private
+        def find_listeners_for(name)
+          @registry[name] + @registry.other_subscribers.select { |s| s.subscribed_to?(name) }
+        end
+
+        # Returns the groups, or an array with everything that #groups_for needs
+        # if there are silenceable subscribers. Names that nobody subscribed to
+        # are cached too, and there can be many of them, so they all share the
+        # same empty groups and are not added to @all_listeners_for.
+        def build_groups_for(listeners)
+          return NO_GROUPS if listeners.empty?
+
+          silenceable, others = listeners.partition(&:silenceable)
+          groups = group_listeners(others)
+          return groups if silenceable.empty?
+
+          silenceable_groups = group_listeners(silenceable)
+          return [groups, silenceable_groups] if silenceable.size > 1
+
+          [groups, silenceable_groups, silenceable.first.delegate, group_listeners(others + silenceable)]
+        end
     end
   end
 end

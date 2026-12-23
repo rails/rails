@@ -267,8 +267,21 @@ module ActiveSupport
       end
 
       def instrument(name, payload = {}, &block)
-        if notifier.listening?(name)
-          instrumenter.instrument(name, payload, &block)
+        notifier = self.notifier
+
+        # Having groups means that someone is listening, so a single lookup is
+        # enough. Subclasses can override `listening?` and `build_handle`, so
+        # these are still called for them, as well as for any other notifier.
+        if notifier.instance_of?(Fanout)
+          groups = notifier.groups_for(name)
+
+          if groups.empty?
+            yield payload if block_given?
+          else
+            instrumenter_for(notifier).instrument_groups(groups, name, payload, &block)
+          end
+        elsif notifier.listening?(name)
+          instrumenter_for(notifier).instrument(name, payload, &block)
         else
           yield payload if block_given?
         end
@@ -343,10 +356,14 @@ module ActiveSupport
       end
 
       def instrumenter
-        registry[notifier] ||= Instrumenter.new(notifier)
+        instrumenter_for(notifier)
       end
 
       private
+        def instrumenter_for(notifier)
+          registry[notifier] ||= Instrumenter.new(notifier)
+        end
+
         def registry
           ActiveSupport::IsolatedExecutionState[:active_support_notifications_registry] ||= {}
         end

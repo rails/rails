@@ -81,17 +81,22 @@ module ActiveSupport
       # and publish it. Without a block, simply send a message via the
       # notifier. Notice that events get sent even if an error occurs in the
       # passed-in block.
-      def instrument(name, payload = {})
-        handle = build_handle(name, payload)
-        handle.start
-        begin
-          yield payload if block_given?
-        rescue Exception => e
-          payload[:exception] = [e.class.name, e.message]
-          payload[:exception_object] = e
-          raise e
-        ensure
-          handle.finish
+      def instrument(name, payload = {}, &block)
+        instrument_handle(build_handle(name, payload), payload, &block)
+      end
+
+      # Same as #instrument, for groups that were already looked up with
+      # Fanout#groups_for.
+      def instrument_groups(groups, name, payload, &block) # :nodoc:
+        if listeners = @notifier.sole_event_object_listeners(groups)
+          # Listeners can modify the payload, so don't let the event duplicate it.
+          event = Event.new(name, nil, nil, @id, nil)
+          event.payload = payload
+
+          @notifier.record_event(event, listeners, &block)
+        else
+          handle = @notifier.build_handle_for_groups(groups, name, @id, payload)
+          instrument_handle(handle, payload, &block)
         end
       end
 
@@ -128,6 +133,19 @@ module ActiveSupport
       end
 
       private
+        def instrument_handle(handle, payload)
+          handle.start
+          begin
+            yield payload if block_given?
+          rescue Exception => e
+            payload[:exception] = [e.class.name, e.message]
+            payload[:exception_object] = e
+            raise e
+          ensure
+            handle.finish
+          end
+        end
+
         def unique_id
           SecureRandom.hex(10)
         end
@@ -184,8 +202,12 @@ module ActiveSupport
       def finish!
         @cpu_time_finish = now_cpu
         @gc_time_finish = now_gc
-        @end = now
+        end_time = now
         @allocation_count_finish = now_allocations
+
+        # Set last, so that an event that has an end is always complete, even if
+        # an asynchronous exception interrupts this method.
+        @end = end_time
       end
 
       # Returns the CPU time (in milliseconds) passed between the call to

@@ -222,6 +222,249 @@ module Notifications
     end
   end
 
+  # Events that only have subscribers taking an `Event` don't use groups.
+  class EventObjectSubscribersTest < TestCase
+    class ListenerError < Exception; end
+
+    def setup
+      super
+      @notifier = ActiveSupport::Notifications.notifier = ActiveSupport::Notifications::Fanout.new
+      @notifier.subscribe("foo") { |event| @events << event }
+      @instrumenter = ActiveSupport::Notifications.instrumenter
+    end
+
+    def test_instrument_calls_the_subscribers_once_the_block_has_run
+      @notifier.subscribe(/foo/) { |event| @named_events << event }
+      payload = { key: :value }
+
+      result = ActiveSupport::Notifications.instrument("foo", payload) do |yielded|
+        assert_same payload, yielded
+        assert_empty @events
+        yielded[:other_key] = :other_value
+        :result
+      end
+
+      assert_equal :result, result
+      assert_equal 1, @events.size
+      assert_same @events.first, @named_events.first
+
+      event = @events.first
+      assert_equal "foo", event.name
+      assert_same payload, event.payload
+      assert_equal({ key: :value, other_key: :other_value }, event.payload)
+      assert_equal @instrumenter.id, event.transaction_id
+      assert_operator event.end, :>=, event.time
+    end
+
+    def test_instrument_without_a_block
+      assert_nil ActiveSupport::Notifications.instrument("foo", key: :value)
+      assert_equal [{ key: :value }], @events.map(&:payload)
+    end
+
+    def test_instrument_when_the_block_raises
+      [StandardError, NotImplementedError, SignalException].each do |error_class|
+        @events.clear
+        error = error_class.new("INT")
+
+        raised = assert_raises(error_class) do
+          ActiveSupport::Notifications.instrument("foo", key: :value) { raise error }
+        end
+
+        assert_same error, raised
+        assert_equal 1, @events.size
+        assert_equal({ key: :value, exception: [error_class.name, error.message], exception_object: error }, @events.first.payload)
+        assert_operator @events.first.end, :>=, @events.first.time
+      end
+    end
+
+    def test_instrument_when_the_block_exits_early
+      assert_equal(:thrown, catch(:done) do
+        ActiveSupport::Notifications.instrument("foo") { throw :done, :thrown }
+      end)
+      assert_equal [:broken], [1].map { ActiveSupport::Notifications.instrument("foo") { break :broken } }
+
+      assert_equal [{}, {}], @events.map(&:payload)
+    end
+
+    def test_instrument_does_not_call_the_subscribers_with_an_unfinished_event
+      event = ActiveSupport::Notifications::Event.new("foo", nil, nil, @instrumenter.id, nil)
+
+      [:start!, :finish!].each do |interrupted|
+        stub_any_instance(ActiveSupport::Notifications::Event, instance: event) do
+          event.stub(interrupted, -> { raise ListenerError }) do
+            assert_raises(ListenerError) { ActiveSupport::Notifications.instrument("foo") { } }
+          end
+        end
+        assert_empty @events
+      end
+    end
+
+    def test_subscribers_are_not_called_when_a_measurement_fails_while_finishing
+      [:now_cpu, :now_gc, :now, :now_allocations].each do |measurement|
+        each_way_to_instrument do |instrument|
+          event = ActiveSupport::Notifications::Event.new("foo", nil, nil, @instrumenter.id, nil)
+          calls = 0
+          fail_on_finish = -> { (calls += 1) == 2 ? raise(ListenerError) : 1 }
+
+          stub_any_instance(ActiveSupport::Notifications::Event, instance: event) do
+            event.stub(measurement, fail_on_finish) do
+              assert_raises(ListenerError, &instrument)
+            end
+          end
+
+          assert_equal 2, calls
+          assert_empty @events, "should not be called when `#{measurement}` fails"
+          assert_nil event.end
+        end
+      end
+    end
+
+    def test_handle_calls_the_subscribers_when_finished
+      payload = { key: :value }
+      handle = @instrumenter.build_handle("foo", payload)
+      handle.start
+      payload[:other_key] = :other_value
+      assert_empty @events
+
+      handle.finish
+      assert_equal 1, @events.size
+      assert_same payload, @events.first.payload
+      assert_equal @instrumenter.id, @events.first.transaction_id
+      assert_operator @events.first.end, :>=, @events.first.time
+    end
+
+    def test_handle_must_be_started_and_finished_exactly_once
+      event_object_handle = @instrumenter.build_handle("foo", {})
+      @notifier.subscribe("foo") { |*args| }
+      mixed_handle = @instrumenter.build_handle("foo", {})
+
+      [event_object_handle, mixed_handle].each do |handle|
+        @events.clear
+
+        assert_invalid_state(:started, :initialized) { handle.finish }
+        assert_invalid_state(:started, :initialized) { handle.finish_with_values("foo", "id", {}) }
+
+        handle.start
+        assert_invalid_state(:initialized, :started) { handle.start }
+        assert_empty @events
+
+        handle.finish
+        assert_invalid_state(:initialized, :finished) { handle.start }
+        assert_invalid_state(:started, :finished) { handle.finish }
+        assert_invalid_state(:started, :finished) { handle.finish_with_values("foo", "id", {}) }
+        assert_equal 1, @events.size
+      end
+    end
+
+    def test_handle_cannot_be_finished_again_after_a_subscriber_raises
+      @notifier.subscribe("foo") { |event| raise ListenerError }
+      handle = @instrumenter.build_handle("foo", {})
+      handle.start
+
+      assert_raises(ListenerError) { handle.finish }
+      assert_invalid_state(:started, :finished) { handle.finish }
+      assert_equal 1, @events.size
+    end
+
+    def test_nested_start_and_finish_use_the_payload_given_to_finish
+      outer, inner = { level: :outer }, { level: :inner }
+
+      @instrumenter.start("foo", { level: :unused })
+      @instrumenter.start("foo", { level: :unused })
+      @instrumenter.finish("foo", inner)
+      @instrumenter.finish_with_state(nil, "foo", outer)
+
+      assert_equal 2, @events.size
+      assert_same inner, @events.first.payload
+      assert_same outer, @events.last.payload
+      assert_operator @events.last.duration, :>=, @events.first.duration
+    end
+
+    def test_all_subscribers_are_called_when_one_raises
+      notifier = ActiveSupport::Notifications.notifier = ActiveSupport::Notifications::Fanout.new
+      notifier.subscribe("foo") { |event| raise ListenerError, "first" }
+      notifier.subscribe("foo") { |event| @events << event }
+
+      each_way_to_instrument do |instrument|
+        error = assert_raises(ListenerError, &instrument)
+        assert_equal "first", error.message
+        assert_equal 1, @events.size
+      end
+    end
+
+    def test_all_subscribers_are_called_when_several_raise
+      notifier = ActiveSupport::Notifications.notifier = ActiveSupport::Notifications::Fanout.new
+      notifier.subscribe("foo") { |event| raise ListenerError, "first" }
+      notifier.subscribe("foo") { |event| raise ListenerError, "second" }
+      notifier.subscribe("foo") { |event| @events << event }
+
+      each_way_to_instrument do |instrument|
+        error = assert_raises(ActiveSupport::Notifications::InstrumentationSubscriberError, &instrument)
+        assert_equal ["first", "second"], error.exceptions.map(&:message)
+        assert_same error.exceptions.first, error.cause
+        assert_equal 1, @events.size
+      end
+    end
+
+    def test_subscriber_errors_are_flattened_when_there_are_other_kinds_of_subscribers
+      notifier = ActiveSupport::Notifications.notifier = ActiveSupport::Notifications::Fanout.new
+      notifier.subscribe("foo") { |event| raise ListenerError, "first" }
+      notifier.subscribe("foo") { |event| raise ListenerError, "second" }
+      notifier.subscribe("foo") { |*args| raise ListenerError, "third" }
+      notifier.subscribe("foo") { |event| @events << event }
+
+      each_way_to_instrument do |instrument|
+        error = assert_raises(ActiveSupport::Notifications::InstrumentationSubscriberError, &instrument)
+        assert_equal ["first", "second", "third"], error.exceptions.map(&:message)
+        assert_equal 1, @events.size
+      end
+    end
+
+    def test_a_subscriber_error_replaces_the_error_from_the_block
+      @notifier.subscribe("foo") { |event| raise ListenerError }
+
+      error = assert_raises(ListenerError) do
+        ActiveSupport::Notifications.instrument("foo") { raise ArgumentError }
+      end
+
+      assert_instance_of ArgumentError, error.cause
+      assert_same error.cause, @events.first.payload[:exception_object]
+    end
+
+    def test_changing_subscribers_while_instrumenting_only_affects_later_events
+      late_events = []
+
+      ActiveSupport::Notifications.instrument("foo", level: :outer) do
+        callback = ->(event) { late_events << event }
+        ActiveSupport::Notifications.subscribed(callback, "foo") do
+          ActiveSupport::Notifications.instrument("foo", level: :inner)
+        end
+        ActiveSupport::Notifications.unsubscribe("foo")
+        ActiveSupport::Notifications.instrument("foo", level: :unsubscribed)
+      end
+
+      assert_equal [:inner, :outer], @events.map { |event| event.payload[:level] }
+      assert_equal [:inner], late_events.map { |event| event.payload[:level] }
+    end
+
+    private
+      def each_way_to_instrument
+        [
+          -> { ActiveSupport::Notifications.instrument("foo") { } },
+          -> { ActiveSupport::Notifications.instrumenter.instrument("foo") { } },
+          -> { ActiveSupport::Notifications.instrumenter.build_handle("foo", {}).tap(&:start).finish },
+        ].each do |instrument|
+          @events.clear
+          yield instrument
+        end
+      end
+
+      def assert_invalid_state(expected, actual, &block)
+        error = assert_raises(ArgumentError, &block)
+        assert_equal "expected state to be #{expected.inspect} but was #{actual.inspect}", error.message
+      end
+  end
+
   class SubscribedTest < TestCase
     def test_subscribed
       name     = "foo"
@@ -612,7 +855,77 @@ module Notifications
       assert_equal({ called: true }, value)
     end
 
+    class SilenceableTagger
+      def initialize(tag, silenced)
+        @tag, @silenced = tag, silenced
+      end
+
+      def call(event)
+        event.payload[@tag] = true
+      end
+
+      def silenced?(name)
+        @silenced
+      end
+    end
+
+    test "record and set silenceable subscriptions" do
+      ActiveSupport::Notifications.subscribe("one.event", SilenceableTagger.new(:active, false))
+      ActiveSupport::Notifications.subscribe("two.event", SilenceableTagger.new(:active, false))
+      ActiveSupport::Notifications.subscribe("two.event", SilenceableTagger.new(:silenced, true))
+
+      value = on_ractor do
+        ["one.event", "two.event"].map do |name|
+          {}.tap { |payload| ActiveSupport::Notifications.instrument(name, payload) }
+        end
+      end
+
+      assert_equal [{ active: true }, { active: true }], value
+    end
+
+    test "instrumenting a block that raises inside a Ractor" do
+      ActiveSupport::Notifications.subscribe("raising.event") { |event| event.payload[:called] = true }
+
+      value = on_ractor do
+        payload = {}
+        begin
+          ActiveSupport::Notifications.instrument("raising.event", payload) { raise "FAIL" }
+        rescue RuntimeError
+          payload.except(:exception_object)
+        end
+      end
+
+      assert_equal({ exception: ["RuntimeError", "FAIL"], called: true }, value)
+    end
+
+    test "using a handle inside a Ractor" do
+      ActiveSupport::Notifications.subscribe("handle.event") { |event| event.payload[:called] = true }
+
+      value = on_ractor do
+        {}.tap do |payload|
+          handle = ActiveSupport::Notifications.instrumenter.build_handle("handle.event", payload)
+          handle.start
+          handle.finish
+        end
+      end
+
+      assert_equal({ called: true }, value)
+    end
+
     if RUBY_VERSION >= "4.0"
+      test "subscribing inside a Ractor does not affect the main Ractor" do
+        value = on_ractor do
+          ActiveSupport::Notifications.subscribe("local.event") { |event| event.payload[:called] = true }
+          {}.tap { |payload| ActiveSupport::Notifications.instrument("local.event", payload) }
+        end
+        assert_equal({ called: true }, value)
+
+        payload = {}
+        ActiveSupport::Notifications.instrument("local.event", payload)
+        assert_empty payload
+        assert_not ActiveSupport::Notifications.notifier.listening?("local.event")
+      end
+
       test "creating a subscription that's not ractor shareable raises an error" do
         outer = []
 
@@ -669,6 +982,204 @@ module Notifications
       end
     end
   end
+
+  class CustomFanoutTest < TestCase
+    class DeafFanout < ActiveSupport::Notifications::Fanout
+      def listening?(name)
+        super && name != "ignored"
+      end
+    end
+
+    class TaggingFanout < ActiveSupport::Notifications::Fanout
+      def build_handle(name, id, payload)
+        super(name, id, payload.merge!(tagged: true))
+      end
+    end
+
+    class FilteringFanout < ActiveSupport::Notifications::Fanout
+      def all_listeners_for(name)
+        super.take(1)
+      end
+    end
+
+    def test_overriding_listening
+      events = subscribe_to(DeafFanout.new)
+
+      assert_equal :result, ActiveSupport::Notifications.instrument("ignored") { :result }
+      assert_empty events
+
+      assert_equal :result, ActiveSupport::Notifications.instrument("foo") { :result }
+      assert_equal ["foo"], events.map(&:name)
+    end
+
+    def test_overriding_build_handle
+      events = subscribe_to(TaggingFanout.new)
+
+      ActiveSupport::Notifications.instrument("foo", key: :value) { }
+      assert_equal [{ key: :value, tagged: true }], events.map(&:payload)
+    end
+
+    def test_overriding_all_listeners_for
+      first_events = subscribe_to(FilteringFanout.new)
+      second_events = []
+      ActiveSupport::Notifications.subscribe { |event| second_events << event }
+
+      ActiveSupport::Notifications.instrument("foo") { }
+      assert_equal ["foo"], first_events.map(&:name)
+      assert_empty second_events
+
+      handle = ActiveSupport::Notifications.instrumenter.build_handle("bar", {})
+      handle.start
+      handle.finish
+      assert_equal ["foo", "bar"], first_events.map(&:name)
+      assert_empty second_events
+    end
+
+    private
+      def subscribe_to(notifier)
+        ActiveSupport::Notifications.notifier = notifier
+        [].tap do |events|
+          ActiveSupport::Notifications.subscribe { |event| events << event }
+        end
+      end
+  end
+
+  class FanoutLockingTest < ActiveSupport::TestCase
+    # Signals when a thread is about to wait for the lock.
+    class SignalingMutex < Mutex
+      attr_reader :waiting
+
+      def initialize
+        super
+        @waiting = Queue.new
+      end
+
+      def synchronize
+        @waiting << true if locked?
+        super
+      end
+    end
+
+    def test_groups_can_be_looked_up_while_subscribing
+      notifier = ActiveSupport::Notifications::Fanout.new
+      notifier.subscribe("foo") { |event| }
+      mutex = SignalingMutex.new
+      notifier.instance_variable_set(:@mutex, mutex)
+
+      # The cache is cleared while holding the lock that protects subscriptions.
+      # Don't clear it until the reader needs that lock too.
+      clearing = Queue.new
+      reader_waited = nil
+      notifier.define_singleton_method(:clear_cache) do |*args|
+        clearing << true
+        reader_waited = mutex.waiting.pop(timeout: 5)
+        super(*args)
+      end
+
+      writer = Thread.new { notifier.subscribe("foo") { |event| } }
+      assert clearing.pop(timeout: 5), "subscribing should clear the cache"
+      reader = Thread.new { notifier.groups_for("foo") }
+
+      assert writer.join(5), "subscribing should not wait for the lookup"
+      assert reader.join(5), "looking up should not wait forever"
+      assert reader_waited, "looking up should wait for the lock"
+      assert_equal 2, reader.value.values.sum(&:size)
+      assert_equal 2, notifier.groups_for("foo").values.sum(&:size)
+    ensure
+      [writer, reader].compact.each(&:kill).each(&:join)
+    end
+
+    def test_subclass_groups_lookup_does_not_cache_stale_listeners_while_subscribing
+      subclass = Class.new(ActiveSupport::Notifications::Fanout)
+      notifier = subclass.new
+      notifier.subscribe("foo") { |event| }
+      assert_equal 1, notifier.all_listeners_for("foo").size
+
+      mutex = SignalingMutex.new
+      notifier.instance_variable_set(:@mutex, mutex)
+
+      # Pause the writer after replacing @registry and before clear_cache.
+      clearing = Queue.new
+      reader_waited = nil
+      notifier.define_singleton_method(:clear_cache) do |*args|
+        clearing << true
+        reader_waited = mutex.waiting.pop(timeout: 5)
+        super(*args)
+      end
+
+      writer = Thread.new { notifier.subscribe("foo") { |event| } }
+      assert clearing.pop(timeout: 5), "subscribing should clear the cache"
+      reader = Thread.new { notifier.groups_for("foo") }
+
+      assert writer.join(5), "subscribing should not wait for the lookup"
+      assert reader.join(5), "looking up should not wait forever"
+      assert reader_waited, "looking up should wait for the lock"
+      assert_equal 2, reader.value.values.sum(&:size)
+      assert_equal 2, notifier.groups_for("foo").values.sum(&:size)
+    ensure
+      [writer, reader].compact.each(&:kill).each(&:join)
+    end
+  end
+
+  class FanoutCacheTest < TestCase
+    def setup
+      super
+      @notifier = ActiveSupport::Notifications.notifier = ActiveSupport::Notifications::Fanout.new
+      @notifier.subscribe("foo") { |event| @events << event }
+      @notifier.subscribe(/^foo/) { |event| @named_events << event }
+    end
+
+    def test_unmatched_names_are_cached_once_without_any_wrapper
+      ActiveSupport::Notifications.instrument("instrument") { }
+      ActiveSupport::Notifications.instrumenter.instrument("instrumenter") { }
+      ActiveSupport::Notifications.instrumenter.build_handle("handle", {})
+
+      assert_empty cache(:@all_listeners_for).keys
+      assert_equal ["handle", "instrument", "instrumenter"], cache(:@groups_for).keys.sort
+      cache(:@groups_for).each_value do |groups|
+        assert_same ActiveSupport::Notifications::Fanout::NO_GROUPS, groups
+      end
+    end
+
+    def test_groups_are_cached_without_any_wrapper_unless_there_are_silenceable_subscribers
+      ActiveSupport::Notifications.instrument("foo") { }
+
+      assert_empty cache(:@all_listeners_for).keys
+      assert_same @notifier.groups_for("foo"), cache(:@groups_for)["foo"]
+    end
+
+    def test_asking_whether_anyone_is_listening_does_not_look_up_the_groups
+      assert_not @notifier.listening?("bar")
+      assert @notifier.listening?("foo")
+
+      assert_equal ["bar", "foo"], cache(:@all_listeners_for).keys.sort
+      assert_empty cache(:@groups_for).keys
+    end
+
+    def test_unmatched_names_can_be_subscribed_to_later
+      ["bar", /^bar/].each do |pattern|
+        @events.clear
+        ActiveSupport::Notifications.instrument("bar") { }
+        assert_not @notifier.listening?("bar")
+
+        subscription = @notifier.subscribe(pattern) { |event| @events << event }
+        ActiveSupport::Notifications.instrument("bar") { }
+        assert @notifier.listening?("bar")
+        assert_equal ["bar"], @events.map(&:name)
+
+        @notifier.unsubscribe(subscription)
+        ActiveSupport::Notifications.instrument("bar") { }
+        assert_not @notifier.listening?("bar")
+        assert_equal ["bar"], @events.map(&:name)
+      end
+    end
+
+    private
+      def cache(name)
+        @notifier.instance_variable_get(name)
+      end
+  end
+
   class SilencedSubscribersTest < TestCase
     class SilenceableSubscriber
       attr_accessor :silenced
@@ -729,6 +1240,56 @@ module Notifications
 
       silenceable.silenced = true
       assert_same silenced_groups, @notifier.groups_for("silence.me")
+    end
+
+    def test_groups_are_frozen_and_not_rebuilt_without_silenceable_subscribers
+      notifier = ActiveSupport::Notifications::Fanout.new
+      assert_empty notifier.groups_for("foo")
+      assert_same notifier.groups_for("foo"), notifier.groups_for("foo")
+
+      notifier.subscribe("foo") { |event| }
+      groups = notifier.groups_for("foo")
+      assert_equal 1, groups.size
+      assert_predicate groups, :frozen?
+      assert_same groups, notifier.groups_for("foo")
+    end
+
+    def test_groups_are_not_rebuilt_when_all_silenceable_subscribers_are_silenced
+      silenceables = Array.new(2) { SilenceableSubscriber.new }
+      silenceables.each { |silenceable| @notifier.subscribe("silence.me", silenceable) }
+
+      silenced_groups = @notifier.groups_for("silence.me")
+      assert_predicate silenced_groups, :frozen?
+      assert_same silenced_groups, @notifier.groups_for("silence.me")
+
+      silenceables.last.silenced = false
+      assert_not_same silenced_groups, @notifier.groups_for("silence.me")
+      ActiveSupport::Notifications.instrument("silence.me")
+      assert_equal [0, 1], silenceables.map { |silenceable| silenceable.events.size }
+
+      silenceables.last.silenced = true
+      assert_same silenced_groups, @notifier.groups_for("silence.me")
+    end
+
+    def test_silencing_is_only_checked_once_per_event
+      [1, 2].each do |count|
+        notifier = ActiveSupport::Notifications.notifier = ActiveSupport::Notifications::Fanout.new
+        checks = 0
+        silenceables = Array.new(count) do
+          SilenceableSubscriber.new.tap do |silenceable|
+            silenceable.define_singleton_method(:silenced?) { |name| checks += 1; super(name) }
+            notifier.subscribe("silence.me", silenceable)
+          end
+        end
+
+        [true, false].each do |silenced|
+          silenceables.each { |silenceable| silenceable.silenced = silenced }
+          checks = 0
+          assert_equal :result, ActiveSupport::Notifications.instrument("silence.me") { :result }
+          assert_equal count, checks
+          assert_equal silenced, silenceables.all? { |silenceable| silenceable.events.empty? }
+        end
+      end
     end
 
     def test_silenceable_subscribers_are_called_after_the_others_of_their_kind
