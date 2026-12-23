@@ -33,16 +33,14 @@
 # end
 # ```
 #
-# WARNING: Responses are publicly cacheable by default. You must set `public_cache`
-# to `false` so that CDNs do not cache authorized files.
+# WARNING: Responses are publicly cacheable by default. Define a private `publicly_cacheable?` method that
+# returns `false` for the files that caches must not store.
 class ActiveStorage::Representations::ProxyController < ActiveStorage::Representations::BaseController
   include ActiveStorage::Streaming
   include ActiveStorage::DisableSession
 
-  class_attribute :public_cache, default: true
-
   def show
-    http_cache_forever public: public_cache do
+    cache_blob_forever do
       send_blob_stream @representation, disposition: params[:disposition]
     end
   end

@@ -33,20 +33,19 @@
 # end
 # ```
 #
-# WARNING: Responses are publicly cacheable by default. You must set `public_cache`
-# to `false` so that CDNs do not cache authorized files.
+# WARNING: Responses are publicly cacheable by default. Define a private `publicly_cacheable?` method that
+# returns `false` for the files that caches must not store.
 class ActiveStorage::Blobs::ProxyController < ActiveStorage::BaseController
   include ActiveStorage::SetBlob
   include ActiveStorage::Streaming
   include ActiveStorage::DisableSession
 
-  class_attribute :public_cache, default: true
-
   def show
     if request.headers["Range"].present?
+      no_store unless publicly_cacheable?
       send_blob_byte_range_data @blob, request.headers["Range"]
     else
-      http_cache_forever public: public_cache, last_modified: @blob.created_at do
+      cache_blob_forever last_modified: @blob.created_at do
         response.headers["Accept-Ranges"] = "bytes"
         response.headers["Content-Length"] = @blob.byte_size.to_s
 

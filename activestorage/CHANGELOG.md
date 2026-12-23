@@ -2,10 +2,13 @@
     own logic such as authentication or authorization.
 
     ```ruby
-    ActiveSupport.on_load(:active_storage_blobs_proxy_controller) do
-      include BlobAuthorization
+    ActiveSupport.on_load(:active_storage_direct_uploads_controller) do
+      rate_limit to: 10, within: 1.minute
     end
     ```
+
+    The proxy controllers send `Cache-Control: no-store` for a file when their
+    new private method `publicly_cacheable?` returns `false`.
 
     *Shouichi Kamiya*
 
