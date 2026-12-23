@@ -905,6 +905,8 @@ module ActiveRecord
           end
 
           def test_query_cache_serves_queries_with_binds
+            skip unless ActiveRecord::Base.lease_connection.prepared_statements
+
             sql = "SELECT COUNT(*) + 10 FROM #{widgets_table} WHERE price = #{bind_placeholder(1)}".freeze
 
             counts, cache_sizes = on_ractor(sql) do |query|
