@@ -1,3 +1,25 @@
+*   Render `crossorigin: true` and `download: true` with an empty value, and
+    omit the attributes for `false`, in the tag helpers.
+
+    `download: true` used to suggest "true" as the filename, `download: false`
+    still made the link a download, and `crossorigin: false` still made a CORS
+    request. Strings and symbols render as is.
+
+    ```ruby
+    link_to "Report", "/report.pdf", download: true
+    # Before: <a download="true" href="/report.pdf">Report</a>
+    # After:  <a download="" href="/report.pdf">Report</a>
+
+    image_tag "/logo.png", crossorigin: false
+    # Before: <img crossorigin="false" src="/logo.png" />
+    # After:  <img src="/logo.png" />
+    ```
+
+    `stylesheet_link_tag` and `javascript_include_tag` also leave
+    `crossorigin` out of the preload `Link` header for `false`.
+
+    *Rafael Mendonça França*
+
 *   Render `popover: true` as `popover=""` and omit the attribute for `false`
     in the tag helpers.
 

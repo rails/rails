@@ -742,6 +742,15 @@ class AssetTagHelperTest < ActionView::TestCase
     end
   end
 
+  def test_should_omit_cross_origin_from_tags_and_preload_links_when_false
+    with_preload_links_header do
+      assert_dom_equal %(<link rel="stylesheet" href="http://example.com/style.css" />), stylesheet_link_tag("http://example.com/style.css", crossorigin: false)
+      assert_dom_equal %(<script src="http://example.com/all.js"></script>), javascript_include_tag("http://example.com/all.js", crossorigin: false)
+      expected = "<http://example.com/style.css>; rel=preload; as=style; nopush,<http://example.com/all.js>; rel=preload; as=script; nopush"
+      assert_equal expected, @response.headers["link"]
+    end
+  end
+
   def test_should_set_preload_links_with_rel_modulepreload
     with_preload_links_header do
       javascript_include_tag("http://example.com/all.js", type: "module")

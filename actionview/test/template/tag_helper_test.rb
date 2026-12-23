@@ -191,6 +191,23 @@ class TagHelperTest < ActionView::TestCase
     assert_equal "", tag.attributes(popover: false).to_s
   end
 
+  def test_tag_builder_options_crossorigin
+    assert_equal '<img crossorigin="">', tag.img(crossorigin: true)
+    assert_equal "<img>", tag.img(crossorigin: false)
+    assert_equal "<img>", tag.img(crossorigin: nil)
+    assert_equal '<img crossorigin="use-credentials">', tag.img(crossorigin: "use-credentials")
+    assert_equal '<img crossorigin="anonymous">', tag.img(crossorigin: :anonymous)
+    assert_equal '<video crossorigin=""></video>', content_tag(:video, nil, "crossorigin" => true)
+  end
+
+  def test_tag_builder_options_download
+    assert_equal '<a download="">Report</a>', tag.a("Report", download: true)
+    assert_equal "<a>Report</a>", tag.a("Report", download: false)
+    assert_equal "<a>Report</a>", tag.a("Report", download: nil)
+    assert_equal '<a download="report.pdf">Report</a>', tag.a("Report", download: "report.pdf")
+    assert_equal '<a download="">Report</a>', content_tag(:a, "Report", "download" => true)
+  end
+
   def test_tag_builder_with_options_builds_p_elements
     html = tag.with_options(id: "with-options") { |t| t.p("content") }
 
