@@ -1558,6 +1558,42 @@ When converting an existing application to use `public: true`, make sure to
 update every individual file in the bucket to be publicly-readable before
 switching over.
 
+### Storing Files Under a Prefix
+
+By default, a service stores files at the top level of its bucket, or of its
+`root` directory for the `Disk` service. Set `prefix` to store them under a path
+instead, for example to share one bucket between several applications or
+environments:
+
+```yaml
+amazon:
+  service: S3
+  # ...
+  bucket: your_own_bucket
+  prefix: <%= Rails.env %>/uploads
+```
+
+The `Disk`, `S3`, and `GCS` services accept `prefix`. A `Mirror` service doesn't:
+set it on the services it mirrors. To keep the files of one attachment under
+their own prefix, declare a service with that prefix and pass its name to the
+attachment's `service:` option.
+
+Blob keys don't include the prefix: the service adds it whenever it reads,
+writes, or deletes a file, and when it generates URLs. If your application
+builds URLs from `blob.key` itself, for example to serve files through a CDN,
+add the prefix too: the file is stored at `blob.service.prefix`, a slash, and
+`blob.key`.
+
+Changing the prefix of a service changes where it looks for every existing
+file. Before adding or changing the prefix of a service that already stores
+files, either move the files, or declare a new service with the prefix and make
+it the default. Each blob records the name of the service it was uploaded to,
+so existing blobs keep using the old service while new ones go to the new
+service. To move the existing files under the prefix, follow the steps for
+migrating between services in [Mirror Service](#mirror-service): keep the
+existing service as the primary and mirror to a new service that has the
+prefix.
+
 ### Implementing Other Cloud Services
 
 If you need to support a cloud service other than the ones covered above, you

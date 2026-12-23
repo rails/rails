@@ -12,10 +12,11 @@ module ActiveStorage
   class Service::DiskService < Service
     attr_accessor :root
 
-    #: (root: String | Pathname, ?public: boolish, **untyped) -> void
-    def initialize(root:, public: false, **options)
+    #: (root: String | Pathname, ?public: boolish, ?prefix: (String | Symbol | Pathname)?, **untyped) -> void
+    def initialize(root:, public: false, prefix: nil, **options)
       @root = root
       @public = public
+      self.prefix = prefix
     end
 
     def upload(key, io, checksum: nil, **)
@@ -129,7 +130,7 @@ module ActiveStorage
       end
 
       begin
-        path = File.expand_path(File.join(root, folder_for(key), key))
+        path = File.expand_path(File.join(root, *prefix, folder_for(key), key))
       rescue ArgumentError
         # ArgumentError catches null bytes
         raise ActiveStorage::InvalidKeyError, "key is an invalid string"

@@ -14,8 +14,9 @@ module ActiveStorage
     class MetadataServerError < ActiveStorage::Error; end
     class MetadataServerNotFoundError < ActiveStorage::Error; end
 
-    def initialize(public: false, **config)
+    def initialize(public: false, prefix: nil, **config)
       @public = public
+      self.prefix = prefix
       @config = config
     end
 
@@ -26,7 +27,7 @@ module ActiveStorage
         # binary and attachment when the file's content type requires it. The only way to force them is to
         # store them as object's metadata.
         content_disposition = content_disposition_with(type: disposition, filename: filename) if disposition && filename
-        bucket.create_file(io, key, md5: checksum, cache_control: @config[:cache_control], content_type: content_type, content_disposition: content_disposition, metadata: custom_metadata)
+        bucket.create_file(io, prefixed_key(key), md5: checksum, cache_control: @config[:cache_control], content_type: content_type, content_disposition: content_disposition, metadata: custom_metadata)
       rescue Google::Cloud::InvalidArgumentError
         raise ActiveStorage::IntegrityError
       end
@@ -64,7 +65,7 @@ module ActiveStorage
 
     def delete_prefixed(prefix)
       instrument :delete_prefixed, prefix: prefix do
-        bucket.files(prefix: prefix).all do |file|
+        bucket.files(prefix: prefixed_key(prefix)).all do |file|
           file.delete
         rescue Google::Cloud::NotFoundError
           # Ignore concurrently-deleted files
@@ -97,7 +98,7 @@ module ActiveStorage
           args[:signer] = signer
         end
 
-        generated_url = bucket.signed_url(key, **args)
+        generated_url = bucket.signed_url(prefixed_key(key), **args)
 
         payload[:url] = generated_url
 
@@ -117,7 +118,7 @@ module ActiveStorage
     end
 
     def compose(source_keys, destination_key, filename: nil, content_type: nil, disposition: nil, custom_metadata: {})
-      bucket.compose(source_keys, destination_key).update do |file|
+      bucket.compose(source_keys.map { |source_key| prefixed_key(source_key) }, prefixed_key(destination_key)).update do |file|
         file.content_type = content_type
         file.content_disposition = content_disposition_with(type: disposition, filename: filename) if disposition && filename
         file.metadata = custom_metadata
@@ -172,7 +173,7 @@ module ActiveStorage
       end
 
       def file_for(key, skip_lookup: true)
-        bucket.file(key, skip_lookup: skip_lookup)
+        bucket.file(prefixed_key(key), skip_lookup: skip_lookup)
       end
 
       def update_metadata_for(key, content_type:, disposition: nil, filename: nil, custom_metadata: {})
