@@ -4243,6 +4243,16 @@ of use cases. If you need multiple byte range support, you can increase that set
 | --------------------- | -------------------- |
 | (original)            | `1`                  |
 
+#### `config.active_storage.streaming_chunk_max_size`
+
+Defines the maximum number of bytes a byte range request may ask for, summed
+across all of its ranges. A request that asks for more is answered with
+`416 Range Not Satisfiable`.
+
+The requested ranges are loaded into memory before they are sent, so this
+setting limits how much memory a single request can use. The default value is
+`100.megabytes`.
+
 ### Configuring Action Text
 
 #### `config.action_text.attachment_tag_name`
