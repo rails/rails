@@ -1,3 +1,20 @@
+*   Filter the query string in `ActionDispatch::Request#filtered_env`.
+
+    `filtered_env` filtered the entries of the env by their name, so the entries
+    that hold the query string kept the values of filtered GET parameters. Now
+    `QUERY_STRING`, `rack.request.query_string`, and the query string of
+    `REQUEST_URI` and `ORIGINAL_FULLPATH` are filtered like `filtered_path`:
+
+    ```ruby
+    # config.filter_parameters = [:passcode]
+    # GET /accounts?passcode=4521&page=2
+    request.filtered_env["QUERY_STRING"]
+    # Before: "passcode=4521&page=2"
+    # After:  "passcode=[FILTERED]&page=2"
+    ```
+
+    *Gannon McGibbon*
+
 *   Escape proc and hash defaults of `_html` translations in controllers and mailers.
 
     When a key ends in `_html` or is named `html`, `translate` returns `html_safe`

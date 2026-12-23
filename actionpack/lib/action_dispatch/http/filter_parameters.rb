@@ -19,6 +19,8 @@ module ActionDispatch
     module FilterParameters
       # :stopdoc:
       ENV_MATCH = [/RAW_POST_DATA/, "rack.request.form_vars", "rack.request.form_pairs"].freeze
+      ENV_QUERY_STRINGS = ["QUERY_STRING", "rack.request.query_string"].freeze
+      ENV_REQUEST_TARGETS = ["REQUEST_URI", "ORIGINAL_FULLPATH"].freeze
       NULL_PARAM_FILTER = ActiveSupport::ParameterFilter.new
       NULL_ENV_FILTER   = ActiveSupport::ParameterFilter.new ENV_MATCH
 
@@ -86,7 +88,7 @@ module ActionDispatch
       #
       #: () -> Hash[String, top]
       def filtered_env
-        @filtered_env ||= env_filter.filter(@env)
+        @filtered_env ||= filter_env_query_strings(env_filter.filter(@env))
       end
 
       # Reconstructs a path with all sensitive GET parameters replaced.
@@ -118,6 +120,21 @@ module ActionDispatch
 
       def parameter_filter_for(filters) # :doc:
         FilterParameters.parameter_filter_for(filters)
+      end
+
+      def filter_env_query_strings(env)
+        ENV_QUERY_STRINGS.each do |key|
+          env[key] = FilterParameters.filter_query_string(env[key], parameter_filter) if env[key]
+        end
+
+        ENV_REQUEST_TARGETS.each do |key|
+          next unless env[key]
+
+          path, separator, query = env[key].partition("?")
+          env[key] = path + separator + FilterParameters.filter_query_string(query, parameter_filter)
+        end
+
+        env
       end
 
       def filtered_query_string # :doc:

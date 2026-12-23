@@ -1752,6 +1752,24 @@ class RequestParameterFilter < BaseRequestTest
     assert_equal "[FILTERED]", request.filtered_env["rack.request.form_pairs"]
   end
 
+  test "filtered_env filters the query string" do
+    request = stub_request(
+      "QUERY_STRING" => "passcode=4521&page=2",
+      "rack.request.query_string" => "passcode=4521&page=2",
+      "REQUEST_URI" => "/accounts?passcode=4521&page=2",
+      "ORIGINAL_FULLPATH" => "/accounts?passcode=4521&page=2",
+      "action_dispatch.parameter_filter" => [:passcode]
+    )
+
+    filtered_env = request.filtered_env
+
+    assert_equal "passcode=[FILTERED]&page=2", filtered_env["QUERY_STRING"]
+    assert_equal "passcode=[FILTERED]&page=2", filtered_env["rack.request.query_string"]
+    assert_equal "/accounts?passcode=[FILTERED]&page=2", filtered_env["REQUEST_URI"]
+    assert_equal "/accounts?passcode=[FILTERED]&page=2", filtered_env["ORIGINAL_FULLPATH"]
+    assert_equal "passcode=4521&page=2", request.query_string
+  end
+
   test "filtered_path returns path with filtered query string" do
     %w(; &).each do |sep|
       request = stub_request(
