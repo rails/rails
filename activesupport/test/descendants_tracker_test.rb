@@ -81,6 +81,12 @@ class DescendantsTrackerTest < ActiveSupport::TestCase
     assert_equal_sets [Grandchild2], Child1.descendants
   end
 
+  test ".clear(classes) deletes the descendants of the given classes" do
+    ActiveSupport::DescendantsTracker.clear(Set[Child1])
+
+    assert_equal_sets [Child2], Parent.descendants
+  end
+
   private
     def assert_equal_sets(expected, actual)
       assert_equal Set.new(expected), Set.new(actual)

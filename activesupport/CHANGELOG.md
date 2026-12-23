@@ -1,3 +1,13 @@
+*   Make `Class#descendants` faster on Ruby 4.1+ by using the native `Module#descendants`.
+
+    It is about 4 to 6 times faster for classes with 10 to 100 descendants, and
+    allocates a single array instead of several per class.
+
+    Overriding `subclasses` or `descendants` in a class no longer changes the
+    `descendants` of its ancestors.
+
+    *Yasuo Honda*
+
 *   Add `ActiveSupport::Cache::Store#increment_multi` and `#decrement_multi`.
 
     They take a hash of names to amounts and return a hash of names to the
