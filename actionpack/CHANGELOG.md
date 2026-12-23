@@ -1,3 +1,9 @@
+*   Include `has_and_belongs_to_many` `*_ids` attributes in `wrap_parameters`.
+
+    Fixes #32803.
+
+    *Bindles*
+
 *   Parse JSON and other formatted request bodies when the server supplies neither `Content-Length` nor `Transfer-Encoding`.
 
     Previously, `request.raw_post` and the parsed parameters could be empty for streamed requests, including HTTP/2 requests on Falcon.
