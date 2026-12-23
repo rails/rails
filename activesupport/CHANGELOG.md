@@ -1,3 +1,7 @@
+*   Remove deprecated `ActiveSupport::Concurrency::LoadInterlockAwareMonitor`.
+
+    *Rafael Mendonça França*
+
 *   Remove deprecated `ActiveSupport::Dependencies::Interlock#loading`.
 
     *Rafael Mendonça França*
