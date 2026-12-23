@@ -1,3 +1,17 @@
+*   Fix `foreign_key_exists?` and `remove_foreign_key` on PostgreSQL when the
+    target table is schema qualified and its schema is on the `search_path`.
+
+    Previously, rolling back this migration raised `ArgumentError` when `test`
+    was on the `search_path`:
+
+    ```ruby
+    add_reference :orders, :user, foreign_key: { to_table: "test.users" }
+    ```
+
+    Fixes #52888.
+
+    *Tobias Egli*
+
 *   Fix the first query after a column is added or removed raising with `mysql2`
     prepared statements.
 
