@@ -219,6 +219,8 @@ Please refer to the [Changelog][active-support] for detailed changes.
 
 ### Removals
 
+*   Remove deprecated `ActiveSupport::Dependencies::Interlock#loading`.
+
 *   Remove deprecated `ActiveSupport::Dependencies.load_interlock`.
 
 *   Remove deprecated `ActiveSupport::Configurable`.

@@ -1,3 +1,7 @@
+*   Remove deprecated `ActiveSupport::Dependencies::Interlock#loading`.
+
+    *Rafael Mendonça França*
+
 *   Remove deprecated `ActiveSupport::Dependencies.load_interlock`.
 
     *Rafael Mendonça França*
