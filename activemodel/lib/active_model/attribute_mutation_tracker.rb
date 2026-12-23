@@ -12,22 +12,22 @@ module ActiveModel
     end
 
     def changed_attribute_names
-      attr_names.select { |attr_name| changed?(attr_name) }
+      if attributes_find_changes? && @forced_changes.blank?
+        attributes.changed_attribute_names
+      else
+        attr_names.select { |attr_name| changed?(attr_name) }
+      end
     end
 
     def changed_values
-      attr_names.each_with_object(ActiveSupport::HashWithIndifferentAccess.new) do |attr_name, result|
-        if changed?(attr_name)
-          result.store(attr_name, original_value(attr_name), convert_value: false)
-        end
+      changed_attribute_names.each_with_object(ActiveSupport::HashWithIndifferentAccess.new) do |attr_name, result|
+        result.store(attr_name, original_value(attr_name), convert_value: false)
       end
     end
 
     def changes
-      attr_names.each_with_object(ActiveSupport::HashWithIndifferentAccess.new) do |attr_name, result|
-        if change = change_to_attribute(attr_name)
-          result.store(attr_name, change, convert_value: false)
-        end
+      changed_attribute_names.each_with_object(ActiveSupport::HashWithIndifferentAccess.new) do |attr_name, result|
+        result.store(attr_name, change_to_attribute(attr_name), convert_value: false)
       end
     end
 
@@ -38,9 +38,11 @@ module ActiveModel
     end
 
     def any_changes?
-      return false if !@forced_changes && attributes_unchanged_since_load?
-
-      attr_names.any? { |attr| changed?(attr) }
+      if attributes_find_changes? && @forced_changes.blank?
+        attributes.any_changed?
+      else
+        attr_names.any? { |attr| changed?(attr) }
+      end
     end
 
     def changed?(attr_name, from: OPTION_NOT_GIVEN, to: OPTION_NOT_GIVEN)
@@ -77,13 +79,20 @@ module ActiveModel
         attributes.keys
       end
 
-      def attributes_unchanged_since_load?
-        # Standalone dirty models can keep their attributes in a plain Hash.
-        attributes.respond_to?(:unchanged_since_load?) && attributes.unchanged_since_load?
+      # Whether the attributes are a LazyIndexedAttributeSet, which finds its
+      # changes without building an Attribute for each value.
+      def attributes_find_changes?
+        attributes.respond_to?(:changed_attribute_names)
       end
 
       def attribute_changed?(attr_name)
-        @forced_changes&.include?(attr_name) || !!attributes[attr_name].changed?
+        return true if @forced_changes&.include?(attr_name)
+
+        if LazyIndexedAttributeSet === attributes
+          !!attributes.attribute_changed?(attr_name)
+        else
+          !!attributes[attr_name].changed?
+        end
       end
 
       def fetch_value(attr_name)
@@ -99,6 +108,10 @@ module ActiveModel
     def initialize(attributes)
       super
       @finalized_changes = nil
+    end
+
+    def changed_attribute_names
+      forced_changes.keys
     end
 
     def any_changes?

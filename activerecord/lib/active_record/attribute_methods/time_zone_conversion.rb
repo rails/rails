@@ -15,12 +15,18 @@ module ActiveRecord
           converter.instance_of?(TimeZoneConverter) && subtype.frozen? ? converter.freeze : converter
         end
 
+        def initialize(subtype)
+          super
+          # Read on every conversion, and PostgreSQL's types work theirs out.
+          @keeps_date = subtype.type != :time
+        end
+
         def subtype
           __getobj__
         end
 
         def deserialize(value)
-          convert_time_to_time_zone(super)
+          convert_time_to_time_zone(__getobj__.deserialize(value))
         end
 
         def cast(value)
@@ -53,7 +59,10 @@ module ActiveRecord
           def convert_time_to_time_zone(value)
             return if value.nil?
 
-            if value.acts_like?(:time)
+            if value.instance_of?(::Time) && @keeps_date && (zone = ::Time.zone)
+              # The same as below, without the checks for other values.
+              ::ActiveSupport::TimeWithZone.new(value.utc? ? value : value.getutc, zone)
+            elsif value.acts_like?(:time)
               converted = value.in_time_zone
               if type == :time && converted
                 converted = converted.change(year: 2000, month: 1, day: 1)

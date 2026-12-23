@@ -51,10 +51,13 @@ module ActiveModel
           end
         end
 
-        ISO_DATE = /\A(\d{4})-(\d\d)-(\d\d)\z/
+        ISO_DATE = /\A\d{4}-\d\d-\d\d\z/
         def fast_string_to_date(string)
-          if string =~ ISO_DATE
-            new_date $1.to_i, $2.to_i, $3.to_i
+          if ISO_DATE.match?(string)
+            # Two digits as bytes are 11 * 48 more than their value.
+            month = string.getbyte(5) * 10 + string.getbyte(6) - 528
+            day   = string.getbyte(8) * 10 + string.getbyte(9) - 528
+            new_date string.to_i, month, day
           end
         end
 

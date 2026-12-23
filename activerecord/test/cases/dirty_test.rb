@@ -685,6 +685,24 @@ class DirtyTest < ActiveRecord::TestCase
     assert_not_predicate pirate, :changed?
   end
 
+  test "in place mutation detection on a loaded record" do
+    pirate = Pirate.find(Pirate.create!(catchphrase: "arrrr").id)
+    assert_not_predicate pirate, :changed?
+
+    pirate.catchphrase << " matey!"
+
+    assert_predicate pirate, :changed?
+    assert_predicate pirate, :has_changes_to_save?
+    assert_equal ["catchphrase"], pirate.changed
+    assert_equal ["catchphrase"], pirate.changed_attribute_names_to_save
+
+    pirate.save!
+
+    assert_not_predicate pirate, :changed?
+    assert_equal ["arrrr", "arrrr matey!"], pirate.saved_change_to_catchphrase
+    assert_equal "arrrr matey!", pirate.reload.catchphrase
+  end
+
   test "in place mutation for binary" do
     klass = Class.new(ActiveRecord::Base) do
       self.table_name = :binaries
@@ -1051,6 +1069,15 @@ class DirtyTest < ActiveRecord::TestCase
     assert_equal({ "catchphrase" => ["arrr", "arrr!"], "parrot_id" => [nil, nil] }, copy.changes)
     copy.clear_attribute_changes(["parrot_id"])
     assert_equal ["catchphrase"], copy.changed_attribute_names_to_save
+  end
+
+  test "a frozen record can be checked for changes" do
+    pirate = Pirate.find(Pirate.create!(catchphrase: "arrr").id).freeze
+
+    assert_not_predicate pirate, :changed?
+    assert_empty pirate.changes
+    pirate.catchphrase << "!"
+    assert_equal ["catchphrase"], pirate.changed
   end
 
   test "accessed_fields tracks nil attributes read after a dirty check or save" do

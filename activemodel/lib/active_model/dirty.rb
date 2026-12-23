@@ -276,7 +276,7 @@ module ActiveModel
       # person.name_change # => nil
       # ```
 
-      attribute_method_suffix "_previously_changed?", "_changed?", parameters: "**options"
+      attribute_method_suffix "_previously_changed?", "_changed?", parameters: "**"
       attribute_method_suffix "_change", "_will_change!", "_was", parameters: false
       attribute_method_suffix "_previous_change", "_previously_was", parameters: false
       attribute_method_affix prefix: "restore_", suffix: "!", parameters: false
@@ -347,9 +347,9 @@ module ActiveModel
     # Dispatch target for {*_changed?}[rdoc-ref:#*_changed?] attribute methods.
     #
     #: (String | Symbol, **untyped) -> bool
-    def attribute_changed?(attr_name, **options)
+    def attribute_changed?(attr_name, **)
       attr_name = attr_name.name if attr_name.is_a?(Symbol)
-      mutations_from_database.changed?(attr_name.to_s, **options)
+      mutations_from_database.changed?(attr_name.to_s, **)
     end
 
     # Dispatch target for {*_was}[rdoc-ref:#*_was] attribute methods.
@@ -361,9 +361,9 @@ module ActiveModel
     # Dispatch target for {*_previously_changed?}[rdoc-ref:#*_previously_changed?] attribute methods.
     #
     #: (String | Symbol, **untyped) -> bool
-    def attribute_previously_changed?(attr_name, **options)
+    def attribute_previously_changed?(attr_name, **)
       attr_name = attr_name.name if attr_name.is_a?(Symbol)
-      mutations_before_last_save.changed?(attr_name.to_s, **options)
+      mutations_before_last_save.changed?(attr_name.to_s, **)
     end
 
     # Dispatch target for {*_previously_was}[rdoc-ref:#*_previously_was] attribute methods.
@@ -455,7 +455,7 @@ module ActiveModel
       end
 
       def forget_attribute_assignments
-        @attributes = @attributes.map(&:forgetting_assignment) if defined?(@attributes)
+        @attributes = @attributes.forgetting_assignments if defined?(@attributes)
       end
 
       def mutations_before_last_save

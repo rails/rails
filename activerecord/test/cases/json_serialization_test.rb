@@ -189,6 +189,13 @@ class DatabaseConnectedJsonEncodingTest < ActiveRecord::TestCase
     @mary = authors(:mary)
   end
 
+  def test_serializes_a_selected_type_column_that_is_not_the_inheritance_column
+    author = Author.select(:id, "'novelist' AS type").find(1)
+
+    assert_equal({ "id" => 1, "type" => "novelist" }, author.serializable_hash)
+    assert_equal({ "type" => "novelist" }, author.serializable_hash(except: :id))
+  end
+
   def test_includes_uses_association_name
     json = @david.to_json(include: :posts)
 

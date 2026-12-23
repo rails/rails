@@ -25,7 +25,7 @@ module ActiveModel
       tracker = AttributeMutationTracker.new(set)
 
       2.times { assert_not_predicate tracker, :any_changes? }
-      assert_empty set.instance_variable_get(:@attributes).compact
+      assert_empty Array(set.instance_variable_get(:@attributes)).compact
 
       assert_nil set.fetch_value("b")
       assert_equal ["b"], set.accessed

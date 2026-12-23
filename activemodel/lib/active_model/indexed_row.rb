@@ -2,8 +2,9 @@
 
 module ActiveModel
   class IndexedRow # :nodoc:
+    # Fills the slots of a row that have no value. Attribute reads check
+    # for it directly rather than calling #key_at?.
     UNSET = Module.new.freeze
-    private_constant :UNSET
 
     class << self
       # A row of +size+ slots that are all unset, to be filled in by position.
@@ -336,6 +337,11 @@ module ActiveModel
       #: () -> Array[String]
       def keys
         @indexes.keys + @extra.keys
+      end
+
+      #: () -> Array[Integer]
+      def values
+        @indexes.values + @extra.values
       end
 
       #: () ?{ (Integer) -> void } -> (self | Enumerator[Integer, self])

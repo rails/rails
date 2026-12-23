@@ -37,7 +37,9 @@ module ActiveModel
       private
         def cast_value(value)
           case value
-          when ::String then ::String.new(value)
+          # Copying a plain String with #dup is faster than with String.new.
+          # Subclasses (like SafeBuffer) are still copied as plain Strings.
+          when ::String then value.instance_of?(::String) ? value.dup : ::String.new(value)
           when true then @true
           when false then @false
           else value.to_s

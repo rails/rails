@@ -57,12 +57,12 @@ module ActiveRecord
         class_attribute :partial_inserts, instance_writer: false, default: true
 
         # Attribute methods for "changed in last call to save?"
-        attribute_method_affix(prefix: "saved_change_to_", suffix: "?", parameters: "**options")
+        attribute_method_affix(prefix: "saved_change_to_", suffix: "?", parameters: "**")
         attribute_method_prefix("saved_change_to_", parameters: false)
         attribute_method_suffix("_before_last_save", parameters: false)
 
         # Attribute methods for "will change if I call save?"
-        attribute_method_affix(prefix: "will_save_change_to_", suffix: "?", parameters: "**options")
+        attribute_method_affix(prefix: "will_save_change_to_", suffix: "?", parameters: "**")
         attribute_method_suffix("_change_to_be_saved", "_in_database", parameters: false)
       end
 
@@ -92,9 +92,9 @@ module ActiveRecord
       # changed to the given value.
       #
       #: (String | Symbol, **untyped) -> bool
-      def saved_change_to_attribute?(attr_name, **options)
+      def saved_change_to_attribute?(attr_name, **)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
-        mutations_before_last_save.changed?(attr_name.to_s, **options)
+        mutations_before_last_save.changed?(attr_name.to_s, **)
       end
 
       # Returns the change to an attribute during the last save. If the
@@ -151,9 +151,9 @@ module ActiveRecord
       # changed to the given value.
       #
       #: (String | Symbol, **untyped) -> bool
-      def will_save_change_to_attribute?(attr_name, **options)
+      def will_save_change_to_attribute?(attr_name, **)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
-        mutations_from_database.changed?(attr_name.to_s, **options)
+        mutations_from_database.changed?(attr_name.to_s, **)
       end
 
       # Returns the change to an attribute that will be persisted during the

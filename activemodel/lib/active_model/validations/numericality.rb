@@ -20,6 +20,11 @@ module ActiveModel
 
       HEXADECIMAL_REGEX = /\A[+-]?0[xX]/
 
+      def initialize(options)
+        super
+        @checks = self.options.slice(*RESERVED_OPTIONS).freeze
+      end
+
       def check_validity!
         options.slice(*COMPARE_CHECKS.keys).each do |option, value|
           unless value.is_a?(Numeric) || value.is_a?(Proc) || value.is_a?(Symbol)
@@ -49,7 +54,7 @@ module ActiveModel
 
         value = parse_as_number(value, decimal_type)
 
-        options.slice(*RESERVED_OPTIONS).each do |option, option_value|
+        @checks.each do |option, option_value|
           if NUMBER_CHECKS.include?(option)
             unless value.finite? && value.to_i.public_send(NUMBER_CHECKS[option])
               record.errors.add(attr_name, option, **filtered_options(value))
@@ -73,7 +78,8 @@ module ActiveModel
 
     private
       def decimal_type_for(record, attr_name)
-        type = record.class.try(:type_for_attribute, attr_name)
+        klass = record.class
+        type = klass.type_for_attribute(attr_name) if klass.respond_to?(:type_for_attribute)
         type if type&.type == :decimal || type&.scale
       end
 
