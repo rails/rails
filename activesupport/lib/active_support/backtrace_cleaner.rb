@@ -177,6 +177,8 @@ module ActiveSupport
     # Removes all silencers, but leaves in the filters. Useful if your
     # context of debugging suddenly expands as you suspect a bug in one of
     # the libraries you use.
+    #
+    #: () -> void
     def remove_silencers!
       @silencers = []
     end
@@ -184,6 +186,8 @@ module ActiveSupport
     # Removes all filters, but leaves in the silencers. Useful if you suddenly
     # need to see entire filepaths in the backtrace that you had already
     # filtered out.
+    #
+    #: () -> void
     def remove_filters!
       @filters = []
     end

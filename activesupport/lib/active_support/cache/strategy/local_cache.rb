@@ -77,11 +77,15 @@ module ActiveSupport
         end
 
         # Set a new local cache.
+        #
+        #: () -> void
         def new_local_cache
           LocalCacheRegistry.set_cache_for(local_cache_key, LocalStore.new)
         end
 
         # Unset the current local cache.
+        #
+        #: () -> void
         def unset_local_cache
           LocalCacheRegistry.set_cache_for(local_cache_key, nil)
         end

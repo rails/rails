@@ -251,6 +251,8 @@ module ActionDispatch
     # converted to a GET, or if a _method parameter was used to determine the method
     # the application should use), this method returns the overridden value, not the
     # original.
+    #
+    #: () -> String
     def request_method
       @request_method ||= check_method(super)
     end
@@ -259,6 +261,8 @@ module ActionDispatch
     # format as `bin/rails routes`:
     #
     #     request.route_uri_pattern # => "/posts/:id(.:format)"
+    #
+    #: () -> String?
     def route_uri_pattern
       unless pattern = get_header("action_dispatch.route_uri_pattern")
         route = get_header("action_dispatch.route")
@@ -308,6 +312,8 @@ module ActionDispatch
     end
 
     # Returns a symbol form of the #request_method.
+    #
+    #: () -> Symbol
     def request_method_symbol
       HTTP_METHOD_LOOKUP[request_method]
     end
@@ -338,6 +344,8 @@ module ActionDispatch
     end
 
     # Returns a symbol form of the #method.
+    #
+    #: () -> Symbol
     def method_symbol
       HTTP_METHOD_LOOKUP[method]
     end
@@ -466,12 +474,16 @@ module ActionDispatch
     alias_method :uuid, :request_id
 
     # Returns the lowercase name of the HTTP server software.
+    #
+    #: () -> String?
     def server_software
       (get_header("SERVER_SOFTWARE") && /^([a-zA-Z]+)/ =~ get_header("SERVER_SOFTWARE")) ? $1.downcase : nil
     end
 
     # Read the request body. This is useful for web services that need to work with
     # raw requests directly.
+    #
+    #: () -> String?
     def raw_post
       unless has_header? "RAW_POST_DATA"
         set_header("RAW_POST_DATA", read_body_stream)
@@ -586,6 +598,8 @@ module ActionDispatch
 
     # Returns the authorization header regardless of whether it was specified
     # directly or through one of the proxy alternatives.
+    #
+    #: () -> String?
     def authorization
       get_header("HTTP_AUTHORIZATION")   ||
       get_header("X-HTTP_AUTHORIZATION") ||
@@ -594,6 +608,8 @@ module ActionDispatch
     end
 
     # Returns the bearer token embedded in the authorization header or nil if missing.
+    #
+    #: () -> String?
     def bearer_token
       authorization.to_s[/\ABearer (.+)\z/i, 1]
     end

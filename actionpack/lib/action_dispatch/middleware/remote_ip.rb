@@ -134,6 +134,8 @@ module ActionDispatch
       # In order to find the first address that is (probably) accurate, we take the
       # list of IPs, remove known and trusted proxies, and then take the last address
       # left, which was presumably set by one of those proxies.
+      #
+      #: () -> String?
       def calculate_ip
         # Set by the Rack web server, this is a single value.
         remote_addr = sanitize_ips(ips_from(@req.remote_addr)).last

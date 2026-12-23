@@ -8,6 +8,8 @@ class Module
   # ```
   # M::N.module_parent_name # => "M"
   # ```
+  #
+  #: () -> String?
   def module_parent_name
     if defined?(@parent_name)
       @parent_name
@@ -41,6 +43,8 @@ class Module
   # M.module_parent          # => Object
   # Module.new.module_parent # => Object
   # ```
+  #
+  #: () -> Module
   def module_parent
     module_parent_name ? ActiveSupport::Inflector.constantize(module_parent_name) : Object
   end
@@ -59,6 +63,8 @@ class Module
   # M::N.module_parents # => [M, Object]
   # X.module_parents    # => [M, Object]
   # ```
+  #
+  #: () -> Array[Module]
   def module_parents
     parents = []
     if module_parent_name

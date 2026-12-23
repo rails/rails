@@ -133,11 +133,15 @@ module ActiveSupport
     end
 
     # Reload the cached values in case any of them changed or new ones were added during runtime.
+    #
+    #: () -> void
     def reload
       @config = @options = nil
     end
 
     # Reads the file and returns the decrypted content. See EncryptedFile#read.
+    #
+    #: () -> String
     def read
       super
     rescue ActiveSupport::EncryptedFile::MissingContentError
@@ -165,6 +169,7 @@ module ActiveSupport
     # # => { some_secret: 123, some_namespace: { another_secret: 456 } }
     # ```
     #
+    #: () -> Hash[Symbol, top]
     def config
       @config ||= deep_symbolize_keys(deserialize(read))
     end
@@ -179,6 +184,7 @@ module ActiveSupport
     # # => [:some_secret, :some_namespace]
     # ```
     #
+    #: () -> Array[Symbol]
     def keys
       config.keys
     end

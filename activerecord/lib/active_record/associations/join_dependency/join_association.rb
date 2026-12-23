@@ -168,19 +168,10 @@ module ActiveRecord
 
             association = "#{reflection.active_record.name}##{reflection.name}"
 
-            if reflection.through_reflection?
-              # A `limit` of a link of the chain, or of its source, is merged
-              # in here, but loading the association leaves it behind too.
-              unless own_limits?
-                return "the limit of #{association} is on a link of its chain"
-              end
-
-              # Preloading reads the records back under the key of the record
-              # in between, which several of an owner's share here, so it
-              # cannot apply the limit. Leave it to the two of them alike.
-              if reflection.source_reflection.belongs_to?
-                return "the source of #{association} is a belongs_to association"
-              end
+            # A `limit` of a link of the chain, or of its source, is merged
+            # in here, but loading the association leaves it behind too.
+            if reflection.through_reflection? && !own_limits?
+              return "the limit of #{association} is on a link of its chain"
             end
 
             nil

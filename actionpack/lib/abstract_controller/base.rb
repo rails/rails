@@ -53,6 +53,8 @@ module AbstractController
       alias_method :abstract?, :abstract
 
       # Define a controller as abstract. See internal_methods for more details.
+      #
+      #: () -> void
       def abstract!
         @abstract = true
       end
@@ -73,6 +75,8 @@ module AbstractController
       # considered action methods, so methods declared on abstract classes are being
       # removed. (ActionController::Metal and ActionController::Base are defined as
       # abstract)
+      #
+      #: () -> Array[Symbol]
       def internal_methods
         controller = self
         methods = []
@@ -89,6 +93,8 @@ module AbstractController
       # public instance methods on a controller, less any internal methods (see
       # internal_methods), adding back in any methods that are internal, but still
       # exist on the class itself.
+      #
+      #: () -> Set[String]
       def action_methods
         @action_methods ||= action_method_symbols.map(&:name).to_set.freeze
       end
@@ -102,6 +108,8 @@ module AbstractController
       # action_methods are cached and there is sometimes a need to refresh them.
       # ::clear_action_methods! allows you to do that, so next time you run
       # action_methods, they will be recalculated.
+      #
+      #: () -> void
       def clear_action_methods!
         @action_methods = nil
       end
@@ -114,6 +122,7 @@ module AbstractController
       #
       #     MyApp::MyPostsController.controller_path # => "my_app/my_posts"
       #
+      #: () -> String?
       def controller_path
         @controller_path ||= name.delete_suffix("Controller").underscore.freeze unless anonymous?
       end
@@ -154,11 +163,15 @@ module AbstractController
     end
 
     # Delegates to the class's ::controller_path.
+    #
+    #: () -> String?
     def controller_path
       self.class.controller_path
     end
 
     # Delegates to the class's ::action_methods.
+    #
+    #: () -> Set[String]
     def action_methods
       self.class.action_methods
     end

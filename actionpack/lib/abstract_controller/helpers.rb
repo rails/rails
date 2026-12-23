@@ -204,6 +204,8 @@ module AbstractController
 
       # Clears up all existing helpers in this class, only keeping the helper with the
       # same name as this class.
+      #
+      #: () -> void
       def clear_helpers
         inherited_helper_methods = _helper_methods
         self._helpers = Module.new

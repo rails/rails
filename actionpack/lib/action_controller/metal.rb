@@ -200,6 +200,8 @@ module ActionController
     #
     # #### Returns
     # *   `string`
+    #
+    #: () -> String?
     def self.controller_name
       @controller_name ||= (name.demodulize.delete_suffix("Controller").underscore.freeze unless anonymous?)
     end
@@ -231,6 +233,8 @@ module ActionController
     end
 
     # Delegates to the class's ::controller_name.
+    #
+    #: () -> String?
     def controller_name
       self.class.controller_name
     end

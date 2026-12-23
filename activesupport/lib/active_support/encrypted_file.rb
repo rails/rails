@@ -53,6 +53,8 @@ module ActiveSupport
     # specified by `env_key`, then trying the key file specified by `key_path`.
     # If `raise_if_missing_key` is true, raises MissingKeyError if the
     # environment variable is not set and the key file does not exist.
+    #
+    #: () -> String?
     def key
       read_env_key || read_key_file || handle_missing_key
     end
@@ -73,6 +75,8 @@ module ActiveSupport
     # - InvalidKeyLengthError if the key does not have the expected length.
     # - ActiveSupport::MessageEncryptor::InvalidMessage if the content cannot be
     #   decrypted or verified.
+    #
+    #: () -> String
     def read
       if !key.nil? && content_path.exist?
         decrypt content_path.binread.strip
