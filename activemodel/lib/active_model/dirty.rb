@@ -455,7 +455,13 @@ module ActiveModel
       end
 
       def forget_attribute_assignments
-        @attributes = @attributes.map(&:forgetting_assignment) if defined?(@attributes)
+        return unless defined?(@attributes)
+
+        @attributes = if @attributes.respond_to?(:forgetting_assignments)
+          @attributes.forgetting_assignments
+        else
+          @attributes.map(&:forgetting_assignment)
+        end
       end
 
       def mutations_before_last_save

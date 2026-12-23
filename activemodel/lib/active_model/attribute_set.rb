@@ -179,7 +179,7 @@ module ActiveModel
     # error messages rather than the read path.
     #: (Integer) -> String?
     def name_at(index)
-      indexes.each_key.find { |name| indexes[name] == index }
+      indexes.key(index)
     end
 
     #: (String, untyped) -> ActiveModel::Attribute
@@ -301,6 +301,11 @@ module ActiveModel
     UNCAST = Object.new.freeze
     private_constant :UNCAST
 
+    # The value of +@checked_slots+ once every attribute has been checked for
+    # changes, which is larger than any index.
+    EVERY_SLOT = 1 << 32
+    private_constant :EVERY_SLOT
+
     attr_reader :indexes
 
     # +row+ is the raw data from the database, an Array laid out by
@@ -318,6 +323,9 @@ module ActiveModel
       # are cast, so this is never longer than the row. Slots with a built
       # attribute are UNCAST here, so reads check this first.
       @casted_values = Array.new(row.size, UNCAST)
+      # How many slots, from the first one, have been checked for changes. The
+      # first read of an attribute in one of them builds it (see #cast_value).
+      @checked_slots = 0
       @materialized = false
       @indexes = indexes
     end
@@ -331,7 +339,7 @@ module ActiveModel
     #: (String) -> ActiveModel::Attribute
     def [](name)
       if index = index_for_name(name)
-        attribute_at(name, index)
+        attribute_at(index)
       else
         Attribute.null(name)
       end
@@ -342,46 +350,100 @@ module ActiveModel
       store(indexes.fetch(name), attribute)
     end
 
+    # Like AttributeSet#name_at, but doesn't search for names the model has,
+    # since attributes get their name from this.
+    #: (Integer) -> String?
+    def name_at(index)
+      @ctx.name_at(index) || super
+    end
+
     #: (String) -> bool
     def key?(name)
       index = index_for_name(name)
       return false unless index
 
       IndexedRow.key_at?(@row, index) ||
-        ((@ctx.type_key_at?(index) || !lookup(index).nil?) && attribute_at(name, index).initialized?)
+        ((@ctx.type_key_at?(index) || !lookup(index).nil?) && initialized_at?(index))
     end
 
     #: () -> Array[String]
     def keys
-      row_keys.keep_if do |name|
-        index = index_for_name(name)
-        if attribute = lookup(index)
-          attribute.initialized?
-        else
-          IndexedRow.key_at?(@row, index) || attribute_at(name, index).initialized?
-        end
-      end
+      keys = []
+      indexes.each_pair { |name, index| keys << name if initialized_at?(index) }
+      keys
     end
 
+    # Whether no attribute has been read or written, and none falls back to a
+    # default that has to be built to tell whether it's a change.
     #: () -> bool
     def unchanged_since_load? # :nodoc:
-      if @build_attributes_on_read
-        return @attributes.none? && @casted_values.all?(UNCAST)
+      # Check the cast values first, since building an attribute in another
+      # thread moves its value from there to the attribute.
+      return false unless @casted_values.all?(UNCAST) && (@attributes.nil? || @attributes.none?)
+      return false unless @ctx.built_default_indexes.all? { |index| IndexedRow.key_at?(@row, index) }
+
+      build_attributes_on_read
+      true
+    end
+
+    # Yields the names of the attributes that can have changes: the ones that
+    # have been read or written, and the defaults that can't be ruled out
+    # without building them. The rest are still what the row has.
+    #: () { (String) -> void } -> void
+    def each_changeable_name # :nodoc:
+      detach_row
+      built_defaults = @ctx.built_default_indexes.any?
+
+      indexes.each_pair do |name, index|
+        # The caller can stop at a change, so only count the attributes it got
+        # to. The ones after it haven't been checked. Out-of-order slots can't
+        # be tracked by the counter, so build them as they're visited.
+        if index == @checked_slots
+          @checked_slots += 1
+        elsif index > @checked_slots
+          attribute_at(index)
+        end
+
+        # Check for a cast value first, like #unchanged_since_load?.
+        if !UNCAST.equal?(@casted_values.fetch(index, UNCAST))
+          yield name
+        elsif attribute = lookup(index)
+          yield name if attribute.initialized?
+        elsif built_defaults && built_default_at?(index)
+          yield name if attribute_at(index).initialized?
+        end
       end
-      return false if @attributes || !@casted_values.all?(UNCAST)
 
-      indexes.each_value do |index|
-        return false unless IndexedRow.key_at?(@row, index)
+      build_attributes_on_read
+    end
+
+    # Same as `self[name].changed?`, but doesn't build the attribute for a
+    # value that was read from the row and hasn't been changed in place.
+    #: (String) -> bool
+    def attribute_changed?(name) # :nodoc:
+      index = index_for_name(name)
+      return false unless index
+
+      # Check for a cast value first, like #unchanged_since_load?.
+      value = @casted_values.fetch(index, UNCAST)
+      unless UNCAST.equal?(value) || lookup(index)
+        detach_row
+        return false unless type_for(index).changed_in_place?(@row[index], value)
       end
 
-      # A concurrent build can have moved a value out of the cast slots.
-      return false if @attributes
+      # The attribute has the last word on cast values too, since it doesn't
+      # count a `nil` it was built with as read (see Attribute#initialize).
+      !!attribute_at(index).changed?
+    end
 
-      # A dirty scan would capture the raw values in attributes. Snapshot
-      # the result row before deferring those builds to the first read.
-      @row = @row.dup.freeze unless @row.frozen?
-      @attributes ||= Array.new(indexes.size)
-      @build_attributes_on_read = true
+    # Same as `map(&:forgetting_assignment)`, but attributes that weren't
+    # written or changed in place are left for the new set to read from the row
+    # again, instead of building them in both sets.
+    #: () -> ActiveModel::LazyIndexedAttributeSet
+    def forgetting_assignments # :nodoc:
+      build_attributes_on_read
+      build_changeable_attributes
+      dup.forget_assignments!
     end
 
     # Same keys, in the same order, as #keys. Values the row has are read
@@ -389,12 +451,11 @@ module ActiveModel
     #: () -> Hash[String, untyped]
     def to_hash
       hash = {}
-      indexes.each_key do |name|
-        index = index_for_name(name)
+      indexes.each_pair do |name, index|
         if !lookup(index) && IndexedRow.key_at?(@row, index)
-          hash[name] = value_at(index, name)
+          hash[name] = value_at(index)
         else
-          attribute = attribute_at(name, index)
+          attribute = attribute_at(index)
           hash[name] = attribute.value if attribute.initialized?
         end
       end
@@ -417,7 +478,7 @@ module ActiveModel
       index = index_for_name(name)
       return unless index
 
-      value_at(index, name, &block)
+      value_at(index, &block)
     end
 
     #: (String) -> untyped
@@ -425,7 +486,7 @@ module ActiveModel
       index = index_for_name(name)
       return unless index
 
-      value_at!(index, name)
+      value_at!(index)
     end
 
     # Rows are laid out by slot, so the slots that generated reader
@@ -439,7 +500,7 @@ module ActiveModel
       if (attrs = @attributes) && (attr = attrs[index])
         attr.value(&block)
       else
-        cast_value(@ctx.name_at(index), index) { |attribute| attribute.value(&block) }
+        cast_value(index) { |attribute| attribute.value(&block) }
       end
     end
 
@@ -451,7 +512,7 @@ module ActiveModel
       if (attrs = @attributes) && (attr = attrs[index])
         cache_value_at(index, attr.value!)
       else
-        cast_value(@ctx.name_at(index), index, &:value!)
+        cast_value(index, &:value!)
       end
     end
 
@@ -496,7 +557,7 @@ module ActiveModel
       #: () -> Array[ActiveModel::Attribute?]?
       def materialize_attribute_slots
         unless @materialized
-          row_keys.each { |key| self[key] }
+          indexes.each_value { |index| attribute_at(index) }
           @materialized = true
         end
         @attributes
@@ -530,9 +591,21 @@ module ActiveModel
         self
       end
 
+      # Forgets the assignments of a fresh copy (see #transform_attributes!).
+      # The row gets the defaults the record was saved with, but
+      # +@casted_values+ doesn't get slots for them, so attributes that
+      # weren't loaded still aren't cast when they're written.
+      #: () -> self
+      def forget_assignments!
+        transform_attributes!(&:forgetting_assignment)
+        @casted_values.fill(UNCAST)
+        @row = @ctx.saved_row(@row)
+        self
+      end
+
     private
       def initialize_clone(other, ...)
-        if @build_attributes_on_read && !@materialized
+        unless @materialized
           # Freezing clones this set. Build on the source so existing trackers
           # share the same attributes as the frozen record.
           @attributes = other.materialize_attribute_slots
@@ -541,14 +614,44 @@ module ActiveModel
         super
       end
 
+      # Called before anything relies on the row to still have the values it
+      # was loaded with. The result it came from can be modified, so this
+      # takes a copy unless it's frozen.
+      #: () -> void
+      def detach_row
+        @row = @row.dup.freeze unless @row.frozen?
+      end
+
+      # Called once every attribute has been checked for changes. From there on,
+      # the first read of an attribute builds it, so that whatever reads or
+      # checks the attribute later shares its value.
+      #: () -> void
+      def build_attributes_on_read
+        return if @checked_slots == EVERY_SLOT
+
+        detach_row
+        attribute_slots
+        @checked_slots = EVERY_SLOT
+      end
+
+      # The attributes that have been built, by index.
+      #: () -> Array[ActiveModel::Attribute?]
+      def attribute_slots
+        @attributes || begin
+          slots = Array.new(indexes.size)
+          # Another thread might have stored an attribute in the meantime.
+          @attributes ||= slots
+        end
+      end
+
       #: () { (ActiveModel::Attribute) -> untyped } -> Hash[String, untyped]
       def attributes_to_hash
         snapshot = materialize_attribute_slots&.dup
         hash = {}
         return hash unless snapshot
 
-        indexes.each_key do |name|
-          if attribute = snapshot[index_for_name(name)]
+        indexes.each_pair do |name, index|
+          if attribute = snapshot[index]
             hash[name] = yield(attribute)
           end
         end
@@ -567,37 +670,95 @@ module ActiveModel
         @attributes&.[](index)
       end
 
+      # Whether the attribute at `index` is initialized, without building it.
+      #: (Integer) -> bool
+      def initialized_at?(index)
+        if attribute = lookup(index)
+          attribute.initialized?
+        elsif IndexedRow.key_at?(@row, index) || !@ctx.type_key_at?(index)
+          true
+        else
+          !!@ctx.default_at(index)&.initialized?
+        end
+      end
+
+      # Whether the attribute at `index` falls back to a default that has to be
+      # built to tell whether it's a change.
+      #: (Integer) -> bool
+      def built_default_at?(index)
+        @ctx.built_default_at?(index) && !IndexedRow.key_at?(@row, index)
+      end
+
+      # Builds the attributes that can't be read from the row again after a
+      # save: cast values changed in place, and defaults the row can't hold.
+      #: () -> void
+      def build_changeable_attributes
+        @casted_values.each_with_index do |value, index|
+          next if UNCAST.equal?(value) || lookup(index)
+          attribute_at(index) if type_for(index).changed_in_place?(@row[index], value)
+        end
+
+        @ctx.built_default_indexes.each do |index|
+          attribute_at(index) unless IndexedRow.key_at?(@row, index)
+        end
+      end
+
       # The attribute now holds the value, so the cast value is dropped.
       #: (Integer, ActiveModel::Attribute) -> ActiveModel::Attribute
       def store(index, attribute)
-        (@attributes ||= Array.new(indexes.size))[index] = attribute
+        attribute_slots[index] = attribute
         @casted_values[index] = UNCAST if index < @casted_values.size
         attribute
       end
 
+      # Stores an attribute that was built to read or check it, unless another
+      # thread already did: it might have returned that one's value.
+      #: (Integer, ActiveModel::Attribute) -> ActiveModel::Attribute
+      def store_built(index, attribute)
+        attribute = (attribute_slots[index] ||= attribute)
+        @casted_values[index] = UNCAST if index < @casted_values.size
+        attribute
+      end
+
+      # Like #store_built, for an attribute that was built from a value in the
+      # row that hadn't been cast. If another thread has cast it by now (see
+      # #cast_value), the attribute is built again with the value that thread
+      # returned, since that can be changed in place.
+      #: (Integer, ActiveModel::Attribute) -> ActiveModel::Attribute
+      def store_uncast(index, attribute)
+        slots = attribute_slots
+        # Threads can't switch between this check and the assignment, since
+        # neither calls a method. The VM inlines `==`, but not `equal?`.
+        if index >= @casted_values.size || UNCAST == @casted_values[index]
+          slots[index] ||= attribute
+        else
+          attribute_at(index)
+        end
+      end
+
       # These are on the path of every attribute read, so they check the
       # caches directly and only call out to cast a value the first time.
-      #: (Integer, String) ?{ (String) -> untyped } -> untyped
-      def value_at(index, name, &block)
+      #: (Integer) ?{ (String) -> untyped } -> untyped
+      def value_at(index, &block)
         value = @casted_values.fetch(index, UNCAST)
         return value unless UNCAST.equal?(value)
 
         if (attrs = @attributes) && (attr = attrs[index])
           attr.value(&block)
         else
-          cast_value(name, index) { |attribute| attribute.value(&block) }
+          cast_value(index) { |attribute| attribute.value(&block) }
         end
       end
 
-      #: (Integer, String) -> untyped
-      def value_at!(index, name)
+      #: (Integer) -> untyped
+      def value_at!(index)
         value = @casted_values.fetch(index, UNCAST)
         return value unless UNCAST.equal?(value)
 
         if (attrs = @attributes) && (attr = attrs[index])
           cache_value_at(index, attr.value!)
         else
-          cast_value(name, index, &:value!)
+          cast_value(index, &:value!)
         end
       end
 
@@ -611,9 +772,9 @@ module ActiveModel
         value
       end
 
-      #: (String, Integer) -> ActiveModel::Attribute
-      def attribute_at(name, index)
-        lookup(index) || default_attribute(name, index)
+      #: (Integer) -> ActiveModel::Attribute
+      def attribute_at(index)
+        lookup(index) || default_attribute(index)
       end
 
       # Stores the block's result for the attribute +name+. Unknown names
@@ -621,20 +782,36 @@ module ActiveModel
       #: (String) { (ActiveModel::Attribute) -> ActiveModel::Attribute } -> ActiveModel::Attribute
       def write(name)
         index = index_for_name(name)
-        attribute = index ? attribute_at(name, index) : Attribute.null(name)
+        attribute = index ? attribute_at(index) : Attribute.null(name)
         store(index, yield(attribute))
       end
 
-      #: (String?, Integer) { (ActiveModel::Attribute) -> untyped } -> untyped
-      def cast_value(name, index)
-        if @build_attributes_on_read
+      #: (Integer) { (ActiveModel::Attribute) -> untyped } -> untyped
+      def cast_value(index)
+        if index < @checked_slots
           # Keep track of reads of nil and keep mutable values on the attribute
           # that the next dirty check will inspect.
-          yield default_attribute(name, index)
+          yield default_attribute(index)
         elsif IndexedRow.key_at?(@row, index)
-          @casted_values[index] = type_for(index).deserialize(@row[index])
+          value = type_for(index).deserialize(@row[index])
+          # Another thread might have cast the value or built the attribute in
+          # the meantime. Return its value then, since that's the one checked for
+          # changes made in place. Like in #store_uncast, threads can't switch
+          # between the check and caching the value, or before dropping it again.
+          casted = @casted_values[index]
+          if UNCAST == casted
+            @casted_values[index] = value
+            if (attrs = @attributes) && (attr = attrs[index])
+              @casted_values[index] = UNCAST
+              yield attr
+            else
+              value
+            end
+          else
+            casted
+          end
         else
-          yield default_attribute(name, index, false, nil)
+          yield default_attribute(index, false)
         end
       end
 
@@ -643,49 +820,34 @@ module ActiveModel
         @ctx.type_at(index, @indexes)
       end
 
-      # Every name the set can hold.
-      #: () -> Array[String]
-      def row_keys
-        indexes.keys
-      end
-
       #: () -> void
       def freeze_attributes
+        build_attributes_on_read
         materialize_attribute_slots
-        @attributes ||= Array.new(indexes.size)
         @attributes.freeze
       end
 
-      #: (String, Integer, ?bool, ?untyped) -> ActiveModel::Attribute
-      def default_attribute(
-        name,
-        index,
-        value_present = IndexedRow.key_at?(@row, index),
-        value = (@row[index] if value_present)
-      )
+      # Builds the attribute at `index`. It gets its name from the indexes
+      # rather than from the caller, whose string could be modified later.
+      #: (Integer, ?bool) -> ActiveModel::Attribute
+      def default_attribute(index, value_present = IndexedRow.key_at?(@row, index))
         if value_present
           casted = @casted_values.fetch(index, UNCAST)
-          accessed = !UNCAST.equal?(casted)
-          casted = nil unless accessed
-          # Don't let the caller's lookup string become the serialized name.
-          name = @ctx.name_at(index) || name_at(index) if @build_attributes_on_read
-
-          attribute = Attribute.from_database(name, value, type_for(index), casted)
-          attribute.mark_as_accessed if accessed
-          if @build_attributes_on_read
-            # A competing read might have already returned this slot's value.
-            @attributes[index] ||= attribute
+          if UNCAST.equal?(casted)
+            store_uncast(index, Attribute.from_database(name_at(index), @row[index], type_for(index)))
           else
-            store(index, attribute)
+            attribute = Attribute.from_database(name_at(index), @row[index], type_for(index), casted)
+            attribute.mark_as_accessed
+            store_built(index, attribute)
           end
         elsif @ctx.type_key_at?(index)
           if attr = @ctx.default_at(index)
-            store(index, attr.dup)
+            store_built(index, attr.dup)
           else
-            store(index, Attribute.uninitialized(name, type_for(index)))
+            store_built(index, Attribute.uninitialized(name_at(index), type_for(index)))
           end
         else
-          Attribute.null(name)
+          Attribute.null(name_at(index))
         end
       end
   end

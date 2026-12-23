@@ -88,6 +88,14 @@ module ActiveModel
       has_been_read? && type.changed_in_place?(original_value_for_database, value)
     end
 
+    # Whether a record that falls back to this default is unchanged by it, and
+    # can read it from its raw value. Any other default has to be duped before
+    # it's checked, since checking it can cast it or call its Proc.
+    #: () -> bool
+    def unchanged_default? # :nodoc:
+      false
+    end
+
     def forgetting_assignment
       with_value_from_database(value_for_database)
     end
@@ -208,6 +216,11 @@ module ActiveModel
       class FromDatabase < Attribute # :nodoc:
         def type_cast(value)
           type.deserialize(value)
+        end
+
+        #: () -> bool
+        def unchanged_default? # :nodoc:
+          !changed?
         end
 
         def forgetting_assignment

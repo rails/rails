@@ -12,23 +12,29 @@ module ActiveModel
     end
 
     def changed_attribute_names
-      attr_names.select { |attr_name| changed?(attr_name) }
+      names = []
+      each_attr_name { |attr_name| names << attr_name if changed?(attr_name) }
+      names
     end
 
     def changed_values
-      attr_names.each_with_object(ActiveSupport::HashWithIndifferentAccess.new) do |attr_name, result|
+      result = ActiveSupport::HashWithIndifferentAccess.new
+      each_attr_name do |attr_name|
         if changed?(attr_name)
           result.store(attr_name, original_value(attr_name), convert_value: false)
         end
       end
+      result
     end
 
     def changes
-      attr_names.each_with_object(ActiveSupport::HashWithIndifferentAccess.new) do |attr_name, result|
+      result = ActiveSupport::HashWithIndifferentAccess.new
+      each_attr_name do |attr_name|
         if change = change_to_attribute(attr_name)
           result.store(attr_name, change, convert_value: false)
         end
       end
+      result
     end
 
     def change_to_attribute(attr_name)
@@ -40,7 +46,8 @@ module ActiveModel
     def any_changes?
       return false if !@forced_changes && attributes_unchanged_since_load?
 
-      attr_names.any? { |attr| changed?(attr) }
+      each_attr_name { |attr_name| return true if changed?(attr_name) }
+      false
     end
 
     def changed?(attr_name, from: OPTION_NOT_GIVEN, to: OPTION_NOT_GIVEN)
@@ -73,8 +80,14 @@ module ActiveModel
         @forced_changes ||= {}
       end
 
-      def attr_names
-        attributes.keys
+      # Yields the names of the attributes to check for changes. Forced changes
+      # are always among them, since #force_change reads the attribute.
+      def each_attr_name(&block)
+        if tracks_changes?
+          attributes.each_changeable_name(&block)
+        else
+          attributes.keys.each(&block)
+        end
       end
 
       def attributes_unchanged_since_load?
@@ -82,8 +95,20 @@ module ActiveModel
         attributes.respond_to?(:unchanged_since_load?) && attributes.unchanged_since_load?
       end
 
+      # Whether `attributes` can be checked for changes without building the
+      # ones that haven't been used.
+      def tracks_changes?
+        attributes.respond_to?(:each_changeable_name)
+      end
+
       def attribute_changed?(attr_name)
-        @forced_changes&.include?(attr_name) || !!attributes[attr_name].changed?
+        return true if @forced_changes&.include?(attr_name)
+
+        if tracks_changes?
+          attributes.attribute_changed?(attr_name)
+        else
+          !!attributes[attr_name].changed?
+        end
       end
 
       def fetch_value(attr_name)
@@ -140,8 +165,8 @@ module ActiveModel
     private
       attr_reader :finalized_changes
 
-      def attr_names
-        forced_changes.keys
+      def each_attr_name(&block)
+        forced_changes.keys.each(&block)
       end
 
       def attribute_changed?(attr_name)

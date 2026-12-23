@@ -170,6 +170,30 @@ class YamlSerializationTest < ActiveRecord::TestCase
     assert_equal author.changes, dumped.changes
   end
 
+  def test_yaml_encoding_keeps_names_of_attributes_looked_up_with_a_string_modified_later
+    id = Topic.create!(title: "A title", author_name: "Someone").id
+    preparations = [
+      ->(topic) { },
+      ->(topic) { topic.changed },
+      ->(topic) { topic.author_name = "Someone else"; topic.changed },
+      ->(topic) { topic.update!(author_name: "Someone else") }
+    ]
+
+    preparations.each do |prepare|
+      topic = Topic.select("topics.*", "title AS heading").find(id)
+      prepare.call(topic)
+      %w[title heading].each do |attribute|
+        name = +attribute
+        assert_equal "A title", topic.read_attribute_before_type_cast(name)
+        name.replace("other")
+      end
+      loaded = YAML.unsafe_load(YAML.dump(topic))
+
+      assert_equal topic.attributes, loaded.attributes
+      assert_equal ["A title", "A title"], [loaded.title, loaded.heading]
+    end
+  end
+
   def test_yaml_encoding_keeps_false_values
     topic = Topic.first
     topic.approved = false

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "active_model/attribute/user_provided_default"
 
 module ActiveModel
   class AttributeTest < ActiveModel::TestCase
@@ -321,6 +322,20 @@ module ActiveModel
       assert_equal 123, forgotten.value.id
 
       assert_not_same original.value, forgotten.value
+    end
+
+    test "unchanged_default? is only true for database defaults that aren't changes" do
+      type = Type::String.new
+      from_database = Attribute.from_database(:foo, "default", type)
+
+      assert_predicate from_database, :unchanged_default?
+      assert_predicate from_database.dup.tap(&:value), :unchanged_default?
+      assert_not_predicate from_database.dup.tap { |attribute| attribute.value << "!" }, :unchanged_default?
+
+      proc_default = from_database.with_user_default(-> { flunk "shouldn't be called" })
+      assert_not_predicate proc_default, :unchanged_default?
+      assert_not_predicate from_database.with_user_default("default"), :unchanged_default?
+      assert_not_predicate Attribute.null(:foo).with_type(type), :unchanged_default?
     end
 
     test "with_value_from_user validates the value" do

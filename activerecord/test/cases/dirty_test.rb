@@ -12,6 +12,13 @@ require "models/default"
 class DirtyTest < ActiveRecord::TestCase
   include InTimeZone
 
+  # Loads "" as +nil+, but doesn't save a +nil+ as "".
+  class BlankToNilType < ActiveRecord::Type::Value
+    def deserialize(value) = (value unless value == "")
+    def serialize(value) = value.nil? ? "none" : value
+    def changed_in_place?(old_value, new_value) = old_value != serialize(new_value)
+  end
+
   # Dummy to force column loads so query counts are clean.
   def setup
     Person.create first_name: "foo"
@@ -1066,6 +1073,217 @@ class DirtyTest < ActiveRecord::TestCase
     assert_includes reloaded.accessed_fields, "parrot_id"
   end
 
+  test "saving only builds the attributes that were changed" do
+    model = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    topic = model.find(model.create!(title: "A title", author_name: "Someone").id)
+    topic.author_name
+    topic.title = "Changed"
+    original = topic.instance_variable_get(:@attributes)
+
+    topic.save!
+
+    # The primary key is built too, to look up the value it has in the database.
+    assert_equal ["title", "updated_at"], topic.saved_changes.keys
+    assert_equal ["id", "title", "updated_at"], built_attributes(original)
+    assert_equal ["id", "title", "updated_at"], built_attributes(topic.instance_variable_get(:@attributes))
+    assert_equal ["A title", "Changed"], topic.saved_change_to_title
+    assert_equal "Someone", topic.author_name_before_last_save
+    assert_empty topic.accessed_fields - ["id"]
+  end
+
+  test "a record only builds user provided defaults when it's created" do
+    calls = 0
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      attribute :author_name, default: "Someone"
+      attribute :title, default: -> { "Title #{calls += 1}" }
+      attribute :virtual, :string, default: -> { "Virtual #{calls += 1}" }
+    end
+
+    topic = model.new
+    calls = 0 # Looking up the default of the inheritance column casts them all.
+    original = topic.instance_variable_get(:@attributes)
+    assert_predicate topic, :changed?
+    topic.save!
+
+    assert_not_includes built_attributes(original), "content"
+    assert_not_includes built_attributes(original), "parent_title"
+    assert_equal 2, calls
+    assert_equal [nil, "Title 1"], topic.saved_change_to_title
+    assert_equal ["Title 1", "Someone", "Virtual 2"], [topic.title, topic.author_name, topic.virtual]
+    assert_not_predicate topic, :changed?
+
+    partial = model.select(:id, :author_name).find(topic.id)
+    assert_equal "Virtual 3", partial.virtual
+    partial.update!(author_name: "Someone else")
+    assert_equal "Virtual 3", partial.virtual
+    assert_raises(ActiveModel::MissingAttributeError) { partial.title }
+    assert_equal ["Title 1", "Someone else"], model.find(topic.id).then { |found| [found.title, found.author_name] }
+    assert_equal "Title 4", model.new.title
+  end
+
+  test "changes made in place are saved, and values are deserialized again after saving" do
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      serialize :content, type: Hash
+    end
+    topic = model.find(model.create!(title: "A title", author_name: "Someone", content: { "tags" => ["a"] }).id)
+
+    title, author_name, content = topic.title, topic.author_name, topic.content
+    title << "!"
+    content["tags"] << "b"
+
+    changes = { "title" => ["A title", "A title!"], "content" => [{ "tags" => ["a"] }, { "tags" => ["a", "b"] }] }
+    assert_predicate topic, :changed?
+    assert_equal changes, topic.changes
+    topic.save!
+
+    assert_not_predicate topic, :changed?
+    assert_equal changes, topic.saved_changes.except("updated_at")
+    assert_equal changes, topic.previous_changes.except("updated_at")
+    assert_not_same title, topic.title
+    assert_not_same author_name, topic.author_name
+    assert_not_same content, topic.content
+
+    content["tags"] << "ignored"
+    assert_not_predicate topic, :changed?
+
+    topic.content["tags"] << "c"
+    topic.author_name << "?"
+    assert_equal({ "author_name" => ["Someone", "Someone?"], "content" => [{ "tags" => ["a", "b"] }, { "tags" => ["a", "b", "c"] }] }, topic.changes)
+    topic.save!
+    assert_equal [{ "tags" => ["a", "b", "c"] }, "Someone?"], topic.reload.then { |reloaded| [reloaded.content, reloaded.author_name] }
+  end
+
+  test "freezing a partly read record after a dirty check preserves in-place changes" do
+    [:changed, :parrot_id_changed?].each do |check|
+      pirate = Pirate.find(Pirate.create!(catchphrase: "arrr").id)
+      pirate.parrot_id
+      assert_predicate pirate.public_send(check), :blank?
+      pirate.freeze
+      pirate.catchphrase << "!"
+
+      assert_equal({ "catchphrase" => ["arrr", "arrr!"] }, pirate.changes)
+    end
+  end
+
+  test "values cast to nil are saved if they're read after a dirty check" do
+    topics = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    model = Class.new(topics) { attribute :author_name, BlankToNilType.new }
+    id = topics.create!(title: "A title", author_name: "").id
+
+    topic = model.find(id)
+    assert_nil topic.author_name
+    assert_not_predicate topic, :changed?
+    topic.update!(title: "Changed")
+    assert_equal ["Changed", ""], topics.where(id: id).pick(:title, :author_name)
+
+    assert_nil topic.author_name
+    assert_equal({ "author_name" => [nil, nil] }, topic.changes)
+    topic.save!
+    assert_not_predicate topic, :changed?
+    assert_equal "none", topics.find(id).author_name
+  end
+
+  test "values cast to nil aren't saved if they're read after a dirty check that stopped before them" do
+    topics = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    model = Class.new(topics) { attribute :author_name, BlankToNilType.new }
+    id = topics.create!(title: "A title", author_name: "").id
+
+    [:changed?, :has_changes_to_save?].each do |check|
+      topic = model.find(id)
+      topic.title = "Changed by #{check}"
+      assert topic.public_send(check)
+      assert_nil topic.author_name
+
+      assert_equal ["title"], topic.changed
+      assert_equal ["title"], topic.changed_attribute_names_to_save
+      topic.save!
+      assert_equal ["title", "updated_at"], topic.saved_changes.keys
+      assert_equal ["Changed by #{check}", ""], topics.where(id: id).pick(:title, :author_name)
+    end
+  end
+
+  test "assignments to a record that was just created are cast when they're read" do
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      attribute :author_name, :immutable_string
+    end
+    topic = model.create!(title: "A title")
+
+    [topic, topic.dup].each do |record|
+      count, author_name = +"12", +"Some"
+      record.replies_count = count
+      record.author_name = author_name
+      assert_empty record.accessed_fields & ["replies_count", "author_name"]
+      assert_not_predicate author_name, :frozen?
+
+      count.replace("13")
+      author_name << "one"
+      assert_equal [13, "Someone"], [record.replies_count, record.author_name]
+    end
+  end
+
+  test "changes made in place aren't lost if the attribute was built during the read" do
+    type = Class.new(ActiveRecord::Type::String) do
+      class << self
+        attr_accessor :pause
+      end
+
+      def deserialize(value)
+        self.class.pause&.call
+        super
+      end
+    end
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      attribute :title, type.new
+    end
+    topic = model.find(model.create!(title: "A title").id)
+    assert_empty topic.changed
+
+    title, _ = while_paused(->(pause) { type.pause = pause; topic.title }) do
+      assert_equal "A title", topic.read_attribute_before_type_cast("title")
+    end
+    title << "!"
+
+    assert_same title, topic.title
+    assert_equal({ "title" => ["A title", "A title!"] }, topic.changes)
+    topic.save!
+    assert_equal "A title!", topic.reload.title
+  end
+
+  test "changes made in place aren't lost if the attribute was being built during the read" do
+    topic = Topic.find(Topic.create!(title: "A title").id)
+    from_database = ActiveModel::Attribute.method(:from_database)
+    build = ->(pause) do
+      ActiveModel::Attribute.stub(:from_database, ->(*args) { from_database.call(*args).tap { pause.call } }) do
+        topic.title_before_type_cast
+      end
+    end
+
+    _, title = while_paused(build) { topic.title }
+    title << "!"
+
+    assert_same title, topic.title
+    assert_equal({ "title" => ["A title", "A title!"] }, topic.changes)
+    topic.save!
+    assert_equal "A title!", topic.reload.title
+  end
+
+  test "forced changes on attributes that were not selected" do
+    person = Person.select(:id).find(Person.create!(first_name: "foo").id)
+    person.first_name_will_change!
+
+    assert_predicate person, :first_name_changed?
+    assert_empty person.changed
+    assert_not_predicate person, :changed?
+
+    person.changes_applied
+    assert_not_predicate person, :first_name_changed?
+    assert_raises(ActiveModel::MissingAttributeError) { person.first_name }
+  end
+
   if current_adapter?(:PostgreSQLAdapter)
     test "a dirty check detaches model attributes from a query-cache row" do
       pirate = Pirate.create!(catchphrase: "arrr")
@@ -1101,6 +1319,33 @@ class DirtyTest < ActiveRecord::TestCase
   end
 
   private
+    # Runs +work+ in another thread, and the block while that's paused at the
+    # first call to the lambda it's passed. Returns the results of both.
+    def while_paused(work)
+      paused, resume = Queue.new, Queue.new
+      pause = -> do
+        next if paused.closed?
+
+        paused.push(true).close
+        resume.pop(timeout: 5) || raise("the thread did not resume")
+      end
+
+      thread = Thread.new { work.call(pause) }
+      begin
+        assert paused.pop(timeout: 5), "the thread did not pause"
+        result = yield
+      ensure
+        resume << true
+        thread.join
+      end
+      [thread.value, result]
+    end
+
+    # The names of the attributes that +attribute_set+ has built.
+    def built_attributes(attribute_set)
+      attribute_set.instance_variable_get(:@attributes).to_a.compact.map(&:name)
+    end
+
     def with_partial_writes(klass, on = true)
       old_inserts = klass.partial_inserts?
       old_updates = klass.partial_updates?

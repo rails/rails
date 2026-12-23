@@ -299,6 +299,7 @@ module ActiveModel
       def initialize(indexes, extra, extra_types = EMPTY_TYPES)
         @indexes = indexes
         @extra = extra
+        @extra_names = extra.invert.freeze
         @extra_types = extra_types
         freeze
       end
@@ -312,6 +313,13 @@ module ActiveModel
       #: (String) -> Integer?
       def [](column)
         @indexes[column] || @extra[column]
+      end
+
+      # The column at +slot+, like Hash#key, but without searching the extra
+      # columns.
+      #: (Integer) -> String?
+      def key(slot)
+        @extra_names[slot] || @indexes.key(slot)
       end
 
       #: (String) ?{ (String) -> untyped } -> untyped
@@ -330,6 +338,15 @@ module ActiveModel
 
         @indexes.each_key(&block)
         @extra.each_key(&block)
+        self
+      end
+
+      #: () ?{ (String, Integer) -> void } -> (self | Enumerator[[String, Integer], self])
+      def each_pair(&block)
+        return enum_for(:each_pair) { size } unless block
+
+        @indexes.each_pair(&block)
+        @extra.each_pair(&block)
         self
       end
 

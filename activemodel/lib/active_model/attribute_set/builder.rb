@@ -19,6 +19,10 @@ module ActiveModel
       # What a LazyIndexedAttributeSet looks up about the model's attributes, by
       # their index in the builder's #indexes.
       class Context # :nodoc:
+        # The indexes of the defaults that have to be built to be checked for
+        # changes or saved. The others can be read from their raw value.
+        attr_reader :built_default_indexes #: Array[Integer]
+
         # +names+ are the attribute names by index, +type_table+ their
         # TypeTable, and +defaults+ the default attributes by index that
         # attributes a row doesn't have fall back to.
@@ -28,6 +32,13 @@ module ActiveModel
           @types = type_table.types
           @type_keys_lut = type_table.type_keys_lut
           @defaults = defaults
+
+          default_indexes = defaults.each_index.select { |index| defaults[index] && type_key_at?(index) }
+          row_default_indexes, built_default_indexes = default_indexes.partition { |index| row_default_at?(index) }
+          @row_default_indexes = row_default_indexes.freeze
+          @built_default_indexes = built_default_indexes.freeze
+          @built_defaults_lut = built_default_indexes.each_with_object(Array.new(defaults.size, false)) { |index, lut| lut[index] = true }.freeze
+          @default_row = with_row_defaults(IndexedRow.unset_row(defaults.size))
           freeze
         end
 
@@ -62,6 +73,43 @@ module ActiveModel
         def default_at(index)
           @defaults[index]
         end
+
+        # Whether the default at +index+ is one of #built_default_indexes.
+        #: (Integer) -> bool?
+        def built_default_at?(index)
+          @built_defaults_lut[index]
+        end
+
+        # Returns the row for a record that was loaded with +row+ once it's
+        # saved: the attributes +row+ doesn't have get the raw value of their
+        # default, unless that has to be built. Returns +row+ itself if it
+        # has them all.
+        #: (Array[untyped]) -> Array[untyped]
+        def saved_row(row)
+          return @default_row if row.empty?
+          return row if @row_default_indexes.all? { |index| IndexedRow.key_at?(row, index) }
+
+          with_row_defaults(row + IndexedRow.unset_row([@default_row.size - row.size, 0].max))
+        end
+
+        private
+          # Whether the default at +index+ reads the same from its raw value.
+          # Values in a row are cast with the type in the TypeTable, which
+          # isn't the default's own if it's overridden (see
+          # Builder#with_types).
+          #: (Integer) -> bool
+          def row_default_at?(index)
+            default = @defaults[index]
+            default.type.equal?(@types[index]) && default.unchanged_default?
+          end
+
+          #: (Array[untyped]) -> Array[untyped]
+          def with_row_defaults(row)
+            @row_default_indexes.each do |index|
+              row[index] = @defaults[index].value_before_type_cast unless IndexedRow.key_at?(row, index)
+            end
+            row.freeze
+          end
       end
 
       # For records loaded from the database, which only fall back to the

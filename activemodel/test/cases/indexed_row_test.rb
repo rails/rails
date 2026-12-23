@@ -325,4 +325,25 @@ class RemapperTest < ActiveModel::TestCase
     assert_equal({ "id" => 1, "extra" => "x" }, remapped_row.to_h)
     assert_equal 2, column_map.size
   end
+
+  test "ExtendedIndexes#each_pair yields the wrapped indexes, then the extra ones" do
+    indexes = ActiveModel::IndexedRow::ExtendedIndexes.new({ "id" => 0, "name" => 2 }.freeze, { "extra" => 3 }.freeze)
+    pairs = []
+
+    assert_same indexes, indexes.each_pair { |name, index| pairs << [name, index] }
+    assert_equal [["id", 0], ["name", 2], ["extra", 3]], pairs
+    assert_equal pairs, indexes.each_pair.to_a
+    assert_equal 3, indexes.each_pair.size
+  end
+
+  test "ExtendedIndexes#key returns the column at an index" do
+    indexes = ActiveModel::IndexedRow::ExtendedIndexes.new({ "id" => 0, "name" => 2 }.freeze, { "extra" => 3 }.freeze)
+    nested = ActiveModel::IndexedRow::ExtendedIndexes.new(indexes, { "other" => 4 }.freeze)
+    added = ActiveModel::IndexedRow::ExtendedIndexes.add(indexes, "other", 4)
+
+    [nested, added].each do |extended|
+      assert_equal ["id", nil, "name", "extra", "other", nil], (0..5).map { |index| extended.key(index) }
+    end
+    assert_nil indexes.key(4)
+  end
 end
