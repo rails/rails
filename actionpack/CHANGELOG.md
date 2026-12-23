@@ -1,3 +1,11 @@
+*   System Testing: Disable Chrome's back/forward cache by default in system tests.
+
+    Chrome kept the pages of earlier tests alive in its back/forward cache after
+    each `Capybara.reset_sessions!`, with their WebSockets open, until the cache
+    evicted them or the browser quit at the end of the test process.
+
+    *Viktor Schmidt*
+
 *   Fix `allow_browser` blocking recent versions of Opera for Android.
 
     Opera for Android has version numbers of its own: version 100 is based on
