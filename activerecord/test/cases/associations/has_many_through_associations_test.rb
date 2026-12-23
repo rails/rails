@@ -1348,6 +1348,18 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_includes author.comments, comment
   end
 
+  def test_through_association_includes_records_built_through_unpersisted_parent
+    person = Person.new
+    reference = person.references.build
+    job = reference.build_job
+    assert_equal [job], person.jobs.to_a
+
+    author = Author.new
+    post = author.posts.build
+    comment = post.comments.build
+    assert_equal [comment], author.comments.to_a
+  end
+
   def test_through_association_readonly_should_be_false
     assert_false people(:michael).posts.first.readonly?
     assert_false people(:michael).posts.to_a.first.readonly?

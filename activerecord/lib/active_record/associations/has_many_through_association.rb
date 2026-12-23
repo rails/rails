@@ -34,6 +34,17 @@ module ActiveRecord
         record
       end
 
+      # SQL cannot find records built through an association on a new owner yet,
+      # so merge the records reachable in memory without querying the database.
+      def load_target
+        if owner.new_record? && !loaded?
+          in_memory_target = in_memory_through_target
+          @target = merge_target_lists(in_memory_target, target) unless in_memory_target.empty?
+        end
+
+        super
+      end
+
       private
         def concat_records(records)
           ensure_not_nested
@@ -236,6 +247,13 @@ module ActiveRecord
             end
 
             @through_records&.delete(record)
+          end
+        end
+
+        def in_memory_through_target
+          Array.wrap(through_association.target).flat_map do |through_record|
+            source_association = through_record.association(source_reflection.name)
+            Array.wrap(source_association.target)
           end
         end
 

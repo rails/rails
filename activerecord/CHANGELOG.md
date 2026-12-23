@@ -396,6 +396,13 @@
 
     *Tobias Egli*
 
+*   Include in-memory records in `has_many :through` associations on unsaved owners.
+
+    Building records through the intermediate association now makes them
+    visible through the `:through` association before the owner is saved.
+
+    *Bindles*
+
 *   Fix the first query after a column is added or removed raising with `mysql2`
     prepared statements.
 
