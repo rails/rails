@@ -14,6 +14,12 @@ module ActiveRecord
       self.cache_versioning = true
     end
 
+    class CacheMeWithMethod < ActiveRecord::Base
+      self.table_name = "cache_me_with_versions"
+      self.cache_versioning = true
+      attribute :method, :string
+    end
+
     setup do
       @connection = ActiveRecord::Base.lease_connection
       ddl_connection = main_ractor_connection(@connection)
@@ -36,6 +42,19 @@ module ActiveRecord
     test "cache_key has no version when versioning is on" do
       record = CacheMeWithVersion.create
       assert_equal "active_record/cache_key_test/cache_me_with_versions/#{record.id}", record.cache_key
+    end
+
+    test "cache_key has the timestamp when cache_version is overridden to return nil" do
+      record = CacheMeWithVersion.create
+      record = CacheMeWithVersion.find(record.id)
+      def record.cache_version; end
+
+      assert_equal "active_record/cache_key_test/cache_me_with_versions/#{record.id}-#{record.updated_at.utc.to_fs(:usec)}", record.cache_key
+    end
+
+    test "cache_key of a record with an attribute named method" do
+      record = CacheMeWithMethod.create(method: "GET")
+      assert_equal "active_record/cache_key_test/cache_me_with_methods/#{record.id}", record.cache_key
     end
 
     test "cache_version is only there when versioning is on" do
@@ -91,6 +110,28 @@ module ActiveRecord
       record_from_db = CacheMeWithVersion.find(record.id)
       assert_not_called(record_from_db, :updated_at) do
         record_from_db.cache_version
+      end
+    end
+
+    test "cache_version does not check out a connection when value is from the database" do
+      skip("Mysql2, Trilogy, and PostgreSQL don't return a string value for updated_at") if current_adapter?(:Mysql2Adapter, :TrilogyAdapter, :PostgreSQLAdapter)
+
+      record = CacheMeWithVersion.create
+      record_from_db = CacheMeWithVersion.find(record.id)
+      assert_not_called(CacheMeWithVersion.connection_pool, :with_connection) do
+        assert_equal record.cache_version, record_from_db.cache_version
+      end
+    end
+
+    test "cache_version calls updated_at when the default timezone is local" do
+      skip("Mysql2, Trilogy, and PostgreSQL don't return a string value for updated_at") if current_adapter?(:Mysql2Adapter, :TrilogyAdapter, :PostgreSQLAdapter)
+
+      record = CacheMeWithVersion.create
+      record_from_db = CacheMeWithVersion.find(record.id)
+      with_timezone_config default: :local do
+        assert_called(record_from_db, :updated_at) do
+          record_from_db.cache_version
+        end
       end
     end
 

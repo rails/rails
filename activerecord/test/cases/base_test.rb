@@ -1772,6 +1772,13 @@ class BasicsTest < ActiveRecord::TestCase
     assert_equal 10, Topic.select("10 as tenderlove").first.tenderlove
   end
 
+  def test_selecting_the_same_alias_twice_reads_the_last_one
+    topic = Topic.select("title, 1 AS a, id, 2 AS b, 'x' AS a").order(:id).first
+
+    assert_equal ["The First Topic", 1, "x", 2], [topic.title, topic.id, topic.a, topic.b]
+    assert_equal ["x", 2], Topic.select("topics.*, 1 AS a, 2 AS b, 'x' AS a").first.then { |t| [t.a, t.b] }
+  end
+
   def test_default_values_are_deeply_dupped
     company = Company.new
     company.description << "foo"

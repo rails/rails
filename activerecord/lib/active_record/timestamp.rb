@@ -101,11 +101,6 @@ module ActiveRecord
     end
 
   private
-    def init_internals
-      super
-      @_touch_record = nil
-    end
-
     def _create_record
       if record_timestamps
         current_time = current_time_from_proper_timezone

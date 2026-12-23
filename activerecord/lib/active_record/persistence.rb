@@ -290,12 +290,11 @@ module ActiveRecord
           end
         end
 
-        # Given a class, a row Array and the indexes it's laid out with (see
+        # Given a class and the attributes built from a row (see
         # Result#map_rows), `instantiate_instance_of` returns a new instance
         # of the class.
-        #: (singleton(ActiveRecord::Base), Array[untyped], Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes) ?{ (ActiveRecord::Base) -> void } -> ActiveRecord::Base
-        def instantiate_instance_of(klass, row, indexes, &block)
-          attributes = klass.attributes_builder.build_from_row(row, indexes)
+        #: (singleton(ActiveRecord::Base), ActiveModel::LazyIndexedAttributeSet) ?{ (ActiveRecord::Base) -> void } -> ActiveRecord::Base
+        def instantiate_instance_of(klass, attributes, &block)
           klass.allocate.init_with_attributes(attributes, &block)
         end
 
@@ -887,12 +886,6 @@ module ActiveRecord
     end
 
     private
-      def init_internals
-        super
-        @_trigger_destroy_callback = @_trigger_update_callback = nil
-        @previously_new_record = false
-      end
-
       def strict_loaded_associations
         return [] unless @association_cache
 

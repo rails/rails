@@ -8,7 +8,7 @@ module ActiveRecord
         @cache = Concurrent::Map.new do |h, key|
           h.fetch_or_store(key, Concurrent::Map.new)
         end
-        @result_type_keys = Concurrent::Map.new
+        @list_cache = Concurrent::Map.new
       end
 
       def lookup(lookup_key, *args)
@@ -21,23 +21,17 @@ module ActiveRecord
         end
       end
 
-      # Same as <tt>fetch(lookup_key, modifier, "")</tt>, for lookups without a
-      # SQL type, such as PostgreSQL result columns. The <tt>[modifier, ""]</tt>
-      # cache key is reused once a type was cached under it, instead of a new
-      # Array on every call, and dropped with the cached types (#register_type,
-      # #clear).
-      def fetch_result_type(lookup_key, modifier, &block)
-        unless args = @result_type_keys[modifier]
-          args = [modifier, ""].freeze
-          new_key = true
-        end
+      LIST_CACHE_LIMIT = 1_000
+      private_constant :LIST_CACHE_LIMIT
 
-        type = @cache[lookup_key].fetch_or_store(args) do
-          perform_fetch(lookup_key, *args, &block)
+      # The types of a list of columns, told apart by +key+. The block looks them
+      # up the first time, and again once another type was registered.
+      def fetch_list(key)
+        @list_cache[key] || begin
+          types = yield
+          @list_cache.clear if @list_cache.size >= LIST_CACHE_LIMIT
+          @list_cache[key.freeze] = types
         end
-        # Only after the type was cached, so failed lookups retain nothing.
-        @result_type_keys.put_if_absent(modifier, args) if new_key
-        type
       end
 
       def register_type(key, value = nil, &block)
@@ -50,13 +44,13 @@ module ActiveRecord
           @mapping[key] = proc { value }
         end
         @cache.clear
-        @result_type_keys.clear
+        @list_cache.clear
       end
 
       def clear
         @mapping.clear
         @cache.clear
-        @result_type_keys.clear
+        @list_cache.clear
       end
 
       def alias_type(type, alias_type)

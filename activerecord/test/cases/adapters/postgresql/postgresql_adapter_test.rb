@@ -1172,6 +1172,24 @@ module ActiveRecord
         assert_equal @connection.lookup_cast_type("numeric"), @connection.lookup_cast_type("numeric(5,2)")
       end
 
+      def test_types_of_a_repeated_statement_with_an_overridden_get_oid_type
+        by_name = Module.new do
+          private
+            def get_oid_type(_oid, _fmod, column_name, _sql_type = "")
+              column_name == "a" ? ActiveRecord::Type::Integer.new : ActiveRecord::Type::Float.new
+            end
+        end
+
+        with_postgresql_adapter(ActiveRecord::Base.connection_db_config.configuration_hash) do |connection|
+          connection.extend(by_name)
+
+          2.times do
+            assert_equal :integer, connection.select_all("SELECT 1 AS a").column_types["a"].type
+            assert_equal :float, connection.select_all("SELECT 1 AS b").column_types["b"].type
+          end
+        end
+      end
+
       def test_only_reload_type_map_once_for_every_unrecognized_type
         reset_pool
         connection = ActiveRecord::Base.lease_connection

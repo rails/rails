@@ -848,8 +848,11 @@ module ActiveRecord
 
     def find
       raise FixtureClassNotFound, "No class attached to find." unless model_class
-      object = model_class.all_queries_scope.scoping do
-        pk_clauses = fixture.slice(*Array(model_class.primary_key))
+      pk_clauses = fixture.slice(*Array(model_class.primary_key))
+      object = if model_class.scope_attributes?
+        model_class.all_queries_scope.scoping { model_class.find_by!(pk_clauses) }
+      else
+        # Without a scope to leave out, let the model reuse its cached statement.
         model_class.find_by!(pk_clauses)
       end
       # Fixtures can't be eagerly loaded

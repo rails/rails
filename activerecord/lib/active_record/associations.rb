@@ -101,13 +101,6 @@ module ActiveRecord
       end
 
     private
-      # The cache is built on the first association access: most records
-      # are instantiated, read and discarded without touching an association.
-      def init_internals
-        super
-        @association_cache = nil
-      end
-
       # Returns the specified association instance if it exists, +nil+ otherwise.
       def association_instance_get(name)
         association_cache[name]

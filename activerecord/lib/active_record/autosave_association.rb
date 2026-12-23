@@ -314,11 +314,6 @@ module ActiveRecord
     end
 
     private
-      def init_internals
-        super
-        @_already_called = nil
-      end
-
       def _call_non_cyclic(name, association_name, method)
         @_already_called ||= {}
         return true if @_already_called[name]

@@ -28,7 +28,7 @@ module ActiveRecord
 
       def attributes
         # Read-only defaults are shared through the mapped table; otherwise
-        # each Ractor builds its own.
+        # each Ractor but the main one builds its own.
         mapped_table.attributes || ractor_attributes
       end
 
@@ -190,7 +190,7 @@ module ActiveRecord
         if attributes.defaults.read_only? && ActiveSupport::Ractors.shareable?(attributes.defaults)
           mapped_table.attributes = attributes
         else
-          ActiveSupport::Ractors[@attributes_key] = [self, attributes].freeze
+          mapped_table.main_ractor_attributes = attributes
         end
         model_class.include(AttributeMethods::CompositePrimaryKey) if mapped_table.primary_key_definition.composite?
         @mapped_table_cell.value = ActiveSupport::Ractors.make_shareable(mapped_table.freeze)

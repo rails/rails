@@ -10,7 +10,7 @@ module ActiveRecord
           :composite_query_constraints_definition, :timestamp_attributes_for_create_in_model,
           :timestamp_attributes_for_update_in_model, :all_timestamp_attributes_in_model
 
-        attr_accessor :attributes
+        attr_writer :attributes
 
         def initialize(context)
           columns_hash = context.schema_cache.columns_hash(context.table_name)
@@ -25,18 +25,24 @@ module ActiveRecord
           @nullable_default_function_columns = @columns.filter_map { |c| c.name if c.null && c.default_function }.freeze
         end
 
+        # Attributes that can't be shared are only here for the main Ractor.
+        def attributes
+          @attributes || (@main_ractor_attributes&.value if ActiveSupport::Ractors.main?)
+        end
+
+        def main_ractor_attributes=(attributes)
+          @main_ractor_attributes = ActiveSupport::Ractors::Cell.new
+          @main_ractor_attributes.value = attributes
+        end
+
         def _returning_columns_for_insert(connection)
-          auto_populated_columns = @columns.filter_map do |c|
-            -c.name if connection.return_value_after_insert?(c)
-          end
+          auto_populated_columns = @columns.select { |c| connection.return_value_after_insert?(c) }.map! { |c| -c.name }
 
           (auto_populated_columns.empty? ? primary_key_definition.columns : auto_populated_columns).freeze
         end
 
         def _returning_columns_for_update(connection)
-          @columns.filter_map do |c|
-            c.name if connection.return_value_after_update?(c)
-          end.freeze
+          @columns.select { |c| connection.return_value_after_update?(c) }.map!(&:name).freeze
         end
 
         def resolve_model_hooks(context)

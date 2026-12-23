@@ -177,7 +177,7 @@ module ActiveRecord
       # end
       # ```
       def self.current_role
-        connected_to_stack.reverse_each do |hash|
+        ActiveSupport::IsolatedExecutionState[:active_record_connected_to_stack]&.reverse_each do |hash|
           return hash[:role] if hash[:role] && hash[:klasses].include?(Base)
           return hash[:role] if hash[:role] && hash[:klasses].include?(connection_class_for_self)
         end
@@ -197,7 +197,7 @@ module ActiveRecord
       # end
       # ```
       def self.current_shard
-        connected_to_stack.reverse_each do |hash|
+        ActiveSupport::IsolatedExecutionState[:active_record_connected_to_stack]&.reverse_each do |hash|
           return hash[:shard] if hash[:shard] && hash[:klasses].include?(Base)
           return hash[:shard] if hash[:shard] && hash[:klasses].include?(connection_class_for_self)
         end
@@ -218,7 +218,7 @@ module ActiveRecord
       # end
       # ```
       def self.current_preventing_writes
-        connected_to_stack.reverse_each do |hash|
+        ActiveSupport::IsolatedExecutionState[:active_record_connected_to_stack]&.reverse_each do |hash|
           return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].include?(Base)
           return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].include?(connection_class_for_self)
         end
@@ -229,7 +229,7 @@ module ActiveRecord
       # Intended to behave like `.current_preventing_writes` given the class name as input.
       # See PoolConfig and ConnectionHandler::ConnectionDescriptor.
       def self.preventing_writes?(class_name) # :nodoc:
-        connected_to_stack.reverse_each do |hash|
+        ActiveSupport::IsolatedExecutionState[:active_record_connected_to_stack]&.reverse_each do |hash|
           return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].include?(Base)
           return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].any? { |klass| klass.name == class_name }
         end
@@ -928,6 +928,9 @@ module ActiveRecord
         nil
       end
 
+      # Sets the instance variables of every module Base includes, in the
+      # order their own +init_internals+ used to set them, rather than in a
+      # chain of +super+ calls through each of them for every record.
       def init_internals
         @readonly                 = false
         @previously_new_record    = false
@@ -943,6 +946,28 @@ module ActiveRecord
         @strict_loading_mode = klass.strict_loading_mode
 
         klass.define_attribute_methods
+
+        # Persistence
+        @_trigger_update_callback  = nil
+        @_trigger_destroy_callback = nil
+        # Dirty
+        @mutations_before_last_save = nil
+        @mutations_from_database    = nil
+        @_touch_attr_names          = nil
+        @_skip_dirty_tracking       = nil
+        # Timestamp
+        @_touch_record = nil
+        # Associations: the cache is built on the first association access,
+        # as most records are instantiated, read and discarded without one.
+        @association_cache = nil
+        # AutosaveAssociation
+        @_already_called = nil
+        # Transactions
+        @_last_transaction_return_status = nil
+        @_committed_already_called       = nil
+        @_new_record_before_last_commit  = nil
+        # TouchLater
+        @_defer_touch_attrs = nil
       end
 
       def initialize_internals_callback
