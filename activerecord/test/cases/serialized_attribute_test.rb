@@ -879,4 +879,32 @@ class SerializedAttributeTestWithYamlSafeLoad < SerializedAttributeTest
     topic.content = {}
     assert_predicate topic, :content_changed?
   end
+
+  def test_changed_in_place_does_not_load_the_stored_value_again_when_comparable_representation_is_the_same
+    loaded = []
+    coder = Object.new
+    coder.define_singleton_method(:dump) { |value| JSON.generate(value) if value }
+    coder.define_singleton_method(:load) do |payload|
+      if payload
+        loaded << payload
+        JSON.parse(payload)
+      end
+    end
+
+    Topic.serialize :content, coder: coder, comparable: true
+    id = Topic.create!(content: { "a" => 1 }).id
+
+    topic = Topic.find(id)
+    topic.content
+    loaded.clear
+    assert_not_predicate topic, :content_changed?
+    assert_empty loaded
+
+    Topic.where(id: id).update_all(["content = ?", '{ "a": 1 }'])
+    topic = Topic.find(id)
+    topic.content
+    loaded.clear
+    assert_not_predicate topic, :content_changed?
+    assert_equal ['{ "a": 1 }'], loaded
+  end
 end

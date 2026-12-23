@@ -36,20 +36,10 @@ module ActiveRecord
 
       def changed_in_place?(raw_old_value, value)
         return false if value.nil?
+        return false unless encoded_value_changed?(raw_old_value, value)
 
-        if @comparable
-          return deserialize(raw_old_value) != value
-        end
-
-        raw_new_value = encoded(value)
-
-        return true if raw_old_value.nil? != raw_new_value.nil?
-
-        if subtype.mutable?
-          subtype.changed_in_place?(raw_old_value, raw_new_value)
-        else
-          raw_old_value != subtype.serialize(raw_new_value)
-        end
+        # An equal object can have a different representation in the database.
+        !@comparable || deserialize(raw_old_value) != value
       end
 
       def accessor
@@ -93,6 +83,18 @@ module ActiveRecord
 
         def default_value?(value)
           value == coder.load(nil)
+        end
+
+        def encoded_value_changed?(raw_old_value, value)
+          raw_new_value = encoded(value)
+
+          return true if raw_old_value.nil? != raw_new_value.nil?
+
+          if subtype.mutable?
+            subtype.changed_in_place?(raw_old_value, raw_new_value)
+          else
+            raw_old_value != subtype.serialize(raw_new_value)
+          end
         end
 
         def encoded(value)

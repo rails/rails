@@ -115,6 +115,19 @@ class ActionText::ModelTest < ActiveSupport::TestCase
     assert_equal "Hello world", message.body.to_plain_text
   end
 
+  test "body is not changed when only its stored markup differs" do
+    message = Message.create!(subject: "Greetings", content: "<div>Hello world</div>")
+    ActionText::RichText.where(id: message.content.id).update_all(["body = ?", "<div>Hello\u00A0world</div>"])
+
+    content = Message.find(message.id).content
+    assert_equal "<div>Hello&nbsp;world</div>", content.body.to_html
+    assert_not content.body_changed?
+    assert_not content.changed?
+
+    content.body = "<div>Hello there</div>"
+    assert content.body_changed?
+  end
+
   test "saving content via nested attributes" do
     message = Message.create! subject: "Greetings", content: "<h1>Hello world</h1>",
       review_attributes: { author_name: "Marcia", content: "Nice work!" }
