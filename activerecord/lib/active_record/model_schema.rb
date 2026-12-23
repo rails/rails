@@ -714,8 +714,9 @@ module ActiveRecord
 
         def reload_schema_from_cache(recursive = true)
           @schema_hooks_loaded = false
-          @arel_table = Arel::Table.new(klass: self)
-          @predicate_builder = PredicateBuilder.new(TableMetadata.new(self, @arel_table)) unless self == Base
+          # The table and the predicate builder ask the class for what they need, so
+          # they are not affected by a new schema.
+          @arel_table ||= Arel::Table.new(klass: self)
           @attribute_names = nil
           # The generated readers are compiled with these slots, so they have
           # to last as long as the readers do.

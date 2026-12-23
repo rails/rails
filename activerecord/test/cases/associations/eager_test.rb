@@ -2,6 +2,8 @@
 
 require "cases/helper"
 require "models/post"
+require "models/edge"
+require "models/vertex"
 require "models/tagging"
 require "models/tag"
 require "models/rating"
@@ -262,6 +264,18 @@ class EagerAssociationTest < ActiveRecord::TestCase
   def test_with_two_tables_in_from_without_getting_double_quoted
     posts = Post.select("posts.*").from("authors, posts").eager_load(:comments).where("posts.author_id = authors.id").order("posts.id").to_a
     assert_equal 2, posts.first.comments.size
+  end
+
+  def test_eager_loading_from_a_model_without_a_primary_key_with_explicit_select
+    Edge.delete_all
+    vertex = Vertex.create!(label: "source")
+    2.times { |sink_id| Edge.create!(source_id: vertex.id, sink_id: sink_id) }
+
+    edges = Edge.eager_load(:source).select("edges.*, 7 AS seven").where(source_id: vertex.id)
+
+    assert_equal [0, 1], edges.map(&:sink_id).sort
+    assert_equal [7, 7], edges.map(&:seven)
+    assert_equal [vertex, vertex], assert_no_queries { edges.map(&:source) }
   end
 
   def test_loading_with_multiple_associations

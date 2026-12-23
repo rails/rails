@@ -38,7 +38,7 @@ class Account < ActiveRecord::Base
 end
 
 class SubAccount < Account
-  def self.instantiate_instance_of(klass, attributes, column_types = {}, &block)
+  def self.instantiate_instance_of(klass, attributes, &block)
     klass = superclass
     super
   end

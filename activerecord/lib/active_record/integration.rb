@@ -6,6 +6,9 @@ module ActiveRecord
   module Integration
     extend ActiveSupport::Concern
 
+    KERNEL_METHOD = ::Kernel.instance_method(:method) # A column can be named "method".
+    private_constant :KERNEL_METHOD
+
     included do
       ##
       # :singleton-method:
@@ -91,7 +94,7 @@ module ActiveRecord
       if new_record?
         "#{model_name.cache_key}/new"
       else
-        if cache_version
+        if cache_version?
           "#{model_name.cache_key}/#{id}"
         else
           timestamp = max_updated_column_timestamp
@@ -190,6 +193,15 @@ module ActiveRecord
     end
 
     private
+      # Whether there is a #cache_version, without formatting one.
+      def cache_version?
+        if cache_versioning && has_attribute?("updated_at") && KERNEL_METHOD.bind_call(self, :cache_version).owner.equal?(Integration)
+          !updated_at_before_type_cast.nil?
+        else
+          !!cache_version
+        end
+      end
+
       # Detects if the value before type cast
       # can be used to generate a cache_version.
       #
@@ -202,10 +214,9 @@ module ActiveRecord
       def can_use_fast_cache_version?(timestamp)
         timestamp.is_a?(String) &&
           cache_timestamp_format == :usec &&
-          # FIXME: checking out a connection for this is wasteful
-          # we should store/cache this information in the schema cache
-          # or similar.
-          self.class.with_connection(&:default_timezone) == :utc &&
+          # Every connection of the pool shares the configuration of the
+          # default timezone, so it's read from there without checking one out.
+          self.class.connection_pool.db_config.default_timezone == :utc &&
           !updated_at_came_from_user?
       end
 

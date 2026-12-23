@@ -11,7 +11,12 @@ module ActiveRecord
       # available.
       def to_key
         key = id
-        Array(key) if key
+        # Kernel#Array would check an Integer or String key for to_ary and to_a first.
+        if Integer === key || String === key
+          [key]
+        elsif key
+          Array(key)
+        end
       end
 
       # Returns the primary key column's value. If the primary key is composite,

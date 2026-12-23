@@ -147,8 +147,7 @@ module ActiveRecord
                     0
                   end
 
-                  result_type_map = type_map
-                  ActiveRecord::Result.new(stmt.columns, rows, stmt.types.map { |t| result_type_map.lookup(t) }, affected_rows: affected_rows)
+                  ActiveRecord::Result.new(stmt.columns, rows, type_map.lookup_list(stmt.types), affected_rows: affected_rows)
                 end
               ensure
                 stmt.close unless intent.prepare

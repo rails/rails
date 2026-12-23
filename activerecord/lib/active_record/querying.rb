@@ -107,15 +107,16 @@ module ActiveRecord
           classes = Hash.new do |h, type|
             h[type] = discriminate_class_for_record(inheritance_column => type)
           end
-          column_map_for = ->(type) { classes[type].attributes_builder.indexes }
+          builders = Hash.new { |h, type| h[type] = classes[type].attributes_builder }
 
-          result_set.map_rows_by(inheritance_column, column_map_for) { |row, indexes, type|
-            instantiate_instance_of(classes[type], row, indexes, &block)
+          result_set.map_rows_by(inheritance_column, builders) { |row, indexes, type|
+            instantiate_instance_of(classes[type], builders[type].build_from_row(row, indexes), &block)
           }
         else
           # Instantiate a homogeneous set
-          result_set.map_rows_for_attributes(attributes_builder) { |row, indexes|
-            instantiate_instance_of(self, row, indexes, &block)
+          builder = attributes_builder
+          result_set.map_rows(builder) { |row, indexes|
+            instantiate_instance_of(self, builder.build_from_row(row, indexes), &block)
           }
         end
       end

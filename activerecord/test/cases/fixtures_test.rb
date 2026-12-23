@@ -510,6 +510,14 @@ class FixturesTest < ActiveRecord::TestCase
     assert_kind_of Topic, topics["first"].find
   end
 
+  def test_fixture_find_ignores_the_current_scope
+    topics = create_fixtures("topics").first
+
+    Topic.where(title: "No such topic").scoping do
+      assert_equal "The First Topic", topics["first"].find.title
+    end
+  end
+
   def test_fixture_find_uses_only_all_query_default_scopes
     topic_class = Class.new(ActiveRecord::Base) do
       self.table_name = "topics"

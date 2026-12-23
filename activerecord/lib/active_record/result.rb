@@ -118,7 +118,9 @@ module ActiveRecord
     # so the hash may be empty.
     def column_types
       if @column_types
-        @types_hash ||= begin
+        @types_hash ||= if @columns.empty?
+          EMPTY_HASH
+        else
           types = {}
           @columns.each_with_index do |name, index|
             type = @column_types[index] || Type.default_value
@@ -194,8 +196,15 @@ module ActiveRecord
     end
 
     def freeze # :nodoc:
-      hash_rows.freeze
-      indexed_rows
+      if @columns.empty? && @rows.empty? && @hash_rows.nil? && @indexed_rows.nil?
+        # The result of a statement that returns nothing, as most writes:
+        # share frozen empty collections instead of building them.
+        @hash_rows = @indexed_rows = EMPTY_ARRAY
+        @column_indexes ||= EMPTY_HASH
+      else
+        hash_rows.freeze
+        indexed_rows
+      end
       column_types
       super
     end
@@ -204,40 +213,26 @@ module ActiveRecord
       @column_indexes ||= ActiveModel::IndexedRow.build_indexes(columns)
     end
 
-    # Yields each row laid out for +column_map+, as an Array, with the
-    # indexes it's laid out with (see RowLayout).
-    #: [T] (Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes) { (Array[untyped], Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes) -> T } -> Array[T]
-    def map_rows(column_map) # :nodoc:
-      layout = RowLayout.new(@columns, column_map, @column_types)
+    # Yields each row laid out for +builder+, an attribute set builder, as an
+    # Array, with the indexes it's laid out with (see RowLayout).
+    #: [T] (ActiveModel::AttributeSet::Builder) { (Array[untyped], Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes) -> T } -> Array[T]
+    def map_rows(builder) # :nodoc:
+      layout = RowLayout.new(@columns, builder, @column_types)
       indexes = layout.indexes
       @rows.map { |row| yield layout.build(row), indexes }
     end
 
-    # Skips building a RowLayout when the rows are already in the builder's slot order.
-    #: [T] (ActiveModel::AttributeSet::Builder) { (Array[untyped], Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes) -> T } -> Array[T]
-    def map_rows_for_attributes(builder, &block) # :nodoc:
-      indexes = builder.indexes
-      names = builder.names
-      # Ignored columns can leave holes in the builder's slots.
-      if names.size == indexes.size && names.eql?(@columns)
-        @rows.map { |row| yield row, indexes }
-      else
-        map_rows(indexes, &block)
-      end
-    end
-
-    # Like #map_rows, but each row is laid out for the column map that
-    # +column_map_for+ returns for that row's value of +column_name+, and
-    # that value is yielded with the row. +column_map_for+ is called once
-    # for each distinct value.
-    #: [T] (String, ^(untyped) -> (Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes)) { (Array[untyped], Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes, untyped) -> T } -> Array[T]
-    def map_rows_by(column_name, column_map_for) # :nodoc:
+    # Like #map_rows, but each row is laid out for the builder that +builders+
+    # has for that row's value of +column_name+, and that value is yielded with
+    # the row.
+    #: [T] (String, Hash[untyped, ActiveModel::AttributeSet::Builder]) { (Array[untyped], Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes, untyped) -> T } -> Array[T]
+    def map_rows_by(column_name, builders) # :nodoc:
       index = @columns.index(column_name)
-      layouts = {}
+      layouts = Hash.new { |h, value| h[value] = RowLayout.new(@columns, builders[value], @column_types) }
 
       @rows.map do |row|
         value = row[index]
-        layout = layouts[value] ||= RowLayout.new(@columns, column_map_for.call(value), @column_types)
+        layout = layouts[value]
         yield layout.build(row), layout.indexes, value
       end
     end
@@ -263,68 +258,56 @@ module ActiveRecord
       types || EMPTY_HASH
     end
 
-    # Lays rows out the way a column map expects. Each column's slot is the
-    # index generated in the reader/writer methods, so the values in a row
-    # need to line up with those indexes.
+    # Lays rows out the way the reader and writer methods of a model expect:
+    # each value at the index that the model's attribute set builder has for
+    # its column.
     #
-    # "Pending" columns are columns the schema didn't know about, so no
-    # methods were generated for them, for example column aliases. They
-    # are given indexes after the last one in the column map, and rows are
-    # laid out with a proxy that wraps the column map with those extra
-    # indexes (and the types the database gave them), so the column map
-    # itself is never modified.
+    # Columns the builder doesn't know about, such as column aliases, are given
+    # indexes after the last one of the builder. #indexes then wraps the
+    # builder's with those extra indexes, and the types the database gave them.
     #
-    # The LUT is only built once a column is found out of place, so in the
-    # common case (selected columns are in schema order) rows are used
-    # as-is.
+    # Rows are used as-is when their columns are in the builder's order, as when
+    # a query selects all the columns of a table.
     class RowLayout # :nodoc:
+      UNSET_TAIL = [ActiveModel::IndexedRow::UNSET].freeze
+      private_constant :UNSET_TAIL
+
       attr_reader :indexes
 
       # +column_types+ are the types of +columns+, by position, if the
       # database gave them.
-      #: (Array[String], Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes, ?(Array[ActiveModel::Type::Value?] | Hash[Integer, ActiveModel::Type::Value])?) -> void
-      def initialize(columns, column_map, column_types = nil)
-        shuffle_lut = nil
-        pending = nil
-        pending_types = nil
-        last_slot = nil
+      #: (Array[String], ActiveModel::AttributeSet::Builder, ?(Array[ActiveModel::Type::Value?] | Hash[Integer, ActiveModel::Type::Value])?) -> void
+      def initialize(columns, builder, column_types = nil)
+        @indexes = builder.indexes
+        @gather = nil
+
+        names = builder.names
+        return if names.first(columns.size) == columns
+
+        # For each slot of a laid out row, the index of its value in the row,
+        # or the index just past the row's values, where #build puts UNSET.
+        gather = Array.new(names.size, columns.size)
+        extra = {}
+        extra_types = {}
+        in_order = true
 
         columns.each_with_index do |name, i|
-          unless slot = column_map[name]
-            pending ||= {}
-            last_slot ||= ActiveModel::IndexedRow.max_slot(column_map)
-            slot = pending[name] = (last_slot += 1)
-            if type = column_types&.[](i)
-              (pending_types ||= {})[slot] = type
-            end
+          unless slot = @indexes[name]
+            slot = extra[name] ||= names.size + extra.size
+            extra_types[slot] = column_types[i] if column_types
           end
-
-          if shuffle_lut
-            shuffle_lut << slot
-          elsif slot != i
-            shuffle_lut = (0...i).to_a << slot
-          end
+          gather[slot] = i
+          in_order &&= slot == i
         end
 
-        @indexes = if pending_types
-          ActiveModel::IndexedRow::ExtendedIndexes.new(column_map, pending.freeze, pending_types.freeze)
-        elsif pending
-          ActiveModel::IndexedRow::ExtendedIndexes.new(column_map, pending.freeze)
-        else
-          column_map
-        end
-        @shuffle_lut = shuffle_lut
-        @width = shuffle_lut.max + 1 if shuffle_lut
+        @gather = gather.freeze unless in_order
+        @indexes = ActiveModel::IndexedRow::ExtendedIndexes.new(@indexes, extra.freeze, extra_types.freeze) unless extra.empty?
       end
 
       # Returns +row+ laid out by #indexes, as an Array.
       #: (Array[untyped]) -> Array[untyped]
       def build(row)
-        return row unless @shuffle_lut
-
-        shuffled = ActiveModel::IndexedRow.unset_row(@width)
-        @shuffle_lut.each_with_index { |slot, i| shuffled[slot] = row[i] }
-        shuffled.freeze
+        @gather ? (row + UNSET_TAIL).values_at(*@gather).freeze : row
       end
     end
 

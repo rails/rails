@@ -221,36 +221,37 @@ module ActiveRecord
             ar_result = if (fields = result.fields).empty?
               ActiveRecord::Result.empty(affected_rows: result.cmd_tuples)
             else
-              types = Array.new(fields.size)
-              missing_oids = nil
-
-              fields.size.times do |index|
-                ftype = result.ftype(index)
-                (missing_oids ||= []) << ftype unless type_map.key?(ftype)
-              end
-
-              if missing_oids
-                load_additional_types(missing_oids)
-
-                fields.size.times do |index|
-                  ftype = result.ftype(index)
-                  next if type_map.key?(ftype)
-
-                  register_unknown_oid_type(ftype, fields[index])
-                end
-              end
-
-              fields.size.times do |index|
-                ftype = result.ftype(index)
-                fmod  = result.fmod(index)
-                types[index] = get_oid_type(ftype, fmod, fields[index])
-              end
-
-              ActiveRecord::Result.new(fields, result.values, types.freeze, affected_rows: result.cmd_tuples)
+              ActiveRecord::Result.new(fields, result.values, result_types(result, fields), affected_rows: result.cmd_tuples)
             end
 
             result.clear
             ar_result
+          end
+
+          # A statement returns the same columns every time it runs, so their
+          # types are looked up once for each list of OIDs and modifiers.
+          def result_types(result, fields)
+            key = Array.new(fields.size) { |index| result.ftype(index) }
+            fields.size.times { |index| key << result.fmod(index) }
+            # An adapter with its own #get_oid_type may look at the column names.
+            key.concat(fields) unless method(:get_oid_type).owner == PostgreSQLAdapter
+
+            type_map.fetch_list(key) { lookup_result_types(result, fields) }
+          end
+
+          def lookup_result_types(result, fields)
+            oids = Array.new(fields.size) { |index| result.ftype(index) }
+            missing_oids = oids.reject { |oid| type_map.key?(oid) }
+
+            if missing_oids.any?
+              load_additional_types(missing_oids)
+
+              oids.each_with_index do |oid, index|
+                register_unknown_oid_type(oid, fields[index]) unless type_map.key?(oid)
+              end
+            end
+
+            oids.each_with_index.map { |oid, index| get_oid_type(oid, result.fmod(index), fields[index]) }.freeze
           end
 
           def affected_rows(result)

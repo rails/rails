@@ -10,38 +10,54 @@ module ActiveRecord
         autoload :JoinAssociation
       end
 
-      class Aliases # :nodoc:
-        def initialize(tables)
-          @tables = tables
-          @alias_cache = tables.each_with_object({}) { |table, h|
-            h[table.node] = table.columns.each_with_object({}) { |column, i|
-              i[column.name] = column.alias
-            }
-          }
-          @columns_cache = tables.each_with_object({}) { |table, h|
-            h[table.node] = table.columns
-          }
+      # Builds the records of a join part from the rows of a result.
+      class PartRecords # :nodoc:
+        NO_COLUMN_TYPES = {}.freeze
+        private_constant :NO_COLUMN_TYPES
+
+        attr_reader :part, :children
+
+        # The values of the part's +columns+ are at +positions+ in a row, and
+        # the ones that identify its record are at +key+. If those are only
+        # what the part was joined on, +unique+ is false.
+        def initialize(part, columns, positions, key, unique, children)
+          builder = part.base_klass.attributes_builder
+          @layout = Result::RowLayout.new(columns, builder)
+          @part = part
+          @positions = positions
+          @key = key
+          @single_key = key.first if key.one?
+          @records = unique ? {} : nil
+          @records_by_owner = {}.compare_by_identity
+          @children = children
         end
 
-        def columns
-          @tables.flat_map(&:column_aliases)
+        def key_in(row)
+          @single_key ? row[@single_key] : @key.map { |index| row[index] if index }
         end
 
-        def column_aliases(node)
-          @columns_cache[node]
+        def null_key?(key)
+          key.nil? || (!@single_key && key.include?(nil))
         end
 
-        def column_alias(node, column)
-          @alias_cache[node][column]
-        end
-
-        Table = Struct.new(:node, :columns) do # :nodoc:
-          def column_aliases
-            t = node.table
-            columns.map { |column| t[column.name].as(column.alias) }
+        # The part's record with +key+, which the block sets up when it's built.
+        def fetch(key, row, column_types = NO_COLUMN_TYPES, &block)
+          @records&.[](key) || begin
+            values = @layout.build(row.values_at(*@positions)).freeze
+            record = @part.instantiate(ActiveModel::IndexedRow.new(@layout.indexes, values), column_types, &block)
+            @records[key] = record if @records
+            record
           end
         end
-        Column = Struct.new(:name, :alias)
+
+        # The records that were added to the collection of +owner+, by key.
+        def of_owner(owner)
+          @records_by_owner[owner] ||= {} if @records
+        end
+
+        def records
+          @records.values
+        end
       end
 
       def self.make_tree(associations)
@@ -74,8 +90,6 @@ module ActiveRecord
         tree = self.class.make_tree associations
         @join_root = JoinBase.new(base, table, build(tree, base))
         @join_type = join_type
-        @remappers = {}
-        @primary_key_aliases = {}
       end
 
       def base_klass
@@ -116,40 +130,25 @@ module ActiveRecord
         end
       end
 
-      EMPTY_HASH = {}.freeze
-      private_constant :EMPTY_HASH
-
       #: (ActiveRecord::Result, bool?) ?{ (ActiveRecord::Base) -> void } -> Array[ActiveRecord::Base]
       def instantiate(result_set, strict_loading_value, &block)
-        primary_key = Array(join_root.primary_key).map { |column| aliases.column_alias(join_root, column) }
+        parts = join_root.to_a
+        columns = result_set.columns
+        column_types = {}
 
-        seen = Hash.new { |i, parent|
-          i[parent] = Hash.new { |j, child_class|
-            j[child_class] = {}
-          }
-        }.compare_by_identity
+        # Columns other than the ones of the join parts are the root's.
+        extra_columns = {}
+        unless columns.size == parts.sum { |part| selected_columns(part).size }
+          columns.each_with_index { |name, index| extra_columns[name] = index unless /\At\d+_r\d+\z/.match?(name) }
 
-        model_cache = Hash.new { |h, klass| h[klass] = {} }
-        parents = model_cache[join_root]
-
-        column_aliases = aliases.column_aliases(join_root)
-
-        column_names = result_set.columns.reject do |name|
-          /\At\d+_r\d+\z/.match?(name)
-        end
-
-        if column_names.empty?
-          column_types = EMPTY_HASH
-        else
           column_types = result_set.column_types
           unless column_types.empty?
             attribute_types = join_root.attribute_types
-            column_types = column_types.slice(*column_names).delete_if { |k, _| attribute_types.key?(k) }.freeze
-            column_types = EMPTY_HASH if column_types.empty?
+            column_types = column_types.slice(*extra_columns.keys).delete_if { |k, _| attribute_types.key?(k) }.freeze
           end
-          column_aliases += column_names.map! { |name| Aliases::Column.new(name, name) }
         end
 
+        root = part_records(join_root, nil, parts, columns, extra_columns)
         message_bus = ActiveSupport::Notifications.instrumenter
 
         payload = {
@@ -157,25 +156,19 @@ module ActiveRecord
           class_name: join_root.base_klass.name
         }
 
-        primary_key_indexes = primary_key.map { |name| result_set.column_indexes.fetch(name) }.freeze
-        remapper = ActiveModel::IndexedRow::Remapper.new(result_set.column_indexes, column_aliases.map(&:alias), column_aliases.map(&:name), join_root.base_klass.attributes_builder.indexes)
-
         message_bus.instrument("instantiation.active_record", payload) do
-          result_set.indexed_rows.each do |indexed_row|
-            row = indexed_row.row
-            parent_key = primary_key_indexes.empty? ? row : row.values_at(*primary_key_indexes)
-
-            parent = parents[parent_key] ||= join_root.instantiate(remapper.build(indexed_row), column_types, &block)
-            construct(parent, join_root, indexed_row, seen, model_cache, strict_loading_value)
+          result_set.rows.each do |row|
+            key = join_root.primary_key ? root.key_in(row) : row
+            construct(root.fetch(key, row, column_types, &block), root, row, strict_loading_value)
           end
         end
 
-        parents.values
+        root.records
       end
 
       def apply_column_aliases(relation)
         @join_root_alias = relation.select_values.empty?
-        relation._select!(-> { aliases.columns })
+        relation._select!(-> { aliased_columns })
       end
 
       def each(&block)
@@ -188,19 +181,31 @@ module ActiveRecord
       private
         attr_reader :alias_tracker, :join_root_alias
 
-        def aliases
-          @aliases ||= Aliases.new join_root.each_with_index.map { |join_part, i|
-            column_names = if join_part == join_root && !join_root_alias
-              Array(join_root.primary_key)
-            else
-              join_part.column_names
-            end
+        # The columns of each part are selected in order, as t<part>_r<column>.
+        def aliased_columns
+          join_root.each_with_index.flat_map do |part, i|
+            table = part.table
+            selected_columns(part).each_with_index.map { |name, j| table[name].as("t#{i}_r#{j}") }
+          end
+        end
 
-            columns = column_names.each_with_index.map { |column_name, j|
-              Aliases::Column.new column_name, "t#{i}_r#{j}"
-            }
-            Aliases::Table.new(join_part, columns)
-          }
+        def selected_columns(part)
+          part == join_root && !join_root_alias ? Array(part.primary_key) : part.column_names
+        end
+
+        def part_records(part, parent, parts, result_columns, extra_columns = {})
+          columns = selected_columns(part)
+          start = result_columns.rindex("t#{parts.index(part)}_r0") || 0
+          key = Array(part.primary_key || (parent && part.destination_key(parent.base_klass)))
+
+          PartRecords.new(
+            part,
+            columns + extra_columns.keys,
+            [start...(start + columns.size), *extra_columns.values],
+            key.map { |name| (index = columns.index(name)) && start + index },
+            part.primary_key || !parent,
+            part.children.map { |child| part_records(child, part, parts, result_columns) }
+          )
         end
 
         def make_join_constraints(join_root, join_type)
@@ -264,74 +269,47 @@ module ActiveRecord
           end
         end
 
-        def construct(ar_parent, parent, row, seen, model_cache, strict_loading_value)
-          return if ar_parent.nil?
+        def construct(owner, records, row, strict_loading_value)
+          records.children.each do |child|
+            reflection = child.part.reflection
 
-          parent.children.each do |node|
-            if node.reflection.collection?
-              other = ar_parent.association(node.reflection.name)
-              other.loaded!
-            elsif ar_parent.association_cached?(node.reflection.name)
-              model = ar_parent.association(node.reflection.name).target
-              construct(model, node, row, seen, model_cache, strict_loading_value)
+            if reflection.collection?
+              association = owner.association(reflection.name)
+              association.loaded!
+              associated = child.of_owner(owner)
+            elsif owner.association_cached?(reflection.name)
+              model = owner.association(reflection.name).target
+              construct(model, child, row, strict_loading_value) if model
               next
-            end
-
-            if (keys = primary_key_aliases(node))
-              id = keys.map { |key| row[key] }
             else
-              keys = node.destination_key(parent.base_klass).map { |column| aliases.column_alias(node, column) }
-              id = nil # Avoid id-based model caching.
+              association = owner.association(reflection.name)
+              associated = nil
             end
 
-            if keys.any? { |key| row[key].nil? }
-              nil_association = ar_parent.association(node.reflection.name)
-              nil_association.loaded!
+            key = child.key_in(row)
+            if child.null_key?(key)
+              association.loaded!
               next
             end
 
-            unless model = seen[ar_parent][node][id]
-              model = construct_model(ar_parent, node, row, model_cache, id, strict_loading_value)
-              seen[ar_parent][node][id] = model if id
+            unless model = associated&.[](key)
+              model = child.fetch(key, row) do |m|
+                m.strict_loading! if strict_loading_value
+                association.set_inverse_instance(m)
+              end
+              associated[key] = model if associated
+
+              if reflection.collection?
+                association.target.push(model)
+              else
+                association.target = model
+              end
+
+              model.readonly! if child.part.readonly?
+              model.strict_loading! if child.part.strict_loading?
             end
 
-            construct(model, node, row, seen, model_cache, strict_loading_value)
-          end
-        end
-
-        #: (ActiveRecord::Associations::JoinDependency::JoinPart, Hash[String, Integer]) -> ActiveModel::IndexedRow::Remapper
-        def remapper(node, indexes)
-          @remappers[node] ||= begin
-            column_aliases = aliases.column_aliases(node)
-            ActiveModel::IndexedRow::Remapper.new(indexes, column_aliases.map(&:alias), column_aliases.map(&:name), node.base_klass.attributes_builder.indexes)
-          end
-        end
-
-        def construct_model(record, node, row, model_cache, id, strict_loading_value)
-          other = record.association(node.reflection.name)
-
-          unless model = model_cache[node][id]
-            model = node.instantiate(remapper(node, row.indexes).build(row)) do |m|
-              m.strict_loading! if strict_loading_value
-              other.set_inverse_instance(m)
-            end
-            model_cache[node][id] = model if id
-          end
-
-          if node.reflection.collection?
-            other.target.push(model)
-          else
-            other.target = model
-          end
-
-          model.readonly! if node.readonly?
-          model.strict_loading! if node.strict_loading?
-          model
-        end
-
-        def primary_key_aliases(node)
-          @primary_key_aliases.fetch(node) do
-            @primary_key_aliases[node] = node.primary_key && Array(node.primary_key).map { |column| aliases.column_alias(node, column) }
+            construct(model, child, row, strict_loading_value)
           end
         end
     end

@@ -35,6 +35,12 @@ module ActiveRecord
         adapter_class.new(configuration_hash)
       end
 
+      # The default timezone of the connections built from this configuration,
+      # known without checking one out.
+      def default_timezone # :nodoc:
+        adapter_class.validate_default_timezone(configuration_hash[:default_timezone]) || ActiveRecord.default_timezone
+      end
+
       def validate!
         adapter_class if adapter
 
