@@ -553,7 +553,9 @@ module ActiveRecord
 
           yield yielded_relation
 
-          break if values_size < batch_limit && !(load && relation.eager_loading?)
+          # The limit counts joined rows, not records, when eager loading.
+          rows_count = (batch_relation.eager_loaded_rows_count if load) || values_size
+          break if rows_count < batch_relation.limit_value
 
           if limit_value
             remaining -= values_size
