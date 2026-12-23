@@ -220,6 +220,24 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert_equal "town.jpg", @user.highlights.second.filename.to_s
   end
 
+  test "attaching through a stale association does not remove concurrent attachments" do
+    lock_optimistically = User.lock_optimistically
+    User.lock_optimistically = false
+
+    stale_user = User.find(@user.id)
+    stale_user.highlights.load
+
+    first_blob = create_blob(filename: "funky.jpg")
+    second_blob = create_blob(filename: "town.jpg")
+
+    @user.highlights.attach first_blob
+    stale_user.highlights.attach second_blob
+
+    assert_equal [first_blob.id, second_blob.id], User.find(@user.id).highlights_blobs.ids
+  ensure
+    User.lock_optimistically = lock_optimistically
+  end
+
   test "updating an existing record to attach existing blobs" do
     @user.update! highlights: [ create_file_blob(filename: "racecar.jpg"), create_file_blob(filename: "video.mp4") ]
     assert_equal "racecar.jpg", @user.highlights.first.filename.to_s

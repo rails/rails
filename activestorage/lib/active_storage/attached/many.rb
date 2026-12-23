@@ -52,10 +52,27 @@ module ActiveStorage
     # document.images.attach([ first_blob, second_blob ])
     # ```
     def attach(*attachables)
-      record.public_send("#{name}=", blobs + attachables.flatten)
+      attachables = attachables.flatten
+
       if record.persisted? && !record.changed?
-        return if !record.save
+        if record.attachment_changes[name.to_s]
+          record.public_send("#{name}=", blobs + attachables)
+          return if !record.save
+        else
+          record.class.base_class.transaction do
+            locked_record = record.class.base_class.unscoped.lock.find(record.id)
+            record.assign_attributes(locked_record.attributes)
+            record.clear_changes_information
+            record.public_send("#{name}_attachments").reload
+            current_blobs = record.public_send("#{name}_blobs").reload
+            record.public_send("#{name}=", current_blobs + attachables)
+            return if !record.save
+          end
+        end
+      else
+        record.public_send("#{name}=", blobs + attachables)
       end
+
       record.public_send("#{name}")
     end
 
