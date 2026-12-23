@@ -1973,14 +1973,18 @@ module ActiveRecord
         end
 
         def index_column_names(column_names)
-          column_names = Array(column_names)
-          return column_names.join(", ") if has_expression_column_name?(column_names)
+          return column_names if expression_column_name?(column_names)
 
-          column_names
+          column_names = Array(column_names)
+          return column_names if column_names.none? { |name| index_expression?(name) }
+
+          column_names.map { |name| index_expression?(name) ? name : quote_column_name(name) }.join(", ")
         end
 
-        def has_expression_column_name?(column_names)
-          column_names.any? { |name| expression_column_name?(name) }
+        # Column names can have spaces, dashes, etc. in them, so a string in an
+        # array is only an expression if it's a function call or in parentheses.
+        def index_expression?(column_name)
+          column_name.is_a?(String) && /\A[\w.]*\(/.match?(column_name)
         end
 
         def index_name_options(column_names)
