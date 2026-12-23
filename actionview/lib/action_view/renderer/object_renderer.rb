@@ -18,7 +18,7 @@ module ActionView
 
     def render_object_derive_partial(object, context, block)
       path = partial_path(object, context)
-      render_object_with_partial(object, path, context, block)
+      context.with_fragment_namespace(@fallback_namespace) { render_object_with_partial(object, path, context, block) }
     end
 
     private

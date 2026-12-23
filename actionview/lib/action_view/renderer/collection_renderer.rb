@@ -137,7 +137,7 @@ module ActionView
 
       if paths.uniq.length == 1
         # Homogeneous
-        render_collection_with_partial(collection, paths.first, context, block)
+        context.with_fragment_namespace(@fallback_namespace) { render_collection_with_partial(collection, paths.first, context, block) }
       else
         if @options[:cached]
           raise NotImplementedError, "render caching requires a template. Please specify a partial when rendering"
@@ -145,7 +145,7 @@ module ActionView
 
         paths.map! { |path| retrieve_variable(path).unshift(path) }
         collection = MixedCollectionIterator.new(collection, paths)
-        render_collection(collection, context, nil, nil, nil, block)
+        context.with_fragment_namespace(@fallback_namespace) { render_collection(collection, context, nil, nil, nil, block) }
       end
     end
 

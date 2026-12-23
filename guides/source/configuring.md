@@ -2990,7 +2990,7 @@ Determines whether or not partials are looked up from a subdirectory in template
 <%= render @article %>
 ```
 
-The default setting is `true`, which uses the partial at `/admin/articles/_article.erb`. Setting the value to `false` would render `/articles/_article.erb`, which is the same behavior as rendering from a non-namespaced controller such as `ArticlesController`.
+The default setting is `true`, which uses the partial at `/admin/articles/_article.erb`, or falls back to `/articles/_article.erb` when there is no partial within the `admin` namespace. Setting the value to `false` would always render `/articles/_article.erb`, which is the same behavior as rendering from a non-namespaced controller such as `ArticlesController`.
 
 #### `config.action_view.automatically_disable_submit_tag`
 

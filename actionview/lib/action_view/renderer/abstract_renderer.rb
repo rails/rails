@@ -70,7 +70,7 @@ module ActionView
         # then an `ArgumentError` is raised.
         #
         # If `prefix_partial_path_with_controller_namespace` is true, then this
-        # method will prefix the partial paths with a namespace.
+        # method will prefer partial paths prefixed with a namespace.
         def partial_path(object, view)
           object = object.to_model if object.respond_to?(:to_model)
 
@@ -81,9 +81,22 @@ module ActionView
           end
 
           if view.prefix_partial_path_with_controller_namespace
-            prefixed_partial_names[@context_prefix][path] ||= merge_prefix_into_object_path(@context_prefix, path.dup)
+            prefixed_path = prefixed_partial_names[@context_prefix][path] ||= merge_prefix_into_object_path(@context_prefix, path.dup)
+            prefixed_path == path ? path : innermost_partial_path(prefixed_path, path)
           else
             path
+          end
+        end
+
+        def innermost_partial_path(prefixed_path, object_path)
+          @innermost_partial_paths ||= {}
+          @innermost_partial_paths[prefixed_path] ||= begin
+            namespaces = prefixed_path.delete_suffix(object_path).split("/")
+            candidates = namespaces.length.downto(0).map { |depth| [*namespaces.first(depth), object_path].join("/") }
+            innermost_path = candidates.find { |path| @lookup_context.any_formats?(path, [], true, [], @details) } || prefixed_path
+
+            @fallback_namespace = File.dirname(@context_prefix) if innermost_path != prefixed_path
+            innermost_path
           end
         end
 

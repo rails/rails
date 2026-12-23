@@ -302,13 +302,21 @@ module ActionView
         end
       end
 
+      def with_fragment_namespace(namespace) # :nodoc:
+        previous_namespace = @fragment_namespace
+        @fragment_namespace = namespace || previous_namespace
+        yield
+      ensure
+        @fragment_namespace = previous_namespace
+      end
+
     private
       def fragment_name_with_digest(name, digest_path)
         name = controller.url_for(name).split("://").last if name.is_a?(Hash)
 
         if @current_template&.virtual_path || digest_path
           digest_path ||= digest_path_from_template(@current_template)
-          [ digest_path, name ]
+          [ *@fragment_namespace, digest_path, name ]
         else
           name
         end
