@@ -1465,6 +1465,30 @@ class TransactionTest < ActiveRecord::TestCase
     assert_not Topic.exists?(title: ["before the deadline", "after a rescued deadline error"])
   end
 
+  def test_writes_after_a_rescued_connection_failure_do_not_escape_the_transaction
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    connection = Topic.lease_connection
+
+    assert_raises(ActiveRecord::TransactionAborted) do
+      Topic.transaction do
+        Topic.create!(title: "before the connection failure")
+
+        connection.stub(:commit_savepoint_transaction, ->(*) { raise ActiveRecord::ConnectionFailed, "connection lost" }) do
+          assert_raises(ActiveRecord::ConnectionFailed) do
+            Topic.transaction(requires_new: true) do
+              Topic.create!(title: "inside the savepoint")
+            end
+          end
+
+          Topic.create!(title: "after a rescued connection failure")
+        end
+      end
+    end
+
+    assert_not Topic.exists?(title: ["before the connection failure", "inside the savepoint", "after a rescued connection failure"])
+  end
+
   def test_restarted_parent_rollback_past_the_deadline_restores_records_and_preserves_the_original_error
     skip("Disconnecting wipes in-memory databases") if in_memory_db?
     skip("Nested transactions use savepoints") unless Topic.lease_connection.restart_parent_transactions?

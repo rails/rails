@@ -884,8 +884,8 @@ module ActiveRecord
               else
                 begin
                   commit_transaction
-                rescue ActiveRecord::ConnectionFailed
-                  transaction.invalidate! unless transaction.state.completed?
+                rescue ActiveRecord::ConnectionFailed => error
+                  transaction.invalidate!(error) unless transaction.state.completed?
                   raise
                 rescue Exception
                   rollback_transaction(transaction) unless transaction.state.completed?
@@ -898,7 +898,11 @@ module ActiveRecord
           # First thing, so that an interrupt cannot keep throw_away! from running.
           Thread.handle_interrupt(Object => :never) do
             unless transaction&.state&.completed?
-              @connection.throw_away!
+              if transaction&.invalidated_by.is_a?(ActiveRecord::ConnectionFailed)
+                @connection.abandon_connection(transaction.invalidated_by)
+              else
+                @connection.throw_away!
+              end
               transaction&.incomplete!
 
               # An interrupt can leave the block before it popped its
