@@ -231,7 +231,11 @@ module ActiveStorage
 
         after_save { attachment_changes[name.to_s]&.save }
 
-        after_commit(on: %i[ create update ]) { attachment_changes.delete(name.to_s).try(:upload) }
+        after_commit(on: %i[ create update ]) do
+          change = attachment_changes[name.to_s]
+          attachment_changes.delete(name.to_s) if change&.saved?
+          change.try(:upload)
+        end
 
         reflection = ActiveRecord::Reflection.create(
           :has_one_attached,
@@ -375,7 +379,11 @@ module ActiveStorage
 
         after_save { attachment_changes[name.to_s]&.save }
 
-        after_commit(on: %i[ create update ]) { attachment_changes.delete(name.to_s).try(:upload) }
+        after_commit(on: %i[ create update ]) do
+          change = attachment_changes[name.to_s]
+          attachment_changes.delete(name.to_s) if change&.saved?
+          change.try(:upload)
+        end
 
         reflection = ActiveRecord::Reflection.create(
           :has_many_attached,

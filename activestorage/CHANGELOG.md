@@ -1,3 +1,18 @@
+*   Keep attachment changes that aren't saved yet when the record is touched.
+
+    Touching a record, or purging another of its attachments, dropped an
+    attachment that was assigned but not saved. `save!` then returned `true`
+    without attaching the file:
+
+    ```ruby
+    user.avatar = params[:avatar]
+    user.resume.purge
+    user.save!
+    user.avatar.attached? # => false, now true
+    ```
+
+    *Andy Wang*
+
 *   Process representations after all `before_action` callbacks have run.
 
     The representation controllers generated the variant or preview in a

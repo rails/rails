@@ -218,6 +218,47 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     assert_equal "racecar.jpg", @user.reload.avatar.filename.to_s
   end
 
+  test "touching an existing record keeps a new blob that isn't saved yet" do
+    @user.avatar = fixture_file_upload("racecar.jpg")
+    @user.touch
+    assert_equal "racecar.jpg", @user.avatar.filename.to_s
+    assert_not @user.avatar.persisted?
+    assert_not ActiveStorage::Blob.service.exist?(@user.avatar.key)
+
+    @user.save!
+    assert_equal "racecar.jpg", @user.reload.avatar.filename.to_s
+    assert ActiveStorage::Blob.service.exist?(@user.avatar.key)
+  end
+
+  test "touching an existing record keeps an existing blob from a signed ID that isn't saved yet" do
+    @user.avatar = create_blob(filename: "funky.jpg").signed_id
+    @user.touch
+    @user.save!
+
+    assert_equal "funky.jpg", @user.reload.avatar.filename.to_s
+  end
+
+  test "touching an existing record keeps a removal that isn't saved yet" do
+    @user.avatar.attach create_blob(filename: "funky.jpg")
+    @user.avatar = nil
+    @user.touch
+    @user.save!
+
+    assert_nil @user.attachment_changes["avatar"]
+    assert_not @user.reload.avatar.attached?
+  end
+
+  test "purging another attachment keeps a new blob that isn't saved yet" do
+    @user.cover_photo.attach create_blob(filename: "funky.jpg")
+    @user.avatar = fixture_file_upload("racecar.jpg")
+    @user.cover_photo.purge
+    @user.save!
+
+    assert_equal "racecar.jpg", @user.reload.avatar.filename.to_s
+    assert ActiveStorage::Blob.service.exist?(@user.avatar.key)
+    assert_not @user.cover_photo.attached?
+  end
+
   test "updating an existing record to attach an existing blob" do
     @user.update! avatar: create_blob(filename: "funky.jpg")
     assert_equal "funky.jpg", @user.avatar.filename.to_s

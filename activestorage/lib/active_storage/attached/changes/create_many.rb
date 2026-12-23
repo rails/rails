@@ -25,9 +25,11 @@ module ActiveStorage
     end
 
     def upload
+      saved_uploads, @pending_uploads = pending_uploads.partition { |pending_upload| pending_upload.blob.persisted? }
+
       # The attachments are already committed, so one failed upload must not
       # keep the files after it out of the service.
-      errors = pending_uploads.filter_map do |pending_upload|
+      errors = saved_uploads.filter_map do |pending_upload|
         pending_upload.upload
         nil
       rescue => error
@@ -43,6 +45,11 @@ module ActiveStorage
     def save
       assign_associated_attachments
       reset_associated_blobs
+      @saved = true
+    end
+
+    def saved?
+      @saved && attachments.none?(&:new_record?)
     end
 
     def existing_attachment_for(blob)
