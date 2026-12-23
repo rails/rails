@@ -249,6 +249,107 @@ class TestNestedAttributesInGeneral < ActiveRecord::TestCase
   end
 end
 
+class TestNestedAttributesOnARedeclaredAssociation < ActiveRecord::TestCase
+  def test_has_many_redeclared_in_the_same_class
+    model = pirate_class do
+      has_many :birds, foreign_key: :pirate_id
+      accepts_nested_attributes_for :birds, allow_destroy: true
+      has_many :birds, -> { order(:id) }, foreign_key: :pirate_id
+    end
+
+    assert_nested_birds_are_saved model
+  end
+
+  def test_has_many_redeclared_in_a_subclass
+    model = Class.new(Pirate) do
+      def self.name; "Pirate"; end
+      has_many :birds, -> { order(:id) }, foreign_key: :pirate_id
+    end
+
+    assert_nested_birds_are_saved model
+  end
+
+  def test_has_one_redeclared_in_the_same_class
+    model = pirate_class do
+      has_one :ship, foreign_key: :pirate_id
+      accepts_nested_attributes_for :ship
+      has_one :ship, foreign_key: :pirate_id
+    end
+    pirate = model.create!(catchphrase: "Arr")
+    ship = Ship.create!(name: "Black Pearl", pirate_id: pirate.id)
+
+    pirate = model.find(pirate.id)
+    assert pirate.update(ship_attributes: { id: ship.id, name: "Flying Dutchman" })
+    assert_equal "Flying Dutchman", ship.reload.name
+
+    assert_not pirate.update(ship_attributes: { id: ship.id, name: "" })
+    assert_equal "Flying Dutchman", ship.reload.name
+  end
+
+  def test_belongs_to_redeclared_in_the_same_class
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "ships"
+      def self.name; "Ship"; end
+      belongs_to :pirate
+      accepts_nested_attributes_for :pirate
+      belongs_to :pirate
+    end
+    pirate = Pirate.create!(catchphrase: "Arr")
+    ship = model.create!(name: "Black Pearl", pirate: pirate)
+
+    assert model.find(ship.id).update(pirate_attributes: { id: pirate.id, catchphrase: "Yarr" })
+    assert_equal "Yarr", pirate.reload.catchphrase
+  end
+
+  def test_has_and_belongs_to_many_redeclared_in_a_subclass
+    model = Class.new(Pirate) do
+      def self.name; "Pirate"; end
+      has_and_belongs_to_many :parrots, -> { order(:id) }, foreign_key: :pirate_id
+    end
+    assert model.reflect_on_association(:parrots).options[:autosave]
+
+    parrot = Parrot.create!(name: "Polly")
+    pirate = model.create!(catchphrase: "Arr", parrots: [parrot])
+
+    assert model.find(pirate.id).update(parrots_attributes: [{ id: parrot.id, name: "Lorre" }])
+    assert_equal "Lorre", parrot.reload.name
+  end
+
+  def test_redeclaring_with_autosave_false_is_respected
+    model = pirate_class do
+      has_many :birds, foreign_key: :pirate_id
+      accepts_nested_attributes_for :birds
+      has_many :birds, foreign_key: :pirate_id, autosave: false
+    end
+
+    assert_equal false, model.reflect_on_association(:birds).options[:autosave]
+  end
+
+  private
+    def pirate_class(&block)
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "pirates"
+        def self.name; "Pirate"; end
+        class_eval(&block)
+      end
+    end
+
+    def assert_nested_birds_are_saved(model)
+      pirate = model.create!(catchphrase: "Arr")
+      bird = Bird.create!(name: "Polly", pirate_id: pirate.id)
+
+      pirate = model.find(pirate.id)
+      assert pirate.update(birds_attributes: [{ id: bird.id, name: "Lorre" }])
+      assert_equal "Lorre", bird.reload.name
+
+      assert_not pirate.update(birds_attributes: [{ id: bird.id, name: "" }])
+      assert_equal "Lorre", bird.reload.name
+
+      assert model.find(pirate.id).update(birds_attributes: [{ id: bird.id, _destroy: "1" }])
+      assert_not Bird.exists?(bird.id)
+    end
+end
+
 class TestNestedAttributesOnAHasOneAssociation < ActiveRecord::TestCase
   def setup
     @pirate = Pirate.create!(catchphrase: "Don' botharrr talkin' like one, savvy?")

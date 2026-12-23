@@ -196,7 +196,8 @@ module ActiveRecord
         # Adds validation and save callbacks for the association as specified by
         # the `reflection`.
         #
-        # For performance reasons, we don't check whether to validate at runtime.
+        # For performance reasons, the validation callback is only added when the
+        # association is validated.
         # However the validation and callback methods are lazy and those methods
         # get created when they are invoked for the very first time. However,
         # this can change, for instance, when using nested attributes, which is
@@ -377,7 +378,7 @@ module ActiveRecord
         return if inverse_association && (record.validating_belongs_to_for?(inverse_association) ||
           record.autosaving_belongs_to_for?(inverse_association))
 
-        association_valid?(association, record)
+        association_valid?(reflection, association, record)
       end
 
       # Validate the association if `:validate` or `:autosave` is
@@ -390,7 +391,7 @@ module ActiveRecord
         begin
           @validating_belongs_to_for ||= {}
           @validating_belongs_to_for[association] = true
-          association_valid?(association, record)
+          association_valid?(reflection, association, record)
         ensure
           @validating_belongs_to_for[association] = false
         end
@@ -402,7 +403,7 @@ module ActiveRecord
       def validate_collection_association(reflection)
         if association = association_instance_get(reflection.name)
           if records = associated_records_to_validate_or_save(association, new_record?, reflection.options[:autosave])
-            records.each { |record| association_valid?(association, record) }
+            records.each { |record| association_valid?(reflection, association, record) }
           end
         end
       end
@@ -410,7 +411,9 @@ module ActiveRecord
       # Returns whether or not the association is valid and applies any errors to
       # the parent, `self`, if it wasn't. Skips any `:autosave`
       # enabled records if they're marked_for_destruction? or destroyed.
-      def association_valid?(association, record)
+      def association_valid?(reflection, association, record)
+        # The validation callback stays when the association is redeclared with `validate: false`.
+        return true unless reflection.validate?
         return true if record.destroyed? || (association.options[:autosave] && record.marked_for_destruction?)
 
         context = validation_context if custom_validation_context?

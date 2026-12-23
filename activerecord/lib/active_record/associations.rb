@@ -2092,7 +2092,9 @@ module ActiveRecord
           end
 
           has_many name, scope, **hm_options, &extension
-          _reflections[name].parent_reflection = habtm_reflection
+          reflection = _reflections[name]
+          habtm_reflection.autosave = true if reflection.options[:autosave]
+          reflection.parent_reflection = habtm_reflection
         end
       end
   end
