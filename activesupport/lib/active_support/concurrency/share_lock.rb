@@ -124,7 +124,7 @@ module ActiveSupport
             # We're nested inside a `yield_shares` call: we'll resume as
             # soon as there isn't an exclusive lock in our way
             wait_for(:start_sharing) { @exclusive_owner }
-          else
+          elsif @exclusive_owner || !@waiting.empty?
             # This is an initial / outermost share call: any outstanding
             # requests for an exclusive lock get to go first
             wait_for(:start_sharing) { busy_for_sharing?(false) }
