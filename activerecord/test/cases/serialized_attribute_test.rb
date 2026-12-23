@@ -880,6 +880,21 @@ class SerializedAttributeTestWithYamlSafeLoad < SerializedAttributeTest
     assert_predicate topic, :content_changed?
   end
 
+  def test_changed_in_place_compares_a_stored_default_value_when_comparable_is_set
+    Topic.serialize :content, coder: JSON, type: Hash, comparable: true
+    id = Topic.create!(content: {}).id
+
+    # The default value is serialized as NULL, but the row can hold its encoded form.
+    Topic.where(id: id).update_all(["content = ?", "{}"])
+    topic = Topic.find(id)
+    assert_equal "{}", topic.content_before_type_cast
+    assert_equal({}, topic.content)
+    assert_not_predicate topic, :content_changed?
+
+    topic.content["a"] = 1
+    assert_predicate topic, :content_changed?
+  end
+
   def test_changed_in_place_does_not_load_the_stored_value_again_when_comparable_representation_is_the_same
     loaded = []
     coder = Object.new
