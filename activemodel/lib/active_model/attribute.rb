@@ -173,6 +173,16 @@ module ActiveModel
       end
     end
 
+    # The original value #changed? compares the value with. Only the
+    # attribute read from the database keeps it, see FromDatabase.
+    def original_value_for_comparison
+      if assigned?
+        original_attribute.original_value_for_comparison
+      else
+        original_value
+      end
+    end
+
     private
       attr_reader :original_attribute
       alias :assigned? :original_attribute
@@ -184,7 +194,7 @@ module ActiveModel
       end
 
       def changed_from_assignment?
-        assigned? && type.changed?(original_value, value, value_before_type_cast)
+        assigned? && type.changed?(original_value_for_comparison, value, value_before_type_cast)
       end
 
       def _value_for_database
@@ -211,6 +221,19 @@ module ActiveModel
           else
             super
           end
+        end
+
+        # An attribute is compared with its original value each time
+        # something checks whether it changed, several times a save, so the
+        # value cast from the database is kept for that. It's never handed
+        # out, so it can't be changed in place, unlike #original_value.
+        def original_value_for_comparison
+          return original_value if frozen?
+
+          unless defined?(@original_value_for_comparison)
+            @original_value_for_comparison = original_value
+          end
+          @original_value_for_comparison
         end
 
         private

@@ -97,6 +97,15 @@ class SerializationTest < ActiveRecord::TestCase
     assert_equal "paperback", book.read_attribute_for_serialization(:format)
   end
 
+  def test_serializable_hash_with_only_and_an_attribute_named_method
+    klazz = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      attribute :method, :string, default: "GET"
+    end
+
+    assert_equal({ "method" => "GET" }, klazz.find(books(:awdr).id).serializable_hash(only: :method))
+  end
+
   def test_find_records_by_serialized_attributes_through_join
     author = Author.create!(name: "David")
     author.serialized_posts.create!(title: "Hello")

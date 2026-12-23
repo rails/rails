@@ -39,10 +39,11 @@ module ActiveModel
 
       private
         def cast_value(value)
-          if value == ""
-            nil
-          else
-            !FALSE_VALUES.include?(value)
+          # An Integer isn't compared with <tt>value == ""</tt>, which is slow.
+          case value
+          when true, false then value
+          when "" then nil
+          else !FALSE_VALUES.include?(value)
           end
         end
     end

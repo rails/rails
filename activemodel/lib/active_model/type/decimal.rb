@@ -116,7 +116,7 @@ module ActiveModel
 
         # BigDecimal#round returns an Integer when scale is 0 or less.
         def already_scaled?(value)
-          scale.positive? && value.is_a?(::BigDecimal) && value.scale.between?(0, scale)
+          scale > 0 && value.is_a?(::BigDecimal) && (digits = value.scale) >= 0 && digits <= scale
         end
     end
   end

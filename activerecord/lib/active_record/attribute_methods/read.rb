@@ -27,12 +27,18 @@ module ActiveRecord
             end
           end
 
+          # The reader reads the attribute set directly, and only goes through
+          # #_read_attribute_at! to handle what the read raised.
           #: (Integer, owner: ActiveSupport::CodeGenerator, as: String) -> void
           def define_attribute_reader_by_slot(slot, owner:, as:)
-            define_proxy_call(
-              owner, "_read_attribute_#{slot}", "_read_attribute_at!", nil, slot,
-              namespace: :active_record_slot, as: as
-            )
+            owner.define_cached_method("_read_attribute_#{slot}", as: as, namespace: :active_record_slot_reader) do |batch|
+              batch <<
+                "def _read_attribute_#{slot}" <<
+                "@attributes.fetch_value_at!(#{slot})" <<
+                "rescue ::ActiveModel::MissingAttributeError, ::ActiveModel::LazyAttributeSet::NotLaidOut" <<
+                "_read_attribute_at!(#{slot})" <<
+                "end"
+            end
             remember_slot_methods_to_switch_by_name_later(as)
           end
 

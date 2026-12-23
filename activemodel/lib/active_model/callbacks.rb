@@ -76,7 +76,7 @@ module ActiveModel
   # NOTE: Defining the same callback multiple times will overwrite previous callback definitions.
   #
   module Callbacks
-    AFTER_CALLBACK_CONDITION = ActiveSupport::Callbacks::Conditionals::Value.new { |v| v != false }
+    AFTER_CALLBACK_CONDITION = ActiveSupport::Callbacks::Conditionals::Value.new { |v| false != v }
     private_constant :AFTER_CALLBACK_CONDITION
 
     def self.extended(base) # :nodoc:

@@ -262,6 +262,20 @@ module ActiveRecord
       assert_equal "the overloaded default", model.reload.string_with_default
     end
 
+    test "user provided defaults are not changes once saved" do
+      klass = Class.new(OverloadedType) do
+        attribute :virtual_with_default, :string, default: "a virtual default"
+      end
+
+      model = klass.new
+      assert_equal ["string_with_default"], model.changed
+
+      model.save!
+      assert_not_predicate model, :changed?
+      assert_equal [], model.changed
+      assert_equal "a virtual default", model.virtual_with_default
+    end
+
     if current_adapter?(:PostgreSQLAdapter)
       test "array types can be specified" do
         klass = Class.new(OverloadedType) do

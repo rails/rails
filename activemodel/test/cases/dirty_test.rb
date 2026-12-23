@@ -270,4 +270,17 @@ class DirtyTest < ActiveModel::TestCase
     @model.save
     assert_equal "{\"name\":\"Dmitry\",\"color\":null,\"size\":null,\"status\":\"initialized\"}", @model.to_json
   end
+
+  test "attributes kept in a plain Hash" do
+    model = Class.new do
+      include ActiveModel::Dirty
+
+      def initialize
+        @attributes = {}
+      end
+    end.new
+
+    assert_not_predicate model, :changed?
+    assert_empty model.changes
+  end
 end

@@ -20,15 +20,29 @@ module ActiveModel
       # their index in the builder's #indexes.
       class Context # :nodoc:
         # +names+ are the attribute names by index, +type_table+ their
-        # TypeTable, and +defaults+ the default attributes by index that
-        # attributes a row doesn't have fall back to.
-        #: (Array[String], TypeTable, Array[Attribute?]) -> void
-        def initialize(names, type_table, defaults)
+        # TypeTable, +defaults+ the default attributes by index that
+        # attributes a row doesn't have fall back to, and +indexes+ the
+        # builder's.
+        #: (Array[String], TypeTable, Array[Attribute?], (Hash[String, Integer] | IndexedRow::ExtendedIndexes)) -> void
+        def initialize(names, type_table, defaults, indexes)
           @names = names
           @types = type_table.types
           @type_keys_lut = type_table.type_keys_lut
           @defaults = defaults
+          @indexes = indexes
+          @layout = build_layout(indexes)
           freeze
+        end
+
+        # The types of the model's attributes, by index (see #type_at).
+        attr_reader :types
+
+        # The names in +indexes+, and the index of each, as two Arrays: going
+        # through them by position is much faster than yielding each pair. Most
+        # sets are laid out with the builder's indexes, so theirs is kept.
+        #: (Hash[String, Integer] | IndexedRow::ExtendedIndexes) -> [Array[String], Array[Integer]]
+        def layout_for(indexes)
+          indexes.equal?(@indexes) ? @layout : build_layout(indexes)
         end
 
         #: (Integer) -> bool?
@@ -62,18 +76,23 @@ module ActiveModel
         def default_at(index)
           @defaults[index]
         end
+
+        private
+          def build_layout(indexes)
+            [indexes.keys.freeze, indexes.values.freeze].freeze
+          end
       end
 
       # For records loaded from the database, which only fall back to the
       # defaults in +default_keys+. Other attributes the row doesn't have
       # are missing.
       class FromDBContext < Context # :nodoc:
-        #: (Array[String], TypeTable, Array[Attribute?], untyped) -> void
-        def initialize(names, type_table, defaults, default_keys)
+        #: (Array[String], TypeTable, Array[Attribute?], untyped, (Hash[String, Integer] | IndexedRow::ExtendedIndexes)) -> void
+        def initialize(names, type_table, defaults, default_keys, indexes)
           defaults = names.each_with_index.map do |name, index|
             defaults[index] if default_keys.include?(name)
           end
-          super(names, type_table, defaults.freeze)
+          super(names, type_table, defaults.freeze, indexes)
         end
       end
 
@@ -97,8 +116,8 @@ module ActiveModel
         @names = names_for(@indexes)
         @defaults = @names.map { |name| default_attributes.fetch(name) { nil } }.freeze
         type_table = TypeTable.new(@names, types)
-        @from_db_context = FromDBContext.new(@names, type_table, @defaults, default_keys)
-        @from_init_context = FromInitContext.new(@names, type_table, @defaults)
+        @from_db_context = FromDBContext.new(@names, type_table, @defaults, default_keys, @indexes)
+        @from_init_context = FromInitContext.new(@names, type_table, @defaults, @indexes)
         freeze
       end
 
@@ -180,7 +199,7 @@ module ActiveModel
 
         copy = dup
         copy.types = @types.merge(overrides)
-        copy.from_db_context = FromDBContext.new(@names, TypeTable.new(@names, copy.types), @defaults, @default_keys)
+        copy.from_db_context = FromDBContext.new(@names, TypeTable.new(@names, copy.types), @defaults, @default_keys, @indexes)
         copy.freeze
       end
 

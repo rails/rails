@@ -52,6 +52,12 @@ module ActiveModel
         :datetime
       end
 
+      # Skips the multiparameter assignment and +nil+ checks for Strings, as
+      # read from the database.
+      def cast(value) # :nodoc:
+        value.is_a?(::String) ? cast_value(value) : super
+      end
+
       def mutable? # :nodoc:
         # Time#zone can be mutated by #utc or #localtime
         # However when serializing the time zone will always

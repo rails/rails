@@ -13,17 +13,17 @@ module ActiveModel
         end
 
         def cast(value)
-          # Checks whether the value is numeric. Spaceship operator
-          # will return nil if value is not numeric.
-          value = if value <=> 0
-            value
-          else
+          value =
             case value
+            when ::Numeric, nil then value
+            when ::String then value.presence
             when true then 1
             when false then 0
-            else value.presence
+            else
+              # Something else that is like a number, such as a duration, can be
+              # compared to one.
+              value <=> 0 ? value : value.presence
             end
-          end
 
           super(value)
         end

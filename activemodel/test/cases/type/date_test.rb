@@ -38,6 +38,24 @@ module ActiveModel
         assert_equal ::Date.new(2008, 2, 10), type.cast(::Date.new(2008, 2, 10))
       end
 
+      def test_type_cast_from_iso_string
+        type = Type::Date.new
+
+        assert_equal ::Date.new(1987, 6, 5), type.cast("1987-06-05")
+        assert_equal ::Date.new(9, 10, 29), type.cast("0009-10-29")
+        assert_nil type.cast("0000-00-00")
+      end
+
+      def test_type_cast_from_strings_close_to_an_iso_string
+        type = Type::Date.new
+
+        assert_equal ::Date.new(2008, 2, 1), type.cast("2008-02-01\n")
+        assert_equal ::Date.new(2008, 2, 1), type.cast(" 2008-2-01")
+        assert_equal ::Date.new(2008, 2, 1), type.cast("2008-02-01 10:20")
+        assert_nil type.cast("20/8-02:01")
+        assert_raises(ArgumentError) { type.cast("2008-02-0\xff") }
+      end
+
       def test_type_cast_from_non_iso_string
         type = Type::Date.new
 
