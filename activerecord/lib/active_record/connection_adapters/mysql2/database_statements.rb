@@ -67,11 +67,16 @@ module ActiveRecord
                 # but the client doesn't know it.
                 # But we know that this error is safe to retry, so we do so after
                 # getting rid of the originally cached statement.
-                if error.error_number == Mysql2Adapter::ER_UNKNOWN_STMT_HANDLER
-                  if retry_count.positive?
-                    retry_count -= 1
-                    retry
-                  end
+                #
+                # The columns of a cached `SELECT *` change when the table does. That
+                # error comes after the server ran the statement, so the retry has to
+                # come from the query's budget, which is empty unless it can run twice.
+                if retry_count.positive? &&
+                    (error.error_number == Mysql2Adapter::ER_UNKNOWN_STMT_HANDLER ||
+                      (error.error_number == Mysql2Adapter::CR_NEW_STMT_METADATA && intent.retry_budget&.consume))
+                  check_deadline!(intent)
+                  retry_count -= 1
+                  retry
                 end
                 raise
               end

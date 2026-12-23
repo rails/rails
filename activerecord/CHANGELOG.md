@@ -1,3 +1,12 @@
+*   Fix the first query after a column is added or removed raising with `mysql2`
+    prepared statements.
+
+    A cached `SELECT *` raised `ActiveRecord::StatementInvalid` when the table's
+    columns had changed. The statement is now prepared again and the query
+    retried, when Active Record knows it is safe to run twice.
+
+    *Rafael Mendonça França*
+
 *   Raise an `ArgumentError` when `statement_limit` is less than `1` and
     prepared statements are enabled.
 
