@@ -299,6 +299,20 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       assert_includes sql, "JOIN #{quoted.("posts")} #{quoted.("posts_sorted_by_id_limiteds_authors_join")}"
     end
 
+    # SQL of the scope's own names the table as the association's own, so the
+    # subquery reads it under that name, whatever the join calls it outside.
+    def test_eager_load_a_lateral_subquery_reads_its_table_unaliased
+      sql = LimitedAuthor.eager_load(:unordered_comments, :posts_sorted_by_id_limited).to_sql
+      quoted = LimitedAuthor.lease_connection.method(:quote_table_name)
+      posts = quoted.("posts")
+
+      assert_includes sql, "LATERAL (SELECT #{posts}.* FROM #{posts} WHERE"
+      assert_includes sql, "ORDER BY posts.id"
+
+      # Outside it the join goes on reading the table under its own name.
+      assert_includes sql, ") #{quoted.("posts_sorted_by_id_limiteds_authors")} ON"
+    end
+
     # A plain join takes only the scope's `ON` clause, so the lock of a scope
     # has never reached the query here. The subquery leaves it behind as well,
     # and applies the limit per record as it does for any other scope.

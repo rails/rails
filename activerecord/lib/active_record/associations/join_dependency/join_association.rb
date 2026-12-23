@@ -48,6 +48,14 @@ module ActiveRecord
               raise ArgumentError, "Cannot join or eager load the association '#{reflection.name}', its scope uses distinct_on. Use preload instead."
             end
 
+            lateral = lateral_join?(scope, table, alias_tracker)
+
+            # A subquery's own `FROM` hides the table outside it, so the scope
+            # reads its table unaliased there, the way its own SQL names it.
+            if lateral && table.name != klass.table_name && !joins_table?(joins, klass.table_name)
+              scope = reflection.join_scope(klass.arel_table, foreign_table, foreign_klass)
+            end
+
             unless scope.references_values.empty?
               associations = scope.eager_load_values | scope.includes_values
 
@@ -55,8 +63,6 @@ module ActiveRecord
                 scope.joins! scope.construct_join_dependency(associations, Arel::Nodes::OuterJoin)
               end
             end
-
-            lateral = lateral_join?(scope, table, alias_tracker)
 
             # The fallback order picks the rows the `LIMIT` keeps, in the subquery.
             if lateral && (fallback_order = reflection.options[:fallback_order]).present?
@@ -132,6 +138,12 @@ module ActiveRecord
         end
 
         private
+          # Whether a join already built reads a table of this name, which the
+          # subquery takes in, and so cannot read under that name itself.
+          def joins_table?(joins, name)
+            joins.any? { |join| join.left.name == name if join.left.respond_to?(:name) }
+          end
+
           # Running the scope once per owner takes a `LATERAL` subquery it can
           # be put in whole. Without one the join drops its `LIMIT` as before.
           def lateral_join?(scope, table, alias_tracker)
