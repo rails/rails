@@ -1628,7 +1628,7 @@ module ActiveRecord
     end
 
     class PolymorphicReflection < AbstractReflection # :nodoc:
-      delegate :klass, :scope, :plural_name, :type, :name, :active_record, :scope_for,
+      delegate :klass, :scope, :options, :plural_name, :type, :name, :active_record, :scope_for,
                :association_route, :association_route_for_join, to: :@reflection
 
       def initialize(reflection, previous_reflection)

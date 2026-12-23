@@ -271,16 +271,32 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
         "the limit of AssociationScopeLimitTest::ThroughSourceAuthor#late_first_comments is on a link of its chain"
     end
 
-    # An association joined through another shares its join, which is where
-    # the limit of the other would be applied per record. Which of the two
-    # is named first picks the one that builds the join, and the limit is
-    # left as it was either way.
-    def test_eager_load_falls_back_when_another_association_is_joined_through_it
-      assert_falls_back LimitedAuthor.eager_load(:posts_sorted_by_id_limited, :unordered_comments),
-        "another association is joined through LimitedAuthor#posts_sorted_by_id_limited"
+    # A subquery keeps only the records its limit picks, which an association
+    # reading through this one is not to read, so the two take a join each and
+    # the records of both are the ones loading them gives.
+    def test_eager_load_an_association_another_is_joined_through
+      [[:posts_sorted_by_id_limited, :unordered_comments],
+       [:unordered_comments, :posts_sorted_by_id_limited]].each do |names|
+        authors = LimitedAuthor.eager_load(*names).order(:id).to_a
+        assert_predicate authors, :any?
 
-      assert_falls_back LimitedAuthor.eager_load(:unordered_comments, :posts_sorted_by_id_limited),
-        "the limit of LimitedAuthor#unordered_comments is on a link of its chain"
+        authors.each do |author|
+          loaded = LimitedAuthor.find(author.id)
+          assert_equal loaded.posts_sorted_by_id_limited, author.posts_sorted_by_id_limited, names.inspect
+          assert_equal loaded.unordered_comments.sort_by(&:id),
+            author.unordered_comments.sort_by(&:id), names.inspect
+        end
+      end
+    end
+
+    def test_eager_load_an_association_another_is_joined_through_keeps_the_subquery
+      sql = LimitedAuthor.eager_load(:posts_sorted_by_id_limited, :unordered_comments).to_sql
+
+      assert_match(/LATERAL/, sql)
+
+      # The link read through takes a join of its own, under an alias.
+      quoted = LimitedAuthor.lease_connection.method(:quote_table_name)
+      assert_includes sql, "JOIN #{quoted.("posts")} #{quoted.("posts_sorted_by_id_limiteds_authors_join")}"
     end
 
     # A plain join takes only the scope's `ON` clause, so the lock of a scope

@@ -55,18 +55,9 @@ module ActiveRecord
         @table_alias_length = table_alias_length
         @supports_lateral_joins = supports_lateral_joins
         @limits_per_record = limits_per_record
-        @joined_through = Set.new
       end
 
       # Note the reflections a chain only passes through, which share a join.
-      def joined_through(reflections)
-        @joined_through.merge(reflections)
-      end
-
-      def joined_through?(reflection)
-        @joined_through.include?(reflection)
-      end
-
       # Read off the connection up front, like +table_alias_length+, so that
       # building a join can ask without leasing one of its own.
       def supports_lateral_joins?

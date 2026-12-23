@@ -95,9 +95,6 @@ module ActiveRecord
           @references[table_name.to_sym] = table_name if table_name.is_a?(Arel::Nodes::SqlLiteral)
         end unless references.empty?
 
-        alias_tracker.joined_through(joined_through_reflections(join_root))
-        joins_to_add.each { |oj| alias_tracker.joined_through(joined_through_reflections(oj.join_root)) }
-
         joins = make_join_constraints(join_root, join_type)
 
         joins.concat joins_to_add.flat_map { |oj|
@@ -107,13 +104,6 @@ module ActiveRecord
             make_join_constraints(oj.join_root, oj.join_type)
           end
         }
-      end
-
-      # The reflections a tree's associations are joined through, sharing a join.
-      def joined_through_reflections(root)
-        root.flat_map do |node|
-          node.is_a?(JoinAssociation) ? node.reflection.chain.drop(1) : []
-        end
       end
 
       EMPTY_HASH = {}.freeze
@@ -214,8 +204,11 @@ module ActiveRecord
           foreign_klass = parent.base_klass
           child.join_constraints(foreign_table, foreign_klass, join_type, alias_tracker) do |reflection, remaining_reflection_chain|
             joined_table_key = [foreign_table, remaining_reflection_chain]
-            table, terminated = @joined_tables[joined_table_key]
             root = reflection == child.reflection
+            # A `LATERAL` subquery keeps only the records its `LIMIT` picks,
+            # which an association reading through this one is not to read.
+            shared = !lateral_join?(reflection)
+            table, terminated = @joined_tables[joined_table_key] if shared
 
             if table && (!root || !terminated)
               @joined_tables[joined_table_key] = [table, root] if root
@@ -229,9 +222,17 @@ module ActiveRecord
               root ? name : "#{name}_join"
             end
 
-            @joined_tables[joined_table_key] ||= [table, root] if join_type == Arel::Nodes::OuterJoin
+            @joined_tables[joined_table_key] ||= [table, root] if shared && join_type == Arel::Nodes::OuterJoin
             table
           end.concat child.children.flat_map { |c| make_constraints(child, c, join_type) }
+        end
+
+        # The scope is not built yet, so a declared option with no `limit` in
+        # its scope counts too: it costs the join that is not shared, no more.
+        def lateral_join?(reflection)
+          reflection.limits_per_record? &&
+            alias_tracker.limits_per_record? &&
+            alias_tracker.supports_lateral_joins?
         end
 
         def walk(left, right, join_type)
