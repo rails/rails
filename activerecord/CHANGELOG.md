@@ -7,6 +7,22 @@
 
     *Roman Basinschi*
 
+*   Apply `scoping(all_queries: true)` to an association loaded inside a named scope.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      scope :written_by, ->(author) { where(id: author.posts.map(&:id)) }
+    end
+
+    Post.where(blog_id: 1).scoping(all_queries: true) do
+      Post.written_by(author)
+    end
+    # Before: author.posts loaded the posts of every blog.
+    # After: author.posts loads only the posts of blog 1.
+    ```
+
+    *Bruno Costanzo*
+
 *   Fix batching over a loaded relation when `cursor:` has an aliased attribute.
 
     The alias was left out when the loaded records were filtered and sorted, so

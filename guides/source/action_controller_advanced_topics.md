@@ -112,7 +112,7 @@ class ApplicationController < ActionController::Base
 end
 ```
 
-TIP: Modern browsers include Safari 17.2+, Chrome 120+, Firefox 121+, Opera 106+. You can use [caniuse.com](https://caniuse.com/) to check for browser versions supporting the features you'd like to use.
+TIP: Modern browsers include Safari 17.2+, Chrome 120+, Firefox 121+, Opera 106+ (80+ on Android). You can use [caniuse.com](https://caniuse.com/) to check for browser versions supporting the features you'd like to use.
 
 In addition to the default of `:modern`, you can also specify the browser versions manually:
 
@@ -133,6 +133,8 @@ class MessagesController < ApplicationController
   allow_browser versions: { opera: 104, chrome: 119 }, only: :show
 end
 ```
+
+NOTE: Opera for Android has version numbers of its own. When it's below the minimum version of Opera, it's still allowed if the version of Chrome it's based on meets the minimum version of Chrome.
 
 A browser that’s blocked will, by default, be served the file in `public/406-unsupported-browser.html` with an HTTP status code of “406 Not Acceptable”.
 

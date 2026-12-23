@@ -1,3 +1,16 @@
+*   Fix `accessed_fields` missing attributes that were read as `nil`.
+
+    ```ruby
+    Post.create!(title: "Hello") # body is NULL
+    post = Post.first
+    post.body
+    post.accessed_fields
+    # Before: []
+    # After:  ["body"]
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix `has_json` and `has_delegated_json` attributes serializing their schema.
 
     Serializing a model with `as_json` or `to_json` wrapped these attributes in

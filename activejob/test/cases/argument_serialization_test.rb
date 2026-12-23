@@ -179,6 +179,25 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
     )
   end
 
+  test "restores the order of symbol keys when the queue does not preserve it" do
+    hash = { "a" => 1, "b" => { "c" => 2, "d" => 3, "_aj_symbol_keys" => ["d", "c"] }, "_aj_symbol_keys" => ["b", "a"] }
+    keywords = { "a" => 1, "b" => 2, "_aj_ruby2_keywords" => ["b", "a"] }
+
+    hash, keywords = ActiveJob::Arguments.deserialize([hash, keywords])
+
+    assert_equal [:b, :a], hash.keys
+    assert_equal [:d, :c], hash[:b].keys
+    assert_equal [:b, :a], keywords.keys
+  end
+
+  test "keeps the order of a hash mixing string and symbol keys" do
+    hash = { "a" => 1, b: 2, "c" => 3, d: 4 }
+
+    deserialized = ActiveJob::Arguments.deserialize(ActiveJob::Arguments.serialize([hash])).first
+
+    assert_equal ["a", :b, "c", :d], deserialized.keys
+  end
+
   test "should maintain hash with indifferent access" do
     symbol_key = { a: 1 }
     string_key = { "a" => 1 }
