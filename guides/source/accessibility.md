@@ -2894,7 +2894,7 @@ Two practices keep `disabled` usable:
   }
   ```
 
-* **Explain why nearby**, in visible text or in the surrounding layout. A
+* **Explain why the control is disabled nearby**, in visible text or in the surrounding layout. A
   disabled control cannot answer "why" on its own, so the context has to live
   around it.
 
@@ -3654,7 +3654,7 @@ reader to confirm the experience is still understandable.
 
 ### Horizontal Scrolling
 
-Wide tables, image rails, and "card carousels" are often forced into a
+Wide tables, "image rails", and "card carousels" are often forced into a
 horizontal-scroll container so they fit on narrow viewports. The pattern looks
 compact but creates barriers for several audiences at once.
 
@@ -4104,8 +4104,8 @@ activating the link to show the content leaves the user with no signal that
 anything happened.
 
 Placing `autofocus` inside the replacement markup directs focus to the revealed
-content once the frame updates. The [`turbo_frame_tag`][turbo_frame_tag] helper
-renders the frame:
+content once the frame updates. For example, showing the comments for an article by using a Turbo Frame (the [`turbo_frame_tag`][turbo_frame_tag] helper
+renders the frame):
 
 [turbo-frames]: https://turbo.hotwired.dev/handbook/frames
 [turbo_frame_tag]: https://rubydoc.info/gems/turbo-rails/Turbo%2FFramesHelper:turbo_frame_tag
@@ -4379,13 +4379,11 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   driven_by :selenium, using: :headless_chrome, screen_size: [1400, 1400]
 
   def assert_accessible(**options)
-    options
-      .inject(Axe::Matchers::BeAxeClean.new) do |matcher, (method, value)|
-        matcher.public_send(method, *Array.wrap(value))
-      end
-      .audit(page).then do |audit|
-        assert audit.passed?, audit.failure_message
-      end
+    options.inject(Axe::Matchers::BeAxeClean.new) do |matcher, (method, value)|
+      matcher.public_send(method, *Array.wrap(value))
+    end.audit(page).then do |audit|
+      assert audit.passed?, audit.failure_message
+    end
   end
 end
 ```
@@ -4407,7 +4405,7 @@ default: WCAG 2.0, 2.1, and 2.2 Level A and AA, plus best-practice rules.
 AAA-level rules and experimental rules are excluded by default and must be opted
 into explicitly.
 
-Each keyword argument maps to a chainable method on the matcher:
+Each option maps to a chainable method on the matcher:
 
 | Option | Accepts | Purpose |
 |---|---|---|
