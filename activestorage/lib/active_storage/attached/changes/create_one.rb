@@ -32,12 +32,6 @@ module ActiveStorage
     end
 
     def save
-      if record.previously_new_record?
-        # The record was inserted by this save, so it has no attachment to find or replace.
-        record.association(:"#{name}_attachment").loaded!
-        @attachment ||= build_attachment
-      end
-
       record.public_send("#{name}_attachment=", attachment)
       record.public_send("#{name}_blob=", blob)
     end
@@ -48,7 +42,7 @@ module ActiveStorage
       end
 
       def find_attachment
-        if record.public_send("#{name}_blob") == blob
+        if !pending_upload? && record.public_send("#{name}_blob") == blob
           record.public_send("#{name}_attachment")
         end
       end
