@@ -6,6 +6,7 @@ require "active_support/test_case"
 require "rails/rack/logger"
 require "logger"
 require "active_support/log_subscriber/test_helper"
+require "minitest/mock"
 
 module Rails
   module Rack
@@ -118,6 +119,21 @@ module Rails
         assert_equal(1, flush_count - flush_count_in_request_event, "flush_all! should happen after event")
       ensure
         @notifier.unsubscribe block_sub
+      end
+
+      def test_started_request_message
+        output = StringIO.new
+        logger_middleware = TestLogger.new(::Logger.new(output, formatter: ->(_, _, _, msg) { "#{msg}\n" })) { }
+        env = { "REQUEST_METHOD" => "GET", "PATH_INFO" => "/posts", "QUERY_STRING" => "page=2", "REMOTE_ADDR" => "10.0.0.1" }
+        local = Time.at(1_700_000_000, in: "-05:00")
+        times = [local, local.getutc, local.getlocal("+00:00"), local.getlocal("+05:45")]
+
+        times.each do |time|
+          Time.stub(:now, time) { logger_middleware.call(env.dup).last.close }
+        end
+
+        expected = times.map { |time| %(Started GET "/posts?page=2" for 10.0.0.1 at #{time}\n) }
+        assert_equal expected.join, output.string
       end
 
       def test_logger_pushes_tags

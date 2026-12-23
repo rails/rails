@@ -20,6 +20,7 @@ module ActiveSupport
           @worker_errors = Concurrent::Array.new
           @reporter = nil
           @worker_died = false
+          @progress = Queue.new
         end
 
         def record(reporter, result)
@@ -43,6 +44,7 @@ module ActiveSupport
         def pop(worker_id)
           if test = @distributor.take(worker_id: worker_id)
             @in_flight[[test[0].to_s, test[1]]] = test
+            @progress << true unless @distributor.pending?
           end
 
           test
@@ -57,6 +59,7 @@ module ActiveSupport
 
         def stop_worker(worker_id)
           @worker_pids.delete(worker_id)
+          @progress << true
         end
 
         # Records an error raised by a worker's parallelize_teardown hooks.
@@ -148,7 +151,7 @@ module ActiveSupport
           # distributor still lets living workers take what is left to them.
           while @distributor.pending? && !@worker_died
             reap_dead_workers
-            sleep 0.1
+            wait_for_progress
           end
 
           @distributor.close
@@ -178,8 +181,14 @@ module ActiveSupport
           def wait_for_active_workers
             while active_workers?
               reap_dead_workers
-              sleep 0.1
+              wait_for_progress
             end
+          end
+
+          # Returns once the queue has drained or a worker has stopped. A worker
+          # that died says nothing, so also return every 0.1 seconds to look.
+          def wait_for_progress
+            @progress.pop(timeout: 0.1)
           end
 
           def reap_dead_workers

@@ -215,24 +215,6 @@ module ActiveSupport
 
       # Cache Store API implementation.
       #
-      # Read multiple values at once. Returns a hash of requested keys ->
-      # fetched values.
-      def read_multi(*names)
-        return {} if names.empty?
-
-        options = names.extract_options!
-        options = merged_options(options)
-        keys    = names.map { |name| normalize_key(name, options) }
-
-        instrument_multi(:read_multi, keys, options) do |payload|
-          read_multi_entries(names, **options).tap do |results|
-            payload[:hits] = results.keys.map { |name| normalize_key(name, options) }
-          end
-        end
-      end
-
-      # Cache Store API implementation.
-      #
       # Supports Redis KEYS glob patterns:
       #
       #   h?llo matches hello, hallo and hxllo
@@ -390,9 +372,8 @@ module ActiveSupport
         end
 
         def read_multi_entries(names, **options)
-          options = merged_options(options)
           return {} if names == []
-          raw = options&.fetch(:raw, false)
+          raw = options.fetch(:raw, false)
 
           keys = names.map { |name| normalize_key(name, options) }
 

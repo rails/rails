@@ -54,11 +54,7 @@ module Rails
 
         # Started GET "/session/new" for 127.0.0.1 at 2012-09-26 14:51:42 -0700
         def started_request_message(request) # :doc:
-          sprintf('Started %s "%s" for %s at %s',
-            request.raw_request_method,
-            request.filtered_path,
-            request.remote_ip,
-            Time.now)
+          "Started #{request.raw_request_method} \"#{request.filtered_path}\" for #{request.remote_ip} at #{formatted_now}"
         end
 
         def compute_tags(request) # :doc:
@@ -76,6 +72,17 @@ module Rails
 
         def logger
           Rails.logger
+        end
+
+        # The same as Time.now.to_s, in half the time.
+        def formatted_now
+          now = Time.now
+          return now.to_s if now.utc?
+
+          formatted = now.xmlschema
+          formatted[-15] = " "
+          formatted[-3] = ""
+          formatted.insert(-6, " ")
         end
 
         def finish_request_instrumentation(handle, logger_tag_pop_count)

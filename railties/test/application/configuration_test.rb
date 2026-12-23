@@ -607,6 +607,31 @@ module ApplicationTests
       assert_includes Rails.application.config.eager_load_namespaces, AppTemplate::Application
     end
 
+    test "eager loading doesn't read the zones of a data source that keeps none of them" do
+      add_to_config <<~RUBY
+        config.enable_reloading = false
+        config.eager_load = true
+      RUBY
+
+      app_file "config/initializers/time_zones.rb", <<~RUBY
+        class RubySource < TZInfo::DataSource
+          def eager_load! = $zones_loaded = true
+        end
+
+        if ENV["ZONE_SOURCE"] == "ruby"
+          TZInfo::DataSource.set(RubySource.new)
+        else
+          TZInfo::DataSource.set(:zoneinfo)
+          TZInfo::DataSource.get.define_singleton_method(:eager_load!) { $zones_loaded = true }
+        end
+      RUBY
+
+      switch_env("ZONE_SOURCE", "ruby") do
+        assert_equal "true", rails("runner", "-e", "production", "p $zones_loaded").strip
+      end
+      assert_equal "nil", rails("runner", "-e", "production", "p $zones_loaded").strip
+    end
+
     test "load_defaults 8.1 registers RubyTracker for erb under eager_load" do
       add_to_config <<~RUBY
         config.enable_reloading = false

@@ -31,6 +31,8 @@ module Rails
       add_silencer(&ActiveSupport::Ractors.shareable_proc do |line|
         line.start_with?(File::SEPARATOR, "vendor/", "bin/")
       end)
+
+      remember_silenced_paths
     end
 
     def freeze
@@ -50,5 +52,11 @@ module Rails
 
       super(frame, kind)
     end
+
+    private
+      # Which paths are silenced depends on Rails.root.
+      def silenced_path?(path)
+        BacktraceCleaner.root ? super : false
+      end
   end
 end

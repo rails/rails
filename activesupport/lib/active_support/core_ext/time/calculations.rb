@@ -162,7 +162,7 @@ class Time
       raise ArgumentError, "Can't change both :nsec and :usec at the same time: #{options.inspect}" if options[:usec]
       new_usec = Rational(new_nsec, 1000)
     else
-      new_usec = options.fetch(:usec, (options[:hour] || options[:min] || options[:sec]) ? 0 : Rational(nsec, 1000))
+      new_usec = options.fetch(:usec, (options[:hour] || options[:min] || options[:sec] || nsec == 0) ? 0 : Rational(nsec, 1000))
     end
 
     raise ArgumentError, "argument out of range" if new_usec >= 1000000
@@ -216,6 +216,10 @@ class Time
   # largest to smallest. This order can affect the result around the end of a
   # month.
   def advance(options)
+    if utc? && advanced = advance_utc_by_whole_days(options)
+      return advanced
+    end
+
     options = options.dup
     unless options[:weeks].nil?
       options[:weeks], partial_weeks = options[:weeks].divmod(1)
@@ -254,7 +258,7 @@ class Time
 
   # Returns a new Time representing the start of the day (0:00)
   def beginning_of_day
-    change(hour: 0)
+    utc? ? ::Time.utc(year, month, day) : change(hour: 0)
   end
   alias :midnight :beginning_of_day
   alias :at_midnight :beginning_of_day
@@ -272,6 +276,8 @@ class Time
 
   # Returns a new Time representing the end of the day, 23:59:59.999999
   def end_of_day
+    return utc_at(::Time.utc(year, month, day, 23, 59, 59).to_i, 999_999_999) if utc?
+
     change(
       hour: 23,
       min: 59,
@@ -411,4 +417,26 @@ class Time
   def next_year(years = 1)
     advance(years: years)
   end
+
+  private
+    # Does the work of #advance without a Date for a whole number of days, weeks,
+    # months or years. Returns nil for other options.
+    def advance_utc_by_whole_days(options)
+      return unless options.size == 1
+
+      if days = options[:days] || options[:weeks]&.*(7)
+        utc_at(to_i + days * 86400, nsec) if Integer === days
+      elsif months = options[:months] || options[:years]&.*(12)
+        if Integer === months
+          new_year, new_month = (year * 12 + month - 1 + months).divmod(12)
+          new_month += 1
+          new_day = [day, ::Time.days_in_month(new_month, new_year)].min
+          utc_at(::Time.utc(new_year, new_month, new_day, hour, min, sec).to_i, nsec)
+        end
+      end
+    end
+
+    def utc_at(seconds, nsec)
+      ::Time.at_without_coercion(seconds, nsec, :nsec).utc
+    end
 end

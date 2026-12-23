@@ -288,3 +288,94 @@ class BacktraceCleanerCleanLocationsTest < ActiveSupport::TestCase
     assert_equal [], @bc.clean_locations(@locations)
   end
 end
+
+class BacktraceCleanerSilencedPathsTest < ActiveSupport::TestCase
+  PATHS = [
+    "#{Gem.default_dir}/gems/nosuchgem-1.2.3/lib/foo.rb",
+    "#{Gem.default_dir}/bundler/gems/nosuchgem-1a2b3c/lib/foo.rb",
+    "#{Gem.default_dir}/other/foo.rb",
+    "#{RbConfig::CONFIG["rubylibdir"]}/set.rb",
+    "<internal:kernel>",
+    "/app/models/post.rb",
+    "app/models/post.rb",
+    "(eval at /app/models/post.rb:1)",
+    "(erb)",
+    "",
+  ].freeze
+
+  def setup
+    @bc = ActiveSupport::BacktraceCleaner.new
+  end
+
+  test "locations are cleaned like their lines" do
+    assert_cleaned_like_lines
+    assert_nil @bc.clean_frame(location_in(PATHS.first))
+    assert_equal "/app/models/post.rb:7", @bc.clean_frame(location_in("/app/models/post.rb"))[/\A[^:]+:\d+/]
+  end
+
+  test "silencers can be added after locations were cleaned" do
+    location = location_in("/app/models/post.rb")
+    assert @bc.clean_frame(location)
+
+    @bc.add_silencer { |line| line.include?("post.rb:7") }
+    assert_nil @bc.clean_frame(location)
+    assert @bc.clean_frame(location_in("/app/models/post.rb", 8))
+    assert_cleaned_like_lines
+  end
+
+  test "filters can be added after locations were cleaned" do
+    location = location_in(PATHS.first)
+    assert_nil @bc.clean_frame(location)
+
+    @bc.add_filter { |line| line.sub(/\Anosuchgem \(1\.2\.3\) /, "vendored/") }
+    assert_match(/\Avendored\/lib\/foo\.rb:7/, @bc.clean_frame(location))
+    assert_cleaned_like_lines
+  end
+
+  test "silencers and filters can be removed after locations were cleaned" do
+    location = location_in(PATHS.first)
+    copy = @bc.dup
+    assert_nil @bc.clean_frame(location)
+
+    @bc.remove_silencers!
+    assert_match(/\Anosuchgem \(1\.2\.3\) lib\/foo\.rb:7/, @bc.clean_frame(location))
+    assert_cleaned_like_lines
+
+    @bc.remove_filters!
+    assert_equal location.to_s, @bc.clean_frame(location)
+    assert_nil copy.clean_frame(location)
+  end
+
+  test "a copy with another filter doesn't affect the original" do
+    location = location_in(PATHS.first)
+    assert_nil @bc.clean_frame(location)
+
+    copy = @bc.dup
+    copy.add_filter { |line| line.sub(/\Anosuchgem \(1\.2\.3\) /, "") }
+    assert_match(/\Alib\/foo\.rb:7/, copy.clean_frame(location))
+    assert_nil @bc.clean_frame(location)
+  end
+
+  test "locations are cleaned like their lines when there are many paths" do
+    stub_const(ActiveSupport::BacktraceCleaner, :MAX_SILENCED_PATHS, 3) { assert_cleaned_like_lines }
+  end
+
+  private
+    def location_in(path, line = 7)
+      eval("caller_locations(0, 1)", binding, path, line).first
+    end
+
+    def assert_cleaned_like_lines
+      locations = PATHS.map { |path| location_in(path) } + caller_locations(0)
+
+      2.times do
+        [:silent, :noise, :all].each do |kind|
+          locations.each do |location|
+            expected = @bc.clean_frame(location.to_s, kind)
+            actual = @bc.clean_frame(location, kind)
+            expected.nil? ? assert_nil(actual) : assert_equal(expected, actual)
+          end
+        end
+      end
+    end
+end

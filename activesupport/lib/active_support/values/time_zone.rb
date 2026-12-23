@@ -199,6 +199,11 @@ module ActiveSupport
     @lazy_zones_map = Concurrent::Map.new
     @country_zones  = Concurrent::Map.new
 
+    # The local times that Date._parse reads the same way, in the format of
+    # databases, HTML inputs and ISO 8601.
+    ISO_LOCAL_TIME = /\A(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[ T]([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\z/
+    private_constant :ISO_LOCAL_TIME
+
     class << self
       # Assumes self represents an offset from UTC in seconds (as returned from
       # Time#utc_offset) and turns this into an +HH:MM formatted string.
@@ -519,6 +524,10 @@ module ActiveSupport
     # Set ActiveSupport.raise_on_invalid_time_zone_parse to `true` to
     # raise `ArgumentError` in both cases.
     def parse(str, now = now())
+      if str.instance_of?(String) && str.ascii_only? && (match = ISO_LOCAL_TIME.match(str))
+        return TimeWithZone.new(nil, self, Time.utc(*match.captures))
+      end
+
       parts_to_time(Date._parse(str, false), now)
     end
 

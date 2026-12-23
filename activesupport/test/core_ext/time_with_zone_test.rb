@@ -736,6 +736,55 @@ class TimeWithZoneTest < ActiveSupport::TestCase
     assert_kind_of TZInfo::TimezonePeriod, @twz.instance_variable_get("@period")
   end
 
+  def test_remembered_periods_match_the_periods_of_the_time_zone
+    ["Eastern Time (US & Canada)", "Pacific/Apia", "Australia/Lord_Howe", "Europe/Dublin", "Asia/Tokyo", "UTC"].each do |name|
+      zone = ActiveSupport::TimeZone[name]
+      transitions = zone.tzinfo.transitions_up_to(Time.utc(2030), Time.utc(1995)).map { |transition| transition.at.to_i }
+      transitions << 0
+
+      # Twice, so that every period is also looked up after the others were added.
+      (transitions + transitions.reverse).each do |timestamp|
+        [-172_801, -86_400, -1, 0, 1, 3600, 86_400, 172_801].each do |distance|
+          utc = Time.at(timestamp + distance).utc
+          assert_equal zone.tzinfo.period_for_utc(utc), ActiveSupport::TimeWithZone.new(utc, zone).period
+
+          local = begin
+            zone.tzinfo.period_for_local(utc, true) { |periods| periods.last }
+          rescue TZInfo::PeriodNotFound
+            next
+          end
+          assert_equal local, ActiveSupport::TimeWithZone.new(nil, zone, utc).period
+        end
+      end
+    end
+  end
+
+  def test_all_the_periods_in_use_are_remembered
+    zone = ActiveSupport::TimeZone.create("America/New_York")
+    times = (1980..2020).flat_map { |year| [Time.utc(year, 1, 15), Time.utc(year, 7, 15)] }.shuffle
+    periods = times.map { |time| ActiveSupport::TimeWithZone.new(time, zone).period }
+    assert_equal 82, periods.uniq.size
+
+    # TZInfo returns a new object for each lookup.
+    times.zip(periods) { |time, period| assert_same period, ActiveSupport::TimeWithZone.new(time, zone).period }
+  end
+
+  def test_periods_of_custom_time_zones_are_not_remembered
+    zone_class = Class.new(ActiveSupport::TimeZone) do
+      singleton_class.attr_accessor :lookups
+      self.lookups = 0
+
+      def period_for_utc(time)
+        self.class.lookups += 1
+        super
+      end
+    end
+    zone = zone_class.create("America/New_York")
+
+    2.times { ActiveSupport::TimeWithZone.new(Time.utc(2000), zone).period }
+    assert_equal 2, zone_class.lookups
+  end
+
   def test_utc_predicate_does_not_require_period_lookup_on_initialization
     twz = ActiveSupport::TimeWithZone.new(Time.utc(2000), ActiveSupport::TimeZone["UTC"])
     assert_nil twz.instance_variable_get("@period")

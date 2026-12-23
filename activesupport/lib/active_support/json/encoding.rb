@@ -216,6 +216,9 @@ module ActiveSupport
             if json_value.equal?(value)
               next ::JSON::Fragment.new(::JSON.generate(json_value))
             end
+            # Times and dates, the most common values here, return a String
+            next json_value if json_value.instance_of?(String)
+
             # Handle objects not returning JSON-native types from as_json
             count = 5
             until JSON_NATIVE_TYPES.include?(json_value.class)

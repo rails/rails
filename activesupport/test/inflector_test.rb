@@ -487,6 +487,39 @@ class InflectorTest < ActiveSupport::TestCase
     assert_equal("LAX roundtrip to SFO", ActiveSupport::Inflector.humanize("Lax Roundtrip To Sfo", capitalize: false))
   end
 
+  def test_frozen_inflections_humanize_words_as_before
+    inflections = ActiveSupport::Inflector::Inflections.new
+    inflections.human(/_cnt$/i, '\1_count')
+    inflections.acronym("SSL")
+    inflections.freeze
+    ActiveSupport::Inflector::Inflections.instance_variable_set(:@__en_instance__, inflections)
+
+    2.times do
+      UnderscoreToHuman.each do |underscore, human|
+        assert_equal human, ActiveSupport::Inflector.humanize(underscore)
+      end
+      UnderscoreToHumanWithoutCapitalize.each do |underscore, human|
+        assert_equal human, ActiveSupport::Inflector.humanize(underscore, capitalize: false)
+      end
+      UnderscoreToHumanWithKeepIdSuffix.each do |underscore, human|
+        assert_equal human, ActiveSupport::Inflector.humanize(underscore, keep_id_suffix: true)
+      end
+      assert_equal "Jargon count", ActiveSupport::Inflector.humanize("jargon_cnt")
+      assert_equal "SSL error", ActiveSupport::Inflector.humanize("ssl_error")
+    end
+
+    human = ActiveSupport::Inflector.humanize("employee_salary")
+    assert_not_predicate human, :frozen?
+    human << "!"
+    assert_equal "Employee salary", ActiveSupport::Inflector.humanize("employee_salary")
+    assert_equal Encoding::BINARY, ActiveSupport::Inflector.humanize("employee_salary".b).encoding
+    assert_equal "Employee salary", ActiveSupport::Inflector.humanize(:employee_salary)
+    assert_equal Encoding::US_ASCII, ActiveSupport::Inflector.humanize(:employee_salary.to_s).encoding
+    assert_equal Encoding::UTF_8, ActiveSupport::Inflector.humanize("employee_salary").encoding
+    assert_equal "Employee", ActiveSupport::Inflector.humanize(:employee_id.to_s)
+    2.times { assert_equal "Áéíóú", ActiveSupport::Inflector.humanize("áÉÍÓÚ") }
+  end
+
   def test_humanize_with_international_characters
     assert_equal("Áéíóú", ActiveSupport::Inflector.humanize("áÉÍÓÚ"))
     assert_equal("Абвгде", ActiveSupport::Inflector.humanize("аБВГДЕ"))
@@ -760,5 +793,34 @@ class InflectorTest < ActiveSupport::TestCase
     input = "plurals"
     assert_predicate input, :frozen?
     assert_not_predicate ActiveSupport::Inflector.pluralize(input), :frozen?
+  end
+
+  def test_frozen_inflections_inflect_words_as_before
+    # A copy of the English rules, since freezing them would also freeze the
+    # word lists the dup made in setup shares with the original.
+    en = ActiveSupport::Inflector.inflections(:en)
+    ActiveSupport::Inflector.inflections(:frozen_en) do |inflect|
+      en.plurals.reverse_each { |rule, replacement| inflect.plural(rule, replacement) }
+      en.singulars.reverse_each { |rule, replacement| inflect.singular(rule, replacement) }
+      inflect.uncountable(en.uncountables.to_a)
+      inflect.freeze
+    end
+
+    2.times do
+      SingularToPlural.each do |singular, plural|
+        assert_equal plural, ActiveSupport::Inflector.pluralize(singular, :frozen_en)
+        assert_equal singular, ActiveSupport::Inflector.singularize(plural, :frozen_en)
+      end
+    end
+
+    plural = ActiveSupport::Inflector.pluralize("post", :frozen_en)
+    assert_not_predicate plural, :frozen?
+    plural << "!"
+    assert_equal "posts", ActiveSupport::Inflector.pluralize("post", :frozen_en)
+    assert_equal Encoding::BINARY, ActiveSupport::Inflector.pluralize("post".b, :frozen_en).encoding
+    assert_instance_of ActiveSupport::SafeBuffer, ActiveSupport::Inflector.pluralize("post".html_safe, :frozen_en)
+    assert_equal Encoding::US_ASCII, ActiveSupport::Inflector.pluralize(:post.to_s, :frozen_en).encoding
+    assert_equal Encoding::UTF_8, ActiveSupport::Inflector.pluralize("post", :frozen_en).encoding
+    assert_equal "people", ActiveSupport::Inflector.pluralize(:person.to_s, :frozen_en)
   end
 end

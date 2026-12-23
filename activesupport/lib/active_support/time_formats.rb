@@ -28,6 +28,10 @@ module ActiveSupport
 
     singleton_class.attr_reader :list # :nodoc:
 
+    # The built-in formats that Time#to_fs makes from Time#xmlschema, which is
+    # much faster than Time#strftime where Ruby implements it natively (3.4+).
+    DB, USEC = (@list.values_at(:db, :usec) if Time.method_defined?(:xmlschema) && Time.instance_method(:xmlschema).source_location.nil?) # :nodoc:
+
     # Registers a new date format for formatting Time instances.
     # See Time#to_fs for examples of built-in formats.
     # Use the format name as the name and either a strftime string or

@@ -46,7 +46,15 @@ class Time
   # ```
   def to_fs(format = :default)
     if formatter = ::ActiveSupport::TimeFormats.lookup(format)
-      formatter.respond_to?(:call) ? formatter.call(self).to_s : strftime(formatter)
+      if formatter.respond_to?(:call)
+        formatter.call(self).to_s
+      elsif ::ActiveSupport::TimeFormats::DB.equal?(formatter) && (0..9999).cover?(year)
+        xmlschema.byteslice(0, 19).tr!("T", " ")
+      elsif ::ActiveSupport::TimeFormats::USEC.equal?(formatter) && (0..9999).cover?(year)
+        xmlschema(6).byteslice(0, 26).delete!("-T:.")
+      else
+        strftime(formatter)
+      end
     else
       to_s
     end

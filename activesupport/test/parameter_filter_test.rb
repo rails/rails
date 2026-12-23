@@ -259,4 +259,19 @@ class ParameterFilterTest < ActiveSupport::TestCase
     precompiled = ActiveSupport::ParameterFilter.precompile_filters(filters)
     assert_equal expected, ActiveSupport::ParameterFilter.new(precompiled).filter(params)
   end
+
+  test "literals match anywhere in a key and in any case" do
+    filters = [:passw, :_key, "ssn", "otp"]
+
+    [filters, ActiveSupport::ParameterFilter.precompile_filters(filters), [/passw|_key|ssn|otp/i]].each do |list|
+      parameter_filter = ActiveSupport::ParameterFilter.new(list)
+
+      ["password", "user_PassWord", "api_key", "_KEY", "ssn", "a\nssn", "passotp", "otp_\u00E9", "\u00DFn"].each do |key|
+        assert_equal "[FILTERED]", parameter_filter.filter_param(key, "value"), key
+      end
+      ["", "o", "ot", "pass", "passkey", "s_sn", "\u00E9", "\u00DF"].each do |key|
+        assert_equal "value", parameter_filter.filter_param(key, "value"), key
+      end
+    end
+  end
 end

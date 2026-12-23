@@ -49,6 +49,66 @@ module ActiveSupport
     PRECISIONS = Hash.new { |h, n| h[n] = "%FT%T.%#{n}N" }
     PRECISIONS[0] = "%FT%T"
 
+    # Remembers the periods of each time zone that times were in, as TZInfo
+    # searches the transitions of the zone and builds a new period every time.
+    module RecentPeriods # :nodoc:
+      MAX_ZONES = 64
+      MAX_PERIODS = 256
+      MAX_OFFSET = 86400
+
+      Entry = Struct.new(:from, :to, :period)
+
+      class << self
+        # The period of +zone+ that a UTC time is in.
+        def for_utc(zone, time)
+          return zone.period_for_utc(time) unless zone.instance_of?(TimeZone)
+
+          find(zone, time.to_i)&.period || add(zone, zone.period_for_utc(time))
+        end
+
+        # The only period of +zone+ that a local time can be in, or nil if that
+        # isn't remembered, or if the time is so close to a transition that it may
+        # not exist or be in two periods.
+        def for_local(zone, time)
+          if time.instance_of?(::Time) && time.utc?
+            timestamp = time.to_i
+            entry = find(zone, timestamp - MAX_OFFSET)
+            entry.period if entry && timestamp + MAX_OFFSET < entry.to
+          end
+        end
+
+        def add(zone, period)
+          return period unless zone.instance_of?(TimeZone)
+
+          from = period.start_transition&.timestamp_value || -Float::INFINITY
+          to = period.end_transition&.timestamp_value || Float::INFINITY
+          entries = cache[zone] || []
+
+          if entries.none? { |entry| entry.from == from }
+            cache.clear if cache.size >= MAX_ZONES
+            entries = [] if entries.size >= MAX_PERIODS
+            cache[zone] = [Entry.new(from, to, period), *entries].sort_by! { |entry| -entry.from }
+          end
+
+          period
+        end
+
+        private
+          def find(zone, timestamp)
+            if entries = cache[zone]
+              index = 0
+              index += 1 while (entry = entries[index]) && timestamp < entry.from
+              entry if entry && timestamp < entry.to
+            end
+          end
+
+          def cache
+            ActiveSupport::Ractors.store_if_absent(:active_support_time_with_zone_recent_periods) { Concurrent::Map.new }
+          end
+      end
+    end
+    private_constant :RecentPeriods
+
     include Comparable
     attr_reader :time_zone
 
@@ -80,7 +140,7 @@ module ActiveSupport
 
     # Returns the underlying `TZInfo::TimezonePeriod`.
     def period
-      @period ||= time_zone.period_for_utc(@utc)
+      @period ||= RecentPeriods.for_utc(@time_zone, @utc)
     end
 
     # Returns the simultaneous time in `Time.zone`, or the specified zone.
@@ -285,6 +345,11 @@ module ActiveSupport
     def <=>(other)
       utc <=> other
     end
+
+    # Same as Comparable#==, without its slow guard against recursive comparisons.
+    def ==(other) # :nodoc:
+      equal?(other) || (self <=> other) == 0
+    end
     alias_method :before?, :<
     alias_method :after?, :>
 
@@ -472,10 +537,7 @@ module ActiveSupport
         new_zone = ::Time.find_zone(new_time.utc_offset)
       end
 
-      new_zone ||= time_zone
-      periods = new_zone.periods_for_local(new_time)
-
-      self.class.new(nil, new_zone, new_time, periods.include?(period) ? period : nil)
+      from_local_time(new_time, new_zone || time_zone)
     end
 
     # Uses Date to provide precise Time calculations for years, months, and days
@@ -504,7 +566,7 @@ module ActiveSupport
     def advance(options)
       # If we're advancing a value of variable length (i.e., years, weeks, months, days), advance from #time,
       # otherwise advance from #utc, for accuracy when moving across DST boundaries
-      if options.values_at(:years, :weeks, :months, :days).any?
+      if options[:years] || options[:weeks] || options[:months] || options[:days]
         method_missing(:advance, options)
       else
         utc.advance(options).in_time_zone(time_zone)
@@ -665,7 +727,7 @@ module ActiveSupport
         # so transfer time values to a utc constructor if necessary
         @time = transfer_time_values_to_utc_constructor(@time) unless @time.utc?
         begin
-          period || @time_zone.period_for_local(@time)
+          period || RecentPeriods.for_local(@time_zone, @time) || RecentPeriods.add(@time_zone, @time_zone.period_for_local(@time))
         rescue ::TZInfo::PeriodNotFound
           # time is in the "spring forward" gap, so we're moving the time forward by the gap's length and trying again
           @time += @time_zone.spring_forward_gap_for_local(@time) || 1.hour
@@ -683,10 +745,19 @@ module ActiveSupport
         ActiveSupport::Duration === obj && obj.variable?
       end
 
+      # Builds a time from a local time in +zone+. A repeated hour keeps the
+      # period this time is in.
+      def from_local_time(local_time, zone)
+        unless local_period = RecentPeriods.for_local(zone, local_time)
+          local_period = period if zone.periods_for_local(local_time).include?(period)
+        end
+
+        self.class.new(nil, zone, local_time, local_period)
+      end
+
       def wrap_with_time_zone(time)
         if time.acts_like?(:time)
-          periods = time_zone.periods_for_local(time)
-          self.class.new(nil, time_zone, time, periods.include?(period) ? period : nil)
+          from_local_time(time, time_zone)
         elsif time.is_a?(Range)
           wrap_with_time_zone(time.begin)..wrap_with_time_zone(time.end)
         else

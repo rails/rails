@@ -34,7 +34,8 @@ module ActiveSupport
     # pluralize('ley', :es)         # => "leyes"
     # ```
     def pluralize(word, locale = :en)
-      apply_inflections(word, inflections(locale).plurals, locale)
+      inflections = inflections(locale)
+      inflections.remember(:plurals, word) { apply_inflections(word, inflections.plurals, locale) }
     end
 
     # The reverse of #pluralize, returns the singular form of a word in a
@@ -53,7 +54,8 @@ module ActiveSupport
     # singularize('leyes', :es)       # => "ley"
     # ```
     def singularize(word, locale = :en)
-      apply_inflections(word, inflections(locale).singulars, locale)
+      inflections = inflections(locale)
+      inflections.remember(:singulars, word) { apply_inflections(word, inflections.singulars, locale) }
     end
 
     # Converts strings to UpperCamelCase.
@@ -150,29 +152,10 @@ module ActiveSupport
     # ```
     #
     def humanize(lower_case_and_underscored_word, capitalize: true, keep_id_suffix: false)
-      result = lower_case_and_underscored_word.to_s.dup
+      word = lower_case_and_underscored_word
+      return humanize_word(word, capitalize, keep_id_suffix) if !capitalize || keep_id_suffix
 
-      inflections.humans.each { |(rule, replacement)| break if result.sub!(rule, replacement) }
-
-      result.tr!("_", " ")
-      result.lstrip!
-      if !keep_id_suffix && lower_case_and_underscored_word&.end_with?("_id")
-        result.delete_suffix!(" id")
-      end
-
-      result.gsub!(/([[[:alpha:]]\d]+)/i) do |match|
-        match.downcase!
-        inflections.acronyms[match] || match
-      end
-
-      if capitalize
-        result.sub!(/\A[[:alpha:]]/) do |match|
-          match.upcase!
-          match
-        end
-      end
-
-      result
+      inflections.remember(:humans, word) { humanize_word(word, capitalize, keep_id_suffix) }
     end
 
     # Converts the first character in the string to uppercase.
@@ -401,6 +384,32 @@ module ActiveSupport
     end
 
     private
+      def humanize_word(lower_case_and_underscored_word, capitalize, keep_id_suffix)
+        result = lower_case_and_underscored_word.to_s.dup
+
+        inflections.humans.each { |(rule, replacement)| break if result.sub!(rule, replacement) }
+
+        result.tr!("_", " ")
+        result.lstrip!
+        if !keep_id_suffix && lower_case_and_underscored_word&.end_with?("_id")
+          result.delete_suffix!(" id")
+        end
+
+        result.gsub!(/([[[:alpha:]]\d]+)/i) do |match|
+          match.downcase!
+          inflections.acronyms[match] || match
+        end
+
+        if capitalize
+          result.sub!(/\A[[:alpha:]]/) do |match|
+            match.upcase!
+            match
+          end
+        end
+
+        result
+      end
+
       # Applies inflection rules for `singularize` and `pluralize`.
       #
       # If passed an optional `locale` parameter, the uncountables will be

@@ -119,6 +119,12 @@ module ActiveSupport
       require "active_support/core_ext/time/zones"
       Time.zone_default = Time.find_zone!(app.config.time_zone)
       config.eager_load_namespaces << TZInfo
+
+      # From the zoneinfo files of the system, TZInfo.eager_load! parses every
+      # zone and keeps none of them. Checked late, the app can set the source.
+      config.before_eager_load do
+        config.eager_load_namespaces.delete(TZInfo) if TZInfo::DataSource.get.is_a?(TZInfo::DataSources::ZoneinfoDataSource)
+      end
     end
 
     # Sets the default week start

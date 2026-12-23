@@ -122,6 +122,9 @@ module ActiveSupport
       end
 
       def freeze
+        # For #remember. It requires the inflector, so it can't be required above.
+        require "active_support/ractors"
+
         freeze_rules(@plurals)
         freeze_rules(@singulars)
         freeze_rules(@humans)
@@ -130,6 +133,22 @@ module ActiveSupport
         @acronyms.freeze
 
         super
+      end
+
+      # Remembers up to a limit what words are inflected to once these inflections
+      # are frozen, as Rails does after booting, and so always give the same result.
+      # Equal Strings can have different encodings, unless they are all ASCII.
+      def remember(kind, word) # :nodoc:
+        return yield unless frozen? && word.instance_of?(String) && word.ascii_only?
+
+        words = remembered_words[kind]
+        if inflected = words[word]
+          inflected.dup.force_encoding(word.encoding)
+        else
+          yield.tap do |inflected|
+            words[word] = inflected.dup.freeze if inflected.ascii_only? && words.size < REMEMBERED_WORDS_LIMIT
+          end
+        end
       end
 
       # Private, for the test suite.
@@ -313,6 +332,14 @@ module ActiveSupport
       end
 
       private
+        REMEMBERED_WORDS_LIMIT = 1_000
+        private_constant :REMEMBERED_WORDS_LIMIT
+
+        def remembered_words
+          ActiveSupport::Ractors.store_if_absent(:active_support_inflected_words) { Concurrent::Map.new }
+            .compute_if_absent(self) { { plurals: Concurrent::Map.new, singulars: Concurrent::Map.new, humans: Concurrent::Map.new } }
+        end
+
         def define_acronym_regex_patterns
           sorted_acronyms = @acronyms.empty? ? [] : @acronyms.values.sort_by { |a| -a.length }
           @acronym_regex             = sorted_acronyms.empty? ? /(?=a)b/ : /#{sorted_acronyms.join("|")}/

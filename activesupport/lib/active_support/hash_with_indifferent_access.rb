@@ -326,7 +326,14 @@ module ActiveSupport
     # dup[:a][:c]  # => "c"
     # ```
     def dup
-      copy_defaults(self.class.new(self))
+      # Hash#dup copies the pairs and the default without running #initialize.
+      # It would also share a default proc, keep identity comparison, and copy
+      # instance variables, so leave those, and subclasses, to the general case.
+      if instance_of?(HashWithIndifferentAccess) && !default_proc && !compare_by_identity? && instance_variables.empty?
+        super
+      else
+        copy_defaults(self.class.new(self))
+      end
     end
 
     # This method has the same semantics of `update`, except it does not

@@ -410,6 +410,10 @@ module CacheStoreBehavior
       assert_raises(ArgumentError) { @cache.write(key, "bar") }
       assert_raises(ArgumentError) { @cache.read(key) }
       assert_raises(ArgumentError) { @cache.delete(key) }
+      assert_raises(ArgumentError) { @cache.read_multi(key, "foo") }
+      assert_raises(ArgumentError) { @cache.write_multi("foo" => "bar", key => "bar") }
+      assert_raises(ArgumentError) { @cache.fetch_multi(key, "foo") { flunk } }
+      assert_raises(ArgumentError) { @cache.fetch_multi(key, "foo", force: true) { flunk } }
     end
 
     valid_keys = ["foo", ["bar"], { foo: "bar" }, 0, 1, InstanceTest.new("foo", 2)]

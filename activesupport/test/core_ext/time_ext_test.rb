@@ -670,6 +670,24 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
     end
   end
 
+  def test_advance_by_whole_days_matches_advancing_the_date
+    options = [{ days: 1 }, { days: -400 }, { weeks: 3 }, { weeks: -2, days: 5 }, { months: 1 }, { months: -13 }, { years: 1 }, { years: -3, months: 1, days: 1 }]
+    [[2024, 2, 29], [2023, 1, 31], [2000, 12, 31], [1582, 10, 15], [1, 1, 1]].each do |year, month, day|
+      [Time.utc(year, month, day, 3, 4, 5, 6.25r), Time.new(year, month, day, 3, 4, 5, "+05:30"), Time.local(year, month, day, 12)].each do |time|
+        options.each do |option|
+          date = Date.new(year, month, day, Date::GREGORIAN).advance(option)
+          assert_equal time.change(year: date.year, month: date.month, day: date.day), time.advance(option), "#{time.inspect} #{option}"
+        end
+      end
+    end
+  end
+
+  def test_changes_drop_fractions_of_nanoseconds
+    time = Time.at(Rational(1, 3)).utc
+    assert_equal Rational(333333333, 10**9), time.advance(days: 0).subsec
+    assert_equal Rational(333333333, 10**9), time.change(day: 2).subsec
+  end
+
   def test_advance
     assert_equal Time.local(2006, 2, 28, 15, 15, 10), Time.local(2005, 2, 28, 15, 15, 10).advance(years: 1)
     assert_equal Time.local(2005, 6, 28, 15, 15, 10), Time.local(2005, 2, 28, 15, 15, 10).advance(months: 4)
@@ -955,6 +973,20 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
     end
 
     assert_equal "2005-02-21 17:44:30",             time.to_formatted_s(:db)
+  end
+
+  def test_to_fs_usec_is_the_same_as_strftime
+    [
+      Time.utc(2005, 2, 21, 17, 44, 30.12345678901),
+      Time.utc(5, 1, 2, 3, 4, 5),
+      Time.utc(9999, 12, 31, 23, 59, 59.9999999r),
+      Time.utc(10000, 1, 1),
+      Time.utc(-1, 1, 1),
+      Time.new(2005, 2, 21, 17, 44, 30, "-05:00"),
+      Time.new(2005, 2, 21, 17, 44, 30.5r, "+09:30"),
+    ].each do |time|
+      assert_equal time.strftime("%Y%m%d%H%M%S%6N"), time.to_fs(:usec)
+    end
   end
 
   def test_to_fs_custom_date_format

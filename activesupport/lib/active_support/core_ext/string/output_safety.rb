@@ -30,6 +30,9 @@ module ActiveSupport # :nodoc:
     alias_method :original_concat, :concat
     private :original_concat
 
+    alias_method :original_replace, :replace
+    private :original_replace
+
     # Raised when ActiveSupport::SafeBuffer#safe_concat is called on unsafe buffers.
     class SafeConcatError < StandardError
       #: () -> void
@@ -258,6 +261,7 @@ class String
   # this method. It should never be called on user input.
   #: () -> ActiveSupport::SafeBuffer
   def html_safe
-    ActiveSupport::SafeBuffer.new(self)
+    # Unlike SafeBuffer.new, this has no options to parse.
+    ActiveSupport::SafeBuffer.allocate.__send__(:original_replace, self)
   end
 end

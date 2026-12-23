@@ -3,6 +3,7 @@
 require "abstract_unit"
 require "rails/backtrace_cleaner"
 require "active_support/testing/ractors_assertions"
+require "minitest/mock"
 
 class BacktraceCleanerTest < ActiveSupport::TestCase
   include ActiveSupport::Testing::RactorsAssertions
@@ -91,6 +92,28 @@ class BacktraceCleanerTest < ActiveSupport::TestCase
     method_name = ActionView::Template.new(nil, "app/views/application/index.html.erb", nil, locals: []).send :method_name
     frame = @cleaner.clean_frame("app/views/application/index.html.erb:4:in 'block in #{method_name}'", :all)
     assert_equal "app/views/application/index.html.erb:4", frame
+  end
+
+  test "#clean_frame doesn't depend on locations cleaned before Rails.root was assigned" do
+    path = "/path/to/app/models/post.rb"
+    location = eval("caller_locations(0, 1)", binding, path, 7).first
+
+    root = nil
+    Rails::BacktraceCleaner.stub(:root, -> { root }) do
+      assert_nil @cleaner.clean_frame(location)
+      root = "/path/to/"
+      assert_match(/\Aapp\/models\/post\.rb:7/, @cleaner.clean_frame(location))
+    end
+  end
+
+  test "#clean_frame cleans locations like their lines" do
+    paths = ["#{Rails::BacktraceCleaner.root}app/models/post.rb", "#{Gem.default_dir}/gems/foo-1.2.3/lib/foo.rb",
+      "/elsewhere/foo.rb", "vendor/foo.rb", "bin/rails", "(irb)"]
+    locations = paths.map { |path| eval("caller_locations(0, 1)", binding, path, 7).first } + caller_locations(0)
+
+    2.times do
+      assert_equal locations.map { |location| @cleaner.clean_frame(location.to_s) }, locations.map { |location| @cleaner.clean_frame(location) }
+    end
   end
 
   test "backtrace cleaner can be made Ractor shareable" do

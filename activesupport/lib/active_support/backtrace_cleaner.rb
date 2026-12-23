@@ -42,6 +42,7 @@ module ActiveSupport
       add_gem_filter
       add_gem_silencer
       add_stdlib_silencer
+      remember_silenced_paths
     end
 
     # Returns the backtrace after all filters and silencers have been run
@@ -77,6 +78,10 @@ module ActiveSupport
     # Returns the frame with all filters applied.
     # returns `nil` if the frame was silenced.
     def clean_frame(frame, kind = :silent)
+      if kind == :silent && Thread::Backtrace::Location === frame && silenced_path?(frame.path)
+        return
+      end
+
       frame = frame.to_s
       @filters.each do |f|
         frame = f.call(frame.to_s)
@@ -160,6 +165,7 @@ module ActiveSupport
     # backtrace_cleaner.add_filter { |line| line.delete_prefix(root) }
     # ```
     def add_filter(&block)
+      @silenced_paths = nil
       @filters << block
     end
 
@@ -178,6 +184,7 @@ module ActiveSupport
     # context of debugging suddenly expands as you suspect a bug in one of
     # the libraries you use.
     def remove_silencers!
+      @silenced_paths = nil
       @silencers = []
     end
 
@@ -185,6 +192,7 @@ module ActiveSupport
     # need to see entire filepaths in the backtrace that you had already
     # filtered out.
     def remove_filters!
+      @silenced_paths = nil
       @filters = []
     end
 
@@ -194,6 +202,32 @@ module ActiveSupport
       def initialize_copy(_other)
         @filters = @filters.dup
         @silencers = @silencers.dup
+        @silenced_paths = @silenced_paths.dup
+      end
+
+      MAX_SILENCED_PATHS = 10_000
+      private_constant :MAX_SILENCED_PATHS
+
+      # Building the line of a location is slow, and most of them are in a gem or
+      # in the framework. The current filters and silencers must only look at how
+      # a line begins, so that all lines of a file they silence are silenced. More
+      # silencers may be added, but a new filter could change the result.
+      def remember_silenced_paths
+        @path_silencers = @silencers.dup
+        @silenced_paths = {}
+      end
+
+      def silenced_path?(path)
+        return false unless silenced_paths = @silenced_paths
+
+        silenced = silenced_paths[path]
+        return silenced unless silenced.nil?
+        return false if path.nil? || silenced_paths.frozen?
+
+        line = @filters.inject("#{path}:") { |filtered, filter| filter.call(filtered) }
+
+        silenced_paths.clear if silenced_paths.size >= MAX_SILENCED_PATHS
+        silenced_paths[path] = @path_silencers.any? { |silencer| silencer.call(line) }
       end
 
       def add_gem_filter

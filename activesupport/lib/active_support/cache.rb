@@ -553,11 +553,12 @@ module ActiveSupport
 
         options = names.extract_options!
         options = merged_options(options)
-        keys    = names.map { |name| normalize_key(name, options) }
+        instrumented = instrumented?(:read_multi)
+        keys = instrumented ? names.map { |name| normalize_key(name, options) } : names
 
         instrument_multi :read_multi, keys, options do |payload|
           read_multi_entries(names, **options, event: payload).tap do |results|
-            payload[:hits] = results.keys.map { |name| normalize_key(name, options) }
+            payload[:hits] = results.keys.map { |name| normalize_key(name, options) } if instrumented
           end
         end
       end
@@ -567,7 +568,7 @@ module ActiveSupport
         return hash if hash.empty?
 
         options = merged_options(options)
-        normalized_hash = hash.transform_keys { |key| normalize_key(key, options) }
+        normalized_hash = instrumented?(:write_multi) ? hash.transform_keys { |key| normalize_key(key, options) } : hash
 
         instrument_multi :write_multi, normalized_hash, options do |payload|
           entries = hash.each_with_object({}) do |(name, value), memo|
@@ -613,7 +614,8 @@ module ActiveSupport
 
         options = names.extract_options!
         options = merged_options(options)
-        keys    = names.map { |name| normalize_key(name, options) }
+        instrumented = instrumented?(:read_multi) || options[:force]
+        keys    = instrumented ? names.map { |name| normalize_key(name, options) } : names
         writes  = {}
         ordered = instrument_multi :read_multi, keys, options do |payload|
           if options[:force]
@@ -627,7 +629,7 @@ module ActiveSupport
           end
           writes.compact! if options[:skip_nil]
 
-          payload[:hits] = reads.keys.map { |name| normalize_key(name, options) }
+          payload[:hits] = reads.keys.map { |name| normalize_key(name, options) } if instrumented
           payload[:super_operation] = :fetch_multi
 
           ordered
@@ -890,10 +892,9 @@ module ActiveSupport
           raise NotImplementedError.new
         end
 
-        def serialize_entry(entry, **options)
-          options = merged_options(options)
-          if @coder_supports_compression && options[:compress]
-            @coder.dump_compressed(entry, options[:compress_threshold])
+        def serialize_entry(entry, compress: options[:compress], compress_threshold: options[:compress_threshold], **)
+          if @coder_supports_compression && compress
+            @coder.dump_compressed(entry, compress_threshold)
           else
             @coder.dump(entry)
           end
@@ -946,7 +947,7 @@ module ActiveSupport
 
         # Merges the default options with ones specific to a method call.
         def merged_options(call_options)
-          if call_options
+          if call_options && !call_options.empty?
             call_options = normalize_options(call_options)
             if call_options.key?(:expires_in) && call_options.key?(:expires_at)
               raise ArgumentError, "Either :expires_in or :expires_at can be supplied, but not both"
@@ -988,9 +989,10 @@ module ActiveSupport
         def normalize_options(options)
           options = options.dup
           OPTION_ALIASES.each do |canonical_name, aliases|
-            alias_key = aliases.detect { |key| options.key?(key) }
-            options[canonical_name] ||= options[alias_key] if alias_key
-            options.except!(*aliases)
+            if alias_key = aliases.detect { |key| options.key?(key) }
+              options[canonical_name] ||= options[alias_key]
+              options.except!(*aliases)
+            end
           end
 
           options
@@ -1075,28 +1077,31 @@ module ActiveSupport
         # object responds to +cache_key+. Otherwise, +to_param+ method will be
         # called. If the key is a Hash, then keys will be sorted alphabetically.
         def expanded_key(key)
+          return key if key.class == ::String
+          return key.name if key.class == ::Symbol
           return key.cache_key.to_s if key.respond_to?(:cache_key)
 
           case key
           when Array
             if key.size > 1
-              key.collect { |element| expanded_key(element) }
+              key.map { |element| expanded_key(element).to_param }.join("/")
             else
-              expanded_key(key.first)
+              expanded_key(key.first).to_param
             end
           when Hash
-            key.collect { |k, v| "#{k}=#{v}" }.sort!
+            key.collect { |k, v| "#{k}=#{v}" }.sort!.to_param
           else
-            key
-          end.to_param
+            key.to_param
+          end
         end
 
         def normalize_version(key, options = nil)
-          (options && options[:version].try(:to_param)) || expanded_version(key)
+          (options && options[:version]&.to_param) || expanded_version(key)
         end
 
         def expanded_version(key)
           case
+          when key.class == ::String || key.class == ::Symbol then nil
           when key.respond_to?(:cache_version) then key.cache_version.to_param
           when key.is_a?(Array)                then key.map { |element| expanded_version(element) }.tap(&:compact!).to_param
           when key.respond_to?(:to_a)          then expanded_version(key.to_a)
@@ -1113,6 +1118,11 @@ module ActiveSupport
           INSTRUMENT_EVENT_NAMES[operation] || "cache_#{operation}.active_support"
         end
 
+        # Whether an operation is logged, or its event has subscribers.
+        def instrumented?(operation)
+          (logger&.debug? && !silence?) || ActiveSupport::Notifications.notifier.listening?(instrument_event_name(operation))
+        end
+
         def instrument(operation, key, options = nil, &block)
           unless silence?
             logger&.debug do
@@ -1122,14 +1132,7 @@ module ActiveSupport
             end
           end
 
-          payload = {
-            store: self.class.name,
-            key: key
-          }
-          payload.merge!(options) if options.is_a?(Hash)
-          ActiveSupport::Notifications.instrument(instrument_event_name(operation), payload) do
-            block&.call(payload)
-          end
+          instrument_event(operation, key, options, &block)
         end
 
         def instrument_multi(operation, keys, options = nil, &block)
@@ -1141,13 +1144,24 @@ module ActiveSupport
             end
           end
 
-          payload = {
-            store: self.class.name,
-            key: keys
-          }
-          payload.merge!(options) if options.is_a?(Hash)
-          ActiveSupport::Notifications.instrument(instrument_event_name(operation), payload) do
-            block&.call(payload)
+          instrument_event(operation, keys, options, &block)
+        end
+
+        # Without subscribers, the block gets a payload that nobody reads.
+        def instrument_event(operation, key, options, &block)
+          name = instrument_event_name(operation)
+
+          if ActiveSupport::Notifications.notifier.listening?(name)
+            payload = {
+              store: self.class.name,
+              key: key
+            }
+            payload.merge!(options) if options.is_a?(Hash)
+            ActiveSupport::Notifications.instrument(name, payload) do
+              block&.call(payload)
+            end
+          else
+            block&.call({})
           end
         end
 

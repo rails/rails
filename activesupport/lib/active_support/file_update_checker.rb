@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/enumerable"
 require "active_support/core_ext/time/calculations"
 
 module ActiveSupport
@@ -36,6 +37,11 @@ module ActiveSupport
   # end
   # ```
   class FileUpdateChecker
+    # A directory that changes twice within the resolution of the file system's
+    # clock, 2 seconds at worst, keeps the same time.
+    SETTLE_TIME = 2.5
+    private_constant :SETTLE_TIME
+
     # It accepts two parameters on initialization. The first is an array
     # of files and the second is an optional hash of directories. The hash must
     # have directories as keys and the value is an array of extensions to be
@@ -53,6 +59,9 @@ module ActiveSupport
       @files = files.reject { |file| File.expand_path(file).start_with?(*gem_paths) }.freeze
 
       @globs = compile_glob(dirs)&.reject { |dir| dir.start_with?(*gem_paths) }
+
+      @roots = dirs.map { |dir, _| "#{dir}/" }.reject { |dir| escape(dir).start_with?(*gem_paths) }
+      @remember_entries = @globs && @roots.none?(/[*?\[\]{}\\]/)
 
       @block = block
 
@@ -113,8 +122,45 @@ module ActiveSupport
       def watched
         @watched || begin
           all = @files.select { |f| File.exist?(f) }
-          all.concat(Dir[*@globs]) if @globs
+          all.concat(entries) if @globs
           all.tap(&:uniq!)
+        end
+      end
+
+      # Adding, removing or renaming an entry changes the time of its directory,
+      # which is much faster to check than reading the directory again.
+      def entries
+        # The first call is on boot, and there may never be another one.
+        return Dir[*@globs] unless @remember_entries && @last_watched
+
+        entries, states = @remembered_entries
+        return entries if states&.all? { |dir, state| state == directory_state(dir) }
+
+        settled_at = Process.clock_gettime(Process::CLOCK_REALTIME) - SETTLE_TIME
+        dirs = @roots | Dir[*@roots.map { |root| "#{escape(root)}**/" }]
+        states = dirs.index_with { |dir| directory_state(dir) }
+        entries = Dir[*@globs]
+
+        existing = states.values.compact
+        @remember_entries = existing.all? { |major, *| local_device?(major) }
+        @remembered_entries = [entries, states] if existing.all? { |*, ctime| ctime < settled_at }
+        entries
+      end
+
+      # The ctime changes with the mtime, and can't be set.
+      def directory_state(dir)
+        stat = File::Stat.new(dir)
+        [stat.dev_major, stat.dev_minor, stat.ino, stat.ctime.to_f]
+      rescue SystemCallError
+        nil
+      end
+
+      # Network and shared file systems, which have no block device, may return
+      # outdated times.
+      def local_device?(major)
+        case RUBY_PLATFORM
+        when /darwin/ then major == 1
+        when /linux/ then major != 0
         end
       end
 
@@ -139,7 +185,7 @@ module ActiveSupport
         #
         # Read t1.compare_without_coercion(t2) < 0 as t1 < t2.
         paths.each do |path|
-          mtime = File.mtime(path)
+          mtime = File::Stat.new(path).mtime
 
           next if time_now.compare_without_coercion(mtime) < 0
 

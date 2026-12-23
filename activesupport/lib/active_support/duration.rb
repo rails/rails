@@ -240,7 +240,7 @@ module ActiveSupport
 
     def initialize(value, parts, variable = nil) # :nodoc:
       @value, @parts = value, parts
-      @parts.reject! { |k, v| v.zero? } unless value == 0
+      @parts.reject! { |k, v| v.zero? } if @parts.value?(0) && value != 0
       @parts.freeze
       @variable = variable
 

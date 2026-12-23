@@ -142,6 +142,20 @@ module ActiveSupport
 
       @regexps << Regexp.new(strings.join("|"), true) unless strings.empty?
       (@deep_regexps ||= []) << Regexp.new(deep_strings.join("|"), true) if deep_strings
+      @ascii_regexps = @regexps.map { |regexp| look_ahead_for_literals(regexp) }
+    end
+
+    # A regexp like /passw|email|secret/i, which .precompile_filters builds too,
+    # tries each literal wherever one of their first characters is. Looking at
+    # the next characters first skips most of that. This is for ASCII keys only,
+    # as other characters can match two when ignoring case, like "\u00DF" and "ss".
+    def look_ahead_for_literals(regexp)
+      literals = regexp.source.gsub(/\(\?i-mx:(\w+)\)/, '\1').split("|", -1)
+      return regexp unless literals.size > 1 && literals.all?(/\A[a-zA-Z0-9_]+\z/)
+
+      prefix_length = [literals.map(&:size).min, 3].min
+      prefix = Array.new(prefix_length) { |i| "[#{literals.map { |literal| literal[i] }.uniq.join}]" }
+      Regexp.new("(?i:(?=#{prefix.join}))(?:#{regexp})")
     end
 
     # If the regexp is a string-anchored exact match like /\Atoken\z/,
@@ -193,7 +207,7 @@ module ActiveSupport
       elsif @exact_line_keys && key_s.include?("\n") &&
             key_s.split("\n").any? { |line| @exact_line_keys[line] }
         value = @mask
-      elsif @regexps.any? { |r| r.match?(key_s) }
+      elsif (key_s.ascii_only? ? @ascii_regexps : @regexps).any? { |r| r.match?(key_s) }
         value = @mask
       elsif @deep_regexps&.any? { |r| r.match?(full_key) }
         value = @mask
