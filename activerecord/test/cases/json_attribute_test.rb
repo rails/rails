@@ -273,6 +273,41 @@ class JsonAttributeTest < ActiveRecord::TestCase
     end
   end
 
+  def test_encrypts_rejects_delegated_keys_through_an_alias_a_parent_declares_later
+    [true, false].each do |parent_first|
+      assert_raises(ActiveRecord::Encryption::Errors::Configuration) do
+        parent = Class.new(ActiveRecord::Base) do
+          self.abstract_class = true
+          self.table_name = "json_data_type"
+          attribute :settings, :json
+        end
+        encrypt_alias = -> { parent.encrypts :handle; parent.alias_attribute :handle, :pin }
+
+        encrypt_alias.call if parent_first
+        model = Class.new(parent) do
+          has_delegated_json :settings, pin: :string
+          encrypts :payload
+        end
+        encrypt_alias.call unless parent_first
+
+        model.new(pin: "1234")
+      end
+    end
+  end
+
+  def test_encrypts_accepts_a_delegated_key_named_like_another_alias_of_the_encrypted_column
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      encrypts :handle
+      alias_attribute :handle, :payload
+      alias_attribute :pin, :payload
+      has_delegated_json :settings, pin: :string
+    end
+
+    assert_equal "1234", model.new(pin: "1234").pin
+  end
+
   def test_has_delegated_json_does_not_load_the_schema
     assert_no_queries(include_schema: true) do
       Class.new(ActiveRecord::Base) do
