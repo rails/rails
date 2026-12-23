@@ -638,6 +638,16 @@ class EachTest < ActiveRecord::TestCase
     c.remove_index(:posts, :title)
   end
 
+  def test_in_batches_when_loaded_iterates_using_aliased_column
+    options = { cursor: [:comments_count, :id], order: [:desc, :asc], start: [2, 1], batch_size: 2 }
+    expected_posts = Post.find_each(**options).to_a
+    posts = Post.order(:id).load
+
+    assert_no_queries do
+      assert_equal expected_posts, posts.find_each(**options).to_a
+    end
+  end
+
   def test_in_batches_when_loaded_update_all_scopes_each_batch
     Post.update_all(author_id: 0)
     posts = Post.all.load

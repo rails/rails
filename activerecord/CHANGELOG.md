@@ -1,3 +1,20 @@
+*   Fix batching over a loaded relation when `cursor:` has an aliased attribute.
+
+    The alias was left out when the loaded records were filtered and sorted, so
+    `start:` and `finish:` were compared with the wrong columns.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      alias_attribute :rank, :position
+    end
+
+    Post.all.load.find_each(cursor: [:rank, :id], start: [3, 1]) { |post| post.publish }
+    # Before: compared `id` with 3, and visited the posts by id.
+    # After: starts at position 3, and visits the posts by position and id.
+    ```
+
+    *Rafael Mendonça França*, *Ali Romman*
+
 *   Deprecate `ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables`.
 
     To create unlogged tables, pass `unlogged: true` to `create_table` instead:
