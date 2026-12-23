@@ -121,11 +121,11 @@ class ActionText::ModelTest < ActiveSupport::TestCase
 
     content = Message.find(message.id).content
     assert_equal "<div>Hello&nbsp;world</div>", content.body.to_html
-    assert_not content.body_changed?
-    assert_not content.changed?
+    assert_not_predicate content, :body_changed?
+    assert_not_predicate content, :changed?
 
     content.body = "<div>Hello there</div>"
-    assert content.body_changed?
+    assert_predicate content, :body_changed?
   end
 
   test "saving content via nested attributes" do
