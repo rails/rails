@@ -638,6 +638,8 @@ module ActiveSupport
     end
 
     # Clears all context data.
+    #
+    #: () -> void
     def clear_context
       context_store.clear
     end

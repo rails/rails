@@ -52,6 +52,8 @@ module ActiveSupport
     to_run(:after) { self.class.prepare! }
 
     # Initiate a manual reload
+    #
+    #: () -> void
     def self.reload!
       executor.wrap do
         new.tap do |instance|
@@ -111,6 +113,8 @@ module ActiveSupport
 
     # Acquire the ActiveSupport::Dependencies::Interlock unload lock,
     # ensuring it will be released automatically
+    #
+    #: () -> void
     def require_unload_lock!
       unless @locked
         ActiveSupport::Dependencies.interlock.start_unloading
@@ -119,6 +123,8 @@ module ActiveSupport
     end
 
     # Release the unload lock if it has been previously obtained
+    #
+    #: () -> void
     def release_unload_lock!
       if @locked
         @locked = false

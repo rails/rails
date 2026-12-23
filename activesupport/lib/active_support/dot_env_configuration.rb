@@ -44,6 +44,8 @@ module ActiveSupport
     end
 
     # Reload the cached .env values in case the file changed during runtime.
+    #
+    #: () -> void
     def reload
       @envs = parse_env_file
     end

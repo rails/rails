@@ -328,6 +328,8 @@ module ActiveSupport
       end
 
       # Silences the logger.
+      #
+      #: () -> self
       def silence!
         @silence = true
         self

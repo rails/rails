@@ -2,6 +2,8 @@
 
 module ActiveModel
   # Returns the currently loaded version of \Active \Model as a `Gem::Version`.
+  #
+  #: () -> Gem::Version
   def self.gem_version
     Gem::Version.new VERSION::STRING
   end

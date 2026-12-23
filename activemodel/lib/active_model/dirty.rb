@@ -311,6 +311,8 @@ module ActiveModel
 
     # Clears dirty data and moves `changes` to `previous_changes` and
     # `mutations_from_database` to `mutations_before_last_save` respectively.
+    #
+    #: () -> void
     def changes_applied
       unless defined?(@attributes)
         mutations_from_database.finalize_changes
@@ -378,6 +380,8 @@ module ActiveModel
     end
 
     # Clears all dirty data: current changes and previous changes.
+    #
+    #: () -> void
     def clear_changes_information
       @mutations_before_last_save = nil
       forget_attribute_assignments
