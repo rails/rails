@@ -227,6 +227,12 @@
 
     *Tobias Egli*
 
+*   Persist user-assigned values that equal a custom type default on `NOT NULL` columns without a database default.
+
+    Fixes #38707.
+
+    *Bindles*
+
 *   Fix the first query after a column is added or removed raising with `mysql2`
     prepared statements.
 
