@@ -2,6 +2,8 @@
 
 # :markup: rdoc
 
+require "active_record/relation/statement_shape"
+
 module ActiveRecord
   # = Active Record \Relation
   class Relation
@@ -517,14 +519,14 @@ module ActiveRecord
             query._select!(table[Arel.star]) if distinct_value && collection.select_values.empty?
             subquery_alias = "subquery_for_cache_key"
             subquery_column = "#{subquery_alias}.collection_cache_key_timestamp"
-            arel = query.build_subquery(subquery_alias, select_values % subquery_column)
+            result = c.select_all(query.build_subquery(subquery_alias, select_values % subquery_column), nil)
           else
             query = collection.except(:order, :fallback_order)
-            query.select_values = [select_values % column]
-            arel = query.arel
+            query.select_values = [Arel.sql(select_values % column)]
+            result = query.select_all_on(c, nil)
           end
 
-          size, timestamp = c.select_rows(arel, nil).first
+          size, timestamp = result.rows.first
 
           if size
             column_type = model.type_for_attribute(timestamp_column)
@@ -638,12 +640,27 @@ module ActiveRecord
       end
 
       model.with_connection do |c|
-        arel = eager_loading? ? apply_join_dependency.arel : arel()
-        arel.source.left = table
+        shape = write_shape(c) { |statement| statement.add_update(values, where_clause) } if values.is_a?(Array)
 
-        key = model.primary_key_definition.arel_columns(table)
-        stmt = arel.compile_update(values, key)
-        c.update(stmt, "#{model} Update All").tap { reset }
+        c.update_compiled(shape&.key, shape&.binds, "#{model} Update All") do |to_reuse|
+          next if to_reuse && !builds_own_arel?
+
+          arel = eager_loading? ? apply_join_dependency.arel : arel()
+          arel.source.left = table
+
+          key = model.primary_key_definition.arel_columns(table)
+          arel.compile_update(values, key)
+        end.tap { reset }
+      end
+    end
+
+    # Runs the SELECT of this relation, which must not be eager loading.
+    def select_all_on(connection, name) # :nodoc:
+      sql, binds, preparable, allow_retry = compiled_select(connection)
+      if sql
+        connection.select_all(sql, name, binds, preparable: preparable, allow_retry: allow_retry)
+      else
+        connection.select_all(arel, name)
       end
     end
 
@@ -1097,13 +1114,17 @@ module ActiveRecord
       end
 
       model.with_connection do |c|
-        arel = eager_loading? ? apply_join_dependency.arel : arel()
-        arel.source.left = table
+        shape = write_shape(c) { |statement| statement.add_delete(where_clause) }
 
-        key = model.primary_key_definition.arel_columns(table)
-        stmt = arel.compile_delete(key)
+        c.update_compiled(shape&.key, shape&.binds, "#{model} Delete All") do |to_reuse|
+          next if to_reuse && !builds_own_arel?
 
-        c.delete(stmt, "#{model} Delete All").tap { reset }
+          arel = eager_loading? ? apply_join_dependency.arel : arel()
+          arel.source.left = table
+
+          key = model.primary_key_definition.arel_columns(table)
+          arel.compile_delete(key)
+        end.tap { reset }
       end
     end
 
@@ -1509,6 +1530,34 @@ module ActiveRecord
         end
       end
 
+      # Returns the SQL, binds, preparable and allow_retry of this relation's
+      # SELECT without building its AST, when the connection compiled one of the
+      # same shape before. Returns nil if the SQL can depend on more than that.
+      def compiled_select(connection)
+        # An AST that was built already may have been changed, and rows are
+        # shuffled by looking at it.
+        return if @arel || ActiveRecord.shuffle_unordered_selects
+
+        shape = StatementShape.new(connection, table)
+        if shape.add_select(model, @values)
+          connection.compile_once(shape.key, shape.binds) { build_arel(nil) if builds_own_arel? }
+        end
+      end
+
+      # The shape of an UPDATE or DELETE with simple conditions.
+      def write_shape(connection)
+        @values.each_key { |name| return unless name == :where || name == :references }
+
+        shape = StatementShape.new(connection, table)
+        shape if yield shape
+      end
+
+      # An application or a gem with its own version of these methods can make
+      # the SQL depend on anything.
+      def builds_own_arel?
+        [:arel, :build_arel, :build_joins, :build_select, :build_order].all? { |name| method(name).owner == QueryMethods }
+      end
+
       def exec_main_query(async: false)
         if @none
           if async
@@ -1536,7 +1585,12 @@ module ActiveRecord
             end
           else
             model.with_connection do |c|
-              model._query_by_sql(c, arel, FROZEN_EMPTY_ARRAY, async: async)
+              sql, binds, preparable, allow_retry = compiled_select(c) unless async
+              if sql
+                model._query_by_sql(c, sql, binds, preparable: preparable, allow_retry: allow_retry)
+              else
+                model._query_by_sql(c, arel, FROZEN_EMPTY_ARRAY, async: async)
+              end
             end
           end
         end

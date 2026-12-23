@@ -347,7 +347,7 @@ module ActiveRecord
               if @async
                 model._async_select_all(c, relation.arel, "#{model.name} Pluck")
               else
-                c.select_all(relation.arel, "#{model.name} Pluck")
+                relation.select_all_on(c, "#{model.name} Pluck")
               end
             end
           end
@@ -522,8 +522,6 @@ module ActiveRecord
           select_value.distinct = true if distinct && (operation == "sum" || operation == "average")
 
           relation.select_values = [select_value]
-
-          query_builder = relation.arel
         end
 
         query_result = if relation.where_clause.contradiction?
@@ -536,9 +534,11 @@ module ActiveRecord
           skip_query_cache_if_necessary do
             model.with_connection do |c|
               if @async
-                model._async_select_all(c, query_builder, "#{model.name} #{operation.capitalize}")
-              else
+                model._async_select_all(c, query_builder || relation.arel, "#{model.name} #{operation.capitalize}")
+              elsif query_builder
                 c.select_all(query_builder, "#{model.name} #{operation.capitalize}")
+              else
+                relation.select_all_on(c, "#{model.name} #{operation.capitalize}")
               end
             end
           end

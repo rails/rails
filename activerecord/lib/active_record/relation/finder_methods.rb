@@ -430,7 +430,7 @@ module ActiveRecord
 
       skip_query_cache_if_necessary do
         with_connection do |c|
-          c.select_rows(relation.arel, "#{model.name} Exists?").size == 1
+          relation.select_all_on(c, "#{model.name} Exists?").rows.size == 1
         end
       end
     end

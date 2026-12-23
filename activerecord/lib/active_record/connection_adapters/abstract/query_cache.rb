@@ -19,6 +19,7 @@ module ActiveRecord
 
         def included(base) # :nodoc:
           dirties_query_cache base, :exec_query, :execute, :create, :insert, :update, :update_with_result,
+            :insert_compiled, :update_compiled,
             :delete, :truncate, :truncate_tables, :rollback_to_savepoint, :rollback_db_transaction,
             :restart_db_transaction, :exec_insert_all
         end

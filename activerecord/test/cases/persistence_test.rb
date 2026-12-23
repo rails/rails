@@ -1159,6 +1159,35 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_not_nil Topic.find(2)
   end
 
+  def test_writes_use_the_type_the_primary_key_has_now
+    klass = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    first, second = klass.create!(title: "a"), klass.create!(title: "b")
+    first.update_columns(title: "c")
+    first.delete
+
+    id = second.id
+    klass.attribute :id, Class.new(ActiveRecord::Type::Integer) {
+      def deserialize(value) = value && super + 1_000
+      def serialize(value) = value && super(value - 1_000)
+    }.new
+    record = klass.find(id + 1_000)
+    assert record.update_columns(title: "d")
+    assert klass.exists?(title: "d")
+    record.destroy!
+    assert_not klass.exists?(title: "d")
+  end
+
+  def test_writes_of_a_primary_key_that_is_out_of_range
+    klass = Class.new(ActiveRecord::Base) { self.table_name = "topics" }
+    topic = klass.create!(title: "a")
+    assert_equal 1, klass._update_record({ "title" => "b" }, { "id" => topic.id })
+    assert_equal 0, klass._update_record({ "title" => "c" }, { "id" => 2**70 })
+    assert_equal 0, klass._delete_record({ "id" => 2**70 })
+    assert_equal 0, klass._delete_record({ "id" => nil })
+    assert_equal "b", topic.reload.title
+    assert_equal 1, klass._delete_record({ "id" => topic.id })
+  end
+
   def test_delete_isnt_affected_by_scoping
     topic = Topic.find(1)
     assert_difference("Topic.count", -1) do

@@ -237,22 +237,31 @@ module ActiveRecord
           values[primary_key] ||= _default_attributes[primary_key].with_cast_value(next_sequence_value)
         end
 
-        im = Arel::InsertManager.new(arel_table)
-
         if values.empty?
+          im = Arel::InsertManager.new(arel_table)
           im.insert(connection.empty_insert_statement_value(primary_key))
+          connection.insert(im, "#{self} Create", returning: returning)
         else
-          im.insert(values.transform_keys { |name| arel_table[name] })
-        end
+          # The SQL only depends on the table, the columns, and what to return.
+          key = "#{arel_table.name}\1INSERT"
+          values.each_key { |name| key << "\0" << name }
+          key << "\1RETURNING"
+          returning.each { |name| key << "\0" << name }
 
-        connection.insert(im, "#{self} Create", returning: returning)
+          connection.insert_compiled(key, values.values, "#{self} Create", returning) do
+            Arel::InsertManager.new(arel_table).insert(values.transform_keys { |name| arel_table[name] })
+          end
+        end
       end
 
       def _update_record(values, constraints) # :nodoc:
-        um = _build_update_manager(values, constraints)
+        binds = values.values
+        key = _compiled_write_key("UPDATE", constraints, binds, values)
 
         with_connection do |c|
-          c.update(um, "#{self} Update")
+          c.update_compiled(key, binds, "#{self} Update") do
+            _build_update_manager(values, constraints)
+          end
         end
       end
 
@@ -265,20 +274,13 @@ module ActiveRecord
       end
 
       def _delete_record(constraints) # :nodoc:
-        constraints = constraints.map { |name, value| predicate_builder[name, value] }
-
-        default_constraint = build_default_constraint
-        constraints << default_constraint if default_constraint
-
-        if current_scope = self.global_current_scope
-          constraints << current_scope.where_clause.ast
-        end
-
-        dm = Arel::DeleteManager.new(arel_table)
-        dm.wheres = constraints
+        binds = []
+        key = _compiled_write_key("DELETE", constraints, binds)
 
         with_connection do |c|
-          c.delete(dm, "#{self} Destroy")
+          c.update_compiled(key, binds, "#{self} Destroy") do
+            Arel::DeleteManager.new(arel_table).tap { |dm| dm.wheres = _write_constraints(constraints) }
+          end
         end
       end
 
@@ -319,18 +321,72 @@ module ActiveRecord
         end
 
         def _build_update_manager(values, constraints)
-          constraints = constraints.map { |name, value| predicate_builder[name, value] }
-
-          default_constraint = build_default_constraint
-          constraints << default_constraint if default_constraint
-
-          if current_scope = self.global_current_scope
-            constraints << current_scope.where_clause.ast
-          end
-
           Arel::UpdateManager.new(arel_table).tap do |update_manager|
             update_manager.set(values.transform_keys { |name| arel_table[name] })
-            update_manager.wheres = constraints
+            update_manager.wheres = _write_constraints(constraints)
+          end
+        end
+
+        # The key of an UPDATE or DELETE statement whose constraints all compare
+        # columns of the table to bound values that aren't nil or out of range
+        # (anything else can change the SQL). Their binds are added to +binds+,
+        # after those of the +values+ to set. Returns nil for any other
+        # constraints.
+        def _compiled_write_key(statement, constraints, binds, values = nil)
+          key = "#{arel_table.name}\1#{statement}"
+          values&.each_key { |name| key << "\0" << name }
+          key << "\1WHERE"
+
+          constraints.each do |name, value|
+            bind = _constraint_bind(name, value)
+            return if !bind || bind.unboundable? || bind.nil?
+            binds << bind
+            key << "\0" << bind.name
+          end
+
+          _scope_constraints&.each do |node|
+            bind = _equality_bind(node)
+            return if !bind || bind.unboundable? || bind.nil?
+            binds << bind
+            key << "\0" << bind.name
+          end
+
+          key
+        end
+
+        # The value that the condition for +name+ and +value+ binds, if it's an
+        # equality. An integer or a string is compared to a column with one,
+        # unless the type or a handler of the predicate builder says otherwise.
+        # Handlers can't be added to a frozen predicate builder.
+        def _constraint_bind(name, value)
+          if (value.instance_of?(Integer) || value.instance_of?(String)) &&
+              predicate_builder.frozen? && !attribute_aliases.key?(name) &&
+              !Type::QueryPredicates.type?(type = type_for_attribute(name)) && !type.force_equality?(value)
+            Relation::QueryAttribute.new(name, value, type)
+          else
+            _equality_bind(predicate_builder[name, value])
+          end
+        end
+
+        def _equality_bind(node)
+          if node.instance_of?(Arel::Nodes::Equality) &&
+              node.left.instance_of?(Arel::Attributes::Attribute) && node.left.relation == arel_table &&
+              node.right.instance_of?(Relation::QueryAttribute)
+            node.right
+          end
+        end
+
+        def _write_constraints(constraints)
+          constraints = constraints.map { |name, value| predicate_builder[name, value] }
+          constraints.concat(_scope_constraints || [])
+        end
+
+        def _scope_constraints
+          default_constraint = build_default_constraint
+          current_scope = global_current_scope
+
+          if default_constraint || current_scope
+            [default_constraint, current_scope&.where_clause&.ast].compact
           end
         end
     end

@@ -6,6 +6,8 @@ module ActiveRecord
       def initialize
         super
         reset_transaction
+        @compiled_statements = {}
+        @compiled_partial_statements = {}
       end
 
       def to_sql(arel_or_sql, binds = nil)
@@ -326,6 +328,35 @@ module ActiveRecord
         end
 
         intent = QueryIntent.new(adapter: self, arel: arel_or_sql, name: name, binds: binds)
+
+        intent.execute!
+        intent.affected_rows
+      end
+
+      # Runs the INSERT statement the block returns and returns the values of
+      # the +returning+ columns, as #insert does, but only compiles it once for
+      # each +key+ (see #compile_once).
+      def insert_compiled(key, binds, name, returning) # :nodoc:
+        sql, binds, prepare, allow_retry = compile_write_once(key, binds) do
+          yield.tap { |arel| arel.returning(returning_columns_literals(returning)) if supports_insert_returning? && returning.any? }
+        end
+        return insert(yield, name, returning: returning) unless sql
+
+        intent = QueryIntent.new(adapter: self, raw_sql: sql, name: name, binds: binds, prepare: prepare, allow_retry: allow_retry)
+        returning_column_values(_exec_insert(intent, returning: []))
+      end
+
+      # Runs the UPDATE or DELETE statement the block returns and returns the
+      # number of rows affected, but only compiles it once for each +key+ (see
+      # #compile_once). The block is told whether the statement is going to be
+      # reused, and can return nil if it can't be.
+      def update_compiled(key, binds, name) # :nodoc:
+        sql, binds, prepare, allow_retry = compile_write_once(key, binds) { yield true }
+        intent = if sql
+          QueryIntent.new(adapter: self, raw_sql: sql, name: name, binds: binds, prepare: prepare, allow_retry: allow_retry)
+        else
+          QueryIntent.new(adapter: self, arel: yield(false), name: name)
+        end
 
         intent.execute!
         intent.affected_rows
@@ -922,6 +953,32 @@ module ActiveRecord
         end
       end
 
+      # Returns what #to_sql_and_binds does for the statement the block returns,
+      # with +binds+ as its binds, but only compiles it once for each +key+. The
+      # caller ensures that the statements of a key only differ in the values
+      # they bind.
+      #
+      # Returns nil for a statement that doesn't bind exactly the +binds+, in
+      # that order, and when the block returns nil.
+      def compile_once(key, binds) # :nodoc:
+        prepared = prepared_statements
+        statements = prepared ? @compiled_statements : @compiled_partial_statements
+        compiled = statements.fetch(key) do
+          statements.clear if statements.size >= COMPILED_STATEMENTS_LIMIT
+          statements[key] = compile_for_reuse(yield, binds)
+        end
+        return unless compiled
+
+        sql, preparable, allow_retry = compiled
+        if prepared
+          [sql, binds, preparable, allow_retry]
+        else
+          [sql.sql_for(binds, self).freeze, [], nil, allow_retry]
+        end
+      rescue ::RangeError
+        # Raised by a value that can't be quoted. Let the query deal with it.
+      end
+
       def handle_warnings(intent, warnings) # :nodoc:
         return unless action = ActiveRecord.db_warnings_action
 
@@ -936,6 +993,33 @@ module ActiveRecord
       private
         DEFAULT_INSERT_VALUE = Arel.sql("DEFAULT").freeze
         private_constant :DEFAULT_INSERT_VALUE
+
+        COMPILED_STATEMENTS_LIMIT = 1_000
+        private_constant :COMPILED_STATEMENTS_LIMIT
+
+        def compile_write_once(key, binds, &block)
+          compile_once(key, binds, &block) if key && binds.all?(ActiveModel::Attribute)
+        end
+
+        def compile_for_reuse(arel, binds)
+          return unless arel
+
+          if prepared_statements
+            sql, compiled_binds, preparable, allow_retry = to_sql_and_binds(arel)
+          else
+            query, compiled_binds = cacheable_query(StatementCache, arel)
+            sql, allow_retry = query, query.retryable
+          end
+
+          if compiled_binds.size == binds.size && compiled_binds.zip(binds).all? { |compiled, bind| same_bind?(compiled, bind) }
+            [sql, preparable, allow_retry].freeze
+          end
+        end
+
+        def same_bind?(compiled, bind)
+          compiled == bind ||
+            ActiveModel::Attribute === compiled && !(ActiveModel::Attribute === bind) && compiled.value_for_database == bind
+        end
 
         def perform_query(raw_connection, intent)
           raise NotImplementedError
@@ -1066,8 +1150,21 @@ module ActiveRecord
             returning_statement = returning.map { |c| quote_column_name(c) }.join(", ")
             intent.raw_sql = "#{arel_or_sql} RETURNING #{returning_statement}"
           else
-            arel_or_sql.returning(returning.map { |column| Arel.sql(quote_column_name(column)) })
+            arel_or_sql.returning(returning_columns_literals(returning))
           end
+        end
+
+        def returning_columns_literals(columns)
+          preparable = prepare_returning?
+          columns.map { |column| Arel::Nodes::SqlLiteral.new(quote_column_name(column), preparable: preparable) }
+        end
+
+        # Whether the columns of a RETURNING clause let its statement be
+        # prepared. They are only quoted names, but a prepared statement takes
+        # room on the database server, so only adapters that prepare in
+        # process do.
+        def prepare_returning?
+          false
         end
 
         def primary_key_for_insert(arel_or_sql)

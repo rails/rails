@@ -5,6 +5,8 @@ require "active_support/core_ext/array/extract"
 module ActiveRecord
   class Relation
     class WhereClause # :nodoc:
+      attr_reader :predicates
+
       delegate :any?, :empty?, to: :predicates
 
       def initialize(predicates)
@@ -131,9 +133,6 @@ module ActiveRecord
         each_attributes { |attr, _| attrs << attr }
         attrs
       end
-
-      protected
-        attr_reader :predicates
 
       private
         def predicate_references_other_table?(node, table)
