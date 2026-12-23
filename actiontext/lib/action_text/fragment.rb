@@ -19,6 +19,16 @@ module ActionText
       end
     end
 
+    TAG_OR_ATTRIBUTE = /\A(?:([a-z][a-z-]*)|\[([a-z][a-z-]*)\])\z/
+
+    # Only Nokogiri's own build of libxml2 can match a tag in any namespace by name.
+    ANY_NAMESPACE = begin
+      Nokogiri::HTML::DocumentFragment.parse("<a></a>").xpath("descendant::*:a").any?
+    rescue Nokogiri::XML::XPath::SyntaxError
+      false
+    end
+    private_constant :TAG_OR_ATTRIBUTE, :ANY_NAMESPACE
+
     attr_reader :source
 
     delegate :deconstruct, to: "source.elements"
@@ -29,7 +39,12 @@ module ActionText
     end
 
     def find_all(selector)
-      source.css(selector)
+      if ANY_NAMESPACE && source.document.html? && TAG_OR_ATTRIBUTE =~ selector
+        # One query for the whole tree. DocumentFragment#css runs two for each top-level node.
+        source.xpath("descendant::#{$1 ? "*:#{$1}" : "*[@#{$2}]"}")
+      else
+        source.css(selector)
+      end
     end
 
     def update
@@ -39,7 +54,7 @@ module ActionText
 
     def replace(selector)
       update do |source|
-        source.css(selector).each do |node|
+        self.class.new(source).find_all(selector).each do |node|
           replacement_node = yield(node)
           node.replace(replacement_node.to_s) if node != replacement_node
         end

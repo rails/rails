@@ -23,7 +23,10 @@ module ActionText
       end
 
       def find_attachment_gallery_nodes(content)
-        Fragment.wrap(content).find_all(selector).select do |node|
+        fragment = Fragment.wrap(content)
+        return [] if fragment.find_all(ActionText::Attachment.tag_name).none? { |node| node["presentation"] == "gallery" }
+
+        fragment.find_all(selector).select do |node|
           node.children.all? do |child|
             if child.text?
               /\A(\n|\ )*\z/.match?(child.text)
