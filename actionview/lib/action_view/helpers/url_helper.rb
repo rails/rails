@@ -105,7 +105,7 @@ module ActionView
       #      </a>
       # ```
       def mail_to(email_address, name = nil, html_options = {}, &block)
-        html_options, name = name, nil if name.is_a?(Hash)
+        html_options, name = name, nil if name.is_a?(Hash) && html_options.blank?
         html_options = (html_options || {}).stringify_keys
 
         extras = %w{ cc bcc body subject reply_to }.map! { |item|
@@ -117,7 +117,11 @@ module ActionView
         encoded_email_address = ERB::Util.url_encode(email_address).gsub("%40", "@")
         html_options["href"] = "mailto:#{encoded_email_address}#{extras}"
 
-        content_tag("a", name || email_address, html_options, &block)
+        if block_given?
+          content_tag("a", html_options, &block)
+        else
+          content_tag("a", name || email_address, html_options)
+        end
       end
 
       # Creates an SMS anchor link tag to the specified `phone_number`. When the
@@ -167,7 +171,7 @@ module ActionView
       #      </a>
       # ```
       def sms_to(phone_number, name = nil, html_options = {}, &block)
-        html_options, name = name, nil if name.is_a?(Hash)
+        html_options, name = name, nil if name.is_a?(Hash) && html_options.blank?
         html_options = (html_options || {}).stringify_keys
 
         country_code = html_options.delete("country_code").presence
@@ -179,7 +183,11 @@ module ActionView
         encoded_phone_number = ERB::Util.url_encode(phone_number)
         html_options["href"] = "sms:#{country_code}#{encoded_phone_number};#{body}"
 
-        content_tag("a", name || phone_number, html_options, &block)
+        if block_given?
+          content_tag("a", html_options, &block)
+        else
+          content_tag("a", name || phone_number, html_options)
+        end
       end
 
       # Creates a TEL anchor link tag to the specified `phone_number`. When the
@@ -224,7 +232,7 @@ module ActionView
       #      </a>
       # ```
       def phone_to(phone_number, name = nil, html_options = {}, &block)
-        html_options, name = name, nil if name.is_a?(Hash)
+        html_options, name = name, nil if name.is_a?(Hash) && html_options.blank?
         html_options = (html_options || {}).stringify_keys
 
         country_code = html_options.delete("country_code").presence
@@ -233,7 +241,11 @@ module ActionView
         encoded_phone_number = ERB::Util.url_encode(phone_number)
         html_options["href"] = "tel:#{country_code}#{encoded_phone_number}"
 
-        content_tag("a", name || phone_number, html_options, &block)
+        if block_given?
+          content_tag("a", html_options, &block)
+        else
+          content_tag("a", name || phone_number, html_options)
+        end
       end
     end
   end

@@ -1,3 +1,24 @@
+*   Fix several Action View helpers treating a Hash passed as content, a value,
+    a name, or a source as an HTML options hash
+
+    `button_tag`, `FormBuilder#button` and `#submit`, `mail_to`, `sms_to`, and
+    `phone_to` read a Hash given as the content, value, or name argument as an
+    explicit HTML options hash, dropping the options the caller also passed.
+    They now keep the caller's options and treat the Hash as the content,
+    value, or name, matching `label_tag`.
+
+    `picture_tag` now extracts its options before flattening the `sources`, the
+    way `video_tag` and `audio_tag` do, so a Hash nested in the `sources` array
+    is no longer mistaken for the `<picture>` tag's attributes; left in the
+    sources it is a bogus source and raises, as it does for `video_tag`.
+
+    `options_for_select` reads a Hash as an option's HTML attributes only when
+    it follows the option's text, and `collection_radio_buttons` and
+    `collection_checkboxes` render a Hash returned by the text method as the
+    label's text, rather than mistaking either Hash for attributes.
+
+    *Gannon McGibbon*
+
 *   Introduce `label_text` form helper
 
     Generate the text-only label contents for a field:

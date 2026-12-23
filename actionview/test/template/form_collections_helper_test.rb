@@ -52,6 +52,13 @@ class FormCollectionsHelperTest < ActionView::TestCase
     assert_select "label[for=user_name_1_99]", "$1.99"
   end
 
+  test "collection radio buttons use a Hash label value as text" do
+    with_collection_radio_buttons :user, :active, [Category.new("yes", { "data-x" => "1" })], :id, :name
+
+    assert_select "label[for=user_active_yes]", text: { "data-x" => "1" }.to_s
+    assert_select "label[data-x]", false
+  end
+
   test "collection radio correctly builds unique DOM IDs for float values" do
     with_collection_radio_buttons :user, :name, [1.0, 10], :to_s, :to_s
     assert_select "label[for=user_name_1_0]", "1.0"

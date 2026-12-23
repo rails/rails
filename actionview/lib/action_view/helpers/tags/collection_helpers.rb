@@ -23,7 +23,8 @@ module ActionView
             html_options = @input_html_options.slice(:index, :namespace).merge(label_html_options)
             html_options[:for] ||= @input_html_options[:id] if @input_html_options[:id]
 
-            @template_object.label(@object_name, @sanitized_attribute_name, @text, html_options, &block)
+            text = @text.is_a?(Hash) ? @text.to_s : @text
+            @template_object.label(@object_name, @sanitized_attribute_name, text, html_options, &block)
           end
         end
 

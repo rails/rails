@@ -910,6 +910,13 @@ class FormTagHelperTest < ActionView::TestCase
     )
   end
 
+  def test_button_tag_with_hash_content_keeps_explicit_options
+    assert_dom_equal(
+      %(<button name="button" type="submit" class="buy">#{ERB::Util.html_escape({ "data-x" => "1" }.to_s)}</button>),
+      button_tag({ "data-x" => "1" }, class: "buy")
+    )
+  end
+
   def test_button_tag_with_block
     assert_dom_equal('<button name="button" type="submit">Content</button>', button_tag { "Content" })
   end
