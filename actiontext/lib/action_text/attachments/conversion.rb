@@ -23,6 +23,9 @@ module ActionText
         if (content = editor_attachment_content)
           node["content"] = content
         end
+        if (preview_url = attachable.try(:editor_preview_url))
+          node["preview-url"] = preview_url
+        end
         self
       end
 
