@@ -475,7 +475,7 @@ module ActiveRecord
       end
 
       def record_cursor_values(record, cursor)
-        record.attributes.slice(*cursor).values
+        cursor.map { |column| record.read_attr(column) }
       end
 
       # This is a custom implementation of `<=>` operator,
