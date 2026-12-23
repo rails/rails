@@ -1740,37 +1740,32 @@ module ApplicationTests
       assert_equal "https://foo.example.com:9001/bar/posts", posts_url
     end
 
-    test "ActionController::Base.raise_on_open_redirects is false by default for upgraded apps" do
-      remove_from_config '.*config\.load_defaults.*\n'
-      add_to_config 'config.load_defaults "6.1"'
-      app "development"
+    [true, false].product(%w[Base API]).each do |value, controller|
+      test "ActionController::#{controller} rejects raise_on_open_redirects set to #{value}" do
+        add_to_config "config.action_controller.raise_on_open_redirects = #{value}"
 
-      assert_false ActionController::Base.raise_on_open_redirects
+        error = assert_raise(RuntimeError) do
+          app "development"
+          ActionController.const_get(controller)
+        end
+
+        assert_equal "Invalid option key: raise_on_open_redirects=", error.message
+      end
     end
 
-    test "ActionController::Base.raise_on_open_redirects can be configured in the new framework defaults" do
-      remove_from_config '.*config\.load_defaults.*\n'
-
-      app_file "config/initializers/new_framework_defaults_6_2.rb", <<-RUBY
-        Rails.application.config.action_controller.raise_on_open_redirects = true
-      RUBY
-
-      app "development"
-
-      assert_true ActionController::Base.raise_on_open_redirects
-    end
-
-    test "ActionController::Base.action_on_open_redirect is :raise by default for new apps" do
+    test "action_on_open_redirect is :raise by default for new apps" do
       app "development"
 
       assert_equal :raise, ActionController::Base.action_on_open_redirect
+      assert_equal :raise, ActionController::API.action_on_open_redirect
     end
 
-    test "ActionController::Base.action_on_open_redirect is :log when raise_on_open_redirects is false" do
-      add_to_config "config.action_controller.raise_on_open_redirects = false"
+    test "action_on_open_redirect can be set to log" do
+      add_to_config "config.action_controller.action_on_open_redirect = :log"
       app "development"
 
       assert_equal :log, ActionController::Base.action_on_open_redirect
+      assert_equal :log, ActionController::API.action_on_open_redirect
     end
 
     test "config.action_dispatch.show_exceptions is sent in env" do
