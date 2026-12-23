@@ -1,3 +1,11 @@
+*   Fix `main_app` URL helpers ignoring host constraints on routes.
+
+    `main_app` merged its URL options into the explicit route options, so an
+    application host default overrode a route's host constraint. It now uses
+    those URL options as defaults, matching direct URL helper calls.
+
+    *Bindles*
+
 *   Parse JSON and other formatted request bodies when the server supplies neither `Content-Length` nor `Transfer-Encoding`.
 
     Previously, `request.raw_post` and the parsed parameters could be empty for streamed requests, including HTTP/2 requests on Falcon.
