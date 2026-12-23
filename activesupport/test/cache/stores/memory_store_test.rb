@@ -173,6 +173,15 @@ class MemoryStoreTest < StoreTest
     end
   end
 
+  def test_local_cache_read_multi_sees_write_after_increment
+    @cache.with_local_cache do
+      @cache.increment("foo")
+      @cache.write("foo", "bar")
+      assert_equal({ "foo" => "bar" }, @cache.read_multi("foo"))
+      assert_equal({ "foo" => "bar" }, @cache.fetch_multi("foo") { "baz" })
+    end
+  end
+
   def test_write_expired_value_with_unless_exist
     assert_true @cache.write(1, "aaaa", expires_in: 1.second)
     travel 2.seconds

@@ -144,21 +144,6 @@ module ActiveSupport
           values
         end
 
-        def fetch_multi(*names, &block) # :nodoc:
-          return super if local_cache.nil? || names.empty?
-
-          options = names.extract_options!
-          options = merged_options(options)
-
-          results = options[:force] ? {} : read_multi_entries_from_local_cache(names, options)
-
-          if results.size < names.size
-            results.merge!(super(*(names - results.keys), options, &block))
-          end
-
-          results.slice(*names)
-        end
-
         private
           attr_reader :local_cache_key
 
@@ -182,39 +167,22 @@ module ActiveSupport
             end
           end
 
-          def read_multi_entries_from_local_cache(names, options)
-            keys_to_names = names.index_by { |name| normalize_key(name, options) }
+          # Like +read_serialized_entry+, records misses so they aren't requested again.
+          def read_multi_serialized_entries(keys, **options)
+            cache = local_cache
+            return super unless cache
 
-            local_entries = local_cache.read_multi_entries(keys_to_names.keys)
-
-            local_entries.each_with_object({}) do |(key, value), result|
-              # If we recorded a miss in the local cache, the caller will forward
-              # that key to the real store, and the entry will be replaced
-              next if value.nil?
-
-              entry = deserialize_entry(value, **options)
-
-              normalized_key = keys_to_names[key]
-              if entry.nil?
-                result[normalized_key] = nil
-              elsif entry.expired? || entry.mismatched?(normalize_version(normalized_key, options))
-                local_cache.delete_entry(key)
-              else
-                result[normalized_key] = entry.value
+            payloads = cache.read_multi_entries(keys)
+            missing = keys - payloads.keys
+            unless missing.empty?
+              fetched = super(missing, **options)
+              missing.each do |key|
+                payloads[key] = fetched[key]
+                cache.write_entry(key, fetched[key])
               end
             end
-          end
-
-          def read_multi_entries(names, **options)
-            return super unless local_cache
-
-            results = read_multi_entries_from_local_cache(names, options)
-
-            if results.size < names.size
-              results.merge!(super(names - results.keys, **options))
-            end
-
-            results.slice(*names)
+            payloads.compact!
+            payloads
           end
 
           def write_serialized_entry(key, payload, **)
@@ -222,6 +190,18 @@ module ActiveSupport
               local_cache.write_entry(key, payload) if local_cache
             else
               local_cache.delete_entry(key) if local_cache
+            end
+            return_value
+          end
+
+          def write_multi_serialized_entries(payloads, **)
+            return_value = super
+            if cache = local_cache
+              if return_value
+                payloads.each { |key, payload| cache.write_entry(key, payload) }
+              else
+                payloads.each_key { |key| cache.delete_entry(key) }
+              end
             end
             return_value
           end

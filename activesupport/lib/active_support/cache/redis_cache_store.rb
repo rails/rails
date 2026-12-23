@@ -416,26 +416,25 @@ module ActiveSupport
           return {} if names == []
           raw = options&.fetch(:raw, false)
 
-          keys = names.map { |name| normalize_key(name, options) }
-          keys_index = keys.each_with_index.to_h
+          keys_to_names = names.index_by { |name| normalize_key(name, options) }
+          payloads = read_multi_serialized_entries(keys_to_names.keys, **options)
 
-          results = {}
-
-          with_connection_for_each_node(keys, failsafe_method: :read_multi_entries) do |c, keys_subset|
-            c.call("mget", *keys_subset).each_with_index do |value, index|
-              if value
-                results[names[keys_index[keys_subset[index]]]] = value
-              end
+          keys_to_names.each_with_object({}) do |(key, name), results|
+            entry = deserialize_entry(payloads[key], raw: raw)
+            unless entry.nil? || entry.expired? || entry.mismatched?(normalize_version(name, options))
+              results[name] = entry.value
             end
           end
+        end
 
-          results.transform_values! { |value| deserialize_entry(value, raw: raw) }
-          results.reject! do |name, entry|
-            entry.nil? || entry.expired? || entry.mismatched?(normalize_version(name, options))
+        def read_multi_serialized_entries(keys, **options)
+          payloads = {}
+          with_connection_for_each_node(keys, failsafe_method: :read_multi_entries) do |c, keys_subset|
+            keys_subset.zip(c.call("mget", *keys_subset)) do |key, payload|
+              payloads[key] = payload if payload
+            end
           end
-          results.compact!
-          results.transform_values! { |entry| entry&.value }
-          results
+          payloads
         end
 
         # Write an entry to the cache.
@@ -445,7 +444,16 @@ module ActiveSupport
           write_serialized_entry(key, serialize_entry(entry, raw: raw, **options), raw: raw, **options)
         end
 
-        def write_serialized_entry(key, payload, raw: false, unless_exist: false, expires_in: nil, race_condition_ttl: nil, pipeline: nil, **options)
+        def write_serialized_entry(key, payload, **options)
+          modifiers = set_modifiers(**options)
+          failsafe :write_entry, returning: nil do
+            with_connection_for(key) do |c|
+              c.call("set", key, payload, *modifiers) == "OK"
+            end
+          end
+        end
+
+        def set_modifiers(raw: false, unless_exist: false, expires_in: nil, race_condition_ttl: nil, **)
           # If race condition TTL is in use, ensure that cache entries
           # stick around a bit longer after they would have expired
           # so we can purposefully serve stale entries.
@@ -454,20 +462,9 @@ module ActiveSupport
           end
 
           modifiers = []
-          if unless_exist || expires_in
-            modifiers << :nx if unless_exist
-            modifiers << :px << (1000 * expires_in.to_f).ceil if expires_in
-          end
-
-          if pipeline
-            pipeline.call("set", key, payload, *modifiers)
-          else
-            failsafe :write_entry, returning: nil do
-              with_connection_for(key) do |c|
-                c.call("set", key, payload, *modifiers) == "OK"
-              end
-            end
-          end
+          modifiers << :nx if unless_exist
+          modifiers << :px << (1000 * expires_in.to_f).ceil if expires_in
+          modifiers
         end
 
         # Delete an entry from the cache.
@@ -495,13 +492,21 @@ module ActiveSupport
         def write_multi_entries(entries, **options)
           return if entries.empty?
 
-          with_connection_for_each_node(entries.keys, failsafe_method: :write_multi_entries) do |c, keys_subset|
-            c.pipelined do |pipeline|
-              entries.slice(*keys_subset).each do |key, entry|
-                write_entry key, entry, **options, pipeline: pipeline
-              end
+          payloads = entries.transform_values { |entry| serialize_entry(entry, **options) }
+          write_multi_serialized_entries(payloads, **options)
+        end
+
+        # Returns +true+ only if every payload was written.
+        def write_multi_serialized_entries(payloads, **options)
+          modifiers = set_modifiers(**options)
+          written = 0
+          with_connection_for_each_node(payloads.keys, failsafe_method: :write_multi_entries) do |c, keys_subset|
+            replies = c.pipelined do |pipeline|
+              keys_subset.each { |key| pipeline.call("set", key, payloads[key], *modifiers) }
             end
+            written += replies.count("OK")
           end
+          written == payloads.size
         end
 
         def deserialize_entry(payload, raw: false, **)

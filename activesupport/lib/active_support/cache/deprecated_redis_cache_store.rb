@@ -394,23 +394,25 @@ module ActiveSupport
           return {} if names == []
           raw = options&.fetch(:raw, false)
 
-          keys = names.map { |name| normalize_key(name, options) }
+          keys_to_names = names.index_by { |name| normalize_key(name, options) }
+          payloads = read_multi_serialized_entries(keys_to_names.keys, **options)
 
-          values = failsafe(:read_multi_entries, returning: {}) do
-            redis.then { |c| c.mget(*keys) }
-          end
-
-          names.zip(values).each_with_object({}) do |(name, value), results|
-            if value
-              entry = deserialize_entry(value, raw: raw)
-              unless entry.nil? || entry.expired? || entry.mismatched?(normalize_version(name, options))
-                begin
-                  results[name] = entry.value
-                rescue DeserializationError
-                end
+          keys_to_names.each_with_object({}) do |(key, name), results|
+            entry = deserialize_entry(payloads[key], raw: raw)
+            unless entry.nil? || entry.expired? || entry.mismatched?(normalize_version(name, options))
+              begin
+                results[name] = entry.value
+              rescue DeserializationError
               end
             end
           end
+        end
+
+        def read_multi_serialized_entries(keys, **options)
+          payloads = failsafe(:read_multi_entries, returning: []) do
+            redis.then { |c| c.mget(*keys) }
+          end
+          keys.zip(payloads).to_h.compact
         end
 
         # Write an entry to the cache.
