@@ -1,3 +1,13 @@
+*   Reject `normalizes` on a delegated JSON key that shadows a column.
+
+    When a `has_delegated_json` key goes by the name of a column, a
+    `normalizes` for that name applied to the key and left the column
+    unnormalized, in `write_attribute` and in a query. It now raises
+    `ActiveRecord::ConfigurationError` when the schema loads. A key that
+    shadows an `attribute` the model declares is unchanged.
+
+    *Ryuta Kamizono*
+
 *   Allow creating individual unlogged tables on PostgreSQL.
 
     `create_table` now accepts an `unlogged:` option, so specific tables (such
