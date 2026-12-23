@@ -139,6 +139,13 @@ class SchematizedJsonTest < ActiveModel::TestCase
     end
   end
 
+  test "mass assignment of an array raises" do
+    assert_raises(ArgumentError) do
+      @account.settings = [["max_invites", "5"]]
+    end
+    assert_equal 10, @account.settings.max_invites
+  end
+
   test "invalid schema types are rejected when declared" do
     [{ creation: :datetime }, { nesting: {} }, { time: Time.now }].each do |schema|
       assert_raises(ArgumentError, "expected #{schema} to be rejected") do
@@ -165,8 +172,8 @@ class SchematizedJsonTest < ActiveModel::TestCase
       @attributes
     end
 
-    def each(&block)
-      @attributes.each(&block)
+    def each_pair(&block)
+      @attributes.each_pair(&block)
     end
   end
 

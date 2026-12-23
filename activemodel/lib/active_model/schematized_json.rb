@@ -152,7 +152,11 @@ module ActiveModel
       end
 
       def assign_data_with_type_casting(new_data)
-        sanitize_for_mass_assignment(new_data).each { |k, v| public_send "#{k}=", v }
+        unless new_data.respond_to?(:each_pair)
+          raise ArgumentError, "When assigning a JSON attribute, you must pass a hash as an argument, #{new_data.class} passed."
+        end
+
+        sanitize_for_mass_assignment(new_data).each_pair { |k, v| public_send "#{k}=", v }
       end
 
       def as_json(options = nil)
