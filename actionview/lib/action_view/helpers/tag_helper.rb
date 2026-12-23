@@ -36,14 +36,14 @@ module ActionView
       ARIA_PREFIXES = ["aria", :aria].to_set.freeze
       DATA_PREFIXES = ["data", :data].to_set.freeze
       CLASS_PREFIXES = ["class", :class].to_set.freeze
-      POPOVER_ATTRIBUTES = ["popover", :popover].to_set.freeze
+      EMPTY_VALUE_ATTRIBUTES = ["crossorigin", :crossorigin, "download", :download, "popover", :popover].to_set.freeze
 
       TAG_TYPES = {} # rubocop:disable Style/MutableConstant
       TAG_TYPES.merge! BOOLEAN_ATTRIBUTES.index_with(:boolean)
       TAG_TYPES.merge! DATA_PREFIXES.index_with(:data)
       TAG_TYPES.merge! ARIA_PREFIXES.index_with(:aria)
       TAG_TYPES.merge! CLASS_PREFIXES.index_with(:class)
-      TAG_TYPES.merge! POPOVER_ATTRIBUTES.index_with(:popover)
+      TAG_TYPES.merge! EMPTY_VALUE_ATTRIBUTES.index_with(:empty_value)
       TAG_TYPES.freeze
 
       PRE_CONTENT_STRINGS = {
@@ -1593,10 +1593,10 @@ module ActionView
                   append_boolean_tag_option(output, name)
                 end
               end
-            elsif type == :popover
+            elsif type == :empty_value
               if value
                 output << sep
-                # "true" or "popover" would fall back to the manual state, "" is auto
+                # "true" would be a manual popover or a file named "true", "" turns the attribute on
                 append_tag_option(output, name, value == true ? "" : value, escape)
               end
             elsif !value.nil?

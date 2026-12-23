@@ -136,7 +136,7 @@ module ActionView
           href = path_to_javascript(source, path_options)
           if use_preload_links_header && !options["defer"] && href.present? && !href.start_with?("data:")
             preload_link = "<#{preload_link_href(href)}>; rel=#{rel}; as=script"
-            preload_link += "; crossorigin=#{crossorigin}" unless crossorigin.nil?
+            preload_link += "; crossorigin=#{crossorigin}" if crossorigin
             preload_link += "; integrity=#{integrity}" unless integrity.nil?
             preload_link += "; nonce=#{content_security_policy_nonce}" if options["nonce"] == true
             preload_link += "; nopush" if nopush
@@ -229,7 +229,7 @@ module ActionView
           href = path_to_stylesheet(source, path_options)
           if use_preload_links_header && href.present? && !href.start_with?("data:")
             preload_link = "<#{preload_link_href(href)}>; rel=preload; as=style"
-            preload_link += "; crossorigin=#{crossorigin}" unless crossorigin.nil?
+            preload_link += "; crossorigin=#{crossorigin}" if crossorigin
             preload_link += "; integrity=#{integrity}" unless integrity.nil?
             preload_link += "; nonce=#{content_security_policy_nonce}" if options["nonce"] == true
             preload_link += "; nopush" if nopush
