@@ -838,6 +838,8 @@ module ActiveRecord
       # # Because the collection is already loaded, this will behave like
       # # collection.size and no SQL count query is executed.
       # ```
+      #
+      #: () -> Integer
       def size
         @association.size
       end
@@ -1020,11 +1022,15 @@ module ActiveRecord
       # allowing you to make calls like `person.pets.proxy_association.owner`.
       #
       # See Associations::ClassMethods@Association+extensions for more.
+      #
+      #: () -> ActiveRecord::Associations::CollectionAssociation
       def proxy_association
         @association
       end
 
       # Returns a Relation object for the records in this association
+      #
+      #: () -> ActiveRecord::Relation
       def scope
         @scope ||= @association.scope
       end
@@ -1149,6 +1155,8 @@ module ActiveRecord
       # Note that because `delete_all` removes records by directly
       # running an SQL query into the database, the `updated_at` column of
       # the object is not changed.
+      #
+      #: () -> self
       def clear
         delete_all
         self
@@ -1170,6 +1178,8 @@ module ActiveRecord
       # person.pets.reload # fetches pets from the database
       # # => [#<Pet id: 1, name: "Snoop", group: "dogs", person_id: 1>]
       # ```
+      #
+      #: () -> self
       def reload
         proxy_association.reload(true)
         reset_scope
@@ -1193,6 +1203,8 @@ module ActiveRecord
       # person.pets  # fetches pets from the database
       # # => [#<Pet id: 1, name: "Snoop", group: "dogs", person_id: 1>]
       # ```
+      #
+      #: () -> self
       def reset
         proxy_association.reset
         proxy_association.reset_scope

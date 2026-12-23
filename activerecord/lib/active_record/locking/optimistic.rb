@@ -223,6 +223,8 @@ module ActiveRecord
           attr_reader :locking_column
 
           # Reset the column used for optimistic locking back to the `lock_version` default.
+          #
+          #: () -> void
           def reset_locking_column
             self.locking_column = DEFAULT_LOCKING_COLUMN
           end

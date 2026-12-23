@@ -544,6 +544,8 @@ module ActiveRecord
     private :compute_cache_version
 
     # Returns a cache key along with the version.
+    #
+    #: () -> String
     def cache_key_with_version
       if version = cache_version
         "#{cache_key}-#{version}"
@@ -1260,6 +1262,8 @@ module ActiveRecord
     end
 
     # Forces reloading of relation.
+    #
+    #: () -> self
     def reload
       reset
       load

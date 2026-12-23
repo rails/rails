@@ -646,6 +646,8 @@ module ActiveRecord
     # person.attribute_names
     # # => ["id", "created_at", "updated_at", "name", "age"]
     # ```
+    #
+    #: () -> Array[String]
     def attribute_names
       @attributes.keys
     end
@@ -660,6 +662,8 @@ module ActiveRecord
     # person.attributes
     # # => {"id"=>3, "created_at"=>Sun, 21 Oct 2012 04:53:04, "updated_at"=>Sun, 21 Oct 2012 04:53:04, "name"=>"Francesco", "age"=>22}
     # ```
+    #
+    #: () -> Hash[String, top]
     def attributes
       @attributes.to_hash
     end
@@ -788,6 +792,8 @@ module ActiveRecord
     #   end
     # end
     # ```
+    #
+    #: () -> Array[String]
     def accessed_fields
       @attributes.accessed
     end

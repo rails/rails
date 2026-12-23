@@ -1526,6 +1526,7 @@ module ActiveRecord
     # # WHERE NOT (`role` = 'admin' AND `accepted` = true AND `locked` = false)
     # ```
     #
+    #: () -> ActiveRecord::Relation
     def invert_where
       spawn.invert_where!
     end
@@ -1757,6 +1758,7 @@ module ActiveRecord
     # end
     # ```
     #
+    #: () -> ActiveRecord::Relation
     def none
       spawn.none!
     end
@@ -2057,6 +2059,8 @@ module ActiveRecord
     # ```
     # User.order(name: :asc).reverse_order # generated SQL has 'ORDER BY users.name DESC'
     # ```
+    #
+    #: () -> ActiveRecord::Relation
     def reverse_order
       if distinct_on_values.any?
         # Reversing the order inside DISTINCT ON would keep the last row of

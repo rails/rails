@@ -323,6 +323,8 @@ module ActiveRecord
     end
 
     # Clears the query cache for all connections associated with the current thread.
+    #
+    #: () -> void
     def clear_query_caches_for_current_thread
       ConnectionAdapters::ConnectionPool.each_used_pool(&:clear_query_cache)
     end
@@ -379,6 +381,8 @@ module ActiveRecord
     attr_writer :connection_specification_name
 
     # Returns the connection specification name from the current class or its parent.
+    #
+    #: () -> String
     def connection_specification_name
       if @connection_specification_name.nil?
         return self == Base ? Base.name : superclass.connection_specification_name
@@ -399,6 +403,8 @@ module ActiveRecord
     # ```
     #
     # Use only for reading.
+    #
+    #: () -> ActiveRecord::DatabaseConfigurations::DatabaseConfig
     def connection_db_config
       connection_pool.db_config
     end

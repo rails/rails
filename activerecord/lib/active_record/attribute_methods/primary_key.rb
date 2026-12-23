@@ -9,6 +9,8 @@ module ActiveRecord
 
       # Returns this record's primary key value wrapped in an array if one is
       # available.
+      #
+      #: () -> Array[top]?
       def to_key
         key = id
         Array(key) if key

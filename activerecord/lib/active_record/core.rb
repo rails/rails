@@ -82,6 +82,8 @@ module ActiveRecord
       self.configurations = {}
 
       # Returns a fully resolved ActiveRecord::DatabaseConfigurations object.
+      #
+      #: () -> ActiveRecord::DatabaseConfigurations
       def self.configurations
         @@configurations
       end
@@ -176,6 +178,8 @@ module ActiveRecord
       #   ActiveRecord::Base.current_role #=> :reading
       # end
       # ```
+      #
+      #: () -> Symbol
       def self.current_role
         connected_to_stack.reverse_each do |hash|
           return hash[:role] if hash[:role] && hash[:klasses].include?(Base)
@@ -722,6 +726,8 @@ module ActiveRecord
     # Clone and freeze the attributes hash such that associations are still
     # accessible, even on destroyed records, but cloned models will not be
     # frozen.
+    #
+    #: () -> self
     def freeze
       @attributes = @attributes.clone.freeze
       self
@@ -852,6 +858,8 @@ module ActiveRecord
     # ```
     #
     # but you won't be able to persist the changes.
+    #
+    #: () -> void
     def readonly!
       @readonly = true
     end
@@ -874,6 +882,8 @@ module ActiveRecord
     # Post.first.inspect
     # #=> "#<Post id: 1, title: "Hello, World!">"
     # ```
+    #
+    #: () -> String
     def inspect
       inspect_with_attributes(attributes_for_inspect)
     end
@@ -886,6 +896,7 @@ module ActiveRecord
     # #=> "#<Post id: 1, title: "Hello, World!", published_at: "2023-10-23 14:28:11 +0000">"
     # ```
     #
+    #: () -> String
     def full_inspect
       inspect_with_attributes(all_attributes_for_inspect)
     end

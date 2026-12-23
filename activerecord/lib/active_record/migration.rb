@@ -760,6 +760,8 @@ module ActiveRecord
       # You can still create your own transactions even after calling #disable_ddl_transaction!
       #
       # For more details read the {"Transactional Migrations" section above}[rdoc-ref:Migration].
+      #
+      #: () -> void
       def disable_ddl_transaction!
         @disable_ddl_transaction = true
       end

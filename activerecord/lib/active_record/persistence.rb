@@ -443,6 +443,8 @@ module ActiveRecord
     # To enforce the object's `before_destroy` and `after_destroy`
     # callbacks or any `:dependent` association
     # options, use #destroy.
+    #
+    #: () -> self
     def delete
       _delete_row if persisted?
       @destroyed = true
@@ -473,6 +475,8 @@ module ActiveRecord
     # `before_destroy` callback throws `:abort` the action is cancelled
     # and #destroy! raises ActiveRecord::RecordNotDestroyed.
     # See ActiveRecord::Callbacks for further details.
+    #
+    #: () -> self
     def destroy!
       destroy || _raise_record_not_destroyed
     end
