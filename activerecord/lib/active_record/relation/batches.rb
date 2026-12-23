@@ -173,7 +173,8 @@ module ActiveRecord
         end
       end
 
-      in_batches(of: batch_size, start: start, finish: finish, load: true, error_on_ignore: error_on_ignore, cursor: cursor, order: order) do |batch|
+      # With load: :records, a batch may be an array of records instead of a relation.
+      in_batches(of: batch_size, start: start, finish: finish, load: :records, error_on_ignore: error_on_ignore, cursor: cursor, order: order) do |batch|
         yield batch.to_a
       end
     end
@@ -515,12 +516,15 @@ module ActiveRecord
 
         relation.skip_query_cache! # Retaining the results in the query cache would undermine the point of batching
         batch_relation = relation
-        empty_scope = to_sql == model.unscoped.all.to_sql
         operators = build_batch_continuation_operators(batch_directions)
-        use_ranges = !load && ((empty_scope && use_ranges != false) || use_ranges)
+        use_ranges = to_sql == model.unscoped.all.to_sql if use_ranges.nil? && !load
 
         loop do
-          if use_ranges
+          if load == :records
+            yielded_relation = batch_relation.to_a
+            values_size = yielded_relation.size
+            values_last = yielded_relation.last(1).pluck(*cursor).last
+          elsif use_ranges && !load
             # Efficiently peek at the last value for the next batch using offset and limit.
             values_size = remaining ? [batch_limit, remaining].min : batch_limit
             values_last = batch_relation.offset(values_size - 1).pick(*cursor)
