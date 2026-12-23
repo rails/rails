@@ -1413,6 +1413,8 @@ module ActiveRecord
     end
 
     protected
+      attr_reader :eager_loaded_rows_count
+
       def load_records(records)
         @records = records.freeze
         @loaded = true
@@ -1555,6 +1557,7 @@ module ActiveRecord
       def instantiate_records(rows, &block)
         return [].freeze if rows.empty?
         if eager_loading?
+          @eager_loaded_rows_count = rows.length
           records = @_join_dependency.instantiate(rows, strict_loading_value, &block).freeze
           @_join_dependency = nil
           records

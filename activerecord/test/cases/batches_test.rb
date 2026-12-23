@@ -120,6 +120,41 @@ class EachTest < ActiveRecord::TestCase
     ActiveRecord::Base.logger = previous_logger
   end
 
+  def test_find_each_applies_the_limit_when_an_eager_loaded_has_one_matches_several_rows_in_a_later_batch
+    assert_operator Post.where(author_id: authors(:david).id).count, :>=, 3
+    assert_operator Post.where(author_id: authors(:mary).id).count, :>=, 2
+
+    visited = Author.eager_load(:post).limit(3).find_each(batch_size: 3).to_a
+
+    assert_equal Author.order(:id).first(3), visited
+  end
+
+  def test_find_each_should_not_query_again_after_a_short_batch_when_eager_loading
+    assert_queries_count(1) do
+      Post.eager_load(:author).find_each(batch_size: @total + 1) { }
+    end
+
+    # One query for the distinct primary keys and one for the records.
+    assert_queries_count(2) do
+      Post.eager_load(:comments).find_each(batch_size: 100) { }
+    end
+  end
+
+  def test_find_each_should_not_visit_records_created_after_a_short_batch_when_eager_loading
+    [:author, :comments].each do |association|
+      total = Post.count
+      visited = 0
+
+      Post.eager_load(association).find_each(batch_size: 100) do
+        visited += 1
+        break if visited > total
+        Post.create!(title: "created", body: "while batching")
+      end
+
+      assert_equal total, visited
+    end
+  end
+
   def test_find_in_batches_should_return_batches
     assert_queries_count(@total + 1) do
       Post.find_in_batches(batch_size: 1) do |batch|
