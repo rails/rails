@@ -184,6 +184,15 @@ module ApplicationTests
       assert_equal 422, last_response.status
     end
 
+    def test_base_controller_parent_is_used_when_eager_loading
+      add_to_config "config.active_storage.base_controller_parent = \"ApplicationController\""
+
+      app("production")
+
+      assert Rails.application.config.eager_load
+      assert_equal "ApplicationController", ActiveStorage::BaseController.superclass.name
+    end
+
     def test_forgery_protection_without_default_protect_from_forgery
       add_to_config "config.action_controller.allow_forgery_protection = true"
       add_to_config "config.action_controller.default_protect_from_forgery = false"
