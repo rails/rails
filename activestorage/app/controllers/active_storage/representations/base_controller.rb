@@ -11,9 +11,15 @@ class ActiveStorage::Representations::BaseController < ActiveStorage::BaseContro
     end
 
     def set_representation
-      @representation = @blob.representation(params[:variation_key]).processed
+      @representation = @blob.representation(params[:variation_key])
     rescue ActiveSupport::MessageVerifier::InvalidSignature
       head :not_found
+    end
+
+    # Called from the actions so that any before_action can halt the request
+    # before the blob is downloaded and processed.
+    def process_representation
+      @representation = @representation.processed
     rescue ActiveStorage::FileNotFoundError
       no_store
       head :not_found

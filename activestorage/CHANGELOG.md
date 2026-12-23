@@ -1,3 +1,12 @@
+*   Process representations after all `before_action` callbacks have run.
+
+    The representation controllers generated the variant or preview in a
+    `before_action` of their base class. A callback added to these controllers,
+    such as an authorization check, could refuse the request only after the blob
+    had been downloaded and processed. Processing now happens in the action.
+
+    *Yaroslav Shmarov*
+
 *   Add load hooks to Active Storage controllers, so applications can apply their
     own logic such as authentication or authorization.
 

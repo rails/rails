@@ -41,6 +41,23 @@ class ActiveStorage::Representations::RedirectControllerWithVariantsTest < Actio
     assert_response :not_found
   end
 
+  test "halting in a before_action does not process the variant" do
+    controller = ActiveStorage::Representations::RedirectController
+    callbacks = controller._process_action_callbacks
+    controller.before_action { head :forbidden if @blob }
+
+    assert_no_notifications(/download.*\.active_storage/) do
+      get rails_blob_representation_url(
+        filename: @blob.filename,
+        signed_blob_id: @blob.signed_id,
+        variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
+    end
+
+    assert_response :forbidden
+  ensure
+    controller._process_action_callbacks = callbacks
+  end
+
   test "showing variant of a blob whose file is missing" do
     @blob.service.delete(@blob.key)
 
