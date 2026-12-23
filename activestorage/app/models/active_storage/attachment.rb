@@ -97,6 +97,8 @@ class ActiveStorage::Attachment < ActiveStorage::Record
   end
 
   # Synchronously deletes the attachment and [purges the blob](rdoc-ref:ActiveStorage::Blob#purge).
+  #
+  #: () -> void
   def purge
     transaction do
       delete
@@ -106,6 +108,8 @@ class ActiveStorage::Attachment < ActiveStorage::Record
   end
 
   # Deletes the attachment and [enqueues a background job](rdoc-ref:ActiveStorage::Blob#purge_later) to purge the blob.
+  #
+  #: () -> void
   def purge_later
     transaction do
       delete

@@ -85,6 +85,8 @@ module ActionText
     #
     #     attachment = ActionText::Attachment.from_attachable(attachable, alt: "A racecar on a track")
     #     attachment.alt # => "A racecar on a track"
+    #
+    #: () -> String?
     def alt
       node_attributes["alt"]
     end
@@ -122,6 +124,8 @@ module ActionText
     #     attachable = Person.create! name: "Javan"
     #     attachment = ActionText::Attachment.from_attachable(attachable)
     #     attachment.to_plain_text # => "[Javan]"
+    #
+    #: () -> String
     def to_plain_text
       if respond_to?(:attachable_plain_text_representation)
         attachable_plain_text_representation(caption)
@@ -205,6 +209,8 @@ module ActionText
     #     attachable = Person.create! name: "Javan"
     #     attachment = ActionText::Attachment.from_attachable(attachable)
     #     attachment.to_html # => "<action-text-attachment sgid=\"BAh7CEk...
+    #
+    #: () -> String
     def to_html
       HtmlConversion.node_to_html(node)
     end

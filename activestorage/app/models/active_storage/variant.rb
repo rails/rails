@@ -88,12 +88,16 @@ class ActiveStorage::Variant
   end
 
   # Returns the variant instance itself after it's been processed or an existing processing has been found on the service.
+  #
+  #: () -> self
   def processed
     process unless processed?
     self
   end
 
   # Returns a combination key of the blob and the variation that together identifies a specific variant.
+  #
+  #: () -> String
   def key
     "variants/#{blob.key}/#{OpenSSL::Digest::SHA256.hexdigest(variation.key)}"
   end
@@ -118,11 +122,15 @@ class ActiveStorage::Variant
   end
 
   # Returns the receiving variant. Allows ActiveStorage::Variant and ActiveStorage::Preview instances to be used interchangeably.
+  #
+  #: () -> self
   def image
     self
   end
 
   # Deletes variant file from service.
+  #
+  #: () -> void
   def destroy
     service.delete(key)
   end

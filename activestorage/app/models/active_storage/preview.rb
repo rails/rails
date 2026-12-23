@@ -55,6 +55,8 @@ class ActiveStorage::Preview
   #
   # Processing a preview generates an image from its blob and attaches the preview image to the blob. Because the preview
   # image is stored with the blob, it is only generated once.
+  #
+  #: () -> self
   def processed
     process unless processed?
     variant.processed if variant?
@@ -62,6 +64,8 @@ class ActiveStorage::Preview
   end
 
   # Returns the blob's attached preview image.
+  #
+  #: () -> ActiveStorage::Attached::One
   def image
     blob.preview_image
   end
@@ -80,6 +84,8 @@ class ActiveStorage::Preview
   end
 
   # Returns a combination key of the blob and the variation that together identifies a specific variant.
+  #
+  #: () -> String
   def key
     if processed?
       presentation.key

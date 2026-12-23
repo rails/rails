@@ -74,6 +74,8 @@ module ActionText
     #
     #     message = Message.create!(content: "&lt;script&gt;alert()&lt;/script&gt;")
     #     message.content.to_plain_text # => "<script>alert()</script>"
+    #
+    #: () -> String
     def to_plain_text
       body&.to_plain_text.to_s
     end
@@ -130,6 +132,8 @@ module ActionText
     #     #      <img src="http://example.org/rails/active_storage/.../funny.jpg">
     #     #   </figure>
     #     # </div>
+    #
+    #: () -> String?
     def to_editor_html
       body&.to_editor_html
     end
