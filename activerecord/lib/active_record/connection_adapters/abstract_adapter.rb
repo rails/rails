@@ -281,6 +281,10 @@ module ActiveRecord
           @config.fetch(:prepared_statements) { default_prepared_statements }
         )
 
+        if @statements && @prepared_statements && @config[:statement_limit] && @config[:statement_limit].to_i < 1
+          raise ArgumentError, "`statement_limit` must be greater than 0. To disable prepared statements, set `prepared_statements: false` in your database configuration."
+        end
+
         @advisory_locks_enabled = self.class.type_cast_config_to_boolean(
           @config.fetch(:advisory_locks, true)
         )

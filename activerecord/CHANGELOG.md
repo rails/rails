@@ -1,3 +1,11 @@
+*   Raise an `ArgumentError` when `statement_limit` is less than `1` and
+    prepared statements are enabled.
+
+    The first query that cached a statement used to raise a `NoMethodError`. To
+    disable prepared statements, set `prepared_statements: false`.
+
+    *Rafael Mendonça França*
+
 *   Fix `has_many :through` and `has_one :through` associations keeping the first
     value of a default scope that changes between loads.
 

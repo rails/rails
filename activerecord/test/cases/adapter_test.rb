@@ -226,6 +226,21 @@ module ActiveRecord
       end
     end
 
+    unless current_adapter?(:TrilogyAdapter)
+      def test_statement_limit_must_be_greater_than_zero_with_prepared_statements
+        db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
+
+        [0, "0", -1, "-1"].each do |statement_limit|
+          config = db_config.configuration_hash.merge(statement_limit: statement_limit)
+
+          error = assert_raises(ArgumentError) { db_config.adapter_class.new(config.merge(prepared_statements: true)) }
+          assert_match "prepared_statements: false", error.message
+
+          assert_not_predicate db_config.adapter_class.new(config.merge(prepared_statements: false)), :prepared_statements?
+        end
+      end
+    end
+
     def test_table_alias
       def @connection.test_table_alias_length() 10; end
       class << @connection
