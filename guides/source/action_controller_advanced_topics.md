@@ -134,6 +134,8 @@ class MessagesController < ApplicationController
 end
 ```
 
+NOTE: Opera for Android has version numbers of its own. When it's below the minimum version of Opera, it's still allowed if the version of Chrome it's based on meets the minimum version of Chrome.
+
 A browser that’s blocked will, by default, be served the file in `public/406-unsupported-browser.html` with an HTTP status code of “406 Not Acceptable”.
 
 HTTP Authentication

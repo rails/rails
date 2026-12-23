@@ -3,13 +3,13 @@
     Opera for Android has version numbers of its own: version 100 is based on
     Chrome 149. It was compared with the minimum version of Opera for desktop,
     which is 106 with `allow_browser versions: :modern`, so versions up to 105
-    were blocked. Now the version of Chrome it's based on is compared with the
-    minimum version of Chrome. The same goes for Opera Mini when it uses the
-    WebView of Android: it was taken for version 4.0, so it was always blocked.
+    were blocked. Now it's also allowed when the version of Chrome it's based on
+    meets the minimum version of Chrome. The same goes for Opera Mini when it uses
+    the WebView of Android: it was taken for version 4.0, so it was always blocked.
 
     Fixes #58499.
 
-    *Marcello Costagliola*
+    *Marcello Costagliola*, *Rafael Mendonça França*
 
 *   Let the link previews of Apple's apps through `allow_browser`.
 

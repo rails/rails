@@ -31,9 +31,9 @@ module ActionController # :nodoc:
       # images, web push, badges, import maps, CSS nesting, and CSS :has. This
       # includes Safari 17.2+, Chrome 120+, Firefox 121+, Opera 106+ (80+ on Android).
       #
-      # On Android, Opera has version numbers of its own. When there's a minimum
-      # version of Opera, the version of Chrome it's based on is compared instead,
-      # with the minimum version of Chrome, if there's one.
+      # On Android, Opera has version numbers of its own. When it's below the minimum
+      # version of Opera, it's still allowed if the version of Chrome it's based on
+      # meets the minimum version of Chrome.
       #
       # You can use https://caniuse.com to check for browser versions supporting the
       # features you use.
@@ -130,8 +130,8 @@ module ActionController # :nodoc:
 
           def version_below_minimum_required?
             if minimum_browser_version_for_browser
-              version = opera_for_android? ? parsed_user_agent.chrome.version : user_agent_version
-              version < UserAgent::Version.new(minimum_browser_version_for_browser.to_s)
+              user_agent_version < UserAgent::Version.new(minimum_browser_version_for_browser.to_s) &&
+                !opera_for_android_on_supported_chrome?
             else
               true
             end
@@ -139,9 +139,7 @@ module ActionController # :nodoc:
 
           def minimum_browser_version_for_browser
             return @minimum_browser_version_for_browser if defined?(@minimum_browser_version_for_browser)
-            minimum_version = expanded_versions[normalized_browser_name]
-            minimum_version = expanded_versions[:chrome].presence if minimum_version && opera_for_android?
-            @minimum_browser_version_for_browser = minimum_version
+            @minimum_browser_version_for_browser = expanded_versions[normalized_browser_name]
           end
 
           def expanded_versions
@@ -155,9 +153,12 @@ module ActionController # :nodoc:
             end
           end
 
-          def opera_for_android?
-            normalized_browser_name == "opera" &&
-              request.user_agent.include?("Android") && parsed_user_agent.respond_to?(:chrome)
+          # Opera for Android has version numbers of its own, lower than the desktop
+          # ones for the same version of Chrome.
+          def opera_for_android_on_supported_chrome?
+            normalized_browser_name == "opera" && request.user_agent.include?("Android") &&
+              expanded_versions[:chrome] && parsed_user_agent.respond_to?(:chrome) &&
+              parsed_user_agent.chrome.version >= UserAgent::Version.new(expanded_versions[:chrome].to_s)
           end
       end
   end

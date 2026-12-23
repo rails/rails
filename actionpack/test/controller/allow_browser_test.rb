@@ -29,8 +29,8 @@ class AllowBrowserController < ActionController::Base
     head :ok
   end
 
-  allow_browser versions: { chrome: "120" }, block: -> { head :upgrade_required }, only: :chrome_120
-  def chrome_120
+  allow_browser versions: { opera: "60", chrome: "120" }, block: -> { head :upgrade_required }, only: :opera_60_chrome_120
+  def opera_60_chrome_120
     head :ok
   end
 
@@ -105,7 +105,7 @@ class AllowBrowserTest < ActionController::TestCase
     assert_response :ok
   end
 
-  test "Opera for Android is matched by the version of Chrome it's based on" do
+  test "Opera for Android below the minimum version is allowed when the version of Chrome it's based on meets its minimum" do
     [OPERA_ANDROID_CHROME_149, OPERA_TABLET_CHROME_149, OPERA_MINI_WEBVIEW_CHROME_149].each do |agent|
       get_with_agent :modern, agent
       assert_response :ok
@@ -120,12 +120,19 @@ class AllowBrowserTest < ActionController::TestCase
     assert_response :ok
   end
 
-  test "Opera for Android is allowed without a minimum version of both Opera and Chrome, unless it's blocked by name" do
-    [:opera_106, :opera_106_no_chrome, :chrome_120].each do |action|
-      get_with_agent action, OPERA_ANDROID_CHROME_119
-      assert_response :ok
+  test "Opera for Android is matched by its own version without a minimum version of Chrome" do
+    [:opera_106, :opera_106_no_chrome].each do |action|
+      get_with_agent action, OPERA_ANDROID_CHROME_149
+      assert_response :upgrade_required
     end
+  end
 
+  test "Opera for Android is allowed when its own version meets the minimum" do
+    get_with_agent :opera_60_chrome_120, OPERA_ANDROID_CHROME_119
+    assert_response :ok
+  end
+
+  test "Opera for Android is blocked by name" do
     get_with_agent :no_opera, OPERA_ANDROID_CHROME_149
     assert_response :upgrade_required
   end
