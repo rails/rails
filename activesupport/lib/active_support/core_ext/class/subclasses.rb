@@ -22,7 +22,7 @@ class Class
   # The order in which classes are returned is unspecified.
   def descendants
     subclasses.concat(subclasses.flat_map(&:descendants))
-  end
+  end unless Module.method_defined?(:descendants)
 
   prepend ActiveSupport::DescendantsTracker::ReloadedClassesFiltering
 end

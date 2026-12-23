@@ -171,6 +171,10 @@ module Rails
         super.reject(&:abstract_railtie?).sort
       end
 
+      def descendants
+        subclasses.concat(subclasses.flat_map(&:descendants))
+      end
+
       #: () ?{ (Rails::Application) [self: Rake::DSL] -> void } -> void
       def rake_tasks(&blk)
         register_block_for(:rake_tasks, &blk)

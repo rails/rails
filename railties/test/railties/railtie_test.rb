@@ -32,6 +32,17 @@ module RailtiesTest
       assert_raise(NoMethodError) { Rails::Railtie.something_nice }
     end
 
+    test "subclasses and descendants do not include the abstract railties" do
+      class ::FooBarBaz < Rails::Railtie ; end
+
+      [Rails::Railtie.subclasses, Rails::Railtie.descendants].each do |railties|
+        assert_includes railties, FooBarBaz
+        assert_empty railties & [Rails::Railtie, Rails::Engine, Rails::Application]
+      end
+    ensure
+      Object.send(:remove_const, :"FooBarBaz")
+    end
+
     test "Railtie provides railtie_name" do
       class ::FooBarBaz < Rails::Railtie ; end
       assert_equal "foo_bar_baz", FooBarBaz.railtie_name
