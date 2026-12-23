@@ -42,6 +42,7 @@ module Rails
 
       def create_devcontainer
         empty_directory ".devcontainer"
+        empty_directory "tmp/cache" if options[:bootsnap] && behavior == :invoke
 
         template "devcontainer/devcontainer.json", ".devcontainer/devcontainer.json"
         template "devcontainer/Dockerfile", ".devcontainer/Dockerfile"
@@ -98,6 +99,7 @@ module Rails
           @container_env["REDIS_URL"] = "redis://redis:6379/1" if options[:redis]
           @container_env["KAMAL_REGISTRY_PASSWORD"] = "$KAMAL_REGISTRY_PASSWORD" if options[:kamal]
           @container_env["DB_HOST"] = database.name if database.service
+          @container_env["RAILS_DEVCONTAINER_CACHE_MOUNT"] = "1" if options[:bootsnap]
 
           @container_env
         end
@@ -179,8 +181,12 @@ module Rails
         end
 
         def post_create_command
-          # Docker creates the volume as root, and it outlives a container that was connected to as root.
-          [("sudo chown -R vscode tmp/cache" if options[:bootsnap]), "bin/setup --skip-server"].compact.join(" && ")
+          setup = "bin/setup --skip-server"
+          return setup unless options[:bootsnap]
+
+          # Dev Containers may reuse a Compose service without its cache volume override.
+          chown = 'sudo chown -R "$(id -u):$(id -g)" tmp/cache'
+          %(if [ "$RAILS_DEVCONTAINER_CACHE_MOUNT" = 1 ] && mountpoint -q --nofollow tmp/cache; then #{chown}; fi && #{setup})
         end
 
         def system_test_configuration

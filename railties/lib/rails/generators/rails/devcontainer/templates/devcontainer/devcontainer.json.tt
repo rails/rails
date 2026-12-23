@@ -32,11 +32,6 @@
   ],
 <%- end -%>
 
-<%- if options[:bootsnap] -%>
-  // Create the folder that the volume is mounted at, or Docker does it as root on Linux. Windows doesn't need it and ignores the error.
-  "initializeCommand": "mkdir -p tmp/cache || exit 0",
-
-<%- end -%>
   // Use 'postCreateCommand' to run commands after the container is created.
-  "postCreateCommand": "<%= post_create_command %>"
+  "postCreateCommand": <%= post_create_command.to_json %>
 }

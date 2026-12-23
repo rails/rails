@@ -1,10 +1,3 @@
-*   Add `--package-manager` option to `rails new`.
-
-    Choose Yarn (the default), npm, or pnpm for new applications that use Node.js
-    to bundle JavaScript or CSS.
-
-    *David Lowenfels*
-
 *   Keep Bootsnap's cache in a volume in dev containers.
 
     `rails new --devcontainer` and `bin/rails devcontainer` now mount a volume at
@@ -13,6 +6,13 @@
     reads more than a thousand files from the cache.
 
     *Marcello Costagliola*
+
+*   Add `--package-manager` option to `rails new`.
+
+    Choose Yarn (the default), npm, or pnpm for new applications that use Node.js
+    to bundle JavaScript or CSS.
+
+    *David Lowenfels*
 
 *   Apply the `shared` section of `config/database.yml` to environments left empty.
 

@@ -34,6 +34,7 @@ class Rails::Command::DevcontainerTest < ActiveSupport::TestCase
     assert_match "kamal: false", output
     assert_match "bootsnap: true", output
 
+    assert File.directory?(app_path("tmp/cache"))
     assert_match %("target": "${containerWorkspaceFolder}/tmp/cache"), read_file(".devcontainer/devcontainer.json")
 
     assert_compose_file do |content|
