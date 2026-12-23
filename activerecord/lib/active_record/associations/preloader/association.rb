@@ -60,7 +60,12 @@ module ActiveRecord
             # A `none` relation has no SQL to build a subquery from.
             unless limits_per_record.nil? || filtered.null_relation?
               partitioned = partition_by_owner(filtered, keys)
-              return deduplicate(partitioned, &block) unless partitioned.equal?(filtered)
+              unless partitioned.equal?(filtered)
+                # A pair query reads its records by key, so none comes twice.
+                return partitioned.load(&block) if owner_chain&.pairs
+
+                return deduplicate(partitioned, &block)
+              end
             end
 
             filtered.load(&block)
@@ -188,6 +193,10 @@ module ActiveRecord
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(inner.arel.ast), table.name)
               )
 
+              if chain&.attributes_owners?
+                return load_by_owner_pairs(relation, chain, owner_keys, join, owners, table, key_names)
+              end
+
               # `Relation.create` leaves out the inheritance condition, which the
               # subquery applied and need not return a column for.
               lateral = Relation.create(model).from(owner_keys)
@@ -215,6 +224,28 @@ module ActiveRecord
 
               orders = outer_orders(relation)
               orders.empty? ? lateral : lateral.order(*orders)
+            end
+
+            # Read which owner each record comes back for, then the records
+            # themselves by the keys that names, under no limit of their own.
+            def load_by_owner_pairs(relation, chain, owner_keys, join, owners, table, key_names)
+              destination_names = Array(destination_key_name).map(&:to_s)
+
+              pairs = Relation.create(relation.model).from(owner_keys).joins(join)
+              orders = outer_orders(relation)
+              pairs = pairs.order(*orders) unless orders.empty?
+
+              rows = pairs.pluck(
+                *key_names.map { |name| owners[name] },
+                *destination_names.map { |name| table[name] }
+              )
+
+              size = key_names.size
+              chain.pairs = rows.map { |row| [row[0, size], row[size..]] }
+
+              keys = chain.pairs.map(&:last).uniq
+              keys = keys.map(&:first) unless destination_key_name.is_a?(Array)
+              apply_key_filter(keys).unscope(:limit, :offset)
             end
 
             # The join is unordered, so repeat the order outside, naming only
@@ -290,10 +321,31 @@ module ActiveRecord
         class OwnerChain # :nodoc:
           attr_reader :model
 
+          # The owner each row came back for, where the keys of the records in
+          # between cannot be read back as the owners' own.
+          attr_accessor :pairs
+
           def initialize(reflection, owners)
             @reflection = reflection
             @owners = owners
             @model = owners.first.class
+            @pairs = nil
+          end
+
+          # A `belongs_to` source reads one record back under a key several of
+          # an owner's records in between share, so the query has to say which
+          # owner each row came back for.
+          def attributes_owners?
+            @reflection.source_reflection.belongs_to?
+          end
+
+          def owners_by_key
+            @owners_by_key ||= @owners.each_with_object({}) do |owner, result|
+              values = key_names.map { |name| owner.read_attr(name) }
+              next if values.any?(&:nil?)
+
+              (result[values] ||= []) << owner
+            end
           end
 
           # The owners' columns the chain's last link matches, which name the
@@ -441,6 +493,37 @@ module ActiveRecord
           @preloaded_records
         end
 
+        # Each row of the pair query is one of an owner's records, in the order
+        # and the number the limit picked them, so place them as it read them.
+        def load_records_by_pair(raw_records)
+          records_by_key = {}
+          raw_records.each do |record|
+            records_by_key[Array(destination_key_value(record))] = record
+          end
+
+          owners_by_key = @owner_chain.owners_by_key
+          preloaded = []
+
+          @owner_chain.pairs.each do |owner_key, destination_key|
+            record = records_by_key[destination_key]
+            next unless record
+
+            preloaded << record
+            owners_by_key[owner_key]&.each do |owner|
+              (@records_by_owner[owner] ||= []) << record
+            end
+          end
+
+          preloaded.uniq!(&:__id__)
+          preloaded
+        end
+
+        # Whether the query named the owner of each row, rather than leaving it
+        # to the keys of the records in between.
+        def pairs_owners?
+          !!@owner_chain&.attributes_owners?
+        end
+
         # The name of the key on the associated records
         def destination_key_name
           association_route.destination_key.name
@@ -519,6 +602,10 @@ module ActiveRecord
           # #compare_by_identity makes such owners different hash keys
           @records_by_owner = {}.compare_by_identity
           raw_records ||= loader_query.records_for([self])
+
+          if @owner_chain&.pairs
+            return @preloaded_records = load_records_by_pair(raw_records)
+          end
           @preloaded_records = raw_records.select do |record|
             assignments = false
 

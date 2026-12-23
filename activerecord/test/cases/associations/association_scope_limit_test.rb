@@ -459,24 +459,37 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
 
     # Where the scope or the key is not one a `LATERAL` subquery and a table
     # of owner keys can stand in for, the `LIMIT` goes on covering the batch.
-    # Preloading reads the records back under the key of the record in between
-    # they are read through, which several of an owner's share where it is
-    # their own, so neither strategy applies the limit rather than one alone.
-    def test_falls_back_for_a_through_association_whose_source_is_a_belongs_to
-      klass = Class.new(Author) do
-        has_many :commented_posts, -> { order(id: :desc).limit(2) },
-          through: :comments, source: :post, limits_per_record: true
+    # A `belongs_to` source reads one record back under a key several of an
+    # owner's records in between share, so the query names the owner each row
+    # came back for, and the records are read by the keys that names.
+    def test_preload_a_through_association_whose_source_is_a_belongs_to
+      klass = belongs_to_source_author
 
-        def self.name
-          "BelongsToSourceAuthor"
-        end
+      authors = klass.preload(:commented_posts).order(:id).to_a
+      assert_predicate authors, :any?
+
+      authors.each do |author|
+        assert_equal klass.find(author.id).commented_posts, author.commented_posts
       end
+    end
 
-      assert_falls_back klass.eager_load(:commented_posts),
-        "the source of BelongsToSourceAuthor#commented_posts is a belongs_to association"
+    def test_preload_a_through_association_whose_source_is_a_belongs_to_reads_one_pair_query
+      klass = belongs_to_source_author
 
-      assert_preload_falls_back "Post is preloaded through another association" do
-        klass.preload(:commented_posts).to_a
+      queries = capture_sql { klass.preload(:commented_posts).to_a }
+      assert_equal 1, queries.count { |sql| sql.include?("__preload_owners") }
+    end
+
+    # The rows are the ones the limit picks either way, and a join reads a row
+    # it has read once, as it does for any association with records to repeat.
+    def test_eager_load_a_through_association_whose_source_is_a_belongs_to
+      klass = belongs_to_source_author
+
+      authors = klass.eager_load(:commented_posts).order(:id).to_a
+      assert_predicate authors, :any?
+
+      authors.each do |author|
+        assert_equal klass.find(author.id).commented_posts.uniq, author.commented_posts
       end
     end
 
@@ -827,6 +840,17 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     end
 
     # The query goes back to the one without the option, and the log says why.
+    def belongs_to_source_author
+      Class.new(Author) do
+        has_many :commented_posts, -> { order(id: :desc).limit(2) },
+          through: :comments, source: :post, limits_per_record: true
+
+        def self.name
+          "BelongsToSourceAuthor"
+        end
+      end
+    end
+
     def through_limit_author
       Class.new(Author) do
         has_many :posts, foreign_key: :author_id, class_name: "Post"
