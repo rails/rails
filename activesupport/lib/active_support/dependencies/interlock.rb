@@ -9,15 +9,6 @@ module ActiveSupport # :nodoc:
         @lock = ActiveSupport::Concurrency::ShareLock.new
       end
 
-      def loading(&block)
-        ActiveSupport.deprecator.warn(
-          "ActiveSupport::Dependencies::Interlock#loading is deprecated and " \
-          "will be removed in Rails 8.3. The loading interlock is no longer " \
-          "used since Rails switched to Zeitwerk for autoloading."
-        )
-        yield if block
-      end
-
       def unloading(&block)
         @lock.exclusive(purpose: :unload, compatible: [:unload], after_compatible: [:unload], &block)
       end

@@ -222,6 +222,12 @@ Please refer to the [Changelog][active-support] for detailed changes.
 
 ### Removals
 
+*   Remove deprecated `ActiveSupport::Concurrency::LoadInterlockAwareMonitor`.
+
+*   Remove deprecated `ActiveSupport::Dependencies::Interlock#loading`.
+
+*   Remove deprecated `ActiveSupport::Dependencies.load_interlock`.
+
 *   Remove deprecated `ActiveSupport::Configurable`.
 
 *   Remove deprecated `config.active_support.to_time_preserves_timezone`.
