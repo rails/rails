@@ -124,8 +124,42 @@ class JsonAttributeTest < ActiveRecord::TestCase
     model = JsonDataTypeWithDelegatedSchema.create!(nickname: "Bob")
 
     assert_not_includes model.attributes, "nickname"
+    assert_not_includes model.attributes_before_type_cast, "nickname"
+    assert_not_includes JsonDataTypeWithDelegatedSchema.attribute_names, "nickname"
+    assert_not JsonDataTypeWithDelegatedSchema.has_attribute?(:nickname)
+    assert_not model.has_attribute?(:nickname)
+    assert_not_respond_to model, :nickname_changed?
+    assert_not_includes JsonDataTypeWithDelegatedSchema.inspect, "nickname:"
     assert_not_includes model.inspect, "nickname: nil"
     assert_equal "Bob", JsonDataTypeWithDelegatedSchema.new(model.attributes.except("id")).nickname
+  end
+
+  def test_has_delegated_json_type_key_does_not_activate_sti
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      has_delegated_json :settings, type: :string
+    end
+
+    model = klass.create!(type: "custom")
+    assert_equal "custom", model.reload.type
+  end
+
+  def test_has_delegated_json_updated_at_key_does_not_break_cache_version
+    klass = Class.new(ActiveRecord::Base) do
+      def self.name
+        "JsonDataType"
+      end
+
+      self.table_name = "json_data_type"
+      self.cache_versioning = true
+      attribute :settings, :json
+      has_delegated_json :settings, updated_at: :string
+    end
+
+    model = klass.create!(updated_at: "2026-01-01")
+    assert_nil model.cache_version
+    assert_equal "json_data_types/#{model.id}", model.cache_key_with_version
   end
 
   def test_has_json_leaves_non_object_json_alone
@@ -198,7 +232,169 @@ class JsonAttributeTest < ActiveRecord::TestCase
     end
   end
 
+  def test_has_delegated_json_keeps_a_column_that_shares_its_name
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      has_delegated_json :settings, payload: :integer
+    end
+
+    model = klass.create!(payload: "5")
+    model.write_attribute(:payload, "from_column")
+    model.save!
+
+    model = klass.find(model.id)
+    assert_equal 5, model.payload
+    assert_equal "from_column", model.read_attribute(:payload)
+  end
+
+  def test_has_delegated_json_rejects_keys_that_replace_active_record_methods
+    assert_raises(ActiveRecord::DangerousAttributeError) do
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "json_data_type"
+        attribute :settings, :json
+        has_delegated_json :settings, save: true
+      end
+    end
+  end
+
+  def test_encrypts_rejects_delegated_keys_in_any_order
+    key     = -> { has_delegated_json(:settings, payload: :string) }
+    encrypt = -> { encrypts(:payload) }
+    encrypt_alias = -> { alias_attribute(:handle, :payload); encrypts(:handle) }
+    alias_later = -> { encrypts(:payload); alias_attribute(:payload, :id) }
+
+    [encrypt, encrypt_alias, alias_later].each do |encryption|
+      [[key, encryption], [encryption, key]].each do |first, second|
+        assert_encryption_rejected { |parent, _child| parent.class_exec(&first); parent.class_exec(&second); parent }
+        assert_encryption_rejected { |parent, child| parent.class_exec(&first); child.class_exec(&second); child }
+        assert_encryption_rejected { |parent, child| child.class_exec(&first); parent.class_exec(&second); child }
+      end
+    end
+  end
+
+  def test_encrypts_rejects_delegated_keys_through_an_alias_a_parent_declares_later
+    [true, false].each do |parent_first|
+      assert_raises(ActiveRecord::Encryption::Errors::Configuration) do
+        parent = Class.new(ActiveRecord::Base) do
+          self.abstract_class = true
+          self.table_name = "json_data_type"
+          attribute :settings, :json
+        end
+        encrypt_alias = -> { parent.encrypts :handle; parent.alias_attribute :handle, :pin }
+
+        encrypt_alias.call if parent_first
+        model = Class.new(parent) do
+          has_delegated_json :settings, pin: :string
+          encrypts :payload
+        end
+        encrypt_alias.call unless parent_first
+
+        model.new(pin: "1234")
+      end
+    end
+  end
+
+  def test_encrypts_accepts_a_delegated_key_named_like_another_alias_of_the_encrypted_column
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      encrypts :handle
+      alias_attribute :handle, :payload
+      alias_attribute :pin, :payload
+      has_delegated_json :settings, pin: :string
+    end
+
+    assert_equal "1234", model.new(pin: "1234").pin
+  end
+
+  def test_has_delegated_json_does_not_load_the_schema
+    assert_no_queries(include_schema: true) do
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "json_data_type"
+        attribute :settings, :json
+        has_delegated_json :settings, nickname: :string
+      end
+    end
+  end
+
+  def test_normalize_value_for_with_database_backed_enum_and_delegated_json
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      enum :payload, { draft: "draft", published: "published" }
+      has_delegated_json :settings, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
+    end
+
+    assert_equal "Bob", klass.normalize_value_for(:nickname, "  Bob  ")
+    assert_equal "draft", klass.normalize_value_for(:payload, :draft)
+  end
+
+  def test_has_delegated_json_does_not_replay_column_serializer_onto_json_key
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      serialize :payload, coder: JSON, type: Array
+      has_delegated_json :settings, payload: :string
+    end
+
+    model = klass.create!(settings: { payload: "value" })
+    assert_equal "value", model.settings.payload
+    assert_equal "value", model.payload
+
+    model.write_attribute(:payload, [1, 2])
+    model.save!
+    assert_equal [1, 2], klass.find(model.id).read_attribute(:payload)
+  end
+
+  # The other order is rejected as it is declared, by the check that a normalization names an
+  # accessor the model already has.
+  def test_normalizes_rejects_a_delegated_key_that_shadows_a_column
+    error = assert_raises(ActiveRecord::ConfigurationError) do
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "json_data_type"
+        attribute :settings, :json
+
+        has_delegated_json :settings, payload: :string
+        normalizes :payload, with: -> payload { payload.strip }
+      end.new
+    end
+
+    assert_match(/`normalizes :payload`/, error.message)
+  end
+
+  def test_normalizes_allows_a_delegated_key_that_shadows_an_attribute_the_model_declares
+    model = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+      attribute :settings, :json
+      attribute :nickname, :integer
+
+      has_delegated_json :settings, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
+    end
+
+    record = model.new
+    record.nickname = 5
+
+    assert_equal "5", record.nickname
+    assert_equal "5", model.normalize_value_for(:nickname, 5)
+  end
+
   private
+    def assert_encryption_rejected
+      parent = Class.new(ActiveRecord::Base) do
+        self.table_name = "json_data_type"
+        attribute :settings, :json
+      end
+      child = Class.new(parent)
+
+      assert_raises(ActiveRecord::Encryption::Errors::Configuration) do
+        model = yield parent, child
+        model.create!(payload: "secret")
+      end
+    end
+
     def column_type
       :string
     end

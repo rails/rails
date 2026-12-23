@@ -2410,39 +2410,20 @@ Raises an `AbstractController::ActionNotFound` when the action specified in call
 | 7.1                   | `true` (development and test), `false` (other envs)|
 
 
-#### `config.action_controller.raise_on_open_redirects`
-
-Protect an application from unintentionally redirecting to an external host
-(also known as an "open redirect") by making external redirects opt-in.
-
-When this configuration is set to `true`, an
-`ActionController::Redirecting::UnsafeRedirectError` will be raised when a URL
-with an external host is passed to [redirect_to][]. If an open redirect should
-be allowed, then `allow_other_host: true` can be added to the call to
-`redirect_to`.
-
-| Starting with version | The default value is |
-| --------------------- | -------------------- |
-| (original)            | `false`              |
-
-[redirect_to]: https://api.rubyonrails.org/classes/ActionController/Redirecting.html#method-i-redirect_to
-
 #### `config.action_controller.action_on_open_redirect`
 
-Controls how Rails handles open redirect attempts (redirects to external hosts).
-
-**Note:** This configuration replaces the deprecated [`config.action_controller.raise_on_open_redirects`](#config-action-controller-raise-on-open-redirects)
-option, which will be removed in a future Rails version. The new configuration provides more
-flexible control over open redirect protection.
+Controls how Rails handles open redirect attempts (redirects to external hosts)
+when calling [redirect_to][].
 
 When set to `:log`, Rails will log a warning when an open redirect is detected.
 When set to `:notify`, Rails will publish an `open_redirect.action_controller`
 notification event. When set to `:raise`, Rails will raise an
 `ActionController::Redirecting::UnsafeRedirectError`.
 
-If `raise_on_open_redirects` is set to `true`, it will take precedence
-over this configuration for backward compatibility, effectively forcing `:raise`
-behavior.
+To explicitly allow a redirect to a trusted external host, pass
+`allow_other_host: true` to `redirect_to`.
+
+[redirect_to]: https://api.rubyonrails.org/classes/ActionController/Redirecting.html#method-i-redirect_to
 
 The default value depends on the `config.load_defaults` target version:
 
@@ -2853,10 +2834,11 @@ Setting the value to `:none` configures Action Pack to raise all exceptions.
 * `:rescuable` - render error pages for exceptions declared by [`config.action_dispatch.rescue_responses`](/configuring.html#config-action-dispatch-rescue-responses)
 * `:none` - raise all exceptions
 
-| Starting with version | The default value is  |
-| --------------------- | --------------------- |
-| (original)            | `true`                |
-| 7.1                   | `:all`                |
+The only other accepted value is `nil`, which is treated as unset and behaves like
+`:all`. Other values, including `true` and `false`, raise an `ArgumentError` at boot.
+
+The default is `:all`, regardless of the version passed to `config.load_defaults`.
+New applications set `:rescuable` in `config/environments/test.rb`.
 
 #### `config.action_dispatch.strict_freshness`
 

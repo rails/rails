@@ -122,6 +122,7 @@ module ActionController
       BasicImplicitRender,
       StrongParameters,
       RateLimiting,
+      CurrentTimeZone,
       Caching,
 
       DataStreaming,

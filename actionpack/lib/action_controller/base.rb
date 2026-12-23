@@ -252,6 +252,7 @@ module ActionController
       PermissionsPolicy,
       RateLimiting,
       AllowBrowser,
+      CurrentTimeZone,
       Streaming,
       DataStreaming,
       HttpAuthentication::Basic::ControllerMethods,
@@ -292,6 +293,7 @@ module ActionController
     include PermissionsPolicy
     include RateLimiting
     include AllowBrowser
+    include CurrentTimeZone
     include Streaming
     include DataStreaming
     include HttpAuthentication::Basic::ControllerMethods

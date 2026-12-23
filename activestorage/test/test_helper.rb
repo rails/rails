@@ -143,16 +143,10 @@ class ActiveSupport::TestCase
       ActiveStorage.track_variants = variant_tracking_was
     end
 
-    def with_raise_on_open_redirects(service)
-      old_raise_on_open_redirects = ActionController::Base.raise_on_open_redirects
-      old_service = ActiveStorage::Blob.service
-
-      ActionController::Base.raise_on_open_redirects = true
-      ActiveStorage::Blob.service = ActiveStorage::Service.configure(service, SERVICE_CONFIGURATIONS)
-      yield
-    ensure
-      ActionController::Base.raise_on_open_redirects = old_raise_on_open_redirects
-      ActiveStorage::Blob.service = old_service
+    def with_open_redirect_protection(service, &block)
+      ActionController::Base.with(action_on_open_redirect: :raise) do
+        with_service(service, &block)
+      end
     end
 end
 

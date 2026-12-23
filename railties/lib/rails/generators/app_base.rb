@@ -7,6 +7,7 @@ require "tsort"
 require "uri"
 require "rails/generators"
 require "rails/generators/bundle_helper"
+require "rails/generators/js_package_manager"
 require "active_support/core_ext/array/extract_options"
 
 module Rails
@@ -524,15 +525,45 @@ module Rails
       end
 
       def using_js_runtime?
-        !options.skip_javascript? && (!using_importmap? || (options[:css] && !%w[tailwind sass].include?(options[:css])))
+        (!options.skip_javascript? && !using_importmap?) ||
+          (!options[:api] && options[:css] && !%w[tailwind sass].include?(options[:css]))
       end
 
       def using_node?
-        using_js_runtime? && !%w[bun].include?(options[:javascript])
+        using_js_runtime? && !using_bun?
       end
 
       def using_bun?
-        using_js_runtime? && %w[bun].include?(options[:javascript])
+        !options.skip_javascript? && options[:javascript] == "bun"
+      end
+
+      def package_manager
+        return :bun if using_bun?
+        (options[:package_manager] || "yarn").to_sym
+      end
+
+      def using_yarn?
+        package_manager == :yarn
+      end
+
+      def using_npm?
+        package_manager == :npm
+      end
+
+      def using_pnpm?
+        package_manager == :pnpm
+      end
+
+      def package_install_command
+        JsPackageManager::MANAGERS.dig(package_manager, :install)
+      end
+
+      def package_lockfile
+        JsPackageManager::MANAGERS.dig(package_manager, :lockfile)
+      end
+
+      def package_audit_command
+        JsPackageManager::MANAGERS.dig(package_manager, :audit)
       end
 
       def using_css_bundling?
@@ -556,6 +587,10 @@ module Rails
             capture_command("node --version", /\d+\.\d+\.\d+/) || NODE_LTS_VERSION
           end
         end
+      end
+
+      def package_manager_version
+        @package_manager_version ||= capture_command("#{package_manager} --version", /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/)
       end
 
       def dockerfile_yarn_version

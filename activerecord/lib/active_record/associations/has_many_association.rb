@@ -27,7 +27,6 @@ module ActiveRecord
         when :destroy
           # No point in executing the counter update since we're going to destroy the parent anyway
           with_destroyed_by_association(load_target) { destroy_all }
-          owner.reset_association_on_rollback(reflection.name)
         when :destroy_async
           association_class = scope.model
           primary_key_column = association_class.query_constraints_list || Array(association_class.primary_key)
@@ -44,7 +43,6 @@ module ActiveRecord
           end
         else
           delete_all
-          owner.reset_association_on_rollback(reflection.name)
         end
       end
 

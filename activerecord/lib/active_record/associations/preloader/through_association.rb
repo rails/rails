@@ -102,10 +102,35 @@ module ActiveRecord
           def source_preloaders
             @source_preloaders ||= ActiveRecord::Associations::Preloader.new(records: middle_records, associations: source_reflection.name, scope: scope, associate_by_default: false).loaders.tap do |loaders|
               loaders.each(&:ignore_loaded_target!) if source_scope_filters_source? || through_scope_skipped?
-              # These keys are the records in between, not the owners here, so
-              # a limit applied per key there is not applied per owner.
-              loaders.each { |loader| loader.ignore_limits_per_record!(reflection.limits_per_record?) }
+
+              if limits_per_owner?
+                loaders.each { |loader| loader.correlate_to_owners!(reflection, owners) }
+              else
+                # These keys are the records in between, not the owners here, so
+                # a limit applied per key there is not applied per owner.
+                loaders.each { |loader| loader.ignore_limits_per_record!(reflection.limits_per_record?) }
+              end
             end
+          end
+
+          # The limit picks the owners' records only where it is the
+          # association's own: loading it leaves any other behind too.
+          def limits_per_owner?
+            return false unless reflection.limits_per_record?
+            return false if owners.empty?
+            # Without a join there is no chain to correlate, and a through
+            # query that loads the source does so under a scope of its own.
+            return false if reflection.options[:disable_joins] || through_scope_filters_source?
+            # The records come back under the key of the record in between,
+            # which several of an owner's share here: one for each of them.
+            return false if source_reflection.belongs_to?
+
+            own_scope = reflection.scope
+            # One that takes the owner reads a different limit for each of them.
+            return false unless own_scope && own_scope.arity == 0
+
+            own_scope = reflection.scope_for(klass.unscoped)
+            !!(own_scope.limit_value || own_scope.offset_value)
           end
 
           def middle_records

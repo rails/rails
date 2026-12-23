@@ -1,3 +1,10 @@
+*   Add `--package-manager` option to `rails new`.
+
+    Choose Yarn (the default), npm, or pnpm for new applications that use Node.js
+    to bundle JavaScript or CSS.
+
+    *David Lowenfels*
+
 *   Apply the `shared` section of `config/database.yml` to environments left empty.
 
     An environment with no value, such as `development:`, now gets the

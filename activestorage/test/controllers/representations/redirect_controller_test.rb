@@ -184,7 +184,7 @@ end
 class ActiveStorage::Representations::RedirectControllerWithOpenRedirectTest < ActionDispatch::IntegrationTest
   if SERVICE_CONFIGURATIONS[:s3]
     test "showing existing variant stored in s3" do
-      with_raise_on_open_redirects(:s3) do
+      with_open_redirect_protection(:s3) do
         blob = create_file_blob filename: "racecar.jpg", service_name: :s3
 
         get rails_blob_representation_url(
@@ -199,7 +199,7 @@ class ActiveStorage::Representations::RedirectControllerWithOpenRedirectTest < A
 
   if SERVICE_CONFIGURATIONS[:gcs]
     test "showing existing variant stored in gcs" do
-      with_raise_on_open_redirects(:gcs) do
+      with_open_redirect_protection(:gcs) do
         blob = create_file_blob filename: "racecar.jpg", service_name: :gcs
 
         get rails_blob_representation_url(

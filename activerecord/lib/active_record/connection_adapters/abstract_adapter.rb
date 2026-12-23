@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
+require "monitor"
 require "active_record/connection_adapters/sql_type_metadata"
 require "active_record/connection_adapters/abstract/schema_dumper"
 require "active_record/connection_adapters/abstract/schema_creation"
 require "active_support/concurrency/null_lock"
-require "active_support/concurrency/load_interlock_aware_monitor"
 require "active_support/concurrency/thread_monitor"
 require "active_support/deadline"
 require "arel/collectors/bind"

@@ -81,17 +81,22 @@ module ActiveRecord
             # A `LATERAL` subquery takes the scope whole, so they stay in it.
             scope.where_clause, others = scope.where_clause.partition_by_table(table) unless lateral
 
-            arel = scope.arel(aliases)
-
             if lateral
+              # The chain's links are joined to the owner's table, outside this
+              # subquery: take them in, to correlate the whole chain to the owner.
+              # One that keeps rows without a link drops them here all the same.
+              scope = scope.joins(*joins) unless joins.empty?
+
               # An `ON` clause cannot express a `LIMIT`/`OFFSET` per owner. Run
               # the whole scope once per row of the foreign table instead,
               # correlated on the join keys, so its `ORDER BY` comes along.
-              joins << join_type.new(
-                Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(arel.ast), table.name),
+              joins = [join_type.new(
+                Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(scope.arel(aliases).ast), table.name),
                 Arel::Nodes::On.new(Arel::Nodes::True.new)
-              )
+              )]
             else
+              arel = scope.arel(aliases)
+
               joins << join_type.new(table, Arel::Nodes::On.new(arel.constraints.first))
 
               unless others.empty?
@@ -157,14 +162,31 @@ module ActiveRecord
               return "another association is joined through #{association}"
             end
 
-            # A limit anywhere in a chain is merged into its first link, where
-            # the table joined before it owns neither the limit nor the records
-            # it picks, so correlating it there would pick the wrong rows.
             if reflection.through_reflection?
-              return "the scope of #{association} is on a through association"
+              # A `limit` of a link of the chain, or of its source, is merged
+              # in here, but loading the association leaves it behind too.
+              unless own_limits?
+                return "the limit of #{association} is on a link of its chain"
+              end
+
+              # Preloading reads the records back under the key of the record
+              # in between, which several of an owner's share here, so it
+              # cannot apply the limit. Leave it to the two of them alike.
+              if reflection.source_reflection.belongs_to?
+                return "the source of #{association} is a belongs_to association"
+              end
             end
 
             nil
+          end
+
+          # Whether the `limit` is the association's own. The scope takes no
+          # argument here: `check_eager_loadable!` has run.
+          def own_limits?
+            return @own_limits if defined?(@own_limits)
+
+            scope = reflection.scope && reflection.scope_for(base_klass.unscoped)
+            @own_limits = !!(scope && (scope.limit_value || scope.offset_value))
           end
 
           def append_constraints(join, constraints)

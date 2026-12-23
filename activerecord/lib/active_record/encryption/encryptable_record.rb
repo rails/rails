@@ -54,6 +54,14 @@ module ActiveRecord
           end
         end
 
+        def apply_pending_attribute_modifications(attributes) # :nodoc:
+          super
+          # Checked here, before the schema can be used, because by now the declarations of the whole hierarchy are
+          # known in whatever order they came.
+          reject_encrypted_accessors(attributes) if registered_accessor_types.any?
+          attributes
+        end
+
         # Returns the list of deterministic encryptable attributes in the model class.
         def deterministic_encrypted_attributes
           @deterministic_encrypted_attributes ||= encrypted_attributes&.find_all do |attribute_name|
@@ -67,6 +75,18 @@ module ActiveRecord
         end
 
         private
+          def reject_encrypted_accessors(attributes)
+            encrypted_names = attributes.keys.select { |name| attributes[name].type.respond_to?(:encrypted?) }
+
+            registered_accessor_types.each_key do |name|
+              # Either name can be an alias of the other. An alias declared after `encrypts` leaves the encryption
+              # under the name of the alias.
+              if encrypted_names.any? { |encrypted| encrypted == name || resolve_attribute_name(encrypted) == name || encrypted == resolve_attribute_name(name) }
+                raise Errors::Configuration, "`#{name}` is stored inside another attribute of #{self} and can't be encrypted on its own. Encrypt that attribute instead"
+              end
+            end
+          end
+
           def scheme_for(key_provider: nil, key: nil, deterministic: false, support_unencrypted_data: nil, downcase: false, ignore_case: false, previous: [], **context_properties)
             ActiveRecord::Encryption::Scheme.new(key_provider: key_provider, key: key, deterministic: deterministic,
               support_unencrypted_data: support_unencrypted_data, downcase: downcase, ignore_case: ignore_case, **context_properties).tap do |scheme|

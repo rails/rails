@@ -109,6 +109,12 @@ If you embed a JSON response in a `<script>` tag in HTML, pass the `:escape` opt
 render json: @post, escape: true
 ```
 
+### Invalid `config.action_dispatch.show_exceptions` values raise at boot
+
+Replace `true` with `:all` and `false` with `:none` in your application configuration.
+Check `config/environments/test.rb` in particular if the app was generated before Rails 7.1.
+The corresponding string values are not accepted; use symbols.
+
 ### `:controller` and `:action` may no longer be used as dynamic route segments
 
 Routes such as the "default route" that older applications still carry in
@@ -423,6 +429,17 @@ Save those records before the bulk call, or keep a reference to them.
   secret, or set `Model.signed_id_verifier` for a model-specific one.
 * `ActiveRecord::DatabaseConfigurations::HashConfig#pool` is removed; use
   `#max_connections`. The `pool` key in `config/database.yml` keeps working.
+
+### Replace `raise_on_open_redirects`
+
+Rails 8.2 removes `config.action_controller.raise_on_open_redirects`. Rails
+reports an invalid option if the old setting is still present when controller
+configuration is applied. Use `config.action_controller.action_on_open_redirect`
+instead:
+
+- Set it to `:raise` if you previously set `raise_on_open_redirects = true`.
+- Set it to `:log` if you used `raise_on_open_redirects = false` to log and allow
+  redirects to other hosts.
 
 Upgrading from Rails 8.0 to Rails 8.1
 -------------------------------------
