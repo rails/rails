@@ -24,7 +24,7 @@ module ActionView
         finder.digest_cache[cache_key] || digest_mutex.synchronize do
           finder.digest_cache.fetch(cache_key) do # re-check under lock
             path = TemplatePath.parse(name)
-            root = tree(path.to_s, finder, path.partial?)
+            root = digest_tree(path, finder)
             dependencies.each do |injected_dep|
               root.children << Injected.new(injected_dep, nil, nil)
             end if dependencies
@@ -39,33 +39,86 @@ module ActionView
 
       # Create a dependency tree for template named `name`.
       def tree(name, finder, partial = false, seen = {})
-        logical_name = name.gsub(%r|/_|, "/")
-        interpolated = name.include?("#")
-
-        path = TemplatePath.parse(name)
-
-        if !interpolated && (template = find_template(finder, path.name, [path.prefix], partial, []))
-          if node = seen[template.identifier] # handle cycles in the tree
-            node
-          else
-            node = seen[template.identifier] = Node.create(name, logical_name, template, partial)
-
-            deps = DependencyTracker.find_dependencies(name, template, finder.view_paths)
-            deps.uniq { |n| n.gsub(%r|/_|, "/") }.each do |dep_file|
-              node.children << tree(dep_file, finder, true, seen)
-            end
-            node
-          end
-        else
-          unless interpolated # Dynamic template partial names can never be tracked
-            logger.error "  Couldn't find template for digesting: #{name}"
-          end
-
-          seen[name] ||= Missing.new(name, logical_name, nil)
-        end
+        build_tree(name, finder, partial, seen)
       end
 
       private
+        def digest_tree(path, finder)
+          digests = finder.digest_cache
+          names = nil
+          skipped = ambiguous = false
+
+          # The first name for an identifier wins. A cached subtree may have
+          # reached a template before another reference using a different
+          # name (e.g. "comments/comment" and "comments/_comment"). In that
+          # case we need the full traversal to preserve the order in a cycle.
+          root = build_tree(path.to_s, finder, path.partial?, {}) do |name, identifier, node|
+            names ||= dependency_names(digests, finder.view_paths)
+            previous = names[identifier]
+            if previous.nil?
+              names[identifier] = name
+            elsif previous != name
+              names[identifier] = :ambiguous
+              ambiguous = true
+            end
+
+            # A leading slash finds the same template, but gives its relative
+            # renders other names. Stop reusing subtrees once one is seen.
+            names[:absolute] = true if name.start_with?("/")
+            ambiguous ||= names[:absolute]
+
+            # Once the tree will be rebuilt anyway, keep the rest of this pass cheap.
+            if !node && previous && (skipped || !ambiguous) && digests[name]
+              skipped = true
+            else
+              false
+            end
+          end
+
+          skipped && ambiguous ? tree(path.to_s, finder, path.partial?) : root
+        ensure
+          names&.clear unless root
+        end
+
+        # Keep only names, and only while the digest cache and view paths
+        # are alive. Access is serialized by digest_mutex.
+        def dependency_names(digests, view_paths)
+          caches = ActiveSupport::Ractors.store_if_absent(:action_view_digest_names) { ActiveSupport::WeakKeyMap.new }
+          paths = caches[digests] ||= ActiveSupport::WeakKeyMap.new
+          paths[view_paths] ||= {}
+        end
+
+        def build_tree(name, finder, partial, seen, &)
+          logical_name = name.gsub(%r|/_|, "/")
+          interpolated = name.include?("#")
+
+          path = TemplatePath.parse(name)
+
+          if !interpolated && (template = find_template(finder, path.name, [path.prefix], partial, []))
+            # Record alternate names even for cycles, but always reuse the
+            # first node for this identifier in the current tree. The root
+            # (seen.empty?) is always expanded because we are computing its digest.
+            node = seen[template.identifier]
+            skip = block_given? && !seen.empty? && yield(name, template.identifier, node)
+            return node if node
+
+            node = seen[template.identifier] = Node.create(name, logical_name, template, partial)
+            return node if skip
+
+            deps = DependencyTracker.find_dependencies(name, template, finder.view_paths)
+            deps.uniq { |n| n.gsub(%r|/_|, "/") }.each do |dep_file|
+              node.children << build_tree(dep_file, finder, true, seen, &)
+            end
+            node
+          else
+            unless interpolated # Dynamic template partial names can never be tracked
+              logger.error "  Couldn't find template for digesting: #{name}"
+            end
+
+            seen[name] ||= Missing.new(name, logical_name, nil)
+          end
+        end
+
         # Digest caches are per-Ractor, so the mutex is too.
         def digest_mutex
           ActiveSupport::Ractors.store_if_absent(:action_view_digest_mutex) { Mutex.new }
