@@ -1892,6 +1892,50 @@ module ActiveRecord
         @pool.unpin_connection!
       end
 
+      def test_borrower_lease_is_cleared_when_a_pin_is_released
+        pinned = false
+        @pool.pin_connection!(true)
+        pinned = true
+        pinned_connection = @pool.lease_connection
+        borrower_ready = Concurrent::Event.new
+        continue = Concurrent::Event.new
+
+        borrower = Thread.new do
+          borrowed = @pool.lease_connection
+          borrower_ready.set
+          continue.wait(5)
+
+          stale_release = @pool.release_connection
+          active = @pool.active_connection?
+          renewed = @pool.lease_connection
+          owned = renewed.owner.equal?(ActiveSupport::IsolatedExecutionState.context)
+          released = @pool.release_connection
+
+          [borrowed, stale_release, active, renewed, owned, released]
+        end
+
+        assert borrower_ready.wait(5), "the borrower did not lease the pinned connection"
+        @pool.unpin_connection!
+        pinned = false
+        current = @pool.lease_connection
+        continue.set
+
+        borrowed, stale_release, active, renewed, owned, released = borrower.value
+
+        assert_same pinned_connection, borrowed
+        assert_not stale_release
+        assert_nil active
+        assert_not_same current, renewed
+        assert owned
+        assert released
+        assert_same current, @pool.lease_connection
+      ensure
+        continue&.set
+        borrower&.join(5)
+        @pool.release_connection
+        @pool.unpin_connection! if pinned
+      end
+
       def test_unpinning_restores_the_check_for_concurrent_use
         @pool.pin_connection!(false)
         @pool.unpin_connection!
