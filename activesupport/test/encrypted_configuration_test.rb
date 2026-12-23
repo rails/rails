@@ -136,6 +136,7 @@ class EncryptedConfigurationTest < ActiveSupport::TestCase
 
   test "decryption error names the key source the encryptor was built with" do
     @credentials.write({ something: { good: true } }.to_yaml)
+    original_key = File.read(@credentials_key_path)
     File.write(@credentials_key_path, ActiveSupport::EncryptedConfiguration.generate_key)
     credentials = new_credentials
 
@@ -143,7 +144,20 @@ class EncryptedConfigurationTest < ActiveSupport::TestCase
 
     ENV["RAILS_MASTER_KEY"] = ActiveSupport::EncryptedConfiguration.generate_key
     assert_raise(ActiveSupport::EncryptedConfiguration::DecryptionError, match: "with #{@credentials_key_path}.") { credentials.config }
+
+    File.write(@credentials_key_path, original_key)
     assert_raise(ActiveSupport::EncryptedConfiguration::DecryptionError, match: "Couldn't decrypt #{@credentials_config_path} with ENV['RAILS_MASTER_KEY']. Perhaps you passed the wrong key?") { new_credentials.config }
+  end
+
+  test "decryption error omits an unknown key source" do
+    error = ActiveSupport::EncryptedConfiguration::DecryptionError.new(@credentials_config_path)
+    assert_equal "Couldn't decrypt #{@credentials_config_path}. Perhaps you passed the wrong key?", error.message
+  end
+
+  test "key_source remains available as a dynamic accessor" do
+    @credentials.write({ key_source: "custom" }.to_yaml)
+
+    assert_equal "custom", new_credentials.method(:key_source).call
   end
 
   test "raises key error when accessing config via bang method" do
