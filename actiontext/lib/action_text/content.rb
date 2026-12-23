@@ -52,6 +52,8 @@ module ActionText
     #     html = '<a href="http://example.com/">Example</a>'
     #     content = ActionText::Content.new(html)
     #     content.links # => ["http://example.com/"]
+    #
+    #: () -> Array[String]
     def links
       @links ||= fragment.find_all("a[href]").map { |a| a["href"] }.uniq
     end
@@ -62,6 +64,8 @@ module ActionText
     #     html = %Q(<action-text-attachment sgid="#{attachable.attachable_sgid}" caption="Captioned"></action-text-attachment>)
     #     content = ActionText::Content.new(html)
     #     content.attachments # => [#<ActionText::Attachment attachable=#<ActiveStorage::Blob...
+    #
+    #: () -> Array[ActionText::Attachment]
     def attachments
       @attachments ||= attachment_nodes.map do |node|
         with_located_attachable(node) { attachment_for_node(node) }
@@ -128,6 +132,8 @@ module ActionText
     #     content = ActionText::Content.new("&lt;script&gt;alert()&lt;/script&gt;")
     #     content.to_plain_text # => "<script>alert()</script>"
     #     ActionText::ContentHelper.sanitizer.sanitize(content.to_plain_text) # => ""
+    #
+    #: () -> String
     def to_plain_text
       render_attachments(with_full_attributes: false, &:to_plain_text).fragment.to_plain_text
     end
@@ -188,6 +194,8 @@ module ActionText
     #
     #     content = ActionText::Content.new("<div onclick='action()'>safe<script>unsafe</script></div>")
     #     content.to_s # => "<div>safeunsafe</div>"
+    #
+    #: () -> String
     def to_s
       to_rendered_html_with_layout
     end

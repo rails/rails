@@ -39,6 +39,8 @@ module ActiveStorage::Blob::Analyzable
 
   # Extracts metadata but does not persist it. Used during the upload flow
   # when the blob hasn't been saved yet.
+  #
+  #: () -> void
   def analyze_without_saving
     self.metadata = metadata.merge(extract_metadata_via_analyzer)
   end

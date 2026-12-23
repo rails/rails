@@ -76,6 +76,8 @@ class ActiveStorage::Variation
   end
 
   # Returns a signed key for all the `transformations` that this variation was instantiated with.
+  #
+  #: () -> String
   def key
     self.class.encode(transformations)
   end

@@ -91,6 +91,8 @@ module ActiveStorage
     # ```
     # document.images.byte_size # => 2048
     # ```
+    #
+    #: () -> Integer
     def byte_size
       blobs.pluck(:byte_size).sum
     end

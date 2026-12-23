@@ -31,6 +31,8 @@ module ActiveStorage
     end
 
     # Override this method in a concrete subclass. Have it return a Hash of metadata.
+    #
+    #: () -> Hash[Symbol, top]
     def metadata
       raise NotImplementedError
     end
