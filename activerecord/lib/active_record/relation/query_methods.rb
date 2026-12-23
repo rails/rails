@@ -1011,7 +1011,7 @@ module ActiveRecord
       end
 
       _references!(column_references([arel_column]))
-      _order!([build_case_for_value_position(arel_column, values, filter: filter)])
+      _order!([model.adapter_class.build_order_for_value_position(arel_column, values, filter: filter)])
 
       if filter
         values = values.flatten(1)
@@ -2799,24 +2799,6 @@ module ActiveRecord
         else
           column
         end
-      end
-
-      def build_case_for_value_position(column, values, filter: true)
-        node = Arel::Nodes::Case.new
-        values.each.with_index(1) do |value, order|
-          if value.is_a?(Array)
-            if value.include?(nil)
-              node.when(column.in(value.compact).or(column.eq(nil))).then(order)
-            else
-              node.when(column.in(value)).then(order)
-            end
-          else
-            node.when(column.eq(value)).then(order)
-          end
-        end
-
-        node = node.else(values.length + 1) unless filter
-        Arel::Nodes::Ascending.new(node)
       end
 
       def resolve_arel_attributes(attrs)

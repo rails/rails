@@ -115,6 +115,24 @@ module ActiveRecord
         [hints, []]
       end
 
+      def self.build_order_for_value_position(column, values, filter: true) # :nodoc:
+        node = Arel::Nodes::Case.new
+        values.each.with_index(1) do |value, order|
+          if value.is_a?(Array)
+            if value.include?(nil)
+              node.when(column.in(value.compact).or(column.eq(nil))).then(order)
+            else
+              node.when(column.in(value)).then(order)
+            end
+          else
+            node.when(column.eq(value)).then(order)
+          end
+        end
+
+        node = node.else(values.length + 1) unless filter
+        Arel::Nodes::Ascending.new(node)
+      end
+
       def ractor_connection_profile # :nodoc:
         {
           proxy_class: self.class.ractor_connection_proxy_class,

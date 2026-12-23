@@ -102,6 +102,14 @@ module ActiveRecord
           hints
         end
 
+        def build_order_for_value_position(arel_column, values, filter: true) # :nodoc:
+          if values.none? { |value| value.nil? || value.is_a?(Array) }
+            Arel::Nodes::NamedFunction.new("FIELD", [arel_column, *values.reverse]).desc
+          else
+            super
+          end
+        end
+
         def cli_args(config) # :nodoc:
           cli_arg_map.filter_map { |opt, arg| "#{arg}=#{config[opt]}" if config[opt] }
         end
