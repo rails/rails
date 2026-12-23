@@ -276,6 +276,10 @@ module ActiveRecord
             remote_dispatch(:build_truncate_statement, ...)
           end
 
+          def prepare_insert_returning?
+            true
+          end
+
           # SCHEMA STATEMENTS =======================================
 
           def data_source_sql(...)

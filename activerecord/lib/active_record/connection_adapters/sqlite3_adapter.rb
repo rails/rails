@@ -989,6 +989,10 @@ module ActiveRecord
           Arel::Visitors::SQLite.new(self)
         end
 
+        def prepare_insert_returning?
+          true
+        end
+
         def build_statement_pool
           StatementPool.new(self.class.type_cast_config_to_integer(@config[:statement_limit]))
         end
