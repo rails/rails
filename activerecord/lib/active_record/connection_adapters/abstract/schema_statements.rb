@@ -235,7 +235,7 @@ module ActiveRecord
       #   <tt>:id</tt> and <tt>:primary_key</tt> options are ignored. The block is
       #   still evaluated, allowing indexes to be defined on the generated table.
       # [<tt>:unlogged</tt>]
-      #   (PostgreSQL only) Set to true to create an `UNLOGGED` table, which is
+      #   (PostgreSQL only) Set to true to create an +UNLOGGED+ table, which is
       #   not written to the write-ahead log. This makes writes considerably
       #   faster, but the table is truncated after a crash or unclean shutdown
       #   and is not replicated to standby servers. Defaults to false.
