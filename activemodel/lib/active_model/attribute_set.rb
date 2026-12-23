@@ -227,7 +227,7 @@ module ActiveModel
     end
 
     def accessed
-      attributes.each_key.select { |name| self[name].has_been_read? }
+      attributes.each_key.select { |name| self[name].accessed? }
     end
 
     #: () { (ActiveModel::Attribute) -> ActiveModel::Attribute } -> ActiveModel::AttributeSet
@@ -665,11 +665,13 @@ module ActiveModel
       )
         if value_present
           casted = @casted_values.fetch(index, UNCAST)
-          casted = nil if UNCAST.equal?(casted)
+          accessed = !UNCAST.equal?(casted)
+          casted = nil unless accessed
           # Don't let the caller's lookup string become the serialized name.
           name = @ctx.name_at(index) || name_at(index) if @build_attributes_on_read
 
           attribute = Attribute.from_database(name, value, type_for(index), casted)
+          attribute.mark_as_accessed if accessed
           if @build_attributes_on_read
             # A competing read might have already returned this slot's value.
             @attributes[index] ||= attribute

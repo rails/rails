@@ -371,6 +371,15 @@ module ActiveModel
       assert_equal ["foo"], attributes.accessed
     end
 
+    test "#accessed returns attributes which have been read as nil" do
+      builder = AttributeSet::Builder.new({ "foo" => Type::Value.new, "bar" => Type::Value.new }, AttributeSet.new(IndexedRow::Mutable[{}]), ["foo", "bar"])
+      attributes = builder.build_from_indexed_row(builder.row_from_hash("foo" => nil, "bar" => nil))
+
+      assert_nil attributes.fetch_value("foo")
+
+      assert_equal ["foo"], attributes.accessed
+    end
+
     test "#map returns a new attribute set with the changes applied" do
       builder = AttributeSet::Builder.new({ "foo" => Type::Integer.new, "bar" => Type::Integer.new }, AttributeSet.new(IndexedRow::Mutable[{}]), ["foo", "bar"])
       attributes = builder.build_from_indexed_row(builder.row_from_hash("foo" => "1", "bar" => "2"))
