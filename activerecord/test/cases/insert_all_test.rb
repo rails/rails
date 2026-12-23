@@ -535,6 +535,20 @@ class InsertAllTest < ActiveRecord::TestCase
     assert_not_equal new_name, Book.find(1).name
   end
 
+  def test_upsert_all_only_updates_attributes_excepted_from_readonly
+    skip unless supports_insert_on_duplicate_update?
+
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "books"
+      attr_readonly except: :format
+    end
+    klass.upsert_all [{ id: 1, name: "Changed", format: "changed" }]
+
+    book = Book.find(1)
+    assert_not_equal "Changed", book.name
+    assert_equal "changed", book.format
+  end
+
   def test_upsert_all_does_not_update_primary_keys
     skip unless supports_insert_on_duplicate_update? && supports_insert_conflict_target?
 

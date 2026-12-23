@@ -920,8 +920,198 @@ class BasicsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_attr_readonly_except_makes_the_other_columns_readonly
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "developers"
+      attr_readonly except: [:salary, "firm_id"]
+    end
+
+    assert_equal klass.column_names - %w(salary firm_id updated_at updated_on), klass.readonly_attributes
+
+    developer = klass.create!(name: "cannot change this", salary: 1)
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { developer.name = "changed" }
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { developer[:name] = "changed" }
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { developer.update(name: "changed") }
+    assert_raises(ActiveRecord::ActiveRecordError) { developer.update_columns(name: "changed") }
+
+    developer.update!(salary: 2)
+    developer.reload
+    assert_equal "cannot change this", developer.name
+    assert_equal 2, developer.salary
+  end
+
+  def test_attr_readonly_except_keeps_timestamps_updating
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      attr_readonly except: :title
+    end
+
+    topic = klass.create!(title: "Hello", updated_at: 1.day.ago)
+
+    assert_changes -> { topic.reload.updated_at } do
+      topic.update!(title: "World")
+    end
+    assert_changes -> { topic.reload.updated_at } do
+      travel(1.minute) { topic.touch }
+    end
+  end
+
+  def test_attr_readonly_except_does_not_load_the_schema
+    klass = Class.new(ActiveRecord::Base) { self.table_name = "developers" }
+
+    assert_no_changes -> { klass.send(:schema_loaded?) }, from: false do
+      klass.attr_readonly except: :salary
+    end
+
+    assert_nothing_raised do
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "non_existent_table"
+        attr_readonly except: :salary
+      end
+    end
+  end
+
+  def test_attr_readonly_except_after_attribute_methods_were_generated
+    klass = Class.new(ActiveRecord::Base) { self.table_name = "developers" }
+    klass.define_attribute_methods
+    klass.attr_readonly except: :salary
+
+    developer = klass.create!(name: "cannot change this", salary: 1)
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { developer.name = "changed" }
+    assert_nothing_raised { developer.salary = 2 }
+  end
+
+  def test_attr_readonly_except_does_not_apply_to_attributes_without_a_column
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "developers"
+      attribute :nickname, :string
+      attr_readonly except: :salary
+    end
+
+    developer = klass.create!(name: "David", salary: 1)
+    assert_nothing_raised { developer.nickname = "DHH" }
+    assert_not_includes klass.readonly_attributes, "nickname"
+  end
+
+  def test_attr_readonly_except_in_abstract_class_descendant
+    parent = Class.new(ActiveRecord::Base) do
+      self.abstract_class = true
+      attr_readonly except: :salary
+    end
+    developer = Class.new(parent) { self.table_name = "developers" }.create!(name: "David", salary: 1)
+    customer = Class.new(parent) { self.table_name = "customers" }.create!(name: "David")
+
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { developer.name = "changed" }
+    assert_nothing_raised { developer.salary = 2 }
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { customer.name = "changed" }
+  end
+
+  def test_attr_readonly_except_declarations_add_up
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "developers"
+      attr_readonly except: [:salary, :name]
+    end
+    child = Class.new(parent) { attr_readonly except: [:salary, :firm_id] }
+    listed = Class.new(parent) { attr_readonly :name }
+
+    assert_not_includes parent.readonly_attributes, "name"
+    assert_includes child.readonly_attributes, "name"
+    assert_includes child.readonly_attributes, "firm_id"
+    assert_not_includes child.readonly_attributes, "salary"
+    assert_includes listed.readonly_attributes, "name"
+    assert_not_includes listed.readonly_attributes, "salary"
+  end
+
+  def test_attr_readonly_except_when_loading_an_association_with_unsaved_changes
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      self.inheritance_column = nil
+      attr_readonly except: :title
+    end
+    author_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+      has_many :posts, anonymous_class: post_class, foreign_key: :author_id
+    end
+
+    author = author_class.create!(name: "David")
+    post = author.posts.create!(title: "Hello", body: "there")
+    post.title = "changed"
+
+    assert_equal [post], author.posts.load_target
+    assert_equal "changed", post.title
+  end
+
+  def test_attr_readonly_except_makes_columns_added_later_readonly
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "developers"
+      self.ignored_columns = [:name]
+      attr_readonly except: :salary
+    end
+    assert_not_includes klass.readonly_attributes, "name"
+
+    klass.ignored_columns = []
+    assert_includes klass.readonly_attributes, "name"
+
+    developer = klass.create!(name: "David", salary: 1)
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { developer.name = "changed" }
+  end
+
+  class ReadonlyExceptCar < ActiveRecord::Base
+    self.table_name = "cars"
+    attr_readonly except: :name
+    has_many :bulbs, class_name: "BasicsTest::ReadonlyExceptBulb", foreign_key: :car_id, inverse_of: :car
+  end
+
+  class ReadonlyExceptBulb < ActiveRecord::Base
+    self.table_name = "bulbs"
+    belongs_to :car, class_name: "BasicsTest::ReadonlyExceptCar", counter_cache: :bulbs_count
+  end
+
+  def test_attr_readonly_except_keeps_counter_caches
+    car = ReadonlyExceptCar.create!(name: "Honda")
+
+    ReadonlyExceptBulb.create!(car: car)
+    assert_equal 1, car.bulbs_count
+    assert_equal 1, car.reload.bulbs_count
+
+    bulb = car.bulbs.create!
+    assert_equal 2, car.bulbs_count
+    assert_equal 2, car.reload.bulbs_count
+
+    bulb.destroy!
+    assert_equal 1, car.reload.bulbs_count
+  end
+
+  def test_attr_readonly_except_with_an_empty_list
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "developers"
+      attr_readonly except: []
+    end
+
+    developer = klass.create!(name: "David", salary: 1)
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { developer.salary = 2 }
+  end
+
+  def test_attr_readonly_except_when_configured_to_not_raise
+    with_raise_on_assign_to_attr_readonly_disabled do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "developers"
+        attr_readonly except: :salary
+      end
+
+      developer = klass.create!(name: "cannot change this", salary: 1)
+      developer.update!(name: "changed", salary: 2)
+      developer.reload
+      assert_equal "cannot change this", developer.name
+      assert_equal 2, developer.salary
+    end
+  end
+
   def test_readonly_attributes_are_ractor_safe
     assert_ractor_shareable ReadonlyAuthorPost._attr_readonly
+
+    klass = Class.new(ActiveRecord::Base) { attr_readonly except: [:title] }
+    assert_ractor_shareable klass._attr_readonly_except
   end
 
   def test_table_name_is_ractor_safe
