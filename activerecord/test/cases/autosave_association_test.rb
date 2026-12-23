@@ -230,9 +230,7 @@ class TestAutosaveAssociationsInGeneral < ActiveRecord::TestCase
     end
 
     def callbacks_for_model(model)
-      model.instance_variables.grep(/_callbacks$/).flat_map do |ivar|
-        model.instance_variable_get(ivar)
-      end
+      model.__callbacks.values.flat_map(&:to_a)
     end
 end
 
