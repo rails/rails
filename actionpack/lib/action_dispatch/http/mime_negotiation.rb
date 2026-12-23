@@ -21,6 +21,8 @@ module ActionDispatch
       end
 
       # The MIME type of the HTTP request, such as [Mime](:xml).
+      #
+      #: () -> Mime::Type?
       def content_mime_type
         fetch_header("action_dispatch.request.content_type") do |k|
           v = if (content_type = get_header("CONTENT_TYPE"))
@@ -155,6 +157,8 @@ module ActionDispatch
       #     request.variant.desktop?                # => false
       #     request.variant.any?(:phone, :desktop)  # => true
       #     request.variant.any?(:desktop, :watch)  # => false
+      #
+      #: () -> ActiveSupport::ArrayInquirer
       def variant
         @variant ||= ActiveSupport::ArrayInquirer.new
       end

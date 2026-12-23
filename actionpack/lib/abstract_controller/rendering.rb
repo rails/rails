@@ -57,6 +57,8 @@ module AbstractController
 
     # This method should return a hash with assigns. You can overwrite this
     # configuration per controller.
+    #
+    #: () -> Hash[String, top]
     def view_assigns
       variables = instance_variables - _protected_ivars
 

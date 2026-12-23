@@ -2,6 +2,8 @@
 
 module ActionPack
   # Returns the currently loaded version of Action Pack as a `Gem::Version`.
+  #
+  #: () -> Gem::Version
   def self.gem_version
     Gem::Version.new VERSION::STRING
   end

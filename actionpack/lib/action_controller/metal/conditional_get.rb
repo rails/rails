@@ -305,6 +305,8 @@ module ActionController
     # Sets an HTTP 1.1 `Cache-Control` header of `no-cache`. This means the resource
     # will be marked as stale, so clients must always revalidate.
     # Intermediate/browser caches may still store the asset.
+    #
+    #: () -> void
     def expires_now
       response.cache_control.replace(no_cache: true)
     end
@@ -329,6 +331,8 @@ module ActionController
 
     # Sets an HTTP 1.1 `Cache-Control` header of `no-store`. This means the resource
     # may not be stored in any cache.
+    #
+    #: () -> void
     def no_store
       response.cache_control.replace(no_store: true)
     end
@@ -353,6 +357,7 @@ module ActionController
     #       end
     #     end
     #
+    #: () -> void
     def must_understand
       response.cache_control[:must_understand] = true
       response.cache_control[:no_store] = true
