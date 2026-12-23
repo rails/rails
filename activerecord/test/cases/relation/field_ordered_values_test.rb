@@ -225,6 +225,22 @@ class FieldOrderedValuesTest < ActiveRecord::TestCase
     assert_equal(["ebook", "paperback", "digital", nil, "letter"], books.map(&:format))
   end
 
+  if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+    def test_in_order_of_uses_field
+      sql = Post.in_order_of(:id, [3, 4, 1]).to_sql
+
+      assert_match(/ORDER BY FIELD\(.+?, 1, 4, 3\) DESC/, sql)
+    end
+
+    def test_in_order_of_uses_case_for_nil_and_nested_values
+      nil_sql = Book.in_order_of(:format, ["ebook", nil, "paperback"]).to_sql
+      nested_sql = Post.in_order_of(:id, [3, [4, 1]]).to_sql
+
+      assert_match(/ORDER BY CASE/, nil_sql)
+      assert_match(/ORDER BY CASE/, nested_sql)
+    end
+  end
+
   if ActiveRecord::Base.lease_connection.supports_common_table_expressions?
     def test_in_order_of_with_column_from_cte
       Book.destroy_all
