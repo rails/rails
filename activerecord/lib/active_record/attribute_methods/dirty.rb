@@ -237,18 +237,33 @@ module ActiveRecord
             end
           end
 
+          # Those that changed were just restored, and the rest is touched.
+          @_changed_names = []
           changes_applied
           changes.each { |attr_name, value| _write_attribute(attr_name, value) }
 
           affected_rows
         ensure
-          @_touch_attr_names, @_skip_dirty_tracking = nil, nil
+          @_touch_attr_names, @_skip_dirty_tracking, @_changed_names = nil, nil, nil
         end
 
-        def _update_record(attribute_names = attribute_names_for_partial_updates)
-          affected_rows = super
+        def _update_record(attribute_names = (changed_names = attribute_names_for_partial_updates))
+          affected_rows = super(attribute_names)
+          @_changed_names = changed_names if partial_updates?
           changes_applied
           affected_rows
+        ensure
+          @_changed_names = nil
+        end
+
+        # No callback runs between asking which attributes changed and
+        # forgetting that they did, so an update or touch only asks once.
+        def forget_attribute_assignments
+          if @_changed_names && ActiveModel::LazyIndexedAttributeSet === @attributes
+            @attributes = @attributes.forgetting_assignments(@_changed_names)
+          else
+            super
+          end
         end
 
         def _create_record(attribute_names = attribute_names_for_partial_inserts)

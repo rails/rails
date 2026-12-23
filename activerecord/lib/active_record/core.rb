@@ -955,6 +955,7 @@ module ActiveRecord
         @mutations_from_database    = nil
         @_touch_attr_names          = nil
         @_skip_dirty_tracking       = nil
+        @_changed_names             = nil
         # Timestamp
         @_touch_record = nil
         # Associations: the cache is built on the first association access,

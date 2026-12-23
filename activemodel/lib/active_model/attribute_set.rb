@@ -529,10 +529,16 @@ module ActiveModel
 
     # Values still in the row have no assignment to forget, so the copy keeps
     # them there, without their casts. One that was changed in place needs an
-    # Attribute to hold its new value though.
-    #: () -> ActiveModel::LazyIndexedAttributeSet
-    def forgetting_assignments
-      any_changed_name?(assigned: false) { |name| self[name]; false }
+    # Attribute to hold its new value though. A caller that just asked for the
+    # +changed_names+ can pass them, so that the values aren't compared again.
+    #: (?Array[String]?) -> ActiveModel::LazyIndexedAttributeSet
+    def forgetting_assignments(changed_names = nil)
+      if changed_names
+        snapshot_row
+        changed_names.each { |name| self[name] }
+      else
+        any_changed_name?(assigned: false) { |name| self[name]; false }
+      end
       dup.transform_attributes!(&:forgetting_assignment)
     end
 

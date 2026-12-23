@@ -23,6 +23,86 @@ class TouchLaterTest < ActiveRecord::TestCase
     end
   end
 
+  def test_touch_later_skips_a_record_that_updated_its_timestamps_in_the_transaction
+    invoice = Invoice.create!
+    invoice.line_items.create!(amount: 1)
+    invoice.reload
+
+    invoice.balance = 10
+    invoice.line_items.to_a.first.amount = 2
+    queries = capture_sql { invoice.save! }
+
+    assert_equal 1, updates_of("invoices", queries)
+    assert_equal 1, updates_of("line_items", queries)
+    assert_not_predicate invoice, :changed?
+    assert_equal invoice.updated_at, invoice.reload.updated_at
+  end
+
+  def test_touch_later_touches_a_record_that_updated_its_timestamps_in_another_transaction
+    invoice = Invoice.create!
+    line_item = invoice.line_items.create!(amount: 1)
+    invoice.update!(balance: 10)
+
+    queries = capture_sql { line_item.update!(amount: 2) }
+
+    assert_equal 1, updates_of("invoices", queries)
+  end
+
+  def test_touch_later_touches_a_record_whose_savepoint_was_rolled_back
+    invoice = Invoice.create!
+    line_item = invoice.line_items.create!(amount: 1)
+
+    queries = capture_sql do
+      Invoice.transaction do
+        Invoice.transaction(requires_new: true) do
+          invoice.update!(balance: 10)
+          raise ActiveRecord::Rollback
+        end
+        line_item.update!(amount: 2)
+      end
+    end
+
+    assert_equal 2, updates_of("invoices", queries)
+    assert_equal invoice.updated_at, invoice.reload.updated_at
+  end
+
+  def test_touch_later_touches_a_record_that_was_saved_without_touching_it
+    invoice = Invoice.create!
+    line_item = invoice.line_items.create!(amount: 1)
+
+    queries = capture_sql do
+      Invoice.transaction do
+        invoice.balance = 10
+        invoice.save!(touch: false)
+        line_item.update!(amount: 2)
+      end
+    end
+
+    assert_equal 2, updates_of("invoices", queries)
+  end
+
+  def test_touch_later_with_names_touches_a_record_that_updated_its_timestamps_in_the_transaction
+    topic = Topic.create!
+
+    queries = capture_sql do
+      Topic.transaction do
+        topic.update!(title: "Changed")
+        topic.touch_later(:written_on)
+      end
+    end
+
+    assert_equal 2, updates_of("topics", queries)
+  end
+
+  def test_a_record_can_be_marshaled_in_the_transaction_it_was_updated_in
+    topic = Topic.create!
+
+    Topic.transaction do
+      topic.update!(title: "Changed")
+      assert_equal "Changed", Marshal.load(Marshal.dump(topic)).title
+    end
+  end
+
   def test_touch_later_dont_set_dirty_attributes
     invoice = Invoice.create!
     invoice.touch_later
@@ -288,6 +368,12 @@ class TouchLaterTest < ActiveRecord::TestCase
         @threads.each(&:join)
       end
   end
+
+  private
+    def updates_of(table, queries)
+      quoted_table = Regexp.escape(ActiveRecord::Base.lease_connection.quote_table_name(table))
+      queries.grep(/\AUPDATE #{quoted_table}/).size
+    end
 end
 
 class TouchLaterRactorTest < ActiveRecord::TestCase

@@ -9,8 +9,6 @@ module ActiveRecord
 
       included do
         class_attribute :encrypted_attributes
-
-        validate :cant_modify_encrypted_attributes_when_frozen, if: -> { has_encrypted_attributes? && ActiveRecord::Encryption.context.frozen_encryption? }
       end
 
       class_methods do
@@ -47,6 +45,7 @@ module ActiveRecord
         #   the attribute. Each entry of the list can contain the properties supported by #encrypts. Also, when deterministic
         #   encryption is used, they will be used to generate additional ciphertexts to check in the queries.
         def encrypts(*names, key_provider: nil, key: nil, deterministic: false, support_unencrypted_data: nil, downcase: false, ignore_case: false, previous: [], compress: true, compressor: nil, **context_properties)
+          validate :cant_modify_encrypted_attributes_when_frozen, prepend: true, if: -> { ActiveRecord::Encryption.context.frozen_encryption? } if encrypted_attributes.nil?
           self.encrypted_attributes ||= Set.new # not using :default because the instance would be shared across classes
 
           names.each do |name|

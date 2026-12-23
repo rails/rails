@@ -703,6 +703,38 @@ class DirtyTest < ActiveRecord::TestCase
     assert_equal "arrrr matey!", pirate.reload.catchphrase
   end
 
+  test "an update or touch compares a value that was only read once" do
+    checks = 0
+    type = Class.new(ActiveRecord::Type::Serialized) do
+      define_method(:changed_in_place?) { |*args| (checks += 1) && super(*args) }
+    end
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "topics"
+      self.inheritance_column = nil
+      attribute :content, type.new(ActiveRecord::Type::Text.new, ActiveRecord::Coders::JSON.new)
+    end
+    id = klass.create!(title: "a", content: { "a" => 1 }).id
+    topic = klass.find(id)
+    assert_equal({ "a" => 1 }, topic.content)
+
+    checks = 0
+    topic.touch
+    assert_equal 1, checks
+
+    topic.content["a"] = 2
+    topic.touch
+    assert_equal({ "content" => [{ "a" => 1 }, { "a" => 2 }] }, topic.changes)
+    topic.save!
+    assert_not_predicate topic, :changed?
+    assert_equal({ "a" => 2 }, topic.content)
+    assert_equal({ "a" => 2 }, klass.find(id).content)
+
+    topic.content["a"] = 3
+    topic.update!(title: "c")
+    assert_not_predicate topic, :changed?
+    assert_equal({ "a" => 3 }, klass.find(id).content)
+  end
+
   test "in place mutation for binary" do
     klass = Class.new(ActiveRecord::Base) do
       self.table_name = :binaries

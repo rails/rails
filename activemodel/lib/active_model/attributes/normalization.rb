@@ -10,8 +10,6 @@ module ActiveModel
         include ActiveModel::Validations::Callbacks
 
         class_attribute :normalized_attributes, default: Set.new.freeze
-
-        before_validation :normalize_changed_in_place_attributes
       end
 
       # Normalizes a specified attribute using its declared normalizations.
@@ -118,6 +116,8 @@ module ActiveModel
           decorate_accessors(names) do |name, cast_type|
             NormalizedValueType.new(cast_type: cast_type, normalizer: with, normalize_nil: apply_to_nil)
           end
+
+          before_validation :normalize_changed_in_place_attributes, prepend: true if normalized_attributes.empty?
 
           names = names.map(&:to_sym)
           ActiveSupport::ClassAttribute.update(self, :normalized_attributes) do |attributes|

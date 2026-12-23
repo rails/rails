@@ -1,3 +1,39 @@
+*   Only add the validation of `frozen_encryption` to models that call `encrypts`.
+
+    It still runs before the validations the model declared. One that was
+    declared with `prepend: true` before the first call to `encrypts` used to run
+    before it, and now runs after it.
+
+    *Ali Romman*
+
+*   Don't touch a record at the end of a transaction in which it was already
+    updated.
+
+    Saving a record together with children that touch it (`belongs_to touch:
+    true`) ran a second `UPDATE` of the record, although the first one had
+    already changed its timestamps.
+
+    ```ruby
+    invoice.update!(balance: 10, line_items_attributes: [{ id: 1, amount: 2 }])
+    # Before: UPDATE invoices (balance, updated_at), UPDATE line_items, UPDATE invoices (updated_at)
+    # After:  UPDATE invoices (balance, updated_at), UPDATE line_items
+    ```
+
+    The record keeps the timestamps of its own save, and its `after_touch`
+    callbacks don't run in this case. Records with optimistic locking are
+    still touched.
+
+    *Ali Romman*
+
+*   Look for changed attributes once when updating a record.
+
+    A mutable value that isn't written, such as a JSON document, and that is
+    changed in place while the `UPDATE` runs, for example by a subscriber of
+    `sql.active_record`, goes back to what was saved. It used to stay changed
+    without being marked as changed.
+
+    *Ali Romman*
+
 *   Allow creating individual unlogged tables on PostgreSQL.
 
     `create_table` now accepts an `unlogged:` option, so specific tables (such

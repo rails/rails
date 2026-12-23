@@ -36,6 +36,19 @@ class NormalizedAttributeTest < ActiveModel::TestCase
     assert_equal "Fly High", @aircraft.name
   end
 
+  test "normalizes a value changed in place before the validation callbacks declared earlier" do
+    names = []
+    aircraft = Class.new(Aircraft) do
+      before_validation { names << name.dup }
+      normalizes :name, with: -> name { name.titlecase }
+      normalizes :manufactured_at, with: -> time { time.noon }
+    end.new(name: "fly high")
+
+    aircraft.name << "ER"
+    aircraft.validate
+    assert_equal ["Fly High Er"], names
+  end
+
   test "normalizes value from assignment" do
     @aircraft.name = "fly HIGHER"
     assert_equal "Fly Higher", @aircraft.name

@@ -12,16 +12,18 @@ module ActiveRecord
     def touch_later(*names) # :nodoc:
       _raise_record_not_touched_error unless persisted?
 
-      @_defer_touch_attrs ||= timestamp_attributes_for_update_in_model
-      @_defer_touch_attrs |= names.map! do |name|
-        resolve_alias(name.to_s)
-      end unless names.empty?
+      unless names.empty? && !has_defer_touch_attrs? && updated_timestamps_in_current_transaction?
+        @_defer_touch_attrs ||= timestamp_attributes_for_update_in_model
+        @_defer_touch_attrs |= names.map! do |name|
+          resolve_alias(name.to_s)
+        end unless names.empty?
 
-      @_touch_time = current_time_from_proper_timezone
+        @_touch_time = current_time_from_proper_timezone
 
-      surreptitiously_touch @_defer_touch_attrs
-      add_to_transaction
-      @_new_record_before_last_commit ||= false
+        surreptitiously_touch @_defer_touch_attrs
+        add_to_transaction
+        @_new_record_before_last_commit ||= false
+      end
 
       # touch the parents as we are not calling the after_save callbacks
       self.class.reflect_on_all_associations.each do |r|
@@ -46,6 +48,25 @@ module ActiveRecord
     end
 
     private
+      def _update_row(attribute_names, attempted_action = "update")
+        timestamps = timestamp_attributes_for_update_in_model
+        updates_timestamps = !timestamps.empty? && !locking_enabled? &&
+          timestamps.all? { |name| attribute_names.include?(name) && will_save_change_to_attribute?(name) }
+
+        affected_rows = super
+
+        # Records are marshaled with this state, so it can't hold the transaction.
+        if @_start_transaction_state
+          @_start_transaction_state[:timestamps_updated_in] = (self.class.current_transaction.object_id if updates_timestamps)
+        end
+        affected_rows
+      end
+
+      def updated_timestamps_in_current_transaction?
+        (transaction_id = @_start_transaction_state&.dig(:timestamps_updated_in)) &&
+          transaction_id == self.class.current_transaction.object_id
+      end
+
       def surreptitiously_touch(attr_names)
         attr_names.each do |attr_name|
           _write_attribute(attr_name, @_touch_time)

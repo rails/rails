@@ -1,3 +1,12 @@
+*   Only add the callback that normalizes values changed in place to models that
+    call `normalizes`.
+
+    It still runs before the callbacks the model declared. One that was declared
+    with `prepend: true` before the first call to `normalizes` used to run before
+    it, and now runs after it.
+
+    *Ali Romman*
+
 *   Fix `has_json` and `has_delegated_json` attributes serializing their schema.
 
     Serializing a model with `as_json` or `to_json` wrapped these attributes in
