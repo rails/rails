@@ -229,5 +229,39 @@ module ActiveRecord
         end
       end
     end
+    def test_preventing_writes_stays_on_for_a_read_only_connection
+      @connection.insert("INSERT INTO subscribers(nick) VALUES ('138853948594')")
+
+      with_read_only_connection(@connection) do
+        assert_predicate @connection, :read_only?
+        assert_predicate @connection, :preventing_writes?
+
+        # A read-only connection has no other connection to fall back on, so
+        # asking to allow writes must not turn prevention off.
+        ActiveRecord::Base.while_preventing_writes(false) do
+          assert_predicate @connection, :preventing_writes?
+
+          assert_raises(ActiveRecord::ReadOnlyError) do
+            @connection.insert("INSERT INTO subscribers(nick) VALUES ('138853948595')")
+          end
+        end
+      end
+
+      assert_equal 1, @connection.select_value("SELECT COUNT(*) FROM subscribers")
+    end
+
+    def test_read_only_predicate_is_false_for_a_writable_connection
+      assert_not_predicate @connection, :read_only?
+    end
+
+    private
+      # Behaves like a connection the app declared read-only: a replica.
+      def with_read_only_connection(connection)
+        config = connection.instance_variable_get(:@config)
+        connection.instance_variable_set(:@config, config.merge(replica: true))
+        yield
+      ensure
+        connection.instance_variable_set(:@config, config)
+      end
   end
 end

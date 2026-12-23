@@ -119,14 +119,44 @@ module Rails
         def with_readonly_connection_for(connection_class, &block)
           if options[:database]
             with_explicit_database(options[:database], &block)
-          elsif reading_role_available?(connection_class)
-            connection_class.connected_to(role: :reading) do
-              connection_class.with_connection(&block)
-            end
+          elsif read_only_configuration(connection_class)
+            with_readonly_configuration(connection_class, &block)
           else
-            connection_class.while_preventing_writes do
-              connection_class.with_connection(&block)
+            raise <<~MESSAGE.squish
+              The query command only runs against a read-only connection, and no
+              read-only database configuration is available. Declare a replica
+              (`replica: true`), mark a configuration with `read_only: true`, or
+              pass --database with the name of one.
+            MESSAGE
+          end
+        end
+
+        # A configuration the app declares as read-only: a replica, or a
+        # configuration marked `read_only`. The query command connects to it
+        # itself instead of relying on the reading role, which is only defined
+        # when a model declares it with `connects_to`.
+        def read_only_configuration(connection_class)
+          connection_class.configurations.configs_for(env_name: ActiveRecord::ConnectionHandling::DEFAULT_ENV.call.to_s, include_hidden: true).find do |db_config|
+            db_config.replica? || db_config.configuration_hash[:read_only]
+          end
+        end
+
+        def with_readonly_configuration(connection_class, &block)
+          db_config = read_only_configuration(connection_class)
+          original = connection_class.connection_db_config
+
+          begin
+            connection_class.establish_connection(db_config)
+            connection = connection_class.lease_connection
+            unless connection.read_only?
+              raise <<~MESSAGE.squish
+                The query command only runs against a read-only connection, and
+                the `#{db_config.name}` connection is not one.
+              MESSAGE
             end
+            block.call(connection)
+          ensure
+            connection_class.establish_connection(original)
           end
         end
 
@@ -134,9 +164,15 @@ module Rails
           original = ActiveRecord::Base.connection_db_config
           begin
             ActiveRecord::Base.establish_connection(database.to_sym)
-            ActiveRecord::Base.while_preventing_writes do
-              yield ActiveRecord::Base.lease_connection
+            connection = ActiveRecord::Base.lease_connection
+            unless connection.read_only?
+              raise <<~MESSAGE.squish
+                The query command only runs against a read-only connection, and
+                the `#{database}` connection is not one. Give it `read_only: true`,
+                or declare it as a replica.
+              MESSAGE
             end
+            yield connection
           ensure
             ActiveRecord::Base.establish_connection(original)
           end

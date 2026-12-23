@@ -216,11 +216,44 @@ module ActiveRecord
       # scanning, so keywords and semicolons inside them are not mistaken
       # for SQL.
       def self.read_query?(sql, read_query_regexp) # :nodoc:
-        return false unless read_query_regexp.match?(sql)
+        statements = split_statements(sql)
 
-        stripped_sql = sql.gsub(DOLLAR_QUOTED_STRING, "").gsub(SQL_LITERAL_OR_COMMENT, "")
+        statement = statements.first
+        return false unless statement && read_query_regexp.match?(statement)
 
-        !stripped_sql.match?(/;\s*\S/) && !stripped_sql.match?(DATA_MODIFYING_STATEMENT)
+        # Hide literals and comments from the keyword scan below.
+        cleaned_statement = statement.gsub(DOLLAR_QUOTED_STRING, " ").gsub(SQL_LITERAL_OR_COMMENT, " ")
+
+        # A data-modifying CTE puts a write inside the statement while the
+        # outermost keyword is still a read: `WITH moved AS (DELETE ...) SELECT ...`.
+        return false if cleaned_statement.match?(DATA_MODIFYING_STATEMENT)
+
+        # Anything after the first statement is executed too.
+        statements.size == 1
+      end
+
+      # Splits +sql+ into the statements the database would execute, ignoring
+      # semicolons inside string literals, quoted identifiers and comments.
+      # Empty statements are dropped.
+      def self.split_statements(sql) # :nodoc:
+        placeholders = []
+        masked_sql = sql.gsub(DOLLAR_QUOTED_STRING, "")
+
+        # A printable placeholder: String#strip also removes NUL bytes, which
+        # would corrupt the placeholder of a leading comment.
+        masked_sql = masked_sql.gsub(SQL_LITERAL_OR_COMMENT) do |literal|
+          placeholders << literal
+          "\u0001#{placeholders.size - 1}\u0001"
+        end
+
+        masked_sql.split(";").filter_map do |statement|
+          statement = statement.lstrip
+          # Don't strip the end: a trailing newline ends a `--` comment, and
+          # removing it would swallow the rest of the statement.
+          next if statement.strip.empty?
+
+          statement.gsub(/\u0001(\d+)\u0001/) { placeholders[$1.to_i] }
+        end
       end
 
       def self.find_cmd(commands) # :nodoc:
@@ -428,10 +461,20 @@ module ActiveRecord
       # Returns true if the connection is a replica or returns
       # the value of `current_preventing_writes`.
       def preventing_writes?
-        return true if replica?
+        return true if read_only?
         return false if connection_descriptor.nil?
 
         connection_descriptor.current_preventing_writes
+      end
+
+      # Whether this connection is supposed to be read-only: a replica, or a
+      # connection configuration marked `read_only`.
+      #
+      # A read-only connection never turns write prevention off, not even
+      # inside `while_preventing_writes(false)`: it has no other connection to
+      # fall back on.
+      def read_only?
+        replica? || @config[:read_only] == true
       end
 
       def prepared_statements?
