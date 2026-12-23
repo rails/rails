@@ -997,6 +997,24 @@ class DirtyTest < ActiveRecord::TestCase
     end
   end
 
+  test "partial insert off with explicit nil for not null default function attribute" do
+    with_partial_writes Aircraft, false do
+      aircraft = Aircraft.create!(name: "Boeing", registered_at: nil)
+
+      assert_not_nil aircraft.reload.registered_at
+    end
+  end
+
+  test "partial insert off with dup of a record missing a not null default function attribute" do
+    with_partial_writes Aircraft, false do
+      aircraft = Aircraft.create!(name: "Boeing")
+      copy = Aircraft.select(:id, :name, :wheels_count).find(aircraft.id).dup
+      copy.save!
+
+      assert_not_nil copy.reload.registered_at
+    end
+  end
+
   test "partial insert off with unset nullable default function attribute" do
     with_partial_writes Aircraft, false do
       aircraft = Aircraft.create!(name: "Boeing9")
