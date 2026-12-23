@@ -1,3 +1,19 @@
+*   Serve untracked variants with the same content type and disposition rules as blobs.
+
+    With `config.active_storage.track_variants` disabled, `ActiveStorage::Variant#url`
+    passed the variant's content type and the requested disposition to the service
+    as they were, and the variant was uploaded with that content type. A variant
+    whose content type is in `config.active_storage.content_types_to_serve_as_binary`
+    is now uploaded and served as `config.active_storage.binary_content_type`, and
+    it is served as an attachment, as is a variant whose content type is not in
+    `config.active_storage.content_types_allowed_inline`. Tracked variants and
+    the proxy controller already did this.
+
+    Variants processed before this change are not processed again, and keep the
+    content type they were stored with.
+
+    *Gannon McGibbon*
+
 *   Give each parallel test worker its own directory for Disk services.
 
     When tests run in parallel processes, each worker uses a subdirectory of the

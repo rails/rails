@@ -104,7 +104,7 @@ class ActiveStorage::Variant
   # for a variant that points to the ActiveStorage::Representations::ProxyController or ActiveStorage::Representations::RedirectController,
   # which in turn will use this `url` method for its redirection.
   def url(expires_in: ActiveStorage.service_urls_expire_in, disposition: :inline)
-    service.url key, expires_in: expires_in, disposition: disposition, filename: filename, content_type: content_type
+    service.url key, expires_in: expires_in, disposition: forced_disposition_for_serving || disposition, filename: filename, content_type: content_type_for_serving
   end
 
   # Downloads the file associated with this variant. If no block is given, the entire file is read into memory and returned.
@@ -136,8 +136,16 @@ class ActiveStorage::Variant
     def process
       blob.open do |input|
         variation.transform(input, transformer: blob.transformer_class) do |output|
-          service.upload(key, output, content_type: content_type)
+          service.upload(key, output, **service_metadata)
         end
+      end
+    end
+
+    def service_metadata
+      if disposition = forced_disposition_for_serving
+        { content_type: content_type_for_serving, disposition: disposition, filename: filename }
+      else
+        { content_type: content_type }
       end
     end
 end
