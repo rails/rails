@@ -1,3 +1,24 @@
+*   Deprecate `ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables`.
+
+    To create unlogged tables, pass `unlogged: true` to `create_table` instead:
+
+    ```ruby
+    create_table :import_rows, unlogged: true do |t|
+      t.jsonb :payload
+    end
+    ```
+
+    Setting `create_unlogged_tables` now emits a deprecation warning, whatever
+    the value.
+
+    Applications that set it to `true` only to make tests faster can set
+    `synchronous_commit` to `off` through `variables` in the `test` environment
+    of `config/database.yml`. Use it only for the test database: if the
+    database server crashes, transactions that were reported as committed can
+    be lost.
+
+    *Yasuo Honda*
+
 *   Add the missing dirty tracking methods to store accessors.
 
     `store_accessor` now also generates `will_save_change_to_key?`,
