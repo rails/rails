@@ -227,6 +227,12 @@
 
     *Tobias Egli*
 
+*   Avoid validating and saving records twice in cyclic `autosave: true` associations.
+
+    Fixes #34964.
+
+    *Bindles*
+
 *   Fix the first query after a column is added or removed raising with `mysql2`
     prepared statements.
 
