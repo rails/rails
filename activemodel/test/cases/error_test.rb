@@ -34,6 +34,14 @@ class ErrorTest < ActiveModel::TestCase
     def self.i18n_scope
       :activemodel
     end
+
+    def self.lookup_ancestors
+      [self, Person]
+    end
+  end
+
+  def teardown
+    I18n.backend.reload!
   end
 
   def test_initialize
@@ -212,6 +220,41 @@ class ErrorTest < ActiveModel::TestCase
     I18n.backend.store_translations(:en, errors: { messages: { inadequate: "Inadequate %{attribute} found!" } })
     error = ActiveModel::Error.new(Person.new, :name, :inadequate)
     assert_equal "Inadequate name found!", error.message
+  end
+
+  test "message follows the lookup order as translations are added" do
+    error = ActiveModel::Error.new(Manager.new, :name, :too_long, count: 2, value: "Bob")
+    custom = ActiveModel::Error.new(Manager.new, :name, :too_long, count: 2, message: "is %{count} over")
+    assert_equal "is too long (maximum is 2 characters)", error.message
+
+    [
+      [{ messages: { too_long: "general %{count}" } }, "general 2"],
+      [{ attributes: { name: { too_long: "attribute %{value} %%" } } }, "attribute Bob %"],
+    ].each do |translations, expected|
+      I18n.backend.store_translations(:en, errors: translations)
+      assert_equal expected, error.message
+    end
+
+    [
+      [{ messages: { too_long: "scoped" } }, "scoped"],
+      [{ models: { "error_test/person": { too_long: { one: "one", other: "%{model} %{attribute}" } } } }, "Manager name"],
+      [{ models: { "error_test/manager": { too_long: "" } } }, ""],
+    ].each do |translations, expected|
+      I18n.backend.store_translations(:en, activemodel: { errors: translations })
+      assert_equal expected, error.message
+      assert_equal "is 2 over", custom.message
+    end
+
+    I18n.backend.store_translations(:en, activemodel: { errors: { models: { "error_test/manager": { attributes: { name: { too_long: "own" } } } } } })
+    assert_equal "own", error.message
+    assert_equal "own", custom.message
+  end
+
+  test "message is a new string" do
+    2.times do
+      error = ActiveModel::Error.new(Manager.new, :name, :too_long, count: 1)
+      assert_equal "is too long (maximum is 1 character)!", error.message << "!"
+    end
   end
 
   # full_message

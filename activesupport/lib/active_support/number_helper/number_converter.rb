@@ -4,7 +4,7 @@ require "bigdecimal"
 require "bigdecimal/util"
 require "active_support/core_ext/big_decimal/conversions"
 require "active_support/core_ext/hash/keys"
-require "active_support/i18n"
+require "active_support/direct_translations"
 require "active_support/core_ext/class/attribute"
 
 module ActiveSupport
@@ -135,11 +135,15 @@ module ActiveSupport
         @i18n_format_key ||= :"number.#{namespace}.format"
       end
 
+      def self.default_format_options # :nodoc:
+        @default_format_options ||= DEFAULTS[:format].merge(namespace ? DEFAULTS[namespace][:format] : {}).freeze
+      end
+
       def initialize(number, options, resolved: false)
         @number = number
         if resolved
           @opts = options
-          @options = namespace ? namespace_format_options.merge!(options) : options
+          @options = namespace ? add_namespace_format(options) : options
         else
           @opts = options.symbolize_keys
           @options = nil
@@ -165,48 +169,38 @@ module ActiveSupport
         # number.<namespace>.format, and the options given to the call. Built
         # into a single Hash; the translations are only read, never copied.
         def options
-          @options ||= begin
-            locale = opts[:locale]
-            options = DEFAULTS[:format].dup
-            options.merge!(DEFAULTS[namespace][:format]) if namespace
-            options.merge!(I18n.translate(:'number.format', locale: locale, default: EMPTY_FORMAT))
-            options.merge!(I18n.translate(self.class.i18n_format_key, locale: locale, default: EMPTY_FORMAT)) if namespace
-            options.merge!(opts)
-          end
+          @options ||= i18n_format_options(default_format_options).merge!(opts)
         end
 
-        def namespace_format_options
-          options = DEFAULTS[namespace][:format].dup
-          options.merge!(I18n.translate(self.class.i18n_format_key, locale: opts[:locale], default: EMPTY_FORMAT))
+        # Options that hold every key of the defaults only lack what else the
+        # locale has for this namespace, which is mostly nothing.
+        def add_namespace_format(options)
+          format = i18n_format(self.class.i18n_format_key)
+          format.all? { |key, _| options.key?(key) } ? options : format.merge(options)
         end
 
         def default_format_options
-          options = DEFAULTS[:format].dup
-          options.merge!(DEFAULTS[namespace][:format]) if namespace
+          self.class.default_format_options.dup
+        end
+
+        def i18n_format_options(options = {})
+          options.merge!(i18n_format(:"number.format"))
+          options.merge!(i18n_format(self.class.i18n_format_key)) if namespace
           options
         end
 
-        def i18n_format_options
-          locale = opts[:locale]
-          options = I18n.translate(:'number.format', locale: locale, default: {}).dup
-
-          if namespace
-            options.merge!(I18n.translate(self.class.i18n_format_key, locale: locale, default: {}))
-          end
-
-          options
+        def i18n_format(key)
+          @translations ||= DirectTranslations.table(opts[:locale]) || EMPTY_FORMAT
+          format = DirectTranslations.lookup(@translations, key)
+          Hash === format ? format : I18n.translate(key, locale: opts[:locale], default: EMPTY_FORMAT)
         end
 
         def translate_number_value_with_default(key, **i18n_options)
-          I18n.translate(key, default: default_value(key), scope: :number, **i18n_options)
+          DirectTranslations.translate(key, default: DirectTranslations.lookup(DEFAULTS, key), scope: :number, **i18n_options)
         end
 
         def translate_in_locale(key, **i18n_options)
           translate_number_value_with_default(key, locale: options[:locale], **i18n_options)
-        end
-
-        def default_value(key)
-          key.split(".").reduce(DEFAULTS) { |defaults, k| defaults[k.to_sym] }
         end
 
         def valid_bigdecimal

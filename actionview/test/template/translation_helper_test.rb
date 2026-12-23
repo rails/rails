@@ -447,6 +447,46 @@ class TranslationHelperTest < ActiveSupport::TestCase
     assert_equal({}, options)
   end
 
+  def test_translate_follows_later_translations
+    assert_equal "Foo", translate(:"translations.foo")
+
+    I18n.backend.store_translations(:en, translations: { foo: "Later %{name}" })
+    assert_equal "Later &lt;b&gt;", ERB::Util.html_escape(translate("translations.foo", name: "<b>"))
+    assert_equal "Later <b>", translate("translations.foo", name: "<b>")
+
+    I18n.backend.store_translations(:en, translations: { foo: :"translations.hello" })
+    assert_equal "<a>Hello World</a>", translate("translations.foo")
+
+    I18n.backend.store_translations(:de, translations: { foo: "Foo (de)" })
+    I18n.with_locale(:de) { assert_equal "Foo (de)", translate("translations.foo") }
+  end
+
+  def test_translate_returns_a_new_string
+    translate(:"translations.foo") << "!"
+    assert_equal "Foo", translate(:"translations.foo")
+  end
+
+  def test_localize_uses_the_names_and_formats_of_the_locale
+    time = Time.utc(2008, 7, 8, 12, 18, 38)
+    assert_equal "08 Jul 12:18", localize(time, format: :short)
+    assert_equal "2008-07-08", localize(time.to_date)
+
+    I18n.backend.store_translations(:de,
+      date: { abbr_day_names: %w(So Mo Di Mi Do Fr Sa), month_names: [nil, *Array.new(12) { |i| "Monat#{i + 1}" }] },
+      time: { am: "vorm.", pm: "nachm.", formats: { short: "%a %^a %B %p", proc: ->(*) { "%Y" } } }
+    )
+    I18n.with_locale(:de) do
+      assert_equal I18n.localize(time, format: :short), localize(time, format: :short)
+      assert_equal "Di DI Monat7", localize(time, format: :short)[0, 12]
+      assert_equal "2008", localize(time, format: :proc)
+    end
+  end
+
+  def test_localize_does_not_change_the_format
+    2.times { |i| assert_equal "0#{i + 1} Jul 00:00", localize(Time.utc(2008, 7, i + 1), format: :short) }
+    assert_equal "%d %b %H:%M", I18n.t("time.formats.short")
+  end
+
   def test_translate_caching_backend
     caching_backend = Class.new(I18n::Backend::Simple) do
       include I18n::Backend::Cache

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "active_support/direct_translations"
+
 module ActiveSupport
   module HtmlSafeTranslation # :nodoc:
     extend self
@@ -15,7 +17,7 @@ module ActiveSupport
           I18n.exception_handler.call(*args)
         end
 
-        translation = I18n.translate(key, **html_safe_options, exception_handler: exception_handler)
+        translation = DirectTranslations.translate(key, **html_safe_options, exception_handler: exception_handler)
 
         if exception
           translation
@@ -23,7 +25,7 @@ module ActiveSupport
           html_safe_translation(translation)
         end
       else
-        I18n.translate(key, **options)
+        DirectTranslations.translate(key, **options)
       end
     end
 

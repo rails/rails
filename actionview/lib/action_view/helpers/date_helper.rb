@@ -3,6 +3,7 @@
 require "date"
 require "action_view/helpers/tag_helper"
 require "active_support/core_ext/array/extract_options"
+require "active_support/direct_translations"
 require "active_support/core_ext/date/conversions"
 require "active_support/core_ext/hash/slice"
 require "active_support/core_ext/object/acts_like"
@@ -764,9 +765,9 @@ module ActionView
         # allocated an OptionMerger and merged a Hash for every lookup.
         def distance_translation(key, count, locale, scope)
           if count
-            I18n.t(key, count: count, locale: locale, scope: scope)
+            ActiveSupport::DirectTranslations.t(key, count: count, locale: locale, scope: scope)
           else
-            I18n.t(key, locale: locale, scope: scope)
+            ActiveSupport::DirectTranslations.t(key, locale: locale, scope: scope)
           end
         end
 

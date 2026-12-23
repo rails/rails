@@ -80,6 +80,43 @@ module ActiveSupport
       assert_equal("1.26 KB", number_to_human_size(1300, locale: "precision_only"))
     end
 
+    def test_stored_translations_are_used_by_later_calls
+      I18n.backend.store_translations "changing",
+        number: {
+          format: { separator: ",", delimiter: "." }, currency: { format: { format: "%n %u", unit: "A" } }, percentage: { format: { precision: 1 } },
+          precision: { format: { delimiter: "" } }, human: { format: { precision: 2 }, storage_units: { format: "%n %u", units: { kb: "KB" } } }
+        }
+
+      2.times { assert_equal("1.234,50 A", number_to_currency(1234.5, locale: "changing")) }
+      2.times { assert_equal("12,3%", number_to_percentage(12.345, locale: "changing")) }
+      2.times { assert_equal("1,2 KB", number_to_human_size(1234, locale: "changing")) }
+
+      I18n.backend.store_translations "changing", number: { currency: { format: { unit: "B" } } }
+      assert_equal("1.234,50 B", number_to_currency(1234.5, locale: "changing"))
+
+      I18n.backend.store_translations "changing", number: { format: { separator: "'" } }
+      assert_equal("1.234'50 B", number_to_currency(1234.5, locale: "changing"))
+      assert_equal("12'3%", number_to_percentage(12.345, locale: "changing"))
+
+      I18n.backend.store_translations "changing", number: { precision: { format: { round_mode: :up } } }
+      assert_equal("1.234'51 B", number_to_currency(1234.501, locale: "changing"))
+
+      I18n.backend.store_translations "changing", number: { human: { storage_units: { units: { kb: "kB" } } } }
+      assert_equal("1'3 kB", number_to_human_size(1234, locale: "changing"))
+
+      I18n.t("number.currency.format", locale: "changing")[:unit] = "C"
+      assert_equal("1.234'50 C", number_to_currency(1234.5, locale: "changing"))
+    end
+
+    def test_formatting_does_not_modify_the_translations
+      formats = -> { I18n.t("number", locale: "en").to_s }
+      before = formats.call
+      number_to_currency(1234.5, unit: "A", precision: 1)
+      number_to_human(1234.5, strip_insignificant_zeros: false)
+      assert_equal before, formats.call
+      assert_equal "$1,234.50", number_to_currency(1234.5)
+    end
+
     def test_locale_default_format_has_precedence_over_helper_defaults
       I18n.backend.store_translations "ts",
         number: { format: { separator: ";" } }

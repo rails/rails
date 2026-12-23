@@ -28,7 +28,7 @@ module ActiveSupport
       private
         def options
           @options ||= begin
-            defaults = default_format_options.merge(i18n_opts)
+            defaults = default_format_options.merge!(i18n_opts)
             # Override negative format if format options are given
             defaults[:negative_format] = "-#{opts[:format]}" if opts[:format]
             defaults.merge!(opts)

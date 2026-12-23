@@ -4,6 +4,7 @@ require "active_support/core_ext/hash/keys"
 require "active_support/core_ext/string/inflections"
 require "active_support/core_ext/object/to_param"
 require "active_support/core_ext/object/to_query"
+require "active_support/direct_translations"
 
 class Array
   # Converts the array to a comma-separated sentence where the last element is
@@ -71,7 +72,7 @@ class Array
       last_word_connector: ", and "
     }
     if options[:locale] != false && defined?(I18n)
-      i18n_connectors = I18n.translate(:'support.array', locale: options[:locale], default: {})
+      i18n_connectors = ActiveSupport::DirectTranslations.translate(:'support.array', locale: options[:locale], default: {})
       default_connectors.merge!(i18n_connectors)
     end
     options = default_connectors.merge!(options)

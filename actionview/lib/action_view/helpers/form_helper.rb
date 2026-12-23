@@ -7,6 +7,7 @@ require "action_view/helpers/active_model_helper"
 require "action_view/model_naming"
 require "action_view/record_identifier"
 require "active_support/code_generator"
+require "active_support/direct_translations"
 require "active_support/core_ext/hash/slice"
 require "active_support/core_ext/string/output_safety"
 require "active_support/core_ext/string/inflections"
@@ -3064,7 +3065,7 @@ module ActionView
           defaults << :"helpers.submit.#{key}"
           defaults << "#{key.name.humanize} #{model}"
 
-          I18n.t(defaults.shift, model: model, default: defaults)
+          ActiveSupport::DirectTranslations.t(defaults.shift, model: model, default: defaults)
         end
 
         def nested_attributes_association?(association_name)

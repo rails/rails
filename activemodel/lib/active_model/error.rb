@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "active_support/core_ext/string/filters"
+require "active_support/direct_translations"
 require "active_support/inspect_backport"
 
 module ActiveModel
@@ -61,7 +62,7 @@ module ActiveModel
         base: base,
       })
 
-      I18n.t(defaults.shift,
+      ActiveSupport::DirectTranslations.t(defaults.shift,
         default:  defaults,
         attribute: attr_name,
         message:   message)
@@ -93,10 +94,8 @@ module ActiveModel
 
         unless options[:message]
           [defaults.drop(1), [:"errors.attributes.#{attribute}.#{type}", :"errors.messages.#{type}"]].each do |other_keys|
-            catch(:exception) do
-              translation = I18n.translate(defaults.first, **options, default: other_keys, throw: true)
-              return translation unless translation.nil?
-            end
+            translation = ActiveSupport::DirectTranslations.translate(defaults.first, **options, default: other_keys << Translation::MISSING_TRANSLATION)
+            return translation unless translation.nil? || translation == Translation::MISSING_TRANSLATION
           end
         end
       else
@@ -110,7 +109,7 @@ module ActiveModel
       defaults = options.delete(:message) if options[:message]
       options[:default] = defaults
 
-      I18n.translate(key, **options)
+      ActiveSupport::DirectTranslations.translate(key, **options)
     end
 
     #: (top, Symbol, ?(Symbol | String)?, **untyped) -> void

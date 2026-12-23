@@ -43,6 +43,7 @@ module ActiveSupport
     def self.eager_load! # :nodoc:
       super
       NumberConverter.subclasses.each(&:i18n_format_key)
+      NumberConverter.subclasses.each(&:default_format_options)
     end
 
     extend self

@@ -149,6 +149,34 @@ class ActiveModelI18nTests < ActiveModel::TestCase
     assert_equal({ default: "person model" }, options)
   end
 
+  def test_human_attribute_name_follows_later_translations
+    assert_equal "Name", Person.human_attribute_name("name")
+    assert_equal "Given", Person.human_attribute_name("name", default: "Given")
+
+    I18n.backend.store_translations "en", attributes: { name: "Common name" }
+    assert_equal "Common name", Child.human_attribute_name("name")
+
+    I18n.backend.store_translations "en", activemodel: { attributes: { person: { name: { one: "One name", other: "Names" } } } }
+    assert_equal "One name", Child.human_attribute_name("name")
+
+    I18n.backend.store_translations "en", activemodel: { attributes: { child: { name: :"attributes.name" } } }
+    assert_equal "Common name", Child.human_attribute_name("name")
+    assert_equal "One name", Person.human_attribute_name("name")
+
+    I18n.backend.store_translations "de", activemodel: { attributes: { person: { name: "Name (de)" } } }
+    I18n.with_locale(:de) { assert_equal "Name (de)", Child.human_attribute_name("name") }
+  end
+
+  def test_human_model_name_follows_later_translations
+    assert_equal "Person", Person.model_name.human
+    I18n.backend.store_translations "en", activemodel: { models: { person: "Human" } }
+    assert_equal "Human", Person.model_name.human
+    assert_equal "Human", Child.model_name.human
+    I18n.backend.store_translations "en", activemodel: { models: { child: { one: "Kid", other: "Kids" } } }
+    assert_equal "Kid", Child.model_name.human
+    assert_equal "Kids", Child.model_name.human(count: 2)
+  end
+
   def test_human_attribute_name_does_not_modify_options
     options = { default: "Cool gender" }
     Person.human_attribute_name("gender", options)

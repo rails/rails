@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "action_view/helpers/tag_helper"
+require "active_support/direct_translations"
 require "active_support/html_safe_translation"
 
 module ActionView
@@ -127,7 +128,7 @@ module ActionView
       # See https://www.rubydoc.info/gems/i18n/I18n/Backend/Base:localize
       # for more information.
       def localize(object, **options)
-        I18n.localize(object, **options)
+        ActiveSupport::DirectTranslations.localize(object, **options)
       end
       alias :l :localize
 

@@ -3,6 +3,7 @@
 require "active_support/core_ext/hash/except"
 require "active_support/core_ext/module/introspection"
 require "active_support/core_ext/module/redefine_method"
+require "active_support/direct_translations"
 
 module ActiveModel
   class Name
@@ -222,7 +223,7 @@ module ActiveModel
       defaults << options[:default] if options[:default]
       defaults << MISSING_TRANSLATION
 
-      translation = I18n.translate(key, scope: i18n_scope, count: 1, **options, default: defaults)
+      translation = ActiveSupport::DirectTranslations.translate(key, scope: i18n_scope, count: 1, **options, default: defaults)
       translation = @human if translation == MISSING_TRANSLATION
       translation
     end
