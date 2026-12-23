@@ -280,6 +280,7 @@ module ActiveModel
       # Person._validate_callbacks.empty?  # => true
       # ```
       #
+      #: () -> void
       def clear_validators!
         reset_callbacks(:validate)
         _validators.clear

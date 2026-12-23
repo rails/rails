@@ -96,6 +96,8 @@ module ActiveSupport
       end
 
       # Flush all log_subscribers' logger.
+      #
+      #: () -> void
       def flush_all!
         logger.flush if @supports_flush
       end

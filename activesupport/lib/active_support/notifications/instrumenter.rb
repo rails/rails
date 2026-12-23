@@ -203,6 +203,8 @@ module ActiveSupport
 
       # Returns the number of allocations made between the call to #start! and
       # the call to #finish!.
+      #
+      #: () -> Integer
       def allocations
         @allocation_count_finish - @allocation_count_start
       end

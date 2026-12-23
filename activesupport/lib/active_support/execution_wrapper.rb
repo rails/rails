@@ -157,6 +157,8 @@ module ActiveSupport
     # exactly once on the result of any call to `run!`.
     #
     # Where possible, prefer `wrap`.
+    #
+    #: () -> void
     def complete!
       complete
     ensure

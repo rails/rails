@@ -182,6 +182,8 @@ module ActiveSupport
     end
 
     # Sets the log level to `Logger::DEBUG` for the whole broadcast.
+    #
+    #: () -> void
     def debug!
       @broadcasts.each(&:debug!)
     end
@@ -195,6 +197,8 @@ module ActiveSupport
     end
 
     # Sets the log level to `Logger::INFO` for the whole broadcast.
+    #
+    #: () -> void
     def info!
       @broadcasts.each(&:info!)
     end
@@ -208,6 +212,8 @@ module ActiveSupport
     end
 
     # Sets the log level to `Logger::WARN` for the whole broadcast.
+    #
+    #: () -> void
     def warn!
       @broadcasts.each(&:warn!)
     end
@@ -221,6 +227,8 @@ module ActiveSupport
     end
 
     # Sets the log level to `Logger::ERROR` for the whole broadcast.
+    #
+    #: () -> void
     def error!
       @broadcasts.each(&:error!)
     end
@@ -234,6 +242,8 @@ module ActiveSupport
     end
 
     # Sets the log level to `Logger::FATAL` for the whole broadcast.
+    #
+    #: () -> void
     def fatal!
       @broadcasts.each(&:fatal!)
     end

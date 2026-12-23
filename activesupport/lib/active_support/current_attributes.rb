@@ -99,6 +99,8 @@ module ActiveSupport
 
     class << self
       # Returns singleton instance for this class in this thread. If none exists, one is created.
+      #
+      #: () -> instance
       def instance
         current_instances[current_instances_key] ||= new
       end
@@ -239,6 +241,8 @@ module ActiveSupport
     end
 
     # Reset all attributes. Should be called before and after actions, when used as a per-request singleton.
+    #
+    #: () -> void
     def reset
       run_callbacks :reset do
         self.attributes = resolve_defaults

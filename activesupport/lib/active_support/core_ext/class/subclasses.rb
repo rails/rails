@@ -20,6 +20,8 @@ class Class
   # ```
   #
   # The order in which classes are returned is unspecified.
+  #
+  #: () -> Array[Class]
   def descendants
     subclasses.concat(subclasses.flat_map(&:descendants))
   end

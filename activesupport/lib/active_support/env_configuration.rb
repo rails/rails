@@ -71,6 +71,8 @@ module ActiveSupport
     end
 
     # Reload the cached ENV values in case any of them changed or new ones were added during runtime.
+    #
+    #: () -> void
     def reload
       @envs = ENV.to_h
     end
@@ -88,6 +90,7 @@ module ActiveSupport
     # # => [:db_host, :database_port, ...]
     # ```
     #
+    #: () -> Array[Symbol]
     def keys
       @envs.keys.map { |k| k.downcase.to_sym }
     end

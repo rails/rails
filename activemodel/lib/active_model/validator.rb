@@ -189,6 +189,8 @@ module ActiveModel
     # Hook method that gets called by the initializer allowing verification
     # that the arguments supplied are valid. You could for example raise an
     # `ArgumentError` when invalid options are supplied.
+    #
+    #: () -> void
     def check_validity!
     end
 

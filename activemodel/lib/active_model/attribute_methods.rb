@@ -391,6 +391,8 @@ module ActiveModel
       # person.name_short? # => NoMethodError
       # person.first_name  # => NoMethodError
       # ```
+      #
+      #: () -> void
       def undefine_attribute_methods
         @generated_attribute_methods&.module_eval do
           undef_method(*instance_methods)
