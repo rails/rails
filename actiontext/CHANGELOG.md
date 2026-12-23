@@ -7,6 +7,17 @@
 
     *Roman Basinschi*
 
+*   Show previews of videos, PDFs, and images like HEIC when editing rich text.
+
+    Trix displayed these attachments as broken images, because it used the URL
+    of the original file as the image. Editors now receive the URL of an image
+    representation in the `preview-url` attribute of the attachment. It's only
+    used for editing, the stored content keeps the URL of the original file.
+
+    Fixes #38027.
+
+    *Abhay Nikam*, *Rafael Mendonça França*
+
 *   Focus the rich-text area after filling it in with `fill_in_rich_textarea`.
 
     *Sean Doyle*

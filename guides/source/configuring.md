@@ -2013,18 +2013,42 @@ up performance but adds a risk of data loss if the database crashes. It is
 highly recommended that you do not enable this in a production environment.
 Defaults to `false` in all environments.
 
-To enable this for tests:
+This setting is deprecated and will be removed in Rails 8.3. Setting it emits a
+deprecation warning, whatever the value.
+
+To create unlogged tables, pass `unlogged: true` to `create_table` instead:
 
 ```ruby
-# config/environments/test.rb
-
-ActiveSupport.on_load(:active_record_postgresqladapter) do
-  self.create_unlogged_tables = true
+create_table :import_rows, unlogged: true do |t|
+  t.jsonb :payload
 end
 ```
 
-Individual tables can be created as unlogged regardless of this setting by
-passing `unlogged: true` to `create_table`.
+If you set it to `true` only to make tests faster, you can set
+`synchronous_commit` to `off` in the `test` environment of `config/database.yml`.
+Set it only on PostgreSQL databases:
+
+```yaml
+# config/database.yml
+
+test:
+  <<: *default
+  database: my_app_test
+  variables:
+    synchronous_commit: "off"
+```
+
+Use this only for the test database. With `synchronous_commit` set to `off`,
+transactions that were reported as committed can be lost if the database server
+crashes. Never set it in production or in any environment whose data you need
+to keep.
+
+Tables already created as unlogged stay unlogged after you stop setting
+`create_unlogged_tables`. Recreate the test databases, including those for
+parallel testing such as `my_app_test_0`, which `bin/rails db:test:prepare`
+doesn't recreate. Recreate them before running migrations or dumping the schema
+in the test environment. Otherwise `unlogged: true` is written to
+`db/schema.rb` for those tables.
 
 #### `ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.datetime_type`
 

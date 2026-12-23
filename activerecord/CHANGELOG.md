@@ -7,6 +7,44 @@
 
     *Roman Basinschi*
 
+*   Fix batching over a loaded relation when `cursor:` has an aliased attribute.
+
+    The alias was left out when the loaded records were filtered and sorted, so
+    `start:` and `finish:` were compared with the wrong columns.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      alias_attribute :rank, :position
+    end
+
+    Post.all.load.find_each(cursor: [:rank, :id], start: [3, 1]) { |post| post.publish }
+    # Before: compared `id` with 3, and visited the posts by id.
+    # After: starts at position 3, and visits the posts by position and id.
+    ```
+
+    *Rafael Mendonça França*, *Ali Romman*
+
+*   Deprecate `ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables`.
+
+    To create unlogged tables, pass `unlogged: true` to `create_table` instead:
+
+    ```ruby
+    create_table :import_rows, unlogged: true do |t|
+      t.jsonb :payload
+    end
+    ```
+
+    Setting `create_unlogged_tables` now emits a deprecation warning, whatever
+    the value.
+
+    Applications that set it to `true` only to make tests faster can set
+    `synchronous_commit` to `off` through `variables` in the `test` environment
+    of `config/database.yml`. Use it only for the test database: if the
+    database server crashes, transactions that were reported as committed can
+    be lost.
+
+    *Yasuo Honda*
+
 *   Add the missing dirty tracking methods to store accessors.
 
     `store_accessor` now also generates `will_save_change_to_key?`,

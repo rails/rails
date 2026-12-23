@@ -19,6 +19,9 @@ module ActionController # :nodoc:
       # versions specified. This means that all other browsers, as well as agents that
       # aren't reporting a user-agent header, will be allowed access.
       #
+      # User agents that identify themselves as bots are also allowed access, even when
+      # they report a browser version below the minimum.
+      #
       # A browser that's blocked will by default be served the file in
       # public/406-unsupported-browser.html with an HTTP status code of "406 Not
       # Acceptable".
@@ -116,8 +119,9 @@ module ActionController # :nodoc:
             minimum_browser_version_for_browser != nil
           end
 
+          # UserAgent looks for "bot" only in the comments and in one of the products.
           def bot?
-            parsed_user_agent.bot?
+            parsed_user_agent.bot? || parsed_user_agent.any? { |agent| agent.product.match?(/bot\z/i) }
           end
 
           def version_below_minimum_required?
