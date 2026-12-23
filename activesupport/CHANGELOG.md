@@ -1,3 +1,13 @@
+*   Make `Class#descendants` faster on Ruby 4.1+ by using the native `Module#descendants`.
+
+    It is about 5 to 7 times faster for classes with 10 to 100 descendants, and
+    allocates a single array instead of several per class.
+
+    Overriding `subclasses` or `descendants` in a class no longer changes the
+    `descendants` of its ancestors.
+
+    *Yasuo Honda*
+
 *   Remove deprecated `ActiveSupport::Concurrency::LoadInterlockAwareMonitor`.
 
     *Rafael Mendonça França*
