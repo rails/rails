@@ -134,6 +134,97 @@ module AbstractController
         end
       end
 
+      def test_proc_default_translation_as_unsafe_html
+        translation = @controller.t("missing", default: proc { "<tag>" })
+        assert_equal "<tag>", translation
+        assert_false translation.html_safe?
+      end
+
+      def test_proc_default_translation_as_safe_html
+        [
+          proc { "<tag>" },
+          ->(_object, **) { "<tag>" },
+          [:also_missing, proc { "<tag>" }],
+        ].each do |default|
+          translation = @controller.t("missing_html", default: default)
+          assert_equal "&lt;tag&gt;", translation
+          assert_true translation.html_safe?
+        end
+      end
+
+      def test_proc_default_translation_does_not_escape_safe_html
+        translation = @controller.t("missing_html", default: proc { "<b>bold</b>".html_safe })
+        assert_equal "<b>bold</b>", translation
+        assert_true translation.html_safe?
+      end
+
+      def test_proc_default_translation_returning_a_key_as_safe_html
+        @controller.stub :action_name, :index do
+          translation = @controller.t("missing_html", default: proc { :"abstract_controller.testing.translation.index.hello_html" })
+          assert_equal "<a>Hello World</a>", translation
+          assert_true translation.html_safe?
+        end
+      end
+
+      def test_proc_default_translation_with_interpolation_as_safe_html
+        translation = @controller.t("missing_html", word: "<World>", default: ->(_object, **options) { "<b>#{options[:word]}</b> %{word}" })
+        assert_equal "&lt;b&gt;&lt;World&gt;&lt;/b&gt; &lt;World&gt;", translation
+        assert_true translation.html_safe?
+      end
+
+      def test_proc_default_translation_returning_an_array_as_safe_html
+        translation = @controller.t("missing_html", default: proc { ["<one>", "<two>"] })
+        assert_equal ["&lt;one&gt;", "&lt;two&gt;"], translation
+        assert translation.all?(&:html_safe?)
+      end
+
+      def test_enumerable_default_translation_as_safe_html
+        [Set["<tag>"], [Set["<tag>"]], [["<tag>"]], proc { Set["<tag>"] }].each do |default|
+          # I18n::Backend::Fallbacks unwraps nested defaults.
+          translation = Array(@controller.t("missing_html", default: default))
+          assert_equal ["&lt;tag&gt;"], translation
+          assert translation.all?(&:html_safe?)
+        end
+      end
+
+      def test_proc_default_translation_using_the_object_as_safe_html
+        translation = @controller.t("missing_html", object: "<tag>", default: ->(object, **) { object })
+        assert_equal "&lt;tag&gt;", translation
+        assert_true translation.html_safe?
+      end
+
+      def test_missing_default_translation_key_as_safe_html
+        translation = @controller.t("missing_html", default: :also_missing)
+        assert_includes translation, "en.missing_html"
+        assert_includes translation, "en.also_missing"
+      end
+
+      def test_proc_default_translation_does_not_escape_entities_twice
+        translation = @controller.t("missing_html", default: proc { "<tag> &amp; &" })
+        assert_equal "&lt;tag&gt; &amp; &amp;", translation
+        assert_true translation.html_safe?
+      end
+
+      def test_pluralized_default_translation_as_safe_html
+        default = { one: "<one>", other: "<other>" }
+
+        [default, [default], proc { default }].each do |value|
+          { 1 => "&lt;one&gt;", 2 => "&lt;other&gt;" }.each do |count, expected|
+            translation = @controller.t("missing_html", count: count, default: value)
+            assert_equal expected, translation
+            assert_true translation.html_safe?
+          end
+        end
+      end
+
+      def test_pluralized_default_translation_with_relative_key_as_safe_html
+        @controller.stub :action_name, :index do
+          translation = @controller.t(".missing_html", count: 1, default: { one: "<one>", other: "<other>" })
+          assert_equal "&lt;one&gt;", translation
+          assert_true translation.html_safe?
+        end
+      end
+
       def test_default_translation_with_raise_as_unsafe_html
         @controller.stub :action_name, :index do
           translation = @controller.t(".twoz", raise: true, default: ["<tag>"])
