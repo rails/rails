@@ -108,6 +108,9 @@ Please refer to the [Changelog][action-view] for detailed changes.
 
 ### Deprecations
 
+*   Deprecate `render` calls with `:renderable` objects that respond to
+    `#render_in` without accepting keyword arguments.
+
 ### Notable changes
 
 *   Add ability to pass a block when rendering a collection. The block is executed
