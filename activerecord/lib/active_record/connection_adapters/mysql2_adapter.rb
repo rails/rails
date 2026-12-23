@@ -17,6 +17,7 @@ module ActiveRecord
       ER_UNKNOWN_STMT_HANDLER   = 1243
       ER_CONN_HOST_ERROR        = 2003
       ER_UNKNOWN_HOST_ERROR     = 2005
+      CR_NEW_STMT_METADATA      = 2057
 
       ADAPTER_NAME = "Mysql2"
 
