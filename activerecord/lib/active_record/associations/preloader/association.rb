@@ -7,21 +7,26 @@ module ActiveRecord
     class Preloader
       class Association # :nodoc:
         class LoaderQuery
-          attr_reader :scope, :destination_key_name, :limits_per_record
+          attr_reader :scope, :destination_key_name, :limits_per_record, :owner_chain
 
           # `nil` where nothing asked for the limit to be applied per record,
           # `false` where something did but these keys are a chain's middle ones.
-          def initialize(scope, destination_key_name, limits_per_record = nil)
+          def initialize(scope, destination_key_name, limits_per_record = nil, owner_chain = nil)
             @scope = scope
             @destination_key_name = destination_key_name
             # A scope with no limit runs the same either way, so this must not
             # keep two such queries from being run as one.
-            @limits_per_record = limits_per_record if scope.limit_value || scope.offset_value
+            if scope.limit_value || scope.offset_value
+              @limits_per_record = limits_per_record
+              @owner_chain = owner_chain
+            end
           end
 
           def eql?(other)
             destination_key_name == other.destination_key_name &&
               limits_per_record == other.limits_per_record &&
+              # Correlated to owners of its own, which another query's are not.
+              owner_chain.equal?(other.owner_chain) &&
               # Not one of the scope's values, though the SQL depends on it.
               scope.skip_limits_per_record_value == other.scope.skip_limits_per_record_value &&
               scope.table_name == other.scope.table_name &&
@@ -30,8 +35,8 @@ module ActiveRecord
           end
 
           def hash
-            [destination_key_name, limits_per_record, scope.skip_limits_per_record_value, scope.model.table_name,
-             scope.model.connection_specification_name, scope.values_for_queries].hash
+            [destination_key_name, limits_per_record, owner_chain, scope.skip_limits_per_record_value,
+             scope.model.table_name, scope.model.connection_specification_name, scope.values_for_queries].hash
           end
 
           def records_for(loaders)
@@ -133,18 +138,23 @@ module ActiveRecord
             def partition_by_lateral(connection, relation, keys)
               model = relation.model
               table = model.arel_table
-              key_names = Array(destination_key_name).map(&:to_s)
+              chain = owner_chain
+              # A chain's keys are its owners', read as the last link reads them.
+              key_model = chain ? chain.cast_model : model
+              key_names = chain ? chain.key_names : Array(destination_key_name).map(&:to_s)
+              cast_names = chain ? chain.cast_names : key_names
+              keys = chain.keys if chain
               # A name of the keys' own: the scope names every other table here.
-              owners = Arel::Table.new(name: "__preload_owners")
+              owners = Arel::Table.new(name: "__preload_owners", type_caster: chain&.model&.type_caster)
 
               # The keys travel as binds, so batches of a size share a prepared
               # statement. An integer goes as the widest of those types: a key
               # its column has no room for matches no row rather than raising.
-              types = key_names.map do |name|
-                type = model.type_for_attribute(name)
+              types = cast_names.map do |name|
+                type = key_model.type_for_attribute(name)
                 type.type == :integer ? ActiveModel::Type::BigInteger.new : type
               end
-              composite_key = destination_key_name.is_a?(Array)
+              composite_key = chain ? key_names.size > 1 : destination_key_name.is_a?(Array)
               attributes = keys.map do |values|
                 # One column is one value, which `Array()` might take apart.
                 values = [values] unless composite_key
@@ -154,21 +164,25 @@ module ActiveRecord
               end
 
               owner_keys = Arel::Nodes::ValuesTable.new(
-                owners.name, key_names, values_table_rows(connection, model, key_names, attributes)
+                owners.name, key_names, values_table_rows(connection, key_model, cast_names, attributes)
               )
-
-              # A type that compares through an expression correlates through it.
-              correlations = key_names.each_with_index.map do |name, i|
-                attribute = table[name]
-                next attribute.eq(owners[name]) unless Type::QueryPredicates.type?(types[i])
-
-                attribute = PredicateBuilder::ComparisonAttribute.new(attribute, types[i])
-                attribute.eq(attribute.comparison_expression(owners[name]))
-              end
 
               # Correlate on `scope`: `unscope`ing the `IN` filter off the
               # filtered relation takes its own key conditions with it.
-              inner = scope.where(correlations.inject(:and))
+              if chain
+                inner = chain.correlate(scope, owners)
+              else
+                # A type that compares through an expression correlates through it.
+                correlations = key_names.each_with_index.map do |name, i|
+                  attribute = table[name]
+                  next attribute.eq(owners[name]) unless Type::QueryPredicates.type?(types[i])
+
+                  attribute = PredicateBuilder::ComparisonAttribute.new(attribute, types[i])
+                  attribute.eq(attribute.comparison_expression(owners[name]))
+                end
+
+                inner = scope.where(correlations.inject(:and))
+              end
 
               join = Arel::Nodes::CrossJoin.new(
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(inner.arel.ast), table.name)
@@ -271,6 +285,85 @@ module ActiveRecord
             end
         end
 
+        # The keys of a through association's query are the records in between,
+        # so its subquery is correlated to the owners at the end of the chain.
+        class OwnerChain # :nodoc:
+          attr_reader :model
+
+          def initialize(reflection, owners)
+            @reflection = reflection
+            @owners = owners
+            @model = owners.first.class
+          end
+
+          # The owners' columns the chain's last link matches, which name the
+          # table of keys, and its own, whose types they travel as.
+          def key_names
+            matches.map(&:first)
+          end
+
+          def cast_names
+            matches.map(&:last)
+          end
+
+          def cast_model
+            chain.last.klass
+          end
+
+          def keys
+            @keys ||= @owners.filter_map { |owner|
+              values = key_names.map { |name| owner.read_attr(name) }
+              next if values.any?(&:nil?)
+
+              values.size == 1 ? values.first : values
+            }.uniq
+          end
+
+          # Join the links the chain reads through, the last of them correlated
+          # to the table of keys, so that the limit picks for the owners.
+          def correlate(relation, owners_table)
+            # A table a chain reads through twice takes an alias, as it does
+            # for loading the association.
+            tracker = relation.alias_tracker
+            tables = chain.each_with_index.map do |link, index|
+              next link.klass.arel_table if index.zero?
+
+              tracker.aliased_table_for(link.klass.arel_table) { link.alias_candidate(@reflection.name) }
+            end
+
+            chain.first.association_route_for_join(chain[1].klass).each_match do |origin, destination|
+              relation = relation.where(tables.first[destination].eq(tables[1][origin]))
+            end
+
+            # From the owners inwards: a link names the one before it, which
+            # its own join has to come after.
+            chain.each_with_index.drop(1).reverse_each do |link, index|
+              foreign_table = tables[index + 1] || owners_table
+              foreign_klass = chain[index + 1]&.klass || model
+              scope = link.join_scope(tables[index], foreign_table, foreign_klass)
+
+              relation = relation.joins(
+                Arel::Nodes::InnerJoin.new(tables[index], Arel::Nodes::On.new(scope.arel.constraints.first))
+              )
+            end
+
+            relation
+          end
+
+          private
+            def chain
+              @chain ||= @reflection.chain
+            end
+
+            def matches
+              @matches ||= [].tap do |columns|
+                chain.last.association_route_for_join(model).each_match do |origin, destination|
+                  columns << [origin.to_s, destination.to_s]
+                end
+              end
+            end
+        end
+
         def self.association_route_for(reflection, owner_class, klass)
           reflection.association_route(origin_class: owner_class, destination_class: klass)
         end
@@ -299,6 +392,7 @@ module ActiveRecord
           @reuse_loaded_target = true
           @limits_per_record = reflection.limits_per_record?
           @through_middle_records = false
+          @owner_chain = nil
           @run = false
         end
 
@@ -353,7 +447,7 @@ module ActiveRecord
         end
 
         def loader_query
-          LoaderQuery.new(scope, destination_key_name, limits_per_record)
+          LoaderQuery.new(scope, destination_key_name, limits_per_record, @owner_chain)
         end
 
         def limits_per_record
@@ -375,6 +469,17 @@ module ActiveRecord
         # they must not be reused when the scope filters the records.
         def ignore_loaded_target!
           @reuse_loaded_target = false
+        end
+
+        # A through association's limit picks its owners' records, not the keys
+        # of this query: correlate it to those owners, through the chain's links.
+        def correlate_to_owners!(reflection, owners)
+          @owner_chain = OwnerChain.new(reflection, owners)
+          @limits_per_record = true
+
+          # They came back under the owners' limit, which is not what this
+          # association means on a record in between, so leave none to reuse.
+          @associate = false
         end
 
         # A limit in the scope of a through association belongs to its owners'

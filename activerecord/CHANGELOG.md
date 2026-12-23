@@ -87,10 +87,12 @@
     association, and `includes` picked between them on its own.
 
     With the option both run the scope once per owner with a `LATERAL`
-    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+).
-    Where there is no `LATERAL` subquery to run it in, or the `limit` is one
-    of a `has_many :through` chain, which belongs to the chain rather than to
-    a link of it, it goes on being ignored, and the log says so once.
+    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+). A
+    `has_many :through` association takes the option too, where the scope
+    runs across the whole chain, correlated to the owner. Where there is no
+    `LATERAL` subquery to run it in, or the chain is not one the records can
+    be read back from under the owner's limit, it goes on being ignored, and
+    the log says so once.
 
     *Ryuta Kamizono*
 
