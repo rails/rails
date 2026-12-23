@@ -72,6 +72,13 @@ module ActiveRecord
           assert_quoted_as "'0.0'", Rational(0)
         end
 
+        def test_where_with_datetime_with_an_offset
+          topic = Topic.create!(title: "offset", written_on: Time.utc(2024, 1, 1, 9))
+          datetime = DateTime.new(2024, 1, 1, 12, 0, 0, "+03:00")
+
+          assert_equal [topic], Topic.where("written_on = ?", datetime).to_a
+        end
+
         private
           def assert_quoted_as(expected, value, match: 0)
             relation = Post.where("title = ?", value)
