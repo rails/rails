@@ -1587,8 +1587,6 @@ module ActiveRecord
       end
 
       def references_eager_loaded_tables?
-        return false if references_values.empty?
-
         referenced_tables = references_values.map(&:to_s) - [table.name.downcase]
         return false if referenced_tables.empty?
 

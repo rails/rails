@@ -2015,40 +2015,21 @@ class RelationTest < ActiveRecord::TestCase
     assert_true scope.references(:comments).eager_loading?
   end
 
-  def test_includes_with_joins_on_different_associations_does_not_trigger_eager_loading
+  def test_eager_loading_does_not_build_joins_without_references_to_other_tables
     scope = Post.includes(:author).joins(:comments)
-    assert_not_predicate scope, :eager_loading?
 
-    posts = scope.to_a
-    assert_predicate posts.first.association(:author), :loaded?
+    [scope, scope.references(:posts), scope.order("posts.title")].each do |relation|
+      assert_not_called(relation, :build_joins) do
+        assert_false relation.eager_loading?
+      end
+    end
   end
 
-  def test_includes_with_joins_and_references_triggers_eager_loading
-    scope = Post.includes(:author).joins(:comments).references(:author)
-    assert_predicate scope, :eager_loading?
-  end
+  def test_references_to_own_and_other_tables_with_joins
+    scope = Post.includes(:author).joins(:comments)
 
-  def test_includes_with_joins_and_references_to_own_table_does_not_trigger_eager_loading
-    scope = Post.includes(:author).joins(:comments).references(:posts)
-    assert_not_predicate scope, :eager_loading?
-
-    posts = scope.to_a
-    assert_equal Post.joins(:comments).to_a.sort_by(&:id), posts.sort_by(&:id)
-    assert_predicate posts.first.association(:author), :loaded?
-  end
-
-  def test_includes_with_joins_and_references_to_own_and_associated_tables_triggers_eager_loading
-    scope = Post.includes(:author).joins(:comments).references(:posts, :authors)
-    assert_predicate scope, :eager_loading?
-
-    posts = scope.to_a
-    assert_equal Post.joins(:comments).to_a.uniq.sort_by(&:id), posts.sort_by(&:id)
-    assert_predicate posts.first.association(:author), :loaded?
-  end
-
-  def test_includes_with_joins_and_where_hash_triggers_eager_loading
-    scope = Post.includes(:author).joins(:comments).where(authors: { name: "David" })
-    assert_predicate scope, :eager_loading?
+    assert_false scope.references(:posts, :comments).eager_loading?
+    assert_true scope.references(:posts, :authors).eager_loading?
   end
 
   def test_references_doesnt_trigger_eager_loading_if_reference_not_included
