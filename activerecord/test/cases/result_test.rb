@@ -193,6 +193,69 @@ module ActiveRecord
       assert_empty Result.new(["col1", "col2"], [[1, 2]]).column_types_except(types)
     end
 
+    test "map_rows yields the original rows when the columns are in slot order" do
+      result = Result.new(["id", "title"], [[1, "first"], [2, "second"]])
+
+      rows = result.map_rows({ "id" => 0, "title" => 1, "body" => 2 }) { |row, _| row }
+
+      assert_equal 2, rows.size
+      rows.zip(result.rows) { |row, original| assert_same original, row }
+    end
+
+    test "map_rows lays out reordered columns by slot" do
+      column_map = { "id" => 0, "title" => 1, "body" => 2 }
+      result = Result.new(["body", "id", "title"], [["one", 1, "first"], [nil, 2, "second"]])
+
+      rows = result.map_rows(column_map) do |row, indexes|
+        assert_same column_map, indexes
+        assert_predicate row, :frozen?
+        row
+      end
+
+      assert_equal [[1, "first", "one"], [2, "second", nil]], rows
+    end
+
+    test "map_rows does not modify the original rows" do
+      original = [["first", 1].freeze, ["second", 2].freeze].freeze
+      result = Result.new(["title", "id"], original)
+
+      rows = result.map_rows({ "id" => 0, "title" => 1 }) { |row, _| row }
+
+      assert_equal [[1, "first"], [2, "second"]], rows
+      assert_equal [["first", 1], ["second", 2]], result.rows
+    end
+
+    test "map_rows uses the last column with a name when it is repeated" do
+      result = Result.new(["title", "id", "title"], [["first", 1, "last"]])
+
+      rows = result.map_rows({ "id" => 0, "title" => 1 }) { |row, _| row }
+
+      assert_equal [[1, "last"]], rows
+    end
+
+    test "map_rows leaves the slots of columns that were not selected unset" do
+      result = Result.new(["body", "id"], [["one", 1]])
+
+      rows = result.map_rows({ "id" => 0, "title" => 1, "body" => 2 }) do |row, indexes|
+        ActiveModel::IndexedRow.new(indexes, row)
+      end
+
+      assert_equal [{ "id" => 1, "body" => "one" }], rows.map(&:to_h)
+      assert_not rows.first.key?("title")
+    end
+
+    test "map_rows adds columns missing from the column map after its last slot" do
+      column_map = { "id" => 0, "title" => 1 }.freeze
+      result = Result.new(["comments_count", "title", "id"], [[3, "first", 1]])
+
+      rows = result.map_rows(column_map) do |row, indexes|
+        assert_equal 2, indexes["comments_count"]
+        row
+      end
+
+      assert_equal [[1, "first", 3]], rows
+    end
+
     test "shuffle_rows returns a copy with the rows reordered" do
       rows = 10.times.map { |i| ["row #{i}"] }
       result = ActiveRecord::Result.new(["col_1"], rows.map(&:dup))
