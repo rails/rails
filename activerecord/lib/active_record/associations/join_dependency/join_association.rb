@@ -156,12 +156,6 @@ module ActiveRecord
 
             association = "#{reflection.active_record.name}##{reflection.name}"
 
-            # An association joined through this one shares its join, and a
-            # chain's middle records are not what this limit picks for.
-            if alias_tracker.joined_through?(reflection)
-              return "another association is joined through #{association}"
-            end
-
             if reflection.through_reflection?
               # A `limit` of a link of the chain, or of its source, is merged
               # in here, but loading the association leaves it behind too.
