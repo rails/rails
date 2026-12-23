@@ -1235,6 +1235,18 @@ module ActiveRecord
       !!@future_result
     end
 
+    # Read these columns off each row into #extracted_values rather than into
+    # the records. Only where rows and records pair up, so not an eager load.
+    def extract_columns!(names) # :nodoc:
+      @_extract_columns = names
+      self
+    end
+
+    # The extracted columns' values, by row, in the order #records came back.
+    def extracted_values # :nodoc:
+      @_extracted_values if defined?(@_extracted_values)
+    end
+
     # Causes the records to be loaded from the database if they have not
     # been loaded already. You can use this if for some reason you need
     # to explicitly load some records before actually using them. The
@@ -1557,6 +1569,9 @@ module ActiveRecord
           records = @_join_dependency.instantiate(rows, strict_loading_value, &block).freeze
           @_join_dependency = nil
           records
+        elsif defined?(@_extract_columns)
+          rows, @_extracted_values = rows.extract_columns(@_extract_columns)
+          model._load_from_sql(rows, &block).freeze
         else
           model._load_from_sql(rows, &block).freeze
         end

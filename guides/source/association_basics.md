@@ -2823,8 +2823,9 @@ log says so once for each reason, rather than leaving it to the records to
 tell.
 
 A `belongs_to` source reads one record back under a key several of a record's
-own associated records share, so `preload` takes a query of its own there to
-read which record each row came back for.
+own associated records share, so no column of it says which record it came back
+for. There `preload` selects the owner's key alongside the record's own columns
+and keeps it out of the records.
 
 A join reads every column of the table it stands in for, and leaves a `select`
 of the scope's own behind. A subquery in its place projects what that `select`

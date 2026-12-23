@@ -61,8 +61,13 @@ module ActiveRecord
             unless limits_per_record.nil? || filtered.null_relation?
               partitioned = partition_by_owner(filtered, keys)
               unless partitioned.equal?(filtered)
-                # A pair query reads its records by key, so none comes twice.
-                return partitioned.load(&block) if owner_chain&.pairs
+                # The query reads the owner of each row, which lines up with
+                # the records it built, so pair them up.
+                if (chain = owner_chain)&.attributes_owners?
+                  records = partitioned.load(&block).records
+                  chain.pairs = partitioned.extracted_values.zip(records)
+                  return records
+                end
 
                 return deduplicate(partitioned, &block)
               end
@@ -193,15 +198,21 @@ module ActiveRecord
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(inner.arel.ast), table.name)
               )
 
+              selects = [table[Arel.star]]
+              extracted = nil
+
+              # No column of a record says which owner it came back for, so read
+              # the key that does, and keep it out of the records.
               if chain&.attributes_owners?
-                return load_by_owner_pairs(relation, chain, owner_keys, join, owners, table, key_names)
+                extracted = key_names.each_index.map { |i| "__preload_owner_#{i}" }
+                key_names.each_with_index { |name, i| selects << owners[name].as(extracted[i]) }
               end
 
               # `Relation.create` leaves out the inheritance condition, which the
               # subquery applied and need not return a column for.
               lateral = Relation.create(model).from(owner_keys)
                                 .joins(join)
-                                .select(table[Arel.star])
+                                .select(*selects)
 
               # Settings the records are built with, rather than queried by, are
               # applied outside the SQL. `strict_loading` has three states.
@@ -223,29 +234,9 @@ module ActiveRecord
               end
 
               orders = outer_orders(relation)
-              orders.empty? ? lateral : lateral.order(*orders)
-            end
-
-            # Read which owner each record comes back for, then the records
-            # themselves by the keys that names, under no limit of their own.
-            def load_by_owner_pairs(relation, chain, owner_keys, join, owners, table, key_names)
-              destination_names = Array(destination_key_name).map(&:to_s)
-
-              pairs = Relation.create(relation.model).from(owner_keys).joins(join)
-              orders = outer_orders(relation)
-              pairs = pairs.order(*orders) unless orders.empty?
-
-              rows = pairs.pluck(
-                *key_names.map { |name| owners[name] },
-                *destination_names.map { |name| table[name] }
-              )
-
-              size = key_names.size
-              chain.pairs = rows.map { |row| [row[0, size], row[size..]] }
-
-              keys = chain.pairs.map(&:last).uniq
-              keys = keys.map(&:first) unless destination_key_name.is_a?(Array)
-              apply_key_filter(keys).unscope(:limit, :offset)
+              lateral = lateral.order(*orders) unless orders.empty?
+              lateral.extract_columns!(extracted) if extracted
+              lateral
             end
 
             # The join is unordered, so repeat the order outside, naming only
@@ -493,28 +484,19 @@ module ActiveRecord
           @preloaded_records
         end
 
-        # Each row of the pair query is one of an owner's records, in the order
-        # and the number the limit picked them, so place them as it read them.
-        def load_records_by_pair(raw_records)
-          records_by_key = {}
-          raw_records.each do |record|
-            records_by_key[Array(destination_key_value(record))] = record
-          end
-
+        # Each row is one of an owner's records, in the order and the number the
+        # limit picked them, under the owner the query named for it.
+        def load_records_by_pair
           owners_by_key = @owner_chain.owners_by_key
           preloaded = []
 
-          @owner_chain.pairs.each do |owner_key, destination_key|
-            record = records_by_key[destination_key]
-            next unless record
-
+          @owner_chain.pairs.each do |owner_key, record|
             preloaded << record
             owners_by_key[owner_key]&.each do |owner|
               (@records_by_owner[owner] ||= []) << record
             end
           end
 
-          preloaded.uniq!(&:__id__)
           preloaded
         end
 
@@ -604,7 +586,7 @@ module ActiveRecord
           raw_records ||= loader_query.records_for([self])
 
           if @owner_chain&.pairs
-            return @preloaded_records = load_records_by_pair(raw_records)
+            return @preloaded_records = load_records_by_pair
           end
           @preloaded_records = raw_records.select do |record|
             assignments = false

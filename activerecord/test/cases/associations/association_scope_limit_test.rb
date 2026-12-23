@@ -523,7 +523,7 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     # of owner keys can stand in for, the `LIMIT` goes on covering the batch.
     # A `belongs_to` source reads one record back under a key several of an
     # owner's records in between share, so the query names the owner each row
-    # came back for, and the records are read by the keys that names.
+    # came back for.
     def test_preload_a_through_association_whose_source_is_a_belongs_to
       klass = belongs_to_source_author
 
@@ -535,10 +535,13 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       end
     end
 
-    def test_preload_a_through_association_whose_source_is_a_belongs_to_reads_one_pair_query
+    def test_preload_a_through_association_whose_source_is_a_belongs_to_reads_the_records_in_one_query
       klass = belongs_to_source_author
 
       queries = capture_sql { klass.preload(:commented_posts).to_a }
+
+      # The authors, their posts, the comments, then the posts those are on.
+      assert_equal 4, queries.size, queries.inspect
       assert_equal 1, queries.count { |sql| sql.include?("__preload_owners") }
     end
 
