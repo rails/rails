@@ -40,7 +40,7 @@ module ActionText
 
     def find_all(selector)
       if ANY_NAMESPACE && source.document.html? && TAG_OR_ATTRIBUTE =~ selector
-        # One query for the whole tree. DocumentFragment#css runs two for each top-level node.
+        # One query for the whole tree. DocumentFragment#css runs one for each top-level node.
         source.xpath("descendant::#{$1 ? "*:#{$1}" : "*[@#{$2}]"}")
       else
         source.css(selector)
