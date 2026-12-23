@@ -1,3 +1,17 @@
+*   Add load hooks to Active Storage controllers, so applications can apply their
+    own logic such as authentication or authorization.
+
+    ```ruby
+    ActiveSupport.on_load(:active_storage_direct_uploads_controller) do
+      rate_limit to: 10, within: 1.minute
+    end
+    ```
+
+    The proxy controllers send `Cache-Control: no-store` for a file when their
+    new private method `publicly_cacheable?` returns `false`.
+
+    *Shouichi Kamiya*
+
 *   Give each parallel test worker its own directory for Disk services.
 
     When tests run in parallel processes, each worker uses a subdirectory of the

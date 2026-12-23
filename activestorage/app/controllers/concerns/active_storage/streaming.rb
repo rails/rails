@@ -10,6 +10,21 @@ module ActiveStorage::Streaming
   include ActionController::Live
 
   private
+    # Whether browsers and CDNs may cache the requested file forever. Override it to return `false` for files that
+    # need authorization, and the proxy controllers send `Cache-Control: no-store` instead.
+    def publicly_cacheable? # :doc:
+      true
+    end
+
+    def cache_blob_forever(**options, &block)
+      if publicly_cacheable?
+        http_cache_forever(public: true, **options, &block)
+      else
+        no_store
+        yield
+      end
+    end
+
     # Stream the blob in byte ranges specified through the header
     def send_blob_byte_range_data(blob, range_header, disposition: nil)
       ranges = Rack::Utils.get_byte_ranges(range_header, blob.byte_size)

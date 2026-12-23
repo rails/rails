@@ -16,6 +16,27 @@ class ActiveStorage::Blobs::ProxyControllerTest < ActionDispatch::IntegrationTes
     assert_equal "max-age=3155695200, public, immutable", response.headers["Cache-Control"]
   end
 
+  test "publicly_cacheable? decides the HTTP caching of each blob" do
+    public_blob = create_file_blob(filename: "racecar.jpg")
+    private_blob = create_file_blob(filename: "racecar.jpg")
+
+    ActiveStorage::Blobs::ProxyController.define_method(:publicly_cacheable?) { @blob == public_blob }
+
+    get rails_storage_proxy_url(public_blob)
+    assert_response :success
+    assert_equal "max-age=3155695200, public, immutable", response.headers["Cache-Control"]
+
+    get rails_storage_proxy_url(private_blob)
+    assert_response :success
+    assert_equal "no-store", response.headers["Cache-Control"]
+
+    get rails_storage_proxy_url(private_blob), headers: { "Range" => "bytes=5-9" }
+    assert_response :partial_content
+    assert_equal "no-store", response.headers["Cache-Control"]
+  ensure
+    ActiveStorage::Blobs::ProxyController.remove_method(:publicly_cacheable?)
+  end
+
   test "returns a 404 with no-store if the file is not found on download" do
     blob = create_file_blob(filename: "racecar.jpg")
     mock_download = lambda do |_|

@@ -84,6 +84,9 @@ module ActiveStorage
       :active_storage_base_job, :active_storage_analyze_job, :active_storage_create_variants_job,
       :active_storage_mirror_job, :active_storage_purge_job, :active_storage_sync_metadata_job,
       :active_storage_transform_job,
+      :active_storage_blobs_proxy_controller, :active_storage_blobs_redirect_controller,
+      :active_storage_representations_proxy_controller, :active_storage_representations_redirect_controller,
+      :active_storage_direct_uploads_controller, :active_storage_disk_controller,
     )
 
     initializer "active_storage.deprecator", before: :load_environment_config do |app|

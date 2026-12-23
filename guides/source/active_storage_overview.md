@@ -631,7 +631,96 @@ even if the rest of your application requires authentication. Also, the
 not apply to Active Storage’s built-in controllers.
 
 If your files require stricter access control, such as “a user may only view
-their own files”, you can replace the built-in controllers with your own
+their own files”, you have two options: add your own authorization to the
+built-in controllers through their [load hooks](configuring.html#load-hooks), or
+replace them entirely with your own controllers.
+
+#### Adding Authorization to the Built-in Controllers
+
+Each controller runs a load hook, so you can include your own module into it
+from an initializer. The controllers do not inherit from your
+`ApplicationController`, so the module also has to find out who is signed in.
+This example uses the `Authentication` concern created by `bin/rails generate
+authentication`:
+
+```ruby
+# app/controllers/concerns/blob_authorization.rb
+module BlobAuthorization
+  extend ActiveSupport::Concern
+
+  included do
+    include Authentication
+    allow_unauthenticated_access # authorize_blob refuses these requests instead
+    before_action :authorize_blob
+  end
+
+  private
+    def authorize_blob
+      head :not_found unless authenticated? && Current.user.owns?(@blob)
+    end
+
+    def publicly_cacheable?
+      false
+    end
+end
+```
+
+`owns?` is a method you write, with the rule that fits your application.
+
+```ruby
+# config/initializers/active_storage_authorization.rb
+%i[
+  active_storage_blobs_proxy_controller
+  active_storage_blobs_redirect_controller
+  active_storage_representations_proxy_controller
+  active_storage_representations_redirect_controller
+].each do |hook|
+  ActiveSupport.on_load(hook) do
+    include BlobAuthorization
+  end
+end
+
+# The direct uploads controller has no blob to authorize yet.
+ActiveSupport.on_load(:active_storage_direct_uploads_controller) do
+  include Authentication
+  allow_unauthenticated_access
+  before_action { head :unauthorized unless authenticated? }
+end
+```
+
+By default, the proxy controllers let browsers and CDNs cache full responses
+forever, and a CDN would serve its copy without asking your application. When
+`publicly_cacheable?` returns `false`, they send `Cache-Control: no-store`
+instead. The method can use `@blob` to decide for each file. Copies that browsers
+and CDNs stored before you added the method stay there: purge the CDN, and
+expect browsers to keep using theirs.
+
+WARNING: The redirect controllers check the request and then redirect to a
+service URL. Anyone who has that URL can download the file, without this check,
+until the URL expires (see [Expiring URLs](#expiring-urls)). If the service is
+[public](#public-access), its URLs never expire.
+
+If every download has to be authorized, keep the service private, serve files
+through the proxy controllers and refuse requests to the redirect controllers,
+which stay routed even when your application only generates proxy URLs:
+
+```ruby
+# config/initializers/active_storage_proxy_only.rb
+Rails.application.config.active_storage.resolve_model_to_route = :rails_storage_proxy
+
+%i[
+  active_storage_blobs_redirect_controller
+  active_storage_representations_redirect_controller
+].each do |hook|
+  ActiveSupport.on_load(hook) do
+    before_action { head :not_found }
+  end
+end
+```
+
+#### Replacing the Built-in Controllers
+
+Alternatively, you can replace the built-in controllers with your own
 authenticated controllers. These controllers should wrap the behavior of the
 following built-in controllers but apply your own authorization logic before
 serving the file :
