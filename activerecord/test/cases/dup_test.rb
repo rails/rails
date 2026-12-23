@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "models/aircraft"
 require "models/reply"
 require "models/topic"
 require "models/movie"
@@ -95,6 +96,52 @@ module ActiveRecord
       duped = topic.dup
       assert_predicate duped, :title_came_from_user?
       assert_not_predicate duped, :author_name_came_from_user?
+    end
+
+    def test_dup_of_destroyed_record_saves_all_attributes
+      [true, false].each do |partial_inserts|
+        Topic.with(partial_inserts: partial_inserts) do
+          topic = Topic.create!(title: "Hello", author_name: "Aaron")
+          topic.destroy
+
+          duped = topic.dup
+          assert_predicate duped, :title_changed?
+          assert_predicate duped, :author_name_changed?
+          duped.save!
+          duped.reload
+          assert_equal "Hello", duped.title
+          assert_equal "Aaron", duped.author_name
+        end
+      end
+    end
+
+    def test_dup_of_new_record_uses_database_default_for_unassigned_attributes
+      [true, false].each do |partial_inserts|
+        Aircraft.with(partial_inserts: partial_inserts) do
+          duped = Aircraft.new(name: "Boeing").dup
+          duped.save!
+          assert_not_nil duped.reload.manufactured_at
+        end
+      end
+    end
+
+    def test_dup_of_new_record_keeps_explicit_nil_for_default_function_attributes
+      if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.database_version < "8.0"
+        skip "MySQL < 8.0 does not preserve explicit NULL for timestamp defaults"
+      end
+
+      [true, false].each do |partial_inserts|
+        Aircraft.with(partial_inserts: partial_inserts) do
+          duped = Aircraft.new(name: "Boeing", manufactured_at: nil).dup
+          duped.save!
+          assert_nil duped.reload.manufactured_at
+        end
+      end
+    end
+
+    def test_dup_of_new_record_keeps_values_before_type_cast
+      duped = Topic.new(parent_id: "abc").dup
+      assert_equal "abc", duped.parent_id_before_type_cast
     end
 
     def test_dup_with_changes

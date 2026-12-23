@@ -288,23 +288,6 @@ module ActiveModel
       super
     end
 
-    def init_attributes(other) # :nodoc:
-      attrs = super
-      # A persisted record's duplicate needs every attribute marked as changed
-      # so saving it writes all values. New records keep their original state.
-      if other.respond_to?(:persisted?) && other.persisted? && self.class.respond_to?(:_default_attributes)
-        da = self.class._default_attributes
-        # mutate the copied @attributes object rather than calling `map` on
-        # the default attributes. This way we can keep the "LazyIndexedAttributeSet"
-        # type
-        da.values.each do |attr|
-          attrs[attr.name] = attr.with_value_from_user(attrs.fetch_value(attr.name))
-        end
-      end
-
-      attrs
-    end
-
     def as_json(options = {}) # :nodoc:
       except = [*options[:except], "mutations_from_database", "mutations_before_last_save"]
       options = options.merge except: except

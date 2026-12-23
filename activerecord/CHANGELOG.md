@@ -1,3 +1,21 @@
+*   Fix `dup` of a new record marking attributes that were never assigned as
+    coming from the user.
+
+    Saving the duplicate inserted `NULL` in columns with a default function,
+    instead of letting the database fill them in.
+
+    ```ruby
+    # t.datetime :published_at, default: -> { "CURRENT_TIMESTAMP" }
+    post = Post.new(title: "Hello").dup
+    post.published_at_came_from_user? # => false
+    post.save!
+    post.reload.published_at # => the current time, was nil
+    ```
+
+    Fixes #50971.
+
+    *Bindles*, *Rafael Mendonça França*
+
 *   Fix `DateTime` binds losing their offset with `mysql2` prepared statements.
 
     A `DateTime` given to a SQL fragment was sent with its own date and time
