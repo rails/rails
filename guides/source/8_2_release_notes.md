@@ -66,6 +66,9 @@ Please refer to the [Changelog][action-pack] for detailed changes.
 
 ### Removals
 
+*   Remove deprecated `config.action_controller.raise_on_open_redirects`.
+    Use `config.action_controller.action_on_open_redirect` instead.
+
 *   Remove deprecated support for passing a Hash to routing mapper methods.
 
 *   Remove deprecated `ActionDispatch::ParamBuilder.ignore_leading_brackets`.

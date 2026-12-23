@@ -28,7 +28,6 @@ module ActionController
     ILLEGAL_HEADER_VALUE_REGEX = /[\x00-\x08\x0A-\x1F\x7F]/
 
     included do
-      mattr_accessor :raise_on_open_redirects, default: false
       mattr_accessor :action_on_open_redirect, default: :log
       mattr_accessor :action_on_path_relative_redirect, default: :log
       class_attribute :_allowed_redirect_hosts, :allowed_redirect_hosts_permissions, instance_accessor: false, instance_predicate: false
@@ -257,8 +256,6 @@ module ActionController
 
     private
       def _allow_other_host
-        return false if raise_on_open_redirects
-
         action_on_open_redirect != :raise
       end
 

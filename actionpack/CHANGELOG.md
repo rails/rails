@@ -1,3 +1,10 @@
+*   Remove the deprecated `config.action_controller.raise_on_open_redirects`.
+
+    Use `config.action_controller.action_on_open_redirect = :raise` to block
+    unapproved redirects to other hosts, or `:log` to log and allow them.
+
+    *Vikash Agarwal*, *Rafael Mendonça França*
+
 *   Raise an `ArgumentError` at boot for an invalid `config.action_dispatch.show_exceptions`.
 
     Support for `true` and `false` was removed in Rails 7.2, but setting them
