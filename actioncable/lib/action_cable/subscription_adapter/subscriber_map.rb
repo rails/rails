@@ -84,9 +84,13 @@ module ActionCable
           subscribers.is_a?(Hash) ? subscribers.keys : subscribers.dup
         end
 
+        invoke_subscribers(list, message)
+      end
+
+      def invoke_subscribers(subscribers, message)
         shared_broadcast = nil
 
-        list.each do |subscriber|
+        subscribers.each do |subscriber|
           if subscriber.is_a?(BroadcastSubscriber)
             invoke_callback(subscriber, shared_broadcast ||= Broadcast.new(message))
           else
@@ -114,6 +118,7 @@ module ActionCable
           # the order they were requested, or an unsubscribe that runs first is lost
           # and the subscriber added after it is never removed.
           @serial_execution = Concurrent::SerializedExecution.new
+          @broadcast_execution = Concurrent::SerializedExecution.new
           super()
         end
 
@@ -127,6 +132,20 @@ module ActionCable
 
         def invoke_callback(*)
           @executor.post { super }
+        end
+
+        # Broadcast subscribers only write a message to a socket's buffer, and log
+        # their errors. One task for all of them needs fewer thread switches than
+        # one task for each, and delivers the broadcasts in order.
+        def invoke_subscribers(subscribers, message)
+          broadcast_subscribers, subscribers = subscribers.partition { |subscriber| subscriber.is_a?(BroadcastSubscriber) }
+
+          @broadcast_execution.post(@executor) do
+            broadcast = Broadcast.new(message)
+            broadcast_subscribers.each { |subscriber| subscriber.call(broadcast) }
+          end if broadcast_subscribers.any?
+
+          super
         end
       end
 

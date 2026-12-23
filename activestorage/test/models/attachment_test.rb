@@ -70,13 +70,23 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
   test "attaching an un-analyzable blob" do
     blob = create_blob(filename: "blank.txt")
 
-    assert_not_predicate blob, :analyzed?
+    assert_predicate blob.reload, :analyzed?
 
     assert_no_enqueued_jobs only: ActiveStorage::AnalyzeJob do
       @user.highlights.attach(blob)
     end
+  end
 
-    assert_predicate blob.reload, :analyzed?
+  test "attaching an un-analyzable file doesn't update the blob or touch the record after the upload" do
+    updates = []
+    count_updates = ->(event) { updates << event.payload[:sql] if event.payload[:sql].start_with?("UPDATE") }
+    ActiveSupport::Notifications.subscribed(count_updates, "sql.active_record") do
+      @user.avatar.attach(io: StringIO.new("text"), filename: "blank.txt")
+    end
+
+    assert_equal 1, updates.size
+    assert_match(/UPDATE "users"/, updates.first)
+    assert_predicate @user.reload.avatar, :analyzed?
   end
 
   test "attaching a blob doesn't touch the record" do

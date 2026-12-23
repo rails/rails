@@ -58,7 +58,7 @@ class ActiveStorage::Blob < ActiveStorage::Record
 
   after_update :touch_attachments
 
-  after_update_commit :sync_metadata_later, if: -> { content_type_previously_changed? || metadata_previously_changed? }
+  after_update_commit :sync_metadata_later, if: :service_metadata_previously_changed?
 
   before_destroy(prepend: true) do
     raise ActiveRecord::InvalidForeignKey if attachments.exists?
@@ -319,6 +319,7 @@ class ActiveStorage::Blob < ActiveStorage::Record
     self.content_type = extract_content_type(io) if content_type.nil? || identify
     self.byte_size    = io.size
     self.identified   = true
+    self.analyzed     = true if analyzer_class == ActiveStorage::Analyzer::NullAnalyzer
   end
 
   def upload_without_unfurling(io) # :nodoc:
@@ -489,6 +490,12 @@ class ActiveStorage::Blob < ActiveStorage::Record
           attachment.touch unless attachment.new_record?
         end
       end
+    end
+
+    # The service only gets the custom part of the metadata.
+    def service_metadata_previously_changed?
+      content_type_previously_changed? ||
+        metadata_previously_changed? && metadata_previous_change.map { |metadata| metadata.to_h.with_indifferent_access[:custom].presence }.uniq.many?
     end
 
     def sync_metadata_later

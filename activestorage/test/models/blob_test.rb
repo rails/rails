@@ -576,6 +576,23 @@ class ActiveStorage::BlobTest < ActiveSupport::TestCase
     end
   end
 
+  test "updating metadata that isn't sent to the service doesn't enqueue sync metadata job" do
+    blob = directly_upload_file_blob(filename: "racecar.jpg")
+    blob.update!(custom_metadata: { "test" => true })
+
+    assert_no_enqueued_jobs(only: ActiveStorage::SyncMetadataJob) do
+      blob.update!(metadata: blob.metadata.merge(analyzed: true, width: 100))
+    end
+
+    assert_enqueued_with(job: ActiveStorage::SyncMetadataJob, args: [blob]) do
+      blob.update!(custom_metadata: {})
+    end
+
+    assert_enqueued_with(job: ActiveStorage::SyncMetadataJob, args: [blob]) do
+      blob.update!(metadata: { "custom" => { "test" => true } })
+    end
+  end
+
   test "scope_for_strict_loading adds includes only when track_variants and strict_loading_by_default" do
     assert_empty ActiveStorage::Blob.scope_for_strict_loading.includes_values
 

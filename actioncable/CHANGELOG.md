@@ -1,3 +1,11 @@
+*   Deliver a broadcast to all streams without a callback or a coder in one task.
+
+    Each stream had a task of its own in the adapters with a thread pool. Clients
+    now also get the messages of these streams in the order they were broadcast.
+    Streams of channels that override `transmit` keep a task of their own.
+
+    *Ali Romman*
+
 *   Fix `stop_stream_from` and `stop_all_streams` leaving a stream running when a
     channel streamed from the same broadcasting more than once.
 

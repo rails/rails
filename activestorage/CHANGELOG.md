@@ -1,3 +1,19 @@
+*   Mark files that no analyzer accepts as analyzed when they are uploaded.
+
+    They were updated after they were attached only to note this. `accept?` of a
+    custom analyzer is now called before the file is uploaded, and shouldn't
+    download it.
+
+    *Ali Romman*
+
+*   Only enqueue `ActiveStorage::SyncMetadataJob` when the content type or the
+    custom metadata of a blob changed.
+
+    The job sends these two to the service. It was enqueued for any change of the
+    metadata, such as the width and height that analyzing an image adds.
+
+    *Ali Romman*
+
 *   Give each parallel test worker its own directory for Disk services.
 
     When tests run in parallel processes, each worker uses a subdirectory of the

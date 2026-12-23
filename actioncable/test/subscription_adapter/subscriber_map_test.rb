@@ -165,6 +165,30 @@ class SubscriberMapTest < ActionCable::TestCase
     assert_equal({ "identifier" => "id-2", "message" => { "foo" => "bar" } }, ActiveSupport::JSON.decode(received2[0]))
   end
 
+  test "async broadcasts reach every broadcast subscriber in order" do
+    executor = ActionCable::Server::ThreadedExecutor.new
+    map = ActionCable::SubscriptionAdapter::SubscriberMap::Async.new(executor)
+    received = Queue.new
+    subscribed = Queue.new
+
+    [ 1, 2, 3 ].each do |id|
+      subscriber = ActionCable::SubscriptionAdapter::SubscriberMap::BroadcastSubscriber.new do |broadcast|
+        received << [ id, broadcast.decoded ]
+      end
+      map.add_subscriber("channel", subscriber, -> { subscribed << id })
+    end
+    map.add_subscriber("channel", ->(message) { received << message }, -> { subscribed << 4 })
+    4.times { subscribed.pop(timeout: 5) }
+
+    50.times { |n| map.broadcast("channel", n.to_s) }
+    messages = Array.new(200) { received.pop(timeout: 5) }
+
+    assert_equal (0...50).map(&:to_s).sort, messages.grep(String).sort
+    assert_equal (0...50).flat_map { |n| [ [ 1, n ], [ 2, n ], [ 3, n ] ] }, messages.grep(Array)
+  ensure
+    executor&.shutdown
+  end
+
   private
     def setup_subscription_map
       @subscription_map = ActionCable::SubscriptionAdapter::SubscriberMap.new
