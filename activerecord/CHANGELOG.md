@@ -1,3 +1,18 @@
+*   Fix joining an association after a join on an aliased Arel function.
+
+    Since Rails 8.1, `joins` with an association, or `includes` with a reference
+    to another table, raised `NoMethodError` when the relation also had such a
+    join:
+
+    ```ruby
+    series = Arel::Nodes::NamedFunction.new("generate_series", [1, 3]).as("series")
+    on = Arel::Nodes::On.new(Arel.sql("1 = 1"))
+
+    Post.joins(Arel::Nodes::InnerJoin.new(series, on)).joins(:comments)
+    ```
+
+    *Rafael Mendonça França*
+
 *   Fix `NoMethodError` when `includes` is used with `joins` on an association
     whose scope has a string join and a condition on the joined table.
 
