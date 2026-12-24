@@ -91,6 +91,8 @@ module ActiveSupport
         end
 
         # The current local cache.
+        #
+        #: () -> ActiveSupport::Cache::Strategy::LocalCache::LocalStore?
         def local_cache
           LocalCacheRegistry.cache_for(local_cache_key)
         end

@@ -110,6 +110,8 @@ module ActionText
       # Includes all RichText associations in your query to avoid N+1 queries:
       #
       #     Message.all.with_all_rich_text
+      #
+      #: () -> ActiveRecord::Relation
       def with_all_rich_text
         includes(rich_text_association_names)
       end

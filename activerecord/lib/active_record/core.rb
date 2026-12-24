@@ -28,6 +28,8 @@ module ActiveRecord
       class_attribute :_destroy_association_async_job, instance_accessor: false, default: "ActiveRecord::DestroyAssociationAsyncJob"
 
       # The job class used to destroy associations in the background.
+      #
+      #: () -> Class?
       def self.destroy_association_async_job
         if _destroy_association_async_job.is_a?(String)
           self._destroy_association_async_job = _destroy_association_async_job.constantize
@@ -189,7 +191,7 @@ module ActiveRecord
         default_role
       end
 
-      # Returns the symbol representing the current connected shard.
+      # Returns the symbol or integer representing the current connected shard.
       #
       # ```
       # ActiveRecord::Base.connected_to(role: :reading) do
@@ -200,6 +202,8 @@ module ActiveRecord
       #   ActiveRecord::Base.current_shard #=> :one
       # end
       # ```
+      #
+      #: () -> (Symbol | Integer)
       def self.current_shard
         connected_to_stack.reverse_each do |hash|
           return hash[:shard] if hash[:shard] && hash[:klasses].include?(Base)

@@ -43,16 +43,22 @@ module ActionMailer
     end
 
     # Access the mailer instance.
+    #
+    #: () -> ActionMailer::Base
     def mailer
       @_controller
     end
 
     # Access the message instance.
+    #
+    #: () -> Mail::Message
     def message
       @_message
     end
 
     # Access the message attachments list.
+    #
+    #: () -> (Mail::AttachmentsList | ActionMailer::Base::LateAttachmentsProxy)
     def attachments
       mailer.attachments
     end
