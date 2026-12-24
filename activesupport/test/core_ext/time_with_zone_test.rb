@@ -816,6 +816,53 @@ class TimeWithZoneTest < ActiveSupport::TestCase
     assert_equal twz, twz.change(min: 0)
   end
 
+  def test_change_and_advance_reuse_period_within_transition_bounds
+    zone = ActiveSupport::TimeZone["Europe/Madrid"]
+    twz = zone.local(2026, 12, 24, 15, 30, 45)
+    period = twz.period
+
+    assert_same period, twz.change(hour: 0).period
+    assert_same period, twz.end_of_day.period
+    assert_same period, (twz + 1.day).period
+  end
+
+  def test_change_across_dst_transitions_and_gaps
+    zone = ActiveSupport::TimeZone["Europe/Madrid"]
+
+    # Spring-forward gap: 2026-03-29 02:00 -> 03:00 CEST (+02:00)
+    before_gap = zone.local(2026, 3, 29, 1, 30, 0)
+    assert_equal "2026-03-29 03:30:00.000000000 CEST +02:00", before_gap.change(hour: 2, min: 30).inspect
+    assert_equal "2026-07-29 01:30:00.000000000 CEST +02:00", before_gap.change(month: 7).inspect
+
+    # Fall-back ambiguous hour: 2026-10-25 02:00..03:00 occurs twice
+    ambiguous_cest = ActiveSupport::TimeWithZone.new(Time.utc(2026, 10, 25, 0, 30, 0), zone)
+    ambiguous_cet = ActiveSupport::TimeWithZone.new(Time.utc(2026, 10, 25, 1, 30, 0), zone)
+    assert_equal "2026-10-25 02:45:00.000000000 CEST +02:00", ambiguous_cest.change(min: 45).inspect
+    assert_equal "2026-10-25 02:45:00.000000000 CET +01:00", ambiguous_cet.change(min: 45).inspect
+
+    # Pre-1970 negative timestamp with fractional seconds
+    pre_epoch = ActiveSupport::TimeWithZone.new(Time.utc(1969, 12, 31, 23, 59, 59, 500_000), zone)
+    assert_equal "1970-01-01 00:00:00.000000000 CET +01:00", pre_epoch.change(min: 0).inspect
+  end
+
+  def test_change_with_custom_offset_period_on_dst_zone
+    offset = TZInfo::TimezoneOffset.new(-5.hours, 0, "CUSTOM")
+    custom_period = TZInfo::OffsetTimezonePeriod.new(offset)
+    twz = ActiveSupport::TimeWithZone.new(@utc, @time_zone, nil, custom_period)
+
+    changed = twz.change(min: 30)
+    assert_equal "EST", changed.zone
+    assert_instance_of TZInfo::TransitionsTimezonePeriod, changed.period
+  end
+
+  def test_change_reuses_constant_period_for_utc
+    zone = ActiveSupport::TimeZone["UTC"]
+    twz = zone.local(2026, 12, 24, 15, 30, 45)
+
+    assert_same twz.period, twz.change(hour: 0).period
+    assert_same twz.period, (twz + 1.day).period
+  end
+
   def test_round_at_dst_boundary
     twz = ActiveSupport::TimeWithZone.new(Time.at(1319936400).getutc, ActiveSupport::TimeZone["Madrid"])
     assert_equal twz, twz.round

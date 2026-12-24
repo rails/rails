@@ -473,9 +473,8 @@ module ActiveSupport
       end
 
       new_zone ||= time_zone
-      periods = new_zone.periods_for_local(new_time)
 
-      self.class.new(nil, new_zone, new_time, periods.include?(period) ? period : nil)
+      self.class.new(nil, new_zone, new_time, matching_period_for_local(new_zone, new_time))
     end
 
     # Uses Date to provide precise Time calculations for years, months, and days
@@ -685,13 +684,32 @@ module ActiveSupport
 
       def wrap_with_time_zone(time)
         if time.acts_like?(:time)
-          periods = time_zone.periods_for_local(time)
-          self.class.new(nil, time_zone, time, periods.include?(period) ? period : nil)
+          self.class.new(nil, time_zone, time, matching_period_for_local(time_zone, time))
         elsif time.is_a?(Range)
           wrap_with_time_zone(time.begin)..wrap_with_time_zone(time.end)
         else
           time
         end
+      end
+
+      def matching_period_for_local(zone, local_time)
+        current = period
+        if zone.equal?(time_zone) && local_time.instance_of?(::Time) && local_time.utc? &&
+            current.is_a?(::TZInfo::TransitionsTimezonePeriod)
+          utc_value = local_time.to_i - current.observed_utc_offset
+          start_transition = current.start_transition
+          end_transition = current.end_transition
+
+          if (!start_transition || utc_value >= start_transition.timestamp_value) &&
+              (!end_transition || utc_value < end_transition.timestamp_value)
+            return current
+          else
+            return nil
+          end
+        end
+
+        periods = zone.periods_for_local(local_time)
+        periods.include?(current) ? current : nil
       end
   end
 end

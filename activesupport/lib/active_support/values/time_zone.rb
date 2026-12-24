@@ -334,6 +334,7 @@ module ActiveSupport
       @utc_offset = utc_offset
       @tzinfo = tzinfo || TimeZone.find_tzinfo(name)
       @constant_period = constant_period(@tzinfo)
+      @constant_periods = [@constant_period].freeze if @constant_period
       @utc = constant_utc_zone?(@constant_period)
 
       ActiveSupport::Ractors.make_shareable(self)
@@ -646,7 +647,7 @@ module ActiveSupport
     end
 
     def periods_for_local(time) # :nodoc:
-      tzinfo.periods_for_local(time)
+      @constant_periods || tzinfo.periods_for_local(time)
     end
 
     # Returns the length in seconds of the "spring forward" gap that the local
