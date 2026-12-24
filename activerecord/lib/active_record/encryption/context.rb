@@ -21,6 +21,12 @@ module ActiveRecord
 
       alias frozen_encryption? frozen_encryption
 
+      # Compute what is memoized lazily, so that it can be read once shared between Ractors.
+      def freeze
+        key_provider if ActiveRecord::Encryption.config.has_primary_key? && ActiveRecord::Encryption.config.has_key_derivation_salt?
+        super
+      end
+
       silence_redefinition_of_method :key_provider
       def key_provider
         @key_provider ||= build_default_key_provider

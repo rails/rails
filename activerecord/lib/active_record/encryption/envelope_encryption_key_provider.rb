@@ -15,6 +15,11 @@ module ActiveRecord
     # it will try all the configured master keys looking for the right one, in order to
     # return the right decryption key.
     class EnvelopeEncryptionKeyProvider
+      def freeze
+        active_primary_key
+        super
+      end
+
       def encryption_key
         random_secret = generate_random_secret
         ActiveRecord::Encryption::Key.new(random_secret).tap do |key|
