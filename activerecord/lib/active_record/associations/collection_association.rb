@@ -166,7 +166,7 @@ module ActiveRecord
       #
       # See destroy for more info.
       def destroy_all
-        destroy(load_target).tap do
+        destroy(records).tap do
           reset
           loaded!
         end
@@ -271,6 +271,12 @@ module ActiveRecord
 
         loaded!
         target
+      end
+
+      # The records to show to the user, which may include some that aren't kept
+      # in the target.
+      def records
+        load_target
       end
 
       def add_to_target(record, skip_callbacks: false, replace: false, &block)
@@ -414,15 +420,15 @@ module ActiveRecord
         end
 
         def replace_records(new_target, original_target)
-          delete(difference(target, new_target))
+          delete(difference(records, new_target))
 
-          unless concat(difference(new_target, target))
+          unless concat(difference(new_target, records))
             @target = original_target
             raise RecordNotSaved, "Failed to replace #{reflection.name} because one or more of the " \
                                   "new records could not be saved."
           end
 
-          target
+          records
         end
 
         def replace_common_records_in_memory(new_target, original_target)

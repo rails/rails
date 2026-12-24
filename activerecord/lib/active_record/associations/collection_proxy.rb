@@ -47,7 +47,7 @@ module ActiveRecord
       end
 
       def load_target
-        @association.load_target
+        @association.records
       end
 
       # Returns `true` if the association has been loaded, otherwise `false`.

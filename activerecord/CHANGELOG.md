@@ -1,3 +1,30 @@
+*   Read a `has_many :through` association of a new record from the records it
+    was built with.
+
+    A new owner can't load the association from the database, so records built
+    through the intermediate association used to be missing until it was saved:
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :comments
+      has_many :commenters, through: :comments, source: :user
+    end
+
+    post = Post.new
+    post.comments.build(user: user)
+    post.commenters # => [user], previously []
+    ```
+
+    Assigning to the association and removing from it take these records into
+    account too.
+
+    This applies only when no association in the chain has a scope, since
+    conditions can't be checked in memory.
+
+    Fixes #52745.
+
+    *Bindles*, *Ryuta Kamizono*
+
 *   Add `config.active_record.limits_per_record_by_default` to apply a `limit`
     or an `offset` in an association's scope to each record's own associated
     records.
@@ -395,13 +422,6 @@
     Fixes #52888.
 
     *Tobias Egli*
-
-*   Include in-memory records in `has_many :through` associations on unsaved owners.
-
-    Building records through the intermediate association now makes them
-    visible through the `:through` association before the owner is saved.
-
-    *Bindles*
 
 *   Fix the first query after a column is added or removed raising with `mysql2`
     prepared statements.
