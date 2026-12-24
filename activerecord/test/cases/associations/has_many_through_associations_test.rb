@@ -809,6 +809,14 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_true reader.skimmer
   end
 
+  def test_through_record_does_not_receive_array_where_values_when_created_with_where
+    assert_difference("posts(:thinking).readers.count", 1) do
+      posts(:thinking).people.where(readers: { skimmer: [true, false] }).create(first_name: "Jeb")
+    end
+    reader = posts(:thinking).readers.last
+    assert_equal false, reader.skimmer
+  end
+
   class ArrayWherePost < ActiveRecord::Base
     self.table_name = "posts"
     self.inheritance_column = nil
