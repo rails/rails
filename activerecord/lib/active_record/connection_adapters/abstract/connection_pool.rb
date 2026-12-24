@@ -921,7 +921,15 @@ module ActiveRecord
 
       private
         def connection_lease
-          @leases[ActiveSupport::IsolatedExecutionState.context]
+          context = ActiveSupport::IsolatedExecutionState.context
+          lease = @leases[context]
+          # A lease on a pinned connection is only borrowed. Once unpinned, the
+          # connection can be checked out by another context, so drop the stale
+          # reference rather than use or check in their connection.
+          if (connection = lease.connection) && connection.owner != context && !connection.pinned
+            lease.clear(connection)
+          end
+          lease
         end
 
         def build_async_executor

@@ -1,3 +1,15 @@
+*   Drop a thread's lease on a borrowed connection that is no longer pinned.
+
+    With transactional tests, threads share the pinned connection. A thread
+    that was still working when the test ended, such as an Active Job `:async`
+    worker, kept its lease on that connection after it went back to the pool.
+    It could then run queries on a connection another thread had checked out,
+    and raise `Cannot expire connection` when it released it. The lease is now
+    dropped when the thread looks it up after the connection was unpinned,
+    unless the connection has been pinned again.
+
+    *Tong-bit-art*
+
 *   Don't check out a connection in `cache_version`.
 
     On SQLite, `cache_version` and `cache_key` checked out a connection only to

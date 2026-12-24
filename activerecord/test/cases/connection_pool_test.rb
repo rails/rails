@@ -1711,6 +1711,31 @@ module ActiveRecord
         pool&.disconnect!
       end
 
+      def test_a_borrowed_connection_is_not_used_after_it_is_unpinned
+        # The reaper would take the connection back from the finished thread.
+        pool = new_pool_with_options(reaping_frequency: nil)
+        new_thread { pool.pin_connection!(true) }.join
+        borrowed = pool.lease_connection
+        new_thread do
+          pool.unpin_connection!
+          assert_same borrowed, pool.lease_connection
+        end.join
+
+        assert_nil pool.active_connection?
+        assert_not_same borrowed, pool.lease_connection
+        assert pool.release_connection
+      end
+
+      def test_a_borrowed_connection_is_not_checked_in_after_it_is_unpinned
+        # The reaper could take the pinned connection from the finished thread.
+        pool = new_pool_with_options(reaping_frequency: nil)
+        new_thread { pool.pin_connection!(true) }.join
+        pool.lease_connection
+        new_thread { pool.unpin_connection! }.join
+
+        assert_not pool.release_connection
+      end
+
       private
         def active_connections(pool)
           pool.connections.find_all(&:in_use?)
