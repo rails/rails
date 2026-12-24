@@ -1454,6 +1454,30 @@ class RequestFormat < BaseRequestTest
   end
 end
 
+class RequestAccepts < BaseRequestTest
+  test "accepts returns the MIME types in the Accept header in order of preference" do
+    request = stub_request "HTTP_ACCEPT" => "text/html;q=0.5, application/json"
+
+    assert_equal [Mime[:json], Mime[:html]], request.accepts
+  end
+
+  test "accepts falls back to the content type without an Accept header" do
+    request = stub_request "CONTENT_TYPE" => "application/json"
+
+    assert_equal [Mime[:json]], request.accepts
+  end
+
+  test "accepts falls back to the content type with a blank Accept header" do
+    request = stub_request "HTTP_ACCEPT" => "", "CONTENT_TYPE" => "application/json"
+
+    assert_equal [Mime[:json]], request.accepts
+  end
+
+  test "accepts is empty without an Accept header or a content type" do
+    assert_equal [], stub_request.accepts
+  end
+end
+
 class RequestMimeType < BaseRequestTest
   test "content type" do
     request = stub_request("CONTENT_TYPE" => "text/html")
