@@ -1,3 +1,11 @@
+*   Don't check out a connection in `cache_version`.
+
+    On SQLite, `cache_version` and `cache_key` checked out a connection only to
+    read its default timezone. They raised `ActiveRecord::ConnectionTimeoutError`
+    when all the connections of the pool were in use, even for a loaded record.
+
+    *Marcello Costagliola*
+
 *   Fix the PostgreSQL adapter raising `NoMethodError: undefined method 'add_coder'`
     when it reconnects after `ActiveRecord.default_timezone` changed.
 
