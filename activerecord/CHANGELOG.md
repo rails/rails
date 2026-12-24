@@ -1,3 +1,18 @@
+*   Fix PostgreSQL migrations ignoring the `precision` option for `timestamptz`
+    columns.
+
+    ```ruby
+    t.timestamptz :published_at, precision: 3
+    # Before: "published_at" timestamptz
+    # After:  "published_at" timestamptz(3)
+    ```
+
+    Loading `schema.rb` also lost the precision of existing columns. A precision
+    out of the range from 0 to 6 now raises `ArgumentError`, as it does for
+    `datetime` and `timestamp` columns.
+
+    *Kuba Suder*
+
 *   Include the schema name of the table when dumping `NOT VALID` or
     `NOT ENFORCED` check constraints of multiple PostgreSQL schemas.
 
