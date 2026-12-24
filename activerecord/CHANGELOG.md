@@ -1,3 +1,12 @@
+*   Include connection pool identity and state in `ConnectionTimeoutError`
+    messages.
+
+    When a checkout times out, the message now ends with the environment,
+    database configuration name, role and shard of the pool, and its `stat`
+    values. The `primary` name and the `default` shard are left out.
+
+    *Andrei Makarov*
+
 *   Fix `dup` of a new record marking attributes that were never assigned as
     coming from the user.
 

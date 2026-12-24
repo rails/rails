@@ -1452,6 +1452,8 @@ module ActiveRecord
 
               @now_connecting += 1
             end
+          rescue ConnectionTimeoutError => ex
+            raise ex.exception("#{ex.message}: #{inspect} #{stat}"), cause: ex.cause
           end
           if do_checkout
             begin
