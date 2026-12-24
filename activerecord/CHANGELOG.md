@@ -1,3 +1,20 @@
+*   Fix joining an association after a join on `Arel::SelectManager#lateral` with
+    a name.
+
+    `joins` with an association, or `includes` with a reference to another
+    table, raised `NoMethodError` when the relation also had such a join:
+
+    ```ruby
+    latest = Comment.where("comments.post_id = posts.id").order(id: :desc).limit(1).arel.lateral("latest")
+    on = Arel::Nodes::On.new(Arel::Nodes::True.new)
+
+    Post.joins(Arel::Nodes::OuterJoin.new(latest, on)).joins(:comments)
+    ```
+
+    Fixes #38618.
+
+    *Rafael Mendonça França*
+
 *   Fix joining an association after a join on an aliased Arel function.
 
     Since Rails 8.1, `joins` with an association, or `includes` with a reference

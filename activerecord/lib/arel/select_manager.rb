@@ -236,8 +236,10 @@ module Arel # :nodoc: all
     alias :minus :except
 
     def lateral(table_name = nil)
-      base = table_name.nil? ? ast : as(table_name)
-      Nodes::Lateral.new(base)
+      lateral = Nodes::Lateral.new(ast)
+      return lateral if table_name.nil?
+
+      create_table_alias lateral, Nodes::SqlLiteral.new(table_name, retryable: true)
     end
 
     def with(*subqueries)

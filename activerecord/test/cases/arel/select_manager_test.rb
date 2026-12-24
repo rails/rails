@@ -286,6 +286,21 @@ module Arel
       }, node.to_sql
     end
 
+    test "lateral returns a Lateral node" do
+      manager = Table.new(name: :users).project(Arel.star)
+
+      assert_equal Nodes::Lateral.new(manager.ast), manager.lateral
+    end
+
+    test "lateral with a name returns a TableAlias of the Lateral node" do
+      manager = Table.new(name: :users).project(Arel.star)
+      lateral = manager.lateral("u")
+
+      assert_kind_of Nodes::TableAlias, lateral
+      assert_equal "u", lateral.name
+      assert_equal Nodes::Lateral.new(manager.ast), lateral.relation
+    end
+
     test "with should support basic WITH" do
       users          = Table.new(name: :users)
       users_top      = Table.new(name: :users_top)
