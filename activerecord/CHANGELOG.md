@@ -1,3 +1,11 @@
+*   Fix a deadlock between the connection pool reaper and removing a pool.
+
+    When a pool was removed, replaced or disconnected with
+    `ActiveRecord.disconnect_all!` while the reaper opened that pool's first
+    connection, both threads waited for each other forever.
+
+    *Rafael Mendonça França*
+
 *   Keep `schema_migrations` and `ar_internal_metadata` when truncating all
     tables on PostgreSQL with a schema in `table_name_prefix`.
 
