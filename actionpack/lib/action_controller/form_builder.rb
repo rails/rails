@@ -5,7 +5,7 @@ module ActionController
   #
   # Override the default form builder for all views rendered by this controller
   # and any of its descendants. Accepts a subclass of
-  # ActionView::Helpers::FormBuilder.
+  # ActionView::Helpers::FormBuilder, or its name as a string.
   #
   # For example, given a form builder:
   #
@@ -39,13 +39,16 @@ module ActionController
       #
       # #### Parameters
       # *   `builder` - Default form builder. Accepts a subclass of
-      #     ActionView::Helpers::FormBuilder
+      #     ActionView::Helpers::FormBuilder, or its name as a string to load the
+      #     class lazily.
       def default_form_builder(builder)
         self._default_form_builder = builder
       end
     end
 
     # Default form builder for the controller
+    #
+    #: () -> (String | singleton(ActionView::Helpers::FormBuilder))?
     def default_form_builder
       self.class._default_form_builder
     end

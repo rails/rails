@@ -71,6 +71,8 @@ module ActionCable
       end
 
       # Gateway to RemoteConnections. See that class for details.
+      #
+      #: () -> ActionCable::RemoteConnections
       def remote_connections
         @remote_connections || @mutex.synchronize { @remote_connections ||= RemoteConnections.new(self) }
       end
@@ -104,12 +106,16 @@ module ActionCable
       end
 
       # Adapter used for all streams/broadcasting.
+      #
+      #: () -> ActionCable::SubscriptionAdapter::Base
       def pubsub
         @pubsub || (executor && @mutex.synchronize { @pubsub ||= config.pubsub_adapter.new(self) })
       end
 
       # All of the identifiers applied to the connection class associated with this
       # server.
+      #
+      #: () -> Set[Symbol]
       def connection_identifiers
         config.connection_class.call.identifiers
       end

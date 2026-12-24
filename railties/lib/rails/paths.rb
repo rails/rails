@@ -229,6 +229,8 @@ module Rails
       end
 
       # Returns all expanded paths but only if they exist in the filesystem.
+      #
+      #: () -> Array[String]
       def existent
         expanded.select do |f|
           does_exist = File.exist?(f)

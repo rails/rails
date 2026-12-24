@@ -34,6 +34,8 @@ module ActiveJob
 
       # Check if the job should be interrupted, and if so raise an Interrupt exception.
       # The job will be requeued for retry.
+      #
+      #: () -> void
       def checkpoint!
         job.checkpoint!
       end

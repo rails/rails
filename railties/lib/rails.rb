@@ -50,6 +50,8 @@ module Rails
     delegate :initialize!, :initialized?, to: :application
 
     # The Configuration instance used to configure the \Rails environment
+    #
+    #: () -> Rails::Application::Configuration
     def configuration
       application.config
     end
@@ -147,6 +149,8 @@ module Rails
     # Rails.public_path
     #   # => #<Pathname:/Users/someuser/some/path/project/public>
     # ```
+    #
+    #: () -> Pathname?
     def public_path
       application && Pathname.new(application.paths["public"].first)
     end
