@@ -417,6 +417,53 @@ module ActiveRecord
         end
       end
 
+      # Reads and writes under the key form the Hash already uses, and assigns a
+      # changed copy of it so the value goes through the column's coder.
+      class SerializedHashAccessor < ActiveRecord::Store::HashAccessor # :nodoc:
+        def self.get(store_object, key)
+          if store_object.is_a?(Hash)
+            store_object[key_for(store_object, key)]
+          end
+        end
+
+        def self.write(object, attribute, key, value)
+          store_object = prepare(object, attribute)
+          key = key_for(store_object, key)
+
+          if value != store_object[key]
+            object.public_send(:"#{attribute}=", store_object.merge(key => value))
+          end
+        end
+
+        def self.restore(object, attribute, key, original_store)
+          store_object = prepare(object, attribute)
+          current_key = key_for(store_object, key)
+          original_key = key_for(original_store || {}, key)
+
+          if original_store&.key?(original_key)
+            store_object = store_object.except(current_key) unless current_key == original_key
+            store_object = store_object.merge(original_key => original_store[original_key])
+          else
+            store_object = store_object.except(current_key)
+            store_object = nil if original_store.nil? && store_object.empty?
+          end
+
+          object.public_send(:"#{attribute}=", store_object)
+        end
+
+        # Falls back to a String key, the form `store` and the structured types
+        # use, when the Hash holds neither form yet.
+        def self.key_for(store_object, key)
+          string_key = key.to_s
+          return string_key if store_object.key?(string_key)
+
+          symbol_key = string_key.to_sym
+          return symbol_key if store_object.key?(symbol_key)
+
+          store_object.keys.first.is_a?(Symbol) ? symbol_key : string_key
+        end
+      end
+
       class IndifferentCoder # :nodoc:
         def initialize(attr_name, coder_or_class_name)
           @coder =
