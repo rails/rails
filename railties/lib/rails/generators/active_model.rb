@@ -69,6 +69,8 @@ module Rails
       # Used for:
       #
       # * POST `create`
+      #
+      #: () -> String
       def save
         "#{name}.save"
       end
@@ -84,6 +86,8 @@ module Rails
       #
       # * POST `create`
       # * PATCH / PUT `update`
+      #
+      #: () -> String
       def errors
         "#{name}.errors"
       end
@@ -91,6 +95,8 @@ module Rails
       # Used for:
       #
       # * DELETE `destroy`
+      #
+      #: () -> String
       def destroy
         "#{name}.destroy!"
       end
