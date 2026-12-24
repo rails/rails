@@ -14,6 +14,9 @@ module ActiveRecord
       self.cache_versioning = true
     end
 
+    class CacheMeWithSingleConnection < CacheMeWithVersion
+    end
+
     setup do
       @connection = ActiveRecord::Base.lease_connection
       ddl_connection = main_ractor_connection(@connection)
@@ -97,21 +100,18 @@ module ActiveRecord
     test "cache_version does not wait for a connection when the pool is exhausted" do
       skip("Mysql2, Trilogy, and PostgreSQL don't return a string value for updated_at") if current_adapter?(:Mysql2Adapter, :TrilogyAdapter, :PostgreSQLAdapter)
 
-      record = CacheMeWithVersion.find(CacheMeWithVersion.create.id)
-      pool = without_ractor_proxy { CacheMeWithVersion.connection_pool }
-      checkout_timeout, pool.checkout_timeout = pool.checkout_timeout, 0.001
-      held_connections = []
-
       begin
-        loop { held_connections << pool.checkout }
-      rescue ConnectionTimeoutError
-        version = Thread.new { record.cache_version }.value
-      ensure
-        held_connections.each { |connection| pool.checkin(connection) }
-        pool.checkout_timeout = checkout_timeout
-      end
+        # A second connection to the shared in-memory test database would have an empty schema.
+        CacheMeWithSingleConnection.establish_connection(adapter: "sqlite3", database: ":memory:", max_connections: 1, checkout_timeout: 0.001)
+        CacheMeWithSingleConnection.with_connection do |connection|
+          main_ractor_connection(connection).create_table(:cache_me_with_versions) { |t| t.timestamps }
+          record = CacheMeWithSingleConnection.find(CacheMeWithSingleConnection.create!.id)
 
-      assert_equal record.updated_at.utc.to_fs(:usec), version
+          assert_equal record.updated_at.utc.to_fs(:usec), Thread.new { record.cache_version }.value
+        end
+      ensure
+        CacheMeWithSingleConnection.remove_connection
+      end
     end
 
     test "cache_version does call updated_at when the default timezone is local" do
