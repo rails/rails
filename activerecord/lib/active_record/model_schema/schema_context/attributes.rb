@@ -24,11 +24,16 @@ module ActiveRecord
           end
           default_keys = DatabaseDefaultKeys.new(mapped_table.primary_key_definition, mapped_table.columns_hash)
           @builder = ActiveModel::AttributeSet::Builder.new(@types, defaults, default_keys)
+          @dynamic_column_defaults = !defaults.read_only? && defaults.each_value.any?(&:callable_default?)
           @column_defaults = defaults.to_hash.freeze if defaults.read_only?
         end
 
         def column_defaults
-          @column_defaults ||= defaults.deep_dup.to_hash.freeze
+          if @dynamic_column_defaults
+            defaults.deep_dup.to_hash.freeze
+          else
+            @column_defaults ||= defaults.deep_dup.to_hash.freeze
+          end
         end
       end
     end
