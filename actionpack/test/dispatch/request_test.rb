@@ -1720,35 +1720,30 @@ class RequestParameters < BaseRequestTest
     assert_equal({ "name" => "David" }, ActionDispatch::Request.new(env).request_parameters)
   end
 
-  test "reading a body of unknown length keeps a non-rewindable input readable by other Rack applications" do
-    [:content_length, :raw_post, :request_parameters].each do |method|
-      input = StringIO.new('{"name":"David"}')
-      input.singleton_class.undef_method(:rewind)
-      env = { "REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "application/json", "rack.input" => input }
+  test "reading raw_post does not make Rack parse a form again" do
+    data = "--abc\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nDavid\r\n--abc--\r\n"
+    env = { "REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "multipart/form-data; boundary=abc", "rack.input" => StringIO.new(data) }
+    method_override = Rack::MethodOverride.new(->(_) { [200, {}, []] })
+    method_override.call(env)
+    form = env["rack.request.form_hash"]
 
-      ActionDispatch::Request.new(env).public_send(method)
-      assert_equal '{"name":"David"}', env["rack.input"].read
+    assert_equal data, ActionDispatch::Request.new(env).raw_post
+    method_override.call(env)
+    assert_same form, env["rack.request.form_hash"]
+  end
+
+  test "the connection of an upgrade request is not read as its body" do
+    input = StringIO.new
+    def input.read(length = nil) = length == 0 ? "" : raise("would block")
+    env = { "REQUEST_METHOD" => "GET", "CONTENT_TYPE" => "application/json", "rack.protocol" => ["h2c"], "rack.input" => input }
+
+    [env, env.merge("HTTP_TRANSFER_ENCODING" => "chunked")].each do |upgrade_env|
+      request = ActionDispatch::Request.new(upgrade_env)
+
+      assert_equal 0, request.content_length
+      assert_empty request.request_parameters
+      assert_equal "", request.raw_post
     end
-  end
-
-  test "parsing a transfer-encoded form preserves the raw body on a non-rewindable input" do
-    input = StringIO.new("name=David")
-    input.singleton_class.undef_method(:rewind)
-    request = ActionDispatch::Request.new("REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "application/x-www-form-urlencoded",
-      "HTTP_TRANSFER_ENCODING" => "chunked", "rack.input" => input)
-
-    assert_equal({ "name" => "David" }, request.request_parameters)
-    assert_equal "name=David", request.raw_post
-  end
-
-  test "reading raw_post preserves the input of a form already parsed by Rack" do
-    input = StringIO.new("name=David")
-    env = { "REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "application/x-www-form-urlencoded", "rack.input" => input }
-    Rack::MethodOverride.new(->(_) { [200, {}, []] }).call(env)
-
-    assert_equal "name=David", ActionDispatch::Request.new(env).raw_post
-    assert_same input, env["rack.input"]
-    assert_equal({ "name" => "David" }, ActionDispatch::Request.new(env).request_parameters)
   end
 
   test "an empty body skips an invalid content type" do

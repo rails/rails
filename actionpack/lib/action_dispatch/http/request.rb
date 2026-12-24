@@ -680,7 +680,13 @@ module ActionDispatch
       end
 
       def declared_content_length
-        get_header("CONTENT_LENGTH")&.to_i unless has_header?(TRANSFER_ENCODING)
+        if !has_header?(TRANSFER_ENCODING) && length = get_header("CONTENT_LENGTH")
+          length.to_i
+        elsif get_header("rack.protocol").present?
+          # The input of an upgrade request is the connection itself, which has no
+          # end to read to.
+          0
+        end
       end
 
       def read_body_stream
@@ -688,7 +694,8 @@ module ActionDispatch
           length = declared_content_length
           data = reset_stream(stream) { stream.read(length) }
 
-          if length.nil? && !get_header("rack.request.form_hash")
+          # Rack may still have to parse a form from an input that can't rewind.
+          if length.nil? && !has_header?("rack.request.form_input")
             set_header("rack.input", StringIO.new(data, "rb"))
           end
 
