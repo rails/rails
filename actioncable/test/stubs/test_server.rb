@@ -27,7 +27,7 @@ class TestServer
   end
 
   def pubsub
-    @pubsub ||= @config.subscription_adapter.new(self)
+    @pubsub || @mutex.synchronize { @pubsub ||= config.pubsub_adapter.new(self) }
   end
 
   def event_loop
