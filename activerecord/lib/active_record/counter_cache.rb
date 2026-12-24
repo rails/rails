@@ -76,10 +76,7 @@ module ActiveRecord
         end
 
         if touch
-          names = touch if touch != true
-          names = Array.wrap(names)
-          options = names.extract_options!
-          touch_updates = touch_attributes_with_time(*names, **options)
+          touch_updates = touch_attributes_for_option(touch)
 
           updates.each_value do |record_updates|
             record_updates.merge!(touch_updates)
