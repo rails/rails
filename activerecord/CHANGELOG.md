@@ -1,3 +1,13 @@
+*   Fix writes escaping a transaction when the connection is lost while a nested
+    transaction rolls back.
+
+    When `ROLLBACK TO SAVEPOINT` failed with `ActiveRecord::ConnectionFailed`
+    and the application rescued the error, the next write of the outer
+    transaction ran on a new connection and was committed on its own. It raises
+    `ActiveRecord::TransactionAborted` now.
+
+    *Irvan Eksa Mahendra*
+
 *   Fix `has_many :through` copying array `where` values from the through scope into new join records.
 
     Fixes #50645.
