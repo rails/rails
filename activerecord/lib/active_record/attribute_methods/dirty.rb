@@ -215,6 +215,22 @@ module ActiveRecord
         mutations_from_database.changed_values
       end
 
+      def init_attributes(other) # :nodoc:
+        attrs = super
+
+        # The duplicate has to insert every value the row had, also when the
+        # record was destroyed. A new record already tracks what it has to insert.
+        unless other.new_record?
+          # Mutate the copied attributes rather than calling `map` on the
+          # defaults, to keep the "LazyIndexedAttributeSet" type.
+          self.class._default_attributes.values.each do |attr|
+            attrs[attr.name] = attr.with_value_from_user(attrs.fetch_value(attr.name))
+          end
+        end
+
+        attrs
+      end
+
       private
         def init_internals
           super
