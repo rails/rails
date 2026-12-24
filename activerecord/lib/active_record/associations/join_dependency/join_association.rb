@@ -37,6 +37,8 @@ module ActiveRecord
             chain << [reflection, table]
           end
 
+          owner_table = foreign_table
+
           # The chain starts with the target table, but we want to end with it here (makes
           # more sense in this context), so we reverse
           chain.reverse_each do |reflection, table|
@@ -51,8 +53,10 @@ module ActiveRecord
             lateral = lateral_join?(scope, table, alias_tracker)
 
             # A subquery's own `FROM` hides the table outside it, so the scope
-            # reads its table unaliased there, the way its own SQL names it.
-            if lateral && table.name != klass.table_name && !joins_table?(joins, klass.table_name)
+            # reads its table unaliased there, the way its own SQL names it,
+            # unless that would hide the owner's table it is correlated to.
+            if lateral && table.name != klass.table_name && owner_table.name != klass.table_name &&
+                !joins_table?(joins, klass.table_name)
               scope = reflection.join_scope(klass.arel_table, foreign_table, foreign_klass)
             end
 
