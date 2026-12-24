@@ -1,3 +1,9 @@
+*   Parse JSON and other formatted request bodies when the server supplies neither `Content-Length` nor `Transfer-Encoding`.
+
+    Previously, `request.raw_post` and the parsed parameters could be empty for streamed requests, including HTTP/2 requests on Falcon.
+
+    *Andy Wang*
+
 *   Escape proc and hash defaults of `_html` translations in controllers and mailers.
 
     When a key ends in `_html` or is named `html`, `translate` returns `html_safe`
