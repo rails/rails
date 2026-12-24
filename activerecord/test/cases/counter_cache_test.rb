@@ -246,6 +246,18 @@ class CounterCacheTest < ActiveRecord::TestCase
     end
   end
 
+  test "belongs_to counter cache with touch updates the parent timestamp in memory" do
+    topic = topics(:first)
+    topic.update_columns(updated_at: 5.minutes.ago, replies_count: 0)
+    previous_updated_at = topic.updated_at
+
+    Reply.create!(topic_with_primary_key: topic)
+
+    assert_equal 1, topic.replies_count
+    assert_operator previous_updated_at, :<, topic.updated_at
+    assert_equal Topic.find(topic.id).updated_at, topic.updated_at
+  end
+
   test "belongs_to counter cache is maintained when composite foreign key is manually set" do
     author = Cpk::Author.create!(name: "author")
     book = Cpk::Book.create!(id: [author.id, 9999], title: "Book")

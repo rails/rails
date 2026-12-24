@@ -707,9 +707,26 @@ module ActiveRecord
 
       increment(attribute, by)
       change = public_send(attribute) - (public_send(:"#{attribute}_in_database") || 0)
-      counters = { attribute => change, touch: touch }
 
-      _increment_row(counters)
+      if touch
+        names = touch if touch != true
+        names = Array.wrap(names)
+        options = names.extract_options!
+        time = options[:time] || current_time_from_proper_timezone
+        touch = [*names, time: time]
+      end
+
+      affected_rows = _increment_row({ attribute => change, touch: touch })
+
+      # Only update the in-memory timestamps when the row was actually updated,
+      # otherwise they would drift from the database values.
+      if touch && affected_rows > 0
+        self.class.touch_attributes_with_time(*names, time: time).each do |name, value|
+          _write_attribute(name, value)
+          clear_attribute_change(name)
+        end
+      end
+
       public_send(:"clear_#{attribute}_change")
       self
     end

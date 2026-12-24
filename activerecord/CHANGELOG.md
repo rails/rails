@@ -1,3 +1,9 @@
+*   Update `updated_at` in memory when `increment!` runs with `touch: true`.
+
+    Fixes #44479.
+
+    *Bindles*
+
 *   Fix PostgreSQL migrations ignoring the `precision` option for `timestamptz`
     columns.
 
