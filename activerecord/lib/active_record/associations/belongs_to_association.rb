@@ -149,7 +149,7 @@ module ActiveRecord
         def replace(record)
           if record
             raise_on_type_mismatch!(record)
-            remove_inverse_instance(target) if target && !target.equal?(record)
+            remove_inverse_instance(target) if target && target != record
             set_inverse_instance(record)
             @updated = true
           elsif target
@@ -159,6 +159,11 @@ module ActiveRecord
           replace_keys(record, force: true)
 
           self.target = record
+        end
+
+        def remove_inverse_instance(record)
+          inverse = inverse_association_for(record)
+          inverse.inversed_from(nil) if inverse && inverse.target == owner
         end
 
         def update_counters(by)
