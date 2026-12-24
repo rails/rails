@@ -482,6 +482,11 @@ module ActiveRecord
     # to generate the timestamp, otherwise it will trigger one SQL query like:
     #
     #    SELECT COUNT(*), MAX("products"."updated_at") FROM "products" WHERE (name like '%Cosmic Encounter%')
+    #
+    # With a limit or an offset, other records can come to match the query while the
+    # number of records and the last timestamp stay the same, for example when a record
+    # on a previous page is deleted. The cache version then also includes a digest of
+    # the ids of the records, in their order.
     def cache_version(timestamp_column = :updated_at)
       if model.collection_cache_versioning
         @cache_versions ||= {}
@@ -496,6 +501,7 @@ module ActiveRecord
         size = records.size
         if size > 0
           timestamp = records.filter_map { |record| record.read_attribute(timestamp_column) }.max
+          ids = records.map(&:id) if cache_version_with_ids?
         end
       else
         collection = if distinct_on_values.any?
@@ -509,6 +515,11 @@ module ActiveRecord
         end
 
         with_connection do |c|
+          if cache_version_with_ids?
+            size, timestamp, ids = select_cache_version_with_ids(c, collection, timestamp_column)
+            next
+          end
+
           column = c.visitor.compile(table[timestamp_column])
           select_values = "COUNT(*) AS #{model.adapter_class.quote_column_name("size")}, MAX(%s) AS timestamp"
 
@@ -535,11 +546,10 @@ module ActiveRecord
         end
       end
 
-      if timestamp
-        "#{size}-#{timestamp.utc.to_fs(model.cache_timestamp_format)}"
-      else
-        "#{size}"
-      end
+      version = "#{size}"
+      version << "-#{timestamp.utc.to_fs(model.cache_timestamp_format)}" if timestamp
+      version << "-#{ActiveSupport::Digest.hexdigest(ids.join(","))}" if ids.present?
+      version
     end
     private :compute_cache_version
 
@@ -1417,6 +1427,27 @@ module ActiveRecord
       end
 
     private
+      # Rows of a grouped relation, or of a distinct one with a custom select, don't
+      # stand for a record, so they have no id to add.
+      def cache_version_with_ids?
+        has_limit_or_offset? && model.primary_key && group_values.empty? && !(distinct_value && select_values.any?)
+      end
+
+      def select_cache_version_with_ids(connection, collection, timestamp_column)
+        columns = [timestamp_column, *model.primary_key]
+        types = columns.map { |name| model.type_for_attribute(name) }
+        query = distinct_value ? collection.select(table[Arel.star]) : collection
+        query = query.select(columns.map.with_index { |name, i| table[name].as("collection_cache_key_#{i}") })
+
+        rows = connection.select_rows(query.arel, nil).map do |row|
+          row.last(columns.size).zip(types).map { |value, type| type.deserialize(value) }
+        end
+        # Eager loading an association can repeat a record.
+        rows.uniq! { |_, *id| id } if eager_loading?
+
+        [rows.size, rows.filter_map(&:first).max, rows.map { |_, *id| id }]
+      end
+
       def already_in_scope?(registry)
         @delegate_to_model && registry.current_scope(model, true)
       end
