@@ -52,6 +52,13 @@ module ActiveModel
         assert_equal type.serialize(value), type.serialize_cast_value(value)
       end
 
+      test "type_cast_for_schema includes fractional seconds only when there are any" do
+        type = Type::DateTime.new
+
+        assert_equal '"2024-01-02 03:04:05"', type.type_cast_for_schema(::Time.utc(2024, 1, 2, 3, 4, 5))
+        assert_equal '"2024-01-02 03:04:05.000060"', type.type_cast_for_schema(::Time.utc(2024, 1, 2, 3, 4, 5, 60))
+      end
+
       private
         def with_timezone_config(default:)
           old_zone_default = ::Time.zone_default
