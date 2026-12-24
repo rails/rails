@@ -61,6 +61,8 @@ module ActiveRecord
         end
 
         # Returns the current context. By default it will return the current context.
+        #
+        #: () -> ActiveRecord::Encryption::Context
         def context
           self.current_custom_context || self.default_context
         end

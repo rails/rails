@@ -698,6 +698,8 @@ module ActiveRecord
 
       # Raises ActiveRecord::PendingMigrationError error if any migrations are pending
       # for all database configurations in an environment.
+      #
+      #: () -> void
       def check_all_pending!
         pending_migrations = []
 

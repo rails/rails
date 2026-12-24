@@ -63,6 +63,8 @@ module ActiveRecord
         end
 
         # Returns the list of deterministic encryptable attributes in the model class.
+        #
+        #: () -> Array[Symbol]?
         def deterministic_encrypted_attributes
           @deterministic_encrypted_attributes ||= encrypted_attributes&.find_all do |attribute_name|
             type_for_attribute(attribute_name).deterministic?

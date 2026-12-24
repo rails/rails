@@ -221,6 +221,8 @@ module ActiveRecord
       #   ActiveRecord::Base.current_preventing_writes #=> false
       # end
       # ```
+      #
+      #: () -> bool
       def self.current_preventing_writes
         connected_to_stack.reverse_each do |hash|
           return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].include?(Base)
@@ -713,6 +715,8 @@ module ActiveRecord
     # ```
     # [ Person.find(1), Person.find(2), Person.find(3) ] & [ Person.find(1), Person.find(4) ] # => [ Person.find(1) ]
     # ```
+    #
+    #: () -> Integer
     def hash
       id = self.id
 

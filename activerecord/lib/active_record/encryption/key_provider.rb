@@ -18,6 +18,8 @@ module ActiveRecord
       # When `ActiveRecord::Encryption.config.store_key_references` is true, the key will include
       # a public tag referencing the key itself. That key will be stored in the public
       # headers of the encrypted message
+      #
+      #: () -> ActiveRecord::Encryption::Key
       def encryption_key
         @encryption_key ||= @keys.last.tap do |key|
           key.public_tags.encrypted_data_key_id = key.id if ActiveRecord::Encryption.config.store_key_references

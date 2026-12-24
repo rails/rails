@@ -402,6 +402,8 @@ module ActiveRecord
     #
     #   Person.ids # SELECT people.id FROM people
     #   Person.joins(:company).ids # SELECT people.id FROM people INNER JOIN companies ON companies.id = people.company_id
+    #
+    #: () -> Array[top]
     def ids
       if !loaded? && has_include?(primary_key)
         return apply_join_dependency(eager_loading: false).group(*primary_key).pluck(*primary_key)
@@ -412,6 +414,8 @@ module ActiveRecord
 
     # Same as #ids, but performs the query asynchronously and returns an
     # ActiveRecord::Promise.
+    #
+    #: () -> ActiveRecord::Promise
     def async_ids
       async.ids
     end
