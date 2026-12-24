@@ -83,6 +83,8 @@ module ActiveRecord
           # Defines the primary key field -- can be overridden in subclasses.
           # Overwriting will negate any effect of the `primary_key_prefix_type`
           # setting, though.
+          #
+          #: () -> (String | Array[String])?
           def primary_key
             if table = loaded_mapped_table
               table._primary_key
@@ -131,6 +133,8 @@ module ActiveRecord
           end
 
           # Returns a quoted version of the primary key name.
+          #
+          #: () -> String
           def quoted_primary_key
             adapter_class.quote_column_name(primary_key)
           end

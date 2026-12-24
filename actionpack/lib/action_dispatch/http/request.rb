@@ -166,6 +166,8 @@ module ActionDispatch
 
     # Built lazily: most Request objects are created by middlewares that
     # never need the underlying Rack::Request.
+    #
+    #: () -> Rack::Request
     def rack_request
       @rack_request ||= Rack::Request.new(env)
     end
@@ -532,6 +534,8 @@ module ActionDispatch
     end
 
     # Override Rack's GET method to support indifferent access.
+    #
+    #: () -> ActiveSupport::HashWithIndifferentAccess
     def GET
       fetch_header("action_dispatch.request.query_parameters") do |k|
         encoding_template = Http::Utils::CustomParamEncoder.action_encoding_template(routed_controller_class, path_parameters[:action])
@@ -545,6 +549,8 @@ module ActionDispatch
     alias :query_parameters :GET
 
     # Override Rack's POST method to support indifferent access.
+    #
+    #: () -> ActiveSupport::HashWithIndifferentAccess
     def POST
       fetch_header("action_dispatch.request.request_parameters") do
         encoding_template = Http::Utils::CustomParamEncoder.action_encoding_template(routed_controller_class, path_parameters[:action])

@@ -237,6 +237,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
   end
 
   # Returns a Hash of the custom metadata to be stored on the cloud storage provider.
+  #
+  #: () -> Hash[String | Symbol, top]
   def custom_metadata
     self[:metadata][:custom] || {}
   end
@@ -296,6 +298,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
   end
 
   # Returns a Hash of headers for `service_url_for_direct_upload` requests.
+  #
+  #: () -> Hash[String, top]
   def service_headers_for_direct_upload
     service.headers_for_direct_upload key, filename: filename, content_type: content_type, content_length: byte_size, checksum: checksum, custom_metadata: custom_metadata
   end
