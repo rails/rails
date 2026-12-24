@@ -17,11 +17,15 @@ module ActiveRecord
             if @unsafe_load.nil? ? ActiveRecord.use_yaml_unsafe_load : @unsafe_load
               ::YAML.dump(object)
             else
-              ::YAML.safe_dump(
-                object,
-                permitted_classes: @permitted_classes + ActiveRecord.yaml_column_permitted_classes,
-                aliases: true,
-              )
+              permitted_classes = @permitted_classes + ActiveRecord.yaml_column_permitted_classes
+
+              # Both `accepts_nested_attributes_for` and strong parameters hand the
+              # attribute an indifferent hash, which `safe_dump` refuses to dump.
+              unless permitted_classes.include?(ActiveSupport::HashWithIndifferentAccess)
+                object = object.to_hash if object.is_a?(ActiveSupport::HashWithIndifferentAccess)
+              end
+
+              ::YAML.safe_dump(object, permitted_classes: permitted_classes, aliases: true)
             end
           end
         else
@@ -68,14 +72,6 @@ module ActiveRecord
           permitted_classes = defined?(@permitted_classes) ? @permitted_classes : []
           unsafe_load = defined?(@unsafe_load) ? @unsafe_load : nil
           SafeCoder.new(permitted_classes: permitted_classes, unsafe_load: unsafe_load)
-        end
-      end
-
-      def dump(object)
-        if object_class == ::Hash && object.is_a?(ActiveSupport::HashWithIndifferentAccess)
-          super(object.to_hash)
-        else
-          super
         end
       end
 

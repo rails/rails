@@ -181,12 +181,31 @@ module ActiveRecord
         end
       end
 
+      def test_dump_indifferent_hash
+        ActiveRecord.use_yaml_unsafe_load = false
+
+        coder = YAMLColumn.new("attr_name")
+        value = { "a" => { "b" => 1 }, "list" => [{ "c" => 2 }] }.with_indifferent_access
+
+        assert_equal({ "a" => { "b" => 1 }, "list" => [{ "c" => 2 }] }, coder.load(coder.dump(value)))
+      end
+
       def test_dump_indifferent_hash_when_object_class_is_hash
+        ActiveRecord.use_yaml_unsafe_load = false
+
         coder = YAMLColumn.new("attr_name", Hash)
         value = { "a" => { "b" => 1 }, "list" => [{ "c" => 2 }] }.with_indifferent_access
-        payload = coder.dump(value)
 
-        assert_equal({ "a" => { "b" => 1 }, "list" => [{ "c" => 2 }] }, coder.load(payload))
+        assert_equal({ "a" => { "b" => 1 }, "list" => [{ "c" => 2 }] }, coder.load(coder.dump(value)))
+      end
+
+      def test_dump_keeps_an_indifferent_hash_that_is_permitted
+        ActiveRecord.use_yaml_unsafe_load = false
+
+        coder = YAMLColumn.new("attr_name", permitted_classes: [ActiveSupport::HashWithIndifferentAccess])
+        value = { "a" => 1 }.with_indifferent_access
+
+        assert_instance_of ActiveSupport::HashWithIndifferentAccess, coder.load(coder.dump(value))
       end
     end
   end

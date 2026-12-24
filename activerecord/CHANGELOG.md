@@ -1,3 +1,15 @@
+*   Fix a YAML serialized column raising `Psych::DisallowedClass` when it is
+    assigned an `ActiveSupport::HashWithIndifferentAccess`.
+
+    `accepts_nested_attributes_for` and strong parameters both hand the
+    attribute an indifferent hash, which the safe coder refuses to dump. It is
+    dumped as a regular Hash now, unless `HashWithIndifferentAccess` is among
+    the column's permitted classes.
+
+    Fixes #46684.
+
+    *Bindles*
+
 *   Update `updated_at` in memory when `increment!` runs with `touch: true`.
 
     Fixes #44479.
@@ -199,12 +211,6 @@
     Fixes #52888.
 
     *Tobias Egli*
-
-*   Fix YAML-serialized `Hash` attributes raising `Psych::DisallowedClass` when assigned a `HashWithIndifferentAccess`.
-
-    Fixes #46684.
-
-    *Bindles*
 
 *   Fix the first query after a column is added or removed raising with `mysql2`
     prepared statements.
