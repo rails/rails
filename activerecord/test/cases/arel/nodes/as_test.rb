@@ -26,6 +26,13 @@ module Arel
         end
       end
 
+      describe "#name" do
+        it "returns the alias" do
+          as = Table.new(:users)[:id].as("foo")
+          assert_equal "foo", as.name
+        end
+      end
+
       describe "equality" do
         it "is equal with equal ivars" do
           array = [As.new("foo", "bar"), As.new("foo", "bar")]
