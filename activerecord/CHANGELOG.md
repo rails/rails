@@ -1,3 +1,34 @@
+*   Add `config.active_record.association_scope_keeps_source_type_condition`
+    to always apply the `source_type:` condition of a `has_many :through`
+    association, and deprecate removing it in the association scope.
+
+    `source_type:` adds a condition on the type of the polymorphic source,
+    which the association scope could remove with `unscope` or replace with
+    `rewhere` when loading the association, but not when preloading, joining
+    or eager loading it. The association then loaded the records whose id
+    matches the id of a tagged record of another type.
+
+    ```ruby
+    class Tag < ActiveRecord::Base
+      has_many :taggings
+      has_many :posts, -> { unscope(where: "taggings.taggable_type") },
+        through: :taggings, source: :taggable, source_type: "Post"
+    end
+
+    tag.posts
+    # Before: ... WHERE "taggings"."tag_id" = ?
+    # After:  ... WHERE "taggings"."tag_id" = ? AND "taggings"."taggable_type" = ?
+    ```
+
+    When enabled (the default for new applications), the condition is always
+    applied. Otherwise the old behavior is kept with a deprecation warning,
+    and in Rails 8.3 it will always be applied. Narrowing the condition to, or
+    widening it over, types whose records are in the same table, e.g.
+    `rewhere(taggable_type: ["Post", "NamedPost"])`, is not deprecated. To
+    load records of other types, declare one association per `source_type:`.
+
+    *Ryuta Kamizono*
+
 *   Fix the connection pool reaper skipping activated pools that have no
     connections.
 

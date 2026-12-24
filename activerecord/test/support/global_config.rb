@@ -19,6 +19,7 @@ module ARTest
       ActiveRecord.belongs_to_required_validates_foreign_key = false
       ActiveRecord.association_scope_keeps_owner_conditions = true
       ActiveRecord.association_scope_keeps_sti_type_condition = true
+      ActiveRecord.association_scope_keeps_source_type_condition = true
       ActiveRecord.enum_array_uses_column_type = true
     end
   end

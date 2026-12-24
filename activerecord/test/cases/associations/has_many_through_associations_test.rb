@@ -1342,6 +1342,61 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal expected, Author.eager_load(:general_categorizations, :general_posts).first.general_posts
   end
 
+  def test_association_scope_cant_remove_source_type_condition
+    tag, post = tag_with_a_post_tagged_as_another_type
+
+    assert_equal [post], tag.tagged_posts_unscoping_source_type.to_a
+    assert_equal [post], Tag.preload(:tagged_posts_unscoping_source_type).find(tag.id).tagged_posts_unscoping_source_type
+    assert_equal [post], Tag.eager_load(:tagged_posts_unscoping_source_type).find(tag.id).tagged_posts_unscoping_source_type
+    assert_equal 1, Tag.joins(:tagged_posts_unscoping_source_type).where(id: tag.id).count
+    assert_equal [post], tag.tagged_posts_unscoping_source_type_without_joins.to_a
+  end
+
+  def test_association_scope_cant_replace_source_type_condition
+    tag, _post = tag_with_a_post_tagged_as_another_type
+
+    assert_empty tag.tagged_posts_rewhering_source_type
+    assert_empty Tag.preload(:tagged_posts_rewhering_source_type).find(tag.id).tagged_posts_rewhering_source_type
+    assert_empty Tag.eager_load(:tagged_posts_rewhering_source_type).find(tag.id).tagged_posts_rewhering_source_type
+    assert_equal 0, Tag.joins(:tagged_posts_rewhering_source_type).where(id: tag.id).count
+  end
+
+  def test_association_scope_removing_source_type_condition_is_deprecated_when_association_scope_keeps_source_type_condition_is_false
+    tag, post, other_post = tag_with_a_post_tagged_as_another_type
+
+    message = /removes or replaces the `source_type:` condition on `taggings.taggable_type` of the `Tag#tagged_posts_unscoping_source_type` association/
+    ActiveRecord.with(association_scope_keeps_source_type_condition: false) do
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_equal [post, other_post], Tag.find(tag.id).tagged_posts_unscoping_source_type.sort_by(&:id)
+      end
+
+      # The other ways of loading the association have always kept it.
+      assert_not_deprecated(ActiveRecord.deprecator) do
+        assert_equal [post], Tag.preload(:tagged_posts_unscoping_source_type).find(tag.id).tagged_posts_unscoping_source_type
+        assert_equal [post], Tag.eager_load(:tagged_posts_unscoping_source_type).find(tag.id).tagged_posts_unscoping_source_type
+        assert_equal 1, Tag.joins(:tagged_posts_unscoping_source_type).where(id: tag.id).count
+        assert_equal [post], Tag.find(tag.id).tagged_posts_unscoping_source_type_without_joins.to_a
+      end
+    end
+  end
+
+  def test_association_scope_narrowing_or_widening_source_type_condition_is_not_deprecated
+    tag = Tag.create!(name: "Tag")
+    post = Post.create!(title: "Tagged", body: "Post")
+    named_post = NamedPost.create!(title: "Named", body: "Post")
+    Tagging.create!(tag: tag, taggable: post)
+    Tagging.create!(tag: tag, taggable: named_post)
+
+    [true, false].each do |keeps|
+      ActiveRecord.with(association_scope_keeps_source_type_condition: keeps) do
+        assert_not_deprecated(ActiveRecord.deprecator) do
+          assert_equal [post, named_post], Tag.find(tag.id).tagged_posts_widening_source_type.sort_by(&:id)
+          assert_equal [named_post], Tag.find(tag.id).tagged_posts_narrowing_source_type.to_a
+        end
+      end
+    end
+  end
+
   def test_has_many_through_polymorphic_with_rewhere
     message = /conditions tying the records to the owner on `taggings.taggable_type` of the `TaggedPost#(tags|taggings)` association/
     ActiveRecord.with(association_scope_keeps_owner_conditions: false) do
@@ -2109,6 +2164,17 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
   end
 
   private
+    # A tag with a post tagged as a `Post` and another one tagged as an
+    # `Author`, which the `source_type: "Post"` condition leaves out.
+    def tag_with_a_post_tagged_as_another_type
+      tag = Tag.create!(name: "Tag")
+      post = Post.create!(title: "Tagged", body: "Post")
+      other_post = Post.create!(title: "Other", body: "Post")
+      Tagging.create!(tag: tag, taggable: post)
+      Tagging.create!(tag: tag, taggable: other_post).update_columns(taggable_type: "Author")
+      [tag, post, other_post]
+    end
+
     def make_model(name)
       Class.new(ActiveRecord::Base) { define_singleton_method(:name) { name } }
     end

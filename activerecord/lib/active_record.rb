@@ -438,6 +438,15 @@ module ActiveRecord
   self.association_scope_keeps_sti_type_condition = false
 
   ##
+  # :singleton-method: association_scope_keeps_source_type_condition
+  # Specifies whether a <tt>has_many :through</tt> association always applies
+  # the condition on the type of its polymorphic source that +source_type:+
+  # adds, even when its scope removes or replaces it, e.g. with +unscope+ or
+  # +rewhere+. When false, the scope can remove it, which is deprecated.
+  singleton_class.attr_accessor :association_scope_keeps_source_type_condition
+  self.association_scope_keeps_source_type_condition = false
+
+  ##
   # :singleton-method: shuffle_unordered_selects
   # Shuffles the rows of every `SELECT` Active Record generates that has no
   # +ORDER BY+ clause.

@@ -964,6 +964,17 @@ class ReflectionTest < ActiveRecord::TestCase
     end
   end
 
+  def test_polymorphic_reflection_warns_that_association_scope_removes_source_type_condition
+    reflection = Tag.reflect_on_association(:tagged_posts).chain.second
+    assert_kind_of ActiveRecord::Reflection::PolymorphicReflection, reflection
+
+    ActiveRecord.with(association_scope_keeps_source_type_condition: false) do
+      assert_deprecated(/of the `Tag#tagged_posts` association/, ActiveRecord.deprecator) do
+        reflection.keep_source_type_condition(Tagging.unscope(where: "taggings.taggable_type"), Tagging.arel_table)
+      end
+    end
+  end
+
   private
     def assert_reflection(klass, association, options)
       assert reflection = klass.reflect_on_association(association)
