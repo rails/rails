@@ -25,6 +25,31 @@ module Arel
         assert_equal "", @visitor.accept(node, Collectors::SQLString.new).value
       end
 
+      describe "Nodes::Or" do
+        it "should group long lists of conditions" do
+          id = Table.new(:users)[:id]
+          conditions = Array.new(250) { |i| id.eq(i) }
+          groups = conditions.each_slice(100).map { |nodes| "(#{nodes.map { |node| compile(node) }.join(" OR ")})" }
+
+          _(compile(Nodes::Or.new(conditions.first(100)))).must_equal groups.first.delete("()")
+          _(compile(Nodes::Or.new(conditions))).must_equal groups.join(" OR ")
+        end
+
+        it "should handle a lazy enumerator of unknown size" do
+          id = Table.new(:users)[:id]
+
+          _(compile(id.eq_any((1..4).lazy.select(&:odd?)))).must_equal compile(id.eq_any([1, 3]))
+        end
+
+        it "should visit each condition of a lazy enumerator before building the next one" do
+          name = Table.new(:users)[:name]
+          io = StringIO.new("ab")
+          buffer = +""
+
+          _(compile(name.eq_any(2.times.lazy.map { io.read(1, buffer) }))).must_equal compile(name.eq_any(["a", "b"]))
+        end
+      end
+
       describe "Nodes::IsNotDistinctFrom" do
         it "should construct a valid generic SQL statement" do
           test = Table.new(:users)[:name].is_not_distinct_from "Aaron Patterson"
