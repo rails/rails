@@ -53,7 +53,11 @@ module ActiveRecord
       end
 
       def accessor
-        ActiveRecord::Store::IndifferentHashAccessor
+        if coder.is_a?(ActiveRecord::Store::IndifferentCoder)
+          ActiveRecord::Store::IndifferentHashAccessor
+        else
+          ActiveRecord::Store::SerializedHashAccessor
+        end
       end
 
       def assert_valid_value(value)

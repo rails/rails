@@ -414,6 +414,41 @@ author.books # => only the books in the database; "Draft" is gone
 
 Save those records before the bulk call, or keep a reference to them.
 
+### `store_accessor` on a `serialize` column no longer gives indifferent access
+
+An accessor on a column declared with `serialize` no longer builds an
+`ActiveSupport::HashWithIndifferentAccess`, the way an accessor on a `json` or
+`hstore` column never did. A value read through one is now the stored value
+itself, and a write keeps the key form the Hash is stored under, so a Hash that
+holds String keys no longer answers to a Symbol:
+
+```ruby
+class Record < ActiveRecord::Base
+  serialize :settings, coder: JSON
+  store_accessor :settings, :color, :nested
+end
+
+record.settings         # => { "nested" => { "x" => 1 } }
+record.nested[:x]       # => nil, was 1
+record.nested["x"]      # => 1
+
+record.color = "red"
+record.settings[:color] # => nil, was "red"
+```
+
+Index with the key form the Hash holds, or call `with_indifferent_access` where
+you need it. To keep indifferent access over the whole attribute, declare the
+column with `store` instead, which loads the value as a
+`HashWithIndifferentAccess` and dumps it as a regular Hash:
+
+```ruby
+store :settings, accessors: [:color, :nested], coder: JSON
+```
+
+Existing payloads load under either declaration, though a Hash stored with
+Symbol keys is written back with String keys once the column is declared with
+`store`.
+
 ### Removed Active Record deprecations
 
 * `update_all` on a relation with `distinct`, `with` or `with_recursive` raises

@@ -1,3 +1,27 @@
+*   Keep a serialized Hash as it is in a `store_accessor`.
+
+    A value read through an accessor is the stored value itself now, rather
+    than a copy of it with indifferent access, and a write keeps the key form
+    the Hash is stored under instead of rebuilding it as an
+    `ActiveSupport::HashWithIndifferentAccess`. A `json` or `hstore` column
+    already behaves this way.
+
+    ```ruby
+    class Record < ActiveRecord::Base
+      serialize :settings, coder: YAML
+      store_accessor :settings, :color, :nested
+    end
+
+    record.settings   # => { nested: { "x" => 1 } }
+    record.nested[:x] # => nil, was 1
+
+    record.color = "red"
+    record.settings   # => { nested: { "x" => 1 }, color: "red" }
+                      # was { "nested" => { "x" => 1 }, "color" => "red" }
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `limit` and `offset` with an eager loaded collection on models with a
     composite primary key.
 

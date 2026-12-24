@@ -7,6 +7,17 @@ require "models/admin/user_json"
 require "models/account"
 require "models/keyboard"
 
+# Stands in for a coder that hands out a value the accessor must not mutate.
+class FrozenHashCoder # :nodoc:
+  def self.dump(object)
+    YAML.dump(object)
+  end
+
+  def self.load(payload)
+    (payload ? YAML.unsafe_load(payload) : {}).freeze
+  end
+end
+
 class StoreTest < ActiveRecord::TestCase
   fixtures :'admin/users'
 
@@ -835,4 +846,175 @@ class StoreTest < ActiveRecord::TestCase
     assert_not_predicate @john, :color_previously_changed?
     assert_equal "black", @john.color_previously_was
   end
+
+  test "writing through an accessor keeps the symbol keys of a serialized Hash" do
+    model = serialized_hash_model
+
+    user = model.new(params: { color: "black" })
+    user.color = "red"
+
+    assert_equal({ color: "red" }, user.params)
+
+    user.save!
+
+    assert_equal({ color: "red" }, model.find(user.id).params)
+    assert_equal "red", model.find(user.id).color
+  end
+
+  test "writing through an accessor keeps the string keys of a serialized Hash" do
+    model = serialized_hash_model
+
+    user = model.new(params: { "color" => "black" })
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+  end
+
+  test "writing through an accessor of an empty serialized Hash uses a string key" do
+    model = serialized_hash_model(type: Hash)
+
+    user = model.new
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+
+    user.save!
+
+    assert_equal({ "color" => "red" }, model.find(user.id).params)
+  end
+
+  test "writing a key a serialized Hash does not hold yet follows the keys it has" do
+    model = serialized_hash_model
+
+    user = model.new(params: { "color" => "black" })
+    user.size = "large"
+
+    assert_equal({ "color" => "black", "size" => "large" }, user.params)
+
+    user = model.new(params: { color: "black" })
+    user.size = "large"
+
+    assert_equal({ color: "black", size: "large" }, user.params)
+  end
+
+  test "writing to a serialized Hash that already mixes key forms keeps the key it has" do
+    model = serialized_hash_model
+
+    user = model.new(params: { "color" => "black", size: "large" })
+    user.size = "small"
+
+    assert_equal({ "color" => "black", size: "small" }, user.params)
+  end
+
+  test "writing to a serialized Hash that holds both forms of a key reads the value back" do
+    model = serialized_hash_model
+
+    user = model.create!(params: { "color" => "black", color: "red" })
+    user.color = "green"
+
+    assert_equal "green", user.color
+    assert_equal({ "color" => "green", color: "red" }, user.params)
+    assert user.color_changed?
+  end
+
+  test "writing through an accessor of a null serialized column uses a string key" do
+    model = serialized_hash_model
+
+    user = model.new
+
+    assert_nil user.params
+
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+
+    user.save!
+
+    assert_equal({ "color" => "red" }, model.find(user.id).params)
+  end
+
+  test "restoring an accessor of a serialized Hash follows the keys it has" do
+    model = serialized_hash_model
+
+    user = model.create!(params: { "color" => "black" })
+    user.size = "large"
+    user.restore_size!
+
+    assert_equal({ "color" => "black" }, user.params)
+
+    user.color = "red"
+    user.restore_color!
+
+    assert_equal({ "color" => "black" }, user.params)
+  end
+
+  test "writing through an accessor of a serialized JSON column uses a string key" do
+    model = serialized_hash_model(coder: JSON)
+
+    user = model.new
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+    assert_equal "red", user.params["color"]
+
+    user.save!
+
+    assert_equal({ "color" => "red" }, model.find(user.id).params)
+  end
+
+  test "reading through an accessor of a serialized Hash gives back the stored value" do
+    model = serialized_hash_model
+
+    user = model.create!(params: { "nested" => { "x" => 1 } })
+    user.reload
+
+    assert_same user.params["nested"], user.nested
+    assert_nil user.nested[:x]
+    assert_equal 1, user.nested["x"]
+  end
+
+  test "mutating a value read through an accessor of a serialized Hash is saved" do
+    model = serialized_hash_model
+
+    user = model.create!(params: { tags: ["a"] })
+    user.reload
+    user.tags << "x"
+
+    assert user.changed?
+
+    user.save!
+
+    assert_equal({ tags: ["a", "x"] }, model.find(user.id).params)
+  end
+
+  test "writing back a merged value read through an accessor of a serialized Hash" do
+    model = serialized_hash_model
+
+    user = model.create!(params: { nested: { x: 1 } })
+    user.reload
+    user.nested = user.nested.merge(y: 2)
+    user.save!
+
+    assert_equal({ nested: { x: 1, y: 2 } }, model.find(user.id).params)
+  end
+
+  test "writing through an accessor does not mutate the serialized Hash" do
+    model = serialized_hash_model(coder: FrozenHashCoder)
+
+    user = model.create!(params: { "color" => "black" })
+    user.reload
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+  end
+
+  private
+    def serialized_hash_model(coder: YAML, **options)
+      Class.new(ActiveRecord::Base) do
+        def self.name; "AdminUserWithSerializedHash"; end
+        self.table_name = "admin_users"
+        serialize :params, coder: coder, **options
+        store_accessor :params, :color, :size, :nested, :tags
+      end
+    end
 end
