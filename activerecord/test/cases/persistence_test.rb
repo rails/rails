@@ -411,6 +411,28 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_operator previously_written_on, :<, topic.written_on
   end
 
+  def test_increment_with_touch_keeps_in_memory_timestamps_in_sync_with_database
+    topic = topics(:first)
+    topic.increment!(:replies_count, touch: :written_on)
+
+    persisted = Topic.find(topic.id)
+    assert_equal persisted.updated_at, topic.updated_at
+    assert_equal persisted.written_on, topic.written_on
+    assert_not_predicate topic, :changed?
+  end
+
+  def test_increment_with_touch_does_not_update_in_memory_timestamps_when_no_rows_are_updated
+    topic = topics(:first)
+    previously_updated_at = topic.updated_at
+    previously_written_on = topic.written_on
+    Topic.where(id: topic.id).delete_all
+
+    topic.increment!(:replies_count, touch: :written_on)
+
+    assert_equal previously_updated_at, topic.updated_at
+    assert_equal previously_written_on, topic.written_on
+  end
+
   def test_increment_with_no_arg
     topic = topics(:first)
     assert_raises(ArgumentError) { topic.increment! }

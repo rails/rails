@@ -255,6 +255,7 @@ class CounterCacheTest < ActiveRecord::TestCase
 
     assert_equal 1, topic.replies_count
     assert_operator previous_updated_at, :<, topic.updated_at
+    assert_equal Topic.find(topic.id).updated_at, topic.updated_at
   end
 
   test "belongs_to counter cache is maintained when composite foreign key is manually set" do
