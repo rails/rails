@@ -1,3 +1,22 @@
+*   Fix `NoMethodError` when `includes` is used with `joins` on an association
+    whose scope has a string join and a condition on the joined table.
+
+    ```ruby
+    class User < ApplicationRecord
+      has_one :profile
+      has_many :comments_on_published_posts, -> {
+        joins("JOIN posts ON posts.id = comments.post_id").where(posts: { published: true })
+      }, class_name: "Comment"
+    end
+
+    User.includes(:profile).joins(:comments_on_published_posts).where(profiles: { id: 1 })
+    # => undefined method 'scan' for an instance of Arel::Nodes::And
+    ```
+
+    Fixes #56835.
+
+    *Rafael Mendonça França*
+
 *   Omit nil-valued session variables from `PGOPTIONS` in PostgreSQL `dbconsole`.
 
     Previously, a variable configured with a `nil` value (for example,
