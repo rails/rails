@@ -1,3 +1,30 @@
+*   Escape proc and hash defaults of `_html` translations in controllers and mailers.
+
+    When a key ends in `_html` or is named `html`, `translate` returns `html_safe`
+    text. It escaped a string `:default`, but not text from a proc or hash, so user
+    input there was rendered as HTML. Now `translate` escapes that text too:
+
+    ```ruby
+    t("missing_html", default: proc { "<b>Hi</b>" })
+    # Before: "<b>Hi</b>"
+    # After:  "&lt;b&gt;Hi&lt;/b&gt;"
+    ```
+
+    To render trusted HTML from a proc or hash, call `html_safe` on the string, as in
+    `proc { "<b>Hi</b>".html_safe }`.
+
+    *Mike Dalessio*
+
+*   Pluralize hash defaults of `_html` translations in controllers and mailers.
+
+    ```ruby
+    t("missing_html", count: 2, default: { one: "One message", other: "Many messages" })
+    # Before: [:one, "One message"]
+    # After:  "Many messages"
+    ```
+
+    *Mike Dalessio*
+
 *   Reject cross-origin requests in `ActionDispatch::ActionableExceptions`.
 
     In development, a page on another site could submit a form to
