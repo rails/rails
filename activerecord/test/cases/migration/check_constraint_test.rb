@@ -560,6 +560,19 @@ if ActiveRecord::Base.lease_connection.supports_check_constraints?
           assert_empty @connection.check_constraints("trades")
         end
 
+        def test_remove_check_constraint_by_name_that_needs_quoting
+          skip if current_adapter?(:SQLite3Adapter)
+
+          ["price-check", "order"].each do |name|
+            # add_check_constraint does not quote the name.
+            @connection.execute("ALTER TABLE trades ADD CONSTRAINT #{@connection.quote_column_name(name)} CHECK (price > 0)")
+            assert_equal [name], @connection.check_constraints("trades").map(&:name)
+
+            @connection.remove_check_constraint :trades, name: name
+            assert_empty @connection.check_constraints("trades")
+          end
+        end
+
         def test_removing_check_constraint_with_if_exists_option
           @connection.add_check_constraint :trades, "quantity > 0", name: "quantity_check"
 
