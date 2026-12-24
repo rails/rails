@@ -103,8 +103,12 @@ module ActiveRecord
         end
 
         def build_order_for_value_position(arel_column, values, filter: true) # :nodoc:
-          if values.none? { |value| value.nil? || value.is_a?(Array) }
-            Arel::Nodes::NamedFunction.new("FIELD", [arel_column, *values.reverse]).desc
+          # `FIELD` doesn't always compare values like `=` does, so only use it for
+          # values cast to integers. Values of an SQL expression are not cast.
+          if values.all? { |value| value.is_a?(Arel::Nodes::Quoted) && value.value.is_a?(Integer) }
+            # `FIELD` returns the first match, which in the reversed list is the
+            # last position of a repeated value.
+            Arel::Nodes::NamedFunction.new("FIELD", [arel_column, *values.uniq.reverse]).desc
           else
             super
           end
