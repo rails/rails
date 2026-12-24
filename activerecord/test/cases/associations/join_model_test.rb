@@ -778,6 +778,26 @@ class AssociationsJoinModelTest < ActiveRecord::TestCase
     end
   end
 
+  def test_joins_association_with_string_joins_in_its_scope_with_includes
+    posts = Post.joins(:very_special_comment_with_string_joins)
+    expected = posts.order(:id).to_a
+
+    assert_not_empty expected
+    assert_equal expected, posts.includes(:author).order(:id).to_a
+
+    referencing = posts.includes(:author).where(authors: { name: "David" })
+    assert_predicate referencing, :eager_loading?
+    assert_equal expected.select { |post| post.author&.name == "David" }, referencing.order(:id).to_a
+  end
+
+  def test_joins_with_the_join_sources_of_an_association_with_string_joins_in_its_scope
+    posts = Post.joins(:very_special_comment_with_string_joins)
+    relation = Post.joins(*posts.arel.join_sources).joins(:very_special_comment)
+
+    assert_not_empty posts.to_a
+    assert_equal posts.order(:id).to_a, relation.distinct.order(:id).to_a
+  end
+
   private
     # create dynamic Post models to allow different dependency options
     def find_post_with_dependency(post_id, association, association_name, dependency)
