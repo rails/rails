@@ -1139,8 +1139,8 @@ module ActiveRecord
       # See [connection.foreign_key_exists?](rdoc-ref:SchemaStatements#foreign_key_exists?)
       #
       #: (?(String | Symbol)?, **untyped) -> bool
-      def foreign_key_exists?(*args, **options)
-        @base.foreign_key_exists?(name, *args, **options)
+      def foreign_key_exists?(to_table = nil, **options)
+        @base.foreign_key_exists?(name, to_table, **options)
       end
 
       # Adds a check constraint.
@@ -1178,8 +1178,8 @@ module ActiveRecord
       # See [connection.check_constraint_exists?](rdoc-ref:SchemaStatements#check_constraint_exists?)
       #
       #: (**untyped) -> bool
-      def check_constraint_exists?(*args, **options)
-        @base.check_constraint_exists?(name, *args, **options)
+      def check_constraint_exists?(**options)
+        @base.check_constraint_exists?(name, **options)
       end
 
       private
