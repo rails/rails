@@ -104,6 +104,7 @@ module ActiveRecord
               relation.model.with_connection do |connection|
                 reason = no_lateral_join_reason(connection, relation)
                 next partition_by_lateral(connection, relation, keys) unless reason
+                next partition_by_row_number(relation) if row_number_partition?(connection, relation)
 
                 Associations.warn_scope_limits_ignored(reason)
                 relation
@@ -123,6 +124,14 @@ module ActiveRecord
               end
 
               nil
+            end
+
+            # Without a LATERAL subquery, a window function numbers one table's
+            # rows for the limit, where none stands for several or is locked.
+            def row_number_partition?(connection, relation)
+              limits_per_record && owner_chain.nil? && connection.supports_window_functions? &&
+                !relation.distinct_value && relation.distinct_on_values.empty? &&
+                relation.group_values.empty? && !relation.lock_value
             end
 
             # A bare placeholder leaves the database no type to read. Where the
@@ -214,29 +223,70 @@ module ActiveRecord
                                 .joins(join)
                                 .select(*selects)
 
-              # Settings the records are built with, rather than queried by, are
-              # applied outside the SQL. `strict_loading` has three states.
-              lateral.readonly! if relation.readonly_value
-              lateral.skip_query_cache! if relation.skip_query_cache_value
-              lateral.skip_preloading! if relation.skip_preloading_value
-              lateral.preload!(*relation.preload_values) unless relation.preload_values.empty?
-              lateral.strict_loading!(relation.strict_loading_value) unless relation.strict_loading_value.nil?
+              lateral = carry_over(lateral, relation)
+              lateral.extract_columns!(extracted) if extracted
+              lateral
+            end
+
+            # Number each owner's rows the way the scope orders them, in a
+            # subquery, and keep the ones its limit and offset pick.
+            def partition_by_row_number(relation)
+              model = relation.model
+              table = model.arel_table
+              number = table["__row_number"]
+              ast = relation.unscope(:limit, :offset).arel.ast
+
+              window = Arel::Nodes::Window.new
+              window.partitions = partitions_for(model, table)
+              window.orders = ast.orders
+              ast.cores.first.projections << window.row_number(number.name)
+
+              from = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), table.name)
+              outer = Relation.create(model).from(from).select(table[Arel.star])
+              offset = relation.offset_value
+              outer = outer.where(number.gt(offset)) if offset
+              outer = outer.where(number.lteq(offset.to_i + relation.limit_value)) if relation.limit_value
+
+              # The number says which rows to keep, not what the records are.
+              carry_over(outer, relation).extract_columns!([number.name])
+            end
+
+            # The keys the owners are matched by. A type that compares through
+            # an expression groups by it, so that the keys the database reads
+            # as equal are one owner's.
+            def partitions_for(model, table)
+              Array(destination_key_name).map do |name|
+                attribute = table[name]
+                type = model.type_for_attribute(name)
+                next attribute unless Type::QueryPredicates.type?(type)
+
+                type.comparison_expression(attribute)
+              end
+            end
+
+            # Settings the records are built with, rather than queried by, are
+            # applied outside the SQL. `strict_loading` has three states.
+            def carry_over(outer, relation)
+              outer.readonly! if relation.readonly_value
+              outer.skip_query_cache! if relation.skip_query_cache_value
+              outer.skip_preloading! if relation.skip_preloading_value
+              outer.preload!(*relation.preload_values) unless relation.preload_values.empty?
+              outer.strict_loading!(relation.strict_loading_value) unless relation.strict_loading_value.nil?
 
               # The lock stays in the subquery, so the query around it has to say
               # what a locking query says: keep it out of the query cache, and
               # refuse it where writes are prevented.
               if relation.lock_value
-                if model.current_preventing_writes
+                if relation.model.current_preventing_writes
                   raise ActiveRecord::ReadOnlyError, "Lock query attempted while in readonly mode"
                 end
 
-                lateral.skip_query_cache!
+                outer.skip_query_cache!
               end
 
               orders = outer_orders(relation)
-              lateral = lateral.order(*orders) unless orders.empty?
-              lateral.extract_columns!(extracted) if extracted
-              lateral
+              outer.order!(*orders) unless orders.empty?
+              outer
             end
 
             # The join is unordered, so repeat the order outside, naming only

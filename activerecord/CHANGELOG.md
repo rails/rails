@@ -550,12 +550,13 @@
     association, and `includes` picked between them on its own.
 
     With the option both run the scope once per owner with a `LATERAL`
-    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+). A
-    `has_many :through` association takes the option too, where the scope
-    runs across the whole chain, correlated to the owner. Where there is no
-    `LATERAL` subquery to run it in, or the chain is not one the records can
-    be read back from under the owner's limit, it goes on being ignored, and
-    the log says so once.
+    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+), and
+    elsewhere number each owner's rows with a window function and keep the
+    ones the `limit` picks. A `has_many :through` association takes the
+    option too, where the scope runs across the whole chain, correlated to
+    the owner, which takes a `LATERAL` subquery of its own. Where there is
+    neither, or the chain is not one the records can be read back from under
+    the owner's limit, it goes on being ignored, and the log says so once.
 
     *Ryuta Kamizono*
 

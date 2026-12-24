@@ -847,8 +847,7 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     log = StringIO.new
 
     ActiveRecord::Base.with(logger: ActiveSupport::Logger.new(log)) do
-      connection = ActiveRecord::Base.lease_connection
-      connection.stub(:supports_lateral_joins?, false) do
+      without_partitioning do |connection|
         connection.stub(:adapter_name, "PreloadFakeDB") do
           LimitedAuthor.preload(:posts_sorted_by_id_limited).to_a
         end
@@ -876,8 +875,7 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     log = StringIO.new
 
     ActiveRecord::Base.with(logger: ActiveSupport::Logger.new(log)) do
-      connection = ActiveRecord::Base.lease_connection
-      connection.stub(:supports_lateral_joins?, false) do
+      without_partitioning do |connection|
         connection.stub(:adapter_name, "FakeDB") do
           2.times { LimitedAuthor.eager_load(:posts_sorted_by_id_limited).to_a }
         end
@@ -889,6 +887,16 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
   end
 
   private
+    # Neither a LATERAL subquery nor a window function to apply the limit with.
+    def without_partitioning
+      connection = ActiveRecord::Base.lease_connection
+      connection.stub(:supports_lateral_joins?, false) do
+        connection.stub(:supports_window_functions?, false) do
+          yield connection
+        end
+      end
+    end
+
     # The option is declared on the association, so each scope under test
     # gets an association of its own to carry it.
     def preload_posts(scope, limits_per_record: true)
@@ -949,6 +957,205 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
 
       assert_no_match(/LATERAL/, sql)
       assert_match reason, log.string
+    end
+end
+
+# Without a LATERAL subquery to run the scope once per owner, a window function
+# numbers each owner's rows and the query keeps the ones the limit picks. The
+# databases that have one are read here with it turned off, so that they cover
+# the window function too.
+class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
+  fixtures :authors, :author_addresses, :posts, :comments
+
+  class NumberedAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :posts, foreign_key: :author_id, class_name: "Post"
+    has_many :latest_posts, -> { order(id: :desc).limit(2) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_many :later_posts, -> { order(:id).offset(1) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_many :latest_plain_posts, -> { where(type: "Post").order(id: :desc).limit(2) },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
+    has_many :latest_distinct_posts, -> { distinct.order(id: :desc).limit(2) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_many :latest_locked_posts, -> { order(id: :desc).limit(2).lock }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_many :latest_post, -> { order(id: :desc).limit(1) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_many :latest_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
+      limits_per_record: true
+
+    def self.name
+      "NumberedAuthor"
+    end
+  end
+
+  setup do
+    # A reason is logged once for each, so let every test see its own.
+    ActiveRecord::Associations.instance_variable_get(:@scope_limits_ignored).clear
+  end
+
+  if ActiveRecord::Base.lease_connection.supports_window_functions?
+    def test_preload_keeps_the_rows_the_limit_picks_for_each_owner
+      assert_limits_per_record :preloaded, :latest_posts
+    end
+
+    def test_preload_keeps_the_rows_the_offset_leaves_for_each_owner
+      assert_limits_per_record :preloaded, :later_posts
+    end
+
+    # The scope's own conditions belong in the subquery, where the rows it
+    # leaves out are not numbered.
+    def test_preload_numbers_only_the_rows_the_scope_keeps
+      assert_limits_per_record :preloaded, :latest_plain_posts
+    end
+
+    def test_preload_reads_the_records_in_one_query
+      queries = capture_sql { preloaded(:latest_posts) }
+      posts = queries.grep(/FROM .posts./)
+
+      assert_equal 1, posts.size, queries.inspect
+      assert_match(/ROW_NUMBER\(\) OVER/, posts.first)
+    end
+
+    # The number says which rows to keep, so the records are built without it.
+    def test_preload_leaves_the_number_out_of_the_records
+      posts = preloaded(:latest_posts).flat_map(&:latest_posts)
+
+      assert_predicate posts, :any?
+      assert_equal Post.column_names.sort, posts.first.attributes.keys.sort
+    end
+
+    def test_eager_load_keeps_the_rows_the_limit_picks_for_each_owner
+      assert_limits_per_record :eager_loaded, :latest_posts
+    end
+
+    def test_eager_load_keeps_the_rows_the_offset_leaves_for_each_owner
+      assert_limits_per_record :eager_loaded, :later_posts
+    end
+
+    def test_eager_load_numbers_only_the_rows_the_scope_keeps
+      assert_limits_per_record :eager_loaded, :latest_plain_posts
+    end
+
+    # A join reads the rows of a subquery in an order of its own, so the query
+    # around it asks for the one they were numbered in.
+    def test_eager_load_orders_an_owners_rows_by_the_numbers
+      sql = without_lateral_joins { NumberedAuthor.eager_load(:latest_posts).order(:id).to_sql }
+
+      assert_match(/ORDER BY \W?authors\W?\.\W?id\W? ASC, \W?posts\W?\.\W?__row_number\W? ASC\z/, sql)
+    end
+
+    # One of an owner's rows has nothing to be ordered against.
+    def test_eager_load_leaves_the_order_alone_for_a_limit_of_one
+      sql = without_lateral_joins { NumberedAuthor.eager_load(:latest_post).order(:id).to_sql }
+
+      assert_match(/ORDER BY \W?authors\W?\.\W?id\W? ASC\z/, sql)
+    end
+
+    # Which owners a limit of the query's own keeps is read by a query that
+    # keeps one row of each, which cannot order by a column it does not keep.
+    def test_eager_load_under_a_limit_of_the_querys_own
+      authors = without_lateral_joins { NumberedAuthor.eager_load(:latest_posts).order(:id).limit(2).to_a }
+
+      assert_equal 2, authors.size
+      authors.each do |author|
+        assert_equal NumberedAuthor.find(author.id).latest_posts.to_a, author.latest_posts.to_a
+      end
+    end
+
+    # Which owners a `DISTINCT ON` keeps is read by a query of its own too,
+    # which the numbers of the join come along into.
+    def test_eager_load_under_a_distinct_on_of_the_querys_own
+      authors = without_lateral_joins do
+        NumberedAuthor.eager_load(:latest_posts).distinct_on(:id).order(:id).to_a
+      end
+
+      assert_predicate authors, :any?
+      authors.each do |author|
+        assert_equal NumberedAuthor.find(author.id).latest_posts.to_a, author.latest_posts.to_a
+      end
+    end
+
+    # A `references` flips `includes` from one strategy to the other, which
+    # must not change what comes back.
+    def test_includes_agrees_whichever_strategy_it_picks
+      preloaded, eager_loaded = without_lateral_joins do
+        [NumberedAuthor.includes(:latest_posts).order(:id).to_a,
+         NumberedAuthor.includes(:latest_posts).references(:latest_posts).order(:id).to_a]
+      end
+
+      assert_equal preloaded.map { |author| author.latest_posts.map(&:id) },
+        eager_loaded.map { |author| author.latest_posts.map(&:id) }
+    end
+
+    # The rows of a chain are keyed by the records in between, which the number
+    # cannot stand in for: it partitions the one table the subquery reads.
+    def test_falls_back_for_a_through_association
+      assert_falls_back { preloaded(:latest_comments) }
+      assert_falls_back { eager_loaded(:latest_comments) }
+    end
+
+    # A row of such a scope stands for several, which are rolled up after they
+    # are numbered.
+    def test_falls_back_for_a_scope_that_is_distinct
+      assert_falls_back { preloaded(:latest_distinct_posts) }
+      assert_falls_back { eager_loaded(:latest_distinct_posts) }
+    end
+
+    # The rows a lock holds are the ones the query reads, which are every row
+    # that is numbered rather than the ones the limit keeps.
+    def test_preload_falls_back_for_a_scope_that_locks
+      NumberedAuthor.transaction { assert_falls_back { preloaded(:latest_locked_posts) } }
+    end
+  end
+
+  # The option asks for something the database cannot do either way.
+  def test_falls_back_without_window_functions
+    ActiveRecord::Base.lease_connection.stub(:supports_window_functions?, false) do
+      assert_falls_back { preloaded(:latest_posts) }
+      assert_falls_back { eager_loaded(:latest_posts) }
+    end
+  end
+
+  private
+    # Every database reads these the way one without a LATERAL subquery does.
+    def without_lateral_joins(&block)
+      ActiveRecord::Base.lease_connection.stub(:supports_lateral_joins?, false, &block)
+    end
+
+    def preloaded(name)
+      without_lateral_joins { NumberedAuthor.preload(name).order(:id).to_a }
+    end
+
+    def eager_loaded(name)
+      without_lateral_joins { NumberedAuthor.eager_load(name).order(:id).to_a }
+    end
+
+    # Loading the association on its own is what it means for one owner.
+    def assert_limits_per_record(strategy, name)
+      authors = send(strategy, name)
+      assert_predicate authors, :any?
+
+      authors.each do |author|
+        expected = NumberedAuthor.find(author.id).public_send(name).to_a
+        assert_predicate expected, :any?
+        assert_equal expected, author.public_send(name).to_a, name.inspect
+      end
+    end
+
+    def assert_falls_back(&block)
+      # A reason is said once, and both strategies have the same one to say.
+      ActiveRecord::Associations.instance_variable_get(:@scope_limits_ignored).clear
+      log = StringIO.new
+
+      queries = ActiveRecord::Base.with(logger: ActiveSupport::Logger.new(log)) do
+        capture_sql(&block)
+      end
+
+      assert_no_match(/ROW_NUMBER/, queries.join("\n"))
+      assert_match "is declared with limits_per_record", log.string
     end
 end
 

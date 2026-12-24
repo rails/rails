@@ -47,6 +47,10 @@ module Arel # :nodoc: all
         end
       end
 
+      def row_number(name)
+        Nodes::NamedFunction.new("ROW_NUMBER", []).over(self).as(name)
+      end
+
       def initialize_copy(other)
         super
         @orders = @orders.map { |x| x.clone }
