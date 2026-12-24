@@ -117,6 +117,8 @@ module ActiveModel
     # PresenceValidator.kind   # => :presence
     # AcceptanceValidator.kind # => :acceptance
     # ```
+    #
+    #: () -> Symbol?
     def self.kind
       @kind ||= name.split("::").last.underscore.chomp("_validator").to_sym unless anonymous?
     end
@@ -134,6 +136,8 @@ module ActiveModel
     # PresenceValidator.new(attributes: [:username]).kind # => :presence
     # AcceptanceValidator.new(attributes: [:terms]).kind  # => :acceptance
     # ```
+    #
+    #: () -> Symbol?
     def kind
       self.class.kind
     end

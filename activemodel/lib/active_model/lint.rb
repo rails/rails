@@ -29,6 +29,8 @@ module ActiveModel
       #
       # `to_key` returns an Enumerable of all (primary) key attributes
       # of the model, and is used to a generate unique DOM id for the object.
+      #
+      #: () -> void
       def test_to_key
         assert_respond_to model, :to_key
         def_method(model, :persisted?) { false }
@@ -44,6 +46,8 @@ module ActiveModel
       # default in case the record uses a composite primary key. There are no
       # tests for this behavior in lint because it doesn't make sense to force
       # any of the possible implementation strategies on the implementer.
+      #
+      #: () -> void
       def test_to_param
         assert_respond_to model, :to_param
         def_method(model, :to_key) { [1] }
@@ -56,6 +60,8 @@ module ActiveModel
       #
       # `to_partial_path` is used for looking up partials. For example,
       # a BlogPost model might return "blog_posts/blog_post".
+      #
+      #: () -> void
       def test_to_partial_path
         assert_respond_to model, :to_partial_path
         assert_kind_of String, model.to_partial_path
@@ -79,6 +85,8 @@ module ActiveModel
       # `:singular` and `:plural`.
       #
       # Check ActiveModel::Naming for more information.
+      #
+      #: () -> void
       def test_model_naming
         assert_respond_to model.class, :model_name
         model_name = model.class.model_name
@@ -100,6 +108,8 @@ module ActiveModel
       # an array of strings that are the errors for the attribute in question.
       # If localization is used, the strings should be localized for the current
       # locale. If no error is present, the method should return an empty array.
+      #
+      #: () -> void
       def test_errors_aref
         assert_respond_to model, :errors
         assert_equal [], model.errors[:hello], "errors#[] should return an empty Array"

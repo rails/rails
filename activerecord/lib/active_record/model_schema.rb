@@ -404,12 +404,16 @@ module ActiveRecord
 
       # The list of columns names the model should ignore. Ignored columns won't have attribute
       # accessors defined, and won't be referenced in SQL queries.
+      #
+      #: () -> Array[String]
       def ignored_columns
         @ignored_columns || superclass.ignored_columns
       end
 
       # The list of columns names the model should allow. Only columns are used to define
       # attribute accessors, and are referenced in SQL queries.
+      #
+      #: () -> Array[String]
       def only_columns
         @only_columns || superclass.only_columns
       end

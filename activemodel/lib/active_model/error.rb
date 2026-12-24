@@ -148,6 +148,8 @@ module ActiveModel
     # error.message
     # # => "is too short (minimum is 5 characters)"
     # ```
+    #
+    #: () -> String
     def message
       case raw_type
       when Symbol
@@ -164,6 +166,8 @@ module ActiveModel
     # error.details
     # # => { error: :too_short, count: 5 }
     # ```
+    #
+    #: () -> Hash[Symbol, top]
     def details
       { error: raw_type }.merge(options.except(*CALLBACKS_OPTIONS + MESSAGE_OPTIONS))
     end
@@ -176,6 +180,8 @@ module ActiveModel
     # error.full_message
     # # => "Name is too short (minimum is 5 characters)"
     # ```
+    #
+    #: () -> String
     def full_message
       self.class.full_message(attribute, message, @base)
     end

@@ -28,6 +28,8 @@ module ActiveModel
     singleton_class.attr_accessor :raise_on_missing_translations
 
     # Returns the `i18n_scope` for the class. Override if you want custom lookup.
+    #
+    #: () -> Symbol
     def i18n_scope
       :activemodel
     end
@@ -36,6 +38,8 @@ module ActiveModel
     # method, which is used in ActiveModel::Name#human,
     # ActiveModel::Errors#full_messages and
     # ActiveModel::Translation#human_attribute_name.
+    #
+    #: () -> Array[Class]
     def lookup_ancestors
       ancestors.select { |x| x.respond_to?(:model_name) }
     end

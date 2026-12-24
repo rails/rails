@@ -406,6 +406,8 @@ module ActiveRecord
       #
       # #lease_connection can be called any number of times; the connection is
       # held in a cache keyed by a thread.
+      #
+      #: () -> ActiveRecord::ConnectionAdapters::AbstractAdapter
       def lease_connection
         lease = connection_lease
         lease = checkout_lease(lease) unless lease.connection

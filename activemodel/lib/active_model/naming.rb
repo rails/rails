@@ -305,6 +305,8 @@ module ActiveModel
     # Person.model_name.singular # => "person"
     # Person.model_name.plural   # => "people"
     # ```
+    #
+    #: () -> ActiveModel::Name
     def model_name
       return @_model_name if @_model_name
 
