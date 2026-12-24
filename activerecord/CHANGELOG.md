@@ -1,3 +1,11 @@
+*   Don't check out a connection in `cache_version`.
+
+    On SQLite, `cache_version` and `cache_key` checked out a connection only to
+    read its default timezone. They raised `ActiveRecord::ConnectionTimeoutError`
+    when all the connections of the pool were in use, even for a loaded record.
+
+    *Marcello Costagliola*
+
 *   Include connection pool identity and state in `ConnectionTimeoutError`
     messages.
 
