@@ -1,3 +1,15 @@
+*   Fix YAML serialized columns raising `Psych::DisallowedClass` when assigned
+    an `ActiveSupport::HashWithIndifferentAccess`.
+
+    `accepts_nested_attributes_for` and strong parameters can hand an indifferent
+    hash to the attribute, including inside a regular Hash or Array. If safe YAML
+    rejects the value, Rails retries after converting unpermitted indifferent
+    hashes to regular Hashes. Values that safe YAML accepts are dumped as is.
+
+    Fixes #46684.
+
+    *Bindles, Ryuta Kamizono*
+
 *   Continue flushing idle connections if a connection fails to disconnect.
 
     The connection pool reports the error and disconnects the remaining idle
