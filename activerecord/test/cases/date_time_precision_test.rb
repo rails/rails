@@ -267,4 +267,18 @@ class DateTimePrecisionTest < ActiveRecord::TestCase
       assert_match %r{t\.datetime\s+"updated_at",\s+precision: 0,\s+null: false$}, output
     end
   end
+
+  if current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+    def test_schema_dump_includes_precision_of_mysql_timestamp
+      @connection.create_table(:foos, force: true) do |t|
+        t.timestamp :without_precision
+        t.timestamp :with_precision_3, precision: 3
+        t.timestamp :with_precision_6, precision: 6
+      end
+      output = dump_table_schema("foos")
+      assert_match %r{t\.timestamp\s+"without_precision"$}, output
+      assert_match %r{t\.timestamp\s+"with_precision_3",\s+precision: 3$}, output
+      assert_match %r{t\.timestamp\s+"with_precision_6",\s+precision: 6$}, output
+    end
+  end
 end
