@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "yaml"
+require "active_support/hash_with_indifferent_access"
 
 module ActiveRecord
   module Coders
@@ -16,11 +17,15 @@ module ActiveRecord
             if @unsafe_load.nil? ? ActiveRecord.use_yaml_unsafe_load : @unsafe_load
               ::YAML.dump(object)
             else
-              ::YAML.safe_dump(
-                object,
-                permitted_classes: @permitted_classes + ActiveRecord.yaml_column_permitted_classes,
-                aliases: true,
-              )
+              permitted_classes = @permitted_classes + ActiveRecord.yaml_column_permitted_classes
+
+              # Both `accepts_nested_attributes_for` and strong parameters hand the
+              # attribute an indifferent hash, which `safe_dump` refuses to dump.
+              unless permitted_classes.include?(ActiveSupport::HashWithIndifferentAccess)
+                object = object.to_hash if object.is_a?(ActiveSupport::HashWithIndifferentAccess)
+              end
+
+              ::YAML.safe_dump(object, permitted_classes: permitted_classes, aliases: true)
             end
           end
         else
