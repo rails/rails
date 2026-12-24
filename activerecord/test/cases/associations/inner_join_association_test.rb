@@ -101,6 +101,24 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     assert_equal 3, Person.eager_load(:agents).joins(arel_join).count
   end
 
+  unless current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+    def test_joins_with_an_aliased_function_join
+      assert_equal Post.joins(:comments).order(:id).ids, posts_joined_with_function("j").joins(:comments).order(:id).ids
+    end
+
+    def test_joins_does_not_table_name_collide_with_an_aliased_function_join
+      assert_equal Post.joins(:comments).order(:id).ids, posts_joined_with_function("comments").joins(:comments).order(:id).ids
+    end
+
+    def test_includes_with_an_aliased_function_join
+      posts = posts_joined_with_function("j").includes(:comments)
+
+      assert_not_predicate posts.references(:j), :eager_loading?
+      assert_predicate posts.references(:comments), :eager_loading?
+      assert_equal Post.order(:id).ids, posts.references(:comments).order(:id).map(&:id)
+    end
+  end
+
   def test_construct_finder_sql_ignores_empty_joins_hash
     sql = Author.joins({}).to_sql
     assert_no_match(/JOIN/i, sql)
@@ -241,4 +259,12 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     assert_match %r(#{Regexp.escape(quote_table_name("friendships.friend_id"))}), sql
     assert_match %r(#{Regexp.escape(quote_table_name("friendships.follower_id"))}), sql
   end
+
+  private
+    def posts_joined_with_function(name)
+      function = Arel::Nodes::NamedFunction.new("json_each", [Arel.sql(%q('{"a": 1}'))])
+      on = Arel::Nodes::On.new(Arel.sql("1 = 1"))
+
+      Post.joins(Arel::Nodes::InnerJoin.new(function.as(name), on))
+    end
 end
