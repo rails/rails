@@ -31,7 +31,8 @@ Rails::TestUnit::Runner.singleton_class.prepend Module.new {
     end
 
     def adapter_name
-      ENV["ARCONN"] || "sqlite3"
+      # sqlite3_mem and sqlite3_ractor run the sqlite3 adapter tests, as in the Rakefile.
+      (ENV["ARCONN"] || "sqlite3")[/\A[a-z0-9]+/]
     end
 }
 
