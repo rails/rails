@@ -19,11 +19,15 @@ module ActiveJob
       attr_writer(:enqueued_jobs, :performed_jobs)
 
       # Provides a store of all the enqueued jobs with the TestAdapter so you can check them.
+      #
+      #: () -> Array[Hash[String | Symbol, top]]
       def enqueued_jobs
         @enqueued_jobs ||= []
       end
 
       # Provides a store of all the performed jobs with the TestAdapter so you can check them.
+      #
+      #: () -> Array[Hash[String | Symbol, top]]
       def performed_jobs
         @performed_jobs ||= []
       end

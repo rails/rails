@@ -579,6 +579,8 @@ module ActiveRecord
 
       # Disconnects from the database if already connected. Otherwise, this
       # method does nothing.
+      #
+      #: () -> void
       def disconnect!
         @lock.synchronize do
           super
@@ -770,6 +772,8 @@ module ActiveRecord
       end
 
       # Returns a list of defined enum types, and their values.
+      #
+      #: () -> Array[[String, Array[String]]]
       def enum_types
         query = <<~SQL
           SELECT
@@ -870,6 +874,8 @@ module ActiveRecord
       end
 
       # Returns the configured maximum supported identifier length supported by PostgreSQL
+      #
+      #: () -> Integer
       def max_identifier_length
         @max_identifier_length ||= query_value("SHOW max_identifier_length").to_i
       end

@@ -33,6 +33,8 @@ module ActiveSupport
       # ```
       # ActiveSupport::TestCase.parallel_worker_id # => 2
       # ```
+      #
+      #: () -> Integer?
       def parallel_worker_id
         @@parallel_worker_id
       end
@@ -64,6 +66,8 @@ module ActiveSupport
       #
       # Possible values are `:random`, `:parallel`, `:alpha`, `:sorted`.
       # Defaults to `:random`.
+      #
+      #: () -> (:random | :parallel | :alpha | :sorted)
       def test_order
         ActiveSupport.test_order ||= :random
       end
@@ -233,6 +237,8 @@ module ActiveSupport
     alias_method :method_name, :name
 
     # Returns the current parallel worker ID if tests are running in parallel
+    #
+    #: () -> Integer?
     def parallel_worker_id
       self.class.parallel_worker_id
     end

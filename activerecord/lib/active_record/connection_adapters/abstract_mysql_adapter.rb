@@ -348,6 +348,8 @@ module ActiveRecord
       # * `:none` - Allow concurrent reads and writes (online DDL).
       # * `:shared` - Allow concurrent reads but block writes.
       # * `:exclusive` - Block all concurrent reads and writes.
+      #
+      #: () -> { default: String, none: String, shared: String, exclusive: String }
       def lock_options
         {
           default:   "LOCK = DEFAULT",
@@ -486,11 +488,15 @@ module ActiveRecord
       end
 
       # Returns the database character set.
+      #
+      #: () -> String
       def charset
         show_variable "character_set_database"
       end
 
       # Returns the database collation strategy.
+      #
+      #: () -> String
       def collation
         show_variable "collation_database"
       end
