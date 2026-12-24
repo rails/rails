@@ -393,6 +393,8 @@ module ActiveRecord
       end
 
       # Returns columns which shouldn't be exposed while calling `#inspect`.
+      #
+      #: () -> Array[Symbol | String | Regexp | Proc]
       def filter_attributes
         if @filter_attributes.nil?
           if superclass <= Base

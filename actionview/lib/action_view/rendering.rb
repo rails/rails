@@ -118,6 +118,8 @@ module ActionView
     # * `View#render(option)` — Returns String with the rendered template.
     #
     # Override this method in a module to change the default behavior.
+    #
+    #: () -> ActionView::Base
     def view_context
       view_context_class.new(lookup_context, view_assigns, self)
     end

@@ -365,6 +365,8 @@ module ActiveRecord
     end
 
     # Return the currently leased connection into the pool
+    #
+    #: () -> void
     def release_connection
       connection_pool.release_connection
     end

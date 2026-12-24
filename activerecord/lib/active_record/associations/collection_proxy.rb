@@ -533,6 +533,8 @@ module ActiveRecord
       #
       # Pet.find(1) # => Couldn't find Pet with id=1
       # ```
+      #
+      #: () -> Array[ActiveRecord::Base]?
       def destroy_all
         @association.destroy_all.tap { reset_scope }
       end

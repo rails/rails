@@ -426,6 +426,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
   end
 
   # Returns an instance of service, which can be configured globally or per attachment
+  #
+  #: () -> ActiveStorage::Service?
   def service
     services.fetch(service_name) if service_name
   end

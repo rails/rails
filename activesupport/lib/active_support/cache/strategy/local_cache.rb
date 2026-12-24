@@ -99,6 +99,8 @@ module ActiveSupport
 
         # Middleware class can be inserted as a Rack handler to be local cache for the
         # duration of request.
+        #
+        #: () -> ActiveSupport::Cache::Strategy::LocalCache::Middleware
         def middleware
           @middleware ||= Middleware.new("ActiveSupport::Cache::Strategy::LocalCache", self)
         end

@@ -367,6 +367,8 @@ module ActiveRecord
     end
 
     # Returns size of the records.
+    #
+    #: () -> (Integer | Hash[top, Integer])
     def size
       if loaded?
         records.length
