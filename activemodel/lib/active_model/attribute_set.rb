@@ -819,7 +819,10 @@ module ActiveModel
 
     #: (Integer) ?{ (String) -> untyped } -> untyped
     def fetch_value_at(index, &block)
-      return self[name_at(index)].value(&block) unless @types.empty?
+      unless @types.empty?
+        name = name_at(index)
+        return name && self[name].value(&block)
+      end
 
       if shared_index = @to_shared[index]
         @shared.fetch_value_at(shared_index, &block)
@@ -830,7 +833,10 @@ module ActiveModel
 
     #: (Integer) -> untyped
     def fetch_value_at!(index)
-      return self[name_at(index)].value! unless @types.empty?
+      unless @types.empty?
+        name = name_at(index)
+        return name && self[name].value!
+      end
 
       if shared_index = @to_shared[index]
         @shared.fetch_value_at!(shared_index)
