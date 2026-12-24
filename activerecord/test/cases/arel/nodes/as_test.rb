@@ -30,6 +30,11 @@ module Arel
         assert_predicate as.right, :preparable
       end
 
+      test "#name returns the alias" do
+        as = Table.new(name: :users)[:id].as("foo")
+        assert_equal "foo", as.name
+      end
+
       test "equality is equal with equal ivars" do
         array = [As.new("foo", "bar"), As.new("foo", "bar")]
         assert_equal 1, array.uniq.size
