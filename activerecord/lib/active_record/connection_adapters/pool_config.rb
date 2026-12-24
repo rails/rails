@@ -37,7 +37,10 @@ module ActiveRecord
       end
 
       def server_version(connection)
-        @server_version || synchronize { @server_version ||= connection.get_database_version }
+        # Don't synchronize: the reaper connects while it holds the pool's reaper
+        # lock, which #disconnect! and #discard_pool! wait for while synchronized.
+        # Threads connecting for the first time together may each ask the server.
+        @server_version ||= connection.get_database_version
       end
 
       def connection_descriptor=(connection_descriptor)

@@ -1,3 +1,11 @@
+*   Fix a deadlock between the connection pool reaper and removing a pool.
+
+    When a pool was removed, replaced or disconnected with
+    `ActiveRecord.disconnect_all!` while the reaper opened that pool's first
+    connection, both threads waited for each other forever.
+
+    *Rafael Mendonça França*
+
 *   Fix joining an association after a join on an aliased Arel function.
 
     Since Rails 8.1, `joins` with an association, or `includes` with a reference
