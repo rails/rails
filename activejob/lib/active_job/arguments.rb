@@ -89,18 +89,7 @@ module ActiveJob
       when ActiveSupport::HashWithIndifferentAccess
         serialize_indifferent_hash(argument)
       when Hash
-        symbol_keys = argument.keys
-        symbol_keys.select! { |k| k.is_a?(Symbol) }
-        symbol_keys.map!(&:name)
-
-        aj_hash_key = if argument.is_a?(KeywordArguments)
-          KEYWORD_ARGUMENTS_KEY
-        else
-          SYMBOL_KEYS_KEY
-        end
-        result = serialize_hash(argument)
-        result[aj_hash_key] = symbol_keys
-        result
+        serialize_hash_with_symbol_keys(argument)
       else
         Serializers.serialize(argument)
       end
@@ -217,7 +206,46 @@ module ActiveJob
         hash
       end
 
+      def serialize_hash_with_symbol_keys(argument)
+        symbol_keys = []
+        hash = {}
+        argument.each do |key, value|
+          case key
+          when RESERVED_KEYS
+            raise SerializationError.new("Can't serialize a Hash with reserved key #{key.inspect}")
+          when String
+            hash[key] = serialize_argument(value)
+          when Symbol
+            name = key.name
+            symbol_keys << name
+            hash[name] = serialize_argument(value)
+          else
+            raise SerializationError.new("Only string and symbol hash keys may be serialized as job arguments, but #{key.inspect} is a #{key.class}")
+          end
+        end
+        hash[argument.is_a?(KeywordArguments) ? KEYWORD_ARGUMENTS_KEY : SYMBOL_KEYS_KEY] = symbol_keys
+        hash
+      end
+
       def deserialize_hash(serialized_hash)
+        if (indifferent = serialized_hash[WITH_INDIFFERENT_ACCESS_KEY])
+          if indifferent == true
+            result = ActiveSupport::HashWithIndifferentAccess.new
+            serialized_hash.each do |key, value|
+              result[key] = deserialize_argument(value) unless key == WITH_INDIFFERENT_ACCESS_KEY
+            end
+            return result
+          end
+        elsif (symbol_keys = serialized_hash[SYMBOL_KEYS_KEY])
+          if symbol_keys.is_a?(Array)
+            return deserialize_hash_with_symbol_keys(serialized_hash, symbol_keys, SYMBOL_KEYS_KEY, false)
+          end
+        elsif (symbol_keys = serialized_hash[KEYWORD_ARGUMENTS_KEY])
+          if symbol_keys.is_a?(Array)
+            return deserialize_hash_with_symbol_keys(serialized_hash, symbol_keys, KEYWORD_ARGUMENTS_KEY, true)
+          end
+        end
+
         result = serialized_hash.transform_values { |v| deserialize_argument(v) }
         if result.delete(WITH_INDIFFERENT_ACCESS_KEY)
           result = result.with_indifferent_access
@@ -227,6 +255,60 @@ module ActiveJob
           result = KeywordArguments[transform_symbol_keys(result, symbol_keys)]
         end
         result
+      end
+
+      def deserialize_hash_with_symbol_keys(serialized_hash, symbol_keys, meta_key, keyword_arguments)
+        if !symbol_keys.empty? && symbol_keys.size == serialized_hash.size - 1
+          result = keyword_arguments ? KeywordArguments.new : {}
+          all_present = true
+          symbol_keys.each do |key|
+            if key.is_a?(String) && key != meta_key && serialized_hash.key?(key)
+              result[key.to_sym] = deserialize_argument(serialized_hash[key])
+            else
+              all_present = false
+              break
+            end
+          end
+          return result if all_present && result.size == symbol_keys.size
+        end
+
+        if symbol_keys.all?(String)
+          result = keyword_arguments ? KeywordArguments.new : {}
+          if symbol_keys.empty?
+            serialized_hash.each do |key, value|
+              next if key == meta_key || key == WITH_INDIFFERENT_ACCESS_KEY || (keyword_arguments && key == SYMBOL_KEYS_KEY)
+              result[key] = deserialize_argument(value)
+            end
+            return result
+          end
+
+          has_string_key = false
+          serialized_hash.each do |key, value|
+            next if key == meta_key || key == WITH_INDIFFERENT_ACCESS_KEY || (keyword_arguments && key == SYMBOL_KEYS_KEY)
+            if symbol_keys.include?(key)
+              result[key.to_sym] = deserialize_argument(value)
+            else
+              has_string_key = true
+              result[key] = deserialize_argument(value)
+            end
+          end
+          if !has_string_key && result.size > 1
+            ordered = keyword_arguments ? KeywordArguments.new : {}
+            symbol_keys.each do |k|
+              sym = k.to_sym
+              ordered[sym] = result[sym] if result.key?(sym)
+            end
+            return ordered
+          end
+          return result
+        end
+
+        result = serialized_hash.transform_values { |v| deserialize_argument(v) }
+        result.delete(WITH_INDIFFERENT_ACCESS_KEY)
+        result.delete(SYMBOL_KEYS_KEY) if keyword_arguments
+        symbol_keys = result.delete(meta_key)
+        result = transform_symbol_keys(result, symbol_keys)
+        keyword_arguments ? KeywordArguments[result] : result
       end
 
       def serialize_hash_key(key)

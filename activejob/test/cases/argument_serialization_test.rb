@@ -198,6 +198,26 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
     assert_equal ["a", :b, "c", :d], deserialized.keys
   end
 
+  test "deserializes a hash with duplicate or extra entries in _aj_symbol_keys" do
+    duplicate = { "a" => 1, "b" => 2, "_aj_symbol_keys" => ["a", "a"] }
+    extra = { "a" => 1, "b" => 2, "_aj_symbol_keys" => ["b", "a", "c"] }
+    empty = { "_aj_symbol_keys" => [] }
+    indifferent_input = ActiveSupport::HashWithIndifferentAccess.new("a" => 1, "_aj_symbol_keys" => ["a"])
+    kw_with_falsy_sym_keys = { "a" => 1, "_aj_symbol_keys" => false, "_aj_ruby2_keywords" => ["a"] }
+
+    assert_equal({ a: 1, "b" => 2 }, ActiveJob::Arguments.deserialize([duplicate]).first)
+    deserialized_extra = ActiveJob::Arguments.deserialize([extra]).first
+    assert_equal({ b: 2, a: 1 }, deserialized_extra)
+    assert_equal [:b, :a], deserialized_extra.keys
+    assert_equal({}, ActiveJob::Arguments.deserialize([empty]).first)
+    deserialized_indifferent = ActiveJob::Arguments.deserialize([indifferent_input]).first
+    assert_instance_of Hash, deserialized_indifferent
+    assert_equal({ a: 1 }, deserialized_indifferent)
+    deserialized_kw = ActiveJob::Arguments.deserialize([kw_with_falsy_sym_keys]).first
+    assert_instance_of ActiveJob::Arguments::KeywordArguments, deserialized_kw
+    assert_equal({ a: 1 }, deserialized_kw)
+  end
+
   test "should maintain hash with indifferent access" do
     symbol_key = { a: 1 }
     string_key = { "a" => 1 }
