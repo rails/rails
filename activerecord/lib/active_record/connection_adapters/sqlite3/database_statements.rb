@@ -147,6 +147,11 @@ module ActiveRecord
                     0
                   end
 
+                  if stmt.stat(:reprepares) > 0 && stmt.columns != Array.new(stmt.column_count) { |i| stmt.column_name(i) }
+                    @statements.delete(intent.processed_sql)
+                    stmt = @statements[intent.processed_sql] = raw_connection.prepare(intent.processed_sql)
+                  end
+
                   result_type_map = type_map
                   ActiveRecord::Result.new(stmt.columns, rows, stmt.types.map { |t| result_type_map.lookup(t) }, affected_rows: affected_rows)
                 end

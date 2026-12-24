@@ -1,3 +1,12 @@
+*   Fix the SQLite adapter returning values under the wrong attribute names
+    after a column is removed.
+
+    A process that had already cached a `SELECT *` statement kept using its old
+    column names, so each value moved to a different attribute and could be
+    saved there.
+
+    *Andy Wang*
+
 *   Fix joining an association after a join on an aliased Arel function.
 
     Since Rails 8.1, `joins` with an association, or `includes` with a reference
