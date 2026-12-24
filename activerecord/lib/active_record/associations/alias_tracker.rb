@@ -36,7 +36,7 @@ module ActiveRecord
             name_escaped ||= Regexp.escape(name)
 
             # Table names + table aliases
-            join.left.scan(
+            join.string.scan(
               /JOIN(?:\s+\w+)?\s+(?:\S+\s+)?(?:#{quoted_name_escaped}|#{name_escaped})\sON/i
             ).size
           elsif join.is_a?(Arel::Nodes::Join)
