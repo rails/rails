@@ -318,13 +318,15 @@ class ActiveStorage::VariantWithRecordTest < ActiveSupport::TestCase
       # More queries here because we are creating a different variant.
       # The second time we load this variant, we are back down to just 3 queries.
 
-      assert_queries_match(/SELECT/i, count: 10) do
-        # 10 queries:
+      assert_queries_match(/SELECT/i, count: 8) do
+        # 8 queries:
         # attachments (vlogs) initial load x 1
         # blob x 1 (gets both records)
         # variant record x 1 (gets both records)
         # preview_image_attachments for non-images
-        # 2x get blob, attachment, variant records again, this happens when loading the new blob inside `VariantWithRecord#key`
+        # attachments for the existing variant records x 1
+        # blobs for the attachments for the existing variant records x 1
+        # attachment of each new variant record x 2, looked up when attaching its image
         user.vlogs.with_all_variant_records.each do |vlog|
           rep = vlog.representation(resize_to_limit: [200, 200])
           rep.processed
