@@ -683,6 +683,15 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_equal "apple", reversed.attributes["title"]
   end
 
+  def test_becomes_reads_nil_for_an_attribute_the_new_class_declares_later
+    klass = Class.new(ReversedTitleTopic) { def self.name; "Topic"; end }
+    reversed = topics(:first).becomes(klass)
+    klass.attribute :declared_later, :string, default: "default"
+
+    assert_equal "default", klass.new.declared_later
+    assert_nil reversed.declared_later
+  end
+
   def test_becomes_writes_attributes_with_the_types_of_the_new_class
     topic = topics(:first)
 
