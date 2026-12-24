@@ -1,3 +1,18 @@
+*   Fix `limit` and `offset` with an eager loaded collection on models with a
+    composite primary key.
+
+    The limited keys were matched column by column, which also matched other
+    combinations of their values:
+
+    ```ruby
+    # Primary key: [:shop_id, :number]
+    Order.eager_load(:line_items).limit(4).delete_all
+    # Before: could delete more than 4 orders.
+    # After: deletes 4 orders.
+    ```
+
+    *Andy Wang*
+
 *   Fix a YAML serialized column raising `Psych::DisallowedClass` when it is
     assigned an `ActiveSupport::HashWithIndifferentAccess`.
 
