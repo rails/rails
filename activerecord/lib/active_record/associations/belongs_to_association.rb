@@ -163,7 +163,7 @@ module ActiveRecord
 
         def remove_inverse_instance(record)
           inverse = inverse_association_for(record)
-          inverse.inversed_from(nil) if inverse && (inverse.target.nil? || inverse.target == owner)
+          inverse.inversed_from(nil) if inverse && inverse.target == owner
         end
 
         def update_counters(by)
