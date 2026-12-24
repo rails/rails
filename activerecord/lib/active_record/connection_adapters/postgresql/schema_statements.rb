@@ -1633,11 +1633,11 @@ module ActiveRecord
               raise(ArgumentError, "Table '#{table_name}' has no unique constraint for #{column || options}")
           end
 
-          # Every table on the search path as [regclass::text, relname]. regclass::text
+          # Every table on the search path as [regclass::text, relname, nspname]. regclass::text
           # schema-qualifies a name unless it resolves unqualified on the search path.
           def search_path_tables
             query_rows(<<~SQL, "SCHEMA")
-              SELECT c.oid::regclass::text, c.relname
+              SELECT c.oid::regclass::text, c.relname, n.nspname
               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
               WHERE n.nspname = ANY (current_schemas(false)) AND c.relkind IN ('r','p')
             SQL

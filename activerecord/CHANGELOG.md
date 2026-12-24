@@ -1,3 +1,11 @@
+*   Keep `schema_migrations` and `ar_internal_metadata` when truncating all
+    tables on PostgreSQL with a schema in `table_name_prefix`.
+
+    With `table_name_prefix = "my_schema."`, `db:truncate_all` and the reset of
+    parallel test databases could empty both tables.
+
+    *Yasuo Honda*
+
 *   Match several tuples in `where` with a list of rows on MySQL and SQLite.
 
     ```ruby

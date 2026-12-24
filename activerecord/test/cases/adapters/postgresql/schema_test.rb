@@ -357,6 +357,37 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
     assert_equal 1, SchemaMigration2.count
   end
 
+  def test_empty_all_tables_keeps_internal_tables_with_a_schema_qualified_table_name_prefix
+    Thing1.create!(id: 1)
+    @connection.create_table("#{SCHEMA2_NAME}.schema_migrations", id: false) { |t| t.string :version }
+    SchemaMigration2.create!(version: "1")
+
+    ActiveRecord::Base.with(table_name_prefix: "#{SCHEMA_NAME}.") do
+      assert_internal_tables_kept_by_empty_all_tables("#{SCHEMA_NAME}, #{SCHEMA2_NAME}")
+    end
+
+    assert_equal 0, Thing1.count
+    assert_equal 0, SchemaMigration2.count
+  end
+
+  def test_empty_all_tables_keeps_internal_tables_with_a_schema_qualified_table_name_prefix_and_a_suffix
+    ActiveRecord::Base.with(table_name_prefix: "#{SCHEMA_NAME}.p_", table_name_suffix: "_s") do
+      assert_internal_tables_kept_by_empty_all_tables(SCHEMA_NAME)
+    end
+  end
+
+  def test_empty_all_tables_keeps_internal_tables_with_a_capitalized_schema_in_table_name_prefix
+    @connection.create_schema "Test_Schema"
+
+    ['"Test_Schema".', "Test_Schema."].each do |prefix|
+      ActiveRecord::Base.with(table_name_prefix: prefix) do
+        assert_internal_tables_kept_by_empty_all_tables('"Test_Schema"')
+      end
+    end
+  ensure
+    @connection.drop_schema "Test_Schema", if_exists: true
+  end
+
   def test_data_source_exists_wrong_schema
     assert_not(@connection.data_source_exists?("foo.things"), "data_source should not exist")
   end
@@ -759,6 +790,25 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
   end
 
   private
+    def assert_internal_tables_kept_by_empty_all_tables(schema_search_path)
+      schema_migration = @connection.pool.schema_migration
+      internal_metadata = @connection.pool.internal_metadata
+
+      with_schema_search_path(schema_search_path) do
+        schema_migration.create_table
+        schema_migration.create_version("1")
+        internal_metadata.create_table_and_set_flags("test")
+
+        @connection.empty_all_tables
+
+        assert_equal ["1"], schema_migration.versions
+        assert_equal "test", internal_metadata[:environment]
+      ensure
+        schema_migration.drop_table
+        internal_metadata.drop_table
+      end
+    end
+
     def create_music_schema
       @connection.drop_schema "music", if_exists: true
       @connection.create_schema "music"
