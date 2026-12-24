@@ -72,7 +72,7 @@ module ActiveRecord
 
         def through_scope_attributes
           scope = through_scope || self.scope
-          attributes = scope.where_values_hash(through_association.reflection.klass.table_name)
+          attributes = scope.where_clause.to_h(through_association.reflection.klass.table_name, equality_only: true)
           except_keys = [
             *Array(through_association.reflection.foreign_key),
             through_association.reflection.klass.inheritance_column
