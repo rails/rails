@@ -256,6 +256,19 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       end
     end
 
+    # `eager_load` orders an association's records by the query's own order, not
+    # by the scope's, so compare which records it reads, not the order of them.
+    def test_eager_load_a_limit_on_a_through_association_along_with_its_link
+      klass = through_limit_author
+      ids = ->(author) { [author.posts.map(&:id).sort, author.top_comments.map(&:id).sort] }
+      expected = klass.order(:id).map(&ids)
+
+      [[:posts, :top_comments], [:top_comments, :posts]].each do |names|
+        authors = klass.order(:id).eager_load(*names).to_a
+        assert_equal expected, authors.map(&ids), names.inspect
+      end
+    end
+
     def test_joins_a_limit_on_a_through_association_matches_the_rows_it_picks
       klass = Class.new(Author) do
         has_many :top_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
