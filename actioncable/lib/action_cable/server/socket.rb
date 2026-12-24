@@ -82,6 +82,8 @@ module ActionCable
       end
 
       # The request that initiated the WebSocket connection is available here. This gives access to the environment, cookies, etc.
+      #
+      #: () -> ActionDispatch::Request
       def request
         @request ||= begin
           environment = Rails.application.env_config.merge(env) if defined?(Rails.application) && Rails.application

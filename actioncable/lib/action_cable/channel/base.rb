@@ -131,6 +131,8 @@ module ActionCable
         #
         # #### Returns
         # * `Set` - A set of all methods that should be considered actions.
+        #
+        #: () -> Set[String]
         def action_methods
           @action_methods ||= begin
             # All public instance methods of this class, including ancestors
@@ -203,6 +205,8 @@ module ActionCable
 
       # This method is called after subscription has been added to the connection and
       # confirms or rejects the subscription.
+      #
+      #: () -> void
       def subscribe_to_channel
         run_callbacks :subscribe do
           subscribed unless subscription_rejected?

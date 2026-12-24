@@ -81,6 +81,8 @@ module ActiveJob
     end
 
     # Returns the name of the queue the job will be run on.
+    #
+    #: () -> String
     def queue_name
       if @queue_name.is_a?(Proc)
         @queue_name = self.class.queue_name_from_part(instance_exec(&@queue_name))

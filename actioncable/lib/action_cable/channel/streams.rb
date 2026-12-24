@@ -138,6 +138,8 @@ module ActionCable
       end
 
       # Unsubscribes all streams associated with this channel from the pubsub queue.
+      #
+      #: () -> void
       def stop_all_streams
         streams.each do |broadcasting, callbacks|
           callbacks.each { |callback| pubsub.unsubscribe broadcasting, callback }
