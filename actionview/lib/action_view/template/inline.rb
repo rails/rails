@@ -24,9 +24,14 @@ module ActionView # :nodoc:
         @method_name ||= MethodNames.pop(timeout: 0) || super
       end
 
+      # The finalizer is on the name, which copies of a template share, so the
+      # name is only queued once all of them are collected. It is defined before
+      # compiling, so that a failed compilation gives its name back, and replaces
+      # the one of an earlier attempt, so that a name is never queued twice.
       def compile(mod)
+        ObjectSpace.undefine_finalizer(method_name)
+        ObjectSpace.define_finalizer(method_name, Finalizer[method_name.dup, mod])
         super
-        ObjectSpace.define_finalizer(self, Finalizer[method_name, mod])
       end
     end
   end
