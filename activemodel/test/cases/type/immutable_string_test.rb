@@ -32,6 +32,14 @@ module ActiveModel
         assert_equal "f", type.cast(false)
       end
 
+      test "immutable strings are a specialization of mutable ones" do
+        type = Type::ImmutableString.new
+
+        assert_kind_of Type::String, type
+        assert_not_predicate type, :mutable?
+        assert_false type.changed_in_place?("foo", "bar")
+      end
+
       test "#to_immutable_string returns self" do
         type = Type::ImmutableString.new
 
