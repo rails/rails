@@ -294,8 +294,10 @@ module ActiveRecord
             names
           else
             attribute_names.reject do |attr_name|
-              if column_for_attribute(attr_name).auto_populated_on_insert? ||
-                  self.class.counter_cache_column?(attr_name)
+              column = column_for_attribute(attr_name)
+              if column.auto_populated_on_insert?
+                !attribute_changed?(attr_name) && !(column.null && user_provided_nil?(attr_name))
+              elsif self.class.counter_cache_column?(attr_name)
                 !attribute_changed?(attr_name) && !user_provided_nil?(attr_name)
               end
             end
