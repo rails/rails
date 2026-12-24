@@ -1166,6 +1166,46 @@ class InsertAllTest < ActiveRecord::TestCase
                  klass.find_by(title: "json_str_insert").content
   end
 
+  def test_insert_all_raises_with_same_size_mismatched_keys
+    error = assert_raises ArgumentError do
+      Book.insert_all [
+        { name: "Rework", author_id: 1 },
+        { name: "Remote", isbn: "1974522598" }
+      ]
+    end
+    assert_match(/missing: \["author_id"\]/, error.message)
+    assert_match(/extra: \["isbn"\]/, error.message)
+  end
+
+  def test_insert_all_handles_mixed_symbol_and_string_keys_including_duplicates
+    assert_difference "Book.count", +3 do
+      Book.insert_all! [
+        { name: "SymFirst", author_id: 1 },
+        { "name" => "StrSecond", "author_id" => 1 },
+        { name: "OldName", "name" => "StrWins", author_id: 1 }
+      ]
+    end
+
+    assert_equal %w[ StrSecond StrWins SymFirst ], Book.where(name: %w[ SymFirst StrSecond StrWins ]).order(:name).pluck(:name)
+  end
+
+  def test_insert_all_handles_hash_with_indifferent_access_and_scope_override
+    assert_difference "Book.count", +2 do
+      Book.where(author_id: 9).insert_all! [
+        ActiveSupport::HashWithIndifferentAccess.new(name: "HWIA Book", author_id: 1),
+        { name: "Scoped Override", author_id: 2 }
+      ]
+    end
+
+    assert_equal [9, 9], Book.where(name: ["HWIA Book", "Scoped Override"]).pluck(:author_id)
+  end
+
+  def test_insert_all_handles_enumerable_input
+    assert_difference "Book.count", +2 do
+      Book.insert_all!([{ name: "Enum 1", author_id: 1 }, { name: "Enum 2", author_id: 1 }].each)
+    end
+  end
+
   private
     def capture_log_output
       output = StringIO.new

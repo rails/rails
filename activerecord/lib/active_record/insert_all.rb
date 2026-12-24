@@ -17,9 +17,11 @@ module ActiveRecord
 
     def initialize(relation, connection, inserts, on_duplicate:, update_only: nil, returning: nil, unique_by: nil, record_timestamps: nil)
       @relation = relation
-      @model, @connection, @inserts = relation.model, connection, inserts.map(&:stringify_keys)
+      @model, @connection = relation.model, connection
+      @inserts = inserts.is_a?(Array) ? inserts : inserts.to_a
       @on_duplicate, @update_only, @returning, @unique_by = on_duplicate, update_only, returning, unique_by
       @record_timestamps = record_timestamps.nil? ? model.record_timestamps : record_timestamps
+      @stringified = false
 
       disallow_raw_sql!(on_duplicate)
       disallow_raw_sql!(returning)
@@ -29,7 +31,7 @@ module ActiveRecord
       else
         resolve_sti
         resolve_attribute_aliases
-        @keys = @inserts.first.keys
+        @keys = (@stringified ? @inserts.first : @inserts.first.stringify_keys).keys
       end
 
       @scope_attributes = relation.scope_for_create.except(@model.inheritance_column)
@@ -69,20 +71,81 @@ module ActiveRecord
       on_duplicate == :update
     end
 
+    MISSING_ATTRIBUTE = Object.new.freeze
+    private_constant :MISSING_ATTRIBUTE
+
     def map_key_with_value
+      map_indexed_key_with_value { |_i, key, value| yield key, value }
+    end
+
+    def map_indexed_key_with_value(&) # :nodoc:
       timestamps_to_merge = model.all_timestamp_attributes_in_model if record_timestamps?
+      timestamps_to_merge = nil if timestamps_to_merge&.empty?
+      current_timestamp = connection.high_precision_current_timestamp if timestamps_to_merge
+      scope_attributes = @scope_attributes
+      has_scope_attributes = !scope_attributes.empty?
+      cols = keys_including_timestamps
+      sym_cols = @stringified ? nil : cols.map(&:to_sym)
+      prefer_symbols = false
+      if !@stringified && !@inserts.empty?
+        @inserts.first.each_key do |k|
+          prefer_symbols = k.is_a?(Symbol)
+          break
+        end
+      end
+
+      if has_scope_attributes || timestamps_to_merge
+        defaults = cols.map do |key|
+          if has_scope_attributes && scope_attributes.key?(key)
+            scope_attributes[key]
+          elsif timestamps_to_merge&.include?(key)
+            current_timestamp
+          else
+            MISSING_ATTRIBUTE
+          end
+        end
+        overridden = has_scope_attributes ? cols.map { |key| scope_attributes.key?(key) } : nil
+      end
 
       inserts.map do |attributes|
-        attributes.merge!(@scope_attributes)
+        if @stringified
+          map_stringified_row(attributes, cols, defaults, overridden, timestamps_to_merge, &)
+        elsif attributes.instance_of?(Hash)
+          matched = 0
+          fallback = false
+          i = 0
+          row = cols.map do |key|
+            if prefer_symbols
+              value = attributes.fetch(sym_cols[i], MISSING_ATTRIBUTE)
+              value = attributes.fetch(key, MISSING_ATTRIBUTE) if MISSING_ATTRIBUTE.equal?(value)
+            else
+              value = attributes.fetch(key, MISSING_ATTRIBUTE)
+              value = attributes.fetch(sym_cols[i], MISSING_ATTRIBUTE) if MISSING_ATTRIBUTE.equal?(value)
+            end
 
-        timestamps_to_merge&.each do |attribute|
-          attributes[attribute] = connection.high_precision_current_timestamp if !attributes.key?(attribute)
-        end
+            if MISSING_ATTRIBUTE.equal?(value)
+              if defaults && !MISSING_ATTRIBUTE.equal?(default_value = defaults[i])
+                value = default_value
+              else
+                fallback = true
+                break
+              end
+            else
+              matched += 1
+              value = defaults[i] if overridden && overridden[i]
+            end
+            idx = i
+            i += 1
+            yield idx, key, value
+          end
 
-        verify_attributes(attributes)
-
-        keys_including_timestamps.map do |key|
-          yield key, attributes[key]
+          if fallback || matched != attributes.size
+            map_stringified_row(attributes.stringify_keys, cols, defaults, overridden, timestamps_to_merge, &)
+          else
+            row
+          end
+        else
+          map_stringified_row(attributes.stringify_keys, cols, defaults, overridden, timestamps_to_merge, &)
         end
       end
     end
@@ -105,25 +168,56 @@ module ActiveRecord
     end
 
     private
+      def map_stringified_row(attributes, cols, defaults, overridden, timestamps_to_merge)
+        matched = 0
+        i = 0
+        row = cols.map do |key|
+          value = attributes.fetch(key, MISSING_ATTRIBUTE)
+          if MISSING_ATTRIBUTE.equal?(value)
+            if defaults && !MISSING_ATTRIBUTE.equal?(default_value = defaults[i])
+              value = default_value
+            else
+              verify_attributes(attributes, timestamps_to_merge)
+            end
+          else
+            matched += 1
+            value = defaults[i] if overridden && overridden[i]
+          end
+          idx = i
+          i += 1
+          yield idx, key, value
+        end
+
+        verify_attributes(attributes, timestamps_to_merge) if matched != attributes.size
+        row
+      end
+
       def has_attribute_aliases?(attributes)
-        attributes.keys.any? { |attribute| model.attribute_alias?(attribute) }
+        attributes.each_key do |attribute|
+          return true if model.attribute_alias?(attribute)
+        end
+        false
       end
 
       def resolve_sti
         return if model.descends_from_active_record?
 
         sti_type = model.sti_name
+        inheritance_col = model.inheritance_column.to_s
         @inserts = @inserts.map do |insert|
-          insert.reverse_merge(model.inheritance_column.to_s => sti_type)
+          insert.stringify_keys.reverse_merge(inheritance_col => sti_type)
         end
+        @stringified = true
       end
 
       def resolve_attribute_aliases
         return unless has_attribute_aliases?(@inserts.first)
 
         @inserts = @inserts.map do |insert|
-          insert.transform_keys { |attribute| resolve_attribute_alias(attribute) }
+          hash = @stringified ? insert : insert.stringify_keys
+          hash.transform_keys { |attribute| resolve_attribute_alias(attribute) }
         end
+        @stringified = true
 
         @update_only = Array(@update_only).map { |attribute| resolve_attribute_alias(attribute) } if @update_only
         @unique_by = Array(@unique_by).map { |attribute| resolve_attribute_alias(attribute) } if @unique_by
@@ -204,10 +298,13 @@ module ActiveRecord
       end
 
 
-      def verify_attributes(attributes)
-        if keys_including_timestamps != attributes.keys.sort!
-          missing = keys_including_timestamps - attributes.keys
-          extra = attributes.keys - keys_including_timestamps
+      def verify_attributes(attributes, timestamps_to_merge = nil)
+        keys_to_verify = attributes.keys
+        keys_to_verify |= @scope_attributes.keys unless @scope_attributes.empty?
+        keys_to_verify |= timestamps_to_merge if timestamps_to_merge
+        if keys_including_timestamps != keys_to_verify.sort!
+          missing = keys_including_timestamps - keys_to_verify
+          extra = keys_to_verify - keys_including_timestamps
           details = []
           details << "missing: #{missing.inspect}" if missing.any?
           details << "extra: #{extra.inspect}" if extra.any?
@@ -238,18 +335,30 @@ module ActiveRecord
         end
 
         def values_list
-          types = extract_types_for(keys_including_timestamps)
+          cols = keys_including_timestamps
+          columns = @model.columns_hash
+          types = extract_types_for(cols)
           pks = primary_keys
 
-          values_list = insert_all.map_key_with_value do |key, value|
+          serialized = types.map(&:serialized?)
+          serialize_cast = types.map { |type| type.equal?((type.itself_if_serialize_cast_value_compatible rescue nil)) }
+          pk_columns = cols.map { |key| pks.include?(key) }
+          pk_defaults = nil
+
+          values_list = insert_all.map_indexed_key_with_value do |i, key, value|
             if Arel::Nodes::SqlLiteral === value
               value
-            elsif pks.include?(key) && value.nil?
-              connection.default_insert_value(model.columns_hash[key])
+            elsif value.nil? && pk_columns[i]
+              pk_defaults ||= {}
+              pk_defaults.fetch(i) { pk_defaults[i] = connection.default_insert_value(columns[key]) }
             else
-              type = types[key]
-              value = type.cast(value) unless type.serialized? && !value.is_a?(String)
-              ActiveModel::Type::SerializeCastValue.serialize(type, value)
+              type = types[i]
+              value = type.cast(value) unless serialized[i] && !value.is_a?(String)
+              if serialize_cast[i]
+                type.serialize_cast_value(value)
+              else
+                type.serialize(value)
+              end
             end
           end
 
@@ -316,10 +425,10 @@ module ActiveRecord
           def extract_types_for(keys)
             columns = @model.columns_hash
 
-            unknown_column = (keys - columns.keys).first
-            raise UnknownAttributeError.new(model.new, unknown_column) if unknown_column
-
-            keys.index_with { |key| model.type_for_attribute(key) }
+            keys.map do |key|
+              raise UnknownAttributeError.new(model.new, key) unless columns.key?(key)
+              model.type_for_attribute(key)
+            end
           end
 
           def format_columns(columns)
