@@ -172,18 +172,18 @@ module ActiveRecord
 
           def override_accessors_to_preserve_original(name, original_attribute_name)
             include(Module.new do
-              define_method name do
+              define_method name, &ActiveSupport::Ractors.shareable_proc {
                 if ((value = super()) && encrypted_attribute?(name)) || !ActiveRecord::Encryption.config.support_unencrypted_data
                   send(original_attribute_name)
                 else
                   value
                 end
-              end
+              }
 
-              define_method "#{name}=" do |value|
+              define_method "#{name}=", &ActiveSupport::Ractors.shareable_proc { |value|
                 self.send "#{original_attribute_name}=", value
                 super(value)
-              end
+              }
             end)
           end
 

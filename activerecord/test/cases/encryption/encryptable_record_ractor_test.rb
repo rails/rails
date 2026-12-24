@@ -59,6 +59,12 @@ if RUBY_VERSION >= "4.0"
       assert_equal ["third", "second"], model.order(:id).map(&:name)
     end
 
+    test "ignore_case" do
+      model = book_class { encrypts :name, deterministic: true, ignore_case: true }
+
+      assert_equal ["Dune", "Dune"], on_shareable(model) { |m| m.create!(name: "Dune"); [m.find_by(name: "dUNE").name, m.first.original_name] }
+    end
+
     test "queries extended to unencrypted data" do
       ActiveRecord::Encryption.config.support_unencrypted_data = true
       model = book_class { encrypts :name, deterministic: true }
