@@ -14,34 +14,7 @@ module ActionView
   # Read more about `ActionView::TestCase` in [Testing Rails Applications](https://guides.rubyonrails.org/testing.html#testing-view-partials)
   # in the guides.
   class TestCase < ActiveSupport::TestCase
-    class TestController < ActionController::Base
-      include ActionDispatch::TestProcess
-
-      attr_accessor :request, :response, :params
-
-      class << self
-        # Overrides AbstractController::Base#controller_path
-        attr_accessor :controller_path
-      end
-
-      def controller_path=(path)
-        self.class.controller_path = path
-      end
-
-      def self.controller_name
-        "test"
-      end
-
-      def initialize
-        super
-        self.class.controller_path = ""
-        @request = ActionController::TestRequest.create(self.class)
-        @response = ActionDispatch::TestResponse.new
-
-        @request.env.delete("PATH_INFO")
-        @params = ActionController::Parameters.new
-      end
-    end
+    autoload :TestController, "action_view/test_case/test_controller"
 
     module Behavior
       extend ActiveSupport::Concern
