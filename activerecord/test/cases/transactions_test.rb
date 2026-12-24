@@ -1493,6 +1493,39 @@ class TransactionTest < ActiveRecord::TestCase
     assert_not Topic.exists?(title: "restarted past the deadline")
   end
 
+  # Stubs the adapter, which the proxy does not expose.
+  skip_under_ractor_proxy :test_writes_after_a_connection_lost_in_a_savepoint_rollback_do_not_escape_the_transaction
+
+  def test_writes_after_a_connection_lost_in_a_savepoint_rollback_do_not_escape_the_transaction
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    connection = Topic.lease_connection
+    connection_lost = ->(*) { raise ActiveRecord::ConnectionFailed, "connection lost" }
+    inner_topic = nil
+
+    aborted = assert_raises(ActiveRecord::TransactionAborted) do
+      Topic.transaction do
+        Topic.create!(title: "before the lost connection")
+
+        error = assert_raises(RuntimeError) do
+          connection.stub(:exec_rollback_to_savepoint, connection_lost) do
+            Topic.transaction(requires_new: true) do
+              inner_topic = Topic.create!(title: "inside the savepoint")
+              raise "original error"
+            end
+          end
+        end
+        assert_equal "original error", error.message
+
+        Topic.create!(title: "after the lost connection")
+      end
+    end
+
+    assert_kind_of ActiveRecord::ConnectionFailed, aborted.cause
+    assert_predicate inner_topic, :new_record?
+    assert_not Topic.exists?(title: ["before the lost connection", "inside the savepoint", "after the lost connection"])
+  end
+
   if current_adapter?(:SQLite3Adapter)
     def test_sqlite_add_column_in_transaction
       # Test first if column creation/deletion works correctly when no
