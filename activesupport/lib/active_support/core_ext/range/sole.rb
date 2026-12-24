@@ -11,6 +11,8 @@ class Range
   # (2..1).sole   # => Enumerable::SoleItemExpectedError: no item found
   # (..1).sole    # => Enumerable::SoleItemExpectedError: infinite range cannot represent a sole item
   # ```
+  #
+  #: () -> E
   def sole
     if self.begin.nil? || self.end.nil?
       raise ActiveSupport::EnumerableCoreExt::SoleItemExpectedError, "infinite range '#{inspect}' cannot represent a sole item"

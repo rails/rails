@@ -19,6 +19,8 @@ end
 class Symbol
   # Returns the name of the symbol as a frozen String, the same object
   # `Symbol#name` returns.
+  #
+  #: () -> String
   def to_param
     name
   end
@@ -31,6 +33,8 @@ class NilClass
   end
 
   # Returns `self`.
+  #
+  #: () -> self
   def to_param
     self
   end
@@ -38,6 +42,8 @@ end
 
 class TrueClass
   # Returns `self`.
+  #
+  #: () -> self
   def to_param
     self
   end
@@ -45,6 +51,8 @@ end
 
 class FalseClass
   # Returns `self`.
+  #
+  #: () -> self
   def to_param
     self
   end
@@ -53,6 +61,8 @@ end
 class Array
   # Calls `to_param` on all its elements and joins the result with
   # slashes. This is used by `url_for` in Action Pack.
+  #
+  #: () -> String
   def to_param
     collect(&:to_param).join "/"
   end
