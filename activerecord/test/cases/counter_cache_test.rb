@@ -583,6 +583,24 @@ class CounterCacheTest < ActiveRecord::TestCase
     end
   end
 
+  test "update counters doesn't modify the touch option" do
+    touch = [:written_on, { time: Time.utc(2021, 1, 1) }].freeze
+
+    Topic.update_counters(@topic.id, replies_count: 1, touch: touch)
+
+    assert_equal Time.utc(2021, 1, 1), @topic.reload.updated_at
+    assert_equal Time.utc(2021, 1, 1), @topic.written_on
+  end
+
+  test "reset counters doesn't modify the touch option" do
+    touch = [:written_on, { time: Time.utc(2021, 1, 1) }].freeze
+
+    Topic.reset_counters(@topic.id, :replies, touch: touch)
+
+    assert_equal Time.utc(2021, 1, 1), @topic.reload.updated_at
+    assert_equal Time.utc(2021, 1, 1), @topic.written_on
+  end
+
   test "increment counters with touch: true" do
     assert_touching @topic, :updated_at do
       Topic.increment_counter(:replies_count, @topic.id, touch: true)

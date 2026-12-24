@@ -660,13 +660,7 @@ module ActiveRecord
       end
 
       touch = attributes.delete("touch")
-      if touch
-        names = touch if touch != true
-        names = Array.wrap(names)
-        options = names.extract_options!
-        touch_updates = self.class.touch_attributes_with_time(*names, **options)
-        attributes.with_defaults!(touch_updates) unless touch_updates.empty?
-      end
+      attributes.with_defaults!(self.class.touch_attributes_for_option(touch))
 
       update_constraints = _query_constraints_hash
       attributes = attributes.each_with_object({}) do |(k, v), h|
@@ -708,20 +702,14 @@ module ActiveRecord
       increment(attribute, by)
       change = public_send(attribute) - (public_send(:"#{attribute}_in_database") || 0)
 
-      if touch
-        names = touch if touch != true
-        names = Array.wrap(names)
-        options = names.extract_options!
-        time = options[:time] || current_time_from_proper_timezone
-        touch = [*names, time: time]
-      end
-
+      touch_updates = self.class.touch_attributes_for_option(touch)
+      touch = [*touch_updates.keys, time: touch_updates.values.first] if touch
       affected_rows = _increment_row({ attribute => change, touch: touch })
 
       # Only update the in-memory timestamps when the row was actually updated,
       # otherwise they would drift from the database values.
-      if touch && affected_rows > 0
-        self.class.touch_attributes_with_time(*names, time: time).each do |name, value|
+      if affected_rows > 0
+        touch_updates.each do |name, value|
           _write_attribute(name, value)
           clear_attribute_change(name)
         end

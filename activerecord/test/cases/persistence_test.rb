@@ -433,6 +433,16 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_equal previously_written_on, topic.written_on
   end
 
+  def test_increment_does_not_modify_touch_option
+    topic = topics(:first)
+    touch = [:written_on, { time: Time.utc(2021, 1, 1) }].freeze
+
+    topic.increment!(:replies_count, touch: touch)
+
+    assert_equal Time.utc(2021, 1, 1), topic.updated_at
+    assert_equal Time.utc(2021, 1, 1), topic.written_on
+  end
+
   def test_increment_with_no_arg
     topic = topics(:first)
     assert_raises(ArgumentError) { topic.increment! }
@@ -1581,6 +1591,16 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_changes -> { topic.updated_at }, to: new_updated_at do
       topic.update_columns(title: "super_title", "updated_at" => new_updated_at, touch: true)
     end
+  end
+
+  def test_update_columns_does_not_modify_touch_option
+    topic = topics(:first)
+    touch = [:written_on, { time: Time.utc(2021, 1, 1) }].freeze
+
+    topic.update_columns(title: "super_title", touch: touch)
+
+    assert_equal Time.utc(2021, 1, 1), topic.updated_at
+    assert_equal Time.utc(2021, 1, 1), topic.written_on
   end
 
   def test_update_columns_touch_option_with_specific_time

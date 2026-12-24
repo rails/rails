@@ -1009,15 +1009,7 @@ module ActiveRecord
         updates[attr.name] = _increment_attribute(attr, value)
       end
 
-      if touch
-        names = touch if touch != true
-        names = Array.wrap(names)
-        options = names.extract_options!
-        touch_updates = model.touch_attributes_with_time(*names, **options)
-        updates.merge!(touch_updates) unless touch_updates.empty?
-      end
-
-      update_all updates
+      update_all updates.merge!(model.touch_attributes_for_option(touch))
     end
 
     # Touches all records in the current relation, setting the +updated_at+/+updated_on+ attributes to the current time or the time specified.
