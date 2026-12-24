@@ -116,6 +116,31 @@ class TestNestedAttributesInGeneral < ActiveRecord::TestCase
     assert_difference("Ship.count") { pirate.save! }
   end
 
+  def test_reject_if_proc_is_evaluated_in_the_context_of_the_record_when_nested_attributes_reject_if_uses_record_context_is_true
+    Pirate.accepts_nested_attributes_for :ship, reject_if: proc { |attributes| catchphrase != "Aye" }
+
+    ActiveRecord.with(nested_attributes_reject_if_uses_record_context: true) do
+      accepting_pirate = Pirate.new(catchphrase: "Aye")
+      accepting_pirate.ship_attributes = { name: "Black Pearl" }
+      assert_difference("Ship.count") { accepting_pirate.save! }
+
+      rejecting_pirate = Pirate.new(catchphrase: "Nay")
+      rejecting_pirate.ship_attributes = { name: "Flying Dutchman" }
+      assert_no_difference("Ship.count") { rejecting_pirate.save! }
+    end
+  end
+
+  def test_reject_if_proc_is_evaluated_in_the_context_it_was_defined_in_when_nested_attributes_reject_if_uses_record_context_is_false
+    context = nil
+    Pirate.accepts_nested_attributes_for :ship, reject_if: proc { |attributes| context = self; false }
+
+    ActiveRecord.with(nested_attributes_reject_if_uses_record_context: false) do
+      Pirate.new(catchphrase: "Aye").ship_attributes = { name: "Black Pearl" }
+    end
+
+    assert_same self, context
+  end
+
   def test_reject_if_with_indifferent_keys
     Pirate.accepts_nested_attributes_for :ship, reject_if: proc { |attributes| attributes[:name].blank? }
 

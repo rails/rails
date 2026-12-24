@@ -438,6 +438,14 @@ module ActiveRecord
   self.association_scope_keeps_sti_type_condition = false
 
   ##
+  # :singleton-method: nested_attributes_reject_if_uses_record_context
+  # Specifies whether a +:reject_if+ proc given to +accepts_nested_attributes_for+
+  # is evaluated in the context of the record. When false, it is evaluated in
+  # the context it was defined in.
+  singleton_class.attr_accessor :nested_attributes_reject_if_uses_record_context
+  self.nested_attributes_reject_if_uses_record_context = false
+
+  ##
   # :singleton-method: shuffle_unordered_selects
   # Shuffles the rows of every `SELECT` Active Record generates that has no
   # +ORDER BY+ clause.

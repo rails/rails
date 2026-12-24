@@ -393,6 +393,7 @@ module Rails
             active_record.association_scope_keeps_owner_conditions = true
             active_record.association_scope_keeps_sti_type_condition = true
             active_record.enum_array_uses_column_type = true
+            active_record.nested_attributes_reject_if_uses_record_context = true
             active_record.where_association_uses_subquery = true
           end
 
