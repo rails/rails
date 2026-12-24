@@ -1304,9 +1304,17 @@ module ActiveRecord
             inddef[(inddef.index(head) + head.size)...-1]
           end
 
-          def fetch_foreign_keys(tables)
+          def foreign_key_for(from_table, to_table: nil, **options)
+            return super unless to_table && use_foreign_keys?
+
+            keys = fetch_foreign_keys([from_table.to_s], to_table: to_table)[from_table.to_s]
+            find_matching_foreign_key(keys, to_table, options)
+          end
+
+          def fetch_foreign_keys(tables, to_table: nil)
             fetch_by_schema(tables) do |schema, group|
               conenforced_column = supports_enforced_foreign_keys? ? ", c.conenforced AS enforced" : ""
+              to_table_condition = "AND c.confrelid = to_regclass(#{quote(quote_table_name(to_table))})" if to_table
 
               rows = query_all(<<~SQL)
                 #{resolved_tables(schema, group)}
@@ -1325,7 +1333,7 @@ module ActiveRecord
                   ) AS confkey_names
                 FROM pg_constraint c
                 JOIN tables t ON c.conrelid = t.oid
-                WHERE c.contype = 'f'
+                WHERE c.contype = 'f' #{to_table_condition}
                 ORDER BY c.conname
               SQL
               by_name = rows.group_by { |row| row["from_table"] }
@@ -1625,11 +1633,11 @@ module ActiveRecord
               raise(ArgumentError, "Table '#{table_name}' has no unique constraint for #{column || options}")
           end
 
-          # Every table on the search path as [regclass::text, relname]. regclass::text
+          # Every table on the search path as [regclass::text, relname, nspname]. regclass::text
           # schema-qualifies a name unless it resolves unqualified on the search path.
           def search_path_tables
             query_rows(<<~SQL, "SCHEMA")
-              SELECT c.oid::regclass::text, c.relname
+              SELECT c.oid::regclass::text, c.relname, n.nspname
               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
               WHERE n.nspname = ANY (current_schemas(false)) AND c.relkind IN ('r','p')
             SQL

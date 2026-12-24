@@ -1,3 +1,50 @@
+*   Fix memory growing with every `render inline:`.
+
+    Each inline template compiled a method with a new name, and Ruby never
+    frees the Symbol a method is named with, so every inline render added a
+    Symbol for the life of the process. Inline templates now reuse the method
+    names of collected ones.
+
+    *Vikash Agarwal*
+
+*   Render `crossorigin: true` and `download: true` with an empty value, and
+    omit the attributes for `false`, in the tag helpers.
+
+    `download: true` used to suggest "true" as the filename, `download: false`
+    still made the link a download, and `crossorigin: false` still made a CORS
+    request. Strings and symbols render as is.
+
+    ```ruby
+    link_to "Report", "/report.pdf", download: true
+    # Before: <a download="true" href="/report.pdf">Report</a>
+    # After:  <a download="" href="/report.pdf">Report</a>
+
+    image_tag "/logo.png", crossorigin: false
+    # Before: <img crossorigin="false" src="/logo.png" />
+    # After:  <img src="/logo.png" />
+    ```
+
+    `stylesheet_link_tag` and `javascript_include_tag` also leave
+    `crossorigin` out of the preload `Link` header for `false`.
+
+    *Rafael Mendonça França*
+
+*   Render `popover: true` as `popover=""` and omit the attribute for `false`
+    in the tag helpers.
+
+    `tag.div(popover: true)` used to render `popover="true"`, an invalid value
+    that browsers read as a manual popover instead of an auto one, and
+    `popover: false` rendered `popover="false"`, which still made the element a
+    popover. Strings and symbols such as `"manual"` or `:hint` render as is.
+
+    Elements rendered with `popover: true` now get light dismiss and close
+    other open auto popovers when shown, and those rendered with
+    `popover: false` are no longer hidden popovers. CSS or
+    JavaScript selecting `[popover="true"]` no longer matches them. Pass
+    `popover: "manual"` to keep the previous behavior.
+
+    *Clément Joubert*
+
 *   Introduce `label_text` form helper
 
     Generate the text-only label contents for a field:

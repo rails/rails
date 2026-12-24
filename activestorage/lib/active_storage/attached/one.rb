@@ -31,6 +31,8 @@ module ActiveStorage
     #
     # You don't have to call this method to access the attachment's methods as
     # they are all available at the model level.
+    #
+    #: () -> ActiveStorage::Attachment?
     def attachment
       change.present? ? change.attachment : record.public_send("#{name}_attachment")
     end

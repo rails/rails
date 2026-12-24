@@ -1,3 +1,17 @@
+*   `ActiveModel::Type::ImmutableString` is now a subclass of
+    `ActiveModel::Type::String`, rather than its superclass.
+
+    Immutability is a specialization of a string type, not the other way
+    around, so the inheritance ran backwards: a mutable
+    `ActiveModel::Type::String` was an `ActiveModel::Type::ImmutableString`,
+    and an `ActiveModel::Type::Helpers::Immutable` with it.
+
+    Code that checks for these classes may need updating: an `ImmutableString`
+    is now also a `String`, and a `String`, or a subclass of it such as
+    `ActiveRecord::Type::Text`, is no longer an `ImmutableString`.
+
+    *Ryuta Kamizono*
+
 *   Fix `accessed_fields` missing attributes that were read as `nil`.
 
     ```ruby

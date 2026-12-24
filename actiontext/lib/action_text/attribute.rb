@@ -118,6 +118,8 @@ module ActionText
       #
       #     Message.rich_text_association_names
       #     # => [:rich_text_content]
+      #
+      #: () -> Array[Symbol]
       def rich_text_association_names
         reflect_on_all_associations(:has_one).collect(&:name).select { |n| n.start_with?("rich_text_") }
       end

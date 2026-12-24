@@ -1,3 +1,30 @@
+*   Process representations after all `before_action` callbacks have run.
+
+    The representation controllers generated the variant or preview in a
+    `before_action` of their base class. A callback added to these controllers,
+    such as an authorization check, could refuse the request only after the blob
+    had been downloaded and processed. Processing now happens right before the
+    action runs.
+
+    Code that overrides `set_representation` to handle processing errors should
+    use `rescue_from` instead.
+
+    *Yaroslav Shmarov*
+
+*   Add load hooks to Active Storage controllers, so applications can apply their
+    own logic such as authentication or authorization.
+
+    ```ruby
+    ActiveSupport.on_load(:active_storage_direct_uploads_controller) do
+      rate_limit to: 10, within: 1.minute
+    end
+    ```
+
+    The proxy controllers send `Cache-Control: no-store` for a file when their
+    new private method `publicly_cacheable?` returns `false`.
+
+    *Shouichi Kamiya*
+
 *   Give each parallel test worker its own directory for Disk services.
 
     When tests run in parallel processes, each worker uses a subdirectory of the

@@ -2015,6 +2015,23 @@ class RelationTest < ActiveRecord::TestCase
     assert_true scope.references(:comments).eager_loading?
   end
 
+  def test_eager_loading_does_not_build_joins_without_references_to_other_tables
+    scope = Post.includes(:author).joins(:comments)
+
+    [scope, scope.references(:posts), scope.order("posts.title")].each do |relation|
+      assert_not_called(relation, :build_joins) do
+        assert_false relation.eager_loading?
+      end
+    end
+  end
+
+  def test_references_to_own_and_other_tables_with_joins
+    scope = Post.includes(:author).joins(:comments)
+
+    assert_false scope.references(:posts, :comments).eager_loading?
+    assert_true scope.references(:posts, :authors).eager_loading?
+  end
+
   def test_references_doesnt_trigger_eager_loading_if_reference_not_included
     scope = Post.references(:comments)
     assert_false scope.eager_loading?

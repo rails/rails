@@ -1,3 +1,216 @@
+*   Fix PostgreSQL migrations ignoring the `precision` option for `timestamptz`
+    columns.
+
+    ```ruby
+    t.timestamptz :published_at, precision: 3
+    # Before: "published_at" timestamptz
+    # After:  "published_at" timestamptz(3)
+    ```
+
+    Loading `schema.rb` also lost the precision of existing columns. A precision
+    out of the range from 0 to 6 now raises `ArgumentError`, as it does for
+    `datetime` and `timestamp` columns.
+
+    *Kuba Suder*
+
+*   Include the schema name of the table when dumping `NOT VALID` or
+    `NOT ENFORCED` check constraints of multiple PostgreSQL schemas.
+
+    ```ruby
+    # Before
+    create_table "test_schema.products", force: :cascade do |t|
+      # ...
+    end
+
+    add_check_constraint "products", "price > 0", name: "price_check", validate: false
+
+    # After
+    add_check_constraint "test_schema.products", "price > 0", name: "price_check", validate: false
+    ```
+
+    Previously, loading the schema could fail or add the constraint to a table
+    with the same name in another schema.
+
+    *Yasuo Honda*
+
+*   Fix a deadlock between the connection pool reaper and removing a pool.
+
+    When a pool was removed, replaced or disconnected with
+    `ActiveRecord.disconnect_all!` while the reaper opened that pool's first
+    connection, both threads waited for each other forever.
+
+    *Rafael Mendonça França*
+
+*   Keep `schema_migrations` and `ar_internal_metadata` when truncating all
+    tables on PostgreSQL with a schema in `table_name_prefix`.
+
+    With `table_name_prefix = "my_schema."`, `db:truncate_all` and the reset of
+    parallel test databases could empty both tables.
+
+    *Yasuo Honda*
+
+*   Match several tuples in `where` with a list of rows on MySQL and SQLite.
+
+    ```ruby
+    Article.where([:author_id, :id] => [[15, 1], [15, 2]])
+    # Before: WHERE (author_id = 15 AND id = 1 OR author_id = 15 AND id = 2)
+    # After:  WHERE ((author_id, id) IN ((15, 1), (15, 2)))
+    ```
+
+    This is much faster on MySQL with thousands of tuples, and no longer raises
+    "Expression tree is too large" on SQLite with more than about 1,000. MySQL
+    also gets `id IN (1, 2)`, so that it can use an index on either column.
+
+    Tuples with `nil` or a range are still matched one by one, as are tuples
+    with a `time` column on MySQL. PostgreSQL keeps using `OR`, and so do
+    adapters outside of Rails unless their Arel visitor inherits from the MySQL
+    or SQLite one.
+
+    *Ryuta Kamizono*
+
+*   Fix joining an association after a join on `Arel::SelectManager#lateral` with
+    a name.
+
+    `joins` with an association, or `includes` with a reference to another
+    table, raised `NoMethodError` when the relation also had such a join:
+
+    ```ruby
+    latest = Comment.where("comments.post_id = posts.id").order(id: :desc).limit(1).arel.lateral("latest")
+    on = Arel::Nodes::On.new(Arel::Nodes::True.new)
+
+    Post.joins(Arel::Nodes::OuterJoin.new(latest, on)).joins(:comments)
+    ```
+
+    Fixes #38618.
+
+    *Rafael Mendonça França*
+
+*   Fix joining an association after a join on an aliased Arel function.
+
+    Since Rails 8.1, `joins` with an association, or `includes` with a reference
+    to another table, raised `NoMethodError` when the relation also had such a
+    join:
+
+    ```ruby
+    series = Arel::Nodes::NamedFunction.new("generate_series", [1, 3]).as("series")
+    on = Arel::Nodes::On.new(Arel.sql("1 = 1"))
+
+    Post.joins(Arel::Nodes::InnerJoin.new(series, on)).joins(:comments)
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix `NoMethodError` when `includes` is used with `joins` on an association
+    whose scope has a string join and a condition on the joined table.
+
+    ```ruby
+    class User < ApplicationRecord
+      has_one :profile
+      has_many :comments_on_published_posts, -> {
+        joins("JOIN posts ON posts.id = comments.post_id").where(posts: { published: true })
+      }, class_name: "Comment"
+    end
+
+    User.includes(:profile).joins(:comments_on_published_posts).where(profiles: { id: 1 })
+    # => undefined method 'scan' for an instance of Arel::Nodes::And
+    ```
+
+    Fixes #56835.
+
+    *Rafael Mendonça França*
+
+*   Drop a thread's lease on a borrowed connection that is no longer pinned.
+
+    With transactional tests, threads share the pinned connection. A thread
+    that was still working when the test ended, such as an Active Job `:async`
+    worker, kept its lease on that connection after it went back to the pool.
+    It could then run queries on a connection another thread had checked out,
+    and raise `Cannot expire connection` when it released it. The lease is now
+    dropped when the thread looks it up after the connection was unpinned,
+    unless the connection has been pinned again.
+
+    *Tong-bit-art*
+
+*   Don't check out a connection in `cache_version`.
+
+    On SQLite, `cache_version` and `cache_key` checked out a connection only to
+    read its default timezone. They raised `ActiveRecord::ConnectionTimeoutError`
+    when all the connections of the pool were in use, even for a loaded record.
+
+    *Marcello Costagliola*
+
+*   Include connection pool identity and state in `ConnectionTimeoutError`
+    messages.
+
+    When a checkout times out, the message now ends with the environment,
+    database configuration name, role and shard of the pool, and its `stat`
+    values. The `primary` name and the `default` shard are left out.
+
+    *Andrei Makarov*
+
+*   Fix `dup` of a new record marking attributes that were never assigned as
+    coming from the user.
+
+    Saving the duplicate inserted `NULL` in columns with a default function,
+    instead of letting the database fill them in.
+
+    ```ruby
+    # t.datetime :published_at, default: -> { "CURRENT_TIMESTAMP" }
+    post = Post.new(title: "Hello").dup
+    post.published_at_came_from_user? # => false
+    post.save!
+    post.reload.published_at # => the current time, was nil
+    ```
+
+    Fixes #50971.
+
+    *Bindles*, *Rafael Mendonça França*
+
+*   Fix `DateTime` binds losing their offset with `mysql2` prepared statements.
+
+    A `DateTime` given to a SQL fragment was sent with its own date and time
+    fields, without being converted to `ActiveRecord.default_timezone`, so the
+    query could silently match the wrong rows. The same happened to a `Time`
+    with an explicit offset when `default_timezone` is `:local`.
+
+    ```ruby
+    datetime = DateTime.new(2024, 1, 1, 12, 0, 0, "+03:00")
+    Post.where("published_at = ?", datetime) # now looks for 09:00:00 UTC
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix `foreign_key_exists?` and `remove_foreign_key` on PostgreSQL when the
+    target table is schema qualified and its schema is on the `search_path`.
+
+    Previously, rolling back this migration raised `ArgumentError` when `test`
+    was on the `search_path`:
+
+    ```ruby
+    add_reference :orders, :user, foreign_key: { to_table: "test.users" }
+    ```
+
+    Fixes #52888.
+
+    *Tobias Egli*
+
+*   Fix the first query after a column is added or removed raising with `mysql2`
+    prepared statements.
+
+    A cached `SELECT *` raised `ActiveRecord::StatementInvalid` when the table's
+    columns had changed. The statement is now prepared again and the query
+    retried, when Active Record knows it is safe to run twice.
+
+    *Rafael Mendonça França*
+
+*   Raise an `ArgumentError` when `statement_limit` is less than `1` and
+    prepared statements are enabled.
+
+    The first query that cached a statement used to raise a `NoMethodError`. To
+    disable prepared statements, set `prepared_statements: false`.
+
+    *Rafael Mendonça França*
+
 *   Fix `has_many :through` and `has_one :through` associations keeping the first
     value of a default scope that changes between loads.
 

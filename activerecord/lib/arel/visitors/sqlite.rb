@@ -71,6 +71,10 @@ module Arel # :nodoc: all
           visit o.right, collector
         end
 
+        def emulate_row_value_in?
+          false
+        end
+
         # Queries used in UNION should not be wrapped by parentheses,
         # because it is an invalid syntax in SQLite.
         def infix_value_with_paren(o, collector, value, suppress_parens = false)

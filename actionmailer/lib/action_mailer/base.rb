@@ -571,6 +571,8 @@ module ActionMailer
 
       # Returns the name of the current mailer. This method is also being used as a path for a view lookup.
       # If this is an anonymous mailer, this method will return +anonymous+ instead.
+      #
+      #: () -> String
       def mailer_name
         @mailer_name ||= anonymous? ? "anonymous" : name.underscore
       end
@@ -690,6 +692,8 @@ module ActionMailer
     end
 
     # Returns the name of the mailer object.
+    #
+    #: () -> String
     def mailer_name
       self.class.mailer_name
     end

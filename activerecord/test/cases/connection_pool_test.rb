@@ -179,6 +179,19 @@ module ActiveRecord
           @pool.checkout
         end
         assert_equal @pool, error.connection_pool
+        assert_nil error.cause
+        assert_match(/\Acould not obtain a connection from the pool within /, error.message)
+        assert_operator error.message, :end_with?, ": #{@pool.inspect} #{@pool.stat}"
+      end
+
+      def test_full_pool_exception_identifies_the_pool
+        db_config = ActiveRecord::DatabaseConfigurations::HashConfig.new(@db_config.env_name, "animals", @db_config.configuration_hash)
+        pool_config = ActiveRecord::ConnectionAdapters::PoolConfig.new(ActiveRecord::Base, db_config, :reading, :shard_one)
+        @pools << pool = ConnectionPool.new(pool_config)
+        pool.size.times { pool.checkout }
+
+        error = assert_raises(ConnectionTimeoutError) { pool.checkout(0.001) }
+        assert_includes error.message, 'name="animals" role=:reading shard=:shard_one'
       end
 
       def test_reap_and_active
@@ -1605,6 +1618,29 @@ module ActiveRecord
         pool&.disconnect!
       end
 
+      def test_a_borrowed_connection_is_not_used_after_it_is_unpinned
+        # The reaper would take the connection back from the finished thread.
+        pool = new_pool_with_options(reaping_frequency: nil)
+        new_thread { pool.pin_connection!(true) }.join
+        borrowed = pool.lease_connection
+        new_thread do
+          pool.unpin_connection!
+          assert_same borrowed, pool.lease_connection
+        end.join
+
+        assert_nil pool.active_connection?
+        assert_not_same borrowed, pool.lease_connection
+        assert pool.release_connection
+      end
+
+      def test_a_borrowed_connection_is_not_checked_in_after_it_is_unpinned
+        new_thread { @pool.pin_connection!(true) }.join
+        @pool.lease_connection
+        new_thread { @pool.unpin_connection! }.join
+
+        assert_not @pool.release_connection
+      end
+
       private
         def address(context)
           context.inspect[/\A#<[\w:]+:0x\h+/]
@@ -2689,10 +2725,10 @@ module ActiveRecord
 
         @pool.checkout_timeout = 0.001
         @pool.size.times { @pool.checkout }
-        assert_raises(ConnectionTimeoutError) { @pool.checkout }
+        error = assert_raises(ConnectionTimeoutError) { @pool.checkout }
 
         assert_equal 1, events.size
-        assert_equal ConnectionTimeoutError.name, events.first.payload[:exception].first
+        assert_equal [ConnectionTimeoutError.name, error.message], events.first.payload[:exception]
       ensure
         ActiveSupport::Notifications.unsubscribe(subscriber)
       end

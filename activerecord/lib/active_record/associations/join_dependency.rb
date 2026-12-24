@@ -205,9 +205,10 @@ module ActiveRecord
           child.join_constraints(foreign_table, foreign_klass, join_type, alias_tracker) do |reflection, remaining_reflection_chain|
             joined_table_key = [foreign_table, remaining_reflection_chain]
             root = reflection == child.reflection
-            # A `LATERAL` subquery keeps only the records its `LIMIT` picks,
-            # which an association reading through this one is not to read.
-            shared = !lateral_join?(reflection)
+            # A `LATERAL` subquery keeps only the records its `LIMIT` picks, and
+            # takes the links of its chain in, so another association neither
+            # reads through its tables nor lends it any.
+            shared = !lateral_join?(child.reflection)
             table, terminated = @joined_tables[joined_table_key] if shared
 
             if table && (!root || !terminated)

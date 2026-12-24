@@ -1066,8 +1066,13 @@ module ActiveRecord
             returning_statement = returning.map { |c| quote_column_name(c) }.join(", ")
             intent.raw_sql = "#{arel_or_sql} RETURNING #{returning_statement}"
           else
-            arel_or_sql.returning(returning.map { |column| Arel.sql(quote_column_name(column)) })
+            preparable = prepare_insert_returning?
+            arel_or_sql.returning(returning.map { |column| Arel::Nodes::SqlLiteral.new(quote_column_name(column), preparable: preparable) })
           end
+        end
+
+        def prepare_insert_returning?
+          false
         end
 
         def primary_key_for_insert(arel_or_sql)

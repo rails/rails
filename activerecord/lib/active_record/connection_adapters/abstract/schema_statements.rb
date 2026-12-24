@@ -1596,7 +1596,7 @@ module ActiveRecord
               raise ArgumentError, "Error adding decimal column: precision cannot be empty if scale is specified"
             end
 
-          elsif [:datetime, :timestamp, :time, :interval].include?(type) && precision ||= native[:precision]
+          elsif [:datetime, :timestamp, :timestamptz, :time, :interval].include?(type) && precision ||= native[:precision]
             if (0..6) === precision
               column_type_sql << "(#{precision})"
             else
@@ -2025,14 +2025,12 @@ module ActiveRecord
         def foreign_key_for(from_table, **options)
           return unless use_foreign_keys?
 
-          keys = foreign_keys(from_table)
+          find_matching_foreign_key(foreign_keys(from_table), options[:to_table], options)
+        end
 
-          if options[:_skip_column_match]
-            return keys.find { |fk| fk.defined_for?(**options) }
-          end
-
-          if options[:column].nil?
-            default_column = foreign_key_column_for(options[:to_table], "id")
+        def find_matching_foreign_key(keys, to_table, options)
+          if options[:column].nil? && !options[:_skip_column_match]
+            default_column = foreign_key_column_for(to_table, "id")
             matches = keys.select { |fk| fk.column == default_column }
             keys = matches if matches.any?
           end

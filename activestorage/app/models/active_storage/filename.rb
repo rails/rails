@@ -28,6 +28,8 @@ class ActiveStorage::Filename
   # ActiveStorage::Filename.new("racecar").base     # => "racecar"
   # ActiveStorage::Filename.new(".gitignore").base  # => ".gitignore"
   # ```
+  #
+  #: () -> String
   def base
     File.basename sanitized, extension_with_delimiter
   end
@@ -40,6 +42,8 @@ class ActiveStorage::Filename
   # ActiveStorage::Filename.new("racecar").extension_with_delimiter     # => ""
   # ActiveStorage::Filename.new(".gitignore").extension_with_delimiter  # => ""
   # ```
+  #
+  #: () -> String
   def extension_with_delimiter
     File.extname sanitized
   end
@@ -52,6 +56,8 @@ class ActiveStorage::Filename
   # ActiveStorage::Filename.new("racecar").extension_without_delimiter     # => ""
   # ActiveStorage::Filename.new(".gitignore").extension_without_delimiter  # => ""
   # ```
+  #
+  #: () -> String
   def extension_without_delimiter
     extension_with_delimiter.from(1).to_s
   end
@@ -67,11 +73,15 @@ class ActiveStorage::Filename
   #
   # Characters considered unsafe for storage (e.g. \, $, the null character, and the RTL override character) are
   # replaced with a dash.
+  #
+  #: () -> String
   def sanitized
     @filename.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "�").strip.tr("\u{202E}\u{0000}%$|:;/<>?*\"\t\r\n\\", "-")
   end
 
   # Returns the sanitized version of the filename.
+  #
+  #: () -> String
   def to_s
     sanitized.to_s
   end

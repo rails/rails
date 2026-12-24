@@ -84,6 +84,9 @@ module ActiveStorage
       :active_storage_base_job, :active_storage_analyze_job, :active_storage_create_variants_job,
       :active_storage_mirror_job, :active_storage_purge_job, :active_storage_sync_metadata_job,
       :active_storage_transform_job,
+      :active_storage_blobs_proxy_controller, :active_storage_blobs_redirect_controller,
+      :active_storage_representations_proxy_controller, :active_storage_representations_redirect_controller,
+      :active_storage_direct_uploads_controller, :active_storage_disk_controller,
     )
 
     initializer "active_storage.deprecator", before: :load_environment_config do |app|
@@ -158,13 +161,6 @@ module ActiveStorage
         ActiveStorage.draw_direct_upload_route = app.config.active_storage.draw_direct_upload_route != false
         ActiveStorage.resolve_model_to_route = app.config.active_storage.resolve_model_to_route || :rails_storage_redirect
 
-        ActiveStorage.base_controller_parent = app.config.active_storage.base_controller_parent ||
-          if app.config.api_only
-            "::ActionController::API"
-          else
-            "::ActionController::Base"
-          end
-
         ActiveStorage.supported_image_processing_methods += app.config.active_storage.supported_image_processing_methods || []
         ActiveStorage.unsupported_image_processing_arguments = app.config.active_storage.unsupported_image_processing_arguments || %w(
           -debug
@@ -196,6 +192,16 @@ module ActiveStorage
         ActiveStorage.analyze = app.config.active_storage.analyze || :later
         ActiveStorage.streaming_chunk_max_size = app.config.active_storage.streaming_chunk_max_size || 100.megabytes
       end
+    end
+
+    # The base controller is loaded with its parent class, so the parent has to be set before eager loading.
+    initializer "active_storage.base_controller_parent", after: :load_config_initializers do |app|
+      ActiveStorage.base_controller_parent = app.config.active_storage.base_controller_parent ||
+        if app.config.api_only
+          "::ActionController::API"
+        else
+          "::ActionController::Base"
+        end
     end
 
     initializer "active_storage.attached" do

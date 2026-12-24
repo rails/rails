@@ -28,6 +28,11 @@ class FieldOrderedValuesTest < ActiveRecord::TestCase
     assert_equal(order, posts.map(&:id))
   end
 
+  def test_in_order_of_with_duplicate_values_uses_first_position
+    assert_equal([1, 2], Post.in_order_of(:id, [1, 2, 1]).map(&:id))
+    assert_equal([1, 2], Post.in_order_of(Arel.sql("id"), [1, 2, 1]).map(&:id))
+  end
+
   def test_in_order_of_empty
     posts = Post.in_order_of(:id, [])
 
@@ -95,6 +100,27 @@ class FieldOrderedValuesTest < ActiveRecord::TestCase
 
     books = Book.in_order_of("format", order)
     assert_equal(order, books.map(&:format))
+  end
+
+  def test_in_order_of_expression_with_string_values
+    Book.destroy_all
+    Book.create!(format: "paperback")
+    Book.create!(format: "ebook")
+    Book.create!(format: "hardcover")
+
+    order = %w[hardcover paperback ebook]
+    books = Book.in_order_of(Arel.sql("format"), order)
+
+    assert_equal(order, books.map(&:format))
+  end
+
+  def test_in_order_of_with_datetime_column
+    Post.where(id: 1).update_all(deleted_at: Time.utc(2020, 1, 1, 10))
+    Post.where(id: 2).update_all(deleted_at: Time.utc(2020, 1, 2, 10))
+
+    posts = Post.in_order_of(:deleted_at, [Time.utc(2020, 1, 2, 10), Time.utc(2020, 1, 1, 10)]).order(:id)
+
+    assert_equal([2, 1], posts.map(&:id))
   end
 
   def test_in_order_of_after_regular_order
@@ -232,12 +258,16 @@ class FieldOrderedValuesTest < ActiveRecord::TestCase
       assert_match(/ORDER BY FIELD\(.+?, 1, 4, 3\) DESC/, sql)
     end
 
-    def test_in_order_of_uses_case_for_nil_and_nested_values
+    def test_in_order_of_uses_case_for_nil_nested_non_integer_and_expression_values
       nil_sql = Book.in_order_of(:format, ["ebook", nil, "paperback"]).to_sql
       nested_sql = Post.in_order_of(:id, [3, [4, 1]]).to_sql
+      string_sql = Book.in_order_of(:format, ["ebook", "paperback"]).to_sql
+      expression_sql = Post.in_order_of(Arel.sql("id"), [3, 4, 1]).to_sql
 
       assert_match(/ORDER BY CASE/, nil_sql)
       assert_match(/ORDER BY CASE/, nested_sql)
+      assert_match(/ORDER BY CASE/, string_sql)
+      assert_match(/ORDER BY CASE/, expression_sql)
     end
   end
 

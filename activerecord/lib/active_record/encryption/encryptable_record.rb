@@ -186,11 +186,15 @@ module ActiveRecord
       end
 
       # Encrypts all the encryptable attributes and saves the changes.
+      #
+      #: () -> void
       def encrypt
         encrypt_attributes if has_encrypted_attributes?
       end
 
       # Decrypts all the encryptable attributes and saves the changes.
+      #
+      #: () -> void
       def decrypt
         decrypt_attributes if has_encrypted_attributes?
       end

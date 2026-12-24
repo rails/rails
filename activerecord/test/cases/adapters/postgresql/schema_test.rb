@@ -357,6 +357,37 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
     assert_equal 1, SchemaMigration2.count
   end
 
+  def test_empty_all_tables_keeps_internal_tables_with_a_schema_qualified_table_name_prefix
+    Thing1.create!(id: 1)
+    @connection.create_table("#{SCHEMA2_NAME}.schema_migrations", id: false) { |t| t.string :version }
+    SchemaMigration2.create!(version: "1")
+
+    ActiveRecord::Base.with(table_name_prefix: "#{SCHEMA_NAME}.") do
+      assert_internal_tables_kept_by_empty_all_tables("#{SCHEMA_NAME}, #{SCHEMA2_NAME}")
+    end
+
+    assert_equal 0, Thing1.count
+    assert_equal 0, SchemaMigration2.count
+  end
+
+  def test_empty_all_tables_keeps_internal_tables_with_a_schema_qualified_table_name_prefix_and_a_suffix
+    ActiveRecord::Base.with(table_name_prefix: "#{SCHEMA_NAME}.p_", table_name_suffix: "_s") do
+      assert_internal_tables_kept_by_empty_all_tables(SCHEMA_NAME)
+    end
+  end
+
+  def test_empty_all_tables_keeps_internal_tables_with_a_capitalized_schema_in_table_name_prefix
+    @connection.create_schema "Test_Schema"
+
+    ['"Test_Schema".', "Test_Schema."].each do |prefix|
+      ActiveRecord::Base.with(table_name_prefix: prefix) do
+        assert_internal_tables_kept_by_empty_all_tables('"Test_Schema"')
+      end
+    end
+  ensure
+    @connection.drop_schema "Test_Schema", if_exists: true
+  end
+
   def test_data_source_exists_wrong_schema
     assert_not(@connection.data_source_exists?("foo.things"), "data_source should not exist")
   end
@@ -759,6 +790,25 @@ class SchemaTest < ActiveRecord::PostgreSQLTestCase
   end
 
   private
+    def assert_internal_tables_kept_by_empty_all_tables(schema_search_path)
+      schema_migration = @connection.pool.schema_migration
+      internal_metadata = @connection.pool.internal_metadata
+
+      with_schema_search_path(schema_search_path) do
+        schema_migration.create_table
+        schema_migration.create_version("1")
+        internal_metadata.create_table_and_set_flags("test")
+
+        @connection.empty_all_tables
+
+        assert_equal ["1"], schema_migration.versions
+        assert_equal "test", internal_metadata[:environment]
+      ensure
+        schema_migration.drop_table
+        internal_metadata.drop_table
+      end
+    end
+
     def create_music_schema
       @connection.drop_schema "music", if_exists: true
       @connection.create_schema "music"
@@ -829,6 +879,7 @@ end
 
 class SchemaForeignKeyTest < ActiveRecord::PostgreSQLTestCase
   include SchemaDumpingHelper
+  include PGSchemaHelper
 
   setup do
     @connection = ActiveRecord::Base.lease_connection
@@ -873,6 +924,69 @@ class SchemaForeignKeyTest < ActiveRecord::PostgreSQLTestCase
     assert_true @connection.foreign_key_exists?("my_other_schema.wagons", "my_schema.trains")
   ensure
     @connection.drop_schema "my_other_schema", if_exists: true
+  end
+
+  def test_remove_foreign_key_when_target_is_on_the_search_path
+    @connection.create_table "my_schema.trains"
+    @connection.create_table "wagons" do |t|
+      t.integer :train_id
+    end
+    @connection.add_foreign_key "wagons", "my_schema.trains"
+
+    with_schema_search_path("public,my_schema") do
+      @connection.remove_foreign_key "wagons", to_table: "my_schema.trains"
+      assert_empty @connection.foreign_keys("wagons")
+    end
+  ensure
+    @connection.drop_table "wagons", if_exists: true
+  end
+
+  def test_foreign_key_exists_when_target_name_needs_quoting
+    @connection.create_table "my_schema.Trains"
+    @connection.create_table "wagons" do |t|
+      t.integer :train_id
+    end
+    @connection.add_foreign_key "wagons", "my_schema.Trains", column: "train_id"
+
+    ["public", "public,my_schema"].each do |search_path|
+      with_schema_search_path(search_path) do
+        assert @connection.foreign_key_exists?("wagons", "my_schema.Trains"), "search_path: #{search_path}"
+      end
+    end
+  ensure
+    @connection.drop_table "wagons", if_exists: true
+  end
+
+  def test_foreign_key_exists_when_default_column_references_another_table
+    @connection.create_table "my_schema.trains"
+    @connection.create_table "my_schema.engines"
+    @connection.create_table "wagons" do |t|
+      t.integer :train_id
+      t.integer :previous_train_id
+    end
+    @connection.add_foreign_key "wagons", "my_schema.engines", column: "train_id"
+    @connection.add_foreign_key "wagons", "my_schema.trains", column: "previous_train_id"
+
+    assert @connection.foreign_key_exists?("wagons", "my_schema.trains")
+  ensure
+    @connection.drop_table "wagons", if_exists: true
+  end
+
+  def test_foreign_key_does_not_match_a_same_named_table_in_another_schema
+    @connection.create_table "my_schema.trains"
+    @connection.create_table "public.trains"
+    @connection.create_table "wagons" do |t|
+      t.integer :train_id
+    end
+    @connection.add_foreign_key "wagons", "my_schema.trains"
+
+    with_schema_search_path("my_schema,public") do
+      assert @connection.foreign_key_exists?("wagons", to_table: "my_schema.trains")
+      assert_not @connection.foreign_key_exists?("wagons", to_table: "public.trains")
+    end
+  ensure
+    @connection.drop_table "wagons", if_exists: true
+    @connection.drop_table "public.trains", if_exists: true
   end
 end
 
@@ -1407,6 +1521,31 @@ class DumpSchemasTest < ActiveRecord::PostgreSQLTestCase
 
       assert_includes output, 'add_foreign_key "test_schema.cross_schema_fk_table", "test_schema2.referenced_table"'
       assert_not_includes output, 'add_foreign_key "test_schema.cross_schema_fk_table", "test_schema.test_schema2.referenced_table"'
+    end
+  end
+
+  def test_schema_dump_with_unvalidated_check_constraint
+    @connection.create_table("test_schema.products") do |t|
+      t.integer "price"
+      t.check_constraint "price < 100", name: "valid_check"
+    end
+    @connection.add_check_constraint("test_schema.products", "price > 0", name: "invalid_check", validate: false)
+
+    with_dump_schemas(:all) do
+      output = dump_all_table_schema
+
+      assert_includes output, 'add_check_constraint "test_schema.products", "price > 0", name: "invalid_check", validate: false'
+      assert_includes output, 't.check_constraint "price < 100", name: "valid_check"'
+    end
+
+    with_dump_schemas("test_schema") do
+      assert_includes dump_all_table_schema, 'add_check_constraint "products", "price > 0", name: "invalid_check", validate: false'
+    end
+
+    with_dump_schemas(:all) do
+      with_schema_search_path("test_schema") do
+        assert_includes dump_all_table_schema, 'add_check_constraint "products", "price > 0", name: "invalid_check", validate: false'
+      end
     end
   end
 end

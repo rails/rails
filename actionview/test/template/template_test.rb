@@ -61,6 +61,22 @@ class TestERBTemplate < ActiveSupport::TestCase
     ActionView::Template.new(body.dup, "hello template", details.delete(:handler) || ERBHandler, virtual_path: "hello", **details)
   end
 
+  def new_inline_template(body = "<%= hello %>")
+    ActionView::Template::Inline.new(body.dup, "inline template", ERBHandler, format: :html, locals: [])
+  end
+
+  def assert_reuses_inline_method_names
+    count = -> { Symbol.all_symbols.count { |symbol| symbol.name.start_with?("_inline_template_") } }
+    before = count.call
+
+    100.times do |i|
+      yield
+      GC.start if i % 10 == 0
+    end
+
+    assert_operator count.call - before, :<, 50
+  end
+
   def render(implicit_locals: [], **locals)
     @template.render(@context, locals, implicit_locals: implicit_locals)
   end
@@ -97,6 +113,58 @@ class TestERBTemplate < ActiveSupport::TestCase
   def test_basic_template
     @template = new_template
     assert_equal "Hello", render
+  end
+
+  def test_inline_template_reuses_the_method_name_of_a_collected_one
+    template = new_inline_template
+    assert_equal "Hello", template.render(@context, {})
+    method_name, mod = template.method_name, @context.compiled_method_container
+    assert mod.method_defined?(method_name)
+
+    ActionView::Template::Inline::MethodNames.clear
+    # What runs once the template is garbage collected.
+    ActionView::Template::Inline::Finalizer[method_name, mod].call
+
+    assert_not mod.method_defined?(method_name)
+    assert_equal method_name, new_inline_template.method_name
+  end
+
+  def test_rendering_inline_templates_does_not_create_a_symbol_each_time
+    assert_reuses_inline_method_names do
+      new_inline_template.render(@context, {})
+    end
+  end
+
+  def test_inline_template_renders_after_its_copies_are_collected
+    template = new_inline_template
+    assert_equal "Hello", template.render(@context, {})
+
+    Thread.new { 10.times { template.dup }; nil }.join
+    GC.start
+
+    assert_equal "Hello", template.render(@context, {})
+  end
+
+  def test_inline_template_compiled_twice_gives_its_method_name_back_once
+    mod = @context.compiled_method_container
+    ActionView::Template::Inline::MethodNames.clear
+
+    silence_warnings do
+      Thread.new { 10.times { new_inline_template.then { |template| 2.times { template.compile(mod) } } }; nil }.join
+    end
+    GC.start
+
+    names = Array.new(ActionView::Template::Inline::MethodNames.size) { ActionView::Template::Inline::MethodNames.pop }
+    assert_not_empty names
+    assert_equal names.uniq, names
+  end
+
+  def test_inline_templates_that_fail_to_compile_do_not_create_a_symbol_each_time
+    assert_reuses_inline_method_names do
+      assert_raises(ActionView::Template::Error) do
+        new_inline_template("<%# locals: (foo) %>").render(@context, {})
+      end
+    end
   end
 
   def test_method_name_predicate_matches_every_method_name

@@ -687,6 +687,8 @@ module ActiveRecord
   end
 
   # Explicitly closes all database connections in all pools.
+  #
+  #: () -> void
   def self.disconnect_all!
     ConnectionAdapters::PoolConfig.disconnect_all!
   end

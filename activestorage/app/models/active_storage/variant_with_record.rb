@@ -31,6 +31,8 @@ class ActiveStorage::VariantWithRecord
   end
 
   # Destroys record and deletes file from service.
+  #
+  #: () -> void
   def destroy
     record&.destroy
   end

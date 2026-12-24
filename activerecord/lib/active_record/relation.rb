@@ -544,6 +544,8 @@ module ActiveRecord
     private :compute_cache_version
 
     # Returns a cache key along with the version.
+    #
+    #: () -> String
     def cache_key_with_version
       if version = cache_version
         "#{cache_key}-#{version}"
@@ -1260,6 +1262,8 @@ module ActiveRecord
     end
 
     # Forces reloading of relation.
+    #
+    #: () -> self
     def reload
       reset
       load
@@ -1583,20 +1587,21 @@ module ActiveRecord
       end
 
       def references_eager_loaded_tables?
+        referenced_tables = references_values.map(&:to_s) - [table.name.downcase]
+        return false if referenced_tables.empty?
+
         joined_tables = build_joins([]).flat_map do |join|
           if join.is_a?(Arel::Nodes::StringJoin)
-            tables_in_string(join.left)
+            tables_in_string(join.string)
           else
             join.left.name
           end
         end
 
-        joined_tables << table.name
-
         # always convert table names to downcase as in Oracle quoted table names are in uppercase
         joined_tables.map!(&:downcase)
 
-        !(references_values.map(&:to_s) - joined_tables).empty?
+        !(referenced_tables - joined_tables).empty?
       end
 
       def tables_in_string(string)

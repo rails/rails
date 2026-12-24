@@ -40,6 +40,8 @@ module Arel # :nodoc: all
     end
 
     class As < Binary
+      alias :name :right
+
       def to_cte
         Arel::Nodes::Cte.new(left.name, right)
       end

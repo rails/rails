@@ -96,6 +96,29 @@ module Arel # :nodoc: all
           super
         end
 
+        def emulate_row_value_in?
+          false
+        end
+
+        # `IN` may match nothing on a `time` column in a prepared statement, so
+        # `collect_row_value_in` can't be used with one.
+        def row_comparable?(condition)
+          super && condition.children.none? { |node| node.right.type.type == :time }
+        end
+
+        # MySQL only uses an index for a list of rows if the index contains the
+        # first column, so give it the values of the other columns as well. The
+        # first column's would only use up `range_optimizer_max_mem_size` sooner.
+        def collect_row_value_in(attributes, rows, collector)
+          super
+          attributes.zip(rows.transpose).drop(1).each do |attribute, values|
+            collector << " AND "
+            visit(attribute, collector) << " IN ("
+            inject_join(values.uniq, collector, ", ") << ")"
+          end
+          collector
+        end
+
         def visit_Arel_Nodes_SelectCore(o, collector)
           o.froms ||= DUAL
           super

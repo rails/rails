@@ -112,6 +112,31 @@ module ActiveRecord
         pool.discard!
       end
 
+      def test_connecting_during_maintenance_does_not_deadlock_with_disconnect
+        pool_config = duplicated_pool_config(reaping_frequency: nil)
+        pool = pool_config.pool
+        maintaining = Concurrent::Event.new
+
+        # Connects like the reaper does, once disconnect! waits for it.
+        reaper = Thread.new do
+          pool.reaper_lock do
+            pool.with_connection do |conn|
+              maintaining.set
+              Thread.pass until pool_config.mon_locked?
+              conn.connect!
+            end
+          end
+        end
+        assert maintaining.wait(5), "maintenance did not start"
+        disconnecting = Thread.new { pool_config.disconnect! }
+
+        assert reaper.join(5), "connecting waited for disconnect!"
+        assert disconnecting.join(5), "disconnect! did not finish"
+      ensure
+        [reaper, disconnecting].compact.each { |thread| thread.kill.join(5) }
+        pool.discard!
+      end
+
       def test_reaper_works_after_pool_discard
         pool_config = duplicated_pool_config(reaping_frequency: "0.0001")
 

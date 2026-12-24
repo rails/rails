@@ -387,8 +387,8 @@ module ActiveRecord
         # See [connection.exclusion_constraint_exists?](rdoc-ref:SchemaStatements#exclusion_constraint_exists?)
         #
         #: (**untyped) -> bool
-        def exclusion_constraint_exists?(*args, **options)
-          @base.exclusion_constraint_exists?(name, *args, **options)
+        def exclusion_constraint_exists?(**options)
+          @base.exclusion_constraint_exists?(name, **options)
         end
 
         # Adds a unique constraint.
@@ -448,8 +448,8 @@ module ActiveRecord
         # See [connection.unique_constraint_exists?](rdoc-ref:SchemaStatements#unique_constraint_exists?)
         #
         #: (**untyped) -> bool
-        def unique_constraint_exists?(*args, **options)
-          @base.unique_constraint_exists?(name, *args, **options)
+        def unique_constraint_exists?(**options)
+          @base.unique_constraint_exists?(name, **options)
         end
       end
 

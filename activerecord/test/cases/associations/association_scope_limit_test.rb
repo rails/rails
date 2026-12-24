@@ -42,6 +42,19 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       through: :source_posts, source: :first_comments
   end
 
+  class ReplyComment < ActiveRecord::Base
+    self.table_name = "comments"
+    self.inheritance_column = nil
+
+    has_many :replies, class_name: "ReplyComment", foreign_key: :parent_id
+    has_many :last_reply, -> { order(id: :desc).limit(1) }, class_name: "ReplyComment", foreign_key: :parent_id,
+      limits_per_record: true
+    has_many :last_nested_reply, -> { order(id: :desc).limit(1) }, through: :replies, source: :replies,
+      limits_per_record: true
+    has_many :last_reply_by_sql, -> { order("comments.id DESC").limit(1) }, class_name: "ReplyComment",
+      foreign_key: :parent_id, limits_per_record: true
+  end
+
   # A model that does not read every column of its table projects the ones it
   # knows of, and no `select` of the scope's own says otherwise.
   class IgnoredColumnsPost < ActiveRecord::Base
@@ -243,6 +256,19 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       end
     end
 
+    # `eager_load` orders an association's records by the query's own order, not
+    # by the scope's, so compare which records it reads, not the order of them.
+    def test_eager_load_a_limit_on_a_through_association_along_with_its_link
+      klass = through_limit_author
+      ids = ->(author) { [author.posts.map(&:id).sort, author.top_comments.map(&:id).sort] }
+      expected = klass.order(:id).map(&ids)
+
+      [[:posts, :top_comments], [:top_comments, :posts]].each do |names|
+        authors = klass.order(:id).eager_load(*names).to_a
+        assert_equal expected, authors.map(&ids), names.inspect
+      end
+    end
+
     def test_joins_a_limit_on_a_through_association_matches_the_rows_it_picks
       klass = Class.new(Author) do
         has_many :top_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
@@ -311,6 +337,42 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
 
       # Outside it the join goes on reading the table under its own name.
       assert_includes sql, ") #{quoted.("posts_sorted_by_id_limiteds_authors")} ON"
+    end
+
+    # The subquery names the table of the owners to correlate to it, so it cannot
+    # read that same table under the same name.
+    def test_eager_load_a_limit_on_a_self_referential_association
+      parents = Array.new(2) { ReplyComment.create!(post_id: 1, body: "Parent") }
+      parents.each do |parent|
+        2.times do
+          reply = parent.replies.create!(post_id: 1, body: "Reply")
+          reply.replies.create!(post_id: 1, body: "Nested reply")
+        end
+      end
+
+      [:last_reply, :last_nested_reply].each do |name|
+        comments = ReplyComment.where(id: parents).eager_load(name).to_a
+        assert_equal parents.size, comments.size
+
+        comments.each do |comment|
+          expected = ReplyComment.find(comment.id).public_send(name).to_a
+          assert_equal 1, expected.size
+          assert_equal expected, comment.public_send(name), name.inspect
+        end
+
+        assert_equal parents.size, ReplyComment.where(id: parents).joins(name).count, name.inspect
+      end
+    end
+
+    # Joined under another name, the owners leave the table's own to the subquery.
+    def test_eager_load_a_limit_on_a_nested_self_referential_association_ordered_by_sql
+      parent = ReplyComment.create!(post_id: 1, body: "Parent")
+      reply = parent.replies.create!(post_id: 1, body: "Reply")
+      nested_replies = Array.new(3) { |i| reply.replies.create!(post_id: 1, body: "Nested reply #{i}") }
+
+      comment = ReplyComment.where(id: parent).eager_load(replies: :last_reply_by_sql).first
+
+      assert_equal [nested_replies.last], comment.replies.first.last_reply_by_sql.to_a
     end
 
     # A plain join takes only the scope's `ON` clause, so the lock of a scope

@@ -134,6 +134,16 @@ if ActiveRecord::Base.lease_connection.prepared_statements
         assert_includes statement_cache, sql_key_for(/__ar_distinct_on__|DISTINCT ON/)
       end
 
+      if current_adapter?(:SQLite3Adapter)
+        def test_statement_cache_with_create
+          @connection.clear_cache!
+
+          topics = ["first", "second"].map { |title| Topic.create!(title: title) }
+          assert_equal ["first", "second"], topics.map { |topic| topic.reload.title }
+          assert_includes statement_cache, sql_key_for(/\AINSERT INTO .* RETURNING\b/)
+        end
+      end
+
       def test_statement_cache_with_count
         @connection.clear_cache!
 

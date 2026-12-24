@@ -99,6 +99,61 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
     assert_equal [{ "1" => 1 }], result.to_a
   end
 
+  def test_cached_statement_is_prepared_again_when_the_columns_change
+    with_example_table do
+      @conn.execute("INSERT INTO ex (number) VALUES (1)")
+      select = -> do
+        @conn.select_all("SELECT * FROM ex WHERE number = ?", "SQL", [1], preparable: true, allow_retry: true)
+      end
+
+      with_prepared_statements do
+        assert_equal ["id", "number", "data"], select.call.columns
+        @conn.execute("ALTER TABLE ex ADD COLUMN extra int")
+        assert_equal ["id", "number", "data", "extra"], select.call.columns
+        @conn.execute("ALTER TABLE ex DROP COLUMN extra")
+        assert_equal ["id", "number", "data"], select.call.columns
+      end
+    end
+  end
+
+  def test_cached_statement_is_not_run_again_when_the_columns_change_and_the_query_is_not_retryable
+    with_example_table do
+      @conn.execute("INSERT INTO ex (number) VALUES (1)")
+      select = -> do
+        @conn.select_all("SELECT *, @runs := @runs + 1 FROM ex WHERE number = ?", "SQL", [1], preparable: true)
+      end
+
+      with_prepared_statements do
+        @conn.execute("SET @runs = 0")
+        select.call
+        @conn.execute("ALTER TABLE ex ADD COLUMN extra int")
+
+        assert_raises(ActiveRecord::StatementInvalid) { select.call }
+        assert_equal 2, @conn.select_value("SELECT @runs")
+        assert_includes select.call.columns, "extra"
+      end
+    end
+  ensure
+    @conn.execute("SET @runs = NULL")
+  end
+
+  def test_cached_statement_is_not_run_again_when_the_columns_change_and_retries_are_disabled
+    with_example_table do
+      select = -> do
+        @conn.select_all("SELECT * FROM ex WHERE number = ?", "SQL", [1], preparable: true, allow_retry: true)
+      end
+
+      with_prepared_statements do
+        select.call
+        @conn.execute("ALTER TABLE ex ADD COLUMN extra int")
+
+        @conn.stub(:connection_retries, 0) do
+          assert_raises(ActiveRecord::StatementInvalid) { select.call }
+        end
+      end
+    end
+  end
+
   def test_exec_query_nothing_raises_with_no_result_queries
     assert_nothing_raised do
       with_example_table do
@@ -387,6 +442,15 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
   end
 
   private
+    def with_prepared_statements
+      previous = @conn.instance_variable_get(:@prepared_statements)
+      @conn.instance_variable_set(:@prepared_statements, true)
+      yield
+    ensure
+      @conn.instance_variable_set(:@prepared_statements, previous)
+      @conn.clear_cache!
+    end
+
     def with_example_table(definition = "id int auto_increment primary key, number int, data varchar(255)", &block)
       super(@conn, "ex", definition, &block)
     end

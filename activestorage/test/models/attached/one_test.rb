@@ -962,4 +962,40 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     special_user = user.becomes(SpecialUser)
     assert_true special_user.avatar.attached?
   end
+
+  test "attaching a new file does not query for the attached blob" do
+    assert_no_queries_match(/SELECT .active_storage_blobs.\..* INNER JOIN .active_storage_attachments./) do
+      User.create!(name: "Jason", avatar: { io: StringIO.new("first"), filename: "first.txt" })
+    end
+
+    user = User.find(@user.id)
+    user.avatar.attach(create_blob(filename: "funky.jpg"))
+    user = User.find(@user.id)
+
+    assert_no_queries_match(/SELECT .active_storage_blobs.\..* INNER JOIN .active_storage_attachments./) do
+      user.avatar.attach(io: StringIO.new("second"), filename: "second.txt")
+    end
+
+    assert_equal "second.txt", user.reload.avatar.filename.to_s
+  end
+
+  test "replaces the attachment of a just created record after calling becomes" do
+    user = SpecialUser.create!(name: "John", avatar: create_blob(filename: "funky.jpg"))
+    user.avatar = create_blob(filename: "town.jpg")
+    user.becomes(User)
+    user.save!
+
+    attachment = ActiveStorage::Attachment.where(record: user, name: "avatar").sole
+    assert_equal "town.jpg", attachment.filename.to_s
+  end
+
+  test "replaces the attachment left behind by a deleted record with the same id" do
+    @user.avatar.attach(create_blob(filename: "funky.jpg"))
+    @user.delete
+
+    user = User.create!(id: @user.id, name: "Josh", avatar: { io: StringIO.new("town"), filename: "town.jpg" })
+
+    attachment = ActiveStorage::Attachment.where(record: user, name: "avatar").sole
+    assert_equal "town.jpg", attachment.filename.to_s
+  end
 end

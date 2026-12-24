@@ -1044,7 +1044,15 @@ module ActiveRecord
 
       private
         def connection_lease
-          @leases.lease(ActiveSupport::IsolatedExecutionState.context)
+          context = ActiveSupport::IsolatedExecutionState.context
+          lease = @leases.lease(context)
+          # A lease on a pinned connection is only borrowed. Once unpinned, the
+          # connection can be checked out by another context, so drop the stale
+          # reference rather than use or check in their connection.
+          if (connection = lease.connection) && connection.owner != context && !connection.pinned
+            lease.clear(connection)
+          end
+          lease
         end
 
         def checkout_lease(lease)
@@ -1452,6 +1460,8 @@ module ActiveRecord
 
               @now_connecting += 1
             end
+          rescue ConnectionTimeoutError => ex
+            raise ex.exception("#{ex.message}: #{inspect} #{stat}"), cause: ex.cause
           end
           if do_checkout
             begin

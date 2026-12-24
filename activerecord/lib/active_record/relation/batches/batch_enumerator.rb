@@ -34,6 +34,8 @@ module ActiveRecord
       attr_reader :use_ranges
 
       # The size of the batches yielded by the BatchEnumerator.
+      #
+      #: () -> Integer
       def batch_size
         @of
       end
@@ -78,6 +80,8 @@ module ActiveRecord
       # ```
       #
       # See Relation#delete_all for details of how each batch is deleted.
+      #
+      #: () -> Integer
       def delete_all
         sum(&:delete_all)
       end
@@ -115,6 +119,8 @@ module ActiveRecord
       # ```
       #
       # See Relation#destroy_all for details of how each batch is destroyed.
+      #
+      #: () -> Integer
       def destroy_all
         sum do |relation|
           relation.destroy_all.count(&:destroyed?)

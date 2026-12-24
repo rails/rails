@@ -122,6 +122,8 @@ module ActionText
       #         "users/missing_attachable"
       #       end
       #     end
+      #
+      #: () -> String
       def to_missing_attachable_partial_path
         ActionText::Attachables::MissingAttachable::DEFAULT_PARTIAL_PATH
       end
@@ -129,6 +131,8 @@ module ActionText
 
     # Returns the Signed Global ID for the attachable. The purpose of the ID is set
     # to 'attachable' so it can't be reused for other purposes.
+    #
+    #: () -> String
     def attachable_sgid
       to_sgid(expires_in: nil, for: LOCATOR_NAME).to_s
     end
@@ -179,6 +183,8 @@ module ActionText
     #         "users/editor_content_attachment"
     #       end
     #     end
+    #
+    #: () -> String
     def to_editor_content_attachment_partial_path
       to_partial_path
     end
@@ -193,6 +199,8 @@ module ActionText
     #         "users/attachable"
     #       end
     #     end
+    #
+    #: () -> String
     def to_attachable_partial_path
       to_partial_path
     end
