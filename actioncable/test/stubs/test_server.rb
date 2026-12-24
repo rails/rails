@@ -28,10 +28,6 @@ class TestServer < ActionCable::Server::Base
 
   def websocket_server = self
 
-  def pubsub
-    @pubsub ||= @config.subscription_adapter.new(self)
-  end
-
   def executor
     @executor ||= ActionCable::Server::ThreadedExecutor.new.tap do |ex|
       ex.instance_variable_set(:@executor, Concurrent.global_io_executor)
