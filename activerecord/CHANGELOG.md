@@ -1,3 +1,24 @@
+*   Fix `invalid reference to FROM-clause entry` on PostgreSQL when a through
+    association's scope joins the same table as the source association.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :general_categorizations, -> { joins(:category).where("categories.name": "General") },
+        class_name: "Categorization"
+      has_many :general_categories, through: :general_categorizations, source: :category
+    end
+    ```
+
+    `joins`, `left_joins` and `eager_load` joined `categories` a second time
+    under an alias, while the scope's conditions were still qualified with the
+    original table name, which PostgreSQL rejects.
+
+    The scope's join is now reused for the source association, and carries the
+    source association's own conditions: its scope, its type condition and the
+    default scope of the class it joins.
+
+    *Ryuta Kamizono*
+
 *   Fix structure dumps, structure loads and `bin/rails dbconsole` with
     MariaDB's `mariadb-dump` and `mariadb` when `ssl_mode` is set.
 
