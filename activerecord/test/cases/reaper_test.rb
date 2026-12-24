@@ -112,6 +112,38 @@ module ActiveRecord
         pool.discard!
       end
 
+      def test_reaper_fills_empty_activated_pool_up_to_min_connections
+        pool = new_pool_maintained_by_reaper_thread(min_connections: 2)
+
+        assert_empty pool.connections
+        pool.activate
+
+        wait_for(message: "pool was not filled") { pool.connections.size == 2 }
+        assert_equal 2, pool.connections.size
+      ensure
+        pool.discard!
+      end
+
+      def test_reaper_keeps_maintaining_other_pools_when_a_pool_cannot_be_filled
+        failing_pool = new_pool_maintained_by_reaper_thread(min_connections: 1)
+        attempts = 0
+        failing_pool.define_singleton_method(:new_connection) do
+          attempts += 1
+          raise ActiveRecord::NoDatabaseError
+        end
+        failing_pool.activate
+        wait_for(message: "reaper stopped after an error") { attempts > 1 }
+
+        pool = new_pool_maintained_by_reaper_thread(min_connections: 1)
+        pool.activate
+        wait_for(message: "pool was not filled") { pool.connections.size == 1 }
+        assert_equal 1, pool.connections.size
+        assert_empty failing_pool.connections
+      ensure
+        failing_pool&.discard!
+        pool&.discard!
+      end
+
       def test_connecting_during_maintenance_does_not_deadlock_with_disconnect
         pool_config = duplicated_pool_config(reaping_frequency: nil)
         pool = pool_config.pool
@@ -281,6 +313,13 @@ module ActiveRecord
           old_config = ActiveRecord::Base.connection_pool.db_config.configuration_hash.merge(merge_config_options)
           db_config = ActiveRecord::DatabaseConfigurations::HashConfig.new("arunit", "primary", old_config.dup)
           PoolConfig.new(ActiveRecord::Base, db_config, :writing, :default)
+        end
+
+        def new_pool_maintained_by_reaper_thread(options)
+          pool = ConnectionPool.new(duplicated_pool_config(reaping_frequency: "0.0001", max_connections: 5, **options))
+          # Without an executor, discard! waits for the maintenance to finish.
+          pool.instance_variable_set(:@async_executor, nil)
+          pool
         end
 
         def new_conn_in_thread(pool)
