@@ -1592,7 +1592,7 @@ module ActiveRecord
 
         joined_tables = build_joins([]).flat_map do |join|
           if join.is_a?(Arel::Nodes::StringJoin)
-            tables_in_string(join.left)
+            tables_in_string(join.string)
           else
             join.left.name
           end
