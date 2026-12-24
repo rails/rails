@@ -1,3 +1,12 @@
+*   Fix memory growing with every `render inline:`.
+
+    Each inline template compiled a method with a new name, and Ruby never
+    frees the Symbol a method is named with, so every inline render added a
+    Symbol for the life of the process. Inline templates now reuse the method
+    names of collected ones.
+
+    *Vikash Agarwal*
+
 *   Render `crossorigin: true` and `download: true` with an empty value, and
     omit the attributes for `false`, in the tag helpers.
 
