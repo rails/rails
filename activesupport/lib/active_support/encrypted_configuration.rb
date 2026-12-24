@@ -55,9 +55,9 @@ module ActiveSupport
     end
 
     class DecryptionError < RuntimeError
-      #: (Pathname) -> void
-      def initialize(content_path)
-        super "Couldn't decrypt #{content_path}. Perhaps you passed the wrong key?"
+      #: (Pathname, ?String | Pathname | nil) -> void
+      def initialize(content_path, key_source = nil)
+        super "Couldn't decrypt #{content_path}#{" with #{key_source}" if key_source}. Perhaps you passed the wrong key?"
       end
     end
 
@@ -148,7 +148,7 @@ module ActiveSupport
       # Allow a config to be started without a file present
       ""
     rescue ActiveSupport::MessageEncryptor::InvalidMessage
-      raise DecryptionError.new(content_path)
+      raise DecryptionError.new(content_path, @encryptor_key_source)
     end
 
     def validate! # :nodoc:
