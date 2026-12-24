@@ -2079,7 +2079,7 @@ would break in production:
 
 ```ruby
 # This is a work-around for streamed controllers performing authentication with Warden/Devise.
-# See https://github.com/plataformatec/devise/issues/2332
+# See https://github.com/heartcombo/devise/issues/2332
 # Authenticating in the router is another solution as suggested in that issue
 class StreamingSupport
   include ActionController::Live # this won't work in production for Rails 5
