@@ -1523,4 +1523,29 @@ class DumpSchemasTest < ActiveRecord::PostgreSQLTestCase
       assert_not_includes output, 'add_foreign_key "test_schema.cross_schema_fk_table", "test_schema.test_schema2.referenced_table"'
     end
   end
+
+  def test_schema_dump_with_unvalidated_check_constraint
+    @connection.create_table("test_schema.products") do |t|
+      t.integer "price"
+      t.check_constraint "price < 100", name: "valid_check"
+    end
+    @connection.add_check_constraint("test_schema.products", "price > 0", name: "invalid_check", validate: false)
+
+    with_dump_schemas(:all) do
+      output = dump_all_table_schema
+
+      assert_includes output, 'add_check_constraint "test_schema.products", "price > 0", name: "invalid_check", validate: false'
+      assert_includes output, 't.check_constraint "price < 100", name: "valid_check"'
+    end
+
+    with_dump_schemas("test_schema") do
+      assert_includes dump_all_table_schema, 'add_check_constraint "products", "price > 0", name: "invalid_check", validate: false'
+    end
+
+    with_dump_schemas(:all) do
+      with_schema_search_path("test_schema") do
+        assert_includes dump_all_table_schema, 'add_check_constraint "products", "price > 0", name: "invalid_check", validate: false'
+      end
+    end
+  end
 end
