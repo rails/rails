@@ -1,3 +1,13 @@
+*   Recognize every PostgreSQL column default that isn't a literal as an
+    expression.
+
+    Defaults such as `CURRENT_USER`, `LOCALTIMESTAMP`, `ARRAY['a', 'b']` and
+    `60 * 60` were ignored, unlike function calls. They were missing from
+    `schema.rb`, and with `partial_inserts` disabled a new record was inserted
+    with `NULL` instead of the default.
+
+    *Mansur Akhmadi*
+
 *   Fix the size in the collection cache version with `distinct`.
 
     The rows were counted before `DISTINCT` merged them unless the relation was
