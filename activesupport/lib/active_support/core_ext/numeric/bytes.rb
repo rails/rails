@@ -14,6 +14,8 @@ class Numeric
   # ```
   # 2.bytes # => 2
   # ```
+  #
+  #: () -> self
   def bytes
     self
   end
@@ -24,6 +26,8 @@ class Numeric
   # ```
   # 2.kilobytes # => 2048
   # ```
+  #
+  #: () -> Numeric
   def kilobytes
     self * KILOBYTE
   end
@@ -34,6 +38,8 @@ class Numeric
   # ```
   # 2.megabytes # => 2_097_152
   # ```
+  #
+  #: () -> Numeric
   def megabytes
     self * MEGABYTE
   end
@@ -44,6 +50,8 @@ class Numeric
   # ```
   # 2.gigabytes # => 2_147_483_648
   # ```
+  #
+  #: () -> Numeric
   def gigabytes
     self * GIGABYTE
   end
@@ -54,6 +62,8 @@ class Numeric
   # ```
   # 2.terabytes # => 2_199_023_255_552
   # ```
+  #
+  #: () -> Numeric
   def terabytes
     self * TERABYTE
   end
@@ -64,6 +74,8 @@ class Numeric
   # ```
   # 2.petabytes # => 2_251_799_813_685_248
   # ```
+  #
+  #: () -> Numeric
   def petabytes
     self * PETABYTE
   end
@@ -74,6 +86,8 @@ class Numeric
   # ```
   # 2.exabytes # => 2_305_843_009_213_693_952
   # ```
+  #
+  #: () -> Numeric
   def exabytes
     self * EXABYTE
   end
@@ -84,6 +98,8 @@ class Numeric
   # ```
   # 2.zettabytes # => 2_361_183_241_434_822_606_848
   # ```
+  #
+  #: () -> Numeric
   def zettabytes
     self * ZETTABYTE
   end

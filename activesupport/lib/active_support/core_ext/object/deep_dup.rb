@@ -30,6 +30,8 @@ class Array
   # array[1][2] # => nil
   # dup[1][2]   # => 4
   # ```
+  #
+  #: () -> Array[E]
   def deep_dup
     map(&:deep_dup)
   end
@@ -46,6 +48,8 @@ class Hash
   # hash[:a][:c] # => nil
   # dup[:a][:c]  # => "c"
   # ```
+  #
+  #: () -> Hash[K, V]
   def deep_dup
     hash = dup
     each_pair do |key, value|
