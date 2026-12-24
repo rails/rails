@@ -391,6 +391,8 @@ module ActionController
     # Read more about [Rails middleware stack]
     # (https://guides.rubyonrails.org/rails_on_rack.html#action-dispatcher-middleware-stack)
     # in the guides.
+    #
+    #: () -> ActionController::MiddlewareStack::Proxy
     def self.middleware
       ActionController::MiddlewareStack::Proxy.new(self)
     end

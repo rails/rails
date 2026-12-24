@@ -40,6 +40,8 @@ module ActionDispatch
       end
 
       # Returns the accepted MIME type for the request.
+      #
+      #: () -> Array[Mime::Type?]
       def accepts
         fetch_header("action_dispatch.request.accepts") do |k|
           header = get_header("HTTP_ACCEPT").to_s.strip

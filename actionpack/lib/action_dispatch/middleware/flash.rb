@@ -239,6 +239,8 @@ module ActionDispatch
       #
       #     flash.now.notice = "Good luck now!"
       #     # Equivalent to flash.now[:notice] = "Good luck now!"
+      #
+      #: () -> ActionDispatch::Flash::FlashNow
       def now
         @now ||= FlashNow.new(self)
       end
