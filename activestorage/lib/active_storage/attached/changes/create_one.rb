@@ -26,7 +26,7 @@ module ActiveStorage
     end
 
     def upload
-      if io = open_attachable_io
+      if blob.persisted? && io = open_attachable_io
         attachment.uploaded(io: io)
       end
     end
@@ -34,6 +34,10 @@ module ActiveStorage
     def save
       record.public_send("#{name}_attachment=", attachment)
       record.public_send("#{name}_blob=", blob)
+    end
+
+    def saved?
+      @attachment && !@attachment.new_record?
     end
 
     private

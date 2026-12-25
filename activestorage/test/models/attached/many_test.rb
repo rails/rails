@@ -209,6 +209,59 @@ class ActiveStorage::ManyAttachedTest < ActiveSupport::TestCase
     assert ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
   end
 
+  test "committing a transaction uploads the saved blobs and keeps the ones that aren't saved yet" do
+    saved_io = StringIO.new("STUFF")
+
+    ActiveRecord::Base.transaction do
+      @user.highlights.attach(io: saved_io, filename: "funky.jpg", content_type: "image/jpeg")
+      @user.name = "Tina"
+      @user.highlights.attach(io: StringIO.new("THINGS"), filename: "town.jpg", content_type: "image/jpeg")
+    end
+
+    saved_io.close
+    assert_equal [ "STUFF" ], User.find(@user.id).highlights.map(&:download)
+
+    @user.save!
+    assert_equal [ "STUFF", "THINGS" ], @user.reload.highlights.map(&:download)
+  end
+
+  test "touching an existing record keeps new blobs that aren't saved yet" do
+    @user.highlights = [ fixture_file_upload("racecar.jpg"), fixture_file_upload("video.mp4") ]
+    @user.touch
+    @user.save!
+
+    assert_equal [ "racecar.jpg", "video.mp4" ], @user.reload.highlights.map { |highlight| highlight.filename.to_s }
+    assert ActiveStorage::Blob.service.exist?(@user.highlights.first.key)
+    assert ActiveStorage::Blob.service.exist?(@user.highlights.second.key)
+  end
+
+  test "touching an existing record keeps a removal that isn't saved yet" do
+    @user.highlights.attach create_blob(filename: "funky.jpg"), create_blob(filename: "town.jpg")
+
+    @user.highlights = [ @user.highlights.first.blob ]
+    @user.touch
+    @user.save!
+    assert_equal [ "funky.jpg" ], @user.reload.highlights.map { |highlight| highlight.filename.to_s }
+
+    @user.highlights = []
+    @user.touch
+    @user.save!
+
+    assert_nil @user.attachment_changes["highlights"]
+    assert_not @user.reload.highlights.attached?
+  end
+
+  test "replacing new blobs before saving an existing record doesn't upload the replaced ones" do
+    @user.highlights = [ fixture_file_upload("racecar.jpg") ]
+    replaced_key = @user.highlights.first.key
+
+    @user.highlights = [ fixture_file_upload("video.mp4") ]
+    @user.save!
+
+    assert_equal [ "video.mp4" ], @user.reload.highlights.map { |highlight| highlight.filename.to_s }
+    assert_not ActiveStorage::Blob.service.exist?(replaced_key)
+  end
+
   test "attaching existing blobs to an existing record one at a time" do
     @user.highlights.attach create_blob(filename: "funky.jpg")
     @user.highlights.attach create_blob(filename: "town.jpg")
