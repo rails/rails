@@ -470,6 +470,16 @@ class TextHelperTest < ActionView::TestCase
     assert_equal "", word_wrap(nil, line_width: 3)
   end
 
+  test "word_wrap with a word longer than line_width" do
+    long_word = "x" * 2_000_000
+
+    Timeout.timeout(1) do
+      assert_equal long_word, word_wrap(long_word)
+    end
+  rescue Timeout::Error
+    flunk "word_wrap should wrap a word longer than line_width in a single pass"
+  end
+
   def test_pluralization
     assert_equal("1 count", pluralize(1, "count"))
     assert_equal("2 counts", pluralize(2, "count"))

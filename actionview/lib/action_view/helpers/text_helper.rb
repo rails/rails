@@ -368,7 +368,9 @@ module ActionView
       def word_wrap(text, line_width: 80, break_sequence: "\n")
         return +"" if text.nil? || text.empty?
 
-        # Match up to `line_width` characters, followed by one of
+        # Match up to `line_width` characters, or a whole word that is longer
+        # (matched in a single pass instead of being retried at each
+        # character), followed by one of
         #   (1) non-newline whitespace plus an optional newline
         #   (2) the end of the string, ignoring any trailing newlines
         #   (3) a newline
@@ -376,7 +378,7 @@ module ActionView
         # -OR-
         #
         # Match an empty line
-        pattern = /(.{1,#{line_width}})(?:[^\S\n]+\n?|\n*\Z|\n)|\n/
+        pattern = /(.{1,#{line_width}}|\S+?)(?:[^\S\n]+\n?|\n*\Z|\n)|\n/
 
         text.gsub(pattern, "\\1#{break_sequence}").chomp!(break_sequence)
       end
