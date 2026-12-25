@@ -1434,10 +1434,10 @@ module ActiveRecord
         #   This takes running the scope once per record, which +preload+ and +eager_load+ do with a +LATERAL+
         #   subquery the scope goes into whole, on a database that has one (PostgreSQL, MySQL 8.0.14+), and
         #   elsewhere by numbering each record's own associated records with a window function. A
-        #   <tt>has_many :through</tt> chain reaches its owner through the records in between, so there it
-        #   takes a +LATERAL+ subquery. Where the <tt>limit</tt> cannot be applied per record, or it belongs
-        #   to a link of such a chain or to the association read as its source rather than to the association
-        #   itself, it goes on being ignored, and the log says so once.
+        #   <tt>has_many :through</tt> chain reaches its owner through the records in between, which the
+        #   subquery reads beside them to number them by. Where the <tt>limit</tt> cannot be applied per
+        #   record, or it belongs to a link of such a chain or to the association read as its source rather
+        #   than to the association itself, it goes on being ignored, and the log says so once.
         #
         #   A join reads every column of the table it stands in for, and leaves a <tt>select</tt> of the scope's
         #   own behind, as does a subquery in its place where that <tt>select</tt> names columns and nothing

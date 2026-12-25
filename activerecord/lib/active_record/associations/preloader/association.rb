@@ -77,7 +77,7 @@ module ActiveRecord
                 if (chain = owner_chain)&.attributes_owners?
                   records = partitioned.load(&block).records
                   values = partitioned.extracted_values
-                  chain.pairs = owner_values(values).zip(records)
+                  chain.pairs = owner_values(values, chain.key_names.size).zip(records)
                   capture_keys(values, records)
                   return records
                 end
@@ -115,8 +115,8 @@ module ActiveRecord
 
             # The key is read before the columns a query reads of its own, as
             # the row has it, so what a row says about the owner comes after.
-            def owner_values(values)
-              @key_columns.empty? ? values : values.map { |row| row.drop(@key_columns.size) }
+            def owner_values(values, size)
+              values.map { |row| row[@key_columns.size, size] }
             end
 
             def capture_keys(values, records)
@@ -171,7 +171,7 @@ module ActiveRecord
             # Without a LATERAL subquery, a window function numbers one table's
             # rows for the limit, where none stands for several or is locked.
             def row_number_partition?(connection, relation)
-              limits_per_record && owner_chain.nil? && connection.supports_window_functions? &&
+              limits_per_record && connection.supports_window_functions? &&
                 !relation.distinct_value && relation.distinct_on_values.empty? &&
                 relation.group_values.empty? && !relation.lock_value
             end
@@ -231,7 +231,7 @@ module ActiveRecord
               # Correlate on `scope`: `unscope`ing the `IN` filter off the
               # filtered relation takes its own key conditions with it.
               if chain
-                inner = chain.correlate(scope, owners)
+                inner, = chain.correlate(scope, owners)
               else
                 # A type that compares through an expression correlates through it.
                 correlations = key_names.each_with_index.map do |name, i|
@@ -277,12 +277,32 @@ module ActiveRecord
               model = relation.model
               table = model.arel_table
               number = table["__row_number"]
-              ast = relation.unscope(:limit, :offset).arel.ast
+              chain = owner_chain
+              extracted = @key_columns.dup
+
+              # A chain's rows stand for the owners the last link reads, which
+              # it has to be joined here to number them by.
+              if chain
+                inner, link_table = chain.correlate(relation.unscope(:limit, :offset))
+                ast = inner.arel.ast
+                partitions = partitions_for(chain.cast_model, link_table, chain.cast_names)
+              else
+                ast = relation.unscope(:limit, :offset).arel.ast
+                partitions = partitions_for(model, table)
+              end
 
               window = Arel::Nodes::Window.new
-              window.partitions = partitions_for(model, table)
+              window.partitions = partitions
               window.orders = ast.orders
               ast.cores.first.projections << window.row_number(number.name)
+
+              # No column of a record says which owner it came back for, so read
+              # the key that does, and keep it out of the records.
+              if chain&.attributes_owners?
+                names = chain.key_names.each_index.map { |i| "__preload_owner_#{i}" }
+                partitions.each_with_index { |partition, i| ast.cores.first.projections << partition.as(names[i]) }
+                extracted.concat(names)
+              end
 
               from = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), table.name)
               outer = Relation.create(model).from(from).select(table[Arel.star])
@@ -291,14 +311,14 @@ module ActiveRecord
               outer = outer.where(number.lteq(offset.to_i + relation.limit_value)) if relation.limit_value
 
               # The number says which rows to keep, not what the records are.
-              carry_over(outer, relation).extract_columns!(@key_columns + [number.name])
+              carry_over(outer, relation).extract_columns!(extracted << number.name)
             end
 
             # The keys the owners are matched by. A type that compares through
             # an expression groups by it, so that the keys the database reads
             # as equal are one owner's.
-            def partitions_for(model, table)
-              Array(destination_key_name).map do |name|
+            def partitions_for(model, table, names = Array(destination_key_name))
+              names.map do |name|
                 attribute = table[name]
                 type = model.type_for_attribute(name)
                 next attribute unless Type::QueryPredicates.type?(type)
@@ -460,9 +480,9 @@ module ActiveRecord
             }.uniq
           end
 
-          # Join the links the chain reads through, the last of them correlated
-          # to the table of keys, so that the limit picks for the owners.
-          def correlate(relation, owners_table)
+          # Join the links the chain reads through, the last of them tied to the
+          # table of keys, or, with none, given back to read the owners off.
+          def correlate(relation, owners_table = nil)
             # A table a chain reads through twice takes an alias, as it does
             # for loading the association.
             tracker = relation.alias_tracker
@@ -472,23 +492,41 @@ module ActiveRecord
               tracker.aliased_table_for(link.klass.arel_table) { link.alias_candidate(@reflection.name) }
             end
 
+            # What ties each link to the one after it, out to the owners', which
+            # the last link is tied to only where there is a table of them.
+            matches = []
             chain.first.association_route_for_join(chain[1].klass).each_match do |origin, destination|
-              relation = relation.where(tables.first[destination].eq(tables[1][origin]))
+              matches << tables.first[destination].eq(tables[1][origin])
             end
 
-            # From the owners inwards: a link names the one before it, which
-            # its own join has to come after.
-            chain.each_with_index.drop(1).reverse_each do |link, index|
+            ties = [matches.inject(:and)]
+            chain.each_with_index.drop(1).each do |link, index|
               foreign_table = tables[index + 1] || owners_table
-              foreign_klass = chain[index + 1]&.klass || model
-              scope = link.join_scope(tables[index], foreign_table, foreign_klass)
+              break unless foreign_table
 
+              foreign_klass = chain[index + 1]&.klass || model
+              ties << link.join_scope(tables[index], foreign_table, foreign_klass).arel.constraints.first
+            end
+
+            if owners_table
+              # From the owners inwards: a link names the one before it, which
+              # its own join has to come after.
+              relation = relation.where(ties.first)
+              indexes = chain.each_index.drop(1).reverse_each
+            else
+              # From the scope's table outwards, the last link naming no owners:
+              # a link is joined by what ties it to the one it is read through.
+              indexes = ties.each_index
+            end
+
+            indexes.each do |index|
+              table = owners_table ? tables[index] : tables[index + 1]
               relation = relation.joins(
-                Arel::Nodes::InnerJoin.new(tables[index], Arel::Nodes::On.new(scope.arel.constraints.first))
+                Arel::Nodes::InnerJoin.new(table, Arel::Nodes::On.new(ties[index]))
               )
             end
 
-            relation
+            [relation, tables.last]
           end
 
           private

@@ -2823,8 +2823,8 @@ do with a `LATERAL` subquery the scope goes into whole, on a database that has
 one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, they
 number each record's own associated records with a window function instead, and
 keep the ones the `limit` picks. A `has_many :through` chain reaches its owner
-through the records in between, which a subquery reads only where it can be
-correlated to the owner, so there it takes a `LATERAL` one.
+through the records in between, which the subquery reads beside them to number
+them by.
 
 Where the `limit` cannot be applied per record, or where it belongs to a link
 of a `has_many :through` chain or to the association read as its source rather
@@ -2835,7 +2835,9 @@ than leaving it to the records to tell.
 A `belongs_to` source reads one record back under a key several of a record's
 own associated records share, so no column of it says which record it came back
 for. There `preload` selects the owner's key alongside the record's own columns
-and keeps it out of the records.
+and keeps it out of the records. A chain's rows are read the same way without a
+`LATERAL` subquery, where the key the window function partitions by is on a
+link rather than on the records themselves.
 
 A join reads every column of the table it stands in for, and leaves a `select`
 of the scope's own behind. A subquery in its place does the same where that

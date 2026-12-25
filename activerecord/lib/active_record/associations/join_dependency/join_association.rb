@@ -37,7 +37,7 @@ module ActiveRecord
             chain << [reflection, table]
           end
 
-          owner_table = foreign_table
+          owner_table, owner_klass = foreign_table, foreign_klass
 
           # The chain starts with the target table, but we want to end with it here (makes
           # more sense in this context), so we reverse. The index is kept so that a
@@ -119,12 +119,25 @@ module ActiveRecord
               # A subquery of its own cannot read the owner's table, so the
               # predicates that tie the rows to it go in the `ON` clause, where
               # the table goes by the name the join gives it rather than its own.
-              inside = reflection.join_correlation(scope_table, foreign_table, foreign_klass)
-              outside = reflection.join_correlation(table, foreign_table, foreign_klass)
-              scope.where_clause -= Relation::WhereClause.new(inside)
+              if chain.length > 1
+                # The chain's last link ties it to the owner: that tie numbers
+                # the rows, and the scope's own tie takes the `ON` it leaves.
+                within = reflection.join_correlation(scope_table, foreign_table, foreign_klass) if chain.length == 2
+                scope.where_clause -= Relation::WhereClause.new(within) if within
+
+                inside = untie_from_owner(joins, chain.last, owner_table, owner_klass, within)
+                scope = scope.joins(*joins)
+                owners = inside.each_index.map { |i| table["__row_owner_#{i}"] }
+                outside = inside.each_with_index.map { |tie, i| owners[i].eq(tie.right) }
+              else
+                inside = reflection.join_correlation(scope_table, foreign_table, foreign_klass)
+                outside = reflection.join_correlation(table, foreign_table, foreign_klass)
+                scope.where_clause -= Relation::WhereClause.new(inside)
+                owners = nil
+              end
 
               number = table["__row_number"]
-              numbered = number_rows(scope, inside.map(&:left), aliases, number.name)
+              numbered = number_rows(scope, inside.map(&:left), aliases, number.name, owners)
 
               # A join does not keep the order a subquery of its own reads in,
               # so the query around it orders by the numbers, where more than
@@ -264,11 +277,20 @@ module ActiveRecord
             # records it picks for are loaded.
             return unless alias_tracker.limits_per_record?
 
-            reason = no_lateral_join_reason(alias_tracker)
-            return :lateral unless reason
+            # A `limit` of a link of the chain, or of its source, is merged
+            # in here, but loading the association leaves it behind too.
+            if reflection.through_reflection? && !own_limits?
+              association = "#{reflection.active_record.name}##{reflection.name}"
+              Associations.warn_scope_limits_ignored("the limit of #{association} is on a link of its chain")
+              return
+            end
+
+            return :lateral if alias_tracker.supports_lateral_joins?
             return :row_number if row_number_join?(scope, alias_tracker)
 
-            Associations.warn_scope_limits_ignored(reason)
+            Associations.warn_scope_limits_ignored(
+              "#{base_klass.with_connection(&:adapter_name)} has no LATERAL subquery to apply it with"
+            )
             nil
           end
 
@@ -276,21 +298,38 @@ module ActiveRecord
           # which a chain is not, nor a scope whose rows stand for several or
           # whose `select` names what only its own `ORDER BY` reads.
           def row_number_join?(scope, alias_tracker)
-            !reflection.through_reflection? && !scope.distinct_value &&
-              scope.group_values.empty? && scope.selected_columns &&
-              alias_tracker.supports_window_functions?
+            !scope.distinct_value && scope.group_values.empty? &&
+              scope.selected_columns && alias_tracker.supports_window_functions?
           end
 
           # Each owner's rows numbered in the scope's order, for the join to
           # pick from: the limit and the offset are applied by its `ON` clause.
-          def number_rows(scope, partitions, aliases, name)
+          def number_rows(scope, partitions, aliases, name, owners = nil)
             ast = scope.unscope(:limit, :offset).arel(aliases).ast
 
             window = Arel::Nodes::Window.new
             window.partitions = partitions
             window.orders = ast.orders
             ast.cores.first.projections << window.row_number(name)
+
+            # A key the owner is matched by is on a link of the chain, which the
+            # join around this reads under the one name the subquery has.
+            owners&.each_with_index { |owner, index| ast.cores.first.projections << partitions[index].as(owner.name) }
             ast
+          end
+
+          # The link's join, less what ties it to the owner's table, which the
+          # subquery it goes in cannot read. Returns what was taken out.
+          def untie_from_owner(joins, link, owner_table, owner_klass, within)
+            reflection, table = link
+            tie = reflection.join_correlation(table, owner_table, owner_klass)
+            scope = reflection.join_scope(table, owner_table, owner_klass)
+            scope.where_clause -= Relation::WhereClause.new(tie)
+            scope.where_clause += Relation::WhereClause.new(within) if within
+
+            join = joins.find { |node| node.left.equal?(table) }
+            join.right.expr = scope.arel.constraints.first || Arel::Nodes::True.new
+            tie
           end
 
           # The numbers the scope's limit and offset leave, counted from one.
@@ -300,22 +339,6 @@ module ActiveRecord
             range << number.gt(offset) if offset
             range << number.lteq(offset.to_i + scope.limit_value) if scope.limit_value
             range
-          end
-
-          def no_lateral_join_reason(alias_tracker)
-            unless alias_tracker.supports_lateral_joins?
-              return "#{base_klass.with_connection(&:adapter_name)} has no LATERAL subquery to apply it with"
-            end
-
-            association = "#{reflection.active_record.name}##{reflection.name}"
-
-            # A `limit` of a link of the chain, or of its source, is merged
-            # in here, but loading the association leaves it behind too.
-            if reflection.through_reflection? && !own_limits?
-              return "the limit of #{association} is on a link of its chain"
-            end
-
-            nil
           end
 
           # Whether the `limit` is the association's own. The scope takes no
