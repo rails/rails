@@ -42,6 +42,7 @@ class I18nValidationTest < ActiveModel::TestCase
 
     person_class.validates_format_of :title, with: /A/, message: "custom message %{value}"
     @person.title = "B"
+    @person.valid?
 
     assert_equal ["custom message B"], @person.errors[:title]
   end
