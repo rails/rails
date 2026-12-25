@@ -349,6 +349,8 @@ module ActiveRecord
     end
 
     # Converts relation objects to Array.
+    #
+    #: () -> Array[ActiveRecord::Base]
     def to_ary
       records.dup
     end
@@ -365,6 +367,8 @@ module ActiveRecord
     end
 
     # Returns size of the records.
+    #
+    #: () -> (Integer | Hash[top, Integer])
     def size
       if loaded?
         records.length
@@ -1066,6 +1070,8 @@ module ActiveRecord
     # ==== Examples
     #
     #   Person.where(age: 0..18).destroy_all
+    #
+    #: () -> Array[ActiveRecord::Base]
     def destroy_all
       records.each(&:destroy).tap { reset }
     end
@@ -1088,6 +1094,8 @@ module ActiveRecord
     #
     #   Post.distinct.delete_all
     #   # => ActiveRecord::ActiveRecordError: delete_all doesn't support distinct
+    #
+    #: () -> Integer
     def delete_all
       return 0 if @none
 
@@ -1208,6 +1216,8 @@ module ActiveRecord
     # it by prefixing the log line with <tt>ASYNC</tt>:
     #
     #   ASYNC Post Load (0.0ms) (db time 2ms)  SELECT "posts".* FROM "posts" LIMIT 100
+    #
+    #: () -> self
     def load_async
       with_connection do |c|
         return load if !c.async_enabled?
@@ -1287,6 +1297,8 @@ module ActiveRecord
     #
     #   User.where(name: 'Oscar').to_sql
     #   # SELECT "users".* FROM "users"  WHERE "users"."name" = 'Oscar'
+    #
+    #: () -> String
     def to_sql
       @to_sql ||= if eager_loading?
         apply_join_dependency do |relation, join_dependency|

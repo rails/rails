@@ -18,6 +18,8 @@ module ActiveRecord
 
       # Returns the primary key column's value. If the primary key is composite,
       # returns an array of the primary key column values.
+      #
+      #: () -> top
       def id
         _read_attribute(@primary_key)
       end
@@ -40,18 +42,24 @@ module ActiveRecord
 
       # Returns the primary key column's value before type cast. If the primary key is composite,
       # returns an array of primary key column values before type cast.
+      #
+      #: () -> top
       def id_before_type_cast
         attribute_before_type_cast(@primary_key)
       end
 
       # Returns the primary key column's previous value. If the primary key is composite,
       # returns an array of primary key column previous values.
+      #
+      #: () -> top
       def id_was
         attribute_was(@primary_key)
       end
 
       # Returns the primary key column's value from the database. If the primary key is composite,
       # returns an array of primary key column values from database.
+      #
+      #: () -> top
       def id_in_database
         attribute_in_database(@primary_key)
       end
@@ -83,6 +91,8 @@ module ActiveRecord
           # Defines the primary key field -- can be overridden in subclasses.
           # Overwriting will negate any effect of the `primary_key_prefix_type`
           # setting, though.
+          #
+          #: () -> (String | Array[String])?
           def primary_key
             if table = loaded_mapped_table
               table._primary_key
@@ -131,6 +141,8 @@ module ActiveRecord
           end
 
           # Returns a quoted version of the primary key name.
+          #
+          #: () -> String
           def quoted_primary_key
             adapter_class.quote_column_name(primary_key)
           end

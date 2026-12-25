@@ -48,6 +48,8 @@ module ActionDispatch
         # Takes a screenshot of the current page in the browser if the test failed.
         #
         # `take_failed_screenshot` is called during system test teardown.
+        #
+        #: () -> void
         def take_failed_screenshot
           return unless failed? && supports_screenshot? && Capybara::Session.instance_created?
 

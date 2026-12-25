@@ -406,6 +406,8 @@ module ActiveRecord
       #
       # #lease_connection can be called any number of times; the connection is
       # held in a cache keyed by a thread.
+      #
+      #: () -> ActiveRecord::ConnectionAdapters::AbstractAdapter
       def lease_connection
         lease = connection_lease
         lease = checkout_lease(lease) unless lease.connection
@@ -568,6 +570,8 @@ module ActiveRecord
       # Calling methods on a connection without ownership is subject to the
       # thread-safety guarantees of the underlying method. Many of the methods
       # on connection adapter classes are inherently multi-thread unsafe.
+      #
+      #: () -> Array[ActiveRecord::ConnectionAdapters::AbstractAdapter]
       def connections
         synchronize { @connections.dup }
       end
@@ -627,6 +631,8 @@ module ActiveRecord
       # do so within a timeout interval (default duration is
       # `spec.db_config.checkout_timeout * 2` seconds), then the pool is forcefully
       # disconnected without any regard for other connection owning threads.
+      #
+      #: () -> void
       def disconnect!
         disconnect(false)
       end
@@ -703,6 +709,8 @@ module ActiveRecord
       # `spec.db_config.checkout_timeout * 2` seconds), then the pool forcefully
       # clears the cache and reloads connections without any regard for other
       # connection owning threads.
+      #
+      #: () -> void
       def clear_reloadable_connections!
         clear_reloadable_connections(false)
       end
@@ -810,6 +818,8 @@ module ActiveRecord
       # Recover lost connections for the pool. A lost connection can occur if
       # a programmer forgets to checkin a connection at the end of a thread
       # or a thread dies unexpectedly.
+      #
+      #: () -> void
       def reap
         stale_connections = synchronize do
           return if self.discarded?
@@ -903,6 +913,8 @@ module ActiveRecord
       # Disconnect all currently idle connections. Connections currently checked
       # out are unaffected. The pool will stop maintaining its minimum size until
       # it is reactivated (such as by a subsequent checkout).
+      #
+      #: () -> void
       def flush!
         reap
         flush(-1)
@@ -913,6 +925,8 @@ module ActiveRecord
 
       # Ensure that the pool contains at least the configured minimum number of
       # connections.
+      #
+      #: () -> void
       def prepopulate
         need_new_connections = nil
 
@@ -947,6 +961,8 @@ module ActiveRecord
       # Preconnect all connections in the pool. This saves pool users from
       # having to wait for a connection to be established when first using it
       # after checkout.
+      #
+      #: () -> void
       def preconnect
         reaper_lock do
           sequential_maintenance -> c { (!c.connected? || !c.verified?) && c.allow_preconnect } do |conn|
@@ -980,6 +996,8 @@ module ActiveRecord
       # Immediately mark all current connections as due for replacement,
       # equivalent to them having reached `max_age` -- even if there is
       # no `max_age` configured.
+      #
+      #: () -> void
       def recycle!
         synchronize do
           return if self.discarded?
@@ -1005,6 +1023,8 @@ module ActiveRecord
       # ```
       # ActiveRecord::Base.connection_pool.stat # => { size: 15, connections: 1, busy: 1, dead: 0, idle: 0, waiting: 0, checkout_timeout: 5 }
       # ```
+      #
+      #: () -> { size: Integer?, connections: Integer, busy: Integer, dead: Integer, idle: Integer, waiting: Integer, checkout_timeout: Integer | Float }
       def stat
         synchronize do
           {

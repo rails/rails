@@ -290,7 +290,7 @@ For example:
 # will actually be delivered and is true by default
 ```
 
-the user does not need to know which is the actual default value of the flag,
+The user does not need to know which is the actual default value of the flag,
 and so we only document its boolean semantics.
 
 An example with a predicate:
@@ -373,7 +373,7 @@ When "true" and "false" are English words rather than Ruby keywords use a regula
 # and to <tt>:update</tt> if it is not.
 #
 # Validations with no <tt>:on</tt> option will run no
-# matter the context. Validations with # some <tt>:on</tt>
+# matter the context. Validations with some <tt>:on</tt>
 # option will only run in the specified context.
 def valid?(context = nil)
   # ...

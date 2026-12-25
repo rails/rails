@@ -453,12 +453,20 @@ module ActiveRecord
     end
 
     # Deletes the record in the database and freezes this instance to reflect
-    # that no changes should be made (since they can't be persisted).
+    # that no changes should be made (since they can't be persisted). Returns
+    # the frozen instance.
     #
     # There's a series of callbacks associated with #destroy. If the
     # `before_destroy` callback throws `:abort` the action is cancelled
-    # and #destroy returns `false`.
+    # and #destroy returns `false`. If a callback raises
+    # ActiveRecord::Rollback, #destroy returns `nil`.
     # See ActiveRecord::Callbacks for further details.
+    #
+    # If this instance is already being destroyed, #destroy does nothing and
+    # returns `true`. This happens, for example, when two associations with
+    # `dependent: :destroy` point to each other.
+    #
+    #: () -> (self | bool)?
     def destroy
       _raise_readonly_record_error if readonly?
       destroy_associations
@@ -469,14 +477,19 @@ module ActiveRecord
     end
 
     # Deletes the record in the database and freezes this instance to reflect
-    # that no changes should be made (since they can't be persisted).
+    # that no changes should be made (since they can't be persisted). Returns
+    # the frozen instance.
     #
     # There's a series of callbacks associated with #destroy!. If the
     # `before_destroy` callback throws `:abort` the action is cancelled
-    # and #destroy! raises ActiveRecord::RecordNotDestroyed.
+    # and #destroy! raises ActiveRecord::RecordNotDestroyed. The same happens
+    # if a callback raises ActiveRecord::Rollback.
     # See ActiveRecord::Callbacks for further details.
     #
-    #: () -> self
+    # If this instance is already being destroyed, #destroy! does nothing and
+    # returns `true`.
+    #
+    #: () -> (self | true)
     def destroy!
       destroy || _raise_record_not_destroyed
     end

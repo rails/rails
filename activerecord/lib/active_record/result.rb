@@ -72,6 +72,8 @@ module ActiveRecord
     end
 
     # Returns the number of elements in the rows array.
+    #
+    #: () -> Integer
     def length
       @rows.length
     end
@@ -98,6 +100,8 @@ module ActiveRecord
     end
 
     # Returns an array of hashes representing each row record.
+    #
+    #: () -> Array[Hash[String, top]]
     def to_ary
       hash_rows
     end
@@ -116,6 +120,8 @@ module ActiveRecord
     # Returns the `ActiveRecord::Type` type of all columns.
     # Note that not all database adapters return the result types,
     # so the hash may be empty.
+    #
+    #: () -> Hash[String | Integer, ActiveModel::Type::Value]
     def column_types
       if @column_types
         @types_hash ||= begin

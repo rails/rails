@@ -5148,7 +5148,7 @@ Digest::UUID.uuid_from_hash(OpenSSL::Digest::SHA1, Digest::UUID::URL_NAMESPACE, 
 
 #### `nil_uuid`
 
-Thee [`nil_uuid`][Digest::UUID.nil_uuid] returns the special nil UUID — all 128
+The [`nil_uuid`][Digest::UUID.nil_uuid] returns the special nil UUID — all 128
 bits set to zero:
 
 ```ruby
@@ -5339,7 +5339,7 @@ collation, ensure the column uses a case-sensitive collation, or consider
 
 #### `base36`
 
-Thee [`base36`][SecureRandom.base36] method generates a random string using only
+The [`base36`][SecureRandom.base36] method generates a random string using only
 digits `0-9` and lowercase letters `a-z`:
 
 ```ruby

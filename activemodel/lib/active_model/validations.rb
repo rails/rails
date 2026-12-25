@@ -232,6 +232,8 @@ module ActiveModel
       # #      #<StrictValidator:0x007fbff3204a30 @options={strict:true}>
       # #    ]
       # ```
+      #
+      #: () -> Array[ActiveModel::Validator]
       def validators
         _validators.values.flatten.uniq
       end
@@ -498,6 +500,8 @@ module ActiveModel
     end
 
     # Returns the context when running validations.
+    #
+    #: () -> (Symbol | Array[Symbol])?
     def validation_context
       context_for_validation.context
     end

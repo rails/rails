@@ -325,6 +325,8 @@ module ActiveSupport
     # hash[:a][:c] # => "c"
     # dup[:a][:c]  # => "c"
     # ```
+    #
+    #: () -> instance
     def dup
       copy_defaults(self.class.new(self))
     end
@@ -449,6 +451,8 @@ module ActiveSupport
     end
 
     # Convert to a regular hash with string keys.
+    #
+    #: () -> Hash[String, top]
     def to_hash
       copy = Hash[self]
       copy.transform_values! { |v| convert_value_to_hash(v) }

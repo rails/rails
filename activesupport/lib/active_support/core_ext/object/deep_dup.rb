@@ -14,6 +14,8 @@ class Object
   # object.instance_variable_defined?(:@a) # => false
   # dup.instance_variable_defined?(:@a)    # => true
   # ```
+  #
+  #: () -> self
   def deep_dup
     duplicable? ? dup : self
   end
@@ -30,6 +32,8 @@ class Array
   # array[1][2] # => nil
   # dup[1][2]   # => 4
   # ```
+  #
+  #: () -> Array[E]
   def deep_dup
     map(&:deep_dup)
   end
@@ -46,6 +50,8 @@ class Hash
   # hash[:a][:c] # => nil
   # dup[:a][:c]  # => "c"
   # ```
+  #
+  #: () -> Hash[K, V]
   def deep_dup
     hash = dup
     each_pair do |key, value|
@@ -69,6 +75,8 @@ class Module
   # klass = Class.new
   # klass.deep_dup == klass # => false
   # ```
+  #
+  #: () -> self
   def deep_dup
     if name.nil?
       super

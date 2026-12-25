@@ -107,6 +107,8 @@ module Rails
       # ```
       # Rails::Generators.fallbacks[:shoulda] = :test_unit
       # ```
+      #
+      #: () -> Hash[Symbol, Symbol | Array[Symbol]]
       def fallbacks
         @fallbacks ||= {}
       end
@@ -115,6 +117,8 @@ module Rails
       # everything that is usually browser related, such as assets and session
       # migration generators, and completely disable helpers and assets
       # so generators such as scaffold won't create them.
+      #
+      #: () -> void
       def api_only!
         hide_namespaces "assets", "helper", "css", "js"
 
@@ -133,6 +137,8 @@ module Rails
       # Generator namespaces may be hidden for a variety of reasons.
       # Some are aliased such as "rails:migration" and can be
       # invoked with the shorter "migration".
+      #
+      #: () -> Array[String]
       def hidden_namespaces
         @hidden_namespaces ||= begin
           orm      = options[:rails][:orm]
@@ -165,6 +171,16 @@ module Rails
         end
       end
 
+      # Hides the given namespaces from the list of available generators. Each one
+      # can be a whole group or a single generator:
+      #
+      # ```
+      # Rails::Generators.hide_namespaces "test_unit", "active_record:multi_db"
+      # ```
+      #
+      # Hidden generators can still be invoked.
+      #
+      #: (*String) -> void
       def hide_namespaces(*namespaces)
         hidden_namespaces.concat(namespaces)
       end

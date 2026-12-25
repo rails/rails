@@ -175,6 +175,8 @@ module ActionDispatch
 
       # Memoizes the value returned by #calculate_ip and returns it for
       # ActionDispatch::Request to use.
+      #
+      #: () -> String?
       def to_s
         @ip ||= calculate_ip
       end

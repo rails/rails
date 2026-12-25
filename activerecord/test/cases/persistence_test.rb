@@ -1186,7 +1186,7 @@ class PersistenceTest < ActiveRecord::TestCase
 
   def test_delete
     topic = Topic.find(1)
-    assert_equal topic, topic.delete, "topic.delete did not return self"
+    assert_same topic, topic.delete, "topic.delete did not return self"
     assert_true topic.frozen?, "topic not frozen after delete"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
@@ -1212,14 +1212,14 @@ class PersistenceTest < ActiveRecord::TestCase
 
   def test_destroy
     topic = Topic.find(1)
-    assert_equal topic, topic.destroy, "topic.destroy did not return self"
+    assert_same topic, topic.destroy, "topic.destroy did not return self"
     assert_true topic.frozen?, "topic not frozen after destroy"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
   def test_destroy!
     topic = Topic.find(1)
-    assert_equal topic, topic.destroy!, "topic.destroy! did not return self"
+    assert_same topic, topic.destroy!, "topic.destroy! did not return self"
     assert_true topic.frozen?, "topic not frozen after destroy!"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end

@@ -429,16 +429,44 @@ class CallbacksTest < ActiveRecord::TestCase
 
   def test_before_destroy_throwing_abort
     david = DeveloperWithCanceledCallbacks.find(1)
-    assert_not david.destroy
+    assert_false david.destroy
     exc = assert_raise(ActiveRecord::RecordNotDestroyed) { david.destroy! }
     assert_equal david, exc.record
     assert_not_nil ImmutableDeveloper.find_by_id(1)
 
     someone = CallbackHaltedDeveloper.find(1)
     someone.cancel_before_destroy = true
-    assert_not someone.destroy
+    assert_false someone.destroy
     assert_raise(ActiveRecord::RecordNotDestroyed) { someone.destroy! }
     assert_not someone.after_destroy_called
+  end
+
+  def test_destroy_when_a_callback_raises_rollback
+    [:before_destroy, :after_destroy].each do |callback|
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "developers"
+        send(callback) { raise ActiveRecord::Rollback }
+      end
+      developer = klass.find(1)
+
+      assert_nil developer.destroy
+      assert_raise(ActiveRecord::RecordNotDestroyed) { developer.destroy! }
+      assert klass.exists?(1)
+    end
+  end
+
+  def test_destroy_when_the_record_is_already_being_destroyed
+    [:destroy, :destroy!].each_with_index do |method, index|
+      nested_result = nil
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "developers"
+        before_destroy { nested_result = public_send(method) }
+      end
+      developer = klass.find(index + 1)
+
+      assert_same developer, developer.public_send(method)
+      assert_true nested_result
+    end
   end
 
   def test_callback_throwing_abort

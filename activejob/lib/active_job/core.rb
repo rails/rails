@@ -119,6 +119,8 @@ module ActiveJob
 
     # Returns a hash with the job data that can safely be passed to the
     # queuing adapter.
+    #
+    #: () -> Hash[String, top]
     def serialize
       {
         "job_class"  => self.class.name,

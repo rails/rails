@@ -734,6 +734,39 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_does_not_update_source_counter_cache_on_removing_from_new_owner
+    category = categories(:general)
+    Category.reset_counters(category.id, :categorizations)
+    author = Author.new
+    author.categories << category
+
+    assert_no_difference -> { category.reload.categorizations_count } do
+      author.categories = []
+    end
+    assert_empty author.categorizations
+  end
+
+  def test_does_not_update_source_counter_cache_on_delete_of_record_not_in_association
+    category = categories(:general)
+    Category.reset_counters(category.id, :categorizations)
+    author = Author.create!(name: "Without categories")
+
+    assert_no_difference -> { category.reload.categorizations_count } do
+      author.categories.delete(category)
+    end
+  end
+
+  def test_updates_source_counter_cache_on_delete_from_new_owner_with_id
+    category = categories(:general)
+    Category.reset_counters(category.id, :categorizations)
+    author = Author.create!(name: "With category")
+    author.categories << category
+
+    assert_difference [-> { Categorization.count }, -> { category.reload.categorizations_count }], -1 do
+      Author.new(id: author.id).categories.delete(category)
+    end
+  end
+
   def test_replace_association
     assert_queries_count(4) { posts(:welcome); people(:david); people(:michael); posts(:welcome).people.reload }
 
@@ -807,6 +840,32 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
     reader = posts(:thinking).readers.last
     assert_true reader.skimmer
+  end
+
+  def test_through_record_does_not_receive_array_where_values_when_created_with_where
+    assert_difference("posts(:thinking).readers.count", 1) do
+      posts(:thinking).people.where(readers: { skimmer: [true, false] }).create(first_name: "Jeb")
+    end
+    reader = posts(:thinking).readers.last
+    assert_equal false, reader.skimmer
+  end
+
+  class ArrayWherePost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :skimming_readers, -> { where(skimmer: [true, false]) }, class_name: "::Reader", foreign_key: :post_id
+    has_many :skimming_people, through: :skimming_readers, source: :person, class_name: "::Person"
+  end
+
+  def test_through_record_does_not_receive_array_where_values_from_through_scope
+    post = ArrayWherePost.find(posts(:thinking).id)
+    person = people(:david)
+    post.skimming_people << person
+
+    reader = Reader.where(post_id: post.id, person_id: person.id).last
+    assert_not_nil reader
+    assert_equal false, reader.skimmer
   end
 
   def test_associate_with_create_and_no_options

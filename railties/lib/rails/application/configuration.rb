@@ -499,6 +499,8 @@ module Rails
 
       # Loads and returns the entire raw configuration of database from
       # values stored in `config/database.yml`.
+      #
+      #: () -> Hash[String, top]
       def database_configuration
         path = paths["config/database"].existent.first
         yaml = Pathname.new(path) if path

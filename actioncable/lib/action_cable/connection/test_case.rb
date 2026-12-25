@@ -324,6 +324,8 @@ module ActionCable
         end
 
         # Exert #disconnect on the connection under test.
+        #
+        #: () -> void
         def disconnect
           raise "Must be connected!" if connection.nil?
 

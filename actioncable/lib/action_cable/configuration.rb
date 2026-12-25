@@ -42,6 +42,8 @@ module ActionCable
     # Returns constant of subscription adapter specified in config/cable.yml or directly in the configuration.
     # If the adapter cannot be found, this will default to the Redis adapter. Also makes
     # sure proper dependencies are required.
+    #
+    #: () -> singleton(ActionCable::SubscriptionAdapter::Base)
     def pubsub_adapter
       # Provided explicitly in the configuration
       return @pubsub_adapter.constantize if @pubsub_adapter

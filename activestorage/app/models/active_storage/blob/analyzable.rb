@@ -33,6 +33,8 @@ module ActiveStorage::Blob::Analyzable
   #
   # You won't ordinarily need to call this method from a \Rails application. New blobs are automatically and asynchronously
   # analyzed via #analyze_later when they're attached for the first time.
+  #
+  #: () -> void
   def analyze
     update! metadata: metadata.merge(extract_metadata_via_analyzer)
   end
