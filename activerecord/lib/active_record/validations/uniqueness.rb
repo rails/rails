@@ -47,6 +47,11 @@ module ActiveRecord
 
         existing = primary_key.present? ? relation.pick(primary_key) : relation.exists?
         if existing.present?
+          postponed = record.postpone_validation?(existing, [self, attribute]) do
+            validate_each(record, attribute, record.read_attribute_for_validation(attribute))
+          end
+          return if postponed
+
           error_options = options.except(:case_sensitive, :scope, :conditions)
           error_options[:value] = value
           error_options[:existing_id] = existing if primary_key.present?

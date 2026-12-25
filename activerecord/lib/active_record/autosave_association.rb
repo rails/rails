@@ -306,6 +306,8 @@ module ActiveRecord
     def initialize_dup(other) # :nodoc:
       super
       @_already_called = nil
+      @siblings_to_destroy = nil
+      @postponed_validations = nil
     end
 
     def validating_belongs_to_for?(association)
@@ -316,6 +318,37 @@ module ActiveRecord
     def autosaving_belongs_to_for?(association)
       @autosaving_belongs_to_for ||= {}
       @autosaving_belongs_to_for[association]
+    end
+
+    # Used by the parent to validate this record. The keys of `siblings` are the
+    # ids of the records that the parent destroys before saving this one.
+    def with_siblings_to_destroy(siblings) # :nodoc:
+      previous_siblings, @siblings_to_destroy = @siblings_to_destroy, siblings
+      @postponed_validations = [] unless previous_siblings
+      yield
+    ensure
+      @siblings_to_destroy = previous_siblings
+    end
+
+    # Leaves the validation in the block for when this record is saved, if the
+    # record it conflicts with is a sibling that is destroyed by then. Only one
+    # record can take the place of a sibling, `key` tells the validations apart.
+    def postpone_validation?(sibling_id, key, &validation) # :nodoc:
+      replacements = @siblings_to_destroy && @siblings_to_destroy[sibling_id]
+      return false unless replacements && (replacements[key] ||= self).equal?(self)
+
+      @postponed_validations << validation
+      true
+    end
+
+    # Runs the postponed validations, which are not run again after that.
+    def postponed_validations_pass? # :nodoc:
+      validations, @postponed_validations = @postponed_validations, nil
+      return true if validations.blank?
+
+      previous_size = errors.size
+      validations.each(&:call)
+      errors.size == previous_size
     end
 
     private
@@ -407,7 +440,20 @@ module ActiveRecord
       def validate_collection_association(reflection)
         if association = association_instance_get(reflection.name)
           if records = associated_records_to_validate_or_save(association, new_record?, reflection.options[:autosave])
-            records.each { |record| association_valid?(reflection, association, record) }
+            siblings_to_destroy = {}
+
+            # A through association destroys the join records, not the records themselves.
+            if reflection.options[:autosave] && !reflection.through_reflection?
+              records.each do |record|
+                siblings_to_destroy[record.id_in_database] = {} if record.marked_for_destruction?
+              end
+            end
+
+            records.each do |record|
+              record.with_siblings_to_destroy(siblings_to_destroy) do
+                association_valid?(reflection, association, record)
+              end
+            end
           end
         end
       end
@@ -434,16 +480,18 @@ module ActiveRecord
         if association.options[:autosave]
           return if equal?(record)
 
-          associated_errors.each { |error|
-            errors.objects.append(
-              Associations::NestedError.new(association, error)
-            )
-          }
+          add_nested_errors(association, associated_errors)
         elsif associated_errors.any?
           errors.add(association.reflection.name)
         end
 
         errors.any?
+      end
+
+      def add_nested_errors(association, associated_errors)
+        associated_errors.each do |error|
+          errors.objects.append(Associations::NestedError.new(association, error))
+        end
       end
 
       # Is used as an around_save callback to check while saving a collection
@@ -515,7 +563,10 @@ module ActiveRecord
                 saved = record.save(validate: false)
               end
 
-              raise(RecordInvalid.new(association.owner)) unless saved
+              unless saved
+                add_nested_errors(association, record.errors.objects) if autosave
+                raise(RecordInvalid.new(association.owner))
+              end
             end
           end
         end
@@ -581,6 +632,11 @@ module ActiveRecord
           elsif autosave != false
             was_new_record = record.new_record?
             saved = if was_new_record || (autosave && record.changed_for_autosave?)
+              unless record.postponed_validations_pass?
+                add_nested_errors(association, record.errors.objects)
+                raise(RecordInvalid.new(association.owner))
+              end
+
               begin
                 @autosaving_belongs_to_for ||= {}
                 @autosaving_belongs_to_for[association] = true
