@@ -1,3 +1,27 @@
+*   Avoid a redundant join when loading a `has_many :through` association
+    whose through association's scope joins the source association.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :general_categorizations, -> { joins(:category).where("categories.name": "General") },
+        class_name: "Categorization"
+      has_many :general_categories, through: :general_categorizations, source: :category
+    end
+    ```
+
+    `author.general_categories` joined `categories` a second time under an
+    alias that nothing read: the chain already reads that table as the `FROM`
+    table, and the scope's conditions are qualified with the table name, so
+    they are applied to it. It now runs:
+
+    ```sql
+    SELECT "categories".* FROM "categories"
+    INNER JOIN "categorizations" ON "categories"."id" = "categorizations"."category_id"
+    WHERE "categorizations"."author_id" = 1 AND "categories"."name" = 'General'
+    ```
+
+    *Ryuta Kamizono*
+
 *   Fix `invalid reference to FROM-clause entry` on PostgreSQL when a through
     association's scope joins the same table as the source association.
 

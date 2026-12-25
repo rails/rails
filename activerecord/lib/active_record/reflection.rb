@@ -1718,7 +1718,7 @@ module ActiveRecord
     end
 
     class RuntimeReflection < AbstractReflection # :nodoc:
-      delegate :scope, :type, :constraints, :name, :active_record, to: :@reflection
+      delegate :scope, :type, :constraints, :name, :active_record, :source_reflection, to: :@reflection
 
       def initialize(reflection, association, route)
         super()
