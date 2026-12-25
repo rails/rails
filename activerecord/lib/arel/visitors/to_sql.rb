@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/array/wrap"
+
 module Arel # :nodoc: all
   module Visitors
     class UnsupportedVisitError < StandardError
