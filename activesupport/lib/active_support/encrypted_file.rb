@@ -2,6 +2,7 @@
 
 require "pathname"
 require "tempfile"
+require "active_support/core_ext/file/atomic"
 require "active_support/message_encryptor"
 require "active_support/inspect_backport"
 
@@ -79,11 +80,7 @@ module ActiveSupport
     #
     #: () -> String
     def read
-      if !key.nil? && content_path.exist?
-        decrypt content_path.binread.strip
-      else
-        raise MissingContentError, content_path
-      end
+      decrypt read_encrypted_content
     end
 
     def write(contents)
@@ -95,12 +92,30 @@ module ActiveSupport
       writing read, &block
     end
 
+    def rekey # :nodoc:
+      rotated = false
+      contents = decrypt(read_encrypted_content, on_rotation: -> { rotated = true })
+      return false unless rotated
+
+      ciphertext = encrypt(contents)
+      File.atomic_write(content_path) { |file| file.write(ciphertext) }
+      true
+    end
+
     ActiveSupport::InspectBackport.apply(self)
 
 
     private
       def instance_variables_to_inspect
         [:@content_path, :@key_path].freeze
+      end
+
+      def read_encrypted_content
+        if !key.nil? && content_path.exist?
+          content_path.binread.strip
+        else
+          raise MissingContentError, content_path
+        end
       end
 
       def writing(contents)
@@ -121,8 +136,8 @@ module ActiveSupport
         encryptor.encrypt_and_sign contents
       end
 
-      def decrypt(contents)
-        encryptor.decrypt_and_verify contents
+      def decrypt(contents, **options)
+        encryptor.decrypt_and_verify(contents, **options)
       end
 
       def encryptor

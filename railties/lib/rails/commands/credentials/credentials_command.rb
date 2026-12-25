@@ -44,6 +44,25 @@ module Rails
         exit 1
       end
 
+      desc "rekey", "Re-encrypt existing credentials with the primary key"
+      def rekey
+        load_environment_config!
+
+        if credentials.rekey
+          say "Re-encrypted '#{content_path}' with the primary key."
+        else
+          say "'#{content_path}' is already encrypted with the primary key."
+        end
+      rescue ActiveSupport::EncryptedFile::MissingContentError
+        missing_credentials!
+      rescue ActiveSupport::MessageEncryptor::InvalidMessage
+        say_error "Couldn't decrypt '#{content_path}'. Check the keys in RAILS_MASTER_KEY or '#{key_path}'."
+        exit 1
+      rescue ActiveSupport::EncryptedFile::MissingKeyError, ActiveSupport::EncryptedFile::InvalidKeyLengthError, SystemCallError => error
+        say_error error.message
+        exit 1
+      end
+
       desc "diff", "Enroll/disenroll in decrypted diffs of credentials using git"
       option :enroll, type: :boolean, default: false,
         desc: "Enroll project in credentials file diffing with `git diff`"
