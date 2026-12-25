@@ -118,25 +118,55 @@ module ActiveRecord
           cli_arg_map.filter_map { |opt, arg| "#{arg}=#{config[opt]}" if config[opt] }
         end
 
+        def cli_args_for(command, config) # :nodoc:
+          return cli_args(config) unless config[:ssl_mode] && mariadb_cli?(command)
+
+          cli_args(config.except(:ssl_mode)) + mariadb_ssl_mode_args(config[:ssl_mode])
+        end
+
         def dbconsole(config, options = {})
           mysql_config = config.configuration_hash
 
-          args = cli_args(mysql_config.except(:password))
+          find_cmd_and_exec(ActiveRecord.database_cli[:mysql]) do |command|
+            args = cli_args_for(command, mysql_config.except(:password))
 
-          if mysql_config[:password] && options[:include_password]
-            args << "--password=#{mysql_config[:password]}"
-          elsif mysql_config[:password] && !mysql_config[:password].to_s.empty?
-            args << "-p"
+            if mysql_config[:password] && options[:include_password]
+              args << "--password=#{mysql_config[:password]}"
+            elsif mysql_config[:password] && !mysql_config[:password].to_s.empty?
+              args << "-p"
+            end
+
+            args << config.database
           end
-
-          args << config.database
-
-          find_cmd_and_exec(ActiveRecord.database_cli[:mysql], *args)
         end
 
         def native_database_types # :nodoc:
           NATIVE_DATABASE_TYPES
         end
+
+        private
+          def mariadb_cli?(command)
+            %w[mariadb mariadb-dump].include?(File.basename(command.to_s).downcase.delete_suffix(".exe"))
+          end
+
+          # MariaDB's client has no --ssl-mode. With --ssl and no certificate verification
+          # it connects in plaintext to a server that offers no TLS, so REQUIRED and
+          # VERIFY_CA get the options of VERIFY_IDENTITY. An option file can turn
+          # verification on, which keeps TLS on in MariaDB 10.6 and 10.11, so DISABLED
+          # turns both off.
+          def mariadb_ssl_mode_args(ssl_mode)
+            case ssl_mode.to_s.upcase.delete_prefix("SSL_MODE_")
+            when "DISABLED"
+              ["--skip-ssl", "--skip-ssl-verify-server-cert"]
+            when "PREFERRED"
+              ["--ssl", "--skip-ssl-verify-server-cert"]
+            when "REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY"
+              ["--ssl", "--ssl-verify-server-cert"]
+            else
+              # Let the client reject an unknown value.
+              ["--ssl-mode=#{ssl_mode}"]
+            end
+          end
       end
 
       def get_database_version # :nodoc:

@@ -4498,6 +4498,29 @@ production:
   advisory_locks: false
 ```
 
+`bin/rails dbconsole` and the structure dump and load pass connection options from `config/database.yml` to the command-line client they run. By default that is `mariadb` and `mariadb-dump` when they are on the `PATH`, and `mysql` and `mysqldump` otherwise. [`config.active_record.database_cli`](#config-active-record-database-cli) and `ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client` change which one is run. `mariadb` and `mariadb-dump` do not have `--ssl-mode`, so `ssl_mode` is passed to them as the options they have:
+
+| `ssl_mode` | Options passed to `mariadb` and `mariadb-dump` |
+| ---------- | ---------------------------------------------- |
+| `disabled` | `--skip-ssl --skip-ssl-verify-server-cert` |
+| `preferred` | `--ssl --skip-ssl-verify-server-cert` |
+| `required`, `verify_ca`, `verify_identity` | `--ssl --ssl-verify-server-cert` |
+
+With `--ssl --skip-ssl-verify-server-cert`, MariaDB's client connects in plaintext to a server that offers no TLS, so Rails passes `--ssl-verify-server-cert` for `required`. This can cause MariaDB's client to reject a certificate that MySQL's client accepts with `required`. `ssl_mode` is also the setting of the application's connection, so changing it for the command-line client changes both.
+
+To use MySQL's client instead, set `mysql: "mysql"` in [`config.active_record.database_cli`](#config-active-record-database-cli) and set [`ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client`](#activerecord-tasks-databasetasks-mysql-structure-client) to `:mysql`. Make sure `mysql` and `mysqldump` are MySQL's clients and use an unprefixed mode name such as `required` or `verify_identity` for `ssl_mode`.
+
+The checks MariaDB's client makes for `--ssl-verify-server-cert` are its own and depend on its version. They differ from the checks MySQL's client makes for `verify_ca` and `verify_identity`:
+
+* MariaDB's client normally checks the host name even for `verify_ca`.
+* From 11.4.4, on a local connection, MariaDB's client does not check the host name of the certificate, and it checks that the certificate is signed by a trusted CA only when `sslca` or `sslcapath` (`ssl_ca` or `ssl_capath` for Trilogy) is set. Without them, it checks the validity period of the certificate but not who signed it. A local connection is one through a Unix socket, to `127.0.0.1` or `::1`, and on Windows to `localhost`, through a named pipe or through shared memory. MySQL's client refuses `verify_ca` and `verify_identity` when no CA is set.
+* When both the client and the server are MariaDB 11.4 or later, a nonempty password is given and neither `sslca` nor `sslcapath` is set, the client can accept a certificate it cannot verify, host name included, because the client can authenticate the server using the password. This depends on the authentication plugin. A MySQL server does not do this.
+* On Windows, a connection through a named pipe or shared memory, such as with `host: "."`, does not use TLS whatever `ssl_mode` is.
+
+The options are chosen by the name of the command. A `mysql` or `mysqldump` that is a link to MariaDB's client still receives `--ssl-mode`.
+
+When `ssl_mode` is not set, MariaDB's client uses its own defaults, which depend on its version, and the other TLS options such as `sslca`, `sslcert` and `sslkey` turn TLS on. With `sslca` set, 10.6 and 10.11 still connect in plaintext to a server that offers no TLS. The defaults can be changed in the `[client-mariadb]` group of an option file such as `~/.my.cnf`, which MySQL's client does not read. The options passed for `ssl_mode` override the same options in the option file.
+
 #### Configuring a PostgreSQL Database
 
 If you choose to use PostgreSQL, your `config/database.yml` will be customized to use PostgreSQL databases:
