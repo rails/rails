@@ -1207,6 +1207,22 @@ module ActiveRecord
             assert_equal [{ "a" => 2, "b" => 1 }, { "a" => 3, "b" => 3 }, ["a", "a", "b"], [3, 2, 1]], result
           end
 
+          def test_queries_a_model_without_encrypted_attributes_when_extending_encryption_queries
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) do
+              self.table_name = table
+              def self.name = "RactorWidget"
+            end
+            # Insert without the model, so that its first read of the encrypted attributes is on the Ractor.
+            ActiveRecord::Base.lease_connection.execute("INSERT INTO #{table} (name, price) VALUES ('first', 5)")
+
+            actual = on_ractor(model) do |model|
+              [model.where(name: "first").pluck(:price), model.exists?(name: "second")]
+            end
+
+            assert_equal [[5], false], actual
+          end
+
           def test_compiles_arel_locally_matching_the_main_side_compile
             t = Arel::Table.new(name: "topics")
             ast = t.project(Arel.star).where(t[:id].eq(Arel::Nodes::BindParam.new(1))).ast
