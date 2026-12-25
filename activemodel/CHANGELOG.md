@@ -1,3 +1,12 @@
+*   Fix `has_secure_password` raising when the password contains a null byte.
+
+    BCrypt refuses null bytes, so `authenticate`, `password_challenge`,
+    `authenticate_by` and assigning the password raised `ArgumentError: string
+    contains null byte`. Now such a password never authenticates, and is invalid
+    as a new password.
+
+    *Amalrik Maia*
+
 *   `ActiveModel::Type::ImmutableString` is now a subclass of
     `ActiveModel::Type::String`, rather than its superclass.
 

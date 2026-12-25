@@ -60,6 +60,11 @@ class SecurePasswordTest < ActiveRecord::TestCase
     end
   end
 
+  test "authenticate_by returns nil when password contains a null byte, regardless of whether record is found" do
+    assert_nil User.authenticate_by(token: @user.token, password: "abc123\0")
+    assert_nil User.authenticate_by(token: "wrong", password: "abc123\0")
+  end
+
   test "authenticate_by finds record using multiple attributes" do
     assert_equal @user, User.authenticate_by(token: @user.token, auth_token: @user.auth_token, password: @user.password)
     assert_nil User.authenticate_by(token: @user.token, auth_token: "wrong", password: @user.password)
