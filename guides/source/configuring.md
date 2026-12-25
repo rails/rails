@@ -69,6 +69,7 @@ Below are the default values associated with each target version. In cases of co
 - [`config.action_view.erb_implementation`](#config-action-view-erb-implementation): `:herb`
 - [`config.active_job.enqueue_after_transaction_commit`](#config-active-job-enqueue-after-transaction-commit): `true`
 - [`config.active_record.association_scope_keeps_owner_conditions`](#config-active-record-association-scope-keeps-owner-conditions): `true`
+- [`config.active_record.association_scope_keeps_source_type_condition`](#config-active-record-association-scope-keeps-source-type-condition): `true`
 - [`config.active_record.association_scope_keeps_sti_type_condition`](#config-active-record-association-scope-keeps-sti-type-condition): `true`
 - [`config.active_record.enum_array_uses_column_type`](#config-active-record-enum-array-uses-column-type): `true`
 - [`config.active_record.postgresql_adapter_decode_bytea`](#config-active-record-postgresql-adapter-decode-bytea): `true`
@@ -1768,6 +1769,39 @@ car.all_bulbs
 
 When `false`, the scope removes or replaces them as before, and a deprecation
 warning is shown.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+#### `config.active_record.association_scope_keeps_source_type_condition`
+
+Specifies whether a `has_many :through` association always applies the
+condition on the type of its polymorphic source that `source_type:` adds.
+When `true`, it is kept even when the association scope removes or replaces
+it, e.g. with `unscope` or `rewhere`, when loading the association, the same
+as preloading, joining and eager loading it. Narrowing it to, or widening it
+over, types whose records are in the same table, e.g.
+`rewhere(taggable_type: ["Post", "NamedPost"])`, is still allowed.
+
+```ruby
+class Tag < ActiveRecord::Base
+  has_many :taggings
+  has_many :posts, -> { unscope(where: "taggings.taggable_type") },
+    through: :taggings, source: :taggable, source_type: "Post"
+end
+
+tag.posts
+# true:  SELECT "posts".* FROM "posts" INNER JOIN "taggings" ON "posts"."id" = "taggings"."taggable_id" WHERE "taggings"."tag_id" = ? AND "taggings"."taggable_type" = 'Post'
+# false: SELECT "posts".* FROM "posts" INNER JOIN "taggings" ON "posts"."id" = "taggings"."taggable_id" WHERE "taggings"."tag_id" = ?
+```
+
+When `false`, the association scope can remove it as before, and a
+deprecation warning is shown. To load records of other types, declare one
+association per `source_type:`.
 
 The default value depends on the `config.load_defaults` target version:
 
