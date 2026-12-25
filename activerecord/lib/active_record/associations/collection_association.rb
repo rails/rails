@@ -521,7 +521,12 @@ module ActiveRecord
         # specified, then #find scans the entire collection.
         def find_by_scan(*args)
           expects_array = args.first.kind_of?(Array)
-          ids           = args.flatten.compact.map(&:to_s).uniq
+          ids           = args.flatten.compact.map(&:to_s)
+
+          if ids.size > 1
+            # String subclasses can override == without changing eql? or hash.
+            ids = ids.all? { |id| id.instance_of?(String) } ? ids.to_set : ids.uniq
+          end
 
           if ids.size == 1
             id = ids.first
