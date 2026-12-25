@@ -173,6 +173,14 @@ module JSONSharedTestCases
     assert_not_predicate json, :changed?
   end
 
+  def test_changes_in_place_ignores_values_that_cast_to_the_same_json
+    json = klass.create!(payload: { "one" => "two" })
+
+    json.payload["one"] = :two
+
+    assert_not_predicate json, :changed?
+  end
+
   def test_changes_in_place_ignores_key_order
     json = klass.new
     assert_not_predicate json, :changed?
