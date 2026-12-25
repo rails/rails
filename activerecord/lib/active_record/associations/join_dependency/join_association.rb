@@ -97,6 +97,11 @@ module ActiveRecord
             # A `LATERAL` subquery takes the scope whole, so they stay in it.
             scope.where_clause, others = scope.where_clause.partition_by_table(table) unless partition
 
+            # A join reads every column of the table it stands in for, so a
+            # subquery in its place projects those, leaving a `select` that
+            # names nothing else behind the way a join leaves it.
+            scope = scope.except(:select) if partition && column_select?(scope)
+
             if partition == :lateral
               # The chain's links are joined to the owner's table, outside this
               # subquery: take them in, to correlate the whole chain to the owner.
@@ -271,7 +276,16 @@ module ActiveRecord
           # which a chain is not, nor a scope whose rows stand for several.
           def row_number_join?(scope, alias_tracker)
             !reflection.through_reflection? && !scope.distinct_value &&
-              scope.group_values.empty? && alias_tracker.supports_window_functions?
+              scope.group_values.empty? && column_select?(scope) &&
+              alias_tracker.supports_window_functions?
+          end
+
+          # Whether the scope's `select` names columns and nothing else. An
+          # expression's name is read by the scope's `ORDER BY`, not a window's.
+          def column_select?(scope)
+            scope.send(:arel_columns, scope.select_values, references: false).all? do |column|
+              Arel::Attributes::Attribute === column
+            end
           end
 
           # Each owner's rows numbered in the scope's order, for the join to

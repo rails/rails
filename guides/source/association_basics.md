@@ -2833,9 +2833,15 @@ for. There `preload` selects the owner's key alongside the record's own columns
 and keeps it out of the records.
 
 A join reads every column of the table it stands in for, and leaves a `select`
-of the scope's own behind. A subquery in its place projects what that `select`
-named instead, so a scope that leaves out a column the query reads cannot be
-read back from one, and the option is one to leave off there.
+of the scope's own behind. A subquery in its place does the same where that
+`select` names columns and nothing else. One that names an expression stays in
+the subquery, where the scope's own `ORDER BY` reads the name it gives, which
+takes a `LATERAL` subquery: a window function is numbered beside that `select`,
+before anything has given those names.
+
+`preload` reads the columns the `select` names, with the option or without it,
+so one that leaves out the key the records are matched to their owners by reads
+none of them back, and the option is one to leave off there.
 
 #### `:association_foreign_key`
 

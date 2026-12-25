@@ -1437,8 +1437,10 @@ module ActiveRecord
         #   itself, it goes on being ignored, and the log says so once.
         #
         #   A join reads every column of the table it stands in for, and leaves a <tt>select</tt> of the scope's
-        #   own behind. A subquery in its place projects what that <tt>select</tt> named instead, so a scope
-        #   that leaves out a column the query reads cannot be read back from one.
+        #   own behind, as does a subquery in its place where that <tt>select</tt> names columns and nothing
+        #   else. One that names an expression stays in the subquery, where the scope's own <tt>ORDER BY</tt>
+        #   reads the name it gives, which takes a +LATERAL+ subquery. A <tt>select</tt> that leaves out the
+        #   key the records are matched to their owners by reads none of them back in a +preload+.
         # [+:ensuring_owner_was+]
         #   Specifies an instance method to be called on the owner. The method must return true in order for the
         #   associated records to be deleted in a background job.
