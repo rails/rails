@@ -91,8 +91,9 @@ module ActiveModel
           end
 
           define_method(attr) do
-            # The attribute's own reader, so an unselected column raises MissingAttributeError.
-            data = super()
+            # The attribute's own reader, so an unselected column raises MissingAttributeError. When a parent
+            # class declares the same attribute, it's the parent's reader, which returns an accessor.
+            data = ActiveModel::SchematizedJson::DataAccessor.unwrap(super())
 
             if data.nil?
               # Plain Active Model attributes without a default start as nil and skip casting, so load them as if
@@ -147,9 +148,12 @@ module ActiveModel
     class DataAccessor
       include ActiveModel::ForbiddenAttributesProtection
 
+      # Not a reader on the accessor, because its method names are the keys of the schema.
+      def self.unwrap(data)
+        self === data ? data.instance_variable_get(:@data) : data
+      end
+
       def initialize(types, data:)
-        # A redeclared schema can receive the inherited accessor from super.
-        data = data.instance_variable_get(:@data) if DataAccessor === data
         @types, @data = types, data
       end
 
