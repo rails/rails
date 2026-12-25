@@ -48,6 +48,8 @@ class DescendantsTrackerTest < ActiveSupport::TestCase
   end
 
   test ".descendants with garbage collected classes" do
+    skip "ZJIT retains classes referenced by profiled calls" if defined?(RubyVM::ZJIT) && RubyVM::ZJIT.enabled?
+
     # The Ruby GC (and most other GCs for that matter) are not fully precise.
     # When GC is run, the whole stack is scanned to mark any object reference
     # in registers. But some of these references might simply be leftovers from
