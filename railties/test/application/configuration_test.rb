@@ -4048,7 +4048,7 @@ module ApplicationTests
 
       get "/"
       assert_match %r[<link rel="stylesheet" href="/application.css" />], last_response.body
-      assert_equal "</application.css>; rel=preload; as=style; nopush", last_response.headers["link"]
+      assert_equal "</application.css>; rel=preload; as=style", last_response.headers["link"]
     end
 
     test "stylesheet_link_tag doesn't set the link header when disabled" do
@@ -4096,7 +4096,7 @@ module ApplicationTests
 
       get "/"
       assert_match %r[<script src="/application.js"></script>], last_response.body
-      assert_equal "</application.js>; rel=preload; as=script; nopush", last_response.headers["link"]
+      assert_equal "</application.js>; rel=preload; as=script", last_response.headers["link"]
     end
 
     test "javascript_include_tag doesn't set the link header when disabled" do
