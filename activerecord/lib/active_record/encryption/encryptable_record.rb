@@ -142,8 +142,11 @@ module ActiveRecord
           def override_accessors_to_preserve_original(name, original_attribute_name)
             include(Module.new do
               define_method name do
-                if ((value = super()) && encrypted_attribute?(name)) || !ActiveRecord::Encryption.config.support_unencrypted_data
-                  send(original_attribute_name)
+                value = super()
+                if value && encrypted_attribute?(name)
+                  original_value = send(original_attribute_name)
+                  # Writes that skip the setter leave the original copy stale or missing.
+                  original_value && value.casecmp?(original_value) ? original_value : value
                 else
                   value
                 end

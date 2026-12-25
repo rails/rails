@@ -1,3 +1,15 @@
+*   Fix `encrypts` with `ignore_case: true` returning a stale or nil value after
+    writes that skip the setter, such as `update_column`, `insert_all`,
+    `update_all`, or `upsert_all`.
+
+    The reader now returns the original-case value only when it matches the
+    stored value ignoring case. Otherwise it returns the stored value, which
+    loses the original case but is what queries match.
+
+    Fixes #60240.
+
+    *Bindles*
+
 *   Add `config.active_record.limits_per_record_by_default` to apply a `limit`
     or an `offset` in an association's scope to each record's own associated
     records.
