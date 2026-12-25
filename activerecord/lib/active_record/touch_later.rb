@@ -19,8 +19,8 @@ module ActiveRecord
 
       @_touch_time = current_time_from_proper_timezone
 
-      surreptitiously_touch @_defer_touch_attrs
       add_to_transaction
+      surreptitiously_touch @_defer_touch_attrs
       @_new_record_before_last_commit ||= false
 
       # touch the parents as we are not calling the after_save callbacks

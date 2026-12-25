@@ -28,6 +28,19 @@ class TouchLaterTest < ActiveRecord::TestCase
     assert_not_predicate invoice, :changed?
   end
 
+  def test_touch_later_restores_attributes_after_rollback
+    time = Time.now.utc - 25.days
+    topic = Topic.create!(updated_at: time, created_at: time)
+
+    Topic.transaction do
+      topic.touch_later
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal time.to_i, topic.updated_at.to_i
+    assert_equal topic.reload.cache_key_with_version, topic.cache_key_with_version
+  end
+
   def test_touch_later_respects_no_touching_policy
     time = Time.now.utc - 25.days
     topic = Topic.create!(updated_at: time, created_at: time)
