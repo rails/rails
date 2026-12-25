@@ -905,3 +905,226 @@ class UniquenessWithCompositeKey < ActiveRecord::TestCase
     BookWithUniqueRevision.delete_all
   end
 end
+
+class UniquenessWithSiblingsMarkedForDestructionTest < ActiveRecord::TestCase
+  class UniqueInterest < ActiveRecord::Base
+    self.table_name = "interests"
+
+    validates :topic, uniqueness: true
+  end
+
+  class Human < ActiveRecord::Base
+    self.table_name = "humans"
+
+    has_many :interests, class_name: "UniqueInterest", foreign_key: :human_id
+    accepts_nested_attributes_for :interests, allow_destroy: true
+  end
+
+  class HumanKeepingInterests < ActiveRecord::Base
+    self.table_name = "humans"
+
+    has_many :interests, class_name: "UniqueInterest", foreign_key: :human_id, before_remove: ->(*) { throw :abort }
+    accepts_nested_attributes_for :interests, allow_destroy: true
+  end
+
+  class SoftDeletedInterest < UniqueInterest
+    def destroy
+      update_columns(zine_id: -1)
+      self
+    end
+  end
+
+  class HumanWithSoftDeletedInterests < ActiveRecord::Base
+    self.table_name = "humans"
+
+    has_many :interests, class_name: "SoftDeletedInterest", foreign_key: :human_id
+    accepts_nested_attributes_for :interests, allow_destroy: true
+  end
+
+  class HumanWithFavorite < ActiveRecord::Base
+    self.table_name = "interests"
+
+    belongs_to :favorite, class_name: "UniqueInterest", foreign_key: :zine_id
+    has_many :interests, class_name: "UniqueInterest", foreign_key: :human_id
+    accepts_nested_attributes_for :interests, allow_destroy: true
+  end
+
+  class InterestValidatingHuman < UniqueInterest
+    belongs_to :human, class_name: "HumanValidatedByInterests", validate: true, inverse_of: :interests
+  end
+
+  class HumanValidatedByInterests < ActiveRecord::Base
+    self.table_name = "humans"
+
+    has_many :interests, class_name: "InterestValidatingHuman", foreign_key: :human_id, inverse_of: :human
+    accepts_nested_attributes_for :interests, allow_destroy: true
+  end
+
+  class HumanWithoutAutosave < ActiveRecord::Base
+    self.table_name = "humans"
+
+    has_many :interests, class_name: "UniqueInterest", foreign_key: :human_id
+  end
+
+  class UniqueTag < ActiveRecord::Base
+    self.table_name = "tags"
+
+    validates :name, uniqueness: true
+  end
+
+  class PostTagging < ActiveRecord::Base
+    self.table_name = "taggings"
+
+    belongs_to :tag, class_name: "UniqueTag"
+  end
+
+  class TaggedPost < ActiveRecord::Base
+    self.table_name = "posts"
+
+    has_many :taggings, class_name: "PostTagging", foreign_key: :taggable_id
+    has_many :tags, through: :taggings
+    accepts_nested_attributes_for :tags, allow_destroy: true
+  end
+
+  class UniqueChapter < Cpk::Chapter
+    validates :title, uniqueness: true
+  end
+
+  class BookWithUniqueChapters < Cpk::Book
+    has_many :unique_chapters, class_name: "UniqueChapter", foreign_key: [:author_id, :book_id]
+    accepts_nested_attributes_for :unique_chapters, allow_destroy: true
+  end
+
+  def test_new_record_can_take_the_value_of_a_sibling_marked_for_destruction
+    human = Human.create!
+    chess = human.interests.create!(topic: "Chess")
+
+    assert human.update(interests_attributes: [{ id: chess.id, _destroy: true }, { topic: "Chess" }])
+    assert_equal ["Chess"], human.reload.interests.map(&:topic)
+    assert_not UniqueInterest.exists?(chess.id)
+  end
+
+  def test_existing_record_can_take_the_value_of_a_sibling_marked_for_destruction
+    human = Human.create!
+    go = human.interests.create!(topic: "Go")
+    chess = human.interests.create!(topic: "Chess")
+
+    assert human.update(interests_attributes: [{ id: go.id, topic: "Chess" }, { id: chess.id, _destroy: true }])
+    assert_equal [[go.id, "Chess"]], human.reload.interests.pluck(:id, :topic)
+  end
+
+  def test_value_of_a_sibling_that_stays_is_still_taken
+    human = Human.create!
+    go = human.interests.create!(topic: "Go")
+    human.interests.create!(topic: "Chess")
+
+    assert_not human.update(interests_attributes: [{ id: go.id, _destroy: true }, { topic: "Chess" }])
+    assert_equal ["has already been taken"], human.errors[:"interests.topic"]
+    assert_equal ["Chess", "Go"], human.reload.interests.map(&:topic).sort
+  end
+
+  def test_only_one_record_can_take_the_value_of_a_sibling_marked_for_destruction
+    human = Human.create!
+    chess = human.interests.create!(topic: "Chess")
+    human.interests_attributes = [{ id: chess.id, _destroy: true }, { topic: "Chess" }, { topic: "Chess" }]
+
+    assert_not_predicate human, :valid?
+    assert_equal ["has already been taken"], human.errors[:"interests.topic"]
+  end
+
+  def test_value_is_still_taken_when_the_record_is_validated_without_its_parent
+    human = Human.create!
+    chess = human.interests.create!(topic: "Chess")
+    human.interests_attributes = [{ id: chess.id, _destroy: true }, { topic: "Chess" }]
+    new_interest = human.interests.target.last
+
+    assert_predicate human, :valid?
+    assert_not_predicate new_interest, :valid?
+  end
+
+  def test_value_is_still_taken_when_the_record_is_saved_without_its_parent
+    human = HumanValidatedByInterests.create!
+    chess = human.interests.create!(topic: "Chess")
+    human.interests_attributes = [{ id: chess.id, _destroy: true }, { topic: "Chess" }]
+
+    assert_not human.interests.target.last.save
+    assert_equal [chess.id], UniqueInterest.where(topic: "Chess").ids
+  end
+
+  def test_value_is_still_taken_when_the_record_is_saved_before_the_sibling_is_destroyed
+    human = HumanWithFavorite.create!
+    chess = human.interests.create!(topic: "Chess")
+    human.interests_attributes = [{ id: chess.id, _destroy: true }, { topic: "Chess" }]
+    human.favorite = human.interests.target.last
+
+    assert_not human.save
+    assert_equal ["has already been taken"], human.errors[:"favorite.topic"]
+    assert_equal [chess.id], UniqueInterest.where(topic: "Chess").ids
+  end
+
+  def test_value_is_still_taken_when_a_duplicate_of_the_record_is_validated
+    human = Human.create!
+    chess = human.interests.create!(topic: "Chess")
+    human.interests_attributes = [{ id: chess.id, _destroy: true }, { topic: "Chess" }]
+    duplicate_valid = nil
+    human.interests.target.last.define_singleton_method(:run_validations!) do
+      duplicate_valid = dup.valid?
+      super()
+    end
+
+    assert_predicate human, :valid?
+    assert_equal false, duplicate_valid
+  end
+
+  def test_value_is_still_taken_when_the_association_does_not_autosave
+    human = HumanWithoutAutosave.create!
+    human.interests.create!(topic: "Chess").mark_for_destruction
+    human.interests.build(topic: "Chess")
+
+    # A custom context validates all the loaded records, including the marked one.
+    assert_not human.valid?(:custom)
+  end
+
+  def test_value_is_still_taken_when_the_sibling_is_not_removed
+    human = HumanKeepingInterests.create!
+    chess = human.interests.create!(topic: "Chess")
+
+    assert_not human.update(interests_attributes: [{ id: chess.id, _destroy: true }, { topic: "Chess" }])
+    assert_equal ["has already been taken"], human.errors[:"interests.topic"]
+    assert_equal [chess.id], UniqueInterest.where(topic: "Chess").ids
+  end
+
+  def test_value_is_still_taken_when_destroying_the_sibling_keeps_its_row
+    human = HumanWithSoftDeletedInterests.create!
+    chess = human.interests.create!(topic: "Chess")
+
+    error = assert_raises(ActiveRecord::RecordInvalid) do
+      human.update!(interests_attributes: [{ id: chess.id, _destroy: true }, { topic: "Chess" }])
+    end
+    assert_equal "Validation failed: Interests topic has already been taken", error.message
+    assert_equal [[chess.id, nil]], UniqueInterest.where(topic: "Chess").pluck(:id, :zine_id)
+  end
+
+  def test_value_is_still_taken_when_only_the_join_record_is_destroyed
+    post = TaggedPost.create!(title: "Title", body: "Body")
+    ruby = post.tags.create!(name: "Ruby")
+    post.tags_attributes = [{ id: ruby.id, _destroy: true }, { name: "Ruby" }]
+
+    assert_not_predicate post, :valid?
+    assert_equal ["has already been taken"], post.errors[:"tags.name"]
+  end
+
+  def test_existing_record_can_take_the_value_of_a_sibling_with_a_composite_primary_key
+    book = BookWithUniqueChapters.create!(id: [1, 2], title: "Book")
+    intro = book.unique_chapters.create!(id: [1, 10], title: "Intro")
+    preface = book.unique_chapters.create!(id: [1, 11], title: "Preface")
+    outro = book.unique_chapters.create!(id: [1, 12], title: "Outro")
+
+    assert book.update(unique_chapters_attributes: [
+      { id: intro.id, _destroy: true },
+      { id: preface.id, _destroy: true },
+      { id: outro.id, title: "Intro" }
+    ])
+    assert_equal [[outro.id, "Intro"]], book.reload.unique_chapters.map { |chapter| [chapter.id, chapter.title] }
+  end
+end
