@@ -1013,6 +1013,95 @@ end
 # numbers each owner's rows and the query keeps the ones the limit picks. The
 # databases that have one are read here with it turned off, so that they cover
 # the window function too.
+# The option says which associations the limit is applied per record for. The
+# global setting says so for every one that does not leave it off.
+class AssociationScopeLimitGlobalTest < ActiveRecord::TestCase
+  fixtures :authors, :author_addresses, :posts
+
+  class GlobalAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :latest_posts, -> { order(id: :desc).limit(2) }, class_name: "Post",
+      foreign_key: :author_id
+    has_many :batch_posts, -> { order(id: :desc).limit(2) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: false
+  end
+
+  # A model of its own, since assigning the attribute leaves the model reading
+  # what it was assigned rather than what the application is set to.
+  class ModelAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :latest_posts, -> { order(id: :desc).limit(2) }, class_name: "Post",
+      foreign_key: :author_id
+  end
+
+  def test_the_setting_is_off_by_default
+    assert_not ActiveRecord::Base.limits_per_record_by_default
+    assert_not_predicate GlobalAuthor.reflect_on_association(:latest_posts), :limits_per_record?
+  end
+
+  # One that says `false` leaves the limit to the query that loads them all,
+  # whether the limit can be applied per record or not.
+  def test_an_association_that_turns_the_option_off_leaves_the_setting_behind
+    with_limits_per_record do
+      assert_not_predicate GlobalAuthor.reflect_on_association(:batch_posts), :limits_per_record?
+
+      authors = GlobalAuthor.preload(:batch_posts).order(:id).to_a
+      assert_equal 2, authors.sum { |author| author.batch_posts.size }
+    end
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  # What the setting asks for takes a `LATERAL` subquery or a window function.
+  if connection.supports_window_functions? ||
+    connection.supports_lateral_joins? && connection.supports_values_table?
+    # A model says so for the associations it declares, which the rest of the
+    # application is left out of.
+    def test_a_model_takes_a_setting_of_its_own
+      ModelAuthor.with(limits_per_record_by_default: true) do
+        assert_predicate ModelAuthor.reflect_on_association(:latest_posts), :limits_per_record?
+        assert_not ActiveRecord::Base.limits_per_record_by_default
+
+        authors = ModelAuthor.preload(:latest_posts).order(:id).to_a
+        authors.each { |author| assert_operator author.latest_posts.size, :<=, 2 }
+        assert_operator authors.sum { |author| author.latest_posts.size }, :>, 2
+      end
+    end
+
+    def test_an_association_that_leaves_the_option_out_takes_the_setting
+      with_limits_per_record do
+        assert_predicate GlobalAuthor.reflect_on_association(:latest_posts), :limits_per_record?
+
+        authors = GlobalAuthor.preload(:latest_posts).order(:id).to_a
+        assert_predicate authors, :any?
+        authors.each do |author|
+          assert_equal Post.where(author_id: author.id).order(id: :desc).limit(2).ids,
+            author.latest_posts.map(&:id)
+        end
+      end
+    end
+
+    def test_an_association_that_leaves_the_option_out_takes_the_setting_in_an_eager_load
+      with_limits_per_record do
+        authors = GlobalAuthor.eager_load(:latest_posts).order(:id).to_a
+
+        assert_predicate authors, :any?
+        authors.each do |author|
+          assert_equal Post.where(author_id: author.id).order(id: :desc).limit(2).ids,
+            author.latest_posts.map(&:id)
+        end
+      end
+    end
+  end
+
+  private
+    def with_limits_per_record(&block)
+      ActiveRecord::Base.with(limits_per_record_by_default: true, &block)
+    end
+end
+
 class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
   fixtures :authors, :author_addresses, :posts, :comments
 

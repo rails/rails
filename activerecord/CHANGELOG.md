@@ -1,3 +1,24 @@
+*   Add `config.active_record.limits_per_record_by_default` to apply a `limit`
+    or an `offset` in an association's scope to each record's own associated
+    records.
+
+    ```ruby
+    class Author < ApplicationRecord
+      has_many :top_posts, -> { order(score: :desc).limit(3) }, class_name: "Post"
+    end
+    ```
+
+    `Author.preload(:top_posts)` read three posts in all, which the first
+    authors got. With this enabled it reads three for each author, as the
+    `limits_per_record: true` option asks for one association.
+
+    An association leaves itself out of it with `limits_per_record: false`, and
+    the attribute is read off the model that declares the association, so a
+    model can take it for its own associations alone. The setting is off by
+    default, and `config.load_defaults` does not change it.
+
+    *Ryuta Kamizono*
+
 *   Fix `encrypts` in a parent class not adding the attribute to the
     `encrypted_attributes` of subclasses that already encrypt attributes of
     their own.
