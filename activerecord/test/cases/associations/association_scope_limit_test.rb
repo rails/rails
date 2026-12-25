@@ -77,6 +77,8 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
 
     has_many :selected_special_posts, -> { select(:id, :author_id).order(:id).limit(2) },
       class_name: "SpecialPost", foreign_key: :author_id, limits_per_record: true
+    has_many :special_post_titles, -> { select(:title).order(:id).limit(2) },
+      class_name: "SpecialPost", foreign_key: :author_id, limits_per_record: true
   end
 
   class SelectExpressionAuthor < ActiveRecord::Base
@@ -818,6 +820,20 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     # The relation around the subquery is built on the model, which for a
     # subclass carries a condition on the inheritance column. The scope
     # inside the subquery carries it too, and need not return that column.
+    # A `select` that leaves the key out reads records no owner can claim, so
+    # the query reads it beside them and keeps it out of the records.
+    def test_preload_an_association_with_a_select_without_the_key
+      authors = StiSelectAuthor.preload(:special_post_titles).order(:id).to_a
+      posts = authors.flat_map(&:special_post_titles)
+
+      assert_predicate posts, :any?
+      authors.each do |author|
+        assert_equal SpecialPost.where(author_id: author.id).order(:id).limit(2).pluck(:title),
+          author.special_post_titles.map(&:title)
+      end
+      assert_raises(ActiveModel::MissingAttributeError) { posts.first.author_id }
+    end
+
     def test_preload_an_association_on_a_subclass_with_a_select
       authors = StiSelectAuthor.preload(:selected_special_posts).order(:id).to_a
 
@@ -1103,6 +1119,20 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
           author.latest_titles.map(&:id)
       end
       assert_equal Post.column_names.sort, posts.first.attributes.keys.sort
+    end
+
+    # A `select` that leaves the key out reads records no owner can claim, so
+    # the query reads it beside them and keeps it out of the records.
+    def test_preload_an_association_with_a_select_without_the_key
+      authors = preloaded(:latest_titles)
+      posts = authors.flat_map(&:latest_titles)
+
+      assert_predicate posts, :any?
+      authors.each do |author|
+        assert_equal Post.where(author_id: author.id).order(id: :desc).limit(2).pluck(:title),
+          author.latest_titles.map(&:title)
+      end
+      assert_raises(ActiveModel::MissingAttributeError) { posts.first.author_id }
     end
 
     # One that names an expression stays in the subquery, where the scope's

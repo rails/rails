@@ -1,3 +1,21 @@
+*   Fix `preload` to read back the records of an association whose scope
+    selects without the key they are matched to their owners by.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :titles, -> { select(:title) }, class_name: "Post"
+    end
+    ```
+
+    `Author.preload(:titles)` read the rows, but no record carried the key the
+    owners are found by, so every owner saw an empty association.
+
+    The query now reads that key beside the records and keeps it out of them:
+    they carry what the `select` named and nothing more. A `select` that names
+    an expression is left alone, since it may name the key already.
+
+    *Ryuta Kamizono*
+
 *   Avoid a redundant join when loading a `has_many :through` association
     whose through association's scope joins the source association.
 
