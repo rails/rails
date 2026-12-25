@@ -58,6 +58,11 @@ class ActionText::TrixAttachmentTest < ActiveSupport::TestCase
     assert_attachment_attributes(attachment, attributes)
   end
 
+  test "#attributes preserves alt including empty string" do
+    assert_attachment_attribute(attachment(sgid: "123", alt: "A racecar on a track"), "alt", "A racecar on a track")
+    assert_attachment_attribute(attachment(sgid: "123", alt: ""), "alt", "")
+  end
+
   def assert_attachment_attribute(attachment, name, value)
     if value.nil?
       assert_nil(attachment.attributes[name])

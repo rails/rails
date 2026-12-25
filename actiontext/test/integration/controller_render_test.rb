@@ -65,6 +65,21 @@ class ActionText::ControllerRenderTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "editing a message preserves an image attachment's empty alt" do
+    blob = create_file_blob(filename: "racecar.jpg", content_type: "image/jpeg")
+    message = Message.create!(content: ActionText::Content.new(
+      %Q(<action-text-attachment sgid="#{blob.attachable_sgid}" alt=""></action-text-attachment>)
+    ))
+
+    get edit_message_path(message)
+    content = css_select('input[name="message[content]"]').first["value"]
+    patch message_path(message), params: { message: { content: content } }
+    assert_redirected_to message_path(message)
+
+    follow_redirect!
+    assert_select "#content img[alt='']"
+  end
+
   test "renders a remote image attachment with its alt text" do
     message = Message.create!(content: ActionText::Content.new(
       '<action-text-attachment url="https://example.com/racecar.jpg" content-type="image/jpeg" alt="A racecar on a track"></action-text-attachment>'
