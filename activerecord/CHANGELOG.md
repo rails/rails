@@ -9,6 +9,68 @@
 
     *Vikash Agarwal*
 
+*   Fix structure dumps, structure loads and `bin/rails dbconsole` with
+    MariaDB's `mariadb-dump` and `mariadb` when `ssl_mode` is set.
+
+    They failed with `unknown variable 'ssl-mode=...'`, because MariaDB's
+    client has no `--ssl-mode`. Rails now passes the TLS options that
+    MariaDB's client has instead. `mysqldump` and `mysql` still receive
+    `--ssl-mode`.
+
+    Rails passes the same options to MariaDB's client for
+    `ssl_mode: required`, `verify_ca` and `verify_identity`. With `required`,
+    the client can reject a certificate that MySQL's client accepts, such as
+    one a MySQL server generates for itself. The checks MariaDB's client makes
+    differ from those of MySQL's client and depend on its version.
+    "Configuring a MySQL or MariaDB Database" in the Configuring Rails
+    Applications guide lists the differences and how to make Rails run MySQL's
+    client instead.
+
+    *Yasuo Honda*
+
+*   Add `config.active_record.association_scope_keeps_source_type_condition`
+    to always apply the `source_type:` condition of a `has_many :through`
+    association, and deprecate removing it in the association scope.
+
+    `source_type:` adds a condition on the type of the polymorphic source,
+    which the association scope could remove with `unscope` or replace with
+    `rewhere` when loading the association, but not when preloading, joining
+    or eager loading it. The association then loaded the records whose id
+    matches the id of a tagged record of another type.
+
+    ```ruby
+    class Tag < ActiveRecord::Base
+      has_many :taggings
+      has_many :posts, -> { unscope(where: "taggings.taggable_type") },
+        through: :taggings, source: :taggable, source_type: "Post"
+    end
+
+    tag.posts
+    # Before: ... WHERE "taggings"."tag_id" = ?
+    # After:  ... WHERE "taggings"."tag_id" = ? AND "taggings"."taggable_type" = ?
+    ```
+
+    When enabled (the default for new applications), the condition is always
+    applied. Otherwise the old behavior is kept with a deprecation warning,
+    and in Rails 8.3 it will always be applied. Narrowing the condition to, or
+    widening it over, types whose records are in the same table, e.g.
+    `rewhere(taggable_type: ["Post", "NamedPost"])`, is not deprecated. To
+    load records of other types, declare one association per `source_type:`.
+
+    *Ryuta Kamizono*
+
+*   Fix the connection pool reaper skipping activated pools that have no
+    connections.
+
+    A pool with `min_connections` set that was activated but empty, such as
+    right after calling `ActiveRecord::Base.connection_pool.activate`, was not
+    filled in the background until something checked out a connection.
+
+    An error raised while creating those connections is now reported to
+    `Rails.error` instead of stopping the maintenance of every pool.
+
+    *Rafael Mendonça França*
+
 *   Don't decrement the counter cache of a record removed from a
     `has_many :through` association when no join record was deleted.
 

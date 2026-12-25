@@ -175,9 +175,12 @@ module ActiveRecord
           chain.first.keep_sti_type_condition(scope, scope.model, scope.table)
           chain.drop(1).each do |reflection|
             klass = reflection.klass
+            table = reflection.aliased_table
             if klass.finder_needs_type_condition?
-              reflection.add_sti_type_condition(scope, klass, reflection.aliased_table)
+              reflection.add_sti_type_condition(scope, klass, table)
             end
+
+            reflection.keep_source_type_condition(scope, table)
           end
 
           scope

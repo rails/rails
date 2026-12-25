@@ -332,6 +332,11 @@ module ActiveRecord
         MSG
       end
 
+      # Only a +PolymorphicReflection+, built for a +source_type:+, has a source
+      # type condition to keep.
+      def keep_source_type_condition(scope, table) # :nodoc:
+      end
+
       def association_scope_cache(klass, routes, connection, &block)
         key = [self, *routes]
         klass.cached_find_by_statement(connection, key, &block)
@@ -1649,11 +1654,55 @@ module ActiveRecord
         @reflection.constraints + [source_type_scope]
       end
 
+      # Re-applies the source type condition on +table+ that the association
+      # scope removed or replaced, or warns that it does when
+      # +association_scope_keeps_source_type_condition+ is disabled. Narrowing
+      # it to, or widening it over, types whose records are in the same table
+      # (e.g. `rewhere(taggable_type: ["Post", "NamedPost"])`) is fine.
+      def keep_source_type_condition(scope, table) # :nodoc:
+        type_clause = source_type_clause(table)
+        removed_clause = type_clause - scope.where_clause
+        return if removed_clause.empty?
+
+        column = @previous_reflection.foreign_type
+        if types = scope.where_clause.to_h(table.name)[column]
+          return if Array(types).all? { |type| source_type?(type) }
+        end
+
+        if ActiveRecord.association_scope_keeps_source_type_condition
+          scope.where_clause += removed_clause
+          return
+        end
+
+        ActiveRecord.deprecator.warn(<<~MSG.squish)
+          An association scope removes or replaces the `source_type:` condition
+          on `#{table.name}.#{column}` of the
+          `#{@previous_reflection.active_record.name}##{@previous_reflection.name}`
+          association. This behavior is deprecated and in Rails 8.3 the
+          condition will always be applied. To opt in to the new behavior now,
+          set `config.active_record.association_scope_keeps_source_type_condition = true`.
+          To load records of other types, declare one association per
+          `source_type:`.
+        MSG
+      end
+
       private
         def source_type_scope
           type = @previous_reflection.foreign_type
           source_type = @previous_reflection.options[:source_type]
           lambda { |object| where(type => source_type) }
+        end
+
+        def source_type_clause(table)
+          build_scope(table).instance_exec(nil, &source_type_scope).where_clause
+        end
+
+        # Records of a type in the same table are still correctly classed.
+        def source_type?(type)
+          source_klass = @previous_reflection.klass
+          source_klass.polymorphic_class_for(type).table_name == source_klass.table_name
+        rescue NameError
+          false
         end
     end
 

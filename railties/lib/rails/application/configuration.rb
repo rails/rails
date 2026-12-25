@@ -392,6 +392,7 @@ module Rails
             active_record.postgresql_adapter_unqualified_extension_names = true
             active_record.association_scope_keeps_owner_conditions = true
             active_record.association_scope_keeps_sti_type_condition = true
+            active_record.association_scope_keeps_source_type_condition = true
             active_record.enum_array_uses_column_type = true
             active_record.where_association_uses_subquery = true
           end

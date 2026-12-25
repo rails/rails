@@ -69,6 +69,7 @@ Below are the default values associated with each target version. In cases of co
 - [`config.action_view.erb_implementation`](#config-action-view-erb-implementation): `:herb`
 - [`config.active_job.enqueue_after_transaction_commit`](#config-active-job-enqueue-after-transaction-commit): `true`
 - [`config.active_record.association_scope_keeps_owner_conditions`](#config-active-record-association-scope-keeps-owner-conditions): `true`
+- [`config.active_record.association_scope_keeps_source_type_condition`](#config-active-record-association-scope-keeps-source-type-condition): `true`
 - [`config.active_record.association_scope_keeps_sti_type_condition`](#config-active-record-association-scope-keeps-sti-type-condition): `true`
 - [`config.active_record.enum_array_uses_column_type`](#config-active-record-enum-array-uses-column-type): `true`
 - [`config.active_record.postgresql_adapter_decode_bytea`](#config-active-record-postgresql-adapter-decode-bytea): `true`
@@ -1768,6 +1769,39 @@ car.all_bulbs
 
 When `false`, the scope removes or replaces them as before, and a deprecation
 warning is shown.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+#### `config.active_record.association_scope_keeps_source_type_condition`
+
+Specifies whether a `has_many :through` association always applies the
+condition on the type of its polymorphic source that `source_type:` adds.
+When `true`, it is kept even when the association scope removes or replaces
+it, e.g. with `unscope` or `rewhere`, when loading the association, the same
+as preloading, joining and eager loading it. Narrowing it to, or widening it
+over, types whose records are in the same table, e.g.
+`rewhere(taggable_type: ["Post", "NamedPost"])`, is still allowed.
+
+```ruby
+class Tag < ActiveRecord::Base
+  has_many :taggings
+  has_many :posts, -> { unscope(where: "taggings.taggable_type") },
+    through: :taggings, source: :taggable, source_type: "Post"
+end
+
+tag.posts
+# true:  SELECT "posts".* FROM "posts" INNER JOIN "taggings" ON "posts"."id" = "taggings"."taggable_id" WHERE "taggings"."tag_id" = ? AND "taggings"."taggable_type" = 'Post'
+# false: SELECT "posts".* FROM "posts" INNER JOIN "taggings" ON "posts"."id" = "taggings"."taggable_id" WHERE "taggings"."tag_id" = ?
+```
+
+When `false`, the association scope can remove it as before, and a
+deprecation warning is shown. To load records of other types, declare one
+association per `source_type:`.
 
 The default value depends on the `config.load_defaults` target version:
 
@@ -4463,6 +4497,29 @@ production:
   adapter: mysql2
   advisory_locks: false
 ```
+
+`bin/rails dbconsole` and the structure dump and load pass connection options from `config/database.yml` to the command-line client they run. By default that is `mariadb` and `mariadb-dump` when they are on the `PATH`, and `mysql` and `mysqldump` otherwise. [`config.active_record.database_cli`](#config-active-record-database-cli) and `ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client` change which one is run. `mariadb` and `mariadb-dump` do not have `--ssl-mode`, so `ssl_mode` is passed to them as the options they have:
+
+| `ssl_mode` | Options passed to `mariadb` and `mariadb-dump` |
+| ---------- | ---------------------------------------------- |
+| `disabled` | `--skip-ssl --skip-ssl-verify-server-cert` |
+| `preferred` | `--ssl --skip-ssl-verify-server-cert` |
+| `required`, `verify_ca`, `verify_identity` | `--ssl --ssl-verify-server-cert` |
+
+With `--ssl --skip-ssl-verify-server-cert`, MariaDB's client connects in plaintext to a server that offers no TLS, so Rails passes `--ssl-verify-server-cert` for `required`. This can cause MariaDB's client to reject a certificate that MySQL's client accepts with `required`. `ssl_mode` is also the setting of the application's connection, so changing it for the command-line client changes both.
+
+To use MySQL's client instead, set `mysql: "mysql"` in [`config.active_record.database_cli`](#config-active-record-database-cli) and set [`ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client`](#activerecord-tasks-databasetasks-mysql-structure-client) to `:mysql`. Make sure `mysql` and `mysqldump` are MySQL's clients and use an unprefixed mode name such as `required` or `verify_identity` for `ssl_mode`.
+
+The checks MariaDB's client makes for `--ssl-verify-server-cert` are its own and depend on its version. They differ from the checks MySQL's client makes for `verify_ca` and `verify_identity`:
+
+* MariaDB's client normally checks the host name even for `verify_ca`.
+* From 11.4.4, on a local connection, MariaDB's client does not check the host name of the certificate, and it checks that the certificate is signed by a trusted CA only when `sslca` or `sslcapath` (`ssl_ca` or `ssl_capath` for Trilogy) is set. Without them, it checks the validity period of the certificate but not who signed it. A local connection is one through a Unix socket, to `127.0.0.1` or `::1`, and on Windows to `localhost`, through a named pipe or through shared memory. MySQL's client refuses `verify_ca` and `verify_identity` when no CA is set.
+* When both the client and the server are MariaDB 11.4 or later, a nonempty password is given and neither `sslca` nor `sslcapath` is set, the client can accept a certificate it cannot verify, host name included, because the client can authenticate the server using the password. This depends on the authentication plugin. A MySQL server does not do this.
+* On Windows, a connection through a named pipe or shared memory, such as with `host: "."`, does not use TLS whatever `ssl_mode` is.
+
+The options are chosen by the name of the command. A `mysql` or `mysqldump` that is a link to MariaDB's client still receives `--ssl-mode`.
+
+When `ssl_mode` is not set, MariaDB's client uses its own defaults, which depend on its version, and the other TLS options such as `sslca`, `sslcert` and `sslkey` turn TLS on. With `sslca` set, 10.6 and 10.11 still connect in plaintext to a server that offers no TLS. The defaults can be changed in the `[client-mariadb]` group of an option file such as `~/.my.cnf`, which MySQL's client does not read. The options passed for `ssl_mode` override the same options in the option file.
 
 #### Configuring a PostgreSQL Database
 
