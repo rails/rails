@@ -260,7 +260,48 @@ class ParametersPermitTest < ActiveSupport::TestCase
     assert_not_predicate permitted[:users].last, :permitted?
   end
 
-  test "grow until set rehashes" do
+  test "mutated nested arrays are detected" do
+    params = ActionController::Parameters.new(foo: [[{ id: 1 }]])
+
+    assert_same params[:foo], params[:foo]
+    params[:foo][0] << { injected: 1 }
+    assert_kind_of ActionController::Parameters, params[:foo][0].last
+    assert_not_predicate params[:foo][0].last, :permitted?
+  end
+
+  test "replaced array elements are detected" do
+    params = ActionController::Parameters.new(foo: [{ id: 1 }])
+
+    params[:foo][0] = { injected: 1 }
+    assert_kind_of ActionController::Parameters, params[:foo][0]
+    assert_not_predicate params[:foo][0], :permitted?
+  end
+
+  test "mutating an array read from a slice does not change the original" do
+    params = ActionController::Parameters.new(foo: [{ id: 1 }])
+    params[:foo]
+
+    params.slice(:foo)[:foo] << { id: 2 }
+    assert_equal 1, params[:foo].size
+  end
+
+  test "only the arrays held are tracked" do
+    params = ActionController::Parameters.new(foo: [[{ id: 1 }], ["a"]])
+
+    3.times do
+      params.fetch(:foo)
+      params.fetch(:none, [])
+      params.values_at(:foo)
+    end
+    assert_empty params.converted_arrays
+
+    3.times { params[:foo] << { id: 2 } }
+    params[:foo]
+    assert_same params[:foo], params.fetch(:foo)
+    assert_equal 3, params.converted_arrays.size
+  end
+
+  test "mutated arrays are detected after many others are converted" do
     params = ActionController::Parameters.new(users: [{ id: 1 }])
 
     permitted = params.permit(users: [:id])
