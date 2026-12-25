@@ -77,9 +77,26 @@ module ActiveRecord
           # Don't mark the through association as loaded, unless it has to be
           # read through another one itself.
           through_records = association.is_a?(ThroughAssociation) ? read_records(association) : association.target
+          through_records = Array.wrap(through_records)
+          preload_source_records(through_records)
 
-          Array.wrap(through_records).flat_map do |through_record|
+          through_records.flat_map do |through_record|
             Array.wrap(read_records(through_record.association(source_reflection.name))).grep(klass)
+          end
+        end
+
+        # Through records built with only a foreign key would otherwise load their
+        # source records one by one.
+        def preload_source_records(through_records)
+          return unless source_reflection.belongs_to?
+
+          records = through_records.reject do |through_record|
+            association = through_record.association(source_reflection.name)
+            association.loaded? || association.violates_strict_loading?
+          end
+
+          if records.many?
+            Preloader.new(records: records, associations: source_reflection.name).call
           end
         end
 

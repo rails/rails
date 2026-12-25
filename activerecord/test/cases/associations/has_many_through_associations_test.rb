@@ -1375,6 +1375,46 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal [person.id], post.person_ids
   end
 
+  def test_has_many_through_loads_source_records_of_new_records_in_one_query
+    people = [people(:michael), people(:david), people(:susan)]
+    post = Post.new
+    people.each { |person| post.readers.build(person_id: person.id) }
+
+    assert_queries_count(1) { assert_equal people, post.people.to_a }
+    assert_no_queries { assert_equal people, post.people.to_a }
+  end
+
+  def test_has_many_through_loads_only_missing_source_records_of_new_records
+    changed = Reader.new(person: people(:michael))
+    changed.person_id = people(:david).id
+    built = Person.new
+    post = Post.new
+    post.readers << changed
+    post.readers.build(person: built)
+    2.times { post.readers.build(person_id: people(:susan).id) }
+    post.readers.build(person_id: people(:michael).id)
+
+    assert_equal [people(:david), built, people(:susan), people(:susan), people(:michael)], post.people.to_a
+    assert_same built, post.people.second
+  end
+
+  def test_has_many_through_loads_polymorphic_source_records_of_new_records_in_one_query
+    posts = [posts(:welcome), posts(:thinking)]
+    tag = Tag.new
+    posts.each { |post| tag.taggings.build(taggable_id: post.id, taggable_type: "Post") }
+
+    assert_queries_count(1) { assert_equal posts, tag.tagged_posts.to_a }
+  end
+
+  def test_has_many_through_does_not_load_source_records_of_strict_loading_new_records
+    post = Post.new
+    [people(:michael), people(:david)].each do |person|
+      post.readers.build(person_id: person.id).strict_loading!
+    end
+
+    assert_raises(ActiveRecord::StrictLoadingViolationError) { post.people.to_a }
+  end
+
   def test_has_many_through_counts_target_through_new_records_before_it_is_read
     person = people(:michael)
     build_post = -> { Post.new.tap { |post| post.readers.build(person: person) } }
