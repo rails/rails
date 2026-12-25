@@ -60,10 +60,9 @@ module ActiveRecord
 
       #: (top, top) -> bool
       def changed_in_place?(raw_old_value, new_value)
-        # A serialized attribute can read NULL as the coder's default. Other types may not accept
-        # NULL in deserialize, even if they serialize an unsaved value to NULL.
-        if raw_old_value.nil? && !(cast_type.respond_to?(:serialized?) && cast_type.serialized?)
-          nil != new_value
+        if raw_old_value.nil?
+          # NULL isn't encrypted, so let the cast type compare it. It may read NULL as a default.
+          cast_type.changed_in_place?(nil, new_value)
         else
           deserialize(raw_old_value) != new_value
         end
