@@ -139,6 +139,18 @@ module ActionText
           ActionText::ContentHelper.sanitizer = klass.safe_list_sanitizer.new
         end
       end
+
+      if tags = app.config.action_text.extra_allowed_tags
+        ActiveSupport.on_load(:action_view) do
+          ActionText::ContentHelper.extra_allowed_tags = tags
+        end
+      end
+
+      if attributes = app.config.action_text.extra_allowed_attributes
+        ActiveSupport.on_load(:action_view) do
+          ActionText::ContentHelper.extra_allowed_attributes = attributes
+        end
+      end
     end
   end
 end
