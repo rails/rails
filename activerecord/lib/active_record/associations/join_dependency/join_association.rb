@@ -221,10 +221,24 @@ module ActiveRecord
             return unless source_reflection
 
             reused = scope.joins_values.any? do |value|
-              Symbol === value && klass._reflect_on_association(value) == source_reflection
+              joins_association?(value, klass, source_reflection)
             end
 
             next_table if reused
+          end
+
+          # Whether a `joins` value names this association. `joins` flattens arrays
+          # into the top level of the value, so a name is given either on its own
+          # or as a `Hash` key; the names nested under a key are on another class.
+          def joins_association?(value, klass, reflection)
+            case value
+            when Symbol
+              klass._reflect_on_association(value) == reflection
+            when Hash
+              value.any? { |name, _nested| Symbol === name && klass._reflect_on_association(name) == reflection }
+            else
+              false
+            end
           end
 
           # Whether a join already built reads a table of this name, which the

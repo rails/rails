@@ -152,6 +152,30 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal [categories(:general)], authors(:david).general_categories
   end
 
+  def test_has_many_through_with_scope_hash_joining_source_reflection_does_not_join_the_source_table_again
+    sql = authors(:david).hash_categories.to_sql
+
+    # The source association is named as a `Hash` key, so its join goes the
+    # same way, and the join nested under it is moved onto the `FROM` table,
+    # which is the same row the dropped join read.
+    assert_no_match(/JOIN #{Regexp.escape(quote_table_name("categories"))}/, sql)
+    assert_match(
+      / ON #{Regexp.escape(quote_table_name("categorizations_categories.category_id"))} = #{Regexp.escape(quote_table_name("categories.id"))}/,
+      sql
+    )
+
+    assert_equal [categories(:general)] * 2, authors(:david).hash_categories
+  end
+
+  def test_has_many_through_with_scope_hash_joining_source_reflection_moves_the_joins_nested_under_it
+    sql = authors(:david).nested_hash_categories.to_sql
+
+    assert_no_match(/JOIN #{Regexp.escape(quote_table_name("categories"))}/, sql)
+    assert_match(/JOIN #{Regexp.escape(quote_table_name("posts"))}/, sql)
+
+    assert_equal [categories(:general)], authors(:david).nested_hash_categories
+  end
+
   def test_has_many_through_with_scope_joining_source_reflection_keeps_the_join_of_a_deeper_link
     author = NestedJoinAuthor.find(authors(:david).id)
     sql = author.sibling_general_categories.to_sql
@@ -1471,6 +1495,57 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     expected = [david, mary]
     assert_equal expected, Author.joins(:general_typed_categories).order(:id).to_a
     assert_equal expected, Author.left_joins(:general_typed_categories).where.not(categories: { id: nil }).order(:id).to_a
+  end
+
+  def test_has_many_through_with_through_scope_with_hash_joins_on_source_table
+    david, mary = authors(:david), authors(:mary)
+    expected = [categories(:general)] * 2
+
+    assert_equal expected, david.hash_categories
+    assert_equal expected, Author.preload(:hash_categories).find(david.id).hash_categories
+    assert_equal expected.uniq, Author.eager_load(:hash_categories).find(david.id).hash_categories
+
+    expected = [david, david, mary, mary]
+    assert_equal expected, Author.joins(:hash_categories).order(:id).to_a
+    assert_equal expected, Author.left_joins(:hash_categories).where.not(categories: { id: nil }).order(:id).to_a
+
+    # The `Hash` form names the source association as a key, so that join is
+    # reused the same way, and the join nested under it reads the table it
+    # claimed rather than an alias that is no longer there.
+    quoted_categories = Regexp.escape(quote_table_name("categories"))
+    quoted_nested_join = Regexp.escape(
+      "#{quote_table_name("categorizations_categories.category_id")} = #{quote_table_name("categories.id")}"
+    )
+
+    [Author.eager_load(:hash_categories).to_sql, Author.joins(:hash_categories).to_sql].each do |sql|
+      assert_equal 1, sql.scan(/JOIN #{quoted_categories}/).size, sql
+      assert_match(/ ON #{quoted_nested_join}/, sql)
+    end
+  end
+
+
+  def test_has_many_through_with_through_scope_with_hash_joins_on_source_table_keeps_nested_conditions_in_scope
+    david = authors(:david)
+    expected = [categories(:general)]
+
+    assert_equal expected, david.nested_hash_categories
+    assert_equal expected, Author.preload(:nested_hash_categories).find(david.id).nested_hash_categories
+    assert_equal expected, Author.eager_load(:nested_hash_categories).find(david.id).nested_hash_categories
+
+    expected = [david, authors(:mary), authors(:bob)]
+    assert_equal expected, Author.joins(:nested_hash_categories).order(:id).to_a
+    assert_equal expected, Author.left_joins(:nested_hash_categories).where.not(categories: { id: nil }).order(:id).to_a
+
+    # The scope's condition is on the table of the join nested under the source
+    # association, which is joined after the one that is reused, so it has to go
+    # on that join rather than on the one the next link takes over.
+    quoted_categories = Regexp.escape(quote_table_name("categories"))
+    quoted_posts_title = Regexp.escape(quote_table_name("posts.title"))
+
+    [Author.eager_load(:nested_hash_categories).to_sql, Author.joins(:nested_hash_categories).to_sql].each do |sql|
+      assert_equal 1, sql.scan(/JOIN #{quoted_categories}/).size, sql
+      assert_match(/JOIN #{Regexp.escape(quote_table_name("posts"))} ON .* #{quoted_posts_title} = /, sql)
+    end
   end
 
   def test_has_many_through_with_through_scope_with_joins_on_source_table_keeps_type_condition
