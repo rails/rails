@@ -40,8 +40,12 @@ module ActiveRecord
           owner_table = foreign_table
 
           # The chain starts with the target table, but we want to end with it here (makes
-          # more sense in this context), so we reverse
-          chain.reverse_each do |reflection, table|
+          # more sense in this context), so we reverse. The index is kept so that a
+          # link can look at the one the chain is about to join next.
+          reused_join = reused_constraints = nil
+
+          (chain.length - 1).downto(0) do |index|
+            reflection, table = chain[index]
             klass = reflection.klass
 
             scope = reflection.join_scope(table, foreign_table, foreign_klass)
@@ -127,14 +131,47 @@ module ActiveRecord
                 Arel::Nodes::On.new(Arel::Nodes::And.new(outside + number_range(number, scope)))
               )]
             else
-              arel = scope.arel(aliases)
+              # Only the predicates in `others` carry the scope's joins along, so a
+              # scope that contributes none joins nothing twice to begin with.
+              reusable = reusable_table(scope, klass, chain[index - 1]) if index > 0 && !others.empty?
+              aliases[reusable.name] = 0 if reusable
 
-              joins << join_type.new(table, Arel::Nodes::On.new(arel.constraints.first))
+              arel = scope.arel(aliases)
+              nodes = arel.constraints.first
+
+              if reused_join
+                # The previous link's scope already joined this table, with only the
+                # foreign key pair in its `ON`. Replace it with this link's own join
+                # scope, which also carries its scope, type condition and default scope.
+                own_join = reused_join
+                own_join.right.expr = nodes
+                append_constraints(own_join, reused_constraints) if reused_constraints
+                reused_join = reused_constraints = nil
+              else
+                own_join = join_type.new(table, Arel::Nodes::On.new(nodes))
+                joins << own_join
+              end
 
               unless others.empty?
-                joins.concat arel.join_sources
-                append_constraints(joins.last, [others.ast])
+                join_sources = arel.join_sources
+                joins.concat join_sources
                 alias_tracker.aliases.replace(aliases) unless aliases.equal?(alias_tracker.aliases)
+
+                if reusable
+                  reused_join = join_sources.find do |join|
+                    Arel::Table === join.left && join.left.name == reusable.name
+                  end
+                end
+
+                if reused_join && reused_join.equal?(join_sources.last)
+                  # The next link replaces the `ON` clause of the join it claims,
+                  # so the predicates have to be put back there afterwards.
+                  reused_constraints = [others.ast]
+                else
+                  # Otherwise they go on the last of the scope's joins, the only one
+                  # that has every table the scope joins in scope, or on this link's.
+                  append_constraints(join_sources.last || own_join, [others.ast])
+                end
               end
             end
 
@@ -164,6 +201,32 @@ module ActiveRecord
         end
 
         private
+          # The table allocated for the link the chain is about to join next, when
+          # the scope joins the very association that link joins. Claiming it joins
+          # the table once, under its own name, instead of twice under an alias.
+          def reusable_table(scope, klass, next_link)
+            # A `LATERAL` subquery takes the scope whole, joins and all, so a chain
+            # that may build one has no join of a scope's to reuse out here.
+            return if reflection.limits_per_record?
+
+            next_reflection, next_table = next_link
+
+            # A table the chain already had to alias is not the scope's to claim.
+            return unless Arel::Table === next_table
+            return unless next_reflection.respond_to?(:source_reflection)
+
+            # `AssociationReflection#source_reflection` returns itself, so a next
+            # link that isn't a through association is covered here too.
+            source_reflection = next_reflection.source_reflection
+            return unless source_reflection
+
+            reused = scope.joins_values.any? do |value|
+              Symbol === value && klass._reflect_on_association(value) == source_reflection
+            end
+
+            next_table if reused
+          end
+
           # Whether a join already built reads a table of this name, which the
           # subquery takes in, and so cannot read under that name itself.
           def joins_table?(joins, name)

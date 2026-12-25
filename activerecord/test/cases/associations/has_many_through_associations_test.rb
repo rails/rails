@@ -1397,6 +1397,77 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_has_many_through_with_through_scope_with_joins_on_source_table
+    david, mary = authors(:david), authors(:mary)
+    expected = [categories(:general)]
+
+    assert_equal expected, david.general_categories
+    assert_equal expected, Author.preload(:general_categories).find(david.id).general_categories
+    assert_equal expected, Author.eager_load(:general_categories).find(david.id).general_categories
+
+    expected = [david, mary]
+    assert_equal expected, Author.joins(:general_categories).order(:id).to_a
+    assert_equal expected, Author.left_joins(:general_categories).where.not(categories: { id: nil }).order(:id).to_a
+
+    # The through scope joins the same table as the source association, so that
+    # join is reused instead of the table being joined a second time.
+    quoted_categories = Regexp.escape(quote_table_name("categories"))
+    quoted_categories_name = Regexp.escape(quote_table_name("categories.name"))
+
+    [Author.eager_load(:general_categories).to_sql, Author.joins(:general_categories).to_sql].each do |sql|
+      assert_equal 1, sql.scan(/JOIN #{quoted_categories}/).size, sql
+      assert_match(/ ON .* #{quoted_categories_name} = /, sql)
+    end
+  end
+
+  def test_has_many_through_with_through_scope_with_joins_on_source_table_keeps_own_scope
+    david, mary = authors(:david), authors(:mary)
+    expected = [categories(:general)]
+
+    assert_equal expected, mary.general_typed_categories
+    assert_equal expected, Author.preload(:general_typed_categories).find(mary.id).general_typed_categories
+    assert_equal expected, Author.eager_load(:general_typed_categories).find(mary.id).general_typed_categories
+
+    expected = [david, mary]
+    assert_equal expected, Author.joins(:general_typed_categories).order(:id).to_a
+    assert_equal expected, Author.left_joins(:general_typed_categories).where.not(categories: { id: nil }).order(:id).to_a
+  end
+
+  def test_has_many_through_with_through_scope_with_joins_on_source_table_keeps_type_condition
+    mary = authors(:mary)
+    expected = [categories(:sti_test)]
+
+    assert_equal expected, mary.special_typed_categories
+    assert_equal expected, Author.preload(:special_typed_categories).find(mary.id).special_typed_categories
+    assert_equal expected, Author.eager_load(:special_typed_categories).find(mary.id).special_typed_categories
+
+    assert_equal [mary], Author.joins(:special_typed_categories).order(:id).to_a
+    assert_equal [mary], Author.left_joins(:special_typed_categories).where.not(categories: { id: nil }).order(:id).to_a
+  end
+
+  def test_has_many_through_with_through_scope_with_joins_on_source_table_keeps_later_conditions_in_scope
+    david = authors(:david)
+    expected = [categories(:general)]
+
+    assert_equal expected, david.posted_categories
+    assert_equal expected, Author.preload(:posted_categories).find(david.id).posted_categories
+    assert_equal expected, Author.eager_load(:posted_categories).find(david.id).posted_categories
+
+    assert_equal [david], Author.joins(:posted_categories).order(:id).to_a
+    assert_equal [david], Author.left_joins(:posted_categories).where.not(categories: { id: nil }).order(:id).to_a
+
+    # The scope joins another table after the one that is reused, and its
+    # condition is on that table, so the condition goes on the join of that
+    # table rather than on the one the next link takes over.
+    quoted_posts = Regexp.escape(quote_table_name("posts"))
+    quoted_posts_title = Regexp.escape(quote_table_name("posts.title"))
+
+    [Author.eager_load(:posted_categories).to_sql, Author.joins(:posted_categories).to_sql].each do |sql|
+      assert_equal 1, sql.scan(/JOIN #{Regexp.escape(quote_table_name("categories"))}/).size, sql
+      assert_match(/JOIN #{quoted_posts} ON .* #{quoted_posts_title} = /, sql)
+    end
+  end
+
   def test_has_many_through_polymorphic_with_rewhere
     message = /conditions tying the records to the owner on `taggings.taggable_type` of the `TaggedPost#(tags|taggings)` association/
     ActiveRecord.with(association_scope_keeps_owner_conditions: false) do
