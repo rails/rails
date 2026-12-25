@@ -324,6 +324,15 @@ module ActiveModel
         @indexes.key?(column) || @extra.key?(column)
       end
 
+      #: () ?{ (String, Integer) -> void } -> (self | Enumerator[[String, Integer], self])
+      def each_pair(&block)
+        return enum_for(:each_pair) { size } unless block
+
+        @indexes.each_pair(&block)
+        @extra.each_pair(&block)
+        self
+      end
+
       #: () ?{ (String) -> void } -> (self | Enumerator[String, self])
       def each_key(&block)
         return enum_for(:each_key) { size } unless block
