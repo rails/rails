@@ -86,7 +86,7 @@ module ActiveModel
 
           # Outermost, so the defaults apply to the value a serializer declared after has_json decodes.
           decorate_attributes([attr], outermost: true) do |_name, cast_type|
-            cast_type = cast_type.cast_type if ActiveModel::SchematizedJson::SchemaDefaultsType === cast_type
+            cast_type = ActiveModel::SchematizedJson::SchemaDefaultsType.unwrap(cast_type)
             ActiveModel::SchematizedJson::SchemaDefaultsType.new(cast_type, defaults)
           end
 
@@ -148,6 +148,8 @@ module ActiveModel
       include ActiveModel::ForbiddenAttributesProtection
 
       def initialize(types, data:)
+        # A redeclared schema can receive the inherited accessor from super.
+        data = data.instance_variable_get(:@data) if DataAccessor === data
         @types, @data = types, data
       end
 
@@ -188,6 +190,17 @@ module ActiveModel
     # :nodoc:
     class SchemaDefaultsType < ActiveSupport::Delegation::DelegateClass(ActiveModel::Type::Value)
       alias :cast_type :__getobj__
+
+      def self.unwrap(type)
+        if self === type
+          type.cast_type
+        elsif type.respond_to?(:with_cast_type)
+          cast_type = unwrap(type.cast_type)
+          cast_type.equal?(type.cast_type) ? type : type.with_cast_type(cast_type)
+        else
+          type
+        end
+      end
 
       def initialize(cast_type, defaults)
         super(cast_type)
