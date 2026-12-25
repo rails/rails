@@ -1176,6 +1176,37 @@ module ActiveRecord
             assert_equal expected, actual
           end
 
+          def test_quotes_names_without_a_connection_on_a_ractor
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) { self.table_name = table }
+            quote = ActiveSupport::Ractors.shareable_proc(self: nil) do |model|
+              adapter_class = model.adapter_class
+              [model.quoted_table_name, adapter_class.quote_table_name("a.b"), adapter_class.quote_column_name("a.b")]
+            end
+
+            assert_equal quote.(model), on_ractor(model, &quote)
+          end
+
+          def test_queries_with_quoted_aliases_on_a_ractor
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) do
+              self.table_name = table
+              def self.name = "RactorWidget"
+            end
+            model.create!([{ name: "a", price: 1 }, { name: "a", price: 2 }, { name: "b", price: 3 }])
+
+            result = on_ractor(model) do |model|
+              [
+                model.group(:name).count,
+                model.group(:name).sum(:price),
+                model.select(name: :label).order(:label).map(&:label),
+                model.from(model.quoted_table_name).order(price: :desc).pluck(:price),
+              ]
+            end
+
+            assert_equal [{ "a" => 2, "b" => 1 }, { "a" => 3, "b" => 3 }, ["a", "a", "b"], [3, 2, 1]], result
+          end
+
           def test_compiles_arel_locally_matching_the_main_side_compile
             t = Arel::Table.new(name: "topics")
             ast = t.project(Arel.star).where(t[:id].eq(Arel::Nodes::BindParam.new(1))).ast

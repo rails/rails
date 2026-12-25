@@ -44,11 +44,11 @@ module ActiveRecord
           end
 
           def quote_column_name(name)
-            cache_quoted_name(QUOTED_COLUMN_NAMES, name) { "`#{name.to_s.gsub('`', '``')}`" }
+            cache_quoted_name((QUOTED_COLUMN_NAMES if ActiveSupport::Ractors.main?), name) { "`#{name.to_s.gsub('`', '``')}`" }
           end
 
           def quote_table_name(name)
-            cache_quoted_name(QUOTED_TABLE_NAMES, name) { "`#{name.to_s.gsub('`', '``').gsub(".", "`.`")}`" }
+            cache_quoted_name((QUOTED_TABLE_NAMES if ActiveSupport::Ractors.main?), name) { "`#{name.to_s.gsub('`', '``').gsub(".", "`.`")}`" }
           end
         end
 
