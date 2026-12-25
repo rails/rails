@@ -144,7 +144,7 @@ module ActiveRecord
                 # DISTINCT ON would pick from the joined rows.
                 raise ArgumentError, "Cannot load the association '#{chain_head.name}' through '#{reflection.name}', its scope uses distinct_on. Use preload instead."
               elsif !item.references_values.empty? || references_other_tables?(item)
-                item.joins_values = item.joins_values.reject { |join| redundant_join?(item, chain, join) }
+                item.joins_values = item.joins_values.reject { |join| redundant_join?(reflection, item, chain, join) }
                 scope.merge! item.only(:joins, :left_outer_joins)
 
                 associations = item.eager_load_values | item.includes_values
@@ -218,7 +218,7 @@ module ActiveRecord
           item.where_clause.references_other_tables?(item.table)
         end
 
-        def redundant_join?(item, chain, join)
+        def redundant_join?(scope_reflection, item, chain, join)
           return false unless join.is_a?(Symbol)
 
           reflection = item.model._reflect_on_association(join)
@@ -227,7 +227,12 @@ module ActiveRecord
           # returns, so only singular ones are considered redundant here.
           return false unless reflection && !reflection.collection? && !reflection.through_reflection?
 
-          chain.drop(1).any? { |chain_reflection| chain_reflection == reflection }
+          return true if chain.drop(1).any? { |chain_reflection| chain_reflection == reflection }
+
+          # The chain reads the source reflection's table as the `FROM` table, and
+          # the scope's conditions are qualified with the table name, so they are
+          # applied to it and the scope's own join of it reads the same row.
+          scope_reflection.equal?(chain[1]) && chain.first.source_reflection == reflection
         end
 
         def eval_scope(reflection, scope, owner)

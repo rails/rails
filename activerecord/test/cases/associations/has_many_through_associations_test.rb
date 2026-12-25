@@ -63,6 +63,23 @@ class RedundantJoinComment < ActiveRecord::Base
   has_one :post_author, through: :post, source: :author
 end
 
+class NestedJoinAuthor < ActiveRecord::Base
+  self.table_name = "authors"
+
+  has_many :general_categorizations, -> { joins(:category).where("categories.name": "General") },
+    class_name: "NestedJoinCategorization", foreign_key: :author_id
+  has_many :sibling_categorizations, through: :general_categorizations, source: :author_categorizations
+  has_many :sibling_general_categories, through: :sibling_categorizations, source: :category
+end
+
+class NestedJoinCategorization < ActiveRecord::Base
+  self.table_name = "categorizations"
+
+  belongs_to :author, class_name: "NestedJoinAuthor", foreign_key: :author_id
+  belongs_to :category
+  has_many :author_categorizations, through: :author, source: :general_categorizations
+end
+
 class CategoryWithThroughCounterCache < Category
   has_many :authors, through: :categorizations, counter_cache: :categorizations_count
 end
@@ -122,6 +139,29 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
 
     assert_equal 1, sql.scan(/JOIN #{Regexp.escape(quote_table_name("posts"))}/).size
     assert_equal [post_author], commenter.commented_post_authors
+  end
+
+  def test_has_many_through_with_scope_joining_source_reflection_does_not_join_the_source_table_again
+    sql = authors(:david).general_categories.to_sql
+
+    # The chain joins `categories` as the `FROM` table, so the scope's own join
+    # of it only matches the row the query already reads.
+    assert_equal 1, sql.scan(/JOIN/).size, sql
+    assert_no_match(/JOIN #{Regexp.escape(quote_table_name("categories"))}/, sql)
+
+    assert_equal [categories(:general)], authors(:david).general_categories
+  end
+
+  def test_has_many_through_with_scope_joining_source_reflection_keeps_the_join_of_a_deeper_link
+    author = NestedJoinAuthor.find(authors(:david).id)
+    sql = author.sibling_general_categories.to_sql
+
+    # Only the link the `FROM` table is joined to joins `categories` for
+    # nothing. The deeper link reads an alias of `categorizations`, so its own
+    # join of `categories` picks another row and is kept.
+    assert_equal 1, sql.scan(/JOIN #{Regexp.escape(quote_table_name("categories"))}/).size, sql
+
+    assert_equal [categories(:general)], author.sibling_general_categories
   end
 
   def test_through_association_with_through_scope_and_nested_where
