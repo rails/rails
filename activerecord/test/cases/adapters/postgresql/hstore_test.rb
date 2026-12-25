@@ -346,6 +346,30 @@ class PostgresqlHstoreTest < ActiveRecord::PostgreSQLTestCase
     assert_equal "\"hi\"=>\"hi\"", @type.serialize(ProtectedParams.new("hi" => "hi"))
   end
 
+  def test_deserialize_escaped_sequences_and_equals_separator
+    assert_equal({ 'a\\"b' => 'c\\"d' }, @type.deserialize('"a\\\\\\"b"=>"c\\\\\\"d"'))
+    assert_equal({ "k" => "v" }, @type.deserialize('"k"="v"'))
+    assert_equal "", @type.serialize({})
+  end
+
+  def test_deserialize_invalid_documents
+    [
+      "a=>b",
+      '"a',
+      '"a\\x"=>"b"',
+      '"a\\"',
+      '"a"=>"b",',
+      '"a"=>"b","c"=>"d"',
+      '"a"=>NULLx',
+      '"a"=>>"b"',
+      '"a" "b"'
+    ].each do |invalid|
+      assert_raises(ArgumentError, "expected #{invalid.inspect} to raise ArgumentError") do
+        @type.deserialize(invalid)
+      end
+    end
+  end
+
   private
     def assert_array_cycle(array)
       # test creation

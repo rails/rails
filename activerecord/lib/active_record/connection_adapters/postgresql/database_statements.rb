@@ -228,29 +228,34 @@ module ActiveRecord
             ar_result = if (fields = result.fields).empty?
               ActiveRecord::Result.empty(affected_rows: result.cmd_tuples)
             else
-              types = Array.new(fields.size)
+              fields_size = fields.size
+              types = Array.new(fields_size)
               missing_oids = nil
+              map = type_map
 
-              fields.size.times do |index|
+              index = 0
+              while index < fields_size
                 ftype = result.ftype(index)
-                (missing_oids ||= []) << ftype unless type_map.key?(ftype)
+                if map.key?(ftype)
+                  types[index] = map.fetch_result_type(ftype, result.fmod(index))
+                else
+                  (missing_oids ||= []) << ftype
+                end
+                index += 1
               end
 
               if missing_oids
                 load_additional_types(missing_oids)
 
-                fields.size.times do |index|
-                  ftype = result.ftype(index)
-                  next if type_map.key?(ftype)
-
-                  register_unknown_oid_type(ftype, fields[index])
+                index = 0
+                while index < fields_size
+                  if types[index].nil?
+                    ftype = result.ftype(index)
+                    fmod  = result.fmod(index)
+                    types[index] = map.fetch_result_type(ftype, fmod) { register_unknown_oid_type(ftype, fields[index]) }
+                  end
+                  index += 1
                 end
-              end
-
-              fields.size.times do |index|
-                ftype = result.ftype(index)
-                fmod  = result.fmod(index)
-                types[index] = get_oid_type(ftype, fmod, fields[index])
               end
 
               ActiveRecord::Result.new(fields, result.values, types.freeze, affected_rows: result.cmd_tuples)

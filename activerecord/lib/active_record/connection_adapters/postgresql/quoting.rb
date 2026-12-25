@@ -210,13 +210,12 @@ module ActiveRecord
           end
 
           def encode_range(range)
-            lower_bound, upper_bound = if date_or_time_range?(range)
-              type_cast_time_range_values(range)
+            if date_or_time_range?(range)
+              lower_bound = range.begin.nil? ? "-infinity" : type_cast(range.begin)
+              upper_bound = range.end.nil? ? "infinity" : type_cast(range.end)
             else
-              [
-                type_cast_range_value(range.begin),
-                type_cast_range_value(range.end)
-              ]
+              lower_bound = type_cast_range_value(range.begin)
+              upper_bound = type_cast_range_value(range.end)
             end
 
             "[#{lower_bound},#{upper_bound}#{range.exclude_end? ? ')' : ']'}"
@@ -240,19 +239,15 @@ module ActiveRecord
             infinity?(value) ? "" : type_cast(value)
           end
 
-          def type_cast_time_range_values(range)
-            [
-              range.begin.nil? ? "-infinity" : type_cast(range.begin),
-              range.end.nil? ? "infinity" : type_cast(range.end)
-            ]
-          end
-
           def infinity?(value)
             value.respond_to?(:infinite?) && value.infinite?
           end
 
           def date_or_time_range?(range)
-            [range.begin.class, range.end.class].intersect?([Date, DateTime, Time])
+            b_class = range.begin.class
+            e_class = range.end.class
+            b_class == Date || b_class == DateTime || b_class == Time ||
+              e_class == Date || e_class == DateTime || e_class == Time
           end
       end
     end

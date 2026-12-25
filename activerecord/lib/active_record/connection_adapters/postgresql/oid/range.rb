@@ -30,17 +30,35 @@ module ActiveRecord
           end
 
           def cast_value(value)
-            return if ["empty", ""].include? value
+            return if value == "empty" || value == ""
             return value unless value.is_a?(::String)
 
-            extracted = extract_bounds(value)
-            from = type_cast_single extracted[:from]
-            to = type_cast_single extracted[:to]
+            exclude_start = value.start_with?("(")
+            exclude_end = value.end_with?(")")
+            if !value.include?('"') &&
+                (exclude_start || value.start_with?("[")) &&
+                (exclude_end || value.end_with?("]")) &&
+                (comma = value.byteindex(","))
+              from_str = value.byteslice(1, comma - 1)
+              to_str = value.byteslice(comma + 1, value.bytesize - comma - 2)
+              from = (from_str == "" || from_str == "-infinity") ? infinity(negative: true) : from_str
+              to = (to_str == "" || to_str == "infinity") ? infinity : to_str
+            else
+              from_str, to_str = split_bounds(value[1..-2])
+              from = (from_str == "" || from_str == "-infinity") ? infinity(negative: true) : unquote(from_str)
+              to = (to_str == "" || to_str == "infinity") ? infinity : unquote(to_str)
+            end
 
-            if !infinity?(from) && extracted[:exclude_start]
+            from = type_cast_single(from)
+            to = type_cast_single(to)
+
+            if !infinity?(from) && exclude_start
               raise ArgumentError, "The Ruby Range object does not support excluding the beginning of a Range. (unsupported value: '#{value}')"
             end
-            ::Range.new(*sanitize_bounds(from, to), extracted[:exclude_end])
+
+            from = nil if from == -::Float::INFINITY && !INFINITE_FLOAT_RANGE.cover?(to)
+            to = nil if to == ::Float::INFINITY && !INFINITE_FLOAT_RANGE.cover?(from)
+            ::Range.new(from, to, exclude_end)
           end
 
           def serialize(value)
@@ -91,16 +109,6 @@ module ActiveRecord
               infinity?(value) ? value : @subtype.serialize(@subtype.cast(value))
             end
 
-            def extract_bounds(value)
-              from, to = split_bounds(value[1..-2])
-              {
-                from:          (from == "" || from == "-infinity") ? infinity(negative: true) : unquote(from),
-                to:            (to == "" || to == "infinity") ? infinity : unquote(to),
-                exclude_start: value.start_with?("("),
-                exclude_end:   value.end_with?(")")
-              }
-            end
-
             # Matches the comma-separated lower and upper bounds of a range's
             # textual representation when a bound is double-quoted. A quoted
             # bound can itself contain a comma, so a naive split on the first
@@ -129,13 +137,6 @@ module ActiveRecord
             end
 
             INFINITE_FLOAT_RANGE = (-::Float::INFINITY)..(::Float::INFINITY) # :nodoc:
-
-            def sanitize_bounds(from, to)
-              [
-                (from == -::Float::INFINITY && !INFINITE_FLOAT_RANGE.cover?(to)) ? nil : from,
-                (to == ::Float::INFINITY && !INFINITE_FLOAT_RANGE.cover?(from)) ? nil : to
-              ]
-            end
 
             # When formatting the bound values of range types, PostgreSQL quotes
             # the bound value using double-quotes in certain conditions. Within

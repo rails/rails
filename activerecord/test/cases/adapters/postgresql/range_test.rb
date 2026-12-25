@@ -636,6 +636,22 @@ class PostgresqlRangeTest < ActiveRecord::PostgreSQLTestCase
     assert_equal(""..."z", PostgresqlRange.find(113).string_range)
   end
 
+  def test_ranges_parse_unquoted_multibyte_bounds
+    @connection.execute(<<~SQL)
+      INSERT INTO postgresql_ranges (id, string_range)
+      VALUES (114, '[café,naïve)')
+    SQL
+
+    assert_equal("café"..."naïve", PostgresqlRange.find(114).string_range)
+  end
+
+  def test_ranges_deserialize_unbracketed_fallback
+    type = ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Range.new(
+      ActiveModel::Type::String.new, :stringrange
+    )
+    assert_equal("o"..nil, type.deserialize("foo"))
+  end
+
   def test_infinity_values
     PostgresqlRange.create!(int4_range: 1..Float::INFINITY,
                             int8_range: -Float::INFINITY..0,
