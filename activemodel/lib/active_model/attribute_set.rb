@@ -656,7 +656,7 @@ module ActiveModel
         @attributes.freeze
       end
 
-      #: (String, Integer, ?bool, ?untyped) -> ActiveModel::Attribute
+      #: (String?, Integer, ?bool, ?untyped) -> ActiveModel::Attribute
       def default_attribute(
         name,
         index,

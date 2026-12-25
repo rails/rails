@@ -144,7 +144,7 @@ module ActiveRecord
         end
       end
 
-      self.filter_attributes = []
+      @filter_attributes = []
 
       def self.connection_handler
         ActiveSupport::IsolatedExecutionState[:active_record_connection_handler] ||
@@ -397,11 +397,7 @@ module ActiveRecord
       #: () -> Array[Symbol | String | Regexp | Proc]
       def filter_attributes
         if @filter_attributes.nil?
-          if superclass <= Base
-            superclass.filter_attributes
-          else
-            nil
-          end
+          superclass.filter_attributes
         else
           @filter_attributes
         end
@@ -409,15 +405,15 @@ module ActiveRecord
 
       # Specifies columns which shouldn't be exposed while calling `#inspect`.
       def filter_attributes=(filter_attributes)
-        @inspection_filter = nil
         previous = if @filter_attributes
           self.filter_attributes
         else
           Base.filter_attributes
         end
-        changes = @filter_attributes = filter_attributes
+        changes = filter_attributes - previous
+        @filter_attributes = filter_attributes
+        @inspection_filter = nil
 
-        changes -= previous if previous
         FilterAttributeHandler.sensitive_attribute_was_declared(self, changes)
       end
 
