@@ -79,6 +79,13 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       class_name: "SpecialPost", foreign_key: :author_id, limits_per_record: true
   end
 
+  class SelectExpressionAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :longest_posts, -> { select("posts.*, LENGTH(posts.title) AS length").order("length DESC").limit(2) },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
+  end
+
   # A type that compares through an expression of its own, the way one for a
   # column an expression index covers does.
   class LowerString < ActiveRecord::Type::String
@@ -129,6 +136,32 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
   # `eager_load` correlates against a table already in the query, so a LATERAL
   # join is all it needs.
   if ActiveRecord::Base.lease_connection.supports_lateral_joins?
+    # A join reads every column of the table it stands in for, so the subquery
+    # in its place leaves a select of columns behind the way the join does.
+    def test_eager_load_leaves_a_select_of_columns_behind
+      authors = StiSelectAuthor.eager_load(:selected_special_posts).order(:id).to_a
+      posts = authors.flat_map(&:selected_special_posts)
+
+      assert_predicate posts, :any?
+      authors.each do |author|
+        assert_equal SpecialPost.where(author_id: author.id).order(:id).limit(2).ids,
+          author.selected_special_posts.map(&:id)
+      end
+      assert_equal Post.column_names.sort, posts.first.attributes.keys.sort
+    end
+
+    # One that names an expression stays in the subquery, where the scope's
+    # own `ORDER BY` reads the name it gives.
+    def test_eager_load_an_association_ordered_by_a_select_expression
+      authors = SelectExpressionAuthor.eager_load(:longest_posts).order(:id).to_a
+
+      assert_predicate authors.flat_map(&:longest_posts), :any?
+      authors.each do |author|
+        expected = SelectExpressionAuthor.find(author.id).longest_posts.map(&:id)
+        assert_equal expected, author.longest_posts.map(&:id)
+      end
+    end
+
     def test_eager_load_association_with_limit_returns_per_owner_rows
       authors = LimitedAuthor.eager_load(:posts_sorted_by_id_limited).to_a
       assert_predicate authors, :any?
@@ -983,6 +1016,10 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
       foreign_key: :author_id, limits_per_record: true
     has_many :latest_post, -> { order(id: :desc).limit(1) }, class_name: "Post",
       foreign_key: :author_id, limits_per_record: true
+    has_many :latest_titles, -> { select(:title, Post.arel_table[:body], "posts.type").order(id: :desc).limit(2) },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
+    has_many :longest_posts, -> { select("posts.*, LENGTH(posts.title) AS length").order("length DESC").limit(2) },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
     has_many :latest_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
       limits_per_record: true
 
@@ -1052,6 +1089,27 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
       sql = without_lateral_joins { NumberedAuthor.eager_load(:latest_post).order(:id).to_sql }
 
       assert_match(/ORDER BY \W?authors\W?\.\W?id\W? ASC\z/, sql)
+    end
+
+    # A join reads every column of the table it stands in for, so the subquery
+    # in its place leaves a select of columns behind the way the join does.
+    def test_eager_load_leaves_a_select_of_columns_behind
+      authors = eager_loaded(:latest_titles)
+      posts = authors.flat_map(&:latest_titles)
+
+      assert_predicate posts, :any?
+      authors.each do |author|
+        assert_equal NumberedAuthor.find(author.id).latest_posts.map(&:id),
+          author.latest_titles.map(&:id)
+      end
+      assert_equal Post.column_names.sort, posts.first.attributes.keys.sort
+    end
+
+    # One that names an expression stays in the subquery, where the scope's
+    # own `ORDER BY` reads the name it gives, which the numbers beside it
+    # cannot: nothing has given them yet.
+    def test_falls_back_for_a_select_that_names_an_expression
+      assert_falls_back { eager_loaded(:longest_posts) }
     end
 
     # Which owners a limit of the query's own keeps is read by a query that
