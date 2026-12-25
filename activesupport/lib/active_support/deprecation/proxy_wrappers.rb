@@ -155,6 +155,8 @@ module ActiveSupport
 
       # Don't give a deprecation warning on inspect since test/unit and error
       # logs rely on it for diagnostics.
+      #
+      #: () -> String
       def inspect
         target.inspect
       end
@@ -170,6 +172,8 @@ module ActiveSupport
       # PLANETS = ActiveSupport::Deprecation::DeprecatedConstantProxy.new('PLANETS', 'PLANETS_POST_2006', ActiveSupport::Deprecation.new)
       # PLANETS.class # => Array
       # ```
+      #
+      #: () -> Class
       def class
         target.class
       end

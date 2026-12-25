@@ -63,6 +63,8 @@ module ActionDispatch
       end
 
       # Shortcut for `tempfile.open`.
+      #
+      #: () -> File
       def open
         @tempfile.open
       end
@@ -87,6 +89,8 @@ module ActionDispatch
       end
 
       # Shortcut for `tempfile.rewind`.
+      #
+      #: () -> Integer
       def rewind
         @tempfile.rewind
       end

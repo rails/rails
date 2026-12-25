@@ -252,6 +252,8 @@ module ActiveSupport
       end
 
       # Get the statistics from the memcached servers.
+      #
+      #: () -> Hash[String, Hash[String, String]?]
       def stats
         with_connection { |c| c.stats }
       end

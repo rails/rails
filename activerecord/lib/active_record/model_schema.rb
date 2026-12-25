@@ -511,6 +511,8 @@ module ActiveRecord
 
       # Returns the next value that will be used as the primary key on
       # an insert statement.
+      #
+      #: () -> Integer
       def next_sequence_value
         with_connection { |c| c.next_sequence_value(sequence_name) }
       end

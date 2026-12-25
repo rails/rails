@@ -63,6 +63,8 @@ module ActiveStorage
       module ClassMethods
         # Returns an array of reflection objects for all the attachments in the
         # class.
+        #
+        #: () -> Array[ActiveRecord::Reflection::MacroReflection]
         def reflect_on_all_attachments
           attachment_reflections.values
         end

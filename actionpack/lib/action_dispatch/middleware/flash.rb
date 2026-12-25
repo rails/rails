@@ -239,6 +239,8 @@ module ActionDispatch
       #
       #     flash.now.notice = "Good luck now!"
       #     # Equivalent to flash.now[:notice] = "Good luck now!"
+      #
+      #: () -> ActionDispatch::Flash::FlashNow
       def now
         @now ||= FlashNow.new(self)
       end
@@ -278,6 +280,8 @@ module ActionDispatch
       end
 
       # Convenience accessor for `flash[:alert]`.
+      #
+      #: () -> String?
       def alert
         self[:alert]
       end
@@ -288,6 +292,8 @@ module ActionDispatch
       end
 
       # Convenience accessor for `flash[:notice]`.
+      #
+      #: () -> String?
       def notice
         self[:notice]
       end

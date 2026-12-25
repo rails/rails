@@ -18,6 +18,8 @@ module ActiveSupport
 
       # Returns the configured criteria used to identify deprecation messages
       # which should be treated as disallowed.
+      #
+      #: () -> (Array[String | Symbol | Regexp] | :all)
       def disallowed_warnings
         @disallowed_warnings ||= []
       end
