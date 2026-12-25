@@ -492,6 +492,34 @@ module ActionDispatch
         assert_nil router.eager_load!
       end
 
+      def test_formatter_generate_does_not_mutate_options_hash
+        get "/(:locale)/books/:id", to: "books#show", as: :book
+        options = { id: 42, page: 2 }
+        recall = { locale: "es", controller: "books", action: "index" }
+
+        result = @route_set.formatter.generate(:book, options, recall)
+        assert_equal "/es/books/42", result.path(:book_path)
+        assert_equal({ page: 2 }, result.params)
+        assert_equal({ id: 42, page: 2 }, options)
+      end
+
+      def test_formatter_generate_nil_option_overrides_recall_and_reports_constraints
+        get "/books/:id", to: "books#show", as: :book
+        result = @route_set.formatter.generate(:book, { id: nil }, { id: "99", controller: "books" })
+
+        assert_kind_of ActionDispatch::Journey::Formatter::MissingRoute, result
+        assert_equal [], result.missing_keys
+        assert_equal [:id], result.unmatched_keys
+        assert_equal({ id: nil, controller: "books" }, result.constraints)
+      end
+
+      def test_formatter_generate_single_unnamed_candidate_with_missing_required_key
+        get "/unique_books/:id", to: "unique_books#show"
+        result = @route_set.formatter.generate(nil, { controller: "unique_books", action: "show" }, {})
+
+        assert_kind_of ActionDispatch::Journey::Formatter::MissingRoute, result
+      end
+
       private
         def _generate(route_name, options, recall)
           if recall
