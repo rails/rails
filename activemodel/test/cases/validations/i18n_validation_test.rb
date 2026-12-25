@@ -35,6 +35,17 @@ class I18nValidationTest < ActiveModel::TestCase
     assert_equal ["Title 猫舌"], @person.errors.full_messages
   end
 
+  def test_custom_message_takes_precedence_over_model_translation
+    I18n.backend.store_translations("en", activemodel: {
+      errors: { models: { person: { attributes: { title: { invalid: "translated message" } } } } }
+    })
+
+    person_class.validates_format_of :title, with: /A/, message: "custom message %{value}"
+    @person.title = "B"
+
+    assert_equal ["custom message B"], @person.errors[:title]
+  end
+
   def test_errors_full_messages_translates_human_attribute_name_for_model_attributes
     @person.errors.add(:name, "not found")
     assert_called_with(person_class, :human_attribute_name, ["name", default: "Name", base: @person], returns: "Person's name") do

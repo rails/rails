@@ -71,6 +71,8 @@ module ActiveModel
         object: base
       }.merge!(options)
 
+      return I18n.interpolate(options[:message], options) if options[:message].is_a?(String)
+
       if base.class.respond_to?(:i18n_scope)
         i18n_scope = base.class.i18n_scope.to_s
         attribute = attribute.to_s.remove(/\[\d+\]/)
