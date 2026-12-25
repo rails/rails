@@ -60,10 +60,9 @@ module ActiveRecord
 
       #: (top, top) -> bool
       def changed_in_place?(raw_old_value, new_value)
-        # A serialized or schematized JSON attribute can read NULL as a default. Other types may not
-        # accept NULL in deserialize, even if they serialize an unsaved value to NULL.
-        if raw_old_value.nil? && !deserializes_nil?
-          nil != new_value
+        if raw_old_value.nil?
+          # NULL isn't encrypted, so let the cast type compare it. It may read NULL as a default.
+          cast_type.changed_in_place?(nil, new_value)
         else
           deserialize(raw_old_value) != new_value
         end
@@ -210,15 +209,6 @@ module ActiveRecord
             binary_cast_type.deserialize(value)
           else
             value
-          end
-        end
-
-        def deserializes_nil?(type = cast_type)
-          if type.is_a?(EncryptedAttributeType)
-            deserializes_nil?(type.cast_type)
-          else
-            (type.respond_to?(:serialized?) && type.serialized?) ||
-              ActiveModel::SchematizedJson::SchemaDefaultsType === type
           end
         end
     end

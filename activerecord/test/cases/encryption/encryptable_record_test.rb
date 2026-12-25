@@ -132,6 +132,42 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     2.times { assert_nil book.read_attribute_for_database(:name) }
   end
 
+  test "does not mark a NULL attribute changed when a custom type reads it as a default" do
+    cast_type = Class.new(ActiveRecord::Type::String) do
+      include ActiveModel::Type::Helpers::Mutable
+
+      def cast(value)
+        value || []
+      end
+
+      def deserialize(value)
+        value ? value.split(",") : []
+      end
+
+      def serialize(value)
+        value.join(",") if value.present?
+      end
+    end.new
+
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      attribute :name, cast_type
+      encrypts :name
+    end
+
+    book = klass.create!
+    klass.where(id: book.id).update_all("name = NULL")
+    book.reload
+
+    assert_equal [], book.name
+    assert_not_predicate book, :changed?
+
+    book.name << "Dune"
+    assert_predicate book, :name_changed?
+    book.save!
+    assert_equal ["Dune"], book.reload.name
+  end
+
   test "encrypts store attributes with accessors" do
     traffic_light = EncryptedTrafficLightWithStoreState.create!(color: "red", long_state: ["green", "red"])
     assert_equal "red", traffic_light.color
