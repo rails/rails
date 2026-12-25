@@ -2814,13 +2814,18 @@ end
 ```
 
 This takes running the scope once per record, which `preload` and `eager_load`
-do with a `LATERAL` subquery the scope goes into whole, so it needs a database
-that has one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none,
-or where the `limit` belongs to a link of a `has_many :through` chain or to the
-association read as its source rather than to the association itself, which
-loading the association leaves behind too, it goes on being ignored, and the
-log says so once for each reason, rather than leaving it to the records to
-tell.
+do with a `LATERAL` subquery the scope goes into whole, on a database that has
+one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, they
+number each record's own associated records with a window function instead, and
+keep the ones the `limit` picks. A `has_many :through` chain reaches its owner
+through the records in between, which a subquery reads only where it can be
+correlated to the owner, so there it takes a `LATERAL` one.
+
+Where the `limit` cannot be applied per record, or where it belongs to a link
+of a `has_many :through` chain or to the association read as its source rather
+than to the association itself, which loading the association leaves behind
+too, it goes on being ignored, and the log says so once for each reason, rather
+than leaving it to the records to tell.
 
 A `belongs_to` source reads one record back under a key several of a record's
 own associated records share, so no column of it says which record it came back

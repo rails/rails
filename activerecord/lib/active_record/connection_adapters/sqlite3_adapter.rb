@@ -262,6 +262,11 @@ module ActiveRecord
       end
 
       #: () -> bool
+      def supports_window_functions?
+        true
+      end
+
+      #: () -> bool
       def supports_insert_returning?
         true
       end
