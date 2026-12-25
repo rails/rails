@@ -231,6 +231,22 @@ class FormOptionsHelperTest < ActionView::TestCase
     )
   end
 
+  def test_options_for_select_does_not_rescan_selected_for_each_option
+    # A linear scan compares the selected value against each rendered option; a
+    # Set lookup does not, so its #== call count must stay below the option count.
+    option_count = 100
+    comparisons = 0
+    selected_value = +"nonexistent"
+    selected_value.define_singleton_method(:==) do |other|
+      comparisons += 1
+      super(other)
+    end
+
+    options_for_select(Array.new(option_count) { |i| ["Option #{i}", "opt#{i}"] }, [selected_value])
+
+    assert_operator comparisons, :<, option_count
+  end
+
   def test_array_options_for_select_with_custom_defined_disabled
     assert_dom_equal(
       "<option disabled=\"disabled\" type=\"Coach\" value=\"1\">Richard Bandler</option>\n<option type=\"Coachee\" value=\"1\">Richard Bandler</option>",
