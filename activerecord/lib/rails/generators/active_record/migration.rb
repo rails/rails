@@ -24,6 +24,7 @@ module ActiveRecord
 
         def foreign_key_type
           key_type = options[:primary_key_type]
+          key_type = :bigint if key_type.to_s == "bigserial"
           ", type: :#{key_type}" if key_type
         end
 
