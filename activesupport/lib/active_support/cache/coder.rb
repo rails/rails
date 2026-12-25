@@ -20,24 +20,30 @@ module ActiveSupport
       def dump_compressed(entry, threshold)
         return @serializer.dump_compressed(entry, threshold) if @legacy_serializer
 
+        value = entry.value
+
         # If value is a string with a supported encoding, use it as the payload
         # instead of passing it through the serializer.
-        if type = type_for_string(entry.value)
-          payload = entry.value.b
+        if type = type_for_string(value)
+          payload = value.encoding == Encoding::BINARY ? value : value.b
         else
           type = OBJECT_DUMP_TYPE
-          payload = @serializer.dump(entry.value)
+          payload = @serializer.dump(value)
         end
 
         if compressed = try_compress(payload, threshold)
           payload = compressed
-          type = type | COMPRESSED_FLAG
+          type |= COMPRESSED_FLAG
         end
 
         expires_at = entry.expires_at || -1.0
 
-        version = dump_version(entry.version) if entry.version
-        version_length = version&.bytesize || -1
+        if (entry_version = entry.version)
+          version = dump_version(entry_version)
+          version_length = version.bytesize
+        else
+          version_length = -1
+        end
 
         header = [type, expires_at, version_length].pack(PACKED_TEMPLATE)
 
@@ -60,7 +66,8 @@ module ActiveSupport
 
           expires_at = nil if expires_at < 0
           version = load_version(dumped.byteslice(PACKED_VERSION_INDEX, version_length)) if version_length >= 0
-          payload = dumped.byteslice((PACKED_VERSION_INDEX + [version_length, 0].max)..)
+          payload_offset = version_length > 0 ? PACKED_VERSION_INDEX + version_length : PACKED_VERSION_INDEX
+          payload = dumped.byteslice(payload_offset, dumped.bytesize - payload_offset)
         rescue ArgumentError, TypeError => error
           ActiveSupport.error_reporter.report(error, source: "active_support.cache")
           return
@@ -69,7 +76,7 @@ module ActiveSupport
         compressor = @compressor if type & COMPRESSED_FLAG > 0
         serializer = STRING_DESERIALIZERS[type & ~COMPRESSED_FLAG] || @serializer
 
-        LazyEntry.new(serializer, compressor, payload, version: version, expires_at: expires_at)
+        LazyEntry.build(serializer, compressor, payload, version, expires_at)
       end
 
       private
@@ -82,6 +89,7 @@ module ActiveSupport
           0x03 => Encoding::BINARY,
           0x04 => Encoding::US_ASCII,
         }.freeze
+        STRING_ENCODING_TYPES = STRING_ENCODINGS.invert.freeze
 
         COMPRESSED_FLAG = 0x80
 
@@ -107,6 +115,12 @@ module ActiveSupport
         STRING_DESERIALIZERS = STRING_ENCODINGS.transform_values { |encoding| StringDeserializer.new(encoding).freeze }.freeze
 
         class LazyEntry < Cache::Entry
+          def self.build(serializer, compressor, payload, version, expires_at)
+            entry = allocate
+            entry.send(:initialize_lazy_entry, serializer, compressor, payload, version, expires_at)
+            entry
+          end
+
           def initialize(serializer, compressor, payload, **options)
             super(payload, **options)
             @serializer = serializer
@@ -132,6 +146,14 @@ module ActiveSupport
           rescue Cache::DeserializationError
             true
           end
+
+          private
+            def initialize_lazy_entry(serializer, compressor, payload, version, expires_at)
+              initialize_entry(payload, false, version, nil, expires_at)
+              @serializer = serializer
+              @compressor = compressor
+              @resolved = false
+            end
         end
 
         def signature?(dumped)
@@ -139,7 +161,7 @@ module ActiveSupport
         end
 
         def type_for_string(value)
-          STRING_ENCODINGS.key(value.encoding) if value.instance_of?(String)
+          STRING_ENCODING_TYPES[value.encoding] if value.instance_of?(String)
         end
 
         def try_compress(string, threshold)

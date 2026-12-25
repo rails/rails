@@ -464,16 +464,17 @@ module ActiveSupport
           key = normalize_key(name, options)
 
           entry = nil
+          value = nil
           unless options[:force]
             instrument(:read, key, options) do |payload|
-              cached_entry = read_entry(key, **options, event: payload)
+              cached_entry = payload ? read_entry(key, **options, event: payload) : read_entry(key, **options)
               entry = handle_expired_entry(cached_entry, key, options)
               if entry
                 if entry.mismatched?(normalize_version(name, options))
                   entry = nil
                 else
                   begin
-                    entry.value
+                    value = entry.value
                   rescue DeserializationError
                     entry = nil
                   end
@@ -485,7 +486,8 @@ module ActiveSupport
           end
 
           if entry
-            get_entry_value(entry, key, options)
+            instrument(:fetch_hit, key, options)
+            value
           else
             save_block_result_to_cache(name, key, options, &block)
           end
@@ -518,7 +520,7 @@ module ActiveSupport
         version = normalize_version(name, options)
 
         instrument(:read, key, options) do |payload|
-          entry = read_entry(key, **options, event: payload)
+          entry = payload ? read_entry(key, **options, event: payload) : read_entry(key, **options)
 
           if entry
             if entry.expired?
@@ -533,7 +535,7 @@ module ActiveSupport
               begin
                 entry.value
               rescue DeserializationError
-                payload[:hit] = false
+                payload[:hit] = false if payload
                 nil
               end
             end
@@ -573,7 +575,12 @@ module ActiveSupport
 
         instrument_multi :write_multi, normalized_hash, options do |payload|
           entries = hash.each_with_object({}) do |(name, value), memo|
-            memo[normalize_key(name, options)] = Entry.new(value, **options, version: normalize_version(name, options))
+            memo[normalize_key(name, options)] = Entry.build(
+              value,
+              compressed: options[:compressed],
+              expires_in: options[:expires_in],
+              version: normalize_version(name, options)
+            )
           end
 
           write_multi_entries entries, **options
@@ -683,7 +690,12 @@ module ActiveSupport
         key = normalize_key(name, options)
 
         instrument(:write, key, options) do
-          entry = Entry.new(value, **options, version: normalize_version(name, options))
+          entry = Entry.build(
+            value,
+            compressed: options[:compressed],
+            expires_in: options[:expires_in],
+            version: normalize_version(name, options)
+          )
           write_entry(key, entry, **options)
         end
       end
@@ -726,7 +738,7 @@ module ActiveSupport
         key = normalize_key(name, options)
 
         instrument(:exist?, key, options) do |payload|
-          entry = read_entry(key, **options, event: payload)
+          entry = payload ? read_entry(key, **options, event: payload) : read_entry(key, **options)
           (entry && !entry.expired? && !entry.mismatched?(normalize_version(name, options))) || false
         end
       end
@@ -895,9 +907,8 @@ module ActiveSupport
         end
 
         def serialize_entry(entry, **options)
-          options = merged_options(options)
-          if @coder_supports_compression && options[:compress]
-            @coder.dump_compressed(entry, options[:compress_threshold])
+          if @coder_supports_compression && options.fetch(:compress) { self.options[:compress] }
+            @coder.dump_compressed(entry, options.fetch(:compress_threshold) { self.options[:compress_threshold] })
           else
             @coder.dump(entry)
           end
@@ -950,7 +961,24 @@ module ActiveSupport
 
         # Merges the default options with ones specific to a method call.
         def merged_options(call_options)
-          if call_options
+          if call_options && !call_options.empty?
+            if !call_options.key?(:expire_in) && !call_options.key?(:expired_in) && !call_options.key?(:expires_at)
+              expires_in = call_options[:expires_in]
+              unless expires_in.nil?
+                if expires_in.is_a?(Time)
+                  raise ArgumentError.new("expires_in parameter should not be a Time. Did you mean to use expires_at? Got: #{expires_in}")
+                end
+                if expires_in.negative?
+                  handle_invalid_expires_in("Cache expiration time is invalid, cannot be negative: #{expires_in}")
+                  call_options = call_options.dup
+                  call_options.delete(:expires_in)
+                  return options.empty? ? call_options : options.merge(call_options)
+                end
+              end
+
+              return options.empty? ? call_options.dup : options.merge(call_options)
+            end
+
             call_options = normalize_options(call_options)
             if call_options.key?(:expires_in) && call_options.key?(:expires_at)
               raise ArgumentError, "Either :expires_in or :expires_at can be supplied, but not both"
@@ -959,12 +987,12 @@ module ActiveSupport
             expires_at = call_options.delete(:expires_at)
             call_options[:expires_in] = (expires_at - Time.now) if expires_at
 
-            if call_options[:expires_in].is_a?(Time)
-              expires_in = call_options[:expires_in]
+            expires_in = call_options[:expires_in]
+            if expires_in.is_a?(Time)
               raise ArgumentError.new("expires_in parameter should not be a Time. Did you mean to use expires_at? Got: #{expires_in}")
             end
-            if call_options[:expires_in]&.negative?
-              expires_in = call_options.delete(:expires_in)
+            if expires_in&.negative?
+              call_options.delete(:expires_in)
               handle_invalid_expires_in("Cache expiration time is invalid, cannot be negative: #{expires_in}")
             end
 
@@ -991,10 +1019,12 @@ module ActiveSupport
         # Normalize aliased options to their canonical form
         def normalize_options(options)
           options = options.dup
-          OPTION_ALIASES.each do |canonical_name, aliases|
-            alias_key = aliases.detect { |key| options.key?(key) }
-            options[canonical_name] ||= options[alias_key] if alias_key
-            options.except!(*aliases)
+          if options.key?(:expire_in) || options.key?(:expired_in)
+            OPTION_ALIASES.each do |canonical_name, aliases|
+              alias_key = aliases.detect { |key| options.key?(key) }
+              options[canonical_name] ||= options[alias_key] if alias_key
+              options.except!(*aliases)
+            end
           end
 
           options
@@ -1096,10 +1126,12 @@ module ActiveSupport
         end
 
         def normalize_version(key, options = nil)
-          (options && options[:version].try(:to_param)) || expanded_version(key)
+          (options && (version = options[:version]) && version.to_param) || expanded_version(key)
         end
 
         def expanded_version(key)
+          return if key.class == ::String || key.is_a?(Symbol)
+
           case
           when key.respond_to?(:cache_version) then key.cache_version.to_param
           when key.is_a?(Array)                then key.map { |element| expanded_version(element) }.tap(&:compact!).to_param
@@ -1117,7 +1149,7 @@ module ActiveSupport
           INSTRUMENT_EVENT_NAMES[operation] || "cache_#{operation}.active_support"
         end
 
-        def instrument(operation, key, options = nil, &block)
+        def instrument(operation, key, options = nil)
           unless silence?
             logger&.debug do
               debug_key = ": #{key}" if key
@@ -1126,17 +1158,22 @@ module ActiveSupport
             end
           end
 
-          payload = {
-            store: self.class.name,
-            key: key
-          }
-          payload.merge!(options) if options.is_a?(Hash)
-          ActiveSupport::Notifications.instrument(instrument_event_name(operation), payload) do
-            block&.call(payload)
+          event_name = instrument_event_name(operation)
+          if ActiveSupport::Notifications.notifier.listening?(event_name)
+            payload = {
+              store: self.class.name,
+              key: key
+            }
+            payload.merge!(options) if options.is_a?(Hash)
+            ActiveSupport::Notifications.instrumenter.instrument(event_name, payload) do
+              yield payload if block_given?
+            end
+          elsif block_given?
+            yield
           end
         end
 
-        def instrument_multi(operation, keys, options = nil, &block)
+        def instrument_multi(operation, keys, options = nil)
           unless silence?
             logger&.debug do
               debug_key = ": #{keys.size} key(s) specified"
@@ -1145,13 +1182,18 @@ module ActiveSupport
             end
           end
 
-          payload = {
-            store: self.class.name,
-            key: keys
-          }
-          payload.merge!(options) if options.is_a?(Hash)
-          ActiveSupport::Notifications.instrument(instrument_event_name(operation), payload) do
-            block&.call(payload)
+          event_name = instrument_event_name(operation)
+          if ActiveSupport::Notifications.notifier.listening?(event_name)
+            payload = {
+              store: self.class.name,
+              key: keys
+            }
+            payload.merge!(options) if options.is_a?(Hash)
+            ActiveSupport::Notifications.instrumenter.instrument(event_name, payload) do
+              yield payload if block_given?
+            end
+          elsif block_given?
+            yield({})
           end
         end
 
@@ -1180,11 +1222,6 @@ module ActiveSupport
             entry = nil
           end
           entry
-        end
-
-        def get_entry_value(entry, key, options)
-          instrument(:fetch_hit, key, options)
-          entry.value
         end
 
         def save_block_result_to_cache(name, key, options)

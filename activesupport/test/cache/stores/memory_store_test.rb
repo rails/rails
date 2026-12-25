@@ -188,6 +188,38 @@ class MemoryStoreTest < StoreTest
     assert_true @cache.write(1, "bbbb", expires_in: 1.second, unless_exist: true)
   end
 
+  def test_fetch_hit_reads_compressed_entry_value_once
+    cache = lookup_store(compress: true, compress_threshold: 1)
+    value = "compressible value " * 50
+    cache.write("compressed_key", value)
+
+    inflate_calls = 0
+    original_inflate = Zlib::Inflate.method(:inflate)
+    Zlib::Inflate.stub(:inflate, ->(data) { inflate_calls += 1; original_inflate.call(data) }) do
+      assert_equal value, cache.fetch("compressed_key") { "fallback" }
+    end
+
+    assert_equal 1, inflate_calls
+  end
+
+  def test_read_deserialization_error_without_subscribers
+    coder = Module.new do
+      def self.dump(entry)
+        entry
+      end
+
+      def self.load(_payload)
+        entry = ActiveSupport::Cache::Entry.new("corrupted")
+        entry.define_singleton_method(:value) { raise ActiveSupport::Cache::DeserializationError, "boom" }
+        entry
+      end
+    end
+
+    cache = lookup_store(coder: coder)
+    cache.write("bad_key", "val")
+    assert_nil cache.read("bad_key")
+  end
+
   private
     def compression_always_disabled_by_default?
       true

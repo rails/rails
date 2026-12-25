@@ -788,6 +788,74 @@ module CacheStoreBehavior
     assert_equal "bar", cache.read(key)
   end
 
+  def test_invalid_expires_in_preserves_store_default_without_mutating_call_options
+    time = Time.local(2008, 4, 24)
+    cache = lookup_store(expires_in: 1.minute)
+    key = SecureRandom.uuid
+    call_options = { expires_in: -1 }.freeze
+
+    cache.with(raise_on_invalid_cache_expiration_time: false) do
+      Time.stub(:now, time) do
+        assert_error_reported(ArgumentError) do
+          cache.write(key, "bar", call_options)
+        end
+        assert_equal "bar", cache.read(key)
+      end
+
+      Time.stub(:now, time + 30) do
+        assert_equal "bar", cache.read(key)
+      end
+
+      Time.stub(:now, time + 61) do
+        assert_nil cache.read(key)
+      end
+    end
+  end
+
+  def test_expire_in_alias_overrides_store_default_expires_in
+    time = Time.local(2008, 4, 24)
+    cache = lookup_store(expires_in: 1.minute)
+    key = SecureRandom.uuid
+
+    Time.stub(:now, time) do
+      cache.write(key, "bar", expire_in: 10)
+      assert_equal "bar", cache.read(key)
+    end
+
+    Time.stub(:now, time + 11) do
+      assert_nil cache.read(key)
+    end
+  end
+
+  def test_expires_at_overrides_store_default_expires_in
+    time = Time.local(2008, 4, 24)
+    cache = lookup_store(expires_in: 1.minute)
+    key = SecureRandom.uuid
+
+    Time.stub(:now, time) do
+      cache.write(key, "bar", expires_at: time + 10)
+      assert_equal "bar", cache.read(key)
+    end
+
+    Time.stub(:now, time + 11) do
+      assert_nil cache.read(key)
+    end
+  end
+
+  def test_string_subclass_with_cache_version
+    versioned_string = Class.new(String) do
+      attr_accessor :cache_version
+    end
+
+    key = versioned_string.new(SecureRandom.uuid)
+    key.cache_version = "v1"
+    @cache.write(key, "first")
+    assert_equal "first", @cache.read(key)
+
+    key.cache_version = "v2"
+    assert_nil @cache.read(key)
+  end
+
   private
     def with_raise_on_invalid_cache_expiration_time(new_value, &block)
       @cache.with(raise_on_invalid_cache_expiration_time: new_value, &block)

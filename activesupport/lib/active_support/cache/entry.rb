@@ -14,7 +14,13 @@ module ActiveSupport
     class Entry # :nodoc:
       class << self
         def unpack(members)
-          new(members[0], expires_at: members[1], version: members[2])
+          build(members[0], expires_at: members[1], version: members[2])
+        end
+
+        def build(value, compressed: false, version: nil, expires_in: nil, expires_at: nil)
+          entry = allocate
+          entry.send(:initialize_entry, value, compressed, version, expires_in, expires_at)
+          entry
         end
       end
 
@@ -23,11 +29,7 @@ module ActiveSupport
       # Creates a new cache entry for the specified value. Options supported are
       # `:compressed`, `:version`, `:expires_at` and `:expires_in`.
       def initialize(value, compressed: false, version: nil, expires_in: nil, expires_at: nil, **)
-        @value      = value
-        @version    = version
-        @created_at = 0.0
-        @expires_in = expires_at&.to_f || expires_in && (expires_in.to_f + Time.now.to_f)
-        @compressed = true if compressed
+        initialize_entry(value, compressed, version, expires_in, expires_at)
       end
 
       def value
@@ -93,7 +95,7 @@ module ActiveSupport
           compressed = Zlib::Deflate.deflate(serialized)
 
           if compressed.bytesize < uncompressed_size
-            return Entry.new(compressed, compressed: true, expires_at: expires_at, version: version)
+            return Entry.build(compressed, compressed: true, expires_at: expires_at, version: version)
           end
         end
         self
@@ -122,6 +124,14 @@ module ActiveSupport
       end
 
       private
+        def initialize_entry(value, compressed, version, expires_in, expires_at)
+          @value      = value
+          @version    = version
+          @created_at = 0.0
+          @expires_in = expires_at&.to_f || expires_in && (expires_in.to_f + Time.now.to_f)
+          @compressed = true if compressed
+        end
+
         def uncompress(value)
           marshal_load(Zlib::Inflate.inflate(value))
         end

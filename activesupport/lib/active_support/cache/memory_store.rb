@@ -33,8 +33,9 @@ module ActiveSupport
         extend self
 
         def dump(entry)
-          if entry.value && entry.value != true && !entry.value.is_a?(Numeric)
-            Cache::Entry.new(dump_value(entry.value), expires_at: entry.expires_at, version: entry.version)
+          value = entry.value
+          if value && value != true && !value.is_a?(Numeric)
+            Cache::Entry.build(dump_value(value), expires_at: entry.expires_at, version: entry.version)
           else
             entry
           end
@@ -46,8 +47,8 @@ module ActiveSupport
         end
 
         def load(entry)
-          if !entry.compressed? && entry.value.is_a?(String)
-            Cache::Entry.new(load_value(entry.value), expires_at: entry.expires_at, version: entry.version)
+          if !entry.compressed? && (value = entry.value).is_a?(String)
+            Cache::Entry.build(load_value(value), expires_at: entry.expires_at, version: entry.version)
           else
             entry
           end
