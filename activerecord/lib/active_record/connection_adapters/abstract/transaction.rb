@@ -848,7 +848,7 @@ module ActiveRecord
           begin
             begin
               transaction.rollback
-            rescue DeadlineExceededError => error
+            rescue DeadlineExceededError, ConnectionFailed => error
               transaction.invalidate!(error)
               @connection.abandon_connection(error)
               transaction.rollback
