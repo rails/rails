@@ -510,6 +510,42 @@ module ActiveRecord
         assert_equal 3, pool.connections.length
       end
 
+      def test_prepopulate_skips_removed_pool
+        pool = new_pool_with_options(min_connections: 1, reaping_frequency: nil)
+        pool.automatic_reconnect = false
+        pool.activate
+
+        assert_nothing_raised { pool.prepopulate }
+        assert_empty pool.connections
+      end
+
+      def test_empty_pool_is_maintainable_when_activated_with_min_connections
+        pool = new_pool_with_options(min_connections: 1, reaping_frequency: nil)
+        assert_false pool.maintainable?
+
+        pool.activate
+        assert_empty pool.connections
+        assert_true pool.maintainable?
+
+        pool.disconnect!
+        assert_false pool.maintainable?
+      end
+
+      def test_empty_pool_is_not_maintainable_without_min_connections
+        pool = new_pool_with_options(min_connections: 0, reaping_frequency: nil)
+        pool.activate
+
+        assert_false pool.maintainable?
+      end
+
+      def test_discarded_pool_is_not_maintainable
+        pool = new_pool_with_options(min_connections: 1, reaping_frequency: nil)
+        pool.activate
+        pool.discard!
+
+        assert_false pool.maintainable?
+      end
+
       def test_preconnect
         pool = new_pool_with_options(min_connections: 3, max_connections: 3, async: false)
         pool.activate

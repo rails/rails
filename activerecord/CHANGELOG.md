@@ -1,3 +1,15 @@
+*   Fix the connection pool reaper skipping activated pools that have no
+    connections.
+
+    A pool with `min_connections` set that was activated but empty, such as
+    right after calling `ActiveRecord::Base.connection_pool.activate`, was not
+    filled in the background until something checked out a connection.
+
+    An error raised while creating those connections is now reported to
+    `Rails.error` instead of stopping the maintenance of every pool.
+
+    *Rafael Mendonça França*
+
 *   Don't decrement the counter cache of a record removed from a
     `has_many :through` association when no join record was deleted.
 

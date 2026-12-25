@@ -664,7 +664,7 @@ module ActiveRecord
 
       def maintainable? # :nodoc:
         synchronize do
-          @connections&.size&.> 0 || (activated? && @min_connections > 0)
+          !discarded? && (@connections.any? || (activated? && @min_connections > 0))
         end
       end
 
@@ -936,6 +936,9 @@ module ActiveRecord
           # We don't want to start prepopulating until we know the pool is wanted,
           # so we can avoid maintaining full pools in one-off scripts etc.
           return unless @activated
+
+          # A removed pool can't open connections.
+          return unless @automatic_reconnect
 
           need_new_connections = @connections.size < @min_connections
         end
