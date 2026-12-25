@@ -100,7 +100,7 @@ module ActiveRecord
             # A join reads every column of the table it stands in for, so a
             # subquery in its place projects those, leaving a `select` that
             # names nothing else behind the way a join leaves it.
-            scope = scope.except(:select) if partition && column_select?(scope)
+            scope = scope.except(:select) if partition && scope.selected_columns
 
             if partition == :lateral
               # The chain's links are joined to the owner's table, outside this
@@ -273,19 +273,12 @@ module ActiveRecord
           end
 
           # Numbering takes a window function and the one table it partitions,
-          # which a chain is not, nor a scope whose rows stand for several.
+          # which a chain is not, nor a scope whose rows stand for several or
+          # whose `select` names what only its own `ORDER BY` reads.
           def row_number_join?(scope, alias_tracker)
             !reflection.through_reflection? && !scope.distinct_value &&
-              scope.group_values.empty? && column_select?(scope) &&
+              scope.group_values.empty? && scope.selected_columns &&
               alias_tracker.supports_window_functions?
-          end
-
-          # Whether the scope's `select` names columns and nothing else. An
-          # expression's name is read by the scope's `ORDER BY`, not a window's.
-          def column_select?(scope)
-            scope.send(:arel_columns, scope.select_values, references: false).all? do |column|
-              Arel::Attributes::Attribute === column
-            end
           end
 
           # Each owner's rows numbered in the scope's order, for the join to
