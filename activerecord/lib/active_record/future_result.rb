@@ -23,6 +23,9 @@ module ActiveRecord
         false
       end
 
+      def cancel
+      end
+
       def then(&block)
         Promise::Complete.new(@result.then(&block))
       end
