@@ -1240,6 +1240,40 @@ module ActiveRecord
             assert_equal [[1, "upserted", 4], [2, "inserted", 3]], model.order(:id).pluck(:id, :name, :price)
           end
 
+          def test_insert_all_takes_the_same_round_trips_for_any_number_of_rows
+            without_ractor_proxy do
+              ActiveRecord::Base.lease_connection.change_table(widgets_table) do |t|
+                t.binary :data
+                t.timestamps
+              end
+              ActiveRecord::Base.connection_handler.clear_active_connections!
+            end
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) { self.table_name = table }
+
+            conn = proxy_connection
+            round_trips = 0
+            conn.define_singleton_method(:main_transaction_operation) do |*args, &block|
+              round_trips += 1
+              super(*args, &block)
+            end
+
+            build_sql = ->(connection, count) do
+              rows = Array.new(count) { |i| { id: nil, name: "it's \\ #{i}", price: Arel.sql("1 + 1"), data: "\x00\xff" } }
+              InsertAll.new(model.all, connection, rows, on_duplicate: :raise).to_sql
+            end
+            expected = without_ractor_proxy { build_sql.(ActiveRecord::Base.lease_connection, 20) }
+
+            build_sql.(conn, 1) # caches the quoted names
+            round_trips = 0
+            build_sql.(conn, 2)
+            round_trips_for_two_rows = round_trips
+            round_trips = 0
+
+            assert_equal expected, build_sql.(conn, 20)
+            assert_equal round_trips_for_two_rows, round_trips
+          end
+
           def test_compiles_arel_locally_matching_the_main_side_compile
             t = Arel::Table.new(name: "topics")
             ast = t.project(Arel.star).where(t[:id].eq(Arel::Nodes::BindParam.new(1))).ast

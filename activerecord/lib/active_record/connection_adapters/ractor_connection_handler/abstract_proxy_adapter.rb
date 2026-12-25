@@ -203,6 +203,12 @@ module ActiveRecord
           method.bind_call(self, insert)
         end
 
+        # Built on the main Ractor, since quoting each value from here would take a
+        # round trip per value.
+        def build_values_list(rows) # :nodoc:
+          pure_remote_dispatch(:build_values_list, rows)
+        end
+
         def execute(...)
           cast_result(super)
         end

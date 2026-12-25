@@ -70,13 +70,16 @@ module ActiveRecord
     end
 
     def map_key_with_value
-      timestamps_to_merge = model.all_timestamp_attributes_in_model if record_timestamps?
+      if record_timestamps?
+        timestamps_to_merge = model.all_timestamp_attributes_in_model
+        current_timestamp = connection.high_precision_current_timestamp
+      end
 
       inserts.map do |attributes|
         attributes.merge!(@scope_attributes)
 
         timestamps_to_merge&.each do |attribute|
-          attributes[attribute] = connection.high_precision_current_timestamp if !attributes.key?(attribute)
+          attributes[attribute] = current_timestamp if !attributes.key?(attribute)
         end
 
         verify_attributes(attributes)
@@ -241,11 +244,15 @@ module ActiveRecord
           types = extract_types_for(keys_including_timestamps)
           pks = primary_keys
 
+          default_values = Hash.new do |defaults, key|
+            defaults[key] = connection.default_insert_value(model.columns_hash[key])
+          end
+
           values_list = insert_all.map_key_with_value do |key, value|
             if Arel::Nodes::SqlLiteral === value
               value
             elsif pks.include?(key) && value.nil?
-              connection.default_insert_value(model.columns_hash[key])
+              default_values[key]
             else
               type = types[key]
               value = type.cast(value) unless type.serialized? && !value.is_a?(String)
@@ -253,7 +260,7 @@ module ActiveRecord
             end
           end
 
-          connection.visitor.compile(Arel::Nodes::ValuesList.new(values_list))
+          connection.build_values_list(values_list)
         end
 
         def returning

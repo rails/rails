@@ -744,6 +744,10 @@ module ActiveRecord
         DEFAULT_INSERT_VALUE
       end
 
+      def build_values_list(rows) # :nodoc:
+        visitor.compile(Arel::Nodes::ValuesList.new(rows))
+      end
+
       # Lowest-level abstract execution of a query, called only from the intent itself.
       # Final wrapper around the subclass-specific `perform_query`. Delivers the outcome
       # back to the calling intent.
