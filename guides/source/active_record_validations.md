@@ -592,6 +592,17 @@ NOTE: The validator requires a compare option be supplied. Each option accepts a
 value, proc, or symbol. Any class that includes
 [Comparable](https://docs.ruby-lang.org/en/master/Comparable.html) can be compared.
 
+By default, a `nil` or blank value fails this validation with the _"can't be
+blank"_ error message, so the attribute is also required to be present. To skip
+the comparison when the value is missing, use the [`:allow_nil`](#allow-nil) or
+[`:allow_blank`](#allow-blank) option:
+
+```ruby
+class Promotion < ApplicationRecord
+  validates :end_date, comparison: { greater_than: :start_date }, allow_nil: true
+end
+```
+
 ### `format`
 
 This validator validates the attributes' values by testing whether they match a
