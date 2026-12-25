@@ -31,13 +31,16 @@ module ActiveRecord
         # end
         # ```
         #
-        # Encryption contexts can be nested.
+        # Encryption contexts can be nested. Nested contexts inherit properties
+        # from the outer custom context, and properties passed to the inner block
+        # override the inherited ones.
+        #
+        # Properties set with `with_encryption_context` take precedence over
+        # attribute-level encryption options such as `encryptor:`, `compress:`,
+        # `compressor:`, `key_provider:`, and `key:`.
         def with_encryption_context(properties)
           self.custom_contexts ||= []
-          self.custom_contexts << default_context.dup
-          properties.each do |key, value|
-            self.current_custom_context.send("#{key}=", value)
-          end
+          self.custom_contexts << build_custom_context(properties)
 
           yield
         ensure
@@ -74,6 +77,18 @@ module ActiveRecord
         def reset_default_context
           self.default_context = Context.new
         end
+
+        private
+          def build_custom_context(properties)
+            context = (current_custom_context || default_context).dup
+
+            properties.each do |key, value|
+              context.public_send("#{key}=", value)
+              context.mark_overridden(key)
+            end
+
+            context
+          end
       end
     end
   end

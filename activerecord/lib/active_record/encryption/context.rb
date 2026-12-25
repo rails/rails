@@ -13,9 +13,11 @@ module ActiveRecord
       PROPERTIES = %i[ key_provider key_generator cipher message_serializer encryptor frozen_encryption ].freeze
 
       attr_accessor(*PROPERTIES)
+      attr_reader :overridden_properties # :nodoc:
 
       #: () -> void
       def initialize
+        @overridden_properties = {}
         set_defaults
       end
 
@@ -24,6 +26,19 @@ module ActiveRecord
       silence_redefinition_of_method :key_provider
       def key_provider
         @key_provider ||= build_default_key_provider
+      end
+
+      def overridden?(property) # :nodoc:
+        @overridden_properties.key?(property.to_sym)
+      end
+
+      def mark_overridden(property) # :nodoc:
+        @overridden_properties[property.to_sym] = true
+      end
+
+      def initialize_copy(other) # :nodoc:
+        super
+        @overridden_properties = other.overridden_properties.dup
       end
 
       private

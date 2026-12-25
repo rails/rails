@@ -37,6 +37,55 @@ class ActiveRecord::Encryption::SchemeTest < ActiveRecord::EncryptionTestCase
     assert_not type.scheme.to_h[:encryptor].compress?
   end
 
+  test "attribute-level key_provider is used when no encryption context overrides it" do
+    key_provider = ActiveRecord::Encryption::DerivedSecretKeyProvider.new("attribute secret")
+    type = declare_encrypts_with key_provider: key_provider
+
+    assert_equal key_provider, type.scheme.key_provider
+  end
+
+  test "attribute-level key is used when no encryption context overrides it" do
+    type = declare_encrypts_with key: "attribute secret"
+
+    assert_kind_of ActiveRecord::Encryption::DerivedSecretKeyProvider, type.scheme.key_provider
+  end
+
+  test "deterministic attributes use the deterministic key provider when no encryption context overrides it" do
+    type = declare_encrypts_with deterministic: true
+
+    assert_kind_of ActiveRecord::Encryption::DeterministicKeyProvider, type.scheme.key_provider
+  end
+
+  test "with_encryption_context key_provider overrides attribute-level key_provider" do
+    attribute_key_provider = ActiveRecord::Encryption::DerivedSecretKeyProvider.new("attribute secret")
+    context_key_provider = ActiveRecord::Encryption::DerivedSecretKeyProvider.new("context secret")
+    type = declare_encrypts_with key_provider: attribute_key_provider
+
+    ActiveRecord::Encryption.with_encryption_context(key_provider: context_key_provider) do
+      assert_equal context_key_provider, type.scheme.key_provider
+    end
+
+    assert_equal attribute_key_provider, type.scheme.key_provider
+  end
+
+  test "with_encryption_context key_provider overrides attribute-level key" do
+    context_key_provider = ActiveRecord::Encryption::DerivedSecretKeyProvider.new("context secret")
+    type = declare_encrypts_with key: "attribute secret"
+
+    ActiveRecord::Encryption.with_encryption_context(key_provider: context_key_provider) do
+      assert_equal context_key_provider, type.scheme.key_provider
+    end
+  end
+
+  test "with_encryption_context without key_provider keeps attribute-level key_provider" do
+    attribute_key_provider = ActiveRecord::Encryption::DerivedSecretKeyProvider.new("attribute secret")
+    type = declare_encrypts_with key_provider: attribute_key_provider
+
+    ActiveRecord::Encryption.with_encryption_context(encryptor: ActiveRecord::Encryption::NullEncryptor.new) do
+      assert_equal attribute_key_provider, type.scheme.key_provider
+    end
+  end
+
   private
     def assert_invalid_declaration(**options)
       assert_raises ActiveRecord::Encryption::Errors::Configuration do
