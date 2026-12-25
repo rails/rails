@@ -2197,6 +2197,13 @@ module ActiveRecord
       )
     end
 
+    # The columns the `select` names, or `nil` where it names anything more.
+    # Empty where it names none, which reads every column.
+    def selected_columns # :nodoc:
+      columns = arel_columns(select_values, references: false)
+      columns if columns.all? { |column| Arel::Attributes::Attribute === column }
+    end
+
     protected
       def distinct_on_subquery # :nodoc:
         # DISTINCT ON keeps the first row of each group in the order of the

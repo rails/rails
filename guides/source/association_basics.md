@@ -2839,9 +2839,10 @@ the subquery, where the scope's own `ORDER BY` reads the name it gives, which
 takes a `LATERAL` subquery: a window function is numbered beside that `select`,
 before anything has given those names.
 
-`preload` reads the columns the `select` names, with the option or without it,
-so one that leaves out the key the records are matched to their owners by reads
-none of them back, and the option is one to leave off there.
+`preload` reads the columns the `select` names, with the option or without it.
+Where it leaves out the key the records are matched to their owners by, the
+query reads that beside them and keeps it out of the records, so they carry
+what the `select` named and nothing more.
 
 #### `:association_foreign_key`
 
