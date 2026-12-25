@@ -1542,22 +1542,42 @@ module ActionView
           "<#{name}#{tag_options}>#{PRE_CONTENT_STRINGS[name]}#{content}</#{name}>".freeze.html_safe
         end
 
+        SAFE_XML_NAME_RE = /\A[@:a-zA-Z_][@:a-zA-Z0-9_.-]*\z/
+        SAFE_XML_FOLLOWING_RE = /\A[@:a-zA-Z0-9_.-]+\z/
+        private_constant :SAFE_XML_NAME_RE, :SAFE_XML_FOLLOWING_RE
+
         def tag_options(options, escape = true) # :nodoc:
           return if options.blank?
           output = +""
           sep    = " "
           options.each_pair do |key, value|
-            next if key.blank?
-
-            name = key.to_s
+            name =
+              case key
+              when Symbol
+                key.name
+              when String
+                key
+              else
+                next if key.blank?
+                key.to_s
+              end
             next if name.blank?
 
             type = TAG_TYPES[key]
             if type != :aria && type != :class && value.is_a?(Hash)
               value.each_pair do |k, v|
-                next if k.blank? || v.nil?
+                next if v.nil?
 
-                nested_name = k.to_s
+                nested_name =
+                  case k
+                  when Symbol
+                    k.name
+                  when String
+                    k
+                  else
+                    next if k.blank?
+                    k.to_s
+                  end
                 next if nested_name.blank?
 
                 output << sep
@@ -1565,15 +1585,24 @@ module ActionView
               end
             elsif type == :aria && value.is_a?(Hash)
               value.each_pair do |k, v|
-                next if k.blank? || v.nil?
+                next if v.nil?
 
-                nested_name = k.to_s
+                nested_name =
+                  case k
+                  when Symbol
+                    k.name
+                  when String
+                    k
+                  else
+                    next if k.blank?
+                    k.to_s
+                  end
                 next if nested_name.blank?
 
                 case v
                 when Array, Hash
                   tokens = TagHelper.build_tag_values(v)
-                  next if tokens.none?
+                  next if tokens.empty?
 
                   v = @view_context.safe_join(tokens, " ")
                 else
@@ -1645,14 +1674,25 @@ module ActionView
           # Appends a single attribute to +output+ without allocating an
           # intermediate string per attribute.
           def append_tag_option(output, key, value, escape)
-            key = key.to_s
-            key = ERB::Util.xml_name_escape(key) if escape
+            key = key.is_a?(String) ? key : key.to_s
+            key = ERB::Util.xml_name_escape(key) if escape && !SAFE_XML_NAME_RE.match?(key)
 
+            if key == "class" && (value.is_a?(Array) || value.is_a?(Hash) || value.is_a?(Set))
+              output << key << "=\""
+              append_class_tag_values(output, value, escape, true)
+              output << "\""
+              return
+            end
+
+            output << key
+            append_tag_option_value(output, value, escape)
+          end
+
+          def append_tag_option_value(output, value, escape)
             case value
             when String
               value = escape ? ERB::Util.unwrapped_html_escape(value) : value.to_s
             when Array, Hash, Set
-              value = TagHelper.build_tag_values(value) if key == "class"
               value = escape ? @view_context.safe_join(value, " ") : value.join(" ")
             when Regexp
               value = escape ? ERB::Util.unwrapped_html_escape(value.source) : value.source
@@ -1661,10 +1701,38 @@ module ActionView
             end
             value = value.gsub('"', "&quot;") if value.include?('"')
 
-            output << key
-            output << "=\""
-            output << value
-            output << "\""
+            output << "=\"" << value << "\""
+          end
+
+          def append_class_tag_values(output, tag_value, escape, first)
+            case tag_value
+            when Hash
+              tag_value.each_pair do |k, v|
+                next unless v && k.present?
+
+                str = k.is_a?(Symbol) ? k.name : k.to_s
+                str = ERB::Util.unwrapped_html_escape(str) if escape
+                str = str.gsub('"', "&quot;") if str.include?('"')
+                output << " " unless first
+                output << str
+                first = false
+              end
+            when Array, Set
+              tag_value.each do |elem|
+                first = append_class_tag_values(output, elem, escape, first)
+              end
+            else
+              if tag_value.present?
+                str = tag_value.is_a?(Symbol) ? tag_value.name : tag_value.to_s
+                str = ERB::Util.unwrapped_html_escape(str) if escape
+                str = str.gsub('"', "&quot;") if str.include?('"')
+                output << " " unless first
+                output << str
+                first = false
+              end
+            end
+
+            first
           end
 
           def prefix_tag_option(prefix, key, value, escape)
@@ -1674,11 +1742,20 @@ module ActionView
           end
 
           def append_prefix_tag_option(output, prefix, key, value, escape)
-            key = "#{prefix}-#{key.to_s.dasherize}"
+            prefix_str = prefix.is_a?(String) ? prefix : prefix.to_s
+            key_str = key.is_a?(String) ? key : key.to_s
+            dasherized = key_str.include?("_") ? key_str.tr("_", "-") : key_str
+
             unless value.is_a?(String) || value.is_a?(Symbol) || value.is_a?(BigDecimal)
               value = value.to_json
             end
-            append_tag_option(output, key, value, escape)
+
+            if !escape || (SAFE_XML_NAME_RE.match?(prefix_str) && SAFE_XML_FOLLOWING_RE.match?(dasherized))
+              output << prefix_str << "-" << dasherized
+              append_tag_option_value(output, value, escape)
+            else
+              append_tag_option(output, "#{prefix_str}-#{dasherized}", value, escape)
+            end
           end
 
           def respond_to_missing?(*args)
@@ -1831,20 +1908,11 @@ module ActionView
       # ```
       def token_list(*args)
         tokens = []
-        build_tag_values(*args).each do |value|
-          value = value.to_s
-          if value.include?("&")
-            unescaped = CGI.unescape_html(value)
-            value = unescaped if unescaped.valid_encoding?
-          end
-          # The block form of split yields each token without building an
-          # array per value.
-          value.split(/\s+/) { |token| tokens << token }
-        end
-        tokens.uniq!
+        append_token_list_values(tokens, args)
+        tokens.uniq! if tokens.size > 1
 
         # Inlined safe_join: the tokens are already a flat array.
-        tokens.map! { |token| ERB::Util.unwrapped_html_escape(token) }.join(" ").html_safe
+        tokens.map! { |token| ERB::Util.unwrapped_html_escape(token) }.join(" ").freeze.html_safe
       end
       alias_method :class_names, :token_list
 
@@ -1888,24 +1956,57 @@ module ActionView
         module_function :ensure_valid_html5_tag_name
 
         def build_tag_values(*args)
-          tag_values = []
+          append_tag_values([], args)
+        end
+        module_function :build_tag_values # :nodoc:
 
+        def append_tag_values(tag_values, args)
           args.each do |tag_value|
             case tag_value
             when Hash
-              tag_value.each do |key, val|
-                tag_values << key.to_s if val && key.present?
+              tag_value.each_pair do |key, val|
+                tag_values << (key.is_a?(Symbol) ? key.name : key.to_s) if val && key.present?
               end
             when Array, Set
-              tag_values.concat build_tag_values(*tag_value)
+              append_tag_values(tag_values, tag_value)
             else
-              tag_values << tag_value.to_s if tag_value.present?
+              tag_values << (tag_value.is_a?(Symbol) ? tag_value.name : tag_value.to_s) if tag_value.present?
             end
           end
 
           tag_values
         end
-        module_function :build_tag_values # :nodoc:
+        module_function :append_tag_values # :nodoc:
+
+        def append_token_list_values(tokens, args)
+          args.each do |tag_value|
+            case tag_value
+            when Hash
+              tag_value.each_pair do |key, val|
+                append_token(tokens, key.is_a?(Symbol) ? key.name : key.to_s) if val && key.present?
+              end
+            when Array, Set
+              append_token_list_values(tokens, tag_value)
+            else
+              append_token(tokens, tag_value.is_a?(Symbol) ? tag_value.name : tag_value.to_s) if tag_value.present?
+            end
+          end
+        end
+
+        def append_token(tokens, value)
+          if value.include?("&")
+            unescaped = CGI.unescape_html(value)
+            value = unescaped if unescaped.valid_encoding?
+          end
+          if /\s/.match?(value)
+            # The block form of split yields each token without building an
+            # array per value.
+            value.split(/\s+/) { |token| tokens << token }
+          else
+            value = String.new(value) if value.html_safe?
+            tokens << value
+          end
+        end
 
         def tag_builder
           @tag_builder ||= TagBuilder.new(self)

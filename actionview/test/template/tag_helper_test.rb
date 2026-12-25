@@ -860,4 +860,19 @@ class TagHelperTest < ActionView::TestCase
   def test_respond_to
     assert_respond_to tag, :any_tag
   end
+
+  def test_token_list_escapes_html_safe_single_tokens_without_whitespace
+    assert_equal "foo&gt;bar", token_list(raw("foo>bar"))
+    assert_equal "foo&gt;bar", class_names(raw("foo>bar"))
+  end
+
+  def test_data_attributes_with_digit_non_ascii_and_dangerous_keys
+    assert_dom_equal '<div data-123="num" data-bad_key="escaped" data-ümlaut-key="unicode"></div>',
+      tag.div(data: { "123": "num", "bad<key": "escaped", "ümlaut_key": "unicode" })
+  end
+
+  def test_class_attribute_with_html_safe_quotes_and_nested_collections
+    assert_equal '<div class="a&quot;b c&gt; d> e"></div>',
+      tag.div(class: [raw('a"b'), ["c>", raw("d>")], Set[{ e: true, f: false }]])
+  end
 end
