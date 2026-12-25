@@ -86,13 +86,14 @@ module ActiveModel
 
           # Outermost, so the defaults apply to the value a serializer declared after has_json decodes.
           decorate_attributes([attr], outermost: true) do |_name, cast_type|
-            cast_type = cast_type.cast_type if ActiveModel::SchematizedJson::SchemaDefaultsType === cast_type
+            cast_type = ActiveModel::SchematizedJson::SchemaDefaultsType.unwrap(cast_type)
             ActiveModel::SchematizedJson::SchemaDefaultsType.new(cast_type, defaults)
           end
 
           define_method(attr) do
-            # The attribute's own reader, so an unselected column raises MissingAttributeError.
-            data = super()
+            # The attribute's own reader, so an unselected column raises MissingAttributeError. When a parent
+            # class declares the same attribute, it's the parent's reader, which returns an accessor.
+            data = ActiveModel::SchematizedJson::DataAccessor.unwrap(super())
 
             if data.nil?
               # Plain Active Model attributes without a default start as nil and skip casting, so load them as if
@@ -147,6 +148,11 @@ module ActiveModel
     class DataAccessor
       include ActiveModel::ForbiddenAttributesProtection
 
+      # Not a reader on the accessor, because its method names are the keys of the schema.
+      def self.unwrap(data)
+        self === data ? data.instance_variable_get(:@data) : data
+      end
+
       def initialize(types, data:)
         @types, @data = types, data
       end
@@ -188,6 +194,17 @@ module ActiveModel
     # :nodoc:
     class SchemaDefaultsType < ActiveSupport::Delegation::DelegateClass(ActiveModel::Type::Value)
       alias :cast_type :__getobj__
+
+      def self.unwrap(type)
+        if self === type
+          type.cast_type
+        elsif type.respond_to?(:with_cast_type)
+          cast_type = unwrap(type.cast_type)
+          cast_type.equal?(type.cast_type) ? type : type.with_cast_type(cast_type)
+        else
+          type
+        end
+      end
 
       def initialize(cast_type, defaults)
         super(cast_type)

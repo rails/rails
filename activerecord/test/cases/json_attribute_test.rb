@@ -284,6 +284,35 @@ class JsonAttributeTest < ActiveRecord::TestCase
     assert_not_predicate record, :changed?
   end
 
+  def test_has_json_before_encrypts_redeclared_in_subclass_replaces_parent_defaults
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+
+      attribute :settings, :json
+      has_json :settings, max_invites: 10, legacy: true
+      encrypts :settings
+    end
+
+    child = Class.new(parent) do
+      has_json :settings, max_invites: 20
+    end
+
+    record = child.new
+    assert_equal({ "max_invites" => 20 }, record.settings.to_h)
+    assert_not_predicate record, :changed?
+
+    record.save!
+    stored = @connection.select_value("SELECT settings FROM #{child.table_name} WHERE id = #{record.id}")
+    assert_not_includes stored, "max_invites"
+    assert_equal({ "max_invites" => 20 }, record.reload.settings.to_h)
+
+    record.settings.max_invites = "7"
+    assert_predicate record, :settings_changed?
+    record.save!
+    assert_equal 7, record.reload.settings.max_invites
+    assert_not_predicate record, :changed?
+  end
+
   def test_has_json_on_partially_selected_record_raises_missing_attribute_error
     model = JsonDataTypeWithSchema.create!(settings: { max_invites: 99, beta: true })
     partial = JsonDataTypeWithSchema.select(:id).find(model.id)
