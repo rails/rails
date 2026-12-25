@@ -1,3 +1,9 @@
+*   Fix `encrypts` in a parent class not adding the attribute to the
+    `encrypted_attributes` of subclasses that already encrypt attributes of
+    their own.
+
+    *Carlos Daniel Pohlod*
+
 *   Fix `preload` to read back the records of an association whose scope
     selects without the key they are matched to their owners by.
 
