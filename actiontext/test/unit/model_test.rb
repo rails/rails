@@ -190,6 +190,25 @@ class ActionText::ModelTest < ActiveSupport::TestCase
     end
   end
 
+  test "if disallowing blanks, can set content after saving as blank" do
+    message = MessageWithoutBlanks.create!(subject: "Greetings", content: "original")
+    message.update!(content: "")
+
+    assert_difference -> { ActionText::RichText.count }, +1, "does not attempt to save a frozen record" do
+      message.update!(content: "changed")
+    end
+    assert_equal "changed", message.content.to_plain_text
+    assert_equal "changed", message.reload.content.to_plain_text
+  end
+
+  test "if disallowing blanks, cannot set content after destroy" do
+    message = MessageWithoutBlanks.create!(subject: "Greetings", content: "original")
+    message.destroy!
+
+    assert_raises(FrozenError) { message.content = "changed" }
+    assert_equal "original", message.content.to_plain_text
+  end
+
   test "if disallowing blanks, can still validate presence" do
     message1 = MessageWithoutBlanksWithContentValidation.new(subject: "Greetings", content: "")
     assert_not_predicate message1, :valid?
