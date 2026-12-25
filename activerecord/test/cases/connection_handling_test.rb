@@ -15,6 +15,24 @@ module ActiveRecord
       ActiveRecord.permanent_connection_checkout = @_permanent_connection_checkout_was
     end
 
+    test "#establish_connection forwards clobber" do
+      db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
+
+      assert_called_with(
+        ActiveRecord::Base.connection_handler,
+        :establish_connection,
+        [
+          db_config,
+          owner_name: ActiveRecord::Base,
+          role: ActiveRecord::Base.current_role,
+          shard: ActiveRecord::Base.current_shard,
+          clobber: true
+        ]
+      ) do
+        ActiveRecord::Base.establish_connection(:arunit, clobber: true)
+      end
+    end
+
     unless in_memory_db?
       test "#with_connection lease the connection for the duration of the block" do
         ActiveRecord::Base.release_connection
