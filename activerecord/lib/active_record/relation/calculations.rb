@@ -477,7 +477,7 @@ module ActiveRecord
           if column_name == :all
             if !distinct
               distinct = distinct_select?(select_for_count) if group_values.empty?
-            elsif group_values.any? || select_values.empty? && order_values.empty?
+            elsif group_values.any? || select_values.empty? && (order_values.empty? || !has_limit_or_offset? && from_clause.empty? && primary_key)
               column_name = primary_key unless model.composite_primary_key?
             end
           elsif distinct_select?(column_name)
@@ -725,7 +725,13 @@ module ActiveRecord
       def build_count_subquery(relation, column_name, distinct)
         if column_name == :all
           column_alias = Arel.star
-          relation.select_values = [ FinderMethods::ONE_AS_ONE_LITERAL ] unless distinct
+          if distinct
+            if select_values.empty? && primary_key && !model.composite_primary_key? && from_clause.empty?
+              relation.select_values = [ table[primary_key] ]
+            end
+          else
+            relation.select_values = [ FinderMethods::ONE_AS_ONE_LITERAL ]
+          end
           relation = relation.except(:order, :fallback_order)
         else
           column_alias = COUNT_COLUMN_ALIAS
