@@ -223,6 +223,67 @@ class JsonAttributeTest < ActiveRecord::TestCase
     assert_equal "Hello", klass.new.settings.greeting
   end
 
+  def test_has_json_with_encrypts_in_either_order
+    has_json_first = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+
+      attribute :settings, :json
+      has_json :settings, max_invites: 10, greeting: "Hello"
+      encrypts :settings
+    end
+
+    encrypts_first = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+
+      attribute :settings, :json
+      encrypts :settings
+      has_json :settings, max_invites: 10, greeting: "Hello"
+    end
+
+    [has_json_first, encrypts_first].each do |klass|
+      new_record = klass.new
+      assert_equal 10, new_record.settings.max_invites
+      assert_not_predicate new_record, :changed?
+
+      model = klass.create!
+      stored = @connection.select_value("SELECT settings FROM #{klass.table_name} WHERE id = #{model.id}")
+      assert_not_includes stored, "max_invites"
+
+      @connection.execute("UPDATE #{klass.table_name} SET settings = NULL WHERE id = #{model.id}")
+      model.reload
+      assert_equal 10, model.settings.max_invites
+      assert_equal "Hello", model.settings.greeting
+      assert_not_predicate model, :changed?
+
+      model.settings.max_invites = 5
+      assert_predicate model, :settings_changed?
+      model.save!
+
+      model.reload
+      assert_equal 5, model.settings.max_invites
+      assert_equal "Hello", model.settings.greeting
+      assert_not_predicate model, :changed?
+    end
+  end
+
+  def test_has_json_before_double_encrypts_is_not_dirty_on_read
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "json_data_type"
+
+      attribute :settings, :json
+      has_json :settings, max_invites: 10
+      encrypts :settings
+    end
+
+    child = Class.new(parent) do
+      encrypts :settings
+    end
+
+    record = child.new
+    assert_equal 10, record.settings.max_invites
+    assert_not_predicate record, :changed?
+  end
+
   def test_has_json_on_partially_selected_record_raises_missing_attribute_error
     model = JsonDataTypeWithSchema.create!(settings: { max_invites: 99, beta: true })
     partial = JsonDataTypeWithSchema.select(:id).find(model.id)
