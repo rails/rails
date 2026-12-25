@@ -657,6 +657,11 @@ module ActiveRecord
       end
 
       #: () -> bool
+      def supports_window_functions?
+        true
+      end
+
+      #: () -> bool
       def supports_lateral_joins?
         true
       end

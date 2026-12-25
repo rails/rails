@@ -236,14 +236,25 @@ module ActiveRecord
           klass_scope._where!(klass.send(:type_condition, table))
         end
 
-        route.each_match do |origin_column, destination_column|
-          destination_attribute = predicate_builder.predicate_attribute(table[destination_column])
-          origin_attribute = predicate_builder.predicate_attribute(foreign_table[origin_column])
-
-          klass_scope._where!(destination_attribute.eq(origin_attribute))
+        join_correlation(table, foreign_table, foreign_klass, predicate_builder).each do |predicate|
+          klass_scope._where!(predicate)
         end
 
         klass_scope
+      end
+
+      # The predicates that tie the rows to their owner's, which #join_scope
+      # ends with. A join of its own can read the owner's table; a subquery
+      # cannot, and leaves them to the join around it.
+      def join_correlation(table, foreign_table, foreign_klass, predicate_builder = nil) # :nodoc:
+        predicate_builder ||= klass.predicate_builder.with(TableMetadata.new(klass, table))
+
+        association_route_for_join(foreign_klass).each_match.map do |origin_column, destination_column|
+          destination_attribute = predicate_builder.predicate_attribute(table[destination_column])
+          origin_attribute = predicate_builder.predicate_attribute(foreign_table[origin_column])
+
+          destination_attribute.eq(origin_attribute)
+        end
       end
 
       # Re-applies the conditions tying the records to the owner (the key and
@@ -1707,7 +1718,7 @@ module ActiveRecord
     end
 
     class RuntimeReflection < AbstractReflection # :nodoc:
-      delegate :scope, :type, :constraints, :name, :active_record, to: :@reflection
+      delegate :scope, :type, :constraints, :name, :active_record, :source_reflection, to: :@reflection
 
       def initialize(reflection, association, route)
         super()

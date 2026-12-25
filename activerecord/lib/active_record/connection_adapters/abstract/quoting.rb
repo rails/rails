@@ -81,7 +81,12 @@ module ActiveRecord
           # for example <tt>order(params[:sort] => :asc)</tt>. Stop caching
           # new names once the cache is full or a name or its quoted form is too
           # large, so the cache can't grow without limit.
+          #
+          # The caches of the adapter classes can't be shared between Ractors, so
+          # there is no cache on a non-main Ractor.
           def cache_quoted_name(cache, name)
+            return yield.freeze unless cache
+
             cache[name] || begin
               quoted = yield.freeze
               if cache.size < QUOTED_NAMES_CACHE_LIMIT &&

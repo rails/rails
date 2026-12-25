@@ -250,7 +250,8 @@ module ActiveRecord
         !mariadb?
       end
 
-      def supports_window_functions? # :nodoc:
+      #: () -> bool
+      def supports_window_functions?
         if mariadb?
           database_version >= "10.2.0"
         else

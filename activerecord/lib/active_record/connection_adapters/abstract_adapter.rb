@@ -856,6 +856,13 @@ module ActiveRecord
         false
       end
 
+      # Does this adapter support window functions, such as +ROW_NUMBER()+?
+      #
+      #: () -> bool
+      def supports_window_functions?
+        false
+      end
+
       # Does this adapter support +LATERAL+ subqueries in +JOIN+ clauses?
       #
       #: () -> bool

@@ -248,6 +248,26 @@ module ActiveRecord
       end
     end
 
+    # Returns this result without the columns named, and those columns' values
+    # by row. Both are in row order, so a caller can pair them up.
+    #: (Array[String]) -> [Result, Array[Array[untyped]]]
+    def extract_columns(names) # :nodoc:
+      taken = names.map { |name| @columns.index(name) }
+      kept = @columns.each_index.to_a - taken
+      values = []
+
+      # The columns are selected after the record's own, so each row splits.
+      rows = if taken == (kept.size...@columns.size).to_a
+        @rows.map { |row| values << row[kept.size..]; row[0, kept.size] }
+      else
+        @rows.map { |row| values << taken.map { |i| row[i] }; kept.map { |i| row[i] } }
+      end
+
+      rest = Result.new(@columns.values_at(*kept), rows, @column_types&.values_at(*kept),
+                        affected_rows: @affected_rows)
+      [rest, values]
+    end
+
     def indexed_rows # :nodoc:
       @indexed_rows ||= begin
         columns = column_indexes

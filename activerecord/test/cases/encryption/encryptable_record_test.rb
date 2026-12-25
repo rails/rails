@@ -132,6 +132,42 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     2.times { assert_nil book.read_attribute_for_database(:name) }
   end
 
+  test "does not mark a NULL attribute changed when a custom type reads it as a default" do
+    cast_type = Class.new(ActiveRecord::Type::String) do
+      include ActiveModel::Type::Helpers::Mutable
+
+      def cast(value)
+        value || []
+      end
+
+      def deserialize(value)
+        value ? value.split(",") : []
+      end
+
+      def serialize(value)
+        value.join(",") if value.present?
+      end
+    end.new
+
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      attribute :name, cast_type
+      encrypts :name
+    end
+
+    book = klass.create!
+    klass.where(id: book.id).update_all("name = NULL")
+    book.reload
+
+    assert_equal [], book.name
+    assert_not_predicate book, :changed?
+
+    book.name << "Dune"
+    assert_predicate book, :name_changed?
+    book.save!
+    assert_equal ["Dune"], book.reload.name
+  end
+
   test "encrypts store attributes with accessors" do
     traffic_light = EncryptedTrafficLightWithStoreState.create!(color: "red", long_state: ["green", "red"])
     assert_equal "red", traffic_light.color
@@ -174,9 +210,65 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_not sibling.new.encrypted_attribute?(:logo)
   end
 
+  test "encrypts in a parent class reaches subclasses that already encrypt their own attributes" do
+    parent = Class.new(Post) do
+      def self.name = "EncryptedParentPost"
+    end
+    child = Class.new(parent) do
+      def self.name = "EncryptedChildPost"
+      encrypts :body
+    end
+
+    parent.encrypts :title
+
+    assert_equal Set[:title], parent.encrypted_attributes
+    assert_equal Set[:body, :title], child.encrypted_attributes
+  end
+
+  test "queries of a subclass with its own encrypted attributes are extended to what its parent encrypts afterwards" do
+    ActiveRecord::Encryption.config.support_unencrypted_data = true
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      def self.name = "Book"
+    end
+    child = Class.new(parent) { encrypts :format }
+
+    parent.encrypts :name, deterministic: true
+
+    ActiveRecord::Encryption.without_encryption { child.create!(name: "unencrypted") }
+    assert child.exists?(name: "unencrypted")
+  end
+
   test "deterministic_encrypted_attributes returns the list of deterministic encrypted attributes in a model (each record class holds their own list)" do
     assert_equal [:name], EncryptedBook.deterministic_encrypted_attributes
     assert_not_equal EncryptedPost.deterministic_encrypted_attributes, EncryptedBook.deterministic_encrypted_attributes
+  end
+
+  test "deterministic_encrypted_attributes is recomputed when encrypts is declared after it was read" do
+    book_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      def self.name = "Book"
+      encrypts :name, deterministic: true
+    end
+
+    assert_equal [:name], book_class.deterministic_encrypted_attributes
+
+    book_class.encrypts :format, deterministic: true
+    assert_equal [:name, :format], book_class.deterministic_encrypted_attributes
+  end
+
+  test "deterministic_encrypted_attributes is recomputed in subclasses when encrypts is declared in the parent" do
+    book_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      def self.name = "Book"
+      encrypts :name, deterministic: true
+    end
+    subclass = Class.new(book_class)
+
+    assert_equal [:name], subclass.deterministic_encrypted_attributes
+
+    book_class.encrypts :format, deterministic: true
+    assert_equal [:name, :format], subclass.deterministic_encrypted_attributes
   end
 
   test "by default, encryption is not deterministic" do

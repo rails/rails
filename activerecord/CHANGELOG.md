@@ -9,6 +9,75 @@
 
     *Vikash Agarwal*
 
+*   Fix `encrypts` in a parent class not adding the attribute to the
+    `encrypted_attributes` of subclasses that already encrypt attributes of
+    their own.
+
+    *Carlos Daniel Pohlod*
+
+*   Fix `preload` to read back the records of an association whose scope
+    selects without the key they are matched to their owners by.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :titles, -> { select(:title) }, class_name: "Post"
+    end
+    ```
+
+    `Author.preload(:titles)` read the rows, but no record carried the key the
+    owners are found by, so every owner saw an empty association.
+
+    The query now reads that key beside the records and keeps it out of them:
+    they carry what the `select` named and nothing more. A `select` that names
+    an expression is left alone, since it may name the key already.
+
+    *Ryuta Kamizono*
+
+*   Avoid a redundant join when loading a `has_many :through` association
+    whose through association's scope joins the source association.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :general_categorizations, -> { joins(:category).where("categories.name": "General") },
+        class_name: "Categorization"
+      has_many :general_categories, through: :general_categorizations, source: :category
+    end
+    ```
+
+    `author.general_categories` joined `categories` a second time under an
+    alias that nothing read: the chain already reads that table as the `FROM`
+    table, and the scope's conditions are qualified with the table name, so
+    they are applied to it. It now runs:
+
+    ```sql
+    SELECT "categories".* FROM "categories"
+    INNER JOIN "categorizations" ON "categories"."id" = "categorizations"."category_id"
+    WHERE "categorizations"."author_id" = 1 AND "categories"."name" = 'General'
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `invalid reference to FROM-clause entry` on PostgreSQL when a through
+    association's scope joins the same table as the source association.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :general_categorizations, -> { joins(:category).where("categories.name": "General") },
+        class_name: "Categorization"
+      has_many :general_categories, through: :general_categorizations, source: :category
+    end
+    ```
+
+    `joins`, `left_joins` and `eager_load` joined `categories` a second time
+    under an alias, while the scope's conditions were still qualified with the
+    original table name, which PostgreSQL rejects.
+
+    The scope's join is now reused for the source association, and carries the
+    source association's own conditions: its scope, its type condition and the
+    default scope of the class it joins.
+
+    *Ryuta Kamizono*
+
 *   Fix structure dumps, structure loads and `bin/rails dbconsole` with
     MariaDB's `mariadb-dump` and `mariadb` when `ssl_mode` is set.
 
@@ -561,12 +630,13 @@
     association, and `includes` picked between them on its own.
 
     With the option both run the scope once per owner with a `LATERAL`
-    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+). A
-    `has_many :through` association takes the option too, where the scope
-    runs across the whole chain, correlated to the owner. Where there is no
-    `LATERAL` subquery to run it in, or the chain is not one the records can
-    be read back from under the owner's limit, it goes on being ignored, and
-    the log says so once.
+    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+), and
+    elsewhere number each owner's rows with a window function and keep the
+    ones the `limit` picks. A `has_many :through` association takes the
+    option too, where the scope runs across the whole chain, correlated to
+    the owner, which takes a `LATERAL` subquery of its own. Where there is
+    neither, or the chain is not one the records can be read back from under
+    the owner's limit, it goes on being ignored, and the log says so once.
 
     *Ryuta Kamizono*
 

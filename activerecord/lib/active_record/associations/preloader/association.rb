@@ -9,11 +9,17 @@ module ActiveRecord
         class LoaderQuery
           attr_reader :scope, :destination_key_name, :limits_per_record, :owner_chain
 
+          # The key of each record, under the record, where the scope's
+          # `select` left it out and the query read it beside them.
+          attr_reader :extracted_keys
+
           # `nil` where nothing asked for the limit to be applied per record,
           # `false` where something did but these keys are a chain's middle ones.
           def initialize(scope, destination_key_name, limits_per_record = nil, owner_chain = nil)
             @scope = scope
             @destination_key_name = destination_key_name
+            @key_columns = []
+            @extracted_keys = nil
             # A scope with no limit runs the same either way, so this must not
             # keep two such queries from being run as one.
             if scope.limit_value || scope.offset_value
@@ -55,20 +61,36 @@ module ActiveRecord
           def load_records_for_keys(keys, &block)
             return [] if keys.empty?
 
+            # A record read without the key reaches no owner. The scope reads
+            # it, since its own subqueries project only what it names.
+            @key_columns = missing_key_columns(scope)
+            @scope = scope.select(*@key_columns) unless @key_columns.empty?
+
             filtered = apply_key_filter(keys)
 
             # A `none` relation has no SQL to build a subquery from.
             unless limits_per_record.nil? || filtered.null_relation?
               partitioned = partition_by_owner(filtered, keys)
               unless partitioned.equal?(filtered)
-                # A pair query reads its records by key, so none comes twice.
-                return partitioned.load(&block) if owner_chain&.pairs
+                # The query reads the owner of each row, which lines up with
+                # the records it built, so pair them up.
+                if (chain = owner_chain)&.attributes_owners?
+                  records = partitioned.load(&block).records
+                  values = partitioned.extracted_values
+                  chain.pairs = owner_values(values).zip(records)
+                  capture_keys(values, records)
+                  return records
+                end
 
                 return deduplicate(partitioned, &block)
               end
             end
 
-            filtered.load(&block)
+            return filtered.load(&block) if @key_columns.empty?
+
+            records = filtered.extract_columns!(@key_columns).load(&block).records
+            capture_keys(filtered.extracted_values, records)
+            records
           end
 
           private
@@ -77,7 +99,32 @@ module ActiveRecord
             # is one row read twice, so it is alike down to the last column,
             # which a row of the scope's own making need not be.
             def deduplicate(relation, &block)
-              relation.load(&block).records.uniq(&:attributes_before_type_cast)
+              records = relation.load(&block).records
+              capture_keys(relation.extracted_values, records)
+              records.uniq(&:attributes_before_type_cast)
+            end
+
+            # The key columns the scope's `select` leaves out. One that names
+            # nothing reads them all, and an expression may name them already.
+            def missing_key_columns(relation)
+              columns = relation.selected_columns
+              return [] if columns.nil? || columns.empty?
+
+              Array(destination_key_name).map(&:to_s) - columns.map { |column| column.name.to_s }
+            end
+
+            # The key is read before the columns a query reads of its own, as
+            # the row has it, so what a row says about the owner comes after.
+            def owner_values(values)
+              @key_columns.empty? ? values : values.map { |row| row.drop(@key_columns.size) }
+            end
+
+            def capture_keys(values, records)
+              return if @key_columns.empty?
+
+              size = @key_columns.size
+              @extracted_keys = {}.compare_by_identity
+              records.each_with_index { |record, index| @extracted_keys[record] = values[index].first(size) }
             end
 
             def apply_key_filter(keys)
@@ -99,6 +146,7 @@ module ActiveRecord
               relation.model.with_connection do |connection|
                 reason = no_lateral_join_reason(connection, relation)
                 next partition_by_lateral(connection, relation, keys) unless reason
+                next partition_by_row_number(relation) if row_number_partition?(connection, relation)
 
                 Associations.warn_scope_limits_ignored(reason)
                 relation
@@ -118,6 +166,14 @@ module ActiveRecord
               end
 
               nil
+            end
+
+            # Without a LATERAL subquery, a window function numbers one table's
+            # rows for the limit, where none stands for several or is locked.
+            def row_number_partition?(connection, relation)
+              limits_per_record && owner_chain.nil? && connection.supports_window_functions? &&
+                !relation.distinct_value && relation.distinct_on_values.empty? &&
+                relation.group_values.empty? && !relation.lock_value
             end
 
             # A bare placeholder leaves the database no type to read. Where the
@@ -193,59 +249,87 @@ module ActiveRecord
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(inner.arel.ast), table.name)
               )
 
+              selects = [table[Arel.star]]
+              extracted = @key_columns.dup
+
+              # No column of a record says which owner it came back for, so read
+              # the key that does, and keep it out of the records.
               if chain&.attributes_owners?
-                return load_by_owner_pairs(relation, chain, owner_keys, join, owners, table, key_names)
+                names = key_names.each_index.map { |i| "__preload_owner_#{i}" }
+                key_names.each_with_index { |name, i| selects << owners[name].as(names[i]) }
+                extracted.concat(names)
               end
 
               # `Relation.create` leaves out the inheritance condition, which the
               # subquery applied and need not return a column for.
               lateral = Relation.create(model).from(owner_keys)
                                 .joins(join)
-                                .select(table[Arel.star])
+                                .select(*selects)
 
-              # Settings the records are built with, rather than queried by, are
-              # applied outside the SQL. `strict_loading` has three states.
-              lateral.readonly! if relation.readonly_value
-              lateral.skip_query_cache! if relation.skip_query_cache_value
-              lateral.skip_preloading! if relation.skip_preloading_value
-              lateral.preload!(*relation.preload_values) unless relation.preload_values.empty?
-              lateral.strict_loading!(relation.strict_loading_value) unless relation.strict_loading_value.nil?
+              lateral = carry_over(lateral, relation)
+              lateral.extract_columns!(extracted) unless extracted.empty?
+              lateral
+            end
+
+            # Number each owner's rows the way the scope orders them, in a
+            # subquery, and keep the ones its limit and offset pick.
+            def partition_by_row_number(relation)
+              model = relation.model
+              table = model.arel_table
+              number = table["__row_number"]
+              ast = relation.unscope(:limit, :offset).arel.ast
+
+              window = Arel::Nodes::Window.new
+              window.partitions = partitions_for(model, table)
+              window.orders = ast.orders
+              ast.cores.first.projections << window.row_number(number.name)
+
+              from = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), table.name)
+              outer = Relation.create(model).from(from).select(table[Arel.star])
+              offset = relation.offset_value
+              outer = outer.where(number.gt(offset)) if offset
+              outer = outer.where(number.lteq(offset.to_i + relation.limit_value)) if relation.limit_value
+
+              # The number says which rows to keep, not what the records are.
+              carry_over(outer, relation).extract_columns!(@key_columns + [number.name])
+            end
+
+            # The keys the owners are matched by. A type that compares through
+            # an expression groups by it, so that the keys the database reads
+            # as equal are one owner's.
+            def partitions_for(model, table)
+              Array(destination_key_name).map do |name|
+                attribute = table[name]
+                type = model.type_for_attribute(name)
+                next attribute unless Type::QueryPredicates.type?(type)
+
+                type.comparison_expression(attribute)
+              end
+            end
+
+            # Settings the records are built with, rather than queried by, are
+            # applied outside the SQL. `strict_loading` has three states.
+            def carry_over(outer, relation)
+              outer.readonly! if relation.readonly_value
+              outer.skip_query_cache! if relation.skip_query_cache_value
+              outer.skip_preloading! if relation.skip_preloading_value
+              outer.preload!(*relation.preload_values) unless relation.preload_values.empty?
+              outer.strict_loading!(relation.strict_loading_value) unless relation.strict_loading_value.nil?
 
               # The lock stays in the subquery, so the query around it has to say
               # what a locking query says: keep it out of the query cache, and
               # refuse it where writes are prevented.
               if relation.lock_value
-                if model.current_preventing_writes
+                if relation.model.current_preventing_writes
                   raise ActiveRecord::ReadOnlyError, "Lock query attempted while in readonly mode"
                 end
 
-                lateral.skip_query_cache!
+                outer.skip_query_cache!
               end
 
               orders = outer_orders(relation)
-              orders.empty? ? lateral : lateral.order(*orders)
-            end
-
-            # Read which owner each record comes back for, then the records
-            # themselves by the keys that names, under no limit of their own.
-            def load_by_owner_pairs(relation, chain, owner_keys, join, owners, table, key_names)
-              destination_names = Array(destination_key_name).map(&:to_s)
-
-              pairs = Relation.create(relation.model).from(owner_keys).joins(join)
-              orders = outer_orders(relation)
-              pairs = pairs.order(*orders) unless orders.empty?
-
-              rows = pairs.pluck(
-                *key_names.map { |name| owners[name] },
-                *destination_names.map { |name| table[name] }
-              )
-
-              size = key_names.size
-              chain.pairs = rows.map { |row| [row[0, size], row[size..]] }
-
-              keys = chain.pairs.map(&:last).uniq
-              keys = keys.map(&:first) unless destination_key_name.is_a?(Array)
-              apply_key_filter(keys).unscope(:limit, :offset)
+              outer.order!(*orders) unless orders.empty?
+              outer
             end
 
             # The join is unordered, so repeat the order outside, naming only
@@ -306,9 +390,14 @@ module ActiveRecord
             end
 
             def load_records
-              loader_query.load_records_for_keys(keys_to_load) do |record|
+              records = loader_query.load_records_for_keys(keys_to_load) do |record|
                 loaders.each { |l|  l.set_inverse(record) }
               end
+
+              if keys = loader_query.extracted_keys
+                loaders.each { |l| l.extracted_keys = keys }
+              end
+              records
             end
 
             def already_loaded_records
@@ -445,6 +534,7 @@ module ActiveRecord
           @limits_per_record = reflection.limits_per_record?
           @through_middle_records = false
           @owner_chain = nil
+          @extracted_keys = nil
           @run = false
         end
 
@@ -493,28 +583,23 @@ module ActiveRecord
           @preloaded_records
         end
 
-        # Each row of the pair query is one of an owner's records, in the order
-        # and the number the limit picked them, so place them as it read them.
-        def load_records_by_pair(raw_records)
-          records_by_key = {}
-          raw_records.each do |record|
-            records_by_key[Array(destination_key_value(record))] = record
-          end
+        # The key of each record, under the record, where the scope's `select`
+        # left it out and the query read it beside them.
+        attr_writer :extracted_keys
 
+        # Each row is one of an owner's records, in the order and the number the
+        # limit picked them, under the owner the query named for it.
+        def load_records_by_pair
           owners_by_key = @owner_chain.owners_by_key
           preloaded = []
 
-          @owner_chain.pairs.each do |owner_key, destination_key|
-            record = records_by_key[destination_key]
-            next unless record
-
+          @owner_chain.pairs.each do |owner_key, record|
             preloaded << record
             owners_by_key[owner_key]&.each do |owner|
               (@records_by_owner[owner] ||= []) << record
             end
           end
 
-          preloaded.uniq!(&:__id__)
           preloaded
         end
 
@@ -604,7 +689,7 @@ module ActiveRecord
           raw_records ||= loader_query.records_for([self])
 
           if @owner_chain&.pairs
-            return @preloaded_records = load_records_by_pair(raw_records)
+            return @preloaded_records = load_records_by_pair
           end
           @preloaded_records = raw_records.select do |record|
             assignments = false
@@ -668,11 +753,30 @@ module ActiveRecord
 
           # Loaded records can be subclasses of klass with their own aliases.
           def destination_key_value(record)
+            if @extracted_keys && (values = @extracted_keys[record])
+              return extracted_key_value(values)
+            end
+
             if record.class.equal?(klass)
               association_route._destination_key._value_of(record, match_normalizers.last)
             else
               association_route.destination_key.value_of(record, match_normalizers.last)
             end
+          end
+
+          # The key as the record would have read it, had the `select` kept it.
+          def extracted_key_value(values)
+            normalizers = match_normalizers.last
+            values = values.each_with_index.map do |value, index|
+              value = key_types[index].deserialize(value)
+              normalizer = normalizers && normalizers[index]
+              normalizer ? normalizer.call(value) : value
+            end
+            values.size == 1 ? values.first : values
+          end
+
+          def key_types
+            @key_types ||= Array(destination_key_name).map { |name| klass.type_for_attribute(name) }
           end
 
           def match_normalizers

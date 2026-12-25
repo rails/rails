@@ -836,7 +836,7 @@ module ActiveRecord
       #
       # Declare the association with <tt>limits_per_record: true</tt> to apply such a
       # <tt>:limit</tt> (or <tt>:offset</tt>) to each record's own associated objects
-      # instead, which takes a database that supports a +LATERAL+ subquery.
+      # instead.
       #
       # Eager loading is supported with polymorphic associations.
       #
@@ -1429,14 +1429,17 @@ module ActiveRecord
         #   record's own associated records from across the whole chain.
         #
         #   This takes running the scope once per record, which +preload+ and +eager_load+ do with a +LATERAL+
-        #   subquery the scope goes into whole, on a database that has one (PostgreSQL, MySQL 8.0.14+). Where
-        #   there is no such subquery, or the <tt>limit</tt> belongs to a link of a <tt>has_many :through</tt>
-        #   chain or to the association read as its source rather than to the association itself, it goes on
-        #   being ignored, and the log says so once.
+        #   subquery the scope goes into whole, on a database that has one (PostgreSQL, MySQL 8.0.14+), and
+        #   elsewhere by numbering each record's own associated records with a window function. A
+        #   <tt>has_many :through</tt> chain reaches its owner through the records in between, so there it
+        #   takes a +LATERAL+ subquery. Where the <tt>limit</tt> cannot be applied per record, or it belongs
+        #   to a link of such a chain or to the association read as its source rather than to the association
+        #   itself, it goes on being ignored, and the log says so once.
         #
         #   A join reads every column of the table it stands in for, and leaves a <tt>select</tt> of the scope's
-        #   own behind. A subquery in its place projects what that <tt>select</tt> named instead, so a scope
-        #   that leaves out a column the query reads cannot be read back from one.
+        #   own behind, as does a subquery in its place where that <tt>select</tt> names columns and nothing
+        #   else. One that names an expression stays in the subquery, where the scope's own <tt>ORDER BY</tt>
+        #   reads the name it gives, which takes a +LATERAL+ subquery.
         # [+:ensuring_owner_was+]
         #   Specifies an instance method to be called on the owner. The method must return true in order for the
         #   associated records to be deleted in a background job.

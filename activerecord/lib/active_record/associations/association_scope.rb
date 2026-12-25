@@ -144,8 +144,12 @@ module ActiveRecord
                 # DISTINCT ON would pick from the joined rows.
                 raise ArgumentError, "Cannot load the association '#{chain_head.name}' through '#{reflection.name}', its scope uses distinct_on. Use preload instead."
               elsif !item.references_values.empty? || references_other_tables?(item)
-                item.joins_values = item.joins_values.reject { |join| redundant_join?(item, chain, join) }
+                rerooted = []
+                item.joins_values = item.joins_values.filter_map do |join|
+                  without_redundant_joins(reflection, item.model, chain, join, rerooted)
+                end
                 scope.merge! item.only(:joins, :left_outer_joins)
+                scope.joins!(*rerooted) unless rerooted.empty?
 
                 associations = item.eager_load_values | item.includes_values
 
@@ -218,16 +222,60 @@ module ActiveRecord
           item.where_clause.references_other_tables?(item.table)
         end
 
-        def redundant_join?(item, chain, join)
+        # The `joins` value without the joins the chain already makes, or `nil`
+        # when it names none but those. `joins` flattens arrays, so a name is
+        # given on its own or as a `Hash` key; the names nested under a key are
+        # on another class.
+        def without_redundant_joins(scope_reflection, model, chain, join, rerooted)
+          case join
+          when Symbol
+            join unless redundant_join?(scope_reflection, model, chain, join)
+          when Hash
+            kept = join.reject do |name, nested|
+              drop_join?(scope_reflection, model, chain, name, nested, rerooted)
+            end
+            kept unless kept.empty?
+          else
+            join
+          end
+        end
+
+        # Whether a `Hash` entry of a `joins` value goes away with the join its
+        # name makes. The joins nested under the name read the class the name
+        # joins, so they only stay when there is a table left to hang them on.
+        def drop_join?(scope_reflection, model, chain, name, nested, rerooted)
+          return false unless redundant_join?(scope_reflection, model, chain, name)
+          return true if nested.nil? || (nested.respond_to?(:empty?) && nested.empty?)
+
+          # The chain reads that very class as the `FROM` table when the name is
+          # its source reflection, so the nested joins are moved there, where
+          # they match the same rows they matched off the join being dropped.
+          source_reflection = chain.first.source_reflection
+          return false unless source_reflection == model._reflect_on_association(name)
+
+          # The nested joins are named on the class the source reflection joins,
+          # so the chain has to read that class there, or one of its subclasses.
+          return false if source_reflection.polymorphic? || !(chain.first.klass <= source_reflection.klass)
+
+          rerooted.concat(Array.wrap(nested))
+          true
+        end
+
+        def redundant_join?(scope_reflection, model, chain, join)
           return false unless join.is_a?(Symbol)
 
-          reflection = item.model._reflect_on_association(join)
+          reflection = model._reflect_on_association(join)
 
           # Dropping a collection join would change how many rows the query
           # returns, so only singular ones are considered redundant here.
           return false unless reflection && !reflection.collection? && !reflection.through_reflection?
 
-          chain.drop(1).any? { |chain_reflection| chain_reflection == reflection }
+          return true if chain.drop(1).any? { |chain_reflection| chain_reflection == reflection }
+
+          # The chain reads the source reflection's table as the `FROM` table, and
+          # the scope's conditions are qualified with the table name, so they are
+          # applied to it and the scope's own join of it reads the same row.
+          scope_reflection.equal?(chain[1]) && chain.first.source_reflection == reflection
         end
 
         def eval_scope(reflection, scope, owner)
