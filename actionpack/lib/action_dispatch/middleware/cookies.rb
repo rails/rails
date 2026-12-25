@@ -235,6 +235,8 @@ module ActionDispatch
       #
       #     cookies.permanent.signed[:remember_me] = current_user.id
       #     # => Set-Cookie: remember_me=BAhU--848956038e692d7046deab32b7131856ab20e14e; path=/; expires=Sun, 16-Dec-2029 03:24:16 GMT
+      #
+      #: () -> ActionDispatch::Cookies::PermanentCookieJar
       def permanent
         @permanent ||= PermanentCookieJar.new(self)
       end
@@ -254,6 +256,8 @@ module ActionDispatch
       #     # => Set-Cookie: discount=BAhpMg==--2c1c6906c90a3bc4fd54a51ffb41dffa4bf6b5f7; path=/
       #
       #     cookies.signed[:discount] # => 45
+      #
+      #: () -> ActionDispatch::Cookies::SignedKeyRotatingCookieJar
       def signed
         @signed ||= SignedKeyRotatingCookieJar.new(self)
       end
@@ -275,6 +279,8 @@ module ActionDispatch
       #     # => Set-Cookie: discount=DIQ7fw==--K3n//8vvnSbGq9dA--7Xh91HfLpwzbj1czhBiwOg==; path=/
       #
       #     cookies.encrypted[:discount] # => 45
+      #
+      #: () -> ActionDispatch::Cookies::EncryptedKeyRotatingCookieJar
       def encrypted
         @encrypted ||= EncryptedKeyRotatingCookieJar.new(self)
       end
@@ -282,6 +288,8 @@ module ActionDispatch
       # Returns the `signed` or `encrypted` jar, preferring `encrypted` if
       # `secret_key_base` is set. Used by ActionDispatch::Session::CookieStore to
       # avoid the need to introduce new cookie stores.
+      #
+      #: () -> (ActionDispatch::Cookies::SignedKeyRotatingCookieJar | ActionDispatch::Cookies::EncryptedKeyRotatingCookieJar)
       def signed_or_encrypted
         @signed_or_encrypted ||=
           if request.secret_key_base.present?

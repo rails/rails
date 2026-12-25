@@ -80,6 +80,8 @@ class String
   # ```
   #
   # See ActiveSupport::Inflector.constantize.
+  #
+  #: () -> top
   def constantize
     ActiveSupport::Inflector.constantize(self)
   end
@@ -95,6 +97,8 @@ class String
   # ```
   #
   # See ActiveSupport::Inflector.safe_constantize.
+  #
+  #: () -> top
   def safe_constantize
     ActiveSupport::Inflector.safe_constantize(self)
   end

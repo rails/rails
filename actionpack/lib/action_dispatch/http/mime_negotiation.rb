@@ -39,13 +39,17 @@ module ActionDispatch
         get_header "CONTENT_TYPE"
       end
 
-      # Returns the accepted MIME type for the request.
+      # Returns the MIME types in the `Accept` header, in order of preference.
+      # If the header is missing or blank, returns an array with the MIME type of
+      # the request's `Content-Type`, or an empty array if there is none.
+      #
+      #: () -> Array[Mime::Type]
       def accepts
         fetch_header("action_dispatch.request.accepts") do |k|
           header = get_header("HTTP_ACCEPT").to_s.strip
 
           v = if header.empty?
-            [content_mime_type]
+            Array(content_mime_type)
           else
             Mime::Type.parse(header)
           end

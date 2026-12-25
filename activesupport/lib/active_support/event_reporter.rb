@@ -645,6 +645,8 @@ module ActiveSupport
     end
 
     # Returns the current context data.
+    #
+    #: () -> Hash[Symbol, top]
     def context
       context_store.context
     end

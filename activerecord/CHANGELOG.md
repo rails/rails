@@ -1,3 +1,32 @@
+*   Fix the connection pool reaper skipping activated pools that have no
+    connections.
+
+    A pool with `min_connections` set that was activated but empty, such as
+    right after calling `ActiveRecord::Base.connection_pool.activate`, was not
+    filled in the background until something checked out a connection.
+
+    An error raised while creating those connections is now reported to
+    `Rails.error` instead of stopping the maintenance of every pool.
+
+    *Rafael Mendonça França*
+
+*   Don't decrement the counter cache of a record removed from a
+    `has_many :through` association when no join record was deleted.
+
+    ```ruby
+    author = Author.new
+    author.categories << category
+    author.categories = [] # used to decrement category.categorizations_count
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `has_many :through` copying array `where` values from the through scope into new join records.
+
+    Fixes #50645.
+
+    *Bindles*
+
 *   Fix `limit` and `offset` with an eager loaded collection on models with a
     composite primary key.
 

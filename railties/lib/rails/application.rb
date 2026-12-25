@@ -411,6 +411,8 @@ module Rails
     #
     # Set via config.revision (string), ENV["REVISION"], or REVISION file.
     # Always either a String or +nil+.
+    #
+    #: () -> String?
     def revision
       unless @revision_initialized
         @revision = begin

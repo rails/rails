@@ -14,6 +14,8 @@ class Object
   # object.instance_variable_defined?(:@a) # => false
   # dup.instance_variable_defined?(:@a)    # => true
   # ```
+  #
+  #: () -> self
   def deep_dup
     duplicable? ? dup : self
   end
@@ -73,6 +75,8 @@ class Module
   # klass = Class.new
   # klass.deep_dup == klass # => false
   # ```
+  #
+  #: () -> self
   def deep_dup
     if name.nil?
       super

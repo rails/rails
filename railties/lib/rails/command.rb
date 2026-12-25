@@ -103,6 +103,8 @@ module Rails
       end
 
       # Returns the root of the \Rails engine or app running the command.
+      #
+      #: () -> Pathname?
       def root
         if defined?(ENGINE_ROOT)
           Pathname.new(ENGINE_ROOT)

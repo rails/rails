@@ -5,6 +5,8 @@ require "cgi/util" if RUBY_VERSION < "3.5"
 
 class Object
   # Alias of `to_s`.
+  #
+  #: () -> String
   def to_param
     to_s
   end

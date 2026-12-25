@@ -48,6 +48,8 @@ module ActionMailer
     end
 
     # Returns the resulting Mail::Message
+    #
+    #: () -> (Mail::Message | ActionMailer::Base::NullMail)
     def message
       __getobj__
     end
