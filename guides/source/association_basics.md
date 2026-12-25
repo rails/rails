@@ -2802,6 +2802,11 @@ end
 Author.preload(:top_posts) # each author gets their own three posts
 ```
 
+Set `ActiveRecord::Base.limits_per_record_by_default` to apply it to every
+association whose scope has a `limit` or an `offset`, or set it on one model to
+apply it to the associations that model declares. An association leaves itself
+out of that with `limits_per_record: false`.
+
 A `has_many :through` association takes the option too, where the `limit` picks
 each record's own associated records from across the whole chain:
 
