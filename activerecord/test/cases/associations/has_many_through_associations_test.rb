@@ -1348,6 +1348,197 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_includes author.comments, comment
   end
 
+  def test_through_association_includes_records_built_through_unpersisted_parent
+    person = Person.new
+    job = person.references.build.build_job
+
+    author = Author.new
+    comment = author.posts.build.comments.build
+
+    assert_no_queries do
+      assert_equal [job], person.jobs
+      assert_equal [comment], author.comments
+      assert_equal comment, author.comments.first
+      assert_equal 1, author.comments.size
+      assert_not_empty author.comments
+      assert_includes author.comments, comment
+    end
+  end
+
+  def test_has_many_through_reads_persisted_target_through_new_record
+    person = people(:michael)
+    post = Post.new(title: "t", body: "b")
+    post.readers.build(person: person)
+
+    assert_equal [person], post.people
+    assert_includes post.people, person
+    assert_equal [person.id], post.person_ids
+  end
+
+  def test_has_many_through_loads_source_records_of_new_records_in_one_query
+    people = [people(:michael), people(:david), people(:susan)]
+    post = Post.new
+    people.each { |person| post.readers.build(person_id: person.id) }
+
+    assert_queries_count(1) { assert_equal people, post.people.to_a }
+    assert_no_queries { assert_equal people, post.people.to_a }
+  end
+
+  def test_has_many_through_loads_only_missing_source_records_of_new_records
+    changed = Reader.new(person: people(:michael))
+    changed.person_id = people(:david).id
+    built = Person.new
+    post = Post.new
+    post.readers << changed
+    post.readers.build(person: built)
+    2.times { post.readers.build(person_id: people(:susan).id) }
+    post.readers.build(person_id: people(:michael).id)
+
+    assert_equal [people(:david), built, people(:susan), people(:susan), people(:michael)], post.people.to_a
+    assert_same built, post.people.second
+  end
+
+  def test_has_many_through_loads_polymorphic_source_records_of_new_records_in_one_query
+    posts = [posts(:welcome), posts(:thinking)]
+    tag = Tag.new
+    posts.each { |post| tag.taggings.build(taggable_id: post.id, taggable_type: "Post") }
+
+    assert_queries_count(1) { assert_equal posts, tag.tagged_posts.to_a }
+  end
+
+  def test_has_many_through_does_not_load_source_records_of_strict_loading_new_records
+    post = Post.new
+    [people(:michael), people(:david)].each do |person|
+      post.readers.build(person_id: person.id).strict_loading!
+    end
+
+    assert_raises(ActiveRecord::StrictLoadingViolationError) { post.people.to_a }
+  end
+
+  def test_has_many_through_counts_target_through_new_records_before_it_is_read
+    person = people(:michael)
+    build_post = -> { Post.new.tap { |post| post.readers.build(person: person) } }
+
+    assert_equal 1, build_post.call.people.size
+    assert_not_empty build_post.call.people
+    assert_includes build_post.call.people, person
+    assert_equal [person.id], build_post.call.person_ids
+  end
+
+  def test_has_many_through_reads_records_built_after_it_was_read
+    post = Post.new
+    assert_empty post.people.to_a
+
+    person = post.readers.build.build_person
+    assert_equal [person], post.people
+  end
+
+  def test_has_many_through_does_not_repeat_added_records_in_memory
+    post = Post.new
+    built = post.readers.build.build_person
+    added = Person.new
+    post.people << added
+
+    assert_equal [added, built], post.people
+  end
+
+  def test_nested_has_many_through_reads_target_through_new_records
+    author = Author.new
+    tag = author.posts.build.taggings.build.build_tag
+
+    assert_equal [tag], author.tags
+    assert_equal [tag], author.tagging_tags
+  end
+
+  def test_has_many_through_does_not_read_target_through_new_records_when_scoped
+    author = Author.new
+    author.posts.build.comments.build
+
+    assert_empty author.ordered_uniq_comments.to_a
+  end
+
+  def test_has_many_through_reads_only_records_of_the_source_type_through_new_records
+    tag = Tag.new
+    post = Post.new
+    tag.taggings.build(taggable: post)
+    tag.taggings.build(taggable: Author.new)
+
+    assert_equal [post], tag.tagged_posts
+  end
+
+  def test_has_many_through_read_through_new_records_is_saved_once_with_owner
+    person = people(:michael)
+    post = Post.new(title: "t", body: "b")
+    post.readers.build(person: person)
+    assert_equal [person], post.people
+
+    added = people(:david)
+    post.people << added
+
+    assert_difference -> { Reader.count }, 2 do
+      post.save!
+    end
+    assert_equal [person, added].sort_by(&:id), post.reload.people.sort_by(&:id)
+  end
+
+  def test_has_many_through_has_many_read_through_new_records_is_saved_with_owner
+    author = Author.new(name: "a")
+    comment = author.posts.build(title: "t", body: "b").comments.build(body: "c")
+    assert_equal [comment], author.comments
+
+    assert_difference -> { Comment.count }, 1 do
+      author.save!
+    end
+    assert_equal [comment], author.comments
+  end
+
+  def test_has_many_through_replace_keeps_records_read_through_new_records
+    person = people(:michael)
+    post = Post.new(title: "t", body: "b")
+    post.readers.build(person: person)
+
+    post.people = [person]
+
+    assert_equal [person], post.people
+    assert_difference -> { Reader.count }, 1 do
+      post.save!
+    end
+  end
+
+  def test_has_many_through_replace_removes_records_read_through_new_records
+    post = Post.new(title: "t", body: "b")
+    post.readers.build(person: people(:michael))
+    post.readers.build(person: Person.new(first_name: "New"))
+
+    post.people = [people(:david)]
+
+    assert_equal [people(:david)], post.people
+    assert_equal [people(:david)], post.readers.map(&:person)
+  end
+
+  [:destroy_all, :delete_all, :clear].each do |method|
+    define_method("test_has_many_through_#{method}_removes_records_read_through_new_records") do
+      person = people(:michael)
+      post = Post.new(title: "t", body: "b")
+      post.readers.build(person: person)
+
+      assert_no_difference -> { Person.count } do
+        post.people.public_send(method)
+      end
+
+      assert_empty post.people
+      assert_empty post.readers
+    end
+  end
+
+  def test_nested_has_many_through_replace_raises_for_records_read_through_new_records
+    author = Author.new
+    tag = author.posts.build.taggings.build.build_tag
+
+    assert_raises(ActiveRecord::HasManyThroughNestedAssociationsAreReadonly) { author.tags = [] }
+    assert_equal [tag], author.tags
+  end
+
   def test_through_association_readonly_should_be_false
     assert_false people(:michael).posts.first.readonly?
     assert_false people(:michael).posts.to_a.first.readonly?
