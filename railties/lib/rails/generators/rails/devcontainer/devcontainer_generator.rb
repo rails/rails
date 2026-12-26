@@ -32,6 +32,9 @@ module Rails
       class_option :kamal, type: :boolean, default: true,
                     desc: "Include configuration for Kamal"
 
+      class_option :bootsnap, type: :boolean, default: true,
+                    desc: "Include configuration for Bootsnap"
+
       class_option :skip_solid, type: :boolean, default: nil,
                     desc: "Skip Solid Cache, Queue, and Cable setup"
 
@@ -39,6 +42,7 @@ module Rails
 
       def create_devcontainer
         empty_directory ".devcontainer"
+        empty_directory "tmp/cache" if options[:bootsnap] && behavior == :invoke
 
         template "devcontainer/devcontainer.json", ".devcontainer/devcontainer.json"
         template "devcontainer/Dockerfile", ".devcontainer/Dockerfile"
@@ -95,6 +99,7 @@ module Rails
           @container_env["REDIS_URL"] = "redis://redis:6379/1" if options[:redis]
           @container_env["KAMAL_REGISTRY_PASSWORD"] = "$KAMAL_REGISTRY_PASSWORD" if options[:kamal]
           @container_env["DB_HOST"] = database.name if database.service
+          @container_env["RAILS_DEVCONTAINER_CACHE_MOUNT"] = "1" if options[:bootsnap]
 
           @container_env
         end
@@ -132,6 +137,7 @@ module Rails
           @mounts = []
 
           @mounts << local_rails_mount if options[:dev]
+          @mounts << tmp_cache_mount if options[:bootsnap]
 
           @mounts
         end
@@ -162,6 +168,25 @@ module Rails
             source: Rails::Generators::RAILS_DEV_PATH,
             target: Rails::Generators::RAILS_DEV_PATH
           }
+        end
+
+        # Bootsnap reads its cache at every boot, and the application's folder is slow to read when Docker Desktop
+        # shares it from Windows. `devcontainerId` is different for each folder on the host.
+        def tmp_cache_mount
+          {
+            type: "volume",
+            source: "${devcontainerId}-tmp-cache",
+            target: "${containerWorkspaceFolder}/tmp/cache"
+          }
+        end
+
+        def post_create_command
+          setup = "bin/setup --skip-server"
+          return setup unless options[:bootsnap]
+
+          # Dev Containers may reuse a Compose service without its cache volume override.
+          chown = 'sudo chown -R "$(id -u):$(id -g)" tmp/cache'
+          %(if [ "$RAILS_DEVCONTAINER_CACHE_MOUNT" = 1 ] && mountpoint -q --nofollow tmp/cache; then #{chown}; fi && #{setup})
         end
 
         def system_test_configuration

@@ -1,3 +1,12 @@
+*   Keep Bootsnap's cache in a volume in dev containers.
+
+    `rails new --devcontainer` and `bin/rails devcontainer` now mount a volume at
+    the application's `tmp/cache` when it uses Bootsnap. The application's folder
+    is slow to read when Docker Desktop shares it from Windows, and every boot
+    reads more than a thousand files from the cache.
+
+    *Marcello Costagliola*
+
 *   Add `--package-manager` option to `rails new`.
 
     Choose Yarn (the default), npm, or pnpm for new applications that use Node.js

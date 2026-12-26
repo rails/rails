@@ -293,6 +293,7 @@ module Rails
         database: options[:database],
         redis: options[:skip_solid] && !(options[:skip_action_cable] && options[:skip_active_job]),
         kamal: !options[:skip_kamal],
+        bootsnap: depend_on_bootsnap?,
         system_test: depends_on_system_test?,
         active_storage: !options[:skip_active_storage],
         dev: options[:dev],

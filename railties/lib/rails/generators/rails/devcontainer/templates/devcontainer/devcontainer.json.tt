@@ -33,5 +33,5 @@
 <%- end -%>
 
   // Use 'postCreateCommand' to run commands after the container is created.
-  "postCreateCommand": "bin/setup --skip-server"
+  "postCreateCommand": <%= post_create_command.to_json %>
 }

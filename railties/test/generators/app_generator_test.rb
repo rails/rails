@@ -1941,6 +1941,23 @@ class AppGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_devcontainer_bootsnap
+    skip "bootsnap not included on JRuby" if defined?(JRUBY_VERSION)
+    run_generator [destination_root, "--devcontainer", "--no-skip-bootsnap"]
+
+    assert_devcontainer_json_file do |devcontainer_json|
+      assert_equal "${containerWorkspaceFolder}/tmp/cache", devcontainer_json["mounts"].sole["target"]
+    end
+  end
+
+  def test_devcontainer_skip_bootsnap
+    run_generator [destination_root, "--devcontainer", "--skip-bootsnap"]
+
+    assert_devcontainer_json_file do |devcontainer_json|
+      assert_nil devcontainer_json["mounts"]
+    end
+  end
+
   def test_devcontainer_include_redis_skipping_solid
     run_generator [destination_root, "--devcontainer", "--name=my-app", "--skip-solid"]
 
