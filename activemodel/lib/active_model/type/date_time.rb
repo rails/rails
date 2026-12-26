@@ -65,7 +65,7 @@ module ActiveModel
           return apply_seconds_precision(value) unless value.is_a?(::String)
           return if value.empty?
 
-          fast_string_to_time(value) || fallback_string_to_time(value)
+          apply_seconds_precision(fast_string_to_time(value) || fallback_string_to_time(value))
         end
 
         # '0.123456' -> 123456
