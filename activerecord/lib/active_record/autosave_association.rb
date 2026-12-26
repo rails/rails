@@ -300,12 +300,19 @@ module ActiveRecord
     #
     #: () -> bool
     def changed_for_autosave?
-      new_record? || has_changes_to_save? || marked_for_destruction? || nested_records_changed_for_autosave?
+      !autosaving? && (new_record? || has_changes_to_save? || marked_for_destruction? || nested_records_changed_for_autosave?)
+    end
+
+    # Returns whether this record is currently running autosave validations or
+    # callbacks for one of its associations.
+    def autosaving?
+      @_autosaving_depth.to_i > 0
     end
 
     def initialize_dup(other) # :nodoc:
       super
       @_already_called = nil
+      @_autosaving_depth = 0
     end
 
     def validating_belongs_to_for?(association)
@@ -322,6 +329,7 @@ module ActiveRecord
       def init_internals
         super
         @_already_called = nil
+        @_autosaving_depth = 0
       end
 
       def _call_non_cyclic(name, association_name, method)
@@ -333,8 +341,10 @@ module ActiveRecord
 
         begin
           @_already_called[name] = true
+          @_autosaving_depth = @_autosaving_depth.to_i + 1
           send(method, reflection)
         ensure
+          @_autosaving_depth -= 1
           @_already_called[name] = false
         end
       end
@@ -418,7 +428,7 @@ module ActiveRecord
       def association_valid?(reflection, association, record)
         # The validation callback stays when the association is redeclared with `validate: false`.
         return true unless reflection.validate?
-        return true if record.destroyed? || (association.options[:autosave] && record.marked_for_destruction?)
+        return true if record.destroyed? || record.autosaving? || (association.options[:autosave] && record.marked_for_destruction?)
 
         context = validation_context if custom_validation_context?
         return true if record.valid?(context)
