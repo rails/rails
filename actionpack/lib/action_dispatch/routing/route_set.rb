@@ -86,16 +86,15 @@ module ActionDispatch
 
         #: (Symbol) -> bool
         def route_defined?(name)
-          key = name.to_sym
-          @path_helpers.include?(key) || @url_helpers.include?(key)
+          helper_name?(name.to_sym)
+        end
+
+        def helper_name?(name) # :nodoc:
+          @path_helpers.include?(name) || @url_helpers.include?(name)
         end
 
         def helper_names
           @path_helpers.map(&:to_s) + @url_helpers.map(&:to_s)
-        end
-
-        def helper_name_symbols # :nodoc:
-          @path_helpers.to_a + @url_helpers.to_a
         end
 
         def clear!

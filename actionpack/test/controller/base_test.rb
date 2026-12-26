@@ -320,6 +320,43 @@ class UrlOptionsTest < ActionController::TestCase
       assert_not_includes @controller.class.action_methods, "account_overview_path"
     end
   end
+
+  def test_action_methods_of_controllers_including_url_helpers
+    routes = ActionDispatch::Routing::RouteSet.new
+    routes.draw do
+      resources :posts
+      direct(:homepage) { "https://rubyonrails.org" }
+    end
+    concern = Module.new do
+      def from_concern; end
+      def url_options; super; end
+    end
+
+    base = Class.new(AbstractController::Base) do
+      abstract!
+      include AbstractController::Callbacks
+      include AbstractController::UrlFor
+      extend AbstractController::Railties::RoutesHelpers.with(routes)
+    end
+    parent = Class.new(base) do
+      include concern
+      before_action :noop
+
+      def index; end
+      def hidden_in_child; end
+      def posts_path; end
+      def controller_path; super; end
+
+      private def noop; end
+    end
+    child = Class.new(parent) do
+      def show; end
+      private :hidden_in_child
+    end
+
+    assert_equal Set.new(["index", "hidden_in_child", "from_concern", "controller_path"]), parent.action_methods
+    assert_equal Set.new(["index", "show", "from_concern", "controller_path"]), child.action_methods
+  end
 end
 
 class UrlOptionsMemoizationTest < ActionController::TestCase
