@@ -1159,9 +1159,14 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
       foreign_key: :author_id, limits_per_record: true
     has_one :batch_latest_post, -> { order(id: :desc).limit(1) }, class_name: "Post",
       foreign_key: :author_id
+    has_one :newest_post, -> { order(id: :desc) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_one :any_post, class_name: "Post", foreign_key: :author_id, limits_per_record: true
     has_one :first_post, -> { order(:id) }, class_name: "Post", foreign_key: :author_id
     has_one :latest_comment, -> { order(id: :desc).limit(1) }, through: :first_post,
       source: :comments, limits_per_record: true
+    belongs_to :ordered_address, -> { order(:id) }, class_name: "AuthorAddress",
+      foreign_key: :author_address_id
 
     def self.name
       "SingularAuthor"
@@ -1175,6 +1180,20 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
 
     assert_operator authors.size, :>, 1
     assert_equal 1, authors.count(&:batch_latest_post)
+  end
+
+  # One with no order picks none of its owner's records in particular, so it
+  # is joined the way it was rather than read by a subquery.
+  def test_an_association_without_an_order_is_joined_as_before
+    assert_no_match(/ROW_NUMBER|LATERAL/, SingularAuthor.eager_load(:any_post).to_sql)
+  end
+
+  # A `belongs_to` matches a key, so an order picks nothing a limit could
+  # keep: it is joined the way it was too.
+  def test_a_belongs_to_with_an_order_is_joined_as_before
+    ActiveRecord::Base.with(limits_per_record_by_default: true) do
+      assert_no_match(/ROW_NUMBER|LATERAL/, SingularAuthor.eager_load(:ordered_address).to_sql)
+    end
   end
 
   connection = ActiveRecord::Base.lease_connection
@@ -1196,6 +1215,16 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
 
     def test_eager_load_keeps_the_record_the_offset_leaves_for_each_owner
       assert_limits_per_record :eager_load, :second_latest_post
+    end
+
+    # A `has_one` reads one of the records its scope orders, which is a limit
+    # of one: the join applies it rather than taking the row it reads first.
+    def test_preload_keeps_the_record_the_order_picks_for_each_owner
+      assert_limits_per_record :preload, :newest_post
+    end
+
+    def test_eager_load_keeps_the_record_the_order_picks_for_each_owner
+      assert_limits_per_record :eager_load, :newest_post
     end
 
     # The record in between is loaded on its own, but the chain the query joins

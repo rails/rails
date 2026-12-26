@@ -66,6 +66,10 @@ module ActiveRecord
               scope = reflection.join_scope(scope_table, foreign_table, foreign_klass)
             end
 
+            # A `has_one` reads one of the records its scope orders, which the
+            # subquery picks with a `LIMIT` of its own.
+            scope.limit!(1) if partition && !scope.limit_value && !scope.offset_value
+
             unless scope.references_values.empty?
               associations = scope.eager_load_values | scope.includes_values
 
@@ -271,7 +275,7 @@ module ActiveRecord
           # drops its `LIMIT` as before.
           def partition_join(scope, alias_tracker)
             return unless reflection.limits_per_record?
-            return unless scope.limit_value || scope.offset_value
+            return unless scope.limit_value || scope.offset_value || picks_one_record?(scope)
 
             # A query of ours that opted out: the limit is applied where the
             # records it picks for are loaded.
@@ -292,6 +296,11 @@ module ActiveRecord
               "#{base_klass.with_connection(&:adapter_name)} has no LATERAL subquery to apply it with"
             )
             nil
+          end
+
+          # A `belongs_to` matches a key, so an order picks nothing there.
+          def picks_one_record?(scope)
+            reflection.has_one? && !reflection.through_reflection? && scope.order_values.any?
           end
 
           # Numbering takes a window function, and a join reads every column of
