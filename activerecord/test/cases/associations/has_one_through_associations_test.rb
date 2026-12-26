@@ -633,6 +633,41 @@ class HasOneThroughAssociationsTest < ActiveRecord::TestCase
     assert_predicate club, :persisted?
     assert_equal club, member.reload.club
   end
+
+  class ThroughScopeAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_one :through_scope_post, class_name: "HasOneThroughAssociationsTest::ThroughScopePost", foreign_key: :author_id
+    has_one :through_scope_comment, through: :through_scope_post, source: :matching_comment
+  end
+
+  class ThroughScopePost < ActiveRecord::Base
+    self.table_name = "posts"
+
+    belongs_to :through_scope_author, class_name: "HasOneThroughAssociationsTest::ThroughScopeAuthor", foreign_key: :author_id, optional: true
+    has_one :matching_comment, ->(post) { where(body: post.title) }, class_name: "HasOneThroughAssociationsTest::ThroughScopeComment", foreign_key: :post_id
+  end
+
+  class ThroughScopeComment < ActiveRecord::Base
+    self.table_name = "comments"
+
+    belongs_to :through_scope_post, class_name: "HasOneThroughAssociationsTest::ThroughScopePost", foreign_key: :post_id, optional: true
+  end
+
+  def test_has_one_through_evaluates_source_scope_with_the_through_record
+    author = ThroughScopeAuthor.create!(name: "Scoped")
+    post = ThroughScopePost.create!(through_scope_author: author, title: "hello", body: "post body")
+    matching = ThroughScopeComment.create!(post_id: post.id, body: "hello")
+    ThroughScopeComment.create!(post_id: post.id, body: "other")
+
+    assert_equal matching, author.through_scope_comment
+  end
+
+  def test_has_one_through_without_through_record_evaluates_no_source_scope
+    author = ThroughScopeAuthor.create!(name: "Scoped")
+
+    assert_nil author.through_scope_comment
+  end
 end
 
 class DeprecatedHasOneThroughAssociationsTest < ActiveRecord::TestCase

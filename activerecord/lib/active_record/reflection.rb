@@ -1584,7 +1584,13 @@ module ActiveRecord
       end
 
       def constraints
-        scope_chain = source_reflection.constraints
+        scope_chain = source_reflection.constraints.map do |scope_chain_item|
+          if scope_chain_item.arity == 0 || through_reflection.collection?
+            scope_chain_item
+          else
+            through_owner_scope(scope_chain_item)
+          end
+        end
         scope_chain << scope if scope
         scope_chain
       end
@@ -1619,6 +1625,20 @@ module ActiveRecord
             through_reflection.add_as_polymorphic_through self, a
           else
             through_reflection.add_as_through a
+          end
+        end
+
+        # The source association belongs to the through record, so an instance
+        # dependent scope on it is evaluated with the through record as the
+        # owner, the same record it would receive when the source association
+        # is loaded directly. A collection has no single through record to
+        # pass, so those scopes keep being evaluated with the original owner.
+        def through_owner_scope(scope_chain_item)
+          through_name = through_reflection.name
+          lambda do |owner|
+            if through_record = owner.association(through_name).reader
+              instance_exec(through_record, &scope_chain_item)
+            end
           end
         end
 

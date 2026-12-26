@@ -443,6 +443,12 @@
 
     *Tobias Egli*
 
+*   Fix `has_one :through` evaluating an instance-dependent source scope with the wrong record.
+
+    Fixes #17887.
+
+    *Bindles*
+
 *   Fix the first query after a column is added or removed raising with `mysql2`
     prepared statements.
 
