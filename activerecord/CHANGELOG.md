@@ -1,3 +1,8 @@
+*   Fix `remove_foreign_key` and `remove_check_constraint` on MySQL and MariaDB
+    when the constraint name needs quoting, such as `order-fk`.
+
+    *Yasuo Honda*
+
 *   Fix `has_many :through` with `disable_joins: true` ignoring the polymorphic
     type condition of an `as:` association in the chain.
 
