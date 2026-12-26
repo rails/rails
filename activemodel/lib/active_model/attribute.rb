@@ -43,6 +43,10 @@ module ActiveModel
       type.freezable?
     end
 
+    def callable_default? # :nodoc:
+      false
+    end
+
     def freeze
       value.freeze
       super
