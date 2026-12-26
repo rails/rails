@@ -83,9 +83,10 @@ module ActiveRecord
         def main_operation(connection_pool: nil, &block)
           operation = ActiveSupport::Ractors.shareable_proc(self: Proxy, &block)
           deadline = ActiveSupport::Ractors.make_shareable(ActiveSupport.deadline, copy: true)
-          outcome = ActiveSupport::Ractors.on_main do
+          request = ActiveSupport::Ractors.shareable_proc do
             Proxy.capture_transport_errors { ActiveSupport.with_deadline(deadline, &operation) }
           end
+          outcome = ActiveSupport::Ractors.main? ? request.call : Dispatcher.run(request)
           raise outcome.exception(connection_pool: connection_pool) if outcome.is_a?(ErrorResponse)
           outcome
         end
@@ -159,7 +160,7 @@ module ActiveRecord
           end
         end
 
-        # For supervisors tearing down worker Ractors, which cannot release their own tokens when they die.
+        # For supervisors tearing down worker Ractors.
         def checkin_all_connections
           main_operation do
             @connections_lock.synchronize do
@@ -236,6 +237,26 @@ module ActiveRecord
             connection
           end
 
+          # Returns the connections that the current thread leased for a caller
+          # that is gone to their pools, rolling back what the caller left open.
+          # A pinned connection stays with its pool until it is unpinned.
+          def release_abandoned_connections
+            context = ActiveSupport::IsolatedExecutionState.context
+            abandoned = @connections_lock.synchronize do
+              tokens = @connections.select { |_, connection| connection.owner == context && !connection.pinned }.keys
+              tokens.map { |token| @connections.delete(token) }
+            end
+
+            abandoned.each do |connection|
+              reclaim(connection)
+              connection.reset!
+              connection.pool.checkin(connection)
+            rescue ActiveRecordError
+              connection.pool.remove(connection)
+              connection.disconnect!
+            end
+          end
+
           def pin_main_pool(key, pool, lock_thread)
             pool.pin_connection!(lock_thread)
             @connections_lock.synchronize { (@pinned_pools[key] ||= []) << pool }
@@ -264,7 +285,7 @@ module ActiveRecord
               end
             end
 
-            # Token-pinned connections are leased on the dispatch thread
+            # Token-pinned connections are leased on the thread that serves the caller
             def reclaim(connection)
               connection.steal! if connection.in_use?
             end

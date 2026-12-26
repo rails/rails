@@ -4,6 +4,7 @@ module ActiveRecord
   module ConnectionAdapters
     # Worker-Ractor stand-in for ConnectionHandler
     class RactorConnectionHandler # :nodoc:
+      autoload :Dispatcher, "active_record/connection_adapters/ractor_connection_handler/dispatcher"
       autoload :Proxy, "active_record/connection_adapters/ractor_connection_handler/proxy"
       autoload :ProxyConnectionPool, "active_record/connection_adapters/ractor_connection_handler/proxy_connection_pool"
       autoload :AbstractProxyAdapter, "active_record/connection_adapters/ractor_connection_handler/abstract_proxy_adapter"

@@ -1381,18 +1381,102 @@ module ActiveRecord
             assert_equal expected, compiled
           end
 
-          def test_checkin_all_connections_releases_stranded_tokens
-            on_ractor do
-              ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base").lease_connection
-              nil
+          def test_checkin_all_connections_releases_the_tokens_of_live_ractors
+            leased = Ractor::Port.new
+            worker = Ractor.new(leased) do |port|
+              ActiveRecord::Base.lease_connection
+              port << :leased
+              Ractor.receive
             end
+            leased.receive
 
             assert_equal 1, RactorConnectionHandler::Proxy.connections.size
             RactorConnectionHandler::Proxy.checkin_all_connections
             assert_empty RactorConnectionHandler::Proxy.connections
+          ensure
+            worker&.<< :finish
+            worker&.join
+          end
+
+          def test_waiting_for_a_connection_does_not_block_its_release
+            pool = main_pool
+            held = Array.new(pool.size - 1) { pool.checkout }
+
+            leased = Ractor::Port.new
+            holder = Ractor.new(leased) do |port|
+              ActiveRecord::Base.with_connection do
+                port << :leased
+                Ractor.receive
+              end
+              nil
+            end
+            leased.receive
+
+            waiter = Ractor.new { ActiveRecord::Base.with_connection { |conn| conn.select_value("SELECT 1") } }
+            wait_until { pool.num_waiting_in_queue == 1 }
+            holder << :release
+
+            assert_equal 1, waiter.value
+          ensure
+            holder&.join
+            held&.each { |connection| pool.checkin(connection) }
+          end
+
+          def test_returns_the_connection_of_a_terminated_ractor_and_rolls_back
+            on_ractor(widgets_table) do |widgets|
+              conn = ActiveRecord::Base.lease_connection
+              conn.begin_transaction
+              conn.execute("INSERT INTO #{widgets} (name, price) VALUES ('abandoned', 1)")
+              nil
+            end
+
+            wait_until { main_pool.stat[:busy] == 0 }
+            assert_empty RactorConnectionHandler::Proxy.connections
+            assert_equal 0, main_pool.with_connection { |conn| conn.select_value("SELECT COUNT(*) FROM #{widgets_table}") }
+          end
+
+          def test_returns_the_connection_of_a_terminated_thread_when_another_thread_connects
+            tokens = on_ractor do
+              abandoned = Thread.new { ActiveRecord::Base.lease_connection.instance_variable_get(:@connection_token) }.value
+              current = ActiveRecord::Base.lease_connection.instance_variable_get(:@connection_token)
+              deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+              while RactorConnectionHandler::Proxy.connection_pinned?(abandoned) && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+                sleep 0.01
+              end
+              [abandoned, current].map { |token| RactorConnectionHandler::Proxy.connection_pinned?(token) }
+            end
+
+            assert_equal [false, true], tokens
+          end
+
+          def test_an_interrupted_operation_does_not_affect_the_next_one
+            results = on_ractor do
+              thread = Thread.current
+              Thread.new do
+                sleep 0.1
+                thread.raise(Interrupt)
+              end
+
+              interrupted = begin
+                RactorConnectionHandler::Proxy.main_operation { sleep 0.3; :first }
+              rescue Interrupt
+                :interrupted
+              end
+              [interrupted, RactorConnectionHandler::Proxy.main_operation { :second }]
+            end
+
+            assert_equal [:interrupted, :second], results
           end
 
           private
+            def wait_until(timeout: 5)
+              deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+              until yield
+                flunk "Timed out" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+                sleep 0.01
+              end
+            end
+
             def install_shareable_notifications_snapshot
               ActiveSupport::Notifications.notifier_subscriptions =
                 ActiveSupport::Notifications::Fanout::Registry.new
