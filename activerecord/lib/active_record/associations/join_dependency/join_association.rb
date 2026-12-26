@@ -70,6 +70,10 @@ module ActiveRecord
             # subquery picks with a `LIMIT` of its own.
             scope.limit!(1) if partition && !scope.limit_value && !scope.offset_value
 
+            # A link of the chain reads one record of its owner's, which the
+            # join cannot say: a query of its own matches the one it reads.
+            match_one_record(scope, reflection, table, foreign_table, foreign_klass) if index > 0
+
             unless scope.references_values.empty?
               associations = scope.eager_load_values | scope.includes_values
 
@@ -275,7 +279,7 @@ module ActiveRecord
           # drops its `LIMIT` as before.
           def partition_join(scope, alias_tracker)
             return unless reflection.limits_per_record?
-            return unless scope.limit_value || scope.offset_value || picks_one_record?(scope)
+            return unless scope.limit_value || scope.offset_value || picks_one_record?(reflection, scope)
 
             # A query of ours that opted out: the limit is applied where the
             # records it picks for are loaded.
@@ -298,9 +302,34 @@ module ActiveRecord
             nil
           end
 
+          # The record a `has_one` link reads, matched by a query of its own:
+          # the join around it stands for every record its owner has.
+          def match_one_record(scope, reflection, table, foreign_table, foreign_klass)
+            key = reflection.klass.primary_key
+            return unless String === key
+
+            inner_table = reflection.klass.arel_table.alias("#{table.name}_one")
+            inner = reflection.join_scope(inner_table, foreign_table, foreign_klass)
+            return unless picks_one_record?(reflection, inner)
+
+            # The owner's table is out of reach where this goes in a subquery
+            # of its own, so the keys it is read by are taken off the row.
+            tie = reflection.join_correlation(inner_table, foreign_table, foreign_klass)
+            inner.where_clause -= Relation::WhereClause.new(tie)
+            reflection.association_route_for_join(foreign_klass).each_match do |_origin_column, destination_column|
+              inner.where!(inner_table[destination_column].eq(table[destination_column]))
+            end
+
+            # MySQL takes no `LIMIT` in an `IN` subquery, where one row is
+            # read: the key is matched to it as the one value it is.
+            inner = inner.reselect(inner_table[key]).limit(1)
+            scope.where!(table[key].eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
+          end
+
           # A `belongs_to` matches a key, so an order picks nothing there.
-          def picks_one_record?(scope)
-            reflection.has_one? && !reflection.through_reflection? && scope.order_values.any?
+          def picks_one_record?(reflection, scope)
+            reflection.limits_per_record? && reflection.reads_one_record? &&
+              !scope.effective_order_values.empty?
           end
 
           # Numbering takes a window function, and a join reads every column of
@@ -336,6 +365,8 @@ module ActiveRecord
             scope = reflection.join_scope(table, owner_table, owner_klass)
             scope.where_clause -= Relation::WhereClause.new(tie)
             scope.where_clause += Relation::WhereClause.new(within) if within
+
+            match_one_record(scope, reflection, table, owner_table, owner_klass)
 
             join = joins.find { |node| node.left.equal?(table) }
             join.right.expr = scope.arel.constraints.first || Arel::Nodes::True.new
