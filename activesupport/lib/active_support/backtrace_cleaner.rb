@@ -77,6 +77,12 @@ module ActiveSupport
     # Returns the frame with all filters applied.
     # returns `nil` if the frame was silenced.
     def clean_frame(frame, kind = :silent)
+      # Skip formatting gem locations unless a custom filter could rewrite
+      # the formatted line before the gem silencer sees it.
+      if kind == :silent && @filters.size == @builtin_filter_count && Thread::Backtrace::Location === frame
+        return nil if @silenced_gem_paths&.match?(frame.path)
+      end
+
       frame = frame.to_s
       @filters.each do |f|
         frame = f.call(frame.to_s)
@@ -180,6 +186,7 @@ module ActiveSupport
     #
     #: () -> void
     def remove_silencers!
+      @silenced_gem_paths = nil
       @silencers = []
     end
 
@@ -189,6 +196,7 @@ module ActiveSupport
     #
     #: () -> void
     def remove_filters!
+      @silenced_gem_paths = nil
       @filters = []
     end
 
@@ -200,13 +208,19 @@ module ActiveSupport
         @silencers = @silencers.dup
       end
 
+      def add_builtin_filter(&block)
+        add_filter(&Ractors.shareable_proc(&block))
+        @builtin_filter_count = @filters.size
+      end
+
       def add_gem_filter
         gems_paths = (Gem.path | [Gem.default_dir]).map { |p| Regexp.escape(p) }
         return if gems_paths.empty?
 
         gems_regexp = %r{\A(#{gems_paths.join('|')})/(bundler/)?gems/([^/]+)-([\w.]+)/(.*)}
         gems_result = '\3 (\4) \5'
-        add_filter(&Ractors.shareable_proc  { |line| line.sub(gems_regexp, gems_result) })
+        add_builtin_filter { |line| line.sub(gems_regexp, gems_result) }
+        @silenced_gem_paths = gems_regexp
       end
 
       def add_core_silencer
