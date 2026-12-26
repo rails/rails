@@ -1,3 +1,11 @@
+*   Add the request methods in `config.log_tags` to the context of structured events.
+
+    With `config.log_tags = [ :request_id ]`, the default in production, every event
+    reported during a request now has the request id in its context, so events can be
+    matched with each other and with the log lines of the request.
+
+    *Vikash Agarwal*
+
 *   Add `--package-manager` option to `rails new`.
 
     Choose Yarn (the default), npm, or pnpm for new applications that use Node.js

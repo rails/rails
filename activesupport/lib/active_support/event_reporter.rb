@@ -267,6 +267,9 @@ module ActiveSupport
   # #  }
   # ```
   #
+  # In a Rails application, the methods of the request listed as Symbols in `config.log_tags`
+  # are added to the context of each request. New applications log the `:request_id` in production.
+  #
   # Context is reset automatically before and after each request.
   #
   # A custom context store can be configured via `config.active_support.event_reporter_context_store`.
