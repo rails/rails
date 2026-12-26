@@ -978,9 +978,43 @@ module ActiveRecord
         self.class.instance_method(:inspect).owner != ActiveRecord::Base.instance_method(:inspect).owner
       end
 
-      class InspectionMask < ActiveSupport::Delegation::DelegateClass(::String)
+      class InspectionMask < SimpleDelegator
+        # SimpleDelegator#__getobj__ checks on every call that an object
+        # was set; the mask always has one, so read the ivar directly.
+        attr_reader :delegate_sd_obj
+        alias_method :__getobj__, :delegate_sd_obj
+        undef_method :delegate_sd_obj
+
         def pretty_print(pp)
           pp.text __getobj__
+        end
+
+        # Delegator defines its own +try+, which would run on the mask
+        # instead of on the String.
+        def try(...)
+          __getobj__.try(...)
+        end
+
+        def try!(...)
+          __getobj__.try!(...)
+        end
+
+        def as_json(options = nil)
+          __getobj__.as_json(options)
+        end
+
+        def to_json(...)
+          __getobj__.to_json(...)
+        end
+
+        # Keep the YAML format of the previous DelegateClass-based mask, so
+        # masks dumped before can be loaded and the other way around.
+        def encode_with(coder)
+          coder["delegate_dc_obj"] = __getobj__
+        end
+
+        def init_with(coder)
+          __setobj__(coder["delegate_dc_obj"])
         end
       end
       private_constant :InspectionMask
