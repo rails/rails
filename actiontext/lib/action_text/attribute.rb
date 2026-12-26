@@ -66,10 +66,14 @@ module ActionText
             end
           CODE
         else
+          # Blank content marks the rich text for destruction. Content set again
+          # before saving has to undo that, and Active Record has no method to
+          # unmark a record, so the variable is reset the way `becomes` does.
           class_eval <<-CODE, __FILE__, __LINE__ + 1
             def #{name}=(body)
               if body.present?
                 self.#{name}.body = body
+                self.#{name}.instance_variable_set(:@marked_for_destruction, false)
               else
                 if #{name}?
                   self.#{name}.body = body
