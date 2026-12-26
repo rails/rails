@@ -1002,12 +1002,12 @@ config.action_mailer.smtp_settings = {
   read_timeout:    5 }
 ```
 
-NOTE: Google [blocks
-sign-ins](https://support.google.com/accounts/answer/6010255) from apps it deems
-less secure. You can [change your Gmail settings](https://www.google.com/settings/security/lesssecureapps) to allow the
-attempts. If your Gmail account has 2-factor authentication enabled, then you
-will need to set an [app password](https://myaccount.google.com/apppasswords)
-and use that instead of your regular password.
+NOTE: Google [no longer
+supports](https://support.google.com/accounts/answer/6010255) apps that sign in
+with only your regular account password. To use this configuration, turn on
+2-Step Verification for your Google Account, create an [app
+password](https://support.google.com/accounts/answer/185833), and use that
+instead of your regular password.
 
 Previewing and Testing Mailers
 ------------------------------
