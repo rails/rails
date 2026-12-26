@@ -2820,43 +2820,24 @@ end
 
 This takes running the scope once per record, which `preload` and `eager_load`
 do with a `LATERAL` subquery the scope goes into whole, on a database that has
-one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, they
-number each record's own associated records with a window function instead, and
-keep the ones the `limit` picks. A `has_many :through` chain reaches its owner
-through the records in between, which the subquery reads beside them to number
-them by.
+one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, SQLite and
+MariaDB among them, they number each record's own associated records with a
+window function instead, and keep the ones the `limit` picks.
 
-A scope that rolls its rows up, with `distinct` or a `group` of its own, rolls
-them up before the numbers are given out. There the rows are grouped by the
-keys they would be numbered by instead, so that a group of them stands for one
-record's. A group orders by what it rolls up to, so the `limit` of a `distinct`
-scope is ignored where its order names anything but a column the scope reads,
-or where the scope groups on its own as well.
+The `limit` goes on covering the query as a whole, and the log says so once for
+each reason, where it belongs to a link of a `has_many :through` chain or to the
+association read as its source rather than to the association itself. Without a
+`LATERAL` subquery the numbering takes its place, which a scope can put out of
+reach as well:
 
-Where the `limit` cannot be applied per record, or where it belongs to a link
-of a `has_many :through` chain or to the association read as its source rather
-than to the association itself, which loading the association leaves behind
-too, it goes on being ignored, and the log says so once for each reason, rather
-than leaving it to the records to tell.
-
-A `belongs_to` source reads one record back under a key several of a record's
-own associated records share, so no column of it says which record it came back
-for. There `preload` selects the owner's key alongside the record's own columns
-and keeps it out of the records. A chain's rows are read the same way without a
-`LATERAL` subquery, where the key the window function partitions by is on a
-link rather than on the records themselves.
-
-A join reads every column of the table it stands in for, and leaves a `select`
-of the scope's own behind. A subquery in its place does the same where that
-`select` names columns and nothing else. One that names an expression stays in
-the subquery, where the scope's own `ORDER BY` reads the name it gives, which
-takes a `LATERAL` subquery: a window function is numbered beside that `select`,
-before anything has given those names.
-
-`preload` reads the columns the `select` names, with the option or without it.
-Where it leaves out the key the records are matched to their owners by, the
-query reads that beside them and keeps it out of the records, so they carry
-what the `select` named and nothing more.
+* `preload` leaves the `limit` behind for a scope that calls `lock` or
+  `distinct_on`.
+* `eager_load` leaves it behind for a scope whose `select` names an expression,
+  since its join reads every column of the table it stands in for and leaves a
+  `select` of the scope's own behind.
+* Both leave it behind for a `distinct` scope that groups as well, or that
+  orders by anything but a column it reads, since the rows are rolled up into a
+  group of the columns the scope reads before they are numbered.
 
 #### `:association_foreign_key`
 
