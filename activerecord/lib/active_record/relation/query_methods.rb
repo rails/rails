@@ -602,6 +602,19 @@ module ActiveRecord
     # # => "value"
     # ```
     #
+    # Selected columns are assigned to attributes by name, so if several columns
+    # have the same name, as can happen when selecting from joined tables, the
+    # last one wins. Use an alias to keep them apart:
+    #
+    # ```
+    # post = Post.joins(:comments).select("posts.*, comments.id").first
+    # post.id # => the id of the comment, not of the post
+    #
+    # post = Post.joins(:comments).select("posts.*, comments.id AS comment_id").first
+    # post.id         # => the id of the post
+    # post.comment_id # => the id of the comment
+    # ```
+    #
     # Accessing attributes of an object that do not have fields retrieved by a select
     # except `id` will throw ActiveModel::MissingAttributeError:
     #
