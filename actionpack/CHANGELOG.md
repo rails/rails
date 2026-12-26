@@ -1,3 +1,9 @@
+*   Include `has_and_belongs_to_many` `*_ids` attributes in `wrap_parameters`.
+
+    Fixes #32803.
+
+    *Bindles*
+
 *   `request.accepts` returns an empty array if the request has no `Accept` or `Content-Type` headers.
 
     Previously, it returned `[nil]`.
