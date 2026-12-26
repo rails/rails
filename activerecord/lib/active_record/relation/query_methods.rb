@@ -978,6 +978,21 @@ module ActiveRecord
     # #     ELSE 3
     # #   END ASC
     # ```
+    #
+    # PostgreSQL does not allow combining `in_order_of` with `distinct`, because the `CASE`
+    # expression in `ORDER BY` must also appear in the `SELECT DISTINCT` list. Apply `distinct`
+    # in a subquery instead:
+    #
+    # ```
+    # User.from(User.distinct, "users").in_order_of(:id, [1, 5, 3])
+    # # SELECT "users".* FROM (SELECT DISTINCT "users".* FROM "users") users
+    # #   WHERE "users"."id" IN (1, 5, 3)
+    # #   ORDER BY CASE
+    # #     WHEN "users"."id" = 1 THEN 1
+    # #     WHEN "users"."id" = 5 THEN 2
+    # #     WHEN "users"."id" = 3 THEN 3
+    # #   END ASC
+    # ```
     def in_order_of(column, values, filter: true)
       model.disallow_raw_sql!([column], permit: model.adapter_class.column_name_with_order_matcher)
       if values.empty?
