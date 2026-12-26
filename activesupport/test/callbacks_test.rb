@@ -680,6 +680,21 @@ module CallbacksTest
         end
       end
 
+      def test_callbacks_run_before_ractor_mode_are_ractor_shareable
+        klass = Class.new do
+          include ActiveSupport::Callbacks
+          define_callbacks :save
+          set_callback :save, :before, :before_save
+
+          def before_save; end
+        end
+        klass.new.run_callbacks(:save)
+
+        ActiveSupport::Ractors.with(unshareable_proc_action: :raise) { klass.freeze }
+
+        assert_ractor_shareable klass.__callbacks
+      end
+
       def test_skip_callback_with_proc_filter_when_ractor_shareable
         ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
           filter_proc = ->(record) { record.events << :before_proc }
