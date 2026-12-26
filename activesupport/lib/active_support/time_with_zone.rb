@@ -440,6 +440,30 @@ module ActiveSupport
       since(-other)
     end
 
+    # Returns the number of seconds elapsed since the beginning of the day in
+    # this time zone, so days on which DST starts or ends are accounted for.
+    #
+    # ```
+    # Time.zone = "Eastern Time (US & Canada)"
+    # Time.zone.local(2026, 3, 7, 12).seconds_since_midnight # => 43200.0
+    # Time.zone.local(2026, 3, 8, 12).seconds_since_midnight # => 39600.0
+    # ```
+    def seconds_since_midnight
+      to_i - beginning_of_day.to_i + (usec / 1.0e+6)
+    end
+
+    # Returns the number of seconds left until 23:59:59 in this time zone, so
+    # days on which DST starts or ends are accounted for.
+    #
+    # ```
+    # Time.zone = "Eastern Time (US & Canada)"
+    # Time.zone.local(2026, 3, 7).seconds_until_end_of_day # => 86399
+    # Time.zone.local(2026, 3, 8).seconds_until_end_of_day # => 82799
+    # ```
+    def seconds_until_end_of_day
+      end_of_day.to_i - to_i
+    end
+
     # Returns a new `ActiveSupport::TimeWithZone` where one or more of the elements have
     # been changed according to the `options` parameter. The time options (`:hour`,
     # `:min`, `:sec`, `:usec`, `:nsec`) reset cascadingly,

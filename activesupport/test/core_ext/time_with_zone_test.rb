@@ -905,6 +905,40 @@ class TimeWithZoneTest < ActiveSupport::TestCase
     assert_equal 19 * 60 * 60, @twz.seconds_since_midnight
   end
 
+  def test_seconds_since_midnight_with_fraction
+    assert_equal 60.00001, @time_zone.local(2005, 1, 1, 0, 1, 0, 10).seconds_since_midnight
+  end
+
+  def test_seconds_since_midnight_at_daylight_savings_time_start
+    # DST starts at 2AM on April 2nd 2006, so the day is 23 hours long
+    assert_equal 2 * 3600 - 1, @time_zone.local(2006, 4, 2, 1, 59, 59).seconds_since_midnight, "just before DST start"
+    assert_equal 2 * 3600 + 1, @time_zone.local(2006, 4, 2, 3, 0, 1).seconds_since_midnight, "just after DST start"
+  end
+
+  def test_seconds_since_midnight_at_daylight_savings_time_end
+    # DST ends at 2AM on October 29th 2006, so the day is 25 hours long
+    twz = @time_zone.local(2006, 10, 29)
+    assert_equal 5400, (twz + 90.minutes).seconds_since_midnight, "before DST end"
+    assert_equal 9000, (twz + 150.minutes).seconds_since_midnight, "after DST end"
+  end
+
+  def test_seconds_until_end_of_day
+    assert_equal 5 * 3600 - 1, @twz.seconds_until_end_of_day
+  end
+
+  def test_seconds_until_end_of_day_at_daylight_savings_time_start
+    # DST starts at 2AM on April 2nd 2006, so the day is 23 hours long
+    assert_equal 23 * 3600 - 1, @time_zone.local(2006, 4, 2).seconds_until_end_of_day, "before DST start"
+    assert_equal 21 * 3600 - 2, @time_zone.local(2006, 4, 2, 3, 0, 1).seconds_until_end_of_day, "just after DST start"
+  end
+
+  def test_seconds_until_end_of_day_at_daylight_savings_time_end
+    # DST ends at 2AM on October 29th 2006, so the day is 25 hours long
+    twz = @time_zone.local(2006, 10, 29)
+    assert_equal 25 * 3600 - 1, twz.seconds_until_end_of_day, "before DST end"
+    assert_equal 23 * 3600 - 1, (twz + 2.hours).seconds_until_end_of_day, "after DST end"
+  end
+
   def test_advance_1_year_from_leap_day
     twz = ActiveSupport::TimeWithZone.new(nil, @time_zone, Time.utc(2004, 2, 29))
     assert_equal "2005-02-28 00:00:00.000000000 EST -05:00", twz.advance(years: 1).inspect
