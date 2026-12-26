@@ -22,7 +22,7 @@ module ActiveRecord
             @extracted_keys = nil
             # A scope with no limit runs the same either way, so this must not
             # keep two such queries from being run as one.
-            if scope.limit_value || scope.offset_value || picks_one_record
+            if scope.has_limit_or_offset? || picks_one_record
               @limits_per_record = limits_per_record
               @owner_chain = owner_chain
               @picks_one_record = picks_one_record
