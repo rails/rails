@@ -5,6 +5,7 @@ require "minitest/mock"
 require "stubs/test_socket"
 require "stubs/room"
 require "concurrent/atomic/cyclic_barrier"
+require "active_support/core_ext/object/with"
 
 module ActionCable::StreamTests
   class Connection < ActionCable::Connection::Base
@@ -54,6 +55,18 @@ module ActionCable::StreamTests
 
     def unsubscribed
       raise "Could not clean up"
+    end
+  end
+
+  class DuplicateStreamChannel < ActionCable::Channel::Base
+    def subscribed
+      stream_from "test_room"
+
+      begin
+        stream_from "test_room"
+      rescue ActiveSupport::DeprecationException
+        # Keep the first stream.
+      end
     end
   end
 
@@ -250,7 +263,7 @@ module ActionCable::StreamTests
       channel.subscribe_to_channel
 
       channel.stream_from "room_one"
-      channel.stream_from "room_one"
+      assert_deprecated(ActionCable.deprecator) { channel.stream_from "room_one" }
 
       assert_equal 2, subscribers_of(connection)["room_one"].size
 
@@ -266,13 +279,72 @@ module ActionCable::StreamTests
       channel.subscribe_to_channel
 
       channel.stream_from "room_one"
-      channel.stream_from "room_one"
+      assert_deprecated(ActionCable.deprecator) { channel.stream_from "room_one" }
 
       assert_equal 2, subscribers_of(connection)["room_one"].size
 
       channel.stop_stream_from "room_one"
 
       assert_empty subscribers_of(connection)
+    end
+
+    test "stream_from the same broadcasting more than once is deprecated" do
+      channel = ChatChannel.new Connection.new(server, socket), "{id: 3}"
+      channel.subscribe_to_channel
+
+      channel.stream_from :"room  one"
+
+      message = /ActionCable::StreamTests::ChatChannel is already streaming from "room  one"\..*will raise an error in Rails 8\.3/
+      assert_deprecated(message, ActionCable.deprecator) { channel.stream_from "room  one" }
+      assert_deprecated(message, ActionCable.deprecator) { channel.stream_from(:"room  one") { } }
+    end
+
+    test "stream_for the same broadcastable more than once is deprecated" do
+      channel = ChatChannel.new Connection.new(server, socket), "{id: 3}"
+      channel.subscribe_to_channel
+
+      channel.stream_for Room.new(1)
+
+      assert_deprecated(/already streaming from "action_cable:stream_tests:chat:Room#1-Campfire"/, ActionCable.deprecator) do
+        channel.stream_for Room.new(1)
+      end
+    end
+
+    test "streaming again from a stopped broadcasting is not deprecated" do
+      channel = ChatChannel.new Connection.new(server, socket), "{id: 3}"
+      channel.subscribe_to_channel
+
+      assert_not_deprecated(ActionCable.deprecator) do
+        channel.stream_from "room_one"
+        channel.stop_stream_from "room_one"
+        channel.stream_from "room_one"
+        channel.stop_all_streams
+        channel.stream_from "room_one"
+      end
+    end
+
+    test "streaming from the same broadcasting in two subscriptions of a connection is not deprecated" do
+      connection = Connection.new(server, socket)
+
+      assert_not_deprecated(ActionCable.deprecator) do
+        2.times do |id|
+          channel = ChatChannel.new connection, "{id: #{id}}"
+          channel.subscribe_to_channel
+          channel.stream_from "room_one"
+        end
+      end
+
+      assert_equal 2, subscribers_of(connection)["room_one"].size
+    end
+
+    test "a duplicate stream that raises does not hold back the subscription confirmation" do
+      connection = Connection.new(server, socket)
+      channel = DuplicateStreamChannel.new connection, "{id: 3}"
+
+      ActionCable.deprecator.with(behavior: :raise) { channel.subscribe_to_channel }
+
+      assert_equal({ "identifier" => "{id: 3}", "type" => "confirm_subscription" }, socket.last_transmission)
+      assert_equal 1, subscribers_of(connection)["test_room"].size
     end
 
     test "stop_stream_from with a non-string broadcasting matches stream_from" do
@@ -665,6 +737,18 @@ module ActionCable::StreamTests
 
       assert_equal expected, socket.last_transmission
       assert_equal expected, other_socket.last_transmission
+    end
+
+    test "every stream from the same broadcasting receives its broadcasts" do
+      @server = TestServer.new(subscription_adapter: ActionCable::SubscriptionAdapter::Inline)
+      open_connection
+      assert_deprecated(ActionCable.deprecator) do
+        receive(command: "subscribe", channel: DuplicateStreamChannel.name, identifiers: {})
+      end
+
+      server.broadcast "test_room", { foo: "bar" }
+
+      assert_equal [{ "foo" => "bar" }] * 2, socket.transmissions.filter_map { |data| socket.decode(data)["message"] }
     end
 
     test "broadcasts to the default handler emit transmit.action_cable for each subscriber" do

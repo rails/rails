@@ -1,3 +1,26 @@
+*   Deprecate streaming more than once from the same broadcasting in a channel
+    instance.
+
+    Each extra `stream_from` or `stream_for` call adds another subscriber, so by
+    default the client receives every broadcast more than once, and a client that
+    keeps repeating an action keeps adding load to the pub/sub system. The extra
+    calls still work, but will raise an error in Rails 8.3.
+
+    Call `stop_stream_from` or `stop_stream_for` first to replace the stream, or
+    handle its messages in a single callback:
+
+    ```ruby
+    def follow(data)
+      stop_all_streams
+      stream_from "comments_for_#{data["recording_id"]}"
+    end
+    ```
+
+    Several subscriptions on one connection can still stream from the same
+    broadcasting.
+
+    *Rafael Mendonça França*
+
 *   Fix `stop_stream_from` and `stop_all_streams` leaving a stream running when a
     channel streamed from the same broadcasting more than once.
 
