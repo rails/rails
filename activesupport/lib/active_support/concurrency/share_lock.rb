@@ -196,12 +196,15 @@ module ActiveSupport
           synchronize do
             wait_for(:yield_shares) { @exclusive_owner && @exclusive_owner != owner }
 
-            if previous_wait
-              @waiting[owner] = previous_wait
-            else
-              @waiting.delete owner
+            if loose_shares
+              if previous_wait
+                @waiting[owner] = previous_wait
+              else
+                @waiting.delete owner
+              end
+              @sharing[owner] += loose_shares
+              @cv.broadcast
             end
-            @sharing[owner] = loose_shares if loose_shares
           end
         end
       end
