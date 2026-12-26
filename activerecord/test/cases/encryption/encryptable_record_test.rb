@@ -405,6 +405,43 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_equal "Dune II", book.name
   end
 
+  test "when ignore_case: true, it returns the stored value when the original is stale or missing" do
+    book = EncryptedBookThatIgnoresCase.create!(name: "Dune")
+    book.update_column(:name, "Foundation")
+    assert_equal "foundation", book.reload.name
+
+    book.update_column(:original_name, nil)
+    assert_equal "foundation", book.reload.name
+  end
+
+  test "when ignore_case: true, it compares the original the same way the stored value is downcased" do
+    book = EncryptedBookThatIgnoresCase.create!(name: "STRASSE")
+    # Equal under Unicode case folding, but not when downcased.
+    book.update_column(:name, "Straße")
+
+    assert_equal "straße", book.reload.name
+  end
+
+  test "when ignore_case: true, it returns nil when the stored value is nil" do
+    book = EncryptedBookThatIgnoresCase.create!(name: "Dune")
+    book.update_column(:name, nil)
+
+    assert_nil book.reload.name
+  end
+
+  test "when ignore_case: true, it keeps the original case of a normalized attribute" do
+    normalized_class = Class.new(EncryptedBookThatIgnoresCase) do
+      normalizes :name, with: ->(name) { name.strip }
+    end
+
+    book = normalized_class.create!(name: " Dune ")
+    assert_equal " Dune ", book.name
+    assert_equal " Dune ", book.reload.name
+
+    book.update_column(:name, " Foundation ")
+    assert_equal "foundation", book.reload.name
+  end
+
   test "when ignore_case: true, it returns the actual value when not encrypted" do
     ActiveRecord::Encryption.config.support_unencrypted_data = true
 

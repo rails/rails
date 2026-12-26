@@ -173,8 +173,12 @@ module ActiveRecord
           def override_accessors_to_preserve_original(name, original_attribute_name)
             include(Module.new do
               define_method name, &ActiveSupport::Ractors.shareable_proc {
-                if ((value = super()) && encrypted_attribute?(name)) || !ActiveRecord::Encryption.config.support_unencrypted_data
-                  send(original_attribute_name)
+                value = super()
+                if value && (encrypted_attribute?(name) || !ActiveRecord::Encryption.config.support_unencrypted_data)
+                  original = send(original_attribute_name)
+                  # Writes that skip this setter (update_column, insert_all, ...) leave the original stale or missing.
+                  # The original is stored as assigned, so cast it to apply any normalization before comparing.
+                  type_for_attribute(name).cast(original)&.downcase == value.downcase ? original : value
                 else
                   value
                 end
