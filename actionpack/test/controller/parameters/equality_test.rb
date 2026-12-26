@@ -71,10 +71,26 @@ class ParametersAccessorsTest < ActiveSupport::TestCase
     assert_kind_of ActionController::Parameters, addresses.first
   end
 
-  test "deconstruct_keys matches a pattern with a rest binding" do
+  test "deconstruct_keys matches a pattern with a rest binding when permitted" do
+    @params.permit!
+
     @params => { person: { age:, **rest } }
 
     assert_equal "32", age
     assert_equal %i[name addresses].sort, rest.keys.map(&:to_sym).sort
+  end
+
+  test "deconstruct_keys raises for a pattern with a rest or no keys when unpermitted" do
+    assert_raises ActionController::UnfilteredParameters do
+      @params => { person: { age: _, **_rest } }
+    end
+
+    assert_raises ActionController::UnfilteredParameters do
+      @params => { person: { **_rest } }
+    end
+
+    assert_raises ActionController::UnfilteredParameters do
+      @params => { person: { **nil } }
+    end
   end
 end
