@@ -361,6 +361,21 @@ class TransactionCallbacksTest < ActiveRecord::TestCase
     assert_equal 1, second.rollbacks
   end
 
+  def test_dont_call_after_commit_on_destroy_for_destroy_rolled_back_to_a_savepoint
+    add_transaction_execution_blocks @first
+
+    Topic.transaction do
+      Topic.transaction(requires_new: true) do
+        @first.destroy
+        raise ActiveRecord::Rollback
+      end
+
+      @first.update!(title: "Updated title")
+    end
+
+    assert_equal [:rollback_on_destroy, :commit_on_update], @first.history
+  end
+
   def test_only_call_after_rollback_on_records_rolled_back_to_a_savepoint_when_release_savepoint_fails
     def @first.rollbacks(i = 0); @rollbacks ||= 0; @rollbacks += i if i; end
     def @first.commits(i = 0); @commits ||= 0; @commits += i if i; end
