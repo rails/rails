@@ -383,6 +383,37 @@ module ActiveRecord
         assert_false connection.index_exists?("testings", name:)
       end
 
+      def test_add_index_with_expression_and_column_names_that_need_quoting
+        skip("current adapter does not support expression indexes") unless supports_expression_index?
+        name = "testings_index_with_expression_and_quoted_columns"
+        connection.add_column("testings", "full name", :string, limit: 100)
+
+        connection.add_index("testings", ["(lower(last_name))", "full name", :key], name:)
+        assert_true connection.index_exists?("testings", name:)
+      end
+
+      def test_add_index_with_column_names_that_need_quoting
+        ["full name", "zip-code", "price (usd)"].each do |column_name|
+          connection.add_column("testings", column_name, :string, limit: 100)
+
+          connection.add_index("testings", [column_name, "last_name"])
+          assert_true connection.index_exists?("testings", [column_name, "last_name"])
+          connection.remove_index("testings", [column_name, "last_name"])
+          assert_false connection.index_exists?("testings", [column_name, "last_name"])
+        end
+      end
+
+      def test_create_table_with_index_on_column_name_that_needs_quoting
+        connection.create_table("more_testings") do |t|
+          t.string "full name", limit: 100
+          t.index ["full name"], name: "index_more_testings_on_full_name"
+        end
+
+        assert_true connection.index_exists?("more_testings", ["full name"])
+      ensure
+        connection.drop_table("more_testings", if_exists: true)
+      end
+
       if ActiveRecord::Base.lease_connection.supports_disabling_indexes?
         def test_index_visibility_through_add_index
           connection.add_index(:testings, :foo, enabled: false)
