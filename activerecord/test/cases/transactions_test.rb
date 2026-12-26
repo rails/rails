@@ -1465,6 +1465,63 @@ class TransactionTest < ActiveRecord::TestCase
     assert_not Topic.exists?(title: ["before the deadline", "after a rescued deadline error"])
   end
 
+  def test_writes_after_a_rescued_connection_failure_do_not_escape_the_transaction
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    connection = Topic.lease_connection
+
+    assert_raises(ActiveRecord::TransactionAborted) do
+      Topic.transaction do
+        Topic.create!(title: "before the connection failure")
+
+        connection.stub(:commit_savepoint_transaction, ->(*) { raise ActiveRecord::ConnectionFailed, "connection lost" }) do
+          assert_raises(ActiveRecord::ConnectionFailed) do
+            Topic.transaction(requires_new: true) do
+              Topic.create!(title: "inside the savepoint")
+            end
+          end
+
+          Topic.create!(title: "after a rescued connection failure")
+        end
+      end
+    end
+
+    assert_not Topic.exists?(title: ["before the connection failure", "inside the savepoint", "after a rescued connection failure"])
+  end
+
+  # Stubs the adapter, which the proxy does not expose.
+  skip_under_ractor_proxy :test_writes_after_a_connection_lost_in_a_savepoint_rollback_do_not_escape_the_transaction
+
+  def test_writes_after_a_connection_lost_in_a_savepoint_rollback_do_not_escape_the_transaction
+    skip("Disconnecting wipes in-memory databases") if in_memory_db?
+
+    connection = Topic.lease_connection
+    connection_lost = ->(*) { raise ActiveRecord::ConnectionFailed, "connection lost" }
+    inner_topic = nil
+
+    aborted = assert_raises(ActiveRecord::TransactionAborted) do
+      Topic.transaction do
+        Topic.create!(title: "before the lost connection")
+
+        error = assert_raises(RuntimeError) do
+          connection.stub(:exec_rollback_to_savepoint, connection_lost) do
+            Topic.transaction(requires_new: true) do
+              inner_topic = Topic.create!(title: "inside the savepoint")
+              raise "original error"
+            end
+          end
+        end
+        assert_equal "original error", error.message
+
+        Topic.create!(title: "after the lost connection")
+      end
+    end
+
+    assert_kind_of ActiveRecord::ConnectionFailed, aborted.cause
+    assert_predicate inner_topic, :new_record?
+    assert_not Topic.exists?(title: ["before the lost connection", "inside the savepoint", "after the lost connection"])
+  end
+
   def test_restarted_parent_rollback_past_the_deadline_restores_records_and_preserves_the_original_error
     skip("Disconnecting wipes in-memory databases") if in_memory_db?
     skip("Nested transactions use savepoints") unless Topic.lease_connection.restart_parent_transactions?
