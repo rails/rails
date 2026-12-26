@@ -168,12 +168,12 @@ module ActiveRecord
               nil
             end
 
-            # Without a LATERAL subquery, a window function numbers one table's
-            # rows for the limit, where none stands for several or is locked.
+            # Without a LATERAL subquery, a window function numbers the rows for
+            # the limit, where the scope neither locks them nor ranks them.
             def row_number_partition?(connection, relation)
               limits_per_record && connection.supports_window_functions? &&
-                !relation.distinct_value && relation.distinct_on_values.empty? &&
-                relation.group_values.empty? && !relation.lock_value
+                relation.distinct_on_values.empty? && !relation.lock_value &&
+                relation.groupable_distinct?
             end
 
             # A bare placeholder leaves the database no type to read. Where the
@@ -284,12 +284,15 @@ module ActiveRecord
               # it has to be joined here to number them by.
               if chain
                 inner, link_table = chain.correlate(relation.unscope(:limit, :offset))
-                ast = inner.arel.ast
                 partitions = partitions_for(chain.cast_model, link_table, chain.cast_names)
               else
-                ast = relation.unscope(:limit, :offset).arel.ast
+                inner = relation.unscope(:limit, :offset)
                 partitions = partitions_for(model, table)
               end
+
+              # Rows a scope rolls up are rolled up before they are numbered,
+              # so what one of them stands for has to be one owner's.
+              ast = inner.group_rows_by(partitions).arel.ast
 
               window = Arel::Nodes::Window.new
               window.partitions = partitions

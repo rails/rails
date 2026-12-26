@@ -1117,6 +1117,12 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
       class_name: "Post", foreign_key: :author_id, limits_per_record: true
     has_many :latest_distinct_posts, -> { distinct.order(id: :desc).limit(2) }, class_name: "Post",
       foreign_key: :author_id, limits_per_record: true
+    has_many :grouped_posts, -> { joins(:comments).group("posts.id").order(id: :desc).limit(2) },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
+    has_many :distinct_posts_by_sql, -> { distinct.order("posts.id DESC").limit(2) },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
+    has_many :grouped_distinct_posts, -> { joins(:comments).distinct.group("posts.id").order(id: :desc).limit(2) },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
     has_many :latest_locked_posts, -> { order(id: :desc).limit(2).lock }, class_name: "Post",
       foreign_key: :author_id, limits_per_record: true
     has_many :latest_post, -> { order(id: :desc).limit(1) }, class_name: "Post",
@@ -1127,6 +1133,8 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
       class_name: "Post", foreign_key: :author_id, limits_per_record: true
     has_many :latest_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
       limits_per_record: true
+    has_many :distinct_comments, -> { distinct.order(id: :desc).limit(2) }, through: :posts,
+      source: :comments, limits_per_record: true
     has_many :comments, through: :posts
     has_many :commented_posts, -> { order(id: :desc).limit(2) }, through: :comments, source: :post,
       limits_per_record: true
@@ -1311,11 +1319,46 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
       assert_falls_back { without_lateral_joins { LinkLimitedAuthor.eager_load(:link_comments).to_a } }
     end
 
-    # A row of such a scope stands for several, which are rolled up after they
-    # are numbered.
-    def test_falls_back_for_a_scope_that_is_distinct
-      assert_falls_back { preloaded(:latest_distinct_posts) }
-      assert_falls_back { eager_loaded(:latest_distinct_posts) }
+    # A `DISTINCT` rolls the rows up after the numbers are given out, so the
+    # scope groups by the columns it reads instead, which comes first.
+    def test_preload_keeps_the_rows_the_limit_picks_of_a_distinct_scope
+      assert_limits_per_record :preloaded, :latest_distinct_posts
+    end
+
+    def test_eager_load_keeps_the_rows_the_limit_picks_of_a_distinct_scope
+      assert_limits_per_record :eager_loaded, :latest_distinct_posts
+    end
+
+    def test_preload_keeps_the_rows_a_distinct_scope_picks_through_a_chain
+      assert_limits_per_record :preloaded, :distinct_comments
+    end
+
+    def test_eager_load_keeps_the_rows_a_distinct_scope_picks_through_a_chain
+      assert_limits_per_record :eager_loaded, :distinct_comments
+    end
+
+    # A group of the scope's own covers every owner the query reads for, so
+    # the keys the rows are numbered by group them too.
+    def test_preload_keeps_the_rows_the_limit_picks_of_a_grouped_scope
+      assert_limits_per_record :preloaded, :grouped_posts
+    end
+
+    def test_eager_load_keeps_the_rows_the_limit_picks_of_a_grouped_scope
+      assert_limits_per_record :eager_loaded, :grouped_posts
+    end
+
+    # A group orders by what it rolls up to, which only an order that names
+    # a column of the scope's own table is read as.
+    def test_falls_back_for_a_distinct_scope_ordered_by_sql
+      assert_falls_back { preloaded(:distinct_posts_by_sql) }
+      assert_falls_back { eager_loaded(:distinct_posts_by_sql) }
+    end
+
+    # A group of the scope's own rolls up the rows its `DISTINCT` would, so
+    # no group of the columns it reads stands in for that one.
+    def test_falls_back_for_a_distinct_scope_that_groups
+      assert_falls_back { preloaded(:grouped_distinct_posts) }
+      assert_falls_back { eager_loaded(:grouped_distinct_posts) }
     end
 
     # The rows a lock holds are the ones the query reads, which are every row

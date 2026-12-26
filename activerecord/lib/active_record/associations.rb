@@ -1435,7 +1435,9 @@ module ActiveRecord
         #   subquery the scope goes into whole, on a database that has one (PostgreSQL, MySQL 8.0.14+), and
         #   elsewhere by numbering each record's own associated records with a window function. A
         #   <tt>has_many :through</tt> chain reaches its owner through the records in between, which the
-        #   subquery reads beside them to number them by. Where the <tt>limit</tt> cannot be applied per
+        #   subquery reads beside them to number them by. A scope that rolls its rows up, with
+        #   <tt>distinct</tt> or a <tt>group</tt> of its own, is grouped by the keys it would be numbered
+        #   by instead, since the numbers are given out first. Where the <tt>limit</tt> cannot be applied per
         #   record, or it belongs to a link of such a chain or to the association read as its source rather
         #   than to the association itself, it goes on being ignored, and the log says so once.
         #
