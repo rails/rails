@@ -2818,6 +2818,16 @@ class Author < ApplicationRecord
 end
 ```
 
+A `has_one` takes it too, where the scope reads one record of several, which a
+`limit` of one or an `offset` picks:
+
+```ruby
+class Author < ApplicationRecord
+  has_one :runner_up_post, -> { order(score: :desc).offset(1) },
+    class_name: "Post", limits_per_record: true
+end
+```
+
 This takes running the scope once per record, which `preload` and `eager_load`
 do with a `LATERAL` subquery the scope goes into whole, on a database that has
 one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, SQLite and

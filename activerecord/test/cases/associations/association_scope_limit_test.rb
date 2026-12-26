@@ -1102,6 +1102,72 @@ class AssociationScopeLimitGlobalTest < ActiveRecord::TestCase
     end
 end
 
+# A `has_one` takes the option too, where the scope's `limit` and `offset`
+# count within one record's own associated records rather than the batch.
+class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
+  fixtures :authors, :author_addresses, :posts
+
+  class SingularAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_one :latest_post, -> { order(id: :desc).limit(1) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_one :second_latest_post, -> { order(id: :desc).offset(1) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_one :batch_latest_post, -> { order(id: :desc).limit(1) }, class_name: "Post",
+      foreign_key: :author_id
+
+    def self.name
+      "SingularAuthor"
+    end
+  end
+
+  # Without the option the limit covers the query that loads them all, which
+  # leaves every owner but the first with nothing.
+  def test_an_association_without_the_option_leaves_the_limit_to_the_batch
+    authors = SingularAuthor.preload(:batch_latest_post).order(:id).to_a
+
+    assert_operator authors.size, :>, 1
+    assert_equal 1, authors.count(&:batch_latest_post)
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  # What the option asks for takes a `LATERAL` subquery or a window function.
+  if connection.supports_window_functions? ||
+    connection.supports_lateral_joins? && connection.supports_values_table?
+    def test_preload_keeps_the_record_the_limit_picks_for_each_owner
+      assert_limits_per_record :preload, :latest_post
+    end
+
+    def test_preload_keeps_the_record_the_offset_leaves_for_each_owner
+      assert_limits_per_record :preload, :second_latest_post
+    end
+
+    def test_eager_load_keeps_the_record_the_limit_picks_for_each_owner
+      assert_limits_per_record :eager_load, :latest_post
+    end
+
+    def test_eager_load_keeps_the_record_the_offset_leaves_for_each_owner
+      assert_limits_per_record :eager_load, :second_latest_post
+    end
+  end
+
+  private
+    # Loading the association on its own is what it means for one owner.
+    def assert_limits_per_record(strategy, name)
+      authors = SingularAuthor.public_send(strategy, name).order(:id).to_a
+      assert_predicate authors, :any?
+
+      expected = authors.map { |author| SingularAuthor.find(author.id).public_send(name) }
+      assert_predicate expected.compact, :any?
+
+      authors.each_with_index do |author, index|
+        assert_equal expected[index], author.public_send(name), name.inspect
+      end
+    end
+end
+
 class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
   fixtures :authors, :author_addresses, :posts, :comments
 

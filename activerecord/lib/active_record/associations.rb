@@ -1656,6 +1656,15 @@ module ActiveRecord
         #   +:inverse_of+ to avoid an extra query during validation.
         # [+:strict_loading+]
         #   Enforces strict loading every time the associated record is loaded through this association.
+        # [+:limits_per_record+]
+        #   When set to +true+, a <tt>limit</tt> or <tt>offset</tt> in the scope counts within each
+        #   record's own associated records, rather than being ignored by +eager_load+ and applied to
+        #   the batch as a whole by +preload+.
+        #
+        #     has_one :runner_up_post, -> { order(score: :desc).offset(1) }, class_name: "Post",
+        #       limits_per_record: true
+        #
+        #   See the option under #has_many for what this takes and where it does not reach.
         # [+:ensuring_owner_was+]
         #   Specifies an instance method to be called on the owner. The method must return true in order for the
         #   associated records to be deleted in a background job.
@@ -1672,6 +1681,8 @@ module ActiveRecord
         #   has_one :credit_card, dependent: :nullify  # updates the associated records foreign
         #                                                 # key value to NULL rather than destroying it
         #   has_one :last_comment, -> { order(posted_on: :desc) }, class_name: "Comment"
+        #   has_one :runner_up_post, -> { order(score: :desc).offset(1) }, class_name: "Post",
+        #     limits_per_record: true
         #   has_one :project_manager, -> { where(role: 'project_manager') }, class_name: "Person"
         #   has_one :attachment, as: :attachable
         #   has_one :boss, -> { readonly }
