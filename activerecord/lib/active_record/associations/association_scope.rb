@@ -130,6 +130,10 @@ module ActiveRecord
             scope = next_chain_scope(scope, reflection, next_reflection)
           end
 
+          # A `has_one` link reads one record of its owner's, which the join
+          # of the chain cannot say: a subquery matches the one it reads.
+          chain.drop(1).each { |link| scope = match_one_record(scope, link, owner) }
+
           fixed_clause = scope.where_clause - where_clause - key_clause
 
           chain_head = chain.first
@@ -188,6 +192,44 @@ module ActiveRecord
           end
 
           scope
+        end
+
+        # The record the link reads, read by a query of its own: the join around
+        # it stands for every record the owner has.
+        def match_one_record(scope, reflection, owner)
+          return scope unless reflection.limits_per_record? && reflection.reads_one_record?
+
+          key = reflection.klass.primary_key
+          return scope unless String === key
+
+          # The keys the record is read by are taken off the row of the join,
+          # which the owner is matched by already.
+          outer = reflection.aliased_table
+          table = reflection.klass.arel_table.alias("#{outer.name}_one")
+          inner = reflection.klass_join_scope(table)
+          route = reflection.association_route
+
+          route.each_match do |_origin_column, destination_column|
+            inner.where!(table[destination_column].eq(outer[destination_column]))
+          end
+          route.destination_fixed_values.each do |column, value|
+            inner = apply_scope(inner, table, column, value, create_default: false)
+          end
+
+          inner = reflection.scope_for(inner, owner) if reflection.scope
+          # As in `join_scope`, after the scope, so that a condition of its own
+          # on the inheritance column does not take the type condition away.
+          klass = reflection.klass
+          reflection.add_sti_type_condition(inner, klass, table) if klass.finder_needs_type_condition?
+
+          # An order picks the record; without one the link reads whichever
+          # record the join reaches, which the join says already.
+          return scope if inner.effective_order_values.empty?
+
+          # MySQL takes no `LIMIT` in an `IN` subquery, where one row is read:
+          # the key is matched to it as the one value it is.
+          inner = inner.reselect(table[key]).limit(1)
+          scope.where!(outer[key].eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
         end
 
         def apply_scope(scope, table, key, value, create_default: true)

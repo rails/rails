@@ -108,7 +108,14 @@ module ActiveRecord
               loaders.each(&:ignore_loaded_target!) if source_scope_filters_source? || through_scope_skipped?
 
               if limits_per_owner?
-                loaders.each { |loader| loader.correlate_to_owners!(reflection, owners) }
+                # A `has_one` link leaves one record in between for each owner,
+                # so the keys of those records apply the limit per owner as they
+                # are, and the chain reaches no further than them to correlate.
+                if through_reflection.limits_per_record? && through_reflection.reads_one_record?
+                  loaders.each(&:limits_per_record!)
+                else
+                  loaders.each { |loader| loader.correlate_to_owners!(reflection, owners) }
+                end
               else
                 # These keys are the records in between, not the owners here, so
                 # a limit applied per key there is not applied per owner.
