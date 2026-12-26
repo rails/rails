@@ -176,6 +176,12 @@ module ActiveRecord
                 relation.groupable_distinct?
             end
 
+            # An integer key goes as the widest of those types: one its column
+            # has no room for matches no row rather than raising.
+            def bind_type(type)
+              type.type == :integer ? ActiveModel::Type::BigInteger.new : type
+            end
+
             # A bare placeholder leaves the database no type to read. Where the
             # adapter names one, the first row casts to it and the rest follow.
             def values_table_rows(connection, model, key_names, attributes)
@@ -208,13 +214,8 @@ module ActiveRecord
               # A name of the keys' own: the scope names every other table here.
               owners = Arel::Table.new(name: "__preload_owners", type_caster: chain&.model&.type_caster)
 
-              # The keys travel as binds, so batches of a size share a prepared
-              # statement. An integer goes as the widest of those types: a key
-              # its column has no room for matches no row rather than raising.
-              types = cast_names.map do |name|
-                type = key_model.type_for_attribute(name)
-                type.type == :integer ? ActiveModel::Type::BigInteger.new : type
-              end
+              # The keys travel as binds, so batches of a size share a prepared statement.
+              types = cast_names.map { |name| bind_type(key_model.type_for_attribute(name)) }
               composite_key = chain ? key_names.size > 1 : destination_key_name.is_a?(Array)
               attributes = keys.map do |values|
                 # One column is one value, which `Array()` might take apart.
@@ -281,10 +282,13 @@ module ActiveRecord
               extracted = @key_columns.dup
 
               # A chain's rows stand for the owners the last link reads, which
-              # it has to be joined here to number them by.
+              # it has to be joined here to number them by. It reaches every
+              # record in between, as the `LATERAL` subquery does, so it is
+              # correlated to the owners rather than filtered by their keys.
               if chain
-                inner, link_table = chain.correlate(relation.unscope(:limit, :offset))
+                inner, link_table = chain.correlate(scope.unscope(:limit, :offset))
                 partitions = partitions_for(chain.cast_model, link_table, chain.cast_names)
+                inner = inner.where(owner_keys_filter(chain, partitions))
               else
                 inner = relation.unscope(:limit, :offset)
                 partitions = partitions_for(model, table)
@@ -315,6 +319,25 @@ module ActiveRecord
 
               # The number says which rows to keep, not what the records are.
               carry_over(outer, relation).extract_columns!(extracted << number.name)
+            end
+
+            def owner_keys_filter(chain, partitions)
+              model = chain.cast_model
+              names = chain.cast_names
+              composite_key = names.size > 1
+
+              names.each_with_index.map { |name, index|
+                type = model.type_for_attribute(name)
+                values = chain.keys.map { |key| composite_key ? key[index] : key }.uniq
+
+                binds = values.map do |value|
+                  bind = Arel::Nodes::BindParam.new(Relation::QueryAttribute.new(name, value, bind_type(type)))
+                  # A type that compares through an expression is matched by it.
+                  Type::QueryPredicates.type?(type) ? type.comparison_expression(bind) : bind
+                end
+
+                partitions[index].in(binds)
+              }.inject(:and)
             end
 
             # The keys the owners are matched by. A type that compares through
@@ -448,7 +471,9 @@ module ActiveRecord
           # an owner's records in between share, so the query has to say which
           # owner each row came back for.
           def attributes_owners?
-            @reflection.source_reflection.belongs_to?
+            return @attributes_owners if defined?(@attributes_owners)
+
+            @attributes_owners = @reflection.source_reflection.belongs_to? || reads_one_record_in_between?
           end
 
           def owners_by_key
@@ -533,6 +558,15 @@ module ActiveRecord
           end
 
           private
+            # A singular link loads one record in between for each owner, where
+            # the chain reads every one of them, so a record read back for an
+            # owner need not be under a key those records have.
+            def reads_one_record_in_between?(reflection = @reflection)
+              through = reflection.through_reflection
+              !through.collection? ||
+                through.through_reflection? && reads_one_record_in_between?(through)
+            end
+
             def chain
               @chain ||= @reflection.chain
             end
