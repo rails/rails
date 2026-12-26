@@ -1894,6 +1894,19 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_nil post.reload[:wibble]
   end
 
+  def test_reload_clears_destroyed_when_the_row_exists
+    post = posts(:welcome)
+    post.delete
+    assert_predicate post, :destroyed?
+
+    Post.create!(id: post.id, title: "Recreated", body: "Recreated")
+    post.reload
+
+    assert_not_predicate post, :destroyed?
+    assert post.update(title: "Updated")
+    assert_equal "Updated", Post.find(post.id).title
+  end
+
   def test_reload_preserves_custom_instance_variables
     post = posts(:welcome)
     custom_state = Object.new

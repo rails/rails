@@ -428,6 +428,14 @@ module ActiveRecord
       with_transaction_returning_status { super }
     end
 
+    def delete # :nodoc:
+      with_rollback_state_remembered { super }
+    end
+
+    def increment!(*, **) # :nodoc:
+      with_rollback_state_remembered { super }
+    end
+
     def before_committed! # :nodoc:
       _run_before_commit_callbacks
     end
@@ -502,6 +510,22 @@ module ActiveRecord
         @_new_record_before_last_commit = nil
       end
 
+      # `delete` and `increment!` are single statements that run no callbacks,
+      # so unlike `save`/`destroy`/`touch` they don't need an implicit
+      # transaction (and its savepoint) of their own. But when they run inside
+      # a surrounding transaction that later rolls back, the state they changed
+      # in memory (`destroyed?`, frozen, `lock_version`) must be restored, so
+      # remember it and enroll in that transaction like `save` does.
+      def with_rollback_state_remembered
+        self.class.with_connection do |connection|
+          if connection.transaction_open?
+            add_to_transaction(has_transactional_callbacks?)
+            remember_transaction_record_state
+          end
+          yield
+        end
+      end
+
       # Save the new record state and id of a record so it can be restored later if a transaction fails.
       def remember_transaction_record_state
         @_start_transaction_state ||= {
@@ -509,7 +533,11 @@ module ActiveRecord
           new_record: @new_record,
           previously_new_record: @previously_new_record,
           destroyed: @destroyed,
-          attributes: @attributes,
+          # Dup so that in-place attribute replacement on the record (for
+          # example `clear_attribute_change` in `increment!`, which rewrites
+          # the attribute as coming from the database) does not also rewrite
+          # the snapshot a rollback restores from.
+          attributes: @attributes.dup,
           frozen?: frozen?,
           level: 0
         }
