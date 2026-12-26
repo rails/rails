@@ -61,6 +61,9 @@ module TestGenerationPrefix
         get "/polymorphic_with_url_for", to: "outside_engine_generating#polymorphic_with_url_for"
         get "/conflicting_url", to: "outside_engine_generating#conflicting"
         get "/ivar_usage", to: "outside_engine_generating#ivar_usage"
+        constraints host: "admin.example.com" do
+          get "/admin_posts", to: "outside_engine_generating#index", as: :admin_posts
+        end
         root to: "outside_engine_generating#index"
       end
     end
@@ -166,6 +169,10 @@ module TestGenerationPrefix
     test "[ENGINE] generating application's URL never uses SCRIPT_NAME from request" do
       get "/pure-awesomeness/blog/url_to_application"
       assert_equal "/generate", response.body
+    end
+
+    test "[ENGINE] generating application's URL from main_app uses host constraint from route" do
+      assert_equal "http://admin.example.com/admin_posts", main_app.admin_posts_url
     end
 
     test "[ENGINE] generating engine's URL with polymorphic path" do
