@@ -105,6 +105,11 @@ module ActiveRecord
 
       class_attribute :has_many_inversing, instance_accessor: false, default: false
 
+      # Whether a `limit` or an `offset` in an association's scope picks each
+      # record's own associated records. An association says so for itself with
+      # the `limits_per_record` option.
+      class_attribute :limits_per_record_by_default, instance_accessor: false, default: false
+
       class_attribute :run_commit_callbacks_on_first_saved_instances_in_transaction, instance_accessor: false, default: true
 
       class_attribute :default_connection_handler, instance_writer: false

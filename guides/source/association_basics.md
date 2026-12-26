@@ -2802,6 +2802,11 @@ end
 Author.preload(:top_posts) # each author gets their own three posts
 ```
 
+Set `ActiveRecord::Base.limits_per_record_by_default` to apply it to every
+association whose scope has a `limit` or an `offset`, or set it on one model to
+apply it to the associations that model declares. An association leaves itself
+out of that with `limits_per_record: false`.
+
 A `has_many :through` association takes the option too, where the `limit` picks
 each record's own associated records from across the whole chain:
 
@@ -2813,36 +2818,36 @@ class Author < ApplicationRecord
 end
 ```
 
+A `has_one` takes it too, where the scope reads one record of several, which its
+`order` picks, as a `limit` of one or an `offset` does:
+
+```ruby
+class Author < ApplicationRecord
+  has_one :runner_up_post, -> { order(score: :desc).offset(1) },
+    class_name: "Post", limits_per_record: true
+end
+```
+
 This takes running the scope once per record, which `preload` and `eager_load`
 do with a `LATERAL` subquery the scope goes into whole, on a database that has
-one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, they
-number each record's own associated records with a window function instead, and
-keep the ones the `limit` picks. A `has_many :through` chain reaches its owner
-through the records in between, which a subquery reads only where it can be
-correlated to the owner, so there it takes a `LATERAL` one.
+one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, SQLite and
+MariaDB among them, they number each record's own associated records with a
+window function instead, and keep the ones the `limit` picks.
 
-Where the `limit` cannot be applied per record, or where it belongs to a link
-of a `has_many :through` chain or to the association read as its source rather
-than to the association itself, which loading the association leaves behind
-too, it goes on being ignored, and the log says so once for each reason, rather
-than leaving it to the records to tell.
+The `limit` goes on covering the query as a whole, and the log says so once for
+each reason, where it belongs to a link of a `has_many :through` chain or to the
+association read as its source rather than to the association itself. Without a
+`LATERAL` subquery the numbering takes its place, which a scope can put out of
+reach as well:
 
-A `belongs_to` source reads one record back under a key several of a record's
-own associated records share, so no column of it says which record it came back
-for. There `preload` selects the owner's key alongside the record's own columns
-and keeps it out of the records.
-
-A join reads every column of the table it stands in for, and leaves a `select`
-of the scope's own behind. A subquery in its place does the same where that
-`select` names columns and nothing else. One that names an expression stays in
-the subquery, where the scope's own `ORDER BY` reads the name it gives, which
-takes a `LATERAL` subquery: a window function is numbered beside that `select`,
-before anything has given those names.
-
-`preload` reads the columns the `select` names, with the option or without it.
-Where it leaves out the key the records are matched to their owners by, the
-query reads that beside them and keeps it out of the records, so they carry
-what the `select` named and nothing more.
+* `preload` leaves the `limit` behind for a scope that calls `lock` or
+  `distinct_on`.
+* `eager_load` leaves it behind for a scope whose `select` names an expression,
+  since its join reads every column of the table it stands in for and leaves a
+  `select` of the scope's own behind.
+* Both leave it behind for a `distinct` scope that groups as well, or that
+  orders by anything but a column it reads, since the rows are rolled up into a
+  group of the columns the scope reads before they are numbered.
 
 #### `:association_foreign_key`
 

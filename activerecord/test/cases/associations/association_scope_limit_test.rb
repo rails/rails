@@ -42,6 +42,24 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       through: :source_posts, source: :first_comments
   end
 
+  # A link that reads one record of its owner's leaves the records in between
+  # one apiece, where the chain the subquery joins reads every one of them, as
+  # loading the association does.
+  class OneRecordPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :comments, class_name: "Comment", foreign_key: :post_id
+  end
+
+  class OneRecordAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_one :first_post, -> { order(:id) }, class_name: "OneRecordPost", foreign_key: :author_id
+    has_many :top_comments, -> { order(id: :desc).limit(2) }, through: :first_post, source: :comments,
+      limits_per_record: true
+  end
+
   class ReplyComment < ActiveRecord::Base
     self.table_name = "comments"
     self.inheritance_column = nil
@@ -319,6 +337,19 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       assert_equal expected, klass.joins(:top_comments).count
     end
 
+    # The records in between are loaded one apiece for a link that reads one
+    # record of its owner's, but the chain taken into the subquery reads every
+    # one of them, so the records it picks are matched to the owners directly.
+    def test_eager_load_a_limit_on_a_through_association_read_through_one_record
+      authors = OneRecordAuthor.eager_load(:top_comments).order(:id).to_a
+      assert_predicate authors.flat_map(&:top_comments), :any?
+
+      authors.each do |author|
+        expected = OneRecordAuthor.find(author.id).top_comments.map(&:id)
+        assert_equal expected.sort, author.top_comments.map(&:id).sort
+      end
+    end
+
     # A limit of a link of the chain, or of the source association, is merged
     # into the same scope, but loading the association leaves it behind, so
     # there is no record of the owner's it picks to match.
@@ -551,6 +582,18 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
 
       author.posts.each do |post|
         assert_not_predicate post.association(:comments), :loaded?
+      end
+    end
+
+    # A link that reads one record of its owner's leaves the records in between
+    # one apiece, so the records the subquery picks from across the chain are
+    # not all under a key those have: the query names the owner of each row.
+    def test_preload_a_limit_on_a_through_association_read_through_one_record
+      authors = OneRecordAuthor.preload(:top_comments).order(:id).to_a
+      assert_predicate authors.flat_map(&:top_comments), :any?
+
+      authors.each do |author|
+        assert_equal OneRecordAuthor.find(author.id).top_comments.to_a, author.top_comments
       end
     end
 
@@ -1013,6 +1056,207 @@ end
 # numbers each owner's rows and the query keeps the ones the limit picks. The
 # databases that have one are read here with it turned off, so that they cover
 # the window function too.
+# The option says which associations the limit is applied per record for. The
+# global setting says so for every one that does not leave it off.
+class AssociationScopeLimitGlobalTest < ActiveRecord::TestCase
+  fixtures :authors, :author_addresses, :posts
+
+  class GlobalAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :latest_posts, -> { order(id: :desc).limit(2) }, class_name: "Post",
+      foreign_key: :author_id
+    has_many :batch_posts, -> { order(id: :desc).limit(2) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: false
+  end
+
+  # A model of its own, since assigning the attribute leaves the model reading
+  # what it was assigned rather than what the application is set to.
+  class ModelAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :latest_posts, -> { order(id: :desc).limit(2) }, class_name: "Post",
+      foreign_key: :author_id
+  end
+
+  def test_the_setting_is_off_by_default
+    assert_not ActiveRecord::Base.limits_per_record_by_default
+    assert_not_predicate GlobalAuthor.reflect_on_association(:latest_posts), :limits_per_record?
+  end
+
+  # One that says `false` leaves the limit to the query that loads them all,
+  # whether the limit can be applied per record or not.
+  def test_an_association_that_turns_the_option_off_leaves_the_setting_behind
+    with_limits_per_record do
+      assert_not_predicate GlobalAuthor.reflect_on_association(:batch_posts), :limits_per_record?
+
+      authors = GlobalAuthor.preload(:batch_posts).order(:id).to_a
+      assert_equal 2, authors.sum { |author| author.batch_posts.size }
+    end
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  # What the setting asks for takes a `LATERAL` subquery or a window function.
+  if connection.supports_window_functions? ||
+    connection.supports_lateral_joins? && connection.supports_values_table?
+    # A model says so for the associations it declares, which the rest of the
+    # application is left out of.
+    def test_a_model_takes_a_setting_of_its_own
+      ModelAuthor.with(limits_per_record_by_default: true) do
+        assert_predicate ModelAuthor.reflect_on_association(:latest_posts), :limits_per_record?
+        assert_not ActiveRecord::Base.limits_per_record_by_default
+
+        authors = ModelAuthor.preload(:latest_posts).order(:id).to_a
+        authors.each { |author| assert_operator author.latest_posts.size, :<=, 2 }
+        assert_operator authors.sum { |author| author.latest_posts.size }, :>, 2
+      end
+    end
+
+    def test_an_association_that_leaves_the_option_out_takes_the_setting
+      with_limits_per_record do
+        assert_predicate GlobalAuthor.reflect_on_association(:latest_posts), :limits_per_record?
+
+        authors = GlobalAuthor.preload(:latest_posts).order(:id).to_a
+        assert_predicate authors, :any?
+        authors.each do |author|
+          assert_equal Post.where(author_id: author.id).order(id: :desc).limit(2).ids,
+            author.latest_posts.map(&:id)
+        end
+      end
+    end
+
+    def test_an_association_that_leaves_the_option_out_takes_the_setting_in_an_eager_load
+      with_limits_per_record do
+        authors = GlobalAuthor.eager_load(:latest_posts).order(:id).to_a
+
+        assert_predicate authors, :any?
+        authors.each do |author|
+          assert_equal Post.where(author_id: author.id).order(id: :desc).limit(2).ids,
+            author.latest_posts.map(&:id)
+        end
+      end
+    end
+  end
+
+  private
+    def with_limits_per_record(&block)
+      ActiveRecord::Base.with(limits_per_record_by_default: true, &block)
+    end
+end
+
+# A `has_one` takes the option too, where the scope's `limit` and `offset`
+# count within one record's own associated records rather than the batch.
+class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
+  fixtures :authors, :author_addresses, :posts, :comments
+
+  class SingularAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_one :latest_post, -> { order(id: :desc).limit(1) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_one :second_latest_post, -> { order(id: :desc).offset(1) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_one :batch_latest_post, -> { order(id: :desc).limit(1) }, class_name: "Post",
+      foreign_key: :author_id
+    has_one :newest_post, -> { order(id: :desc) }, class_name: "Post",
+      foreign_key: :author_id, limits_per_record: true
+    has_one :any_post, class_name: "Post", foreign_key: :author_id, limits_per_record: true
+    has_one :first_post, -> { order(:id) }, class_name: "Post", foreign_key: :author_id
+    has_one :latest_comment, -> { order(id: :desc).limit(1) }, through: :first_post,
+      source: :comments, limits_per_record: true
+    belongs_to :ordered_address, -> { order(:id) }, class_name: "AuthorAddress",
+      foreign_key: :author_address_id
+
+    def self.name
+      "SingularAuthor"
+    end
+  end
+
+  # Without the option the limit covers the query that loads them all, which
+  # leaves every owner but the first with nothing.
+  def test_an_association_without_the_option_leaves_the_limit_to_the_batch
+    authors = SingularAuthor.preload(:batch_latest_post).order(:id).to_a
+
+    assert_operator authors.size, :>, 1
+    assert_equal 1, authors.count(&:batch_latest_post)
+  end
+
+  # One with no order picks none of its owner's records in particular, so it
+  # is joined the way it was rather than read by a subquery.
+  def test_an_association_without_an_order_is_joined_as_before
+    assert_no_match(/ROW_NUMBER|LATERAL/, SingularAuthor.eager_load(:any_post).to_sql)
+  end
+
+  # A `belongs_to` matches a key, so an order picks nothing a limit could
+  # keep: it is joined the way it was too.
+  def test_a_belongs_to_with_an_order_is_joined_as_before
+    ActiveRecord::Base.with(limits_per_record_by_default: true) do
+      assert_no_match(/ROW_NUMBER|LATERAL/, SingularAuthor.eager_load(:ordered_address).to_sql)
+    end
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  # What the option asks for takes a `LATERAL` subquery or a window function.
+  if connection.supports_window_functions? ||
+    connection.supports_lateral_joins? && connection.supports_values_table?
+    def test_preload_keeps_the_record_the_limit_picks_for_each_owner
+      assert_limits_per_record :preload, :latest_post
+    end
+
+    def test_preload_keeps_the_record_the_offset_leaves_for_each_owner
+      assert_limits_per_record :preload, :second_latest_post
+    end
+
+    def test_eager_load_keeps_the_record_the_limit_picks_for_each_owner
+      assert_limits_per_record :eager_load, :latest_post
+    end
+
+    def test_eager_load_keeps_the_record_the_offset_leaves_for_each_owner
+      assert_limits_per_record :eager_load, :second_latest_post
+    end
+
+    # A `has_one` reads one of the records its scope orders, which is a limit
+    # of one: the join applies it rather than taking the row it reads first.
+    def test_preload_keeps_the_record_the_order_picks_for_each_owner
+      assert_limits_per_record :preload, :newest_post
+    end
+
+    def test_eager_load_keeps_the_record_the_order_picks_for_each_owner
+      assert_limits_per_record :eager_load, :newest_post
+    end
+
+    # The record in between is loaded on its own, but the chain the query joins
+    # reads every one of the owner's, so the record it picks is the one loading
+    # the association picks, whichever strategy reads it.
+    def test_a_limit_through_a_record_in_between_reads_past_it
+      [:preload, :eager_load].each do |strategy|
+        authors = SingularAuthor.public_send(strategy, :latest_comment).order(:id).to_a
+        expected = authors.map { |author| [author.id, SingularAuthor.find(author.id).latest_comment&.id] }
+        assert_predicate expected.filter_map(&:last), :any?
+
+        assert_equal expected, authors.map { |author| [author.id, author.latest_comment&.id] },
+          strategy.inspect
+      end
+    end
+  end
+
+  private
+    # Loading the association on its own is what it means for one owner.
+    def assert_limits_per_record(strategy, name)
+      authors = SingularAuthor.public_send(strategy, name).order(:id).to_a
+      assert_predicate authors, :any?
+
+      expected = authors.map { |author| SingularAuthor.find(author.id).public_send(name) }
+      assert_predicate expected.compact, :any?
+
+      authors.each_with_index do |author, index|
+        assert_equal expected[index], author.public_send(name), name.inspect
+      end
+    end
+end
+
 class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
   fixtures :authors, :author_addresses, :posts, :comments
 
@@ -1028,6 +1272,12 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
       class_name: "Post", foreign_key: :author_id, limits_per_record: true
     has_many :latest_distinct_posts, -> { distinct.order(id: :desc).limit(2) }, class_name: "Post",
       foreign_key: :author_id, limits_per_record: true
+    has_many :grouped_posts, -> { joins(:comments).group("posts.id").order(id: :desc).limit(2) },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
+    has_many :distinct_posts_by_sql, -> { distinct.order("posts.id DESC").limit(2) },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
+    has_many :grouped_distinct_posts, -> { joins(:comments).distinct.group("posts.id").order(id: :desc).limit(2) },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
     has_many :latest_locked_posts, -> { order(id: :desc).limit(2).lock }, class_name: "Post",
       foreign_key: :author_id, limits_per_record: true
     has_many :latest_post, -> { order(id: :desc).limit(1) }, class_name: "Post",
@@ -1038,9 +1288,29 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
       class_name: "Post", foreign_key: :author_id, limits_per_record: true
     has_many :latest_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
       limits_per_record: true
+    has_many :distinct_comments, -> { distinct.order(id: :desc).limit(2) }, through: :posts,
+      source: :comments, limits_per_record: true
+    has_many :comments, through: :posts
+    has_many :commented_posts, -> { order(id: :desc).limit(2) }, through: :comments, source: :post,
+      limits_per_record: true
+    has_one :first_post, -> { order(:id) }, class_name: "Post", foreign_key: :author_id
+    has_many :first_post_comments, -> { order(id: :desc).limit(2) }, through: :first_post,
+      source: :comments, limits_per_record: true
 
     def self.name
       "NumberedAuthor"
+    end
+  end
+
+  # A limit of a link of the chain, which loading the association leaves behind.
+  class LinkLimitedAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :latest_posts, -> { order(id: :desc).limit(2) }, class_name: "Post", foreign_key: :author_id
+    has_many :link_comments, through: :latest_posts, source: :comments, limits_per_record: true
+
+    def self.name
+      "LinkLimitedAuthor"
     end
   end
 
@@ -1178,18 +1448,86 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
         eager_loaded.map { |author| author.latest_posts.map(&:id) }
     end
 
-    # The rows of a chain are keyed by the records in between, which the number
-    # cannot stand in for: it partitions the one table the subquery reads.
-    def test_falls_back_for_a_through_association
-      assert_falls_back { preloaded(:latest_comments) }
-      assert_falls_back { eager_loaded(:latest_comments) }
+    # The rows of a chain are keyed by the records in between, so the last link
+    # is read beside them for the number to partition by the owners.
+    def test_preload_keeps_the_rows_the_limit_picks_through_a_chain
+      assert_limits_per_record :preloaded, :latest_comments
     end
 
-    # A row of such a scope stands for several, which are rolled up after they
-    # are numbered.
-    def test_falls_back_for_a_scope_that_is_distinct
-      assert_falls_back { preloaded(:latest_distinct_posts) }
-      assert_falls_back { eager_loaded(:latest_distinct_posts) }
+    def test_eager_load_keeps_the_rows_the_limit_picks_through_a_chain
+      assert_limits_per_record :eager_loaded, :latest_comments
+    end
+
+    # A link that reads one record of its owner's leaves the records in between
+    # one apiece, so the rows are numbered across the chain the number joins,
+    # not within the keys those records have.
+    def test_preload_keeps_the_rows_the_limit_picks_through_one_record
+      assert_limits_per_record :preloaded, :first_post_comments
+    end
+
+    def test_eager_load_keeps_the_rows_the_limit_picks_through_one_record
+      assert_limits_per_record :eager_loaded, :first_post_comments
+    end
+
+    # A `belongs_to` source reads one record under a key several of the records
+    # in between share, so the query reads the key that says whose it is.
+    def test_preload_keeps_the_rows_the_limit_picks_through_a_belongs_to_source
+      assert_limits_per_record :preloaded, :commented_posts
+    end
+
+    # A join reads such a record once, where loading the association reads it
+    # for each record in between, as a `LATERAL` subquery does here too.
+    def test_eager_load_keeps_the_rows_the_limit_picks_through_a_belongs_to_source
+      assert_limits_per_record :eager_loaded, :commented_posts, unique: true
+    end
+
+    # The limit is a link's own, which no number can pick the owners' records
+    # by: loading the association leaves it behind.
+    def test_falls_back_for_a_limit_on_a_link_of_a_chain
+      assert_falls_back { without_lateral_joins { LinkLimitedAuthor.preload(:link_comments).to_a } }
+      assert_falls_back { without_lateral_joins { LinkLimitedAuthor.eager_load(:link_comments).to_a } }
+    end
+
+    # A `DISTINCT` rolls the rows up after the numbers are given out, so the
+    # scope groups by the columns it reads instead, which comes first.
+    def test_preload_keeps_the_rows_the_limit_picks_of_a_distinct_scope
+      assert_limits_per_record :preloaded, :latest_distinct_posts
+    end
+
+    def test_eager_load_keeps_the_rows_the_limit_picks_of_a_distinct_scope
+      assert_limits_per_record :eager_loaded, :latest_distinct_posts
+    end
+
+    def test_preload_keeps_the_rows_a_distinct_scope_picks_through_a_chain
+      assert_limits_per_record :preloaded, :distinct_comments
+    end
+
+    def test_eager_load_keeps_the_rows_a_distinct_scope_picks_through_a_chain
+      assert_limits_per_record :eager_loaded, :distinct_comments
+    end
+
+    # A group of the scope's own covers every owner the query reads for, so
+    # the keys the rows are numbered by group them too.
+    def test_preload_keeps_the_rows_the_limit_picks_of_a_grouped_scope
+      assert_limits_per_record :preloaded, :grouped_posts
+    end
+
+    def test_eager_load_keeps_the_rows_the_limit_picks_of_a_grouped_scope
+      assert_limits_per_record :eager_loaded, :grouped_posts
+    end
+
+    # A group orders by what it rolls up to, which only an order that names
+    # a column of the scope's own table is read as.
+    def test_falls_back_for_a_distinct_scope_ordered_by_sql
+      assert_falls_back { preloaded(:distinct_posts_by_sql) }
+      assert_falls_back { eager_loaded(:distinct_posts_by_sql) }
+    end
+
+    # A group of the scope's own rolls up the rows its `DISTINCT` would, so
+    # no group of the columns it reads stands in for that one.
+    def test_falls_back_for_a_distinct_scope_that_groups
+      assert_falls_back { preloaded(:grouped_distinct_posts) }
+      assert_falls_back { eager_loaded(:grouped_distinct_posts) }
     end
 
     # The rows a lock holds are the ones the query reads, which are every row
@@ -1222,14 +1560,18 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
     end
 
     # Loading the association on its own is what it means for one owner.
-    def assert_limits_per_record(strategy, name)
+    def assert_limits_per_record(strategy, name, unique: false)
       authors = send(strategy, name)
       assert_predicate authors, :any?
 
-      authors.each do |author|
-        expected = NumberedAuthor.find(author.id).public_send(name).to_a
-        assert_predicate expected, :any?
-        assert_equal expected, author.public_send(name).to_a, name.inspect
+      expected = authors.map do |author|
+        records = NumberedAuthor.find(author.id).public_send(name).to_a
+        unique ? records.uniq : records
+      end
+      assert_predicate expected.flatten, :any?
+
+      authors.each_with_index do |author, index|
+        assert_equal expected[index], author.public_send(name).to_a, name.inspect
       end
     end
 

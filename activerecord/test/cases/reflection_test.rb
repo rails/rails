@@ -321,6 +321,43 @@ class ReflectionTest < ActiveRecord::TestCase
     end
   end
 
+  def test_freezing_reflections_of_and_through_a_model_without_a_primary_key
+    treasure = Class.new(ActiveRecord::Base) do
+      set_temporary_name "treasure_without_join_key"
+      self.table_name = "treasures"
+    end
+    parrot = Class.new(ActiveRecord::Base) do
+      set_temporary_name "parrot_without_join_key"
+      self.table_name = "parrots"
+    end
+    join_model = Class.new(ActiveRecord::Base) do
+      set_temporary_name "join_without_key"
+      self.table_name = "parrots_treasures"
+      belongs_to :treasure, anonymous_class: treasure
+      belongs_to :parrot, anonymous_class: parrot
+    end
+    treasure.has_many :joins, anonymous_class: join_model, foreign_key: :treasure_id
+    treasure.has_many :parrots, through: :joins, anonymous_class: parrot
+
+    assert_nil join_model.primary_key
+    assert_predicate join_model.reflect_on_association(:treasure).freeze, :frozen?
+    assert_predicate join_model.reflect_on_association(:parrot).freeze, :frozen?
+    assert_predicate treasure.reflect_on_association(:parrots).freeze, :frozen?
+  end
+
+  def test_polymorphic_inverse_can_be_checked_after_freezing
+    model = Class.new(ActiveRecord::Base) do
+      set_temporary_name "polymorphic_sponsor"
+      self.table_name = "sponsors"
+      belongs_to :sponsorable, polymorphic: true
+      belongs_to :sponsor, polymorphic: true, inverse_of: :sponsors, primary_key: :name
+    end
+
+    assert_not model.reflect_on_association(:sponsorable).freeze.has_inverse?
+    assert model.reflect_on_association(:sponsor).freeze.has_inverse?
+    assert_equal "name", model.reflect_on_association(:sponsor).association_primary_key
+  end
+
   if RUBY_VERSION >= "4.0"
     def test_association_reflections_can_be_read_from_a_ractor_in_ractor_mode
       ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do

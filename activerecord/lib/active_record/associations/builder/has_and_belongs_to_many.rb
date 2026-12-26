@@ -23,7 +23,7 @@ module ActiveRecord::Associations::Builder # :nodoc:
         def self.table_name
           # Table name needs to be resolved lazily
           # because RHS class might not have been loaded
-          @table_name ||= table_name_resolver.call
+          @table_name || ActiveSupport::Ractors.on_main(self) { @table_name ||= -table_name_resolver.call }
         end
 
         def self.compute_type(class_name)
@@ -41,7 +41,7 @@ module ActiveRecord::Associations::Builder # :nodoc:
         end
       }
 
-      join_model.name                = "HABTM_#{association_name.to_s.camelize}"
+      join_model.name                = -"HABTM_#{association_name.to_s.camelize}"
       join_model.table_name_resolver = -> { table_name }
       join_model.left_model          = lhs_model
 

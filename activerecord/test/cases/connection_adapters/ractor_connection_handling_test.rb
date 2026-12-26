@@ -1207,6 +1207,28 @@ module ActiveRecord
             assert_equal [{ "a" => 2, "b" => 1 }, { "a" => 3, "b" => 3 }, ["a", "a", "b"], [3, 2, 1]], result
           end
 
+          def test_defines_attribute_methods_of_a_model_first_used_on_a_ractor
+            table = widgets_table
+            parent = Class.new(ActiveRecord::Base) do
+              self.table_name = table
+              self.inheritance_column = nil
+              alias_attribute :label, :name
+              def self.name = "RactorWidget"
+            end
+            child = Class.new(parent)
+            assert_not_predicate parent, :attribute_methods_generated?
+
+            result = on_ractor(child) do |child|
+              record = child.new(label: "new")
+              child.insert_all([{ name: "inserted", price: 1 }])
+              [record.name, record.name_changed?, record.price?, child.first.label]
+            end
+
+            assert_equal ["new", true, false, "inserted"], result
+            assert_predicate parent, :attribute_methods_generated?
+            assert_equal "inserted", parent.first.label
+          end
+
           def test_queries_a_model_without_encrypted_attributes_when_extending_encryption_queries
             table = widgets_table
             model = Class.new(ActiveRecord::Base) do
@@ -1221,6 +1243,126 @@ module ActiveRecord
             end
 
             assert_equal [[5], false], actual
+          end
+
+          class RactorParrot < ActiveRecord::Base
+            self.table_name = "parrots"
+            self.inheritance_column = nil
+
+            has_many :loots, as: :looter, class_name: "RactorTreasure"
+            has_and_belongs_to_many :treasures, class_name: "RactorTreasure",
+              foreign_key: "parrot_id", association_foreign_key: "treasure_id"
+          end
+
+          class RactorTreasure < ActiveRecord::Base
+            self.table_name = "treasures"
+            self.inheritance_column = nil
+
+            belongs_to :looter, polymorphic: true, optional: true
+          end
+
+          def test_loads_associations_on_a_ractor
+            parrot = RactorParrot.create!(name: "polly")
+            loot = parrot.loots.create!(name: "loot")
+            treasure = parrot.treasures.create!(name: "treasure")
+
+            ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+              [RactorParrot, RactorParrot.const_get(:HABTM_Treasures), RactorTreasure].each(&:make_reflections_shareable!)
+            end
+
+            actual = on_ractor(parrot.id, loot.id) do |parrot_id, loot_id|
+              lazy = RactorParrot.find(parrot_id)
+              preloaded = RactorParrot.preload(:loots, :treasures).find(parrot_id)
+
+              [
+                lazy.loots.map(&:name), preloaded.loots.map(&:name),
+                lazy.treasures.map(&:name), preloaded.treasures.map(&:name),
+                lazy.loots.where(name: "loot").count, RactorTreasure.find(loot_id).looter.name,
+              ]
+            end
+
+            assert_equal [["loot"], ["loot"], ["treasure"], ["treasure"], 1, "polly"], actual
+          ensure
+            parrot.treasures.clear
+            [loot, treasure, parrot].each(&:delete)
+          end
+
+          def test_resolves_the_table_name_of_a_habtm_join_model_first_used_on_a_ractor
+            join_model = RactorParrot.const_get(:HABTM_Treasures)
+            assert_nil join_model.instance_variable_get(:@table_name)
+
+            # The second read is of the name that the main Ractor memoized.
+            table_names = on_ractor(join_model) { |model| [model.table_name, model.table_name] }
+
+            assert_equal ["parrots_treasures", "parrots_treasures"], table_names
+          end
+
+          def test_saves_and_destroys_associated_records_on_a_ractor
+            owner, item = ActiveSupport::Ractors.with(unshareable_proc_action: :raise) { define_ship_and_treasure }
+
+            actual = on_ractor(owner, item) do |owner, item|
+              ship = owner.create!(name: "ship", treasures_attributes: [{ name: "gold" }, { name: "" }])
+              ship.treasures.create!(name: "silver")
+              added = ship.added
+              names = ship.reload.treasures.map(&:name).sort
+              count = ship.treasures_count
+              ship.destroy!
+
+              [added, names, count, item.where(ship_id: ship.id).count]
+            end
+
+            assert_equal [["gold", "silver"], ["gold", "silver"], 2, 0], actual
+          end
+
+          def test_insert_all_and_upsert_all_build_sql_on_a_ractor
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) do
+              self.table_name = table
+              def self.name = "RactorWidget"
+            end
+            model.insert_all([{ id: 1, name: "existing", price: 1 }])
+
+            on_ractor(model) do |model|
+              model.insert_all([{ id: 1, name: "skipped", price: 2 }, { id: 2, name: "inserted", price: 3 }])
+              model.upsert_all([{ id: 1, name: "upserted", price: 4 }])
+              nil
+            end
+
+            assert_equal [[1, "upserted", 4], [2, "inserted", 3]], model.order(:id).pluck(:id, :name, :price)
+          end
+
+          def test_insert_all_takes_the_same_round_trips_for_any_number_of_rows
+            without_ractor_proxy do
+              ActiveRecord::Base.lease_connection.change_table(widgets_table) do |t|
+                t.binary :data
+                t.timestamps
+              end
+              ActiveRecord::Base.connection_handler.clear_active_connections!
+            end
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) { self.table_name = table }
+
+            conn = proxy_connection
+            round_trips = 0
+            conn.define_singleton_method(:main_transaction_operation) do |*args, &block|
+              round_trips += 1
+              super(*args, &block)
+            end
+
+            build_sql = ->(connection, count) do
+              rows = Array.new(count) { |i| { id: nil, name: "it's \\ #{i}", price: Arel.sql("1 + 1"), data: "\x00\xff" } }
+              InsertAll.new(model.all, connection, rows, on_duplicate: :raise).to_sql
+            end
+            expected = without_ractor_proxy { build_sql.(ActiveRecord::Base.lease_connection, 20) }
+
+            build_sql.(conn, 1) # caches the quoted names
+            round_trips = 0
+            build_sql.(conn, 2)
+            round_trips_for_two_rows = round_trips
+            round_trips = 0
+
+            assert_equal expected, build_sql.(conn, 20)
+            assert_equal round_trips_for_two_rows, round_trips
           end
 
           def test_compiles_arel_locally_matching_the_main_side_compile
@@ -1254,6 +1396,27 @@ module ActiveRecord
             def install_shareable_notifications_snapshot
               ActiveSupport::Notifications.notifier_subscriptions =
                 ActiveSupport::Notifications::Fanout::Registry.new
+            end
+
+            def define_ship_and_treasure
+              owner = self.class.const_set(:RactorShip, Class.new(ActiveRecord::Base) do
+                self.table_name = "ships"
+                attr_reader :added
+                has_many :treasures, class_name: "RactorShipTreasure", foreign_key: :ship_id, inverse_of: :ship,
+                  dependent: :destroy, before_add: ->(ship, treasure) { ship.note(treasure.name) }
+                accepts_nested_attributes_for :treasures, reject_if: ->(attributes) { attributes[:name].empty? }
+
+                def note(name)
+                  (@added ||= []) << name
+                end
+              end)
+              item = self.class.const_set(:RactorShipTreasure, Class.new(ActiveRecord::Base) do
+                self.table_name = "treasures"
+                self.inheritance_column = nil
+                belongs_to :ship, class_name: "RactorShip", inverse_of: :treasures, counter_cache: :treasures_count, touch: true
+              end)
+
+              [owner, item].each(&:make_reflections_shareable!)
             end
 
             def driver_error_namespace

@@ -476,9 +476,10 @@ module ActiveRecord
         options[:strict_loading]
       end
 
-      # Whether the scope's `limit` picks each owner's own records.
+      # Whether the scope's `limit` picks each owner's own records. The option
+      # says so for one association, the model's default for the ones it declares.
       def limits_per_record?
-        !!options[:limits_per_record]
+        !!options.fetch(:limits_per_record) { active_record.limits_per_record_by_default }
       end
 
       def strict_loading_violation_message(owner)
@@ -728,14 +729,19 @@ module ActiveRecord
 
         check_validity!
 
-        unless polymorphic?
+        # The primary keys are only memoized with the option. Without it, a join
+        # model may not even have one.
+        association_primary_key_definition if belongs_to? && options[:primary_key]
+
+        if polymorphic?
+          inverse_name
+        else
           klass
-          association_primary_key_definition if belongs_to?
           inverse_of
           inverse_which_updates_counter_cache
         end
 
-        active_record_primary_key_definition
+        active_record_primary_key_definition if options[:primary_key]
         association_foreign_key_definition
         counter_cache_column
         foreign_key_definition
@@ -1331,9 +1337,8 @@ module ActiveRecord
         check_validity!
         klass
         source_reflection_name
-        association_primary_key
+        association_primary_key if actual_source_reflection.options[:primary_key]
         foreign_key
-        active_record_primary_key
         association_foreign_key
         inverse_which_updates_counter_cache
         deprecated_nested_reflections

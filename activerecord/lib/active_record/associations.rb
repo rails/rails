@@ -1426,20 +1426,21 @@ module ActiveRecord
         #       limits_per_record: true
         #
         #   A <tt>has_many :through</tt> association takes the option too, where the <tt>limit</tt> picks each
-        #   record's own associated records from across the whole chain.
+        #   record's own associated records from across the whole chain. Setting
+        #   <tt>limits_per_record_by_default</tt> on a model applies it to every association it declares
+        #   whose scope has a <tt>limit</tt> or an <tt>offset</tt>, which one leaves itself out of with
+        #   <tt>limits_per_record: false</tt>.
         #
         #   This takes running the scope once per record, which +preload+ and +eager_load+ do with a +LATERAL+
-        #   subquery the scope goes into whole, on a database that has one (PostgreSQL, MySQL 8.0.14+), and
-        #   elsewhere by numbering each record's own associated records with a window function. A
-        #   <tt>has_many :through</tt> chain reaches its owner through the records in between, so there it
-        #   takes a +LATERAL+ subquery. Where the <tt>limit</tt> cannot be applied per record, or it belongs
-        #   to a link of such a chain or to the association read as its source rather than to the association
-        #   itself, it goes on being ignored, and the log says so once.
+        #   subquery on PostgreSQL and MySQL 8.0.14+, and by numbering each record's own associated records
+        #   with a window function elsewhere.
         #
-        #   A join reads every column of the table it stands in for, and leaves a <tt>select</tt> of the scope's
-        #   own behind, as does a subquery in its place where that <tt>select</tt> names columns and nothing
-        #   else. One that names an expression stays in the subquery, where the scope's own <tt>ORDER BY</tt>
-        #   reads the name it gives, which takes a +LATERAL+ subquery.
+        #   The <tt>limit</tt> goes on covering the query as a whole, and the log says so once, where it
+        #   belongs to a link of a <tt>has_many :through</tt> chain or to the association read as its source
+        #   rather than to the association itself. Without a +LATERAL+ subquery a scope can put the numbering
+        #   out of reach as well: one that calls <tt>lock</tt> or <tt>distinct_on</tt>, one that is
+        #   <tt>distinct</tt> and groups as well or orders by anything but a column it reads, or one whose
+        #   <tt>select</tt> names an expression rather than columns.
         # [+:ensuring_owner_was+]
         #   Specifies an instance method to be called on the owner. The method must return true in order for the
         #   associated records to be deleted in a background job.
@@ -1655,6 +1656,16 @@ module ActiveRecord
         #   +:inverse_of+ to avoid an extra query during validation.
         # [+:strict_loading+]
         #   Enforces strict loading every time the associated record is loaded through this association.
+        # [+:limits_per_record+]
+        #   When set to +true+, a <tt>limit</tt> or <tt>offset</tt> in the scope counts within each
+        #   record's own associated records, rather than being ignored by +eager_load+ and applied to
+        #   the batch as a whole by +preload+. A scope that only orders counts too, since a
+        #   <tt>has_one</tt> reads the first of the records it orders.
+        #
+        #     has_one :runner_up_post, -> { order(score: :desc).offset(1) }, class_name: "Post",
+        #       limits_per_record: true
+        #
+        #   See the option under #has_many for what this takes and where it does not reach.
         # [+:ensuring_owner_was+]
         #   Specifies an instance method to be called on the owner. The method must return true in order for the
         #   associated records to be deleted in a background job.
@@ -1671,6 +1682,8 @@ module ActiveRecord
         #   has_one :credit_card, dependent: :nullify  # updates the associated records foreign
         #                                                 # key value to NULL rather than destroying it
         #   has_one :last_comment, -> { order(posted_on: :desc) }, class_name: "Comment"
+        #   has_one :runner_up_post, -> { order(score: :desc).offset(1) }, class_name: "Post",
+        #     limits_per_record: true
         #   has_one :project_manager, -> { where(role: 'project_manager') }, class_name: "Person"
         #   has_one :attachment, as: :attachable
         #   has_one :boss, -> { readonly }

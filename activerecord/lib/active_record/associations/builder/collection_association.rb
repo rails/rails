@@ -30,7 +30,7 @@ module ActiveRecord::Associations::Builder # :nodoc:
     def self.define_callback(model, callback_name, name, options)
       full_callback_name = "#{callback_name}_for_#{name}"
 
-      callback_values = Array(options[callback_name.to_sym])
+      callback_values = ActiveSupport::Ractors.try_make_shareable(Array(options[callback_name.to_sym]))
       method_defined = model.respond_to?(full_callback_name)
 
       # If there are no callbacks, we must also check if a superclass had
@@ -51,7 +51,7 @@ module ActiveRecord::Associations::Builder # :nodoc:
           ->(method, owner, record) { callback.send(method, owner, record) }
         end
       end
-      model.send "#{full_callback_name}=", callbacks
+      model.send "#{full_callback_name}=", ActiveSupport::Ractors.try_make_shareable(callbacks)
     end
 
     # Defines the setter and getter methods for the collection_singular_ids.

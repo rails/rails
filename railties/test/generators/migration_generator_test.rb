@@ -305,6 +305,19 @@ class MigrationGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  def test_create_table_migration_with_references_uses_bigint_when_primary_key_bigserial
+    run_generator ["create_books", "author:belongs_to", "--primary_key_type=bigserial"]
+    assert_migration "db/migrate/create_books.rb" do |content|
+      assert_match(/create_table :books, id: :bigserial do/, content)
+      assert_match(/t\.belongs_to :author,.*\sforeign_key: true, type: :bigint$/, content)
+    end
+  end
+
+  def test_add_migration_with_references_uses_bigint_when_primary_key_bigserial
+    run_generator ["add_references_to_books", "author:belongs_to", "--primary_key_type=bigserial"]
+    assert_migration "db/migrate/add_references_to_books.rb", /add_reference :books, :author,.*\sforeign_key: true, type: :bigint$/
+  end
+
   def test_database_puts_migrations_in_configured_folder
     with_database_configuration do
       run_generator ["create_books", "--database=secondary"]

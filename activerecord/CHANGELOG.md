@@ -9,6 +9,74 @@
 
     *Vikash Agarwal*
 
+*   Use `bigint` for generated references when `primary_key_type` is `bigserial`.
+
+    The generators used `bigserial` for references too. On PostgreSQL, such a
+    column has its own sequence, so a row inserted without `author_id` got a
+    generated value.
+
+    ```ruby
+    # bin/rails generate model Book author:belongs_to --primary-key-type=bigserial
+
+    # Before
+    t.belongs_to :author, null: false, foreign_key: true, type: :bigserial
+
+    # After
+    t.belongs_to :author, null: false, foreign_key: true, type: :bigint
+    ```
+
+    Newly installed Active Storage and Action Text migrations use `bigint` too.
+
+    *Yasuo Honda*
+
+*   Read a `has_many :through` association of a new record from the records it
+    was built with.
+
+    A new owner can't load the association from the database, so records built
+    through the intermediate association used to be missing until it was saved:
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :comments
+      has_many :commenters, through: :comments, source: :user
+    end
+
+    post = Post.new
+    post.comments.build(user: user)
+    post.commenters # => [user], previously []
+    ```
+
+    Assigning to the association and removing from it take these records into
+    account too.
+
+    This applies only when no association in the chain has a scope, since
+    conditions can't be checked in memory.
+
+    Fixes #52745.
+
+    *Bindles*, *Ryuta Kamizono*
+
+*   Add `config.active_record.limits_per_record_by_default` to apply a `limit`
+    or an `offset` in an association's scope to each record's own associated
+    records.
+
+    ```ruby
+    class Author < ApplicationRecord
+      has_many :top_posts, -> { order(score: :desc).limit(3) }, class_name: "Post"
+    end
+    ```
+
+    `Author.preload(:top_posts)` read three posts in all, which the first
+    authors got. With this enabled it reads three for each author, as the
+    `limits_per_record: true` option asks for one association.
+
+    An association leaves itself out of it with `limits_per_record: false`, and
+    the attribute is read off the model that declares the association, so a
+    model can take it for its own associations alone. The setting is off by
+    default, and `config.load_defaults` does not change it.
+
+    *Ryuta Kamizono*
+
 *   Fix `encrypts` in a parent class not adding the attribute to the
     `encrypted_attributes` of subclasses that already encrypt attributes of
     their own.
@@ -634,9 +702,10 @@
     elsewhere number each owner's rows with a window function and keep the
     ones the `limit` picks. A `has_many :through` association takes the
     option too, where the scope runs across the whole chain, correlated to
-    the owner, which takes a `LATERAL` subquery of its own. Where there is
-    neither, or the chain is not one the records can be read back from under
-    the owner's limit, it goes on being ignored, and the log says so once.
+    the owner, and so does a `has_one`, where an `order` of its own picks the
+    record it reads, as a `limit` of one or an `offset` does. Where the scope
+    has none of these, or the `limit` is on a link of the chain rather than on
+    the association itself, it goes on being ignored, and the log says so once.
 
     *Ryuta Kamizono*
 

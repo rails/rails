@@ -2280,6 +2280,30 @@ The default value depends on the `config.load_defaults` target version:
 | (original)            | `false`              |
 | 8.2                   | `true`               |
 
+#### `config.active_record.limits_per_record_by_default`
+
+Applies a `limit` or `offset` in an association's scope to each record's own associated records, rather
+than to the one query that loads them for many records at once.
+
+```ruby
+class Author < ApplicationRecord
+  has_many :top_posts, -> { order(score: :desc).limit(3) }, class_name: "Post"
+end
+
+Author.preload(:top_posts)
+# false: three posts in all, which the first authors get
+# true:  three posts for each author
+```
+
+An association leaves it off with `limits_per_record: false`, and takes it without this enabled with
+`limits_per_record: true`. The attribute is read off the model that declares the association, so a
+model can take it for its own associations alone. Where the limit cannot be applied per record, it goes
+on covering the query as a whole, and the log says so. See
+[the association basics guide](association_basics.html#limits-per-record) for what that takes and where
+it does not reach.
+
+The default value is `false`, and `config.load_defaults` does not change it.
+
 #### `config.active_record.shuffle_unordered_selects`
 
 Shuffles the rows of every `SELECT` Active Record generates that has no `ORDER BY` clause.

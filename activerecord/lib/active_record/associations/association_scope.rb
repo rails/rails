@@ -8,7 +8,7 @@ module ActiveRecord
       end
 
       def self.create(&block)
-        block ||= lambda { |owner, column| owner.read_attr(column) }
+        block ||= ActiveSupport::Ractors.shareable_lambda { |owner, column| owner.read_attr(column) }
         new(block)
       end
 
@@ -16,7 +16,7 @@ module ActiveRecord
         @value_reader = value_reader
       end
 
-      INSTANCE = create
+      INSTANCE = ActiveSupport::Ractors.make_shareable(create)
 
       def scope(association, routes = nil)
         klass = association.klass

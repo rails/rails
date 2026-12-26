@@ -13,6 +13,12 @@ module ActiveRecord
         @hash_digest_class = hash_digest_class
       end
 
+      def freeze
+        key_length
+        key_derivation_salt if ActiveRecord::Encryption.config.has_key_derivation_salt?
+        super
+      end
+
       # Returns a random key. The key will have a size in bytes of `:length` (configured `Cipher`'s length by default)
       def generate_random_key(length: key_length)
         SecureRandom.random_bytes(length)
