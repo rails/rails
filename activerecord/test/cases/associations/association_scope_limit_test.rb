@@ -42,6 +42,24 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       through: :source_posts, source: :first_comments
   end
 
+  # A link that reads one record of its owner's leaves the records in between
+  # one apiece, where the chain the subquery joins reads every one of them, as
+  # loading the association does.
+  class OneRecordPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :comments, class_name: "Comment", foreign_key: :post_id
+  end
+
+  class OneRecordAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_one :first_post, -> { order(:id) }, class_name: "OneRecordPost", foreign_key: :author_id
+    has_many :top_comments, -> { order(id: :desc).limit(2) }, through: :first_post, source: :comments,
+      limits_per_record: true
+  end
+
   class ReplyComment < ActiveRecord::Base
     self.table_name = "comments"
     self.inheritance_column = nil
@@ -319,6 +337,19 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       assert_equal expected, klass.joins(:top_comments).count
     end
 
+    # The records in between are loaded one apiece for a link that reads one
+    # record of its owner's, but the chain taken into the subquery reads every
+    # one of them, so the records it picks are matched to the owners directly.
+    def test_eager_load_a_limit_on_a_through_association_read_through_one_record
+      authors = OneRecordAuthor.eager_load(:top_comments).order(:id).to_a
+      assert_predicate authors.flat_map(&:top_comments), :any?
+
+      authors.each do |author|
+        expected = OneRecordAuthor.find(author.id).top_comments.map(&:id)
+        assert_equal expected.sort, author.top_comments.map(&:id).sort
+      end
+    end
+
     # A limit of a link of the chain, or of the source association, is merged
     # into the same scope, but loading the association leaves it behind, so
     # there is no record of the owner's it picks to match.
@@ -551,6 +582,18 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
 
       author.posts.each do |post|
         assert_not_predicate post.association(:comments), :loaded?
+      end
+    end
+
+    # A link that reads one record of its owner's leaves the records in between
+    # one apiece, so the records the subquery picks from across the chain are
+    # not all under a key those have: the query names the owner of each row.
+    def test_preload_a_limit_on_a_through_association_read_through_one_record
+      authors = OneRecordAuthor.preload(:top_comments).order(:id).to_a
+      assert_predicate authors.flat_map(&:top_comments), :any?
+
+      authors.each do |author|
+        assert_equal OneRecordAuthor.find(author.id).top_comments.to_a, author.top_comments
       end
     end
 
@@ -1105,7 +1148,7 @@ end
 # A `has_one` takes the option too, where the scope's `limit` and `offset`
 # count within one record's own associated records rather than the batch.
 class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
-  fixtures :authors, :author_addresses, :posts
+  fixtures :authors, :author_addresses, :posts, :comments
 
   class SingularAuthor < ActiveRecord::Base
     self.table_name = "authors"
@@ -1116,6 +1159,9 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
       foreign_key: :author_id, limits_per_record: true
     has_one :batch_latest_post, -> { order(id: :desc).limit(1) }, class_name: "Post",
       foreign_key: :author_id
+    has_one :first_post, -> { order(:id) }, class_name: "Post", foreign_key: :author_id
+    has_one :latest_comment, -> { order(id: :desc).limit(1) }, through: :first_post,
+      source: :comments, limits_per_record: true
 
     def self.name
       "SingularAuthor"
@@ -1150,6 +1196,20 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
 
     def test_eager_load_keeps_the_record_the_offset_leaves_for_each_owner
       assert_limits_per_record :eager_load, :second_latest_post
+    end
+
+    # The record in between is loaded on its own, but the chain the query joins
+    # reads every one of the owner's, so the record it picks is the one loading
+    # the association picks, whichever strategy reads it.
+    def test_a_limit_through_a_record_in_between_reads_past_it
+      [:preload, :eager_load].each do |strategy|
+        authors = SingularAuthor.public_send(strategy, :latest_comment).order(:id).to_a
+        expected = authors.map { |author| [author.id, SingularAuthor.find(author.id).latest_comment&.id] }
+        assert_predicate expected.filter_map(&:last), :any?
+
+        assert_equal expected, authors.map { |author| [author.id, author.latest_comment&.id] },
+          strategy.inspect
+      end
     end
   end
 
@@ -1204,6 +1264,9 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
     has_many :comments, through: :posts
     has_many :commented_posts, -> { order(id: :desc).limit(2) }, through: :comments, source: :post,
       limits_per_record: true
+    has_one :first_post, -> { order(:id) }, class_name: "Post", foreign_key: :author_id
+    has_many :first_post_comments, -> { order(id: :desc).limit(2) }, through: :first_post,
+      source: :comments, limits_per_record: true
 
     def self.name
       "NumberedAuthor"
@@ -1364,6 +1427,17 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
 
     def test_eager_load_keeps_the_rows_the_limit_picks_through_a_chain
       assert_limits_per_record :eager_loaded, :latest_comments
+    end
+
+    # A link that reads one record of its owner's leaves the records in between
+    # one apiece, so the rows are numbered across the chain the number joins,
+    # not within the keys those records have.
+    def test_preload_keeps_the_rows_the_limit_picks_through_one_record
+      assert_limits_per_record :preloaded, :first_post_comments
+    end
+
+    def test_eager_load_keeps_the_rows_the_limit_picks_through_one_record
+      assert_limits_per_record :eager_loaded, :first_post_comments
     end
 
     # A `belongs_to` source reads one record under a key several of the records
