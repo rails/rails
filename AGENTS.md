@@ -163,7 +163,7 @@ grep -r "unless ActionView::Base.remove_hidden_field_autocomplete" actionview/li
 
 ### Finding Related Code
 
-- **Similar functionality**: Look in the same `lib/*/helpers/` or `lib/*/tags/` directory
+- **Similar functionality**: Look in the same `lib/*/helpers/` or `lib/*/helpers/tags/` directory
 - **Tests for a helper**: Check `test/template/<helper_name>_test.rb`
 - **Configuration setup**: Check `railties/lib/rails/application/configuration.rb`
 - **Default values**: Look for `load_defaults` version blocks
@@ -189,8 +189,8 @@ When modifying form behavior, check ALL three locations for consistency.
 - `lib/` - Production code
 - `test/` - Test files (NOT `spec/` - Rails uses Minitest, not RSpec)
 - `bin/` - Executable scripts (e.g., `bin/test`)
-- Each framework is self-contained with its own Gemfile and dependencies
-- Shared tools live in `tools/` (e.g., `tools/test.rb`, `tools/release.rb`)
+- Each framework is self-contained with its own gemspec and dependencies; there is one `Gemfile`, at the repository root
+- Shared tools live in `tools/` (e.g., `tools/test.rb`); the release tasks live in `tasks/release.rb`
 
 ## Documentation
 
@@ -198,5 +198,5 @@ When modifying form behavior, check ALL three locations for consistency.
 - Private methods are left out of the API docs, so don't give them doc comments; a plain comment explaining why is enough
 - Hide public methods that are internal with `# :nodoc:`
 - Guides source in `guides/source/` (Markdown)
-- Generate docs: `rake rdoc` (from framework directory)
+- Generate docs: `bundle exec rake rdoc` (from the repository root; the framework Rakefiles have no `rdoc` task)
 - Configuration options documented in `guides/source/configuring.md`
