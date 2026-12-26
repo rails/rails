@@ -2826,6 +2826,13 @@ keep the ones the `limit` picks. A `has_many :through` chain reaches its owner
 through the records in between, which the subquery reads beside them to number
 them by.
 
+A scope that rolls its rows up, with `distinct` or a `group` of its own, rolls
+them up before the numbers are given out. There the rows are grouped by the
+keys they would be numbered by instead, so that a group of them stands for one
+record's. A group orders by what it rolls up to, so the `limit` of a `distinct`
+scope is ignored where its order names anything but a column the scope reads,
+or where the scope groups on its own as well.
+
 Where the `limit` cannot be applied per record, or where it belongs to a link
 of a `has_many :through` chain or to the association read as its source rather
 than to the association itself, which loading the association leaves behind

@@ -2204,6 +2204,38 @@ module ActiveRecord
       columns if columns.all? { |column| Arel::Attributes::Attribute === column }
     end
 
+    # A `DISTINCT` rolls the rows up after a window function numbers them, so
+    # it goes as a group of the columns it reads. These keys group the rows
+    # too, so that what one of them stands for is one key's.
+    def group_rows_by(keys) # :nodoc:
+      relation = self
+      if distinct_value
+        columns = selected_columns.presence || model.column_names.map { |name| table[name] }
+        relation = except(:distinct).group(*columns)
+      end
+      return relation if relation.group_values.empty?
+
+      keys -= relation.group_values
+      keys.empty? ? relation : relation.group(*keys)
+    end
+
+    # Whether #group_rows_by can roll the rows up the way a `DISTINCT` does.
+    # A group orders by what it rolls up to, which the order has to name.
+    def groupable_distinct? # :nodoc:
+      return true unless distinct_value
+      return false unless group_values.empty?
+      return false unless columns = selected_columns
+
+      names = columns.map { |column| column.name.to_s }
+      effective_order_values.all? do |value|
+        value = value.expr if Arel::Nodes::Ordering === value
+        next false unless Arel::Attributes::Attribute === value
+        next false unless value.relation.name == table.name
+
+        names.empty? || names.include?(value.name.to_s)
+      end
+    end
+
     protected
       def distinct_on_subquery # :nodoc:
         # DISTINCT ON keeps the first row of each group in the order of the
