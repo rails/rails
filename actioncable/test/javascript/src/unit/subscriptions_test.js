@@ -30,6 +30,34 @@ module("ActionCable.Subscriptions", () => {
     consumer.subscriptions.create(channel)
   })
 
+  consumerTest("unsubscribing in initialized sends no commands and leaves nothing to retry", ({consumer, server, assert, done}) => {
+    const commands = []
+    server.on("message", (message) => commands.push(JSON.parse(message).command))
+
+    const subscription = consumer.subscriptions.create("chat", {
+      initialized() { this.unsubscribe() }
+    })
+
+    assert.deepEqual(commands, [])
+    assert.notOk(consumer.subscriptions.guarantor.pendingIdentifiers.has(subscription.identifier))
+    done()
+  })
+
+  consumerTest("a replacement can unsubscribe the previous subscription in initialized", ({consumer, server, assert, done}) => {
+    const commands = []
+    server.on("message", (message) => commands.push(JSON.parse(message).command))
+
+    const first = consumer.subscriptions.create("chat")
+    server.broadcastTo(first, {message_type: "confirmation"}, () => {
+      consumer.subscriptions.create("chat", {
+        initialized() { first.unsubscribe() }
+      })
+
+      assert.deepEqual(commands, ["subscribe", "unsubscribe", "subscribe"])
+      done()
+    })
+  })
+
   consumerTest("a subscription unsubscribed by a sibling's connected callback is not connected", ({consumer, server, assert, done}) => {
     server.on("message", (message) => {
       const {command, identifier} = JSON.parse(message)

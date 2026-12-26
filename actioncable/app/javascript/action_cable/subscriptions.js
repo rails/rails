@@ -4,6 +4,8 @@ import SubscriptionGuarantor from "./subscription_guarantor"
 
 const state = Symbol("state")
 
+const isActive = (subscription) => subscription[state] === "pending" || subscription[state] === "subscribed"
+
 // Collection class for creating (and internally managing) channel subscriptions.
 // The only method intended to be triggered by the user is ActionCable.Subscriptions#create,
 // and it should be called through the consumer like so:
@@ -38,13 +40,15 @@ export default class Subscriptions {
     this.subscriptions.push(subscription)
     this.consumer.ensureActiveConnection()
     this.notify(subscription, "initialized")
-    this.subscribe(subscription)
+    if (this.subscriptions.includes(subscription)) this.subscribe(subscription)
     return subscription
   }
 
   remove(subscription) {
+    const wasActive = isActive(subscription)
     this.forget(subscription)
-    if (!this.findAll(subscription.identifier).length) {
+    // An initializing or postponed subscription hasn't sent a subscribe yet.
+    if (wasActive && !this.findAll(subscription.identifier).some(isActive)) {
       this.unsubscribe(subscription)
     }
     return subscription

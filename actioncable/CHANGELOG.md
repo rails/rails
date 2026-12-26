@@ -1,3 +1,11 @@
+*   Honor `unsubscribe` calls in the Action Cable JS client's `initialized` callback.
+
+    A subscription canceled during initialization could keep retrying. Replacing
+    an existing subscription with the same identifier in that callback could
+    also leave the replacement waiting for a confirmation that never came.
+
+    *Roronoa1331*
+
 *   Fix `stop_stream_from` and `stop_all_streams` leaving a stream running when a
     channel streamed from the same broadcasting more than once.
 
