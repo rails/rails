@@ -1,3 +1,23 @@
+*   Fix rendering collections of different partials that use strict locals.
+
+    Every item was rendered with the same locals hash, so the local of one
+    partial was passed to the next one, which rejected it:
+
+    ```ruby
+    # messages/_message.html.erb declares `locals: (message:)`
+    # events/_event.html.erb declares `locals: (event:)`
+    render [message, event]
+    # Before: unknown local: :message for app/views/events/_event.html.erb
+    # After:  renders both partials
+    ```
+
+    A `layout:` rendered around each item now also receives the `_counter` and
+    `_iteration` locals when the partial doesn't declare them, and can use
+    strict locals without declaring them. The hash given to `locals:` is no
+    longer modified.
+
+    *Andy Wang*
+
 *   Fix memory growing with every `render inline:`.
 
     Each inline template compiled a method with a new name, and Ruby never
