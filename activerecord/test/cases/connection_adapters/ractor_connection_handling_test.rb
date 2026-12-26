@@ -1207,6 +1207,28 @@ module ActiveRecord
             assert_equal [{ "a" => 2, "b" => 1 }, { "a" => 3, "b" => 3 }, ["a", "a", "b"], [3, 2, 1]], result
           end
 
+          def test_defines_attribute_methods_of_a_model_first_used_on_a_ractor
+            table = widgets_table
+            parent = Class.new(ActiveRecord::Base) do
+              self.table_name = table
+              self.inheritance_column = nil
+              alias_attribute :label, :name
+              def self.name = "RactorWidget"
+            end
+            child = Class.new(parent)
+            assert_not_predicate parent, :attribute_methods_generated?
+
+            result = on_ractor(child) do |child|
+              record = child.new(label: "new")
+              child.insert_all([{ name: "inserted", price: 1 }])
+              [record.name, record.name_changed?, record.price?, child.first.label]
+            end
+
+            assert_equal ["new", true, false, "inserted"], result
+            assert_predicate parent, :attribute_methods_generated?
+            assert_equal "inserted", parent.first.label
+          end
+
           def test_queries_a_model_without_encrypted_attributes_when_extending_encryption_queries
             table = widgets_table
             model = Class.new(ActiveRecord::Base) do
