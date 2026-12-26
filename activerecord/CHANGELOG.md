@@ -396,6 +396,12 @@
 
     *Tobias Egli*
 
+*   Fix `polymorphic_name` returning the base class name for subclasses that do not use STI.
+
+    Fixes #32912.
+
+    *Bindles*
+
 *   Fix the first query after a column is added or removed raising with `mysql2`
     prepared statements.
 

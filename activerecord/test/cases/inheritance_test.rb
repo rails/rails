@@ -765,3 +765,58 @@ class InheritanceAttributeMappingTest < ActiveRecord::TestCase
     assert_equal startup, sponsor.sponsorable
   end
 end
+
+class PolymorphicNameTest < ActiveRecord::TestCase
+  class Firm < ActiveRecord::Base
+    self.table_name = "companies"
+
+    has_many :sponsors, as: :sponsorable
+  end
+
+  class Startup < Firm
+  end
+
+  class Organization < Firm
+    self.table_name = "organizations"
+  end
+
+  class AbstractFirm < ActiveRecord::Base
+    self.abstract_class = true
+  end
+
+  class Staff < ActiveRecord::Base
+    self.table_name = "humans"
+  end
+
+  class Guard < Staff
+    self.table_name = "humans"
+  end
+
+  def test_polymorphic_name_uses_base_class_for_sti_subclasses
+    assert_equal "PolymorphicNameTest::Firm", Firm.polymorphic_name
+    assert_equal "PolymorphicNameTest::Firm", Startup.polymorphic_name
+  end
+
+  def test_polymorphic_name_uses_own_class_when_subclass_is_not_sti
+    assert_equal "PolymorphicNameTest::Organization", Organization.polymorphic_name
+  end
+
+  def test_polymorphic_name_uses_base_class_for_same_table_subclass_without_sti_column
+    assert_equal "PolymorphicNameTest::Staff", Guard.polymorphic_name
+  end
+
+  def test_polymorphic_name_for_abstract_class
+    assert_equal "PolymorphicNameTest::AbstractFirm", AbstractFirm.polymorphic_name
+  end
+
+  def test_polymorphic_association_stores_own_class_for_non_sti_subclass
+    organization = Organization.create! name: "an Organization"
+    startup = Startup.create! name: "a Startup"
+
+    organization.sponsors.create!
+    startup.sponsors.create!
+
+    assert_equal "PolymorphicNameTest::Organization", organization.sponsors.first.sponsorable_type
+    assert_equal "PolymorphicNameTest::Firm", startup.sponsors.first.sponsorable_type
+  end
+end
