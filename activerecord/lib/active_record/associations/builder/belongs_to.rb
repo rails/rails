@@ -98,9 +98,10 @@ module ActiveRecord::Associations::Builder # :nodoc:
       }}
 
       if reflection.counter_cache_column
-        touch_callback = callback.(:saved_change_to_attribute)
         update_callback = lambda { |record|
-          instance_exec(record, &touch_callback) unless association(reflection.name).saved_change_to_target?
+          unless association(name).saved_change_to_target?
+            BelongsTo.touch_record(record, :saved_change_to_attribute, name, touch)
+          end
         }
         model.after_update update_callback, if: :saved_changes?
       else
@@ -114,22 +115,24 @@ module ActiveRecord::Associations::Builder # :nodoc:
 
     def self.add_default_callbacks(model, reflection)
       name = reflection.name
-      default = reflection.options[:default]
+      default = ActiveSupport::Ractors.try_shareable_proc(reflection.options[:default])
       model.before_validation lambda { |o|
         o.association(name).default(&default)
       }
     end
 
     def self.add_destroy_callbacks(model, reflection)
+      name = reflection.name
+
       if reflection.deprecated?
         # If :dependent is set, destroying the record has some side effect that
         # would no longer happen if the association is removed.
         model.before_destroy do
-          report_deprecated_association(reflection, context: ":dependent has a side effect here")
+          report_deprecated_association(model._reflect_on_association(name), context: ":dependent has a side effect here")
         end
       end
 
-      model.after_destroy lambda { |o| o.association(reflection.name).handle_dependency }
+      model.after_destroy lambda { |o| o.association(name).handle_dependency }
     end
 
     def self.define_validations(model, reflection)

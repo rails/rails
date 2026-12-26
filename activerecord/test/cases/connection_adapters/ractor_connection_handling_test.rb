@@ -1297,6 +1297,23 @@ module ActiveRecord
             assert_equal ["parrots_treasures", "parrots_treasures"], table_names
           end
 
+          def test_saves_and_destroys_associated_records_on_a_ractor
+            owner, item = ActiveSupport::Ractors.with(unshareable_proc_action: :raise) { define_ship_and_treasure }
+
+            actual = on_ractor(owner, item) do |owner, item|
+              ship = owner.create!(name: "ship", treasures_attributes: [{ name: "gold" }, { name: "" }])
+              ship.treasures.create!(name: "silver")
+              added = ship.added
+              names = ship.reload.treasures.map(&:name).sort
+              count = ship.treasures_count
+              ship.destroy!
+
+              [added, names, count, item.where(ship_id: ship.id).count]
+            end
+
+            assert_equal [["gold", "silver"], ["gold", "silver"], 2, 0], actual
+          end
+
           def test_insert_all_and_upsert_all_build_sql_on_a_ractor
             table = widgets_table
             model = Class.new(ActiveRecord::Base) do
@@ -1379,6 +1396,27 @@ module ActiveRecord
             def install_shareable_notifications_snapshot
               ActiveSupport::Notifications.notifier_subscriptions =
                 ActiveSupport::Notifications::Fanout::Registry.new
+            end
+
+            def define_ship_and_treasure
+              owner = self.class.const_set(:RactorShip, Class.new(ActiveRecord::Base) do
+                self.table_name = "ships"
+                attr_reader :added
+                has_many :treasures, class_name: "RactorShipTreasure", foreign_key: :ship_id, inverse_of: :ship,
+                  dependent: :destroy, before_add: ->(ship, treasure) { ship.note(treasure.name) }
+                accepts_nested_attributes_for :treasures, reject_if: ->(attributes) { attributes[:name].empty? }
+
+                def note(name)
+                  (@added ||= []) << name
+                end
+              end)
+              item = self.class.const_set(:RactorShipTreasure, Class.new(ActiveRecord::Base) do
+                self.table_name = "treasures"
+                self.inheritance_column = nil
+                belongs_to :ship, class_name: "RactorShip", inverse_of: :treasures, counter_cache: :treasures_count, touch: true
+              end)
+
+              [owner, item].each(&:make_reflections_shareable!)
             end
 
             def driver_error_namespace
