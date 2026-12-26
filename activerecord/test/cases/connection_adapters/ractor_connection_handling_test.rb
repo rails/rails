@@ -1245,6 +1245,58 @@ module ActiveRecord
             assert_equal [[5], false], actual
           end
 
+          class RactorParrot < ActiveRecord::Base
+            self.table_name = "parrots"
+            self.inheritance_column = nil
+
+            has_many :loots, as: :looter, class_name: "RactorTreasure"
+            has_and_belongs_to_many :treasures, class_name: "RactorTreasure",
+              foreign_key: "parrot_id", association_foreign_key: "treasure_id"
+          end
+
+          class RactorTreasure < ActiveRecord::Base
+            self.table_name = "treasures"
+            self.inheritance_column = nil
+
+            belongs_to :looter, polymorphic: true, optional: true
+          end
+
+          def test_loads_associations_on_a_ractor
+            parrot = RactorParrot.create!(name: "polly")
+            loot = parrot.loots.create!(name: "loot")
+            treasure = parrot.treasures.create!(name: "treasure")
+
+            ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+              [RactorParrot, RactorParrot.const_get(:HABTM_Treasures), RactorTreasure].each(&:make_reflections_shareable!)
+            end
+
+            actual = on_ractor(parrot.id, loot.id) do |parrot_id, loot_id|
+              lazy = RactorParrot.find(parrot_id)
+              preloaded = RactorParrot.preload(:loots, :treasures).find(parrot_id)
+
+              [
+                lazy.loots.map(&:name), preloaded.loots.map(&:name),
+                lazy.treasures.map(&:name), preloaded.treasures.map(&:name),
+                lazy.loots.where(name: "loot").count, RactorTreasure.find(loot_id).looter.name,
+              ]
+            end
+
+            assert_equal [["loot"], ["loot"], ["treasure"], ["treasure"], 1, "polly"], actual
+          ensure
+            parrot.treasures.clear
+            [loot, treasure, parrot].each(&:delete)
+          end
+
+          def test_resolves_the_table_name_of_a_habtm_join_model_first_used_on_a_ractor
+            join_model = RactorParrot.const_get(:HABTM_Treasures)
+            assert_nil join_model.instance_variable_get(:@table_name)
+
+            # The second read is of the name that the main Ractor memoized.
+            table_names = on_ractor(join_model) { |model| [model.table_name, model.table_name] }
+
+            assert_equal ["parrots_treasures", "parrots_treasures"], table_names
+          end
+
           def test_insert_all_and_upsert_all_build_sql_on_a_ractor
             table = widgets_table
             model = Class.new(ActiveRecord::Base) do
