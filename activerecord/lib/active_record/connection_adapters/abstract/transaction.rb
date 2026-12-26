@@ -338,7 +338,8 @@ module ActiveRecord
         if @run_commit_callbacks
           if records
             if ActiveRecord.before_committed_on_all_records
-              ite = unique_records.sort_by!(&DeadlockPreventionOrder)
+              ite = unique_records
+              ite.sort_by! { |record| DeadlockPreventionOrder.new(record) } if ite.size > 1
 
               instances_to_run_callbacks_on = records.each_with_object({}) do |record, candidates|
                 candidates[record] = record
@@ -347,8 +348,12 @@ module ActiveRecord
               run_action_on_records(ite, instances_to_run_callbacks_on) do |record, should_run_callbacks|
                 record.before_committed! if should_run_callbacks
               end
+            elsif records.size == 1
+              records.first.before_committed!
             else
-              records.uniq.sort_by(&DeadlockPreventionOrder).each(&:before_committed!)
+              ite = records.uniq
+              ite.sort_by! { |record| DeadlockPreventionOrder.new(record) } if ite.size > 1
+              ite.each(&:before_committed!)
             end
           end
 
