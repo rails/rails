@@ -1127,9 +1127,24 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
       class_name: "Post", foreign_key: :author_id, limits_per_record: true
     has_many :latest_comments, -> { order(id: :desc).limit(2) }, through: :posts, source: :comments,
       limits_per_record: true
+    has_many :comments, through: :posts
+    has_many :commented_posts, -> { order(id: :desc).limit(2) }, through: :comments, source: :post,
+      limits_per_record: true
 
     def self.name
       "NumberedAuthor"
+    end
+  end
+
+  # A limit of a link of the chain, which loading the association leaves behind.
+  class LinkLimitedAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :latest_posts, -> { order(id: :desc).limit(2) }, class_name: "Post", foreign_key: :author_id
+    has_many :link_comments, through: :latest_posts, source: :comments, limits_per_record: true
+
+    def self.name
+      "LinkLimitedAuthor"
     end
   end
 
@@ -1267,11 +1282,33 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
         eager_loaded.map { |author| author.latest_posts.map(&:id) }
     end
 
-    # The rows of a chain are keyed by the records in between, which the number
-    # cannot stand in for: it partitions the one table the subquery reads.
-    def test_falls_back_for_a_through_association
-      assert_falls_back { preloaded(:latest_comments) }
-      assert_falls_back { eager_loaded(:latest_comments) }
+    # The rows of a chain are keyed by the records in between, so the last link
+    # is read beside them for the number to partition by the owners.
+    def test_preload_keeps_the_rows_the_limit_picks_through_a_chain
+      assert_limits_per_record :preloaded, :latest_comments
+    end
+
+    def test_eager_load_keeps_the_rows_the_limit_picks_through_a_chain
+      assert_limits_per_record :eager_loaded, :latest_comments
+    end
+
+    # A `belongs_to` source reads one record under a key several of the records
+    # in between share, so the query reads the key that says whose it is.
+    def test_preload_keeps_the_rows_the_limit_picks_through_a_belongs_to_source
+      assert_limits_per_record :preloaded, :commented_posts
+    end
+
+    # A join reads such a record once, where loading the association reads it
+    # for each record in between, as a `LATERAL` subquery does here too.
+    def test_eager_load_keeps_the_rows_the_limit_picks_through_a_belongs_to_source
+      assert_limits_per_record :eager_loaded, :commented_posts, unique: true
+    end
+
+    # The limit is a link's own, which no number can pick the owners' records
+    # by: loading the association leaves it behind.
+    def test_falls_back_for_a_limit_on_a_link_of_a_chain
+      assert_falls_back { without_lateral_joins { LinkLimitedAuthor.preload(:link_comments).to_a } }
+      assert_falls_back { without_lateral_joins { LinkLimitedAuthor.eager_load(:link_comments).to_a } }
     end
 
     # A row of such a scope stands for several, which are rolled up after they
@@ -1311,14 +1348,18 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
     end
 
     # Loading the association on its own is what it means for one owner.
-    def assert_limits_per_record(strategy, name)
+    def assert_limits_per_record(strategy, name, unique: false)
       authors = send(strategy, name)
       assert_predicate authors, :any?
 
-      authors.each do |author|
-        expected = NumberedAuthor.find(author.id).public_send(name).to_a
-        assert_predicate expected, :any?
-        assert_equal expected, author.public_send(name).to_a, name.inspect
+      expected = authors.map do |author|
+        records = NumberedAuthor.find(author.id).public_send(name).to_a
+        unique ? records.uniq : records
+      end
+      assert_predicate expected.flatten, :any?
+
+      authors.each_with_index do |author, index|
+        assert_equal expected[index], author.public_send(name).to_a, name.inspect
       end
     end
 
