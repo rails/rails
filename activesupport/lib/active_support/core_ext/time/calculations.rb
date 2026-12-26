@@ -48,17 +48,17 @@ class Time
     end
 
     # Layers additional behavior on Time.at so that ActiveSupport::TimeWithZone and DateTime
-    # instances can be used when called with a single argument
+    # instances can be used when called with a single argument, optionally with the `in:` option
     def at_with_coercion(time_or_number, *args, **kwargs)
-      return at_without_coercion(time_or_number, *args, **kwargs) unless args.empty? && kwargs.empty?
+      return at_without_coercion(time_or_number, *args, **kwargs) unless args.empty?
 
       case time_or_number
       when ActiveSupport::TimeWithZone
-        at_without_coercion(time_or_number.to_r).getlocal
+        at_without_coercion(time_or_number.to_r, **kwargs)
       when DateTime
-        at_without_coercion(time_or_number.to_i + time_or_number.sec_fraction).getlocal
+        at_without_coercion(time_or_number.to_i + time_or_number.sec_fraction, **kwargs)
       else
-        at_without_coercion(time_or_number)
+        at_without_coercion(time_or_number, **kwargs)
       end
     end
     alias_method :at_without_coercion, :at

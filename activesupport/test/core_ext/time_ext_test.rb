@@ -1362,6 +1362,20 @@ class TimeExtCalculationsTest < ActiveSupport::TestCase
     assert_equal Time.new(1970, 1, 1, 0, 42, 17, "-08:00"), Time.at(31337, in: -28800)
   end
 
+  def test_at_with_time_with_zone_and_in_option
+    twz = ActiveSupport::TimeWithZone.new(Time.utc(2000, 1, 1, 0, 0, Rational(1, 2)), ActiveSupport::TimeZone["London"])
+    time = Time.at(twz, in: "+09:00")
+    assert_equal Time.new(2000, 1, 1, 9, 0, Rational(1, 2), "+09:00"), time
+    assert_equal 32400, time.utc_offset
+  end
+
+  def test_at_with_datetime_and_in_option
+    dt = DateTime.civil(2000, 1, 1, 0, 0, Rational(1, 2), "+0")
+    time = Time.at(dt, in: "+09:00")
+    assert_equal Time.new(2000, 1, 1, 9, 0, Rational(1, 2), "+09:00"), time
+    assert_equal 32400, time.utc_offset
+  end
+
   def test_at_with_time_with_zone_returns_local_time
     with_env_tz "US/Eastern" do
       twz = ActiveSupport::TimeWithZone.new(Time.utc(2000, 1, 1, 0, 0, 0), ActiveSupport::TimeZone["London"])

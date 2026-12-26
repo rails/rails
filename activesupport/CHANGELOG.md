@@ -1,3 +1,13 @@
+*   Fix `Time.at` raising `TypeError` when passed a `TimeWithZone` or `DateTime`
+    with the `in:` option.
+
+    ```ruby
+    Time.at(Time.zone.now, in: "+09:00") # => 2026-12-26 21:00:00 +0900
+    # Previously: TypeError: can't convert ActiveSupport::TimeWithZone into an exact number
+    ```
+
+    *Hammad Khan*
+
 *   Remove deprecated `ActiveSupport::Concurrency::LoadInterlockAwareMonitor`.
 
     *Rafael Mendonça França*
