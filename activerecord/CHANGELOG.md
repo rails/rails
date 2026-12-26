@@ -1,3 +1,21 @@
+*   Raise when `update_all` or `delete_all` is called on a relation with `having`
+    but no `group`.
+
+    The `having` clause was silently dropped, so every row matching the rest of
+    the relation was updated or deleted:
+
+    ```ruby
+    Post.having("COUNT(*) > 1000").delete_all
+
+    # Before
+    # DELETE FROM "posts"
+
+    # After
+    # => ActiveRecord::ActiveRecordError: delete_all doesn't support having without group
+    ```
+
+    *Vaibhav Kumar*
+
 *   Use `bigint` for generated references when `primary_key_type` is `bigserial`.
 
     The generators used `bigserial` for references too. On PostgreSQL, such a

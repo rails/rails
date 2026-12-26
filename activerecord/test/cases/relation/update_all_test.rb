@@ -98,6 +98,18 @@ class UpdateAllTest < ActiveRecord::TestCase
     end
   end
 
+  def test_update_all_with_having_without_group_raises_error
+    having = Post.having("COUNT(*) > 1000")
+    relations = [having, having.joins(:comments), having.order(:id).limit(1)]
+
+    assert_no_changes -> { Post.order(:id).pluck(:title) } do
+      relations.each do |relation|
+        error = assert_raises(ActiveRecord::ActiveRecordError) { relation.update_all(title: "changed") }
+        assert_equal "update_all doesn't support having without group", error.message
+      end
+    end
+  end
+
   def test_update_all_with_unpermitted_relation_raises_error
     assert_raises(ActiveRecord::ActiveRecordError, match: "update_all doesn't support distinct") do
       Author.distinct.update_all(name: "Bob")

@@ -96,6 +96,18 @@ class DeleteAllTest < ActiveRecord::TestCase
     assert_not Post.exists?(posts[2].id)
   end
 
+  def test_delete_all_with_having_without_group_raises_error
+    having = Post.having("COUNT(*) > 1000")
+    relations = [having, having.joins(:comments), having.order(:id).limit(1)]
+
+    assert_no_difference -> { Post.count } do
+      relations.each do |relation|
+        error = assert_raises(ActiveRecord::ActiveRecordError) { relation.delete_all }
+        assert_equal "delete_all doesn't support having without group", error.message
+      end
+    end
+  end
+
   def test_delete_all_with_unpermitted_relation_raises_error
     assert_raises(ActiveRecord::ActiveRecordError) { Author.distinct.delete_all }
     assert_raises(ActiveRecord::ActiveRecordError) { Author.with(limited: Author.limit(2)).delete_all }
