@@ -20,7 +20,9 @@ jobs:
     - name: Set up Ruby
       uses: ruby/setup-ruby@v1
       with:
-        ruby-version: ruby
+        # Use `ruby` again once nokogiri ships precompiled gems for Ruby 4.1. The
+        # generated Dockerfile does not install xz-utils, needed to build it from source.
+        ruby-version: "4.0"
         bundler-cache: true
     - name: Generate --dev app
       run: |
