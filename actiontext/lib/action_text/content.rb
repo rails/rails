@@ -30,8 +30,13 @@ module ActionText
     class << self
       def fragment_by_canonicalizing_content(content)
         fragment = ActionText::Attachment.fragment_by_canonicalizing_attachments(content)
-        fragment = ActionText::AttachmentGallery.fragment_by_canonicalizing_attachment_galleries(fragment)
-        fragment = ActionText::MarkdownConversion.fragment_by_unwrapping_raw_markdown_tags(fragment)
+        # Each step copies the fragment, so skip the ones that have nothing to change.
+        if fragment.find_all(ActionText::Attachment.tag_name).any?
+          fragment = ActionText::AttachmentGallery.fragment_by_canonicalizing_attachment_galleries(fragment)
+        end
+        if fragment.find_all(ActionText::MarkdownConversion::RAW_MARKDOWN_TAG_NAME).any?
+          fragment = ActionText::MarkdownConversion.fragment_by_unwrapping_raw_markdown_tags(fragment)
+        end
         fragment
       end
     end
