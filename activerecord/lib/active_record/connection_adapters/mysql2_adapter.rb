@@ -21,6 +21,15 @@ module ActiveRecord
 
       ADAPTER_NAME = "Mysql2"
 
+      # On platforms with kqueue, such as macOS, libmysqlclient keeps a kqueue
+      # next to each socket, and closes both when the client is freed. A forked
+      # child doesn't inherit the kqueue, so its number may already belong to
+      # another file there, such as the socket of a new connection. Holding on
+      # to the discarded clients keeps GC from closing that file.
+      DISCARDED_CLIENTS = [] # rubocop:disable Style/MutableConstant
+      KQUEUE_PLATFORM = RUBY_PLATFORM.match?(/darwin|bsd|dragonfly/)
+      private_constant :DISCARDED_CLIENTS, :KQUEUE_PLATFORM
+
       include Mysql2::DatabaseStatements
 
       class << self
@@ -85,6 +94,7 @@ module ActiveRecord
           super
           IO.for_fd(@raw_connection.socket, autoclose: false).reopen(IO::NULL) if @raw_connection rescue nil
           @raw_connection&.automatic_close = false
+          DISCARDED_CLIENTS << @raw_connection if @raw_connection && KQUEUE_PLATFORM
           @raw_connection = nil
         end
       end
