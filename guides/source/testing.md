@@ -2849,6 +2849,18 @@ class WebNotificationsChannelTest < ActionCable::Channel::TestCase
 end
 ```
 
+Each identifier passed to `stub_connection` must be declared with
+`identified_by` on the connection class, `ApplicationCable::Connection` by
+default:
+
+```ruby
+module ApplicationCable
+  class Connection < ActionCable::Connection::Base
+    identified_by :current_user
+  end
+end
+```
+
 To test what a channel does when a broadcast arrives on one of its streams, such
 as the block given to `stream_from`, deliver a broadcast to the subscription with
 `deliver_broadcast`. Here's a chat channel that doesn't relay messages from users
