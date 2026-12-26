@@ -16,6 +16,7 @@ class Rails::Command::QueryTest < ActiveSupport::TestCase
           create_table :posts do |t|
             t.string :title
             t.text :body
+            t.json :metadata
             t.integer :status, default: 0
             t.timestamps
           end
@@ -204,12 +205,35 @@ class Rails::Command::QueryTest < ActiveSupport::TestCase
     assert data["rows"].any?
   end
 
-  test "executes AR expression returning an array" do
+  test "preserves null values in a plucked column" do
+    rails "runner", 'Post.create!; Post.create!(title: "Test"); Post.create!'
+    data = query_json("Post.order(:id).pluck(:title)")
+
+    assert_equal [ [ nil ], [ "Test" ], [ nil ] ], data["rows"]
+    assert_equal [ "column_0" ], data["columns"]
+  end
+
+  test "preserves objects in a plucked JSON column" do
+    rails "runner", 'Post.create!(metadata: { "a" => 1, "b" => 2 })'
+    data = query_json("Post.pluck(:metadata)")
+
+    assert_equal [ [ { "a" => 1, "b" => 2 } ] ], data["rows"]
+    assert_equal [ "column_0" ], data["columns"]
+  end
+
+  test "keeps multiple plucked columns in one row" do
     rails "runner", 'Post.create!(title: "Test")'
+    data = query_json("Post.pluck(:title, :body)")
+
+    assert_equal [ [ "Test", nil ] ], data["rows"]
+    assert_equal [ "column_0", "column_1" ], data["columns"]
+  end
+
+  test "returns empty rows and columns for an empty pluck" do
     data = query_json("Post.pluck(:title)")
 
-    assert_includes data["columns"], "column_0"
-    assert_includes data["rows"].flatten, "Test"
+    assert_empty data["rows"]
+    assert_empty data["columns"]
   end
 
   test "executes AR expression returning a single record" do
