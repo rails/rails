@@ -685,6 +685,9 @@ module ActiveSupport
           return self if frozen?
 
           @chain.each(&:freeze)
+          # Freezing the callbacks recompiles them, so the sequences have to be too.
+          @all_callbacks = nil
+          @single_callbacks = nil
           compile(nil)
           CALLBACK_FILTER_TYPES.each { |type| compile(type) }
           @chain.freeze
