@@ -395,6 +395,13 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal 4, accounts.count(:all)
   end
 
+  def test_distinct_count_with_fallback_order_and_limit
+    assert_no_queries_match(/ORDER BY/) do
+      assert_equal 4, Account.distinct.fallback_order(:firm_id).limit(4).count
+      assert_equal 3, Post.joins(:comments).distinct.fallback_order(:title).limit(3).count
+    end
+  end
+
   def test_count_with_eager_loading_and_fallback_order
     posts = Post.includes(:comments).references(:comments).fallback_order("comments.id")
     queries = capture_sql { assert_equal 11, posts.count }
@@ -498,11 +505,11 @@ class CalculationsTest < ActiveRecord::TestCase
   end
 
   def test_distinct_count_with_order_and_limit_uses_primary_key_in_subquery
-    assert_queries_match(/\(SELECT DISTINCT #{Regexp.escape(quote_table_name("accounts.id"))} FROM/i) do
+    assert_queries_match(/\(SELECT DISTINCT #{Regexp.escape(quote_table_name("accounts.id"))} AS count_column FROM/i) do
       assert_equal 4, Account.distinct.order(:firm_id).limit(4).offset(2).count
     end
 
-    assert_queries_match(/\(SELECT DISTINCT #{Regexp.escape(quote_table_name("posts.id"))} FROM/i) do
+    assert_queries_match(/\(SELECT DISTINCT #{Regexp.escape(quote_table_name("posts.id"))} AS count_column FROM/i) do
       assert_equal 3, Post.joins(:comments).distinct.order(:title).limit(3).offset(1).count
     end
   end
@@ -517,6 +524,14 @@ class CalculationsTest < ActiveRecord::TestCase
     accounts = Account.from("(SELECT credit_limit FROM accounts) accounts").distinct.order(:credit_limit)
     assert_equal 4, accounts.count
     assert_equal 2, accounts.limit(2).count
+  end
+
+  def test_distinct_count_for_model_without_primary_key
+    Edge.delete_all
+    Edge.insert_all!([{ source_id: 1, sink_id: 2 }, { source_id: 2, sink_id: 3 }])
+
+    assert_equal 2, Edge.distinct.count
+    assert_equal 1, Edge.distinct.limit(1).count
   end
 
   def test_distinct_count_with_order_for_model_without_primary_key
