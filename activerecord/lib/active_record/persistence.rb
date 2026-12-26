@@ -1035,6 +1035,7 @@ module ActiveRecord
       def create_or_update(**, &block)
         _raise_readonly_record_error if readonly?
         return false if destroyed?
+        return false unless postponed_validations_pass?
         result = new_record? ? _create_record(&block) : _update_record(&block)
         result != false
       end
