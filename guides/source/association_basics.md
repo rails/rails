@@ -2818,8 +2818,8 @@ class Author < ApplicationRecord
 end
 ```
 
-A `has_one` takes it too, where the scope reads one record of several, which a
-`limit` of one or an `offset` picks:
+A `has_one` takes it too, where the scope reads one record of several, which its
+`order` picks, as a `limit` of one or an `offset` does:
 
 ```ruby
 class Author < ApplicationRecord

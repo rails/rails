@@ -1659,7 +1659,8 @@ module ActiveRecord
         # [+:limits_per_record+]
         #   When set to +true+, a <tt>limit</tt> or <tt>offset</tt> in the scope counts within each
         #   record's own associated records, rather than being ignored by +eager_load+ and applied to
-        #   the batch as a whole by +preload+.
+        #   the batch as a whole by +preload+. A scope that only orders counts too, since a
+        #   <tt>has_one</tt> reads the first of the records it orders.
         #
         #     has_one :runner_up_post, -> { order(score: :desc).offset(1) }, class_name: "Post",
         #       limits_per_record: true
