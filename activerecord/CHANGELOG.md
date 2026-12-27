@@ -1,3 +1,41 @@
+*   Keep a serialized Hash as it is in a `store_accessor`.
+
+    A value read through an accessor is the stored value itself now, rather
+    than a copy of it with indifferent access, and a write keeps the key form
+    the Hash is stored under instead of rebuilding it as an
+    `ActiveSupport::HashWithIndifferentAccess`. A `json` or `hstore` column
+    already behaves this way.
+
+    ```ruby
+    class Record < ActiveRecord::Base
+      serialize :settings, coder: YAML
+      store_accessor :settings, :color, :nested
+    end
+
+    record.settings   # => { nested: { "x" => 1 } }
+    record.nested[:x] # => nil, was 1
+
+    record.color = "red"
+    record.settings   # => { nested: { "x" => 1 }, color: "red" }
+                      # was { "nested" => { "x" => 1 }, "color" => "red" }
+    ```
+
+    *Ryuta Kamizono*
+
+*   Dump a nested indifferent Hash in a YAML column too.
+
+    Safe YAML refuses to dump an `ActiveSupport::HashWithIndifferentAccess`, so
+    one handed to a `serialize` column is converted to a regular Hash first.
+    Only the top one was, and `accepts_nested_attributes_for` and strong
+    parameters both hand over a Hash that holds more of them:
+
+    ```ruby
+    record.settings = { "nested" => params.permit(:x).to_h }
+    record.save! # previously raised Psych::DisallowedClass
+    ```
+
+    *Ryuta Kamizono*
+
 *   Use `bigint` for generated references when `primary_key_type` is `bigserial`.
 
     The generators used `bigserial` for references too. On PostgreSQL, such a
