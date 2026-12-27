@@ -134,17 +134,12 @@ module ActiveRecord
           # The limit picks the owners' records only where it is the
           # association's own: loading it leaves any other behind too.
           def limits_per_owner?
-            return false unless reflection.limits_per_record?
             return false if owners.empty?
             # Without a join there is no chain to correlate, and a through
             # query that loads the source does so under a scope of its own.
             return false if reflection.options[:disable_joins] || through_scope_filters_source?
-            own_scope = reflection.scope
-            # One that takes the owner reads a different limit for each of them.
-            return false unless own_scope && own_scope.arity == 0
 
-            own_scope = reflection.scope_for(klass.unscoped)
-            !!(own_scope.limit_value || own_scope.offset_value)
+            reflection.limits_own_records?(klass)
           end
 
           def middle_records
@@ -170,8 +165,18 @@ module ActiveRecord
               loaders.each(&:ignore_loaded_target!) if through_scope_filters_source?
               # A limit of the records in between picks them for the chain as a
               # whole, which falls back, so this query does not apply it either.
-              loaders.each { |loader| loader.ignore_limits_per_record!(reflection.limits_per_record?) }
+              unless limits_records_in_between?
+                loaders.each { |loader| loader.ignore_limits_per_record!(reflection.limits_per_record?) }
+              end
             end
+          end
+
+          # Whether a limit of the records in between picks them for each of
+          # these owners, which the chain then reaches no further than. One
+          # that reads them through links of its own picks them for the owners
+          # of those, which this chain cannot reach back to.
+          def limits_records_in_between?
+            !through_reflection.through_reflection? && through_reflection.limits_own_records?
           end
 
           def through_reflection

@@ -1426,7 +1426,8 @@ module ActiveRecord
         #       limits_per_record: true
         #
         #   A <tt>has_many :through</tt> association takes the option too, where the <tt>limit</tt> picks each
-        #   record's own associated records from across the whole chain. Setting
+        #   record's own associated records from across the whole chain, and so does a link of that chain,
+        #   which picks the records in between and lets the chain reach no further than them. Setting
         #   <tt>limits_per_record_by_default</tt> on a model applies it to every association it declares
         #   whose scope has a <tt>limit</tt> or an <tt>offset</tt>, which one leaves itself out of with
         #   <tt>limits_per_record: false</tt>.
@@ -1436,11 +1437,12 @@ module ActiveRecord
         #   with a window function elsewhere.
         #
         #   The <tt>limit</tt> goes on covering the query as a whole, and the log says so once, where it
-        #   belongs to a link of a <tt>has_many :through</tt> chain or to the association read as its source
-        #   rather than to the association itself. Without a +LATERAL+ subquery a scope can put the numbering
-        #   out of reach as well: one that calls <tt>lock</tt> or <tt>distinct_on</tt>, one that is
-        #   <tt>distinct</tt> and groups as well or orders by anything but a column it reads, or one whose
-        #   <tt>select</tt> names an expression rather than columns.
+        #   belongs to the association read as the source of a <tt>has_many :through</tt> chain, or to a link
+        #   that leaves itself out of the option or is read through another link rather than by the owner.
+        #   Without a +LATERAL+ subquery a scope can put the numbering out of reach as well: one that calls
+        #   <tt>lock</tt> or <tt>distinct_on</tt>, one that is <tt>distinct</tt> and groups as well or orders
+        #   by anything but a column it reads, or one whose <tt>select</tt> names an expression rather than
+        #   columns.
         # [+:ensuring_owner_was+]
         #   Specifies an instance method to be called on the owner. The method must return true in order for the
         #   associated records to be deleted in a background job.

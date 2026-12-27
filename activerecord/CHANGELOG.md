@@ -692,10 +692,11 @@
     ones the `limit` picks. A `has_many :through` association takes the
     option too, where the scope runs across the whole chain, correlated to
     the owner, and so does a `has_one`, where an `order` of its own picks the
-    record it reads, as a `limit` of one or an `offset` does. A chain through
-    such a `has_one` reaches no further than the one record it reads. Where
-    the scope has none of these, or the `limit` is on a link of the chain
-    rather than on the association itself, it goes on being ignored, and the
+    record it reads, as a `limit` of one or an `offset` does. A chain reaches
+    no further than the records the link the owner is read by picks for it,
+    be that the one record a `has_one` reads or the ones its own `limit`
+    keeps. Where the scope has none of these, or the `limit` is on the source
+    association or on a link further in, it goes on being ignored, and the
     log says so once.
 
     *Ryuta Kamizono*

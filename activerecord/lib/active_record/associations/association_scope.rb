@@ -130,9 +130,10 @@ module ActiveRecord
             scope = next_chain_scope(scope, reflection, next_reflection)
           end
 
-          # A `has_one` link reads one record of its owner's, which the join
-          # of the chain cannot say: a subquery matches the one it reads.
+          # A link reads some of its owner's records, which the join of the
+          # chain cannot say: a subquery matches the ones it reads.
           chain.drop(1).each { |link| scope = match_one_record(scope, link, owner) }
+          scope = match_limited_records(scope, chain.last, owner) if chain.length > 1
 
           fixed_clause = scope.where_clause - where_clause - key_clause
 
@@ -216,11 +217,7 @@ module ActiveRecord
             inner = apply_scope(inner, table, column, value, create_default: false)
           end
 
-          inner = reflection.scope_for(inner, owner) if reflection.scope
-          # As in `join_scope`, after the scope, so that a condition of its own
-          # on the inheritance column does not take the type condition away.
-          klass = reflection.klass
-          reflection.add_sti_type_condition(inner, klass, table) if klass.finder_needs_type_condition?
+          inner = apply_link_scope(inner, reflection, table, owner)
 
           # An order picks the record; without one the link reads whichever
           # record the join reaches, which the join says already.
@@ -230,6 +227,42 @@ module ActiveRecord
           # the key is matched to it as the one value it is.
           inner = inner.reselect(table[key]).limit(1)
           scope.where!(outer[key].eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
+        end
+
+        # The records the chain's last link reads for the owner, read by a
+        # query of its own: the join around it stands for every record it has.
+        def match_limited_records(scope, reflection, owner)
+          return scope unless reflection.limits_own_records?
+
+          key = reflection.klass.primary_key
+          return scope unless String === key
+
+          # The owner is one record here, so the keys it is read by are values
+          # the query takes rather than a row it is correlated to. Nothing
+          # outside is read in it, so it reads its table unaliased, the way
+          # SQL of the scope's own names it.
+          outer = reflection.aliased_table
+          table = reflection.klass.arel_table
+          link = ReflectionProxy.new(reflection, table, reflection.association_route)
+          inner, _ = last_chain_scope(reflection.klass_join_scope(table), link, owner)
+
+          inner = apply_link_scope(inner, reflection, table, owner)
+
+          # MySQL takes no `LIMIT` in an `IN` subquery: a table of its own
+          # carries it, and the keys are read back off that.
+          inner = inner.reselect(table[key])
+          picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel.ast), "#{outer.name}_limited")
+          scope.where!(outer[key].in(Arel::SelectManager.new(picked).project(Arel.star)))
+        end
+
+        # The scope of the link's own, and the type condition after it, as in
+        # `join_scope`, so that a condition of its own on the inheritance
+        # column does not take the type condition away.
+        def apply_link_scope(inner, reflection, table, owner)
+          inner = reflection.scope_for(inner, owner) if reflection.scope
+          klass = reflection.klass
+          reflection.add_sti_type_condition(inner, klass, table) if klass.finder_needs_type_condition?
+          inner
         end
 
         def apply_scope(scope, table, key, value, create_default: true)
