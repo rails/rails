@@ -197,8 +197,21 @@ class ParallelizationTest < ActiveSupport::TestCase
   test "shutdown runs the tests of living workers when another worker dies with work stealing" do
     skip "Process-based parallelization requires fork" unless Process.respond_to?(:fork)
 
-    # Worker 1 also steals the test left in the dead worker 0's queue.
-    assert_shutdown_reports_test_of_dead_worker(workers: 2, work_stealing: true, passes: 2)
+    IO.pipe do |reader, writer|
+      # Worker 1 could steal test_dies, so it reads until every writer is closed.
+      # Worker 0 never closes its writer, so that takes until it has died.
+      wait_for_worker_0_to_die = ->(number) do
+        if number == 1
+          writer.close
+          reader.read
+        end
+      end
+
+      with_after_fork_hook(wait_for_worker_0_to_die) do
+        # Worker 1 also steals the test left in the dead worker 0's queue.
+        assert_shutdown_reports_test_of_dead_worker(workers: 2, work_stealing: true, passes: 2) { writer.close }
+      end
+    end
   end
 
   test "shutdown handles workers that die before start_worker" do
@@ -675,6 +688,8 @@ class ParallelizationTest < ActiveSupport::TestCase
       workers.times do
         parallelization << [ParallelizationDeadWorkerTest, "test_stranded", reporter]
       end
+
+      yield if block_given?
 
       Timeout.timeout(5, Minitest::Assertion, "Expected shutdown to not hang") { parallelization.shutdown }
 
