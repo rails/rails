@@ -1,3 +1,13 @@
+*   Discard `ActiveStorage::TransformJob` and `ActiveStorage::PreviewImageJob`
+    when the blob's file is missing.
+
+    Generating a variant or preview of a blob whose file is no longer in the
+    service can never succeed, but the jobs failed and were retried. They now
+    discard on `ActiveStorage::FileNotFoundError`, as `AnalyzeJob` and
+    `MirrorJob` do.
+
+    *Andy Wang*
+
 *   Store blobs composed with `ActiveStorage::Blob.compose` on the service of the given blobs.
 
     `compose` looked for the files on the default service, so it raised for blobs
