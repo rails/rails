@@ -1,3 +1,10 @@
+*   Continue flushing idle connections if a connection fails to disconnect.
+
+    The connection pool reports the error and disconnects the remaining idle
+    connections. A failure during this step no longer stops the pool reaper.
+
+    *Andy Wang*
+
 *   Fix `remove_foreign_key` and `remove_check_constraint` on MySQL and MariaDB
     when the constraint name needs quoting, such as `order-fk`.
 
