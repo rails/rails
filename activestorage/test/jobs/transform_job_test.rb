@@ -55,4 +55,17 @@ class ActiveStorage::TransformJobTest < ActiveJob::TestCase
       end
     end
   end
+
+  test "ignores blob whose file is missing" do
+    @blob.service.delete(@blob.key)
+    transformations = { resize_to_limit: [100, 100] }
+
+    perform_enqueued_jobs do
+      assert_nothing_raised do
+        ActiveStorage::TransformJob.perform_later @blob, transformations
+      end
+    end
+
+    assert_not @blob.variant(transformations).send(:processed?)
+  end
 end
