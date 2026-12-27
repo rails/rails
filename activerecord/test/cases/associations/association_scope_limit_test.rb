@@ -1290,6 +1290,26 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
       assert_limits_per_record :eager_load, :second_latest_post
     end
 
+    # An offset without a limit still reads one record of a `has_one`. Without
+    # a `LIMIT` of one, the join can keep another of the owner's rows.
+    def test_eager_load_limits_a_has_one_scope_that_only_has_an_offset
+      sql = SingularAuthor.eager_load(:second_latest_post).to_sql
+
+      if ActiveRecord::Base.lease_connection.supports_lateral_joins?
+        assert_match(/LIMIT 1/i, sql)
+      end
+
+      SingularAuthor.order(:id).each do |author|
+        expected = Post.where(author_id: author.id).order(id: :desc).offset(1).first
+        loaded = SingularAuthor.eager_load(:second_latest_post).find(author.id)
+
+        assert_equal expected, loaded.second_latest_post
+      end
+
+      authors = SingularAuthor.order(:id)
+      assert_equal authors.pluck(:id), authors.eager_load(:second_latest_post).pluck(:id)
+    end
+
     # A `has_one` reads one of the records its scope orders, which is a limit
     # of one: the join applies it rather than taking the row it reads first.
     def test_preload_keeps_the_record_the_order_picks_for_each_owner
