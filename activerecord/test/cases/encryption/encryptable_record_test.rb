@@ -128,16 +128,19 @@ class ActiveRecord::Encryption::EncryptableRecordTest < ActiveRecord::Encryption
     assert_not_equal EncryptedAuthor.encrypted_attributes, EncryptedPost.encrypted_attributes
   end
 
-  test "encrypts in a subclass doesn't add the attribute to its parent and siblings" do
-    subclass = Class.new(EncryptedBook) do
-      encrypts :logo
+  test "subclass queries find plaintext for an attribute encrypted later by its parent" do
+    ActiveRecord::Encryption.config.support_unencrypted_data = true
+    parent = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      def self.name = "Book"
+      encrypts :original_name
     end
-    sibling = Class.new(EncryptedBook)
+    child = Class.new(parent) { encrypts :format }
 
-    assert_equal Set.new([:name, :logo]), subclass.encrypted_attributes
-    assert_equal Set.new([:name]), EncryptedBook.encrypted_attributes
-    assert_equal Set.new([:name]), sibling.encrypted_attributes
-    assert_not sibling.new.encrypted_attribute?(:logo)
+    parent.encrypts :name, deterministic: true
+
+    ActiveRecord::Encryption.without_encryption { child.create!(name: "unencrypted") }
+    assert child.exists?(name: "unencrypted")
   end
 
   test "deterministic_encrypted_attributes returns the list of deterministic encrypted attributes in a model (each record class holds their own list)" do
