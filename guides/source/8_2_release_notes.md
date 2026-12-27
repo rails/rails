@@ -57,6 +57,9 @@ Please refer to the [Changelog][action-cable] for detailed changes.
 
 ### Deprecations
 
+*   Deprecate streaming more than once from the same broadcasting in a channel
+    instance.
+
 ### Notable changes
 
 Action Pack
