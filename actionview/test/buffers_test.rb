@@ -18,6 +18,15 @@ module SharedBufferTests
       assert_equal "<p>This is fine</p>", output
     end
 
+    test_case.test "#safe_expr_append= bypasses HTML safety and accepts any value" do
+      @buffer.safe_expr_append = "<p>This is fine</p>"
+      @buffer.safe_expr_append = 42
+      @buffer.safe_expr_append = nil
+      assert_predicate @buffer, :html_safe?
+      assert_predicate output, :html_safe?
+      assert_equal "<p>This is fine</p>42", output
+    end
+
     test_case.test "#raw allow to bypass HTML escaping" do
       raw_buffer = @buffer.raw
       raw_buffer << "<script>alert('pwned!')</script>"

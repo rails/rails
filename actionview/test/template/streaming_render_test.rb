@@ -110,6 +110,25 @@ class FiberedTest < SetupFiberedBase
     assert_equal "Yes, \n this works\n like a charm.",
       buffered_render(template: "test/streaming", layout: "layouts/streaming_with_capture")
   end
+
+  def test_render_with_streaming_and_raw_expression_in_layout
+    @view = ActionView::Base.with_empty_template_cache.with_view_paths([ActionView::FixtureResolver.new(
+      "layouts/raw.html.erb" => "<%== '<b>' %><%= '<i>' %><%= yield %><%== nil %><%== '</b>' %>",
+      "test/body.html.erb" => "Hello"
+    )])
+
+    assert_equal "<b>&lt;i&gt;Hello</b>", buffered_render(template: "test/body", layout: "layouts/raw")
+  end
+
+  def test_render_with_streaming_and_text_layout
+    @view = ActionView::Base.with_empty_template_cache.with_view_paths([ActionView::FixtureResolver.new(
+      "layouts/plain.text.erb" => "<%= 'A & B' %>\n<%= yield %>",
+      "test/body.text.erb" => "<%= 'C & D' %>"
+    )])
+    @view.lookup_context.formats = [:text]
+
+    assert_equal "A & B\nC & D", buffered_render(template: "test/body", layout: "layouts/plain")
+  end
 end
 
 class FiberedWithLocaleTest < SetupFiberedBase
