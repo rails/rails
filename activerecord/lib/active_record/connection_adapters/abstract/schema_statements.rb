@@ -1623,16 +1623,22 @@ module ActiveRecord
       end
 
       def distinct_relation_for_primary_key(relation) # :nodoc:
-        primary_key_columns = Array(relation.primary_key).map do |column|
-          visitor.compile(relation.table[column])
-        end
+        limited =
+          if supports_numbering_joined_rows? && ordered_by_joined_rows?(relation)
+            first_joined_rows(relation)
+          else
+            primary_key_columns = Array(relation.primary_key).map do |column|
+              visitor.compile(relation.table[column])
+            end
 
-        values = columns_for_distinct(
-          primary_key_columns,
-          relation.effective_order_values
-        )
+            values = columns_for_distinct(
+              primary_key_columns,
+              relation.effective_order_values
+            )
 
-        limited = relation.reselect(values).distinct!
+            relation.reselect(values).distinct!
+          end
+
         limited_ids = select_rows(limited.arel, "SQL").map do |results|
           results.last(Array(relation.primary_key).length) # ignores order values for MySQL and PostgreSQL
         end
@@ -1797,6 +1803,46 @@ module ActiveRecord
       end
 
       private
+        COLUMN_QUALIFIER = /((?:[`"]?\w+[`"]?\.)+)[`"]?\w+/
+        private_constant :COLUMN_QUALIFIER
+
+        # Whether the rows that the joins return for one record can differ in
+        # what they are ordered by, so that a DISTINCT including the order
+        # columns does not reduce them to one row per record.
+        def ordered_by_joined_rows?(relation)
+          table_names = [relation.table.name, relation.table.name.split(".").last]
+
+          relation.effective_order_values.compact_blank.any? do |order|
+            order = visitor.compile(order) unless order.is_a?(String)
+            qualifiers = order.scan(COLUMN_QUALIFIER).map { |(name)| name.delete('`"').chomp(".") }
+
+            qualifiers.empty? || (qualifiers - table_names).any?
+          end
+        end
+
+        # Number the joined rows in the order of the relation and put each record
+        # at the position of its first row, so that the limit counts records.
+        def first_joined_rows(relation)
+          table = relation.table
+          columns = Array(relation.primary_key).map { |column| table[column] }
+          number = table["__row_number"]
+
+          global_hints, local_hints = relation.model.adapter_class.partition_optimizer_hints(relation.optimizer_hints_values)
+
+          ast = relation.except(:distinct, :limit, :offset, :optimizer_hints)
+            .reselect(*columns).optimizer_hints!(*local_hints).arel.ast
+
+          window = Arel::Nodes::Window.new
+          window.orders = ast.orders
+          ast.orders = []
+          ast.cores.first.projections << window.row_number(number.name)
+
+          from = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), table.name)
+          Relation.create(relation.model).from(from).select(*columns).group(*columns)
+            .order(number.minimum).limit(relation.limit_value).offset(relation.offset_value)
+            .optimizer_hints!(*global_hints)
+        end
+
         def fetch_table_options(tables)
           tables.index_with(nil)
         end

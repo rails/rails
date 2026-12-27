@@ -1157,6 +1157,57 @@ class EagerAssociationTest < ActiveRecord::TestCase
     )
   end
 
+  def test_limited_eager_with_order_on_the_own_table_does_not_number_rows
+    queries = capture_sql { Post.eager_load(:comments).order("UPPER(posts.title)", id: :desc).limit(2).load }
+
+    assert_match(/SELECT DISTINCT/, queries.first)
+    assert_no_match(/ROW_NUMBER/, queries.first)
+  end
+
+  if ActiveRecord::Base.lease_connection.supports_numbering_joined_rows?
+    def test_limited_eager_with_order_on_has_many
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+
+      ["comments.id", "comments.id DESC", "ABS(comments.id) DESC", { "comments.id": :desc }].each do |order|
+        ids = Comment.order(order.is_a?(Hash) ? { id: :desc } : order).pluck(:post_id).uniq
+
+        assert_equal ids.first(3), posts.order(order).limit(3).map(&:id)
+        assert_equal ids[1, 3], posts.order(order).limit(3).offset(1).map(&:id)
+      end
+
+      ids = Comment.order(:id).pluck(:post_id).uniq
+      assert_equal ids[2, 2], posts.distinct.order("comments.id").limit(2).offset(2).map(&:id)
+    end
+
+    def test_limited_eager_with_order_on_has_many_loads_all_associated_records
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil }).order("comments.id").limit(3).to_a
+
+      assert_equal posts(:welcome, :thinking, :sti_comments), posts
+      posts.each { |post| assert_equal Comment.where(post_id: post.id).order(:id), post.comments }
+    end
+
+    def test_limited_eager_with_order_on_own_table_and_has_many
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil }).order("posts.author_id", "comments.id DESC")
+      ids = Comment.joins(:post).order("posts.author_id", "comments.id DESC").pluck(:post_id).uniq
+
+      assert_equal ids.first(3), posts.limit(3).map(&:id)
+      assert_equal ids[2, 3], posts.limit(3).offset(2).map(&:id)
+    end
+
+    def test_limited_eager_with_order_on_has_many_and_composite_primary_key
+      orders = 3.times.map { |i| Cpk::Order.create!(id: [900 + i % 2, 9000 + i]) }
+      titles = %w[a a c a b]
+      [0, 0, 1, 1, 2].each_with_index do |order, i|
+        Cpk::Book.create!(id: [990, 9000 + i], order: orders[order], title: "limited #{titles[i]}#{i}")
+      end
+
+      relation = Cpk::Order.eager_load(:books).where("cpk_books.title LIKE 'limited%'").order("cpk_books.title")
+
+      assert_equal orders.values_at(0, 1), relation.limit(2).to_a
+      assert_equal orders.values_at(1, 2), relation.limit(2).offset(1).to_a
+    end
+  end
+
   def test_limited_eager_with_numeric_in_association
     assert_equal(
       people(:david, :susan),

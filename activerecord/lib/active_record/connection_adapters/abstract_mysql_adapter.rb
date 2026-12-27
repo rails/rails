@@ -298,6 +298,14 @@ module ActiveRecord
         mariadb? && database_version >= "10.5.0"
       end
 
+      def supports_numbering_joined_rows? # :nodoc:
+        if mariadb?
+          database_version >= "10.2.0"
+        else
+          database_version >= "8.0.2"
+        end
+      end
+
       def return_value_after_insert?(column) # :nodoc:
         supports_insert_returning? ? column.auto_populated_on_insert? : column.auto_increment?
       end
