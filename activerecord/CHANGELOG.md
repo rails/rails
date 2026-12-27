@@ -16,6 +16,44 @@
 
     *Vaibhav Kumar*
 
+*   Keep a serialized Hash as it is in a `store_accessor`.
+
+    A value read through an accessor is the stored value itself now, rather
+    than a copy of it with indifferent access, and a write keeps the key form
+    the Hash is stored under instead of rebuilding it as an
+    `ActiveSupport::HashWithIndifferentAccess`. A `json` or `hstore` column
+    already behaves this way.
+
+    ```ruby
+    class Record < ActiveRecord::Base
+      serialize :settings, coder: YAML
+      store_accessor :settings, :color, :nested
+    end
+
+    record.settings   # => { nested: { "x" => 1 } }
+    record.nested[:x] # => nil, was 1
+
+    record.color = "red"
+    record.settings   # => { nested: { "x" => 1 }, color: "red" }
+                      # was { "nested" => { "x" => 1 }, "color" => "red" }
+    ```
+
+    *Ryuta Kamizono*
+
+*   Dump a nested indifferent Hash in a YAML column too.
+
+    Safe YAML refuses to dump an `ActiveSupport::HashWithIndifferentAccess`, so
+    one handed to a `serialize` column is converted to a regular Hash first.
+    Only the top one was, and `accepts_nested_attributes_for` and strong
+    parameters both hand over a Hash that holds more of them:
+
+    ```ruby
+    record.settings = { "nested" => params.permit(:x).to_h }
+    record.save! # previously raised Psych::DisallowedClass
+    ```
+
+    *Ryuta Kamizono*
+
 *   Use `bigint` for generated references when `primary_key_type` is `bigserial`.
 
     The generators used `bigserial` for references too. On PostgreSQL, such a
@@ -710,9 +748,12 @@
     ones the `limit` picks. A `has_many :through` association takes the
     option too, where the scope runs across the whole chain, correlated to
     the owner, and so does a `has_one`, where an `order` of its own picks the
-    record it reads, as a `limit` of one or an `offset` does. Where the scope
-    has none of these, or the `limit` is on a link of the chain rather than on
-    the association itself, it goes on being ignored, and the log says so once.
+    record it reads, as a `limit` of one or an `offset` does. A chain reaches
+    no further than the records the link the owner is read by picks for it,
+    be that the one record a `has_one` reads or the ones its own `limit`
+    keeps. Where the scope has none of these, or the `limit` is on the source
+    association or on a link further in, it goes on being ignored, and the
+    log says so once.
 
     *Ryuta Kamizono*
 

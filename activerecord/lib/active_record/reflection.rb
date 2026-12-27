@@ -488,6 +488,16 @@ module ActiveRecord
         !!options.fetch(:limits_per_record) { active_record.limits_per_record_by_default }
       end
 
+      # Whether the scope picks the records this reads for each owner of its
+      # own, which a chain reading through it reaches no further than.
+      def limits_own_records?(klass = self.klass)
+        return false unless limits_per_record?
+        # One that takes the owner reads a different limit for each of them.
+        return false unless scope && scope.arity == 0
+
+        scope_for(klass.unscoped).has_limit_or_offset?
+      end
+
       def strict_loading_violation_message(owner)
         message = +"`#{owner}` is marked for strict_loading."
         message << " The #{polymorphic? ? "polymorphic association" : "#{klass} association"}"
@@ -1656,7 +1666,7 @@ module ActiveRecord
 
     class PolymorphicReflection < AbstractReflection # :nodoc:
       delegate :klass, :scope, :options, :plural_name, :type, :name, :active_record, :scope_for,
-               :association_route, :association_route_for_join, to: :@reflection
+               :association_route, :association_route_for_join, :has_one?, to: :@reflection
 
       def initialize(reflection, previous_reflection)
         super()

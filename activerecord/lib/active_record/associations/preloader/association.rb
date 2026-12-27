@@ -22,7 +22,7 @@ module ActiveRecord
             @extracted_keys = nil
             # A scope with no limit runs the same either way, so this must not
             # keep two such queries from being run as one.
-            if scope.limit_value || scope.offset_value || picks_one_record
+            if scope.has_limit_or_offset? || picks_one_record
               @limits_per_record = limits_per_record
               @owner_chain = owner_chain
               @picks_one_record = picks_one_record
@@ -714,7 +714,7 @@ module ActiveRecord
         # query can read one of for each owner rather than every one of them.
         def picks_one_record?
           reflection.reads_one_record? && !!limits_per_record &&
-            scope.order_values.any? && !scope.limit_value && !scope.offset_value &&
+            !scope.effective_order_values.empty? && !scope.limit_value && !scope.offset_value &&
             !scope.skip_limits_per_record_value
         end
 
@@ -743,6 +743,16 @@ module ActiveRecord
 
           # They came back under the owners' limit, which is not what this
           # association means on a record in between, so leave none to reuse.
+          @associate = false
+        end
+
+        # A `has_one` link leaves one record in between for each owner, so the
+        # keys of those records apply the limit per owner as they are.
+        def limits_per_record!
+          @limits_per_record = true
+
+          # They came back under the limit of the association reading through
+          # them, which is not what this one means on a record in between.
           @associate = false
         end
 

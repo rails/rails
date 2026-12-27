@@ -19,6 +19,7 @@ module ActionCable
     # ```
     # class CommentsChannel < ApplicationCable::Channel
     #   def follow(data)
+    #     stop_all_streams
     #     stream_from "comments_for_#{data['recording_id']}"
     #   end
     #
@@ -91,10 +92,25 @@ module ActionCable
       # ActiveSupport::JSON` to decode messages as JSON before passing to the
       # callback. Defaults to `coder: nil` which does no decoding, passes raw
       # messages.
+      #
+      # Streaming from a `broadcasting` this channel instance already streams from
+      # is deprecated and will raise an error in Rails 8.3. Call #stop_stream_from
+      # first to replace the stream, or handle its messages in a single callback.
       def stream_from(broadcasting, callback = nil, coder: nil, &block)
         return if unsubscribed?
 
         broadcasting = String(broadcasting)
+
+        # Warn before deferring the confirmation. When deprecations raise, nothing
+        # would send a confirmation deferred here.
+        if streams.key?(broadcasting)
+          ActionCable.deprecator.warn(
+            "#{self.class.name} is already streaming from #{broadcasting.inspect}. " \
+            "Streaming more than once from the same broadcasting in a channel instance " \
+            "is deprecated and will raise an error in Rails 8.3. Call `stop_stream_from` " \
+            "or `stop_stream_for` first, or handle the messages in a single callback."
+          )
+        end
 
         # Don't send the confirmation until pubsub#subscribe is successful
         defer_subscription_confirmation!

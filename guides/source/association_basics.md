@@ -2828,6 +2828,23 @@ class Author < ApplicationRecord
 end
 ```
 
+A link of a `has_many :through` chain picks the records in between with a
+`limit` of its own where the link takes the option, and the chain reaches no
+further than the ones it picks:
+
+```ruby
+class Author < ApplicationRecord
+  has_many :top_posts, -> { order(score: :desc).limit(3) },
+    class_name: "Post", limits_per_record: true
+  has_many :top_post_comments, through: :top_posts, source: :comments
+end
+
+Author.preload(:top_post_comments) # the comments of each author's three posts
+```
+
+The option is read off the link, so the association reading through it says
+nothing about it, as `top_post_comments` does not here.
+
 This takes running the scope once per record, which `preload` and `eager_load`
 do with a `LATERAL` subquery the scope goes into whole, on a database that has
 one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, SQLite and
@@ -2835,8 +2852,10 @@ MariaDB among them, they number each record's own associated records with a
 window function instead, and keep the ones the `limit` picks.
 
 The `limit` goes on covering the query as a whole, and the log says so once for
-each reason, where it belongs to a link of a `has_many :through` chain or to the
-association read as its source rather than to the association itself. Without a
+each reason, where it belongs to the association read as the source of a
+`has_many :through` chain rather than to the association itself. A link's own
+goes on covering it too where the link leaves itself out of the option, or
+where the link is read through another link rather than by the owner. Without a
 `LATERAL` subquery the numbering takes its place, which a scope can put out of
 reach as well:
 
