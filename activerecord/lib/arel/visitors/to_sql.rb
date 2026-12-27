@@ -951,7 +951,16 @@ module Arel # :nodoc: all
         def visit_Arel_Nodes_NotEqual(o, collector)
           right = o.right
 
-          return collector << "1=1" if unboundable?(right)
+          if unboundable?(right)
+            ActiveRecord.deprecator.warn(<<~MSG.squish)
+              `where.not` with a value that cannot be cast to the type of the column
+              matches every row. In a future version of Rails, it will match no rows,
+              the same as `where.not` with a list of such values. Check the value
+              before you use it in the query.
+            MSG
+
+            return collector << "1=1"
+          end
 
           collector = visit o.left, collector
 
