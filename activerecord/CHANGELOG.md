@@ -1,3 +1,29 @@
+*   Apply a `limit` with `eager_load` to records when the order names a column
+    of a `has_many` association.
+
+    On PostgreSQL and MySQL, the limit counted each distinct pair of a record
+    and an order value, so one record could use it up:
+
+    ```ruby
+    # The first post has the three oldest comments.
+    Post.eager_load(:comments).order("comments.id").limit(3)
+    # Returned only the first post, now returns three posts
+    ```
+
+    On SQLite, the limit counted records, but could pick the wrong ones, as with
+    `order("comments.id DESC")`.
+
+    A record is now placed by the first of its joined rows, and `limit` and
+    `offset` count records.
+
+    This needs a database that supports window functions. In an SQL expression,
+    the column has to be qualified with its table: `order("ABS(comments.score)")`
+    rather than `order("ABS(score)")`. Other queries are not changed.
+
+    Fixes #44776.
+
+    *Victor Studios*, *Ryuta Kamizono*
+
 *   Keep a serialized Hash as it is in a `store_accessor`.
 
     A value read through an accessor is the stored value itself now, rather

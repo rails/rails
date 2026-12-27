@@ -863,12 +863,6 @@ module ActiveRecord
         false
       end
 
-      # Does this adapter number the rows of a join to apply a limit to the
-      # records of a query that orders by them?
-      def supports_numbering_joined_rows? # :nodoc:
-        supports_window_functions?
-      end
-
       # Does this adapter support +LATERAL+ subqueries in +JOIN+ clauses?
       #
       #: () -> bool

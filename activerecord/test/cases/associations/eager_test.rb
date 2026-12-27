@@ -1164,7 +1164,18 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_no_match(/ROW_NUMBER/, queries.first)
   end
 
-  if ActiveRecord::Base.lease_connection.supports_numbering_joined_rows?
+  def test_limited_eager_with_order_on_own_column_or_no_column_does_not_number_rows
+    random = current_adapter?(:Mysql2Adapter, :TrilogyAdapter) ? "RAND()" : "RANDOM()"
+
+    ["title", "TITLE DESC, tags_with_destroy_count", :title, Arel.sql(random), Arel.sql("1")].each do |order|
+      queries = capture_sql { Post.eager_load(:comments).order(order).limit(2).load }
+
+      assert_match(/SELECT DISTINCT/, queries.first)
+      assert_no_match(/ROW_NUMBER/, queries.first)
+    end
+  end
+
+  if ActiveRecord::Base.lease_connection.supports_window_functions?
     def test_limited_eager_with_order_on_has_many
       posts = Post.eager_load(:comments).where.not(comments: { id: nil })
 
@@ -1177,6 +1188,58 @@ class EagerAssociationTest < ActiveRecord::TestCase
 
       ids = Comment.order(:id).pluck(:post_id).uniq
       assert_equal ids[2, 2], posts.distinct.order("comments.id").limit(2).offset(2).map(&:id)
+    end
+
+    def test_limited_eager_with_order_on_has_many_column_without_a_table_name
+      Comment.update_all("children_count = id")
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+
+      ["children_count", "title, children_count DESC", { children_count: :desc }, Arel.sql("children_count").desc.nulls_last].each do |order|
+        ids = Comment.joins(:post).order(order).pluck(:post_id).uniq
+
+        assert_equal ids.first(3), posts.order(order).limit(3).map(&:id), order.inspect
+      end
+    end
+
+    def test_limited_eager_with_order_on_has_many_numbers_rows_however_the_table_is_named
+      posts = Post.eager_load(:comments).joins("LEFT JOIN comments c ON c.post_id = posts.id")
+      orders = [{ "comments.id": :desc }, Comment.arel_table[:id].desc.nulls_last, "ABS(comments.id)", "c.id"]
+      orders << Arel.sql("[comments].[id]") if current_adapter?(:SQLite3Adapter)
+
+      orders.each do |order|
+        queries = capture_sql { posts.order(order).limit(2).load }
+
+        assert_match(/ROW_NUMBER/, queries.first)
+      end
+    end
+
+    def test_limited_eager_with_order_on_own_table_does_not_number_rows_however_the_table_is_named
+      orders = [{ id: :desc }, "posts.id", "LOWER(posts.title)"]
+      # The case of a table name can matter on MySQL.
+      orders << "POSTS.id" unless current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+
+      orders.each do |order|
+        queries = capture_sql { Post.eager_load(:comments).order(order).limit(2).load }
+
+        assert_no_match(/ROW_NUMBER/, queries.first)
+      end
+    end
+
+    unless current_adapter?(:SQLite3Adapter)
+      def test_limited_eager_with_order_on_has_many_and_schema_qualified_table_name
+        schema = current_adapter?(:PostgreSQLAdapter) ? "public" : Post.lease_connection.current_database
+
+        post = Class.new(ActiveRecord::Base) do
+          self.table_name = "#{schema}.posts"
+          self.inheritance_column = nil
+          def self.name; "Post"; end
+          has_many :comments, foreign_key: :post_id
+        end
+
+        posts = post.eager_load(:comments).where.not(comments: { id: nil }).order("comments.id").limit(3)
+
+        assert_equal Comment.order(:id).pluck(:post_id).uniq.first(3), posts.map(&:id)
+      end
     end
 
     def test_limited_eager_with_order_on_has_many_loads_all_associated_records
