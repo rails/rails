@@ -118,25 +118,55 @@ module ActiveRecord
           cli_arg_map.filter_map { |opt, arg| "#{arg}=#{config[opt]}" if config[opt] }
         end
 
+        def cli_args_for(command, config) # :nodoc:
+          return cli_args(config) unless config[:ssl_mode] && mariadb_cli?(command)
+
+          cli_args(config.except(:ssl_mode)) + mariadb_ssl_mode_args(config[:ssl_mode])
+        end
+
         def dbconsole(config, options = {})
           mysql_config = config.configuration_hash
 
-          args = cli_args(mysql_config.except(:password))
+          find_cmd_and_exec(ActiveRecord.database_cli[:mysql]) do |command|
+            args = cli_args_for(command, mysql_config.except(:password))
 
-          if mysql_config[:password] && options[:include_password]
-            args << "--password=#{mysql_config[:password]}"
-          elsif mysql_config[:password] && !mysql_config[:password].to_s.empty?
-            args << "-p"
+            if mysql_config[:password] && options[:include_password]
+              args << "--password=#{mysql_config[:password]}"
+            elsif mysql_config[:password] && !mysql_config[:password].to_s.empty?
+              args << "-p"
+            end
+
+            args << config.database
           end
-
-          args << config.database
-
-          find_cmd_and_exec(ActiveRecord.database_cli[:mysql], *args)
         end
 
         def native_database_types # :nodoc:
           NATIVE_DATABASE_TYPES
         end
+
+        private
+          def mariadb_cli?(command)
+            %w[mariadb mariadb-dump].include?(File.basename(command.to_s).downcase.delete_suffix(".exe"))
+          end
+
+          # MariaDB's client has no --ssl-mode. With --ssl and no certificate verification
+          # it connects in plaintext to a server that offers no TLS, so REQUIRED and
+          # VERIFY_CA get the options of VERIFY_IDENTITY. An option file can turn
+          # verification on, which keeps TLS on in MariaDB 10.6 and 10.11, so DISABLED
+          # turns both off.
+          def mariadb_ssl_mode_args(ssl_mode)
+            case ssl_mode.to_s.upcase.delete_prefix("SSL_MODE_")
+            when "DISABLED"
+              ["--skip-ssl", "--skip-ssl-verify-server-cert"]
+            when "PREFERRED"
+              ["--ssl", "--skip-ssl-verify-server-cert"]
+            when "REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY"
+              ["--ssl", "--ssl-verify-server-cert"]
+            else
+              # Let the client reject an unknown value.
+              ["--ssl-mode=#{ssl_mode}"]
+            end
+          end
       end
 
       def get_database_version # :nodoc:
@@ -220,7 +250,8 @@ module ActiveRecord
         !mariadb?
       end
 
-      def supports_window_functions? # :nodoc:
+      #: () -> bool
+      def supports_window_functions?
         if mariadb?
           database_version >= "10.2.0"
         else
@@ -348,6 +379,8 @@ module ActiveRecord
       # * `:none` - Allow concurrent reads and writes (online DDL).
       # * `:shared` - Allow concurrent reads but block writes.
       # * `:exclusive` - Block all concurrent reads and writes.
+      #
+      #: () -> { default: String, none: String, shared: String, exclusive: String }
       def lock_options
         {
           default:   "LOCK = DEFAULT",
@@ -486,11 +519,15 @@ module ActiveRecord
       end
 
       # Returns the database character set.
+      #
+      #: () -> String
       def charset
         show_variable "character_set_database"
       end
 
       # Returns the database collation strategy.
+      #
+      #: () -> String
       def collation
         show_variable "collation_database"
       end
@@ -744,50 +781,6 @@ module ActiveRecord
         disable_referential_integrity do
           execute_batch(statements, "Delete Tables")
         end
-      end
-
-      def build_insert_sql(insert) # :nodoc:
-        # Can use any column as it will be assigned to itself.
-        no_op_column = quote_column_name(insert.keys.first) if insert.keys.first
-
-        # MySQL 8.0.19 replaces `VALUES(<expression>)` clauses with row and column alias names, see https://dev.mysql.com/worklog/task/?id=6312 .
-        # then MySQL 8.0.20 deprecates the `VALUES(<expression>)` see https://dev.mysql.com/worklog/task/?id=13325 .
-        if supports_insert_raw_alias_syntax? && insert.update_duplicates? && insert.raw_update_sql?
-          sql = +"INSERT #{insert.into} #{insert.values_list} ON DUPLICATE KEY UPDATE #{insert.raw_update_sql}"
-        elsif supports_insert_raw_alias_syntax?
-          quoted_table_name = insert.model.quoted_table_name
-          values_alias = quote_table_name("#{insert.model.table_name.parameterize}_values")
-          sql = +"INSERT #{insert.into} #{insert.values_list} AS #{values_alias}"
-
-          if insert.skip_duplicates?
-            if no_op_column
-              sql << " ON DUPLICATE KEY UPDATE #{no_op_column}=#{quoted_table_name}.#{no_op_column}"
-            end
-          elsif insert.update_duplicates?
-            sql << " ON DUPLICATE KEY UPDATE "
-            sql << insert.touch_model_timestamps_unless { |column| "#{quoted_table_name}.#{column}<=>#{values_alias}.#{column}" }
-            sql << insert.updatable_columns.map { |column| "#{column}=#{values_alias}.#{column}" }.join(",")
-          end
-        else
-          sql = +"INSERT #{insert.into} #{insert.values_list}"
-
-          if insert.skip_duplicates?
-            if no_op_column
-              sql << " ON DUPLICATE KEY UPDATE #{no_op_column}=#{no_op_column}"
-            end
-          elsif insert.update_duplicates?
-            sql << " ON DUPLICATE KEY UPDATE "
-            if insert.raw_update_sql?
-              sql << insert.raw_update_sql
-            else
-              sql << insert.touch_model_timestamps_unless { |column| "#{column}<=>VALUES(#{column})" }
-              sql << insert.updatable_columns.map { |column| "#{column}=VALUES(#{column})" }.join(",")
-            end
-          end
-        end
-
-        sql << " RETURNING #{insert.returning}" if insert.returning
-        sql
       end
 
       def check_version # :nodoc:

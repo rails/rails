@@ -28,6 +28,8 @@ module ActiveRecord
       class_attribute :_destroy_association_async_job, instance_accessor: false, default: "ActiveRecord::DestroyAssociationAsyncJob"
 
       # The job class used to destroy associations in the background.
+      #
+      #: () -> Class?
       def self.destroy_association_async_job
         if _destroy_association_async_job.is_a?(String)
           self._destroy_association_async_job = _destroy_association_async_job.constantize
@@ -103,6 +105,11 @@ module ActiveRecord
 
       class_attribute :has_many_inversing, instance_accessor: false, default: false
 
+      # Whether a `limit` or an `offset` in an association's scope picks each
+      # record's own associated records. An association says so for itself with
+      # the `limits_per_record` option.
+      class_attribute :limits_per_record_by_default, instance_accessor: false, default: false
+
       class_attribute :run_commit_callbacks_on_first_saved_instances_in_transaction, instance_accessor: false, default: true
 
       class_attribute :default_connection_handler, instance_writer: false
@@ -142,7 +149,7 @@ module ActiveRecord
         end
       end
 
-      self.filter_attributes = []
+      @filter_attributes = []
 
       def self.connection_handler
         ActiveSupport::IsolatedExecutionState[:active_record_connection_handler] ||
@@ -189,7 +196,7 @@ module ActiveRecord
         default_role
       end
 
-      # Returns the symbol representing the current connected shard.
+      # Returns the symbol or integer representing the current connected shard.
       #
       # ```
       # ActiveRecord::Base.connected_to(role: :reading) do
@@ -200,6 +207,8 @@ module ActiveRecord
       #   ActiveRecord::Base.current_shard #=> :one
       # end
       # ```
+      #
+      #: () -> (Symbol | Integer)
       def self.current_shard
         connected_to_stack.reverse_each do |hash|
           return hash[:shard] if hash[:shard] && hash[:klasses].include?(Base)
@@ -221,6 +230,8 @@ module ActiveRecord
       #   ActiveRecord::Base.current_preventing_writes #=> false
       # end
       # ```
+      #
+      #: () -> bool
       def self.current_preventing_writes
         connected_to_stack.reverse_each do |hash|
           return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].include?(Base)
@@ -387,13 +398,11 @@ module ActiveRecord
       end
 
       # Returns columns which shouldn't be exposed while calling `#inspect`.
+      #
+      #: () -> Array[Symbol | String | Regexp | Proc]
       def filter_attributes
         if @filter_attributes.nil?
-          if superclass <= Base
-            superclass.filter_attributes
-          else
-            nil
-          end
+          superclass.filter_attributes
         else
           @filter_attributes
         end
@@ -401,15 +410,15 @@ module ActiveRecord
 
       # Specifies columns which shouldn't be exposed while calling `#inspect`.
       def filter_attributes=(filter_attributes)
-        @inspection_filter = nil
         previous = if @filter_attributes
           self.filter_attributes
         else
           Base.filter_attributes
         end
-        changes = @filter_attributes = filter_attributes
+        changes = filter_attributes - previous
+        @filter_attributes = filter_attributes
+        @inspection_filter = nil
 
-        changes -= previous if previous
         FilterAttributeHandler.sensitive_attribute_was_declared(self, changes)
       end
 
@@ -713,6 +722,8 @@ module ActiveRecord
     # ```
     # [ Person.find(1), Person.find(2), Person.find(3) ] & [ Person.find(1), Person.find(4) ] # => [ Person.find(1) ]
     # ```
+    #
+    #: () -> Integer
     def hash
       id = self.id
 

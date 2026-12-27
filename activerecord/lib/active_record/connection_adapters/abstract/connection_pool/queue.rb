@@ -30,6 +30,8 @@ module ActiveRecord
 
         # Returns the number of threads currently waiting on this
         # queue.
+        #
+        #: () -> Integer
         def num_waiting
           synchronize do
             @num_waiting
@@ -62,6 +64,8 @@ module ActiveRecord
         # Wake up every thread waiting on the queue, without adding an element.
         # Each one goes back to waiting, unless the block it gave to #poll
         # returns true.
+        #
+        #: () -> void
         def wake_all
           synchronize do
             @cond.broadcast
@@ -69,6 +73,8 @@ module ActiveRecord
         end
 
         # Remove all elements from the queue.
+        #
+        #: () -> void
         def clear
           synchronize do
             @queue.clear
@@ -76,6 +82,8 @@ module ActiveRecord
         end
 
         # Number of elements in the queue.
+        #
+        #: () -> Integer
         def size
           synchronize do
             @queue.size

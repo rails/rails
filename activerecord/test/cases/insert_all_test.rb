@@ -19,8 +19,6 @@ end
 class InsertAllTest < ActiveRecord::TestCase
   fixtures :books, :authors, :author_addresses
 
-  skip_under_ractor_proxy
-
   def run(*)
     with_debug_event_reporting do
       super

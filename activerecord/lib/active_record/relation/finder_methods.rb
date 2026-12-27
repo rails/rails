@@ -152,6 +152,8 @@ module ActiveRecord
 
     # Same as #take but raises ActiveRecord::RecordNotFound if no record
     # is found. Note that #take! accepts no arguments.
+    #
+    #: () -> ActiveRecord::Base
     def take!
       take || raise_record_not_found_exception!
     end
@@ -163,6 +165,8 @@ module ActiveRecord
     # ```
     # Product.where(["price = ?", price]).sole
     # ```
+    #
+    #: () -> ActiveRecord::Base
     def sole
       found, undesired = take(2)
 
@@ -207,6 +211,8 @@ module ActiveRecord
 
     # Same as #first but raises ActiveRecord::RecordNotFound if no record
     # is found. Note that #first! accepts no arguments.
+    #
+    #: () -> ActiveRecord::Base
     def first!
       first || raise_record_not_found_exception!
     end
@@ -243,6 +249,8 @@ module ActiveRecord
 
     # Same as #last but raises ActiveRecord::RecordNotFound if no record
     # is found. Note that #last! accepts no arguments.
+    #
+    #: () -> ActiveRecord::Base
     def last!
       last || raise_record_not_found_exception!
     end
@@ -255,12 +263,16 @@ module ActiveRecord
     # Person.offset(3).second # returns the second object from OFFSET 3 (which is OFFSET 4)
     # Person.where(user_name: user_name).second
     # ```
+    #
+    #: () -> ActiveRecord::Base?
     def second
       find_nth 1
     end
 
     # Same as #second but raises ActiveRecord::RecordNotFound if no record
     # is found.
+    #
+    #: () -> ActiveRecord::Base
     def second!
       second || raise_record_not_found_exception!
     end
@@ -273,12 +285,16 @@ module ActiveRecord
     # Person.offset(3).third # returns the third object from OFFSET 3 (which is OFFSET 5)
     # Person.where(user_name: user_name).third
     # ```
+    #
+    #: () -> ActiveRecord::Base?
     def third
       find_nth 2
     end
 
     # Same as #third but raises ActiveRecord::RecordNotFound if no record
     # is found.
+    #
+    #: () -> ActiveRecord::Base
     def third!
       third || raise_record_not_found_exception!
     end
@@ -291,12 +307,16 @@ module ActiveRecord
     # Person.offset(3).fourth # returns the fourth object from OFFSET 3 (which is OFFSET 6)
     # Person.where(user_name: user_name).fourth
     # ```
+    #
+    #: () -> ActiveRecord::Base?
     def fourth
       find_nth 3
     end
 
     # Same as #fourth but raises ActiveRecord::RecordNotFound if no record
     # is found.
+    #
+    #: () -> ActiveRecord::Base
     def fourth!
       fourth || raise_record_not_found_exception!
     end
@@ -309,12 +329,16 @@ module ActiveRecord
     # Person.offset(3).fifth # returns the fifth object from OFFSET 3 (which is OFFSET 7)
     # Person.where(user_name: user_name).fifth
     # ```
+    #
+    #: () -> ActiveRecord::Base?
     def fifth
       find_nth 4
     end
 
     # Same as #fifth but raises ActiveRecord::RecordNotFound if no record
     # is found.
+    #
+    #: () -> ActiveRecord::Base
     def fifth!
       fifth || raise_record_not_found_exception!
     end
@@ -327,12 +351,16 @@ module ActiveRecord
     # Person.offset(3).forty_two # returns the forty-second object from OFFSET 3 (which is OFFSET 44)
     # Person.where(user_name: user_name).forty_two
     # ```
+    #
+    #: () -> ActiveRecord::Base?
     def forty_two
       find_nth 41
     end
 
     # Same as #forty_two but raises ActiveRecord::RecordNotFound if no record
     # is found.
+    #
+    #: () -> ActiveRecord::Base
     def forty_two!
       forty_two || raise_record_not_found_exception!
     end
@@ -345,12 +373,16 @@ module ActiveRecord
     # Person.offset(3).third_to_last # returns the third-to-last object from OFFSET 3
     # Person.where(user_name: user_name).third_to_last
     # ```
+    #
+    #: () -> ActiveRecord::Base?
     def third_to_last
       find_nth_from_last 3
     end
 
     # Same as #third_to_last but raises ActiveRecord::RecordNotFound if no record
     # is found.
+    #
+    #: () -> ActiveRecord::Base
     def third_to_last!
       third_to_last || raise_record_not_found_exception!
     end
@@ -363,12 +395,16 @@ module ActiveRecord
     # Person.offset(3).second_to_last # returns the second-to-last object from OFFSET 3
     # Person.where(user_name: user_name).second_to_last
     # ```
+    #
+    #: () -> ActiveRecord::Base?
     def second_to_last
       find_nth_from_last 2
     end
 
     # Same as #second_to_last but raises ActiveRecord::RecordNotFound if no record
     # is found.
+    #
+    #: () -> ActiveRecord::Base
     def second_to_last!
       second_to_last || raise_record_not_found_exception!
     end

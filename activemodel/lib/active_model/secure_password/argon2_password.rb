@@ -38,6 +38,8 @@ module ActiveModel
       end
 
       # Returns the algorithm name.
+      #
+      #: () -> Symbol
       def algorithm_name
         :argon2
       end

@@ -64,6 +64,8 @@ module ActiveSupport
     end
 
     # Logging severity threshold (e.g. `Logger::INFO`).
+    #
+    #: () -> Integer
     def level
       local_level || @level
     end
@@ -82,8 +84,9 @@ module ActiveSupport
       @level = ::Logger::Severity.coerce(severity)
     end
 
-    # Closes the logger; returns `nil`:
-    # Further logs won't be emitted.
+    # Closes the logger. Further logs won't be emitted.
+    #
+    #: () -> void
     def close
       @logger = nil
     end
@@ -100,6 +103,8 @@ module ActiveSupport
     def debug?; level <= DEBUG; end
 
     # Sets the log level to Logger::DEBUG.
+    #
+    #: () -> void
     def debug!; self.level = DEBUG; end
 
     # Returns `true` if the log level allows entries with severity
@@ -109,6 +114,8 @@ module ActiveSupport
     def info?; level <= INFO; end
 
     # Sets the log level to Logger::INFO.
+    #
+    #: () -> void
     def info!; self.level = INFO; end
 
     # Returns `true` if the log level allows entries with severity
@@ -118,6 +125,8 @@ module ActiveSupport
     def warn?; level <= WARN; end
 
     # Sets the log level to Logger::WARN.
+    #
+    #: () -> void
     def warn!; self.level = WARN; end
 
     # Returns `true` if the log level allows entries with severity
@@ -127,6 +136,8 @@ module ActiveSupport
     def error?; level <= ERROR; end
 
     # Sets the log level to Logger::ERROR.
+    #
+    #: () -> void
     def error!; self.level = ERROR; end
 
     # Returns `true` if the log level allows entries with severity
@@ -136,6 +147,8 @@ module ActiveSupport
     def fatal?; level <= FATAL; end
 
     # Sets the log level to Logger::FATAL.
+    #
+    #: () -> void
     def fatal!; self.level = FATAL; end
 
     # Creates a log entry, which may or may not be written to the log,

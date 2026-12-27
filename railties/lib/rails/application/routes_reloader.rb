@@ -23,6 +23,8 @@ module Rails
       end
 
       # Returns `true` if the routes are loaded.
+      #
+      #: () -> bool
       def loaded
         @load_state == :loaded
       end

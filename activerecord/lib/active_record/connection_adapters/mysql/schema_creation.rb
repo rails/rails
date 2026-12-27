@@ -15,11 +15,11 @@ module ActiveRecord
           end
 
           def visit_DropForeignKey(o)
-            "DROP FOREIGN KEY #{o.name}"
+            "DROP FOREIGN KEY #{quote_column_name(o.name)}"
           end
 
           def visit_DropCheckConstraint(o)
-            "DROP #{mariadb? ? 'CONSTRAINT' : 'CHECK'} #{o.name}"
+            "DROP #{mariadb? ? 'CONSTRAINT' : 'CHECK'} #{quote_column_name(o.name)}"
           end
 
           def visit_CheckConstraintDefinition(o)

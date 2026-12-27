@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/class/subclasses"
+
 module ActiveSupport
   module ClassAttribute # :nodoc:
     class << self

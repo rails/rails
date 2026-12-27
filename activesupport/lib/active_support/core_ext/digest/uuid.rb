@@ -51,12 +51,16 @@ module Digest
     end
 
     # Convenience method for `SecureRandom.uuid`.
+    #
+    #: () -> String
     def self.uuid_v4
       SecureRandom.uuid
     end
 
     # Returns the nil UUID. This is a special form of UUID that is specified to
     # have all 128 bits set to zero.
+    #
+    #: () -> String
     def self.nil_uuid
       "00000000-0000-0000-0000-000000000000"
     end

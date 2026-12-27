@@ -72,6 +72,8 @@ module ActiveRecord
     end
 
     # Returns the number of elements in the rows array.
+    #
+    #: () -> Integer
     def length
       @rows.length
     end
@@ -98,6 +100,8 @@ module ActiveRecord
     end
 
     # Returns an array of hashes representing each row record.
+    #
+    #: () -> Array[Hash[String, top]]
     def to_ary
       hash_rows
     end
@@ -116,6 +120,8 @@ module ActiveRecord
     # Returns the `ActiveRecord::Type` type of all columns.
     # Note that not all database adapters return the result types,
     # so the hash may be empty.
+    #
+    #: () -> Hash[String | Integer, ActiveModel::Type::Value]
     def column_types
       if @column_types
         @types_hash ||= begin
@@ -240,6 +246,26 @@ module ActiveRecord
         layout = layouts[value] ||= RowLayout.new(@columns, column_map_for.call(value), @column_types)
         yield layout.build(row), layout.indexes, value
       end
+    end
+
+    # Returns this result without the columns named, and those columns' values
+    # by row. Both are in row order, so a caller can pair them up.
+    #: (Array[String]) -> [Result, Array[Array[untyped]]]
+    def extract_columns(names) # :nodoc:
+      taken = names.map { |name| @columns.index(name) }
+      kept = @columns.each_index.to_a - taken
+      values = []
+
+      # The columns are selected after the record's own, so each row splits.
+      rows = if taken == (kept.size...@columns.size).to_a
+        @rows.map { |row| values << row[kept.size..]; row[0, kept.size] }
+      else
+        @rows.map { |row| values << taken.map { |i| row[i] }; kept.map { |i| row[i] } }
+      end
+
+      rest = Result.new(@columns.values_at(*kept), rows, @column_types&.values_at(*kept),
+                        affected_rows: @affected_rows)
+      [rest, values]
     end
 
     def indexed_rows # :nodoc:

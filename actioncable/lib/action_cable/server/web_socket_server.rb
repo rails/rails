@@ -75,6 +75,8 @@ module ActionCable
       # connection pool and block while they wait for other workers to release their
       # connections. Use a smaller worker pool or a larger database connection pool
       # instead.
+      #
+      #: () -> ActionCable::Server::Worker
       def worker_pool
         @worker_pool || @mutex.synchronize { @worker_pool ||= ActionCable::Server::Worker.new(max_size: config.worker_pool_size) }
       end

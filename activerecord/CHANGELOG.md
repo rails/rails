@@ -1,3 +1,219 @@
+*   Use `bigint` for generated references when `primary_key_type` is `bigserial`.
+
+    The generators used `bigserial` for references too. On PostgreSQL, such a
+    column has its own sequence, so a row inserted without `author_id` got a
+    generated value.
+
+    ```ruby
+    # bin/rails generate model Book author:belongs_to --primary-key-type=bigserial
+
+    # Before
+    t.belongs_to :author, null: false, foreign_key: true, type: :bigserial
+
+    # After
+    t.belongs_to :author, null: false, foreign_key: true, type: :bigint
+    ```
+
+    Newly installed Active Storage and Action Text migrations use `bigint` too.
+
+    *Yasuo Honda*
+
+*   Read a `has_many :through` association of a new record from the records it
+    was built with.
+
+    A new owner can't load the association from the database, so records built
+    through the intermediate association used to be missing until it was saved:
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :comments
+      has_many :commenters, through: :comments, source: :user
+    end
+
+    post = Post.new
+    post.comments.build(user: user)
+    post.commenters # => [user], previously []
+    ```
+
+    Assigning to the association and removing from it take these records into
+    account too.
+
+    This applies only when no association in the chain has a scope, since
+    conditions can't be checked in memory.
+
+    Fixes #52745.
+
+    *Bindles*, *Ryuta Kamizono*
+
+*   Add `config.active_record.limits_per_record_by_default` to apply a `limit`
+    or an `offset` in an association's scope to each record's own associated
+    records.
+
+    ```ruby
+    class Author < ApplicationRecord
+      has_many :top_posts, -> { order(score: :desc).limit(3) }, class_name: "Post"
+    end
+    ```
+
+    `Author.preload(:top_posts)` read three posts in all, which the first
+    authors got. With this enabled it reads three for each author, as the
+    `limits_per_record: true` option asks for one association.
+
+    An association leaves itself out of it with `limits_per_record: false`, and
+    the attribute is read off the model that declares the association, so a
+    model can take it for its own associations alone. The setting is off by
+    default, and `config.load_defaults` does not change it.
+
+    *Ryuta Kamizono*
+
+*   Fix `encrypts` in a parent class not adding the attribute to the
+    `encrypted_attributes` of subclasses that already encrypt attributes of
+    their own.
+
+    *Carlos Daniel Pohlod*
+
+*   Fix `preload` to read back the records of an association whose scope
+    selects without the key they are matched to their owners by.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :titles, -> { select(:title) }, class_name: "Post"
+    end
+    ```
+
+    `Author.preload(:titles)` read the rows, but no record carried the key the
+    owners are found by, so every owner saw an empty association.
+
+    The query now reads that key beside the records and keeps it out of them:
+    they carry what the `select` named and nothing more. A `select` that names
+    an expression is left alone, since it may name the key already.
+
+    *Ryuta Kamizono*
+
+*   Avoid a redundant join when loading a `has_many :through` association
+    whose through association's scope joins the source association.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :general_categorizations, -> { joins(:category).where("categories.name": "General") },
+        class_name: "Categorization"
+      has_many :general_categories, through: :general_categorizations, source: :category
+    end
+    ```
+
+    `author.general_categories` joined `categories` a second time under an
+    alias that nothing read: the chain already reads that table as the `FROM`
+    table, and the scope's conditions are qualified with the table name, so
+    they are applied to it. It now runs:
+
+    ```sql
+    SELECT "categories".* FROM "categories"
+    INNER JOIN "categorizations" ON "categories"."id" = "categorizations"."category_id"
+    WHERE "categorizations"."author_id" = 1 AND "categories"."name" = 'General'
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `invalid reference to FROM-clause entry` on PostgreSQL when a through
+    association's scope joins the same table as the source association.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :general_categorizations, -> { joins(:category).where("categories.name": "General") },
+        class_name: "Categorization"
+      has_many :general_categories, through: :general_categorizations, source: :category
+    end
+    ```
+
+    `joins`, `left_joins` and `eager_load` joined `categories` a second time
+    under an alias, while the scope's conditions were still qualified with the
+    original table name, which PostgreSQL rejects.
+
+    The scope's join is now reused for the source association, and carries the
+    source association's own conditions: its scope, its type condition and the
+    default scope of the class it joins.
+
+    *Ryuta Kamizono*
+
+*   Fix structure dumps, structure loads and `bin/rails dbconsole` with
+    MariaDB's `mariadb-dump` and `mariadb` when `ssl_mode` is set.
+
+    They failed with `unknown variable 'ssl-mode=...'`, because MariaDB's
+    client has no `--ssl-mode`. Rails now passes the TLS options that
+    MariaDB's client has instead. `mysqldump` and `mysql` still receive
+    `--ssl-mode`.
+
+    Rails passes the same options to MariaDB's client for
+    `ssl_mode: required`, `verify_ca` and `verify_identity`. With `required`,
+    the client can reject a certificate that MySQL's client accepts, such as
+    one a MySQL server generates for itself. The checks MariaDB's client makes
+    differ from those of MySQL's client and depend on its version.
+    "Configuring a MySQL or MariaDB Database" in the Configuring Rails
+    Applications guide lists the differences and how to make Rails run MySQL's
+    client instead.
+
+    *Yasuo Honda*
+
+*   Add `config.active_record.association_scope_keeps_source_type_condition`
+    to always apply the `source_type:` condition of a `has_many :through`
+    association, and deprecate removing it in the association scope.
+
+    `source_type:` adds a condition on the type of the polymorphic source,
+    which the association scope could remove with `unscope` or replace with
+    `rewhere` when loading the association, but not when preloading, joining
+    or eager loading it. The association then loaded the records whose id
+    matches the id of a tagged record of another type.
+
+    ```ruby
+    class Tag < ActiveRecord::Base
+      has_many :taggings
+      has_many :posts, -> { unscope(where: "taggings.taggable_type") },
+        through: :taggings, source: :taggable, source_type: "Post"
+    end
+
+    tag.posts
+    # Before: ... WHERE "taggings"."tag_id" = ?
+    # After:  ... WHERE "taggings"."tag_id" = ? AND "taggings"."taggable_type" = ?
+    ```
+
+    When enabled (the default for new applications), the condition is always
+    applied. Otherwise the old behavior is kept with a deprecation warning,
+    and in Rails 8.3 it will always be applied. Narrowing the condition to, or
+    widening it over, types whose records are in the same table, e.g.
+    `rewhere(taggable_type: ["Post", "NamedPost"])`, is not deprecated. To
+    load records of other types, declare one association per `source_type:`.
+
+    *Ryuta Kamizono*
+
+*   Fix the connection pool reaper skipping activated pools that have no
+    connections.
+
+    A pool with `min_connections` set that was activated but empty, such as
+    right after calling `ActiveRecord::Base.connection_pool.activate`, was not
+    filled in the background until something checked out a connection.
+
+    An error raised while creating those connections is now reported to
+    `Rails.error` instead of stopping the maintenance of every pool.
+
+    *Rafael Mendonça França*
+
+*   Don't decrement the counter cache of a record removed from a
+    `has_many :through` association when no join record was deleted.
+
+    ```ruby
+    author = Author.new
+    author.categories << category
+    author.categories = [] # used to decrement category.categorizations_count
+    ```
+
+    *Ryuta Kamizono*
+
+*   Fix `has_many :through` copying array `where` values from the through scope into new join records.
+
+    Fixes #50645.
+
+    *Bindles*
+
 *   Fix `limit` and `offset` with an eager loaded collection on models with a
     composite primary key.
 
@@ -471,12 +687,17 @@
     association, and `includes` picked between them on its own.
 
     With the option both run the scope once per owner with a `LATERAL`
-    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+). A
-    `has_many :through` association takes the option too, where the scope
-    runs across the whole chain, correlated to the owner. Where there is no
-    `LATERAL` subquery to run it in, or the chain is not one the records can
-    be read back from under the owner's limit, it goes on being ignored, and
-    the log says so once.
+    subquery, on adapters that support one (PostgreSQL, MySQL 8.0.14+), and
+    elsewhere number each owner's rows with a window function and keep the
+    ones the `limit` picks. A `has_many :through` association takes the
+    option too, where the scope runs across the whole chain, correlated to
+    the owner, and so does a `has_one`, where an `order` of its own picks the
+    record it reads, as a `limit` of one or an `offset` does. A chain reaches
+    no further than the records the link the owner is read by picks for it,
+    be that the one record a `has_one` reads or the ones its own `limit`
+    keeps. Where the scope has none of these, or the `limit` is on the source
+    association or on a link further in, it goes on being ignored, and the
+    log says so once.
 
     *Ryuta Kamizono*
 

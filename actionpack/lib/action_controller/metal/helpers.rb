@@ -121,6 +121,8 @@ module ActionController
     end
 
     # Provides a proxy to access helper methods from outside the view.
+    #
+    #: () -> ActionView::Base
     def helpers
       @_helper_proxy ||= view_context
     end

@@ -9,8 +9,6 @@ require "active_support/testing/ractors_assertions"
 class EnumTest < ActiveRecord::TestCase
   fixtures :books, :authors, :author_addresses
 
-  skip_under_ractor_proxy :test_enum_with_array_arguments_and_string_columns_stores_names_with_insert_all
-
   setup do
     @book = books(:awdr)
   end

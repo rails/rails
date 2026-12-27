@@ -118,7 +118,9 @@ module ActiveSupport
           if Ractor.main?
             obj.instance_eval(&block)
           else
-            require "ractor/dispatch" unless defined?(Ractor::Dispatch)
+            # Check for the method, as the constant is defined before the gem has
+            # finished loading, possibly in another Ractor.
+            require "ractor/dispatch" unless defined?(Ractor::Dispatch.main)
             shareable_block = Ractor.shareable_proc(&block)
             Ractor::Dispatch.main.run { obj.instance_eval(&shareable_block) }
           end

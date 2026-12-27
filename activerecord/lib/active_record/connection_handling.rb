@@ -334,6 +334,8 @@ module ActiveRecord
     # to any of the specific Active Records.
     # The connection will remain leased for the entire duration of the request
     # or job, or until `#release_connection` is called.
+    #
+    #: () -> ActiveRecord::ConnectionAdapters::AbstractAdapter
     def lease_connection
       connection_pool.lease_connection
     end
@@ -363,6 +365,8 @@ module ActiveRecord
     end
 
     # Return the currently leased connection into the pool
+    #
+    #: () -> void
     def release_connection
       connection_pool.release_connection
     end

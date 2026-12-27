@@ -58,6 +58,8 @@ module Rails
 
       # Convenience method to hide this generator from the available ones when
       # running rails generator command.
+      #
+      #: () -> void
       def self.hide!
         Rails::Generators.hide_namespace(namespace)
       end
@@ -256,6 +258,8 @@ module Rails
       # Returns the default source root for a given generator. This is used internally
       # by Rails to set its generators source root. If you want to customize your source
       # root, you should use source_root.
+      #
+      #: () -> String?
       def self.default_source_root
         return unless base_name && generator_name
         return unless default_generator_root
@@ -265,6 +269,8 @@ module Rails
 
       # Returns the base root for a common set of generators. This is used to dynamically
       # guess the default source root.
+      #
+      #: () -> String
       def self.base_root
         __dir__
       end
@@ -413,8 +419,7 @@ module Rails
         def self.prepare_for_invocation(name, value) # :nodoc:
           return super unless value.is_a?(String) || value.is_a?(Symbol)
 
-          if value && constants = hooks[name]
-            value = name if TrueClass === value
+          if constants = hooks[name]
             Rails::Generators.find_by_namespace(value, *constants)
           elsif klass = Rails::Generators.find_by_namespace(value)
             klass

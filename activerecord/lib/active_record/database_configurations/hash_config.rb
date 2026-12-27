@@ -65,6 +65,8 @@ module ActiveRecord
 
       # The migrations paths for a database configuration. If the `migrations_paths`
       # key is present in the config, `migrations_paths` will return its value.
+      #
+      #: () -> (String | Array[String])?
       def migrations_paths
         configuration_hash[:migrations_paths]
       end
@@ -172,6 +174,8 @@ module ActiveRecord
 
       # The path to the schema cache dump file for a database. If omitted, the
       # filename will be read from ENV or a default will be derived.
+      #
+      #: () -> String?
       def schema_cache_path
         configuration_hash[:schema_cache_path]
       end

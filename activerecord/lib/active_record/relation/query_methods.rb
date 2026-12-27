@@ -2197,6 +2197,45 @@ module ActiveRecord
       )
     end
 
+    # The columns the `select` names, or `nil` where it names anything more.
+    # Empty where it names none, which reads every column.
+    def selected_columns # :nodoc:
+      columns = arel_columns(select_values, references: false)
+      columns if columns.all? { |column| Arel::Attributes::Attribute === column }
+    end
+
+    # A `DISTINCT` rolls the rows up after a window function numbers them, so
+    # it goes as a group of the columns it reads. These keys group the rows
+    # too, so that what one of them stands for is one key's.
+    def group_rows_by(keys) # :nodoc:
+      relation = self
+      if distinct_value
+        columns = selected_columns.presence || model.column_names.map { |name| table[name] }
+        relation = except(:distinct).group(*columns)
+      end
+      return relation if relation.group_values.empty?
+
+      keys -= relation.group_values
+      keys.empty? ? relation : relation.group(*keys)
+    end
+
+    # Whether #group_rows_by can roll the rows up the way a `DISTINCT` does.
+    # A group orders by what it rolls up to, which the order has to name.
+    def groupable_distinct? # :nodoc:
+      return true unless distinct_value
+      return false unless group_values.empty?
+      return false unless columns = selected_columns
+
+      names = columns.map { |column| column.name.to_s }
+      effective_order_values.all? do |value|
+        value = value.expr if Arel::Nodes::Ordering === value
+        next false unless Arel::Attributes::Attribute === value
+        next false unless value.relation.name == table.name
+
+        names.empty? || names.include?(value.name.to_s)
+      end
+    end
+
     protected
       def distinct_on_subquery # :nodoc:
         # DISTINCT ON keeps the first row of each group in the order of the
@@ -2330,7 +2369,8 @@ module ActiveRecord
       def build_arel(aliases)
         arel = Arel::SelectManager.new(table)
 
-        build_joins(arel.join_sources, aliases)
+        join_orders = []
+        build_joins(arel.join_sources, aliases, join_orders)
 
         arel.where(where_clause.ast) unless where_clause.empty?
         arel.having(having_clause.ast) unless having_clause.empty?
@@ -2338,7 +2378,7 @@ module ActiveRecord
         arel.skip(build_cast_value("OFFSET", offset_value.to_i)) if offset_value
         arel.group(*arel_columns(group_values)) unless group_values.empty?
 
-        build_order(arel)
+        build_order(arel, join_orders)
         build_with(arel)
         build_select(arel)
 
@@ -2487,7 +2527,7 @@ module ActiveRecord
         JoinBuckets.new(leading_joins, named_joins, stashed_joins, join_nodes, Arel::Nodes::InnerJoin)
       end
 
-      def build_joins(join_sources, aliases = nil)
+      def build_joins(join_sources, aliases = nil, orders = nil)
         return join_sources if joins_values.empty? && left_outer_joins_values.empty?
 
         buckets = build_join_buckets
@@ -2501,6 +2541,7 @@ module ActiveRecord
           alias_tracker = alias_tracker(leading_joins + join_nodes, aliases)
           join_dependency = construct_join_dependency(buckets.named_joins, buckets.join_type)
           join_sources.concat(join_dependency.join_constraints(buckets.stashed_joins, alias_tracker, references_values))
+          orders&.concat(alias_tracker.orders)
         end
 
         join_sources.concat(join_nodes) unless join_nodes.empty?
@@ -2670,8 +2711,13 @@ module ActiveRecord
           /\bnulls\s+(?:first|last)\b/i.match?(order)
       end
 
-      def build_order(arel)
+      def build_order(arel, join_orders)
         orders = effective_order_values
+
+        # A `DISTINCT` query cannot order by a column it does not keep, and
+        # the numbers a join asks for are not ones to select.
+        orders += join_orders unless join_orders.empty? || distinct_value
+
         arel.order(*orders) unless orders.empty?
       end
 

@@ -94,29 +94,35 @@ Active Support ships as its own gem and can be used in any Ruby project
 independently of Rails. You have fine-grained control over which Active Support
 extensions to load into your project.
 
+Require `active_support` before any core extension. It sets up what the
+extensions depend on, and some of them fail to load without it.
+
 You can cherry-pick and only load a single extension. For example, to use
 [`Hash#with_indifferent_access`](https://api.rubyonrails.org/classes/ActiveSupport/HashWithIndifferentAccess.html)
 where the keys `:foo` and `"foo"` are considered the same:
 
 ```ruby
+require "active_support"
 require "active_support/core_ext/hash/indifferent_access"
 
 { a: 1 }.with_indifferent_access["a"] # => 1
 ```
 
 NOTE: Throughout this guide, each extension includes a note indicating where it
-is defined, which tells you exactly what to `require`.
+is defined, which tells you what to `require` after `active_support`.
 
 You can also load all extensions for a given class using
 `active_support/core_ext/<class>`:
 
 ```ruby
+require "active_support"
 require "active_support/core_ext/hash"
 ```
 
 To load all core extensions at once:
 
 ```ruby
+require "active_support"
 require "active_support/core_ext"
 ```
 
@@ -5148,7 +5154,7 @@ Digest::UUID.uuid_from_hash(OpenSSL::Digest::SHA1, Digest::UUID::URL_NAMESPACE, 
 
 #### `nil_uuid`
 
-Thee [`nil_uuid`][Digest::UUID.nil_uuid] returns the special nil UUID — all 128
+The [`nil_uuid`][Digest::UUID.nil_uuid] returns the special nil UUID — all 128
 bits set to zero:
 
 ```ruby
@@ -5339,7 +5345,7 @@ collation, ensure the column uses a case-sensitive collation, or consider
 
 #### `base36`
 
-Thee [`base36`][SecureRandom.base36] method generates a random string using only
+The [`base36`][SecureRandom.base36] method generates a random string using only
 digits `0-9` and lowercase letters `a-z`:
 
 ```ruby

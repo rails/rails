@@ -402,6 +402,8 @@ module ActiveRecord
     #
     #   Person.ids # SELECT people.id FROM people
     #   Person.joins(:company).ids # SELECT people.id FROM people INNER JOIN companies ON companies.id = people.company_id
+    #
+    #: () -> Array[top]
     def ids
       if !loaded? && has_include?(primary_key)
         return apply_join_dependency(eager_loading: false).group(*primary_key).pluck(*primary_key)
@@ -412,6 +414,8 @@ module ActiveRecord
 
     # Same as #ids, but performs the query asynchronously and returns an
     # ActiveRecord::Promise.
+    #
+    #: () -> ActiveRecord::Promise
     def async_ids
       async.ids
     end
@@ -473,8 +477,8 @@ module ActiveRecord
           if column_name == :all
             if !distinct
               distinct = distinct_select?(select_for_count) if group_values.empty?
-            elsif group_values.any? || select_values.empty? && order_values.empty?
-              column_name = primary_key unless model.composite_primary_key?
+            elsif group_values.any? || select_values.empty? && (order_values.empty? || from_clause.empty?)
+              column_name = primary_key if primary_key && !model.composite_primary_key?
             end
           elsif distinct_select?(column_name)
             distinct = nil
@@ -719,10 +723,14 @@ module ActiveRecord
       end
 
       def build_count_subquery(relation, column_name, distinct)
+        # The order cannot change how many rows or distinct primary keys are counted.
+        if column_name == :all || distinct && column_name == primary_key
+          relation.order_values = relation.fallback_order_values = []
+        end
+
         if column_name == :all
           column_alias = Arel.star
           relation.select_values = [ FinderMethods::ONE_AS_ONE_LITERAL ] unless distinct
-          relation = relation.except(:order, :fallback_order)
         else
           column_alias = COUNT_COLUMN_ALIAS
           relation.select_values = [ relation.aggregate_column(column_name).as(column_alias) ]

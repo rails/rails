@@ -21,7 +21,8 @@ module ActiveRecord
             }
           end
           aliases[initial_table] = 1
-          new(connection.table_alias_length, aliases, connection.supports_lateral_joins?, limits_per_record)
+          new(connection.table_alias_length, aliases, connection.supports_lateral_joins?,
+              connection.supports_window_functions?, limits_per_record)
         end
       end
 
@@ -50,11 +51,14 @@ module ActiveRecord
       end
 
       # table_joins is an array of arel joins which might conflict with the aliases we assign here
-      def initialize(table_alias_length, aliases, supports_lateral_joins = false, limits_per_record = true)
+      def initialize(table_alias_length, aliases, supports_lateral_joins = false,
+                     supports_window_functions = false, limits_per_record = true)
         @aliases = aliases
         @table_alias_length = table_alias_length
         @supports_lateral_joins = supports_lateral_joins
+        @supports_window_functions = supports_window_functions
         @limits_per_record = limits_per_record
+        @orders = []
       end
 
       # Note the reflections a chain only passes through, which share a join.
@@ -62,6 +66,10 @@ module ActiveRecord
       # building a join can ask without leasing one of its own.
       def supports_lateral_joins?
         @supports_lateral_joins
+      end
+
+      def supports_window_functions?
+        @supports_window_functions
       end
 
       # A query that joins the association only to pick which owners it loads
@@ -93,6 +101,10 @@ module ActiveRecord
       end
 
       attr_reader :aliases
+
+      # The orders a join of this query asks the query around it for: a join
+      # does not keep the order of a subquery it reads.
+      attr_reader :orders
 
       private
         def table_alias_for(table_name)

@@ -277,6 +277,8 @@ module ActiveRecord
     # The mapping of an enum declared with an Array on a column whose values
     # are stored as names depends on the column type, so this method loads
     # the schema of the model when it has one.
+    #
+    #: () -> Hash[String, ActiveSupport::HashWithIndifferentAccess]
     def defined_enums
       _enum_mappings.to_h { |name, mapping| [name, mapping.for_model(self, name)] }
     end

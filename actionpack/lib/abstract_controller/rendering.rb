@@ -49,6 +49,8 @@ module AbstractController
     end
 
     # Returns `Content-Type` of rendered content.
+    #
+    #: () -> Mime::Type
     def rendered_format
       Mime[:text]
     end

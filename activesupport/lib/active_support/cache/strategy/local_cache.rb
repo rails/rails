@@ -91,12 +91,16 @@ module ActiveSupport
         end
 
         # The current local cache.
+        #
+        #: () -> ActiveSupport::Cache::Strategy::LocalCache::LocalStore?
         def local_cache
           LocalCacheRegistry.cache_for(local_cache_key)
         end
 
         # Middleware class can be inserted as a Rack handler to be local cache for the
         # duration of request.
+        #
+        #: () -> ActiveSupport::Cache::Strategy::LocalCache::Middleware
         def middleware
           @middleware ||= Middleware.new("ActiveSupport::Cache::Strategy::LocalCache", self)
         end

@@ -34,6 +34,8 @@ module ActiveModel
 
       # Returns the unique type name as a Symbol. Subclasses should override
       # this method.
+      #
+      #: () -> Symbol?
       def type
       end
 

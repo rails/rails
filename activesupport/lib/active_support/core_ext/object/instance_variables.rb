@@ -13,6 +13,8 @@ class Object
   #
   # C.new(0, 1).instance_values # => {"x" => 0, "y" => 1}
   # ```
+  #
+  #: () -> Hash[String, top]
   def instance_values
     instance_variables.to_h do |ivar|
       [ivar[1..-1].freeze, instance_variable_get(ivar)]
@@ -30,6 +32,8 @@ class Object
   #
   # C.new(0, 1).instance_variable_names # => ["@x", "@y"]
   # ```
+  #
+  #: () -> Array[String]
   def instance_variable_names
     instance_variables.map(&:name)
   end

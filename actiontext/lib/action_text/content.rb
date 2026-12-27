@@ -88,6 +88,8 @@ module ActionText
     #     html = %Q(<action-text-attachment sgid="#{attachable.attachable_sgid}" caption="Captioned"></action-text-attachment>)
     #     content = ActionText::Content.new(html)
     #     content.attachables # => [attachable]
+    #
+    #: () -> Array[ActionText::Attachable | ActionText::Attachables::ContentAttachment | ActionText::Attachables::RemoteImage | ActionText::Attachables::MissingAttachable]
     def attachables
       @attachables ||= attachment_nodes.map do |node|
         with_located_attachable(node) { ActionText::Attachable.from_node(node) }

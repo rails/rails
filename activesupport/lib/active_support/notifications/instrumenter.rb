@@ -173,6 +173,8 @@ module ActiveSupport
       end
 
       # Record information at the time this event starts
+      #
+      #: () -> void
       def start!
         @time = now
         @cpu_time_start = now_cpu
@@ -181,6 +183,8 @@ module ActiveSupport
       end
 
       # Record information at the time this event finishes
+      #
+      #: () -> void
       def finish!
         @cpu_time_finish = now_cpu
         @gc_time_finish = now_gc

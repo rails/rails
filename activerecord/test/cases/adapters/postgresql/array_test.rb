@@ -11,6 +11,21 @@ class PostgresqlArrayTest < ActiveRecord::PostgreSQLTestCase
     self.table_name = "pg_arrays"
 
     belongs_to :parent, class_name: "PgArray", primary_key: [:ratings, :id], foreign_key: [:ratings, :parent_id], optional: true
+    belongs_to :person, class_name: "PgArrayPerson", inverse_of: :pg_arrays, optional: true
+  end
+
+  class PgArrayPerson < ActiveRecord::Base
+    self.table_name = "people"
+
+    has_many :pg_arrays, class_name: "PgArray", foreign_key: :person_id, inverse_of: :person
+  end
+
+  class PgArrayPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :pg_arrays, class_name: "PgArray", foreign_key: :post_id
+    has_many :people, through: :pg_arrays
   end
 
   def setup
@@ -23,6 +38,8 @@ class PostgresqlArrayTest < ActiveRecord::PostgreSQLTestCase
         t.string "tags", array: true, limit: 255
         t.integer "ratings", array: true
         t.bigint :parent_id
+        t.bigint :post_id
+        t.bigint :person_id
         t.datetime :datetimes, array: true
         t.hstore :hstores, array: true
         t.decimal :decimals, array: true, default: [], precision: 10, scale: 2
@@ -436,6 +453,13 @@ class PostgresqlArrayTest < ActiveRecord::PostgreSQLTestCase
     assert_equal 123, record.timestamps.first.usec
     record.reload
     assert_equal 123, record.timestamps.first.usec
+  end
+
+  def test_has_many_through_create_with_where_assigns_array_column
+    post = PgArrayPost.create!(title: "title", body: "body")
+    post.people.where(pg_arrays: { tags: ["black", "blue"] }).create!(first_name: "Jeb")
+
+    assert_equal ["black", "blue"], post.pg_arrays.sole.tags
   end
 
   private

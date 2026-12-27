@@ -839,6 +839,8 @@ module ActiveSupport
       end
 
       # Get the current namespace
+      #
+      #: () -> (String | Proc)?
       def namespace
         @options[:namespace]
       end

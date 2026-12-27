@@ -106,6 +106,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_virtual_columns?)
         end
 
+        def supports_window_functions?
+          pure_remote_dispatch(:supports_window_functions?)
+        end
+
         # QUOTING =================================================
 
         def quote(...)

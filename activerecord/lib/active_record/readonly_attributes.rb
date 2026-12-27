@@ -45,6 +45,8 @@ module ActiveRecord
       end
 
       # Returns an array of all the attributes that have been specified as readonly.
+      #
+      #: () -> Array[String]
       def readonly_attributes
         _attr_readonly
       end

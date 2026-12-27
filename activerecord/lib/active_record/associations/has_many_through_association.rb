@@ -34,7 +34,76 @@ module ActiveRecord
         record
       end
 
+      # Records found in memory aren't kept in `@target`, since autosave would
+      # build a second through record for each of them.
+      def records
+        super
+        return target unless target_in_memory?
+
+        records = difference(find_target_in_memory, target)
+        return target if records.empty?
+
+        # Read them from the database once the owner is saved. Added records
+        # must stay loaded, or a read during the save could drop them.
+        @loaded = false if target.empty?
+        target + records
+      end
+
+      # There is nothing to read from the database.
+      def loaded?
+        super || target_in_memory?
+      end
+
+      def size
+        target_in_memory? ? records.size : super
+      end
+
+      def include?(record)
+        target_in_memory? ? records.include?(record) : super
+      end
+
+      def ids_reader
+        target_in_memory? ? records.pluck(*reflection.association_primary_key) : super
+      end
+
       private
+        # Scopes can't be checked in memory.
+        def target_in_memory?
+          null_scope? && reflection.chain.none?(&:scope)
+        end
+
+        def find_target_in_memory
+          association = owner.association(reflection.through_reflection.name)
+          # Don't mark the through association as loaded, unless it has to be
+          # read through another one itself.
+          through_records = association.is_a?(ThroughAssociation) ? read_records(association) : association.target
+          through_records = Array.wrap(through_records)
+          preload_source_records(through_records)
+
+          through_records.flat_map do |through_record|
+            Array.wrap(read_records(through_record.association(source_reflection.name))).grep(klass)
+          end
+        end
+
+        # Through records built with only a foreign key would otherwise load their
+        # source records one by one.
+        def preload_source_records(through_records)
+          return unless source_reflection.belongs_to?
+
+          records = through_records.reject do |through_record|
+            association = through_record.association(source_reflection.name)
+            association.loaded? || association.violates_strict_loading?
+          end
+
+          if records.many?
+            Preloader.new(records: records, associations: source_reflection.name).call
+          end
+        end
+
+        def read_records(association)
+          association.reflection.collection? ? association.records : association.load_target
+        end
+
         def concat_records(records)
           ensure_not_nested
 
@@ -72,7 +141,7 @@ module ActiveRecord
 
         def through_scope_attributes
           scope = through_scope || self.scope
-          attributes = scope.where_values_hash(through_association.reflection.klass.table_name)
+          attributes = scope.where_clause.to_h(through_association.reflection.klass.table_name, equality_only: true)
           except_keys = [
             *Array(through_association.reflection.foreign_key),
             through_association.reflection.klass.inheritance_column
@@ -116,6 +185,8 @@ module ActiveRecord
         end
 
         def remove_records(existing_records, records, method)
+          ensure_not_nested
+
           super
           delete_through_records(records)
         end
@@ -136,7 +207,7 @@ module ActiveRecord
         end
 
         def delete_or_nullify_all_records(method)
-          delete_records(load_target, method)
+          delete_records(records, method)
         end
 
         def delete_records(records, method)
@@ -166,7 +237,7 @@ module ActiveRecord
 
           delete_through_records(records)
 
-          if source_reflection.options[:counter_cache] && method != :destroy
+          if count > 0 && source_reflection.options[:counter_cache] && method != :destroy
             counter = source_reflection.counter_cache_column
             klass.decrement_counter counter, records.map(&:id)
           end

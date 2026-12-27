@@ -47,6 +47,13 @@ module ActiveRecord
     include Configurable
     include Contexts
 
+    # Freezes the configuration and the default context, so that encrypted
+    # attributes can be used on non-main Ractors.
+    def self.make_shareable! # :nodoc:
+      ActiveSupport::Ractors.make_shareable(config)
+      ActiveSupport::Ractors.make_shareable(default_context)
+    end
+
     def self.eager_load!
       super
 

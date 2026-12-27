@@ -32,13 +32,9 @@ module ActiveRecord
       }.freeze
 
       DEFAULT_PROPERTIES.each do |name, key|
-        define_method name do
-          self[key.to_sym]
-        end
+        define_method name, &ActiveSupport::Ractors.shareable_proc { self[key.to_sym] }
 
-        define_method "#{name}=" do |value|
-          self[key.to_sym] = value
-        end
+        define_method "#{name}=", &ActiveSupport::Ractors.shareable_proc { |value| self[key.to_sym] = value }
       end
 
       def initialize(initial_properties = {})

@@ -149,15 +149,16 @@ module ActiveRecord::Associations::Builder # :nodoc:
     end
 
     def self.add_destroy_callbacks(model, reflection)
+      name = reflection.name
+
       if reflection.deprecated?
         # If :dependent is set, destroying the record has a side effect that
         # would no longer happen if the association is removed.
         model.before_destroy do
-          report_deprecated_association(reflection, context: ":dependent has a side effect here")
+          report_deprecated_association(model._reflect_on_association(name), context: ":dependent has a side effect here")
         end
       end
 
-      name = reflection.name
       model.before_destroy(->(o) { o.association(name).handle_dependency })
     end
 

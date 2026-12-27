@@ -98,7 +98,7 @@ module ActiveRecord
           end
 
           def generate_deterministic_iv(clear_text)
-            OpenSSL::HMAC.digest(OpenSSL::Digest::SHA256.new, @secret, clear_text)[0, ActiveRecord::Encryption.cipher.iv_length]
+            OpenSSL::HMAC.digest("SHA256", @secret, clear_text)[0, ActiveRecord::Encryption.cipher.iv_length]
           end
       end
     end

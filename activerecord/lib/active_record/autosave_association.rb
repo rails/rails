@@ -289,6 +289,8 @@ module ActiveRecord
     # Returns the association for the parent being destroyed.
     #
     # Used to avoid updating the counter cache unnecessarily.
+    #
+    #: () -> (ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection)?
     def destroyed_by_association
       @destroyed_by_association
     end

@@ -240,6 +240,14 @@ end
 
 class SpecialPost < Post; end
 
+# Stored as its own name on a polymorphic association, while its records are
+# still in the `posts` table.
+class NamedPost < Post
+  def self.polymorphic_name
+    "NamedPost"
+  end
+end
+
 class StiPost < Post
   has_one :special_comment, class_name: "SpecialComment"
 end

@@ -616,6 +616,8 @@ module ActionDispatch
       # Contains all the mounted helpers across different engines and the `main_app`
       # helper for the application. You can include this in your classes if you want
       # to access routes for other engines.
+      #
+      #: () -> Module
       def mounted_helpers
         MountedHelpers
       end

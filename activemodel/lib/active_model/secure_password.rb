@@ -18,6 +18,8 @@ module ActiveModel
       attr_accessor :min_cost # :nodoc:
 
       # Returns the registry of password algorithms
+      #
+      #: () -> Hash[Symbol, Class]
       def algorithm_registry
         @algorithm_registry ||= {}
       end

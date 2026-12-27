@@ -56,6 +56,16 @@ class RactorsTest < ActiveSupport::TestCase
       assert_equal :bar, object.foo
     end
 
+    def test_on_main_while_another_ractor_loads_ractor_dispatch
+      late = Ractor.new do
+        nil until defined?(Ractor::Dispatch)
+        ActiveSupport::Ractors.on_main { :late }
+      end
+      first = Ractor.new { ActiveSupport::Ractors.on_main { :first } }
+
+      assert_equal [:first, :late], [first.value, late.value]
+    end
+
     def test_non_main_ractors_cannot_read_the_event_reporter_before_it_is_shareable
       error = Ractor.new do
         ActiveSupport.event_reporter

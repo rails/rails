@@ -1825,6 +1825,65 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
     assert_same post, author.post
   end
 
+  def test_reassigning_another_instance_of_the_same_record_keeps_the_associations_inverse
+    author = Author.create!(name: "Jimmy Tolkien")
+    post = author.create_post!(title: "The silly medallion", body: "")
+
+    post.update!(author: Author.find(author.id))
+    assert_same post, author.post
+  end
+
+  def test_swapping_associations_keeps_the_new_inverses
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    jimmys_post = jimmy.create_post!(title: "The silly medallion", body: "")
+    davids_post = david.create_post!(title: "Welcome to the weblog", body: "")
+
+    jimmys_post.update!(author: david)
+    davids_post.update!(author: jimmy)
+
+    assert_same davids_post, jimmy.post
+    assert_same jimmys_post, david.post
+  end
+
+  def test_removing_an_association_keeps_a_newer_inverse
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    jimmys_post = jimmy.create_post!(title: "The silly medallion", body: "")
+    davids_post = david.create_post!(title: "Welcome to the weblog", body: "")
+
+    jimmys_post.author = david
+    davids_post.author = nil
+
+    assert_same jimmys_post, david.post
+  end
+
+  def test_changing_an_association_does_not_mark_an_unloaded_inverse_as_loaded
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    jimmys_post = jimmy.create_post!(title: "The silly medallion", body: "")
+    davids_post = david.create_post!(title: "Welcome to the weblog", body: "")
+
+    jimmys_post.update!(author: david)
+    david.reload
+    davids_post.update!(author: jimmy)
+
+    assert_equal jimmys_post, david.post
+  end
+
+  def test_removing_an_association_does_not_mark_an_unloaded_inverse_as_loaded
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    jimmys_post = jimmy.create_post!(title: "The silly medallion", body: "")
+    davids_post = david.create_post!(title: "Welcome to the weblog", body: "")
+
+    jimmys_post.update!(author: david)
+    david.reload
+    davids_post.update!(author: nil)
+
+    assert_equal jimmys_post, david.post
+  end
+
   def test_changing_an_association_keeps_unsaved_records_in_the_previous_inverse_with_has_many_inversing
     with_has_many_inversing do
       book = Book.create!

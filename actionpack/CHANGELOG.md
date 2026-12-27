@@ -1,3 +1,9 @@
+*   `request.accepts` returns an empty array if the request has no `Accept` or `Content-Type` headers.
+
+    Previously, it returned `[nil]`.
+
+    *Xavier Noria*
+
 *   Parse JSON and other formatted request bodies when the server supplies neither `Content-Length` nor `Transfer-Encoding`.
 
     Previously, `request.raw_post` and the parsed parameters could be empty for streamed requests, including HTTP/2 requests on Falcon.

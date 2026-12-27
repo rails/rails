@@ -22,6 +22,8 @@ module Rails
       end
 
       # Add files that should be watched for change.
+      #
+      #: () -> Array[String]
       def watchable_files
         @@watchable_files ||= []
       end
@@ -29,6 +31,8 @@ module Rails
       # Add directories that should be watched for change.
       # The key of the hashes should be directories and the values should
       # be an array of extensions to match in each directory.
+      #
+      #: () -> Hash[String, Array[Symbol]]
       def watchable_dirs
         @@watchable_dirs ||= {}
       end

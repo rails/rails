@@ -205,4 +205,49 @@ class AssociationCallbacksTest < ActiveRecord::TestCase
     @david.reload
     assert_not_includes @david.unchangeable_posts, @authorless
   end
+
+  if RUBY_VERSION >= "4.0"
+    {
+      "belongs_to with counter_cache and touch" => -> { belongs_to :author, counter_cache: true, touch: true },
+      "belongs_to with default" => -> { belongs_to :author, default: -> { Author.first } },
+      "belongs_to with dependent" => -> { belongs_to :author, dependent: :destroy },
+      "deprecated belongs_to with dependent" => -> { belongs_to :author, dependent: :destroy, deprecated: true },
+      "deprecated has_many with dependent" => -> { has_many :comments, dependent: :destroy, deprecated: true },
+    }.each do |name, definition|
+      test "callbacks of #{name} are shareable in ractor mode" do
+        model = define_model_in_ractor_mode(&definition)
+
+        assert Ractor.shareable?(model.__callbacks)
+      end
+    end
+
+    test "add and remove callbacks are shareable in ractor mode" do
+      model = define_model_in_ractor_mode do
+        has_many :comments, before_add: :log, after_remove: ->(post, comment) { post.log(comment) }
+      end
+
+      assert Ractor.shareable?(model.before_add_for_comments)
+      assert Ractor.shareable?(model.after_remove_for_comments)
+    end
+
+    test "nested attributes options are shareable in ractor mode" do
+      model = define_model_in_ractor_mode do
+        has_many :comments
+        accepts_nested_attributes_for :comments, reject_if: ->(attributes) { attributes.empty? }
+      end
+
+      assert Ractor.shareable?(model.nested_attributes_options)
+    end
+
+    private
+      def define_model_in_ractor_mode(&definition)
+        ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+          Class.new(ActiveRecord::Base) do
+            set_temporary_name "ractor_mode_post"
+            self.table_name = "posts"
+            class_exec(&definition)
+          end
+        end
+      end
+  end
 end

@@ -14,7 +14,9 @@ module ActiveRecord
       extend ActiveSupport::Concern
 
       included do
-        mattr_accessor :default_context, default: Context.new
+        # Not a class variable, since those can't be read on non-main Ractors.
+        singleton_class.attr_accessor :default_context
+        self.default_context = Context.new
         thread_mattr_accessor :custom_contexts
       end
 
@@ -61,6 +63,8 @@ module ActiveRecord
         end
 
         # Returns the current context. By default it will return the current context.
+        #
+        #: () -> ActiveRecord::Encryption::Context
         def context
           self.current_custom_context || self.default_context
         end

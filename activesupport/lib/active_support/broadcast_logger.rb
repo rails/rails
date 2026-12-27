@@ -169,6 +169,8 @@ module ActiveSupport
     end
 
     # Returns the lowest level of all the loggers in the broadcast.
+    #
+    #: () -> Integer?
     def level
       @broadcasts.map(&:level).min
     end

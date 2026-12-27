@@ -500,6 +500,8 @@ module ActiveRecord
       end
 
       # Delegates to parent transaction's isolation level
+      #
+      #: () -> Symbol?
       def isolation
         @parent_transaction.isolation
       end

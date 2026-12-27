@@ -95,6 +95,11 @@ class FilterAttributesTest < ActiveRecord::TestCase
     end
   end
 
+  test "assigning nil to filter_attributes raises and keeps the previous value" do
+    assert_raises(NoMethodError) { ActiveRecord::Base.filter_attributes = nil }
+    assert_equal [:name], ActiveRecord::Base.filter_attributes
+  end
+
   test "filter_attributes should not filter nil value" do
     account = Admin::Account.new
 

@@ -7,8 +7,10 @@ module ActiveRecord
       extend ActiveSupport::Concern
 
       included do
-        mattr_reader :config, default: Config.new
-        mattr_accessor :encrypted_attribute_declaration_listeners
+        # Not class variables, since those can't be read on non-main Ractors.
+        singleton_class.attr_reader :config
+        singleton_class.attr_accessor :encrypted_attribute_declaration_listeners
+        @config = Config.new
       end
 
       class_methods do

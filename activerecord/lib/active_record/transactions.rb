@@ -280,6 +280,8 @@ module ActiveRecord
       end
 
       # Returns the default isolation level for the connection pool, set earlier by #with_pool_transaction_isolation_level.
+      #
+      #: () -> Symbol?
       def pool_transaction_isolation_level
         connection_pool.pool_transaction_isolation_level
       end

@@ -274,6 +274,42 @@ class SchematizedJsonTest < ActiveModel::TestCase
     assert_equal({ "max_invites" => 10, "greeting" => "Hello!" }, child.new.settings.to_h)
     assert_equal({ "beta" => false }, child.new.flags.to_h)
   end
+
+  test "redeclaring a schema replaces the inherited keys and defaults" do
+    parent = Class.new(Account)
+    child = Class.new(parent) { has_json :settings, data: 20 }
+    grandchild = Class.new(child) do
+      attribute :extras
+      has_json :extras, beta: false
+    end
+
+    assert_equal({ "data" => 20 }, child.new.settings.to_h)
+    assert_not_respond_to child.new.settings, :max_invites
+
+    parent.has_json :settings, greeting: "Hi!"
+
+    assert_equal "Hi!", parent.new.settings.greeting
+    record = grandchild.new
+    assert_equal 20, record.settings.data
+    assert_not_predicate record, :changed?
+    record.settings.data = "7"
+    assert_predicate record, :settings_changed?
+    assert_equal({ "data" => 7 }, record.attributes["settings"])
+  end
+
+  test "redeclaring the attribute as well as its schema keeps the typed reader and writer" do
+    child = Class.new(Account) do
+      attribute :settings
+      has_json :settings, quota: 20
+    end
+
+    record = child.new
+    assert_equal 20, record.settings.quota
+    record.settings = { "quota" => "7" }
+    assert_equal({ "quota" => 7 }, record.attributes["settings"])
+    record.settings = nil
+    assert_equal 20, record.settings.quota
+  end
 end
 
 class AccountWithNormalization
@@ -400,6 +436,19 @@ class SchematizedJsonNormalizationTest < ActiveModel::TestCase
 
     assert_equal 5, child.new(nickname: "5").nickname
     assert_equal "Bob", parent.new(nickname: " Bob ").nickname
+  end
+
+  test "a later parent schema does not replace a delegated key in a subclass" do
+    parent = normalized_model { }
+    child = Class.new(parent) do
+      has_delegated_json :flags, nickname: :string
+      normalizes :nickname, with: -> nickname { nickname.strip }
+    end
+    parent.has_json :flags, beta: true
+
+    record = child.new(nickname: "  Bob  ")
+    assert_equal "Bob", record.nickname
+    assert_equal({ "nickname" => "Bob" }, record.attributes["flags"])
   end
 
   test "normalize_value_for resolves an alias of a delegated key" do

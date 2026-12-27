@@ -128,6 +128,9 @@ module ActiveRecord
       # accessors, mutators and query methods.
       def define_attribute_methods # :nodoc:
         return false if @attribute_methods_generated
+        # Other Ractors can't take the lock or set the state below, so they have the main one define the methods.
+        return ActiveSupport::Ractors.on_main(self) { define_attribute_methods } unless ActiveSupport::Ractors.main?
+
         # Use a mutex; we don't want two threads simultaneously trying to define
         # attribute methods.
         GeneratedAttributeMethods::LOCK.synchronize do

@@ -63,6 +63,23 @@ class RedundantJoinComment < ActiveRecord::Base
   has_one :post_author, through: :post, source: :author
 end
 
+class NestedJoinAuthor < ActiveRecord::Base
+  self.table_name = "authors"
+
+  has_many :general_categorizations, -> { joins(:category).where("categories.name": "General") },
+    class_name: "NestedJoinCategorization", foreign_key: :author_id
+  has_many :sibling_categorizations, through: :general_categorizations, source: :author_categorizations
+  has_many :sibling_general_categories, through: :sibling_categorizations, source: :category
+end
+
+class NestedJoinCategorization < ActiveRecord::Base
+  self.table_name = "categorizations"
+
+  belongs_to :author, class_name: "NestedJoinAuthor", foreign_key: :author_id
+  belongs_to :category
+  has_many :author_categorizations, through: :author, source: :general_categorizations
+end
+
 class CategoryWithThroughCounterCache < Category
   has_many :authors, through: :categorizations, counter_cache: :categorizations_count
 end
@@ -122,6 +139,53 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
 
     assert_equal 1, sql.scan(/JOIN #{Regexp.escape(quote_table_name("posts"))}/).size
     assert_equal [post_author], commenter.commented_post_authors
+  end
+
+  def test_has_many_through_with_scope_joining_source_reflection_does_not_join_the_source_table_again
+    sql = authors(:david).general_categories.to_sql
+
+    # The chain joins `categories` as the `FROM` table, so the scope's own join
+    # of it only matches the row the query already reads.
+    assert_equal 1, sql.scan(/JOIN/).size, sql
+    assert_no_match(/JOIN #{Regexp.escape(quote_table_name("categories"))}/, sql)
+
+    assert_equal [categories(:general)], authors(:david).general_categories
+  end
+
+  def test_has_many_through_with_scope_hash_joining_source_reflection_does_not_join_the_source_table_again
+    sql = authors(:david).hash_categories.to_sql
+
+    # The source association is named as a `Hash` key, so its join goes the
+    # same way, and the join nested under it is moved onto the `FROM` table,
+    # which is the same row the dropped join read.
+    assert_no_match(/JOIN #{Regexp.escape(quote_table_name("categories"))}/, sql)
+    assert_match(
+      / ON #{Regexp.escape(quote_table_name("categorizations_categories.category_id"))} = #{Regexp.escape(quote_table_name("categories.id"))}/,
+      sql
+    )
+
+    assert_equal [categories(:general)] * 2, authors(:david).hash_categories
+  end
+
+  def test_has_many_through_with_scope_hash_joining_source_reflection_moves_the_joins_nested_under_it
+    sql = authors(:david).nested_hash_categories.to_sql
+
+    assert_no_match(/JOIN #{Regexp.escape(quote_table_name("categories"))}/, sql)
+    assert_match(/JOIN #{Regexp.escape(quote_table_name("posts"))}/, sql)
+
+    assert_equal [categories(:general)], authors(:david).nested_hash_categories
+  end
+
+  def test_has_many_through_with_scope_joining_source_reflection_keeps_the_join_of_a_deeper_link
+    author = NestedJoinAuthor.find(authors(:david).id)
+    sql = author.sibling_general_categories.to_sql
+
+    # Only the link the `FROM` table is joined to joins `categories` for
+    # nothing. The deeper link reads an alias of `categorizations`, so its own
+    # join of `categories` picks another row and is kept.
+    assert_equal 1, sql.scan(/JOIN #{Regexp.escape(quote_table_name("categories"))}/).size, sql
+
+    assert_equal [categories(:general)], author.sibling_general_categories
   end
 
   def test_through_association_with_through_scope_and_nested_where
@@ -734,6 +798,39 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_does_not_update_source_counter_cache_on_removing_from_new_owner
+    category = categories(:general)
+    Category.reset_counters(category.id, :categorizations)
+    author = Author.new
+    author.categories << category
+
+    assert_no_difference -> { category.reload.categorizations_count } do
+      author.categories = []
+    end
+    assert_empty author.categorizations
+  end
+
+  def test_does_not_update_source_counter_cache_on_delete_of_record_not_in_association
+    category = categories(:general)
+    Category.reset_counters(category.id, :categorizations)
+    author = Author.create!(name: "Without categories")
+
+    assert_no_difference -> { category.reload.categorizations_count } do
+      author.categories.delete(category)
+    end
+  end
+
+  def test_updates_source_counter_cache_on_delete_from_new_owner_with_id
+    category = categories(:general)
+    Category.reset_counters(category.id, :categorizations)
+    author = Author.create!(name: "With category")
+    author.categories << category
+
+    assert_difference [-> { Categorization.count }, -> { category.reload.categorizations_count }], -1 do
+      Author.new(id: author.id).categories.delete(category)
+    end
+  end
+
   def test_replace_association
     assert_queries_count(4) { posts(:welcome); people(:david); people(:michael); posts(:welcome).people.reload }
 
@@ -807,6 +904,32 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     end
     reader = posts(:thinking).readers.last
     assert_true reader.skimmer
+  end
+
+  def test_through_record_does_not_receive_array_where_values_when_created_with_where
+    assert_difference("posts(:thinking).readers.count", 1) do
+      posts(:thinking).people.where(readers: { skimmer: [true, false] }).create(first_name: "Jeb")
+    end
+    reader = posts(:thinking).readers.last
+    assert_equal false, reader.skimmer
+  end
+
+  class ArrayWherePost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :skimming_readers, -> { where(skimmer: [true, false]) }, class_name: "::Reader", foreign_key: :post_id
+    has_many :skimming_people, through: :skimming_readers, source: :person, class_name: "::Person"
+  end
+
+  def test_through_record_does_not_receive_array_where_values_from_through_scope
+    post = ArrayWherePost.find(posts(:thinking).id)
+    person = people(:david)
+    post.skimming_people << person
+
+    reader = Reader.where(post_id: post.id, person_id: person.id).last
+    assert_not_nil reader
+    assert_equal false, reader.skimmer
   end
 
   def test_associate_with_create_and_no_options
@@ -1225,6 +1348,197 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_includes author.comments, comment
   end
 
+  def test_through_association_includes_records_built_through_unpersisted_parent
+    person = Person.new
+    job = person.references.build.build_job
+
+    author = Author.new
+    comment = author.posts.build.comments.build
+
+    assert_no_queries do
+      assert_equal [job], person.jobs
+      assert_equal [comment], author.comments
+      assert_equal comment, author.comments.first
+      assert_equal 1, author.comments.size
+      assert_not_empty author.comments
+      assert_includes author.comments, comment
+    end
+  end
+
+  def test_has_many_through_reads_persisted_target_through_new_record
+    person = people(:michael)
+    post = Post.new(title: "t", body: "b")
+    post.readers.build(person: person)
+
+    assert_equal [person], post.people
+    assert_includes post.people, person
+    assert_equal [person.id], post.person_ids
+  end
+
+  def test_has_many_through_loads_source_records_of_new_records_in_one_query
+    people = [people(:michael), people(:david), people(:susan)]
+    post = Post.new
+    people.each { |person| post.readers.build(person_id: person.id) }
+
+    assert_queries_count(1) { assert_equal people, post.people.to_a }
+    assert_no_queries { assert_equal people, post.people.to_a }
+  end
+
+  def test_has_many_through_loads_only_missing_source_records_of_new_records
+    changed = Reader.new(person: people(:michael))
+    changed.person_id = people(:david).id
+    built = Person.new
+    post = Post.new
+    post.readers << changed
+    post.readers.build(person: built)
+    2.times { post.readers.build(person_id: people(:susan).id) }
+    post.readers.build(person_id: people(:michael).id)
+
+    assert_equal [people(:david), built, people(:susan), people(:susan), people(:michael)], post.people.to_a
+    assert_same built, post.people.second
+  end
+
+  def test_has_many_through_loads_polymorphic_source_records_of_new_records_in_one_query
+    posts = [posts(:welcome), posts(:thinking)]
+    tag = Tag.new
+    posts.each { |post| tag.taggings.build(taggable_id: post.id, taggable_type: "Post") }
+
+    assert_queries_count(1) { assert_equal posts, tag.tagged_posts.to_a }
+  end
+
+  def test_has_many_through_does_not_load_source_records_of_strict_loading_new_records
+    post = Post.new
+    [people(:michael), people(:david)].each do |person|
+      post.readers.build(person_id: person.id).strict_loading!
+    end
+
+    assert_raises(ActiveRecord::StrictLoadingViolationError) { post.people.to_a }
+  end
+
+  def test_has_many_through_counts_target_through_new_records_before_it_is_read
+    person = people(:michael)
+    build_post = -> { Post.new.tap { |post| post.readers.build(person: person) } }
+
+    assert_equal 1, build_post.call.people.size
+    assert_not_empty build_post.call.people
+    assert_includes build_post.call.people, person
+    assert_equal [person.id], build_post.call.person_ids
+  end
+
+  def test_has_many_through_reads_records_built_after_it_was_read
+    post = Post.new
+    assert_empty post.people.to_a
+
+    person = post.readers.build.build_person
+    assert_equal [person], post.people
+  end
+
+  def test_has_many_through_does_not_repeat_added_records_in_memory
+    post = Post.new
+    built = post.readers.build.build_person
+    added = Person.new
+    post.people << added
+
+    assert_equal [added, built], post.people
+  end
+
+  def test_nested_has_many_through_reads_target_through_new_records
+    author = Author.new
+    tag = author.posts.build.taggings.build.build_tag
+
+    assert_equal [tag], author.tags
+    assert_equal [tag], author.tagging_tags
+  end
+
+  def test_has_many_through_does_not_read_target_through_new_records_when_scoped
+    author = Author.new
+    author.posts.build.comments.build
+
+    assert_empty author.ordered_uniq_comments.to_a
+  end
+
+  def test_has_many_through_reads_only_records_of_the_source_type_through_new_records
+    tag = Tag.new
+    post = Post.new
+    tag.taggings.build(taggable: post)
+    tag.taggings.build(taggable: Author.new)
+
+    assert_equal [post], tag.tagged_posts
+  end
+
+  def test_has_many_through_read_through_new_records_is_saved_once_with_owner
+    person = people(:michael)
+    post = Post.new(title: "t", body: "b")
+    post.readers.build(person: person)
+    assert_equal [person], post.people
+
+    added = people(:david)
+    post.people << added
+
+    assert_difference -> { Reader.count }, 2 do
+      post.save!
+    end
+    assert_equal [person, added].sort_by(&:id), post.reload.people.sort_by(&:id)
+  end
+
+  def test_has_many_through_has_many_read_through_new_records_is_saved_with_owner
+    author = Author.new(name: "a")
+    comment = author.posts.build(title: "t", body: "b").comments.build(body: "c")
+    assert_equal [comment], author.comments
+
+    assert_difference -> { Comment.count }, 1 do
+      author.save!
+    end
+    assert_equal [comment], author.comments
+  end
+
+  def test_has_many_through_replace_keeps_records_read_through_new_records
+    person = people(:michael)
+    post = Post.new(title: "t", body: "b")
+    post.readers.build(person: person)
+
+    post.people = [person]
+
+    assert_equal [person], post.people
+    assert_difference -> { Reader.count }, 1 do
+      post.save!
+    end
+  end
+
+  def test_has_many_through_replace_removes_records_read_through_new_records
+    post = Post.new(title: "t", body: "b")
+    post.readers.build(person: people(:michael))
+    post.readers.build(person: Person.new(first_name: "New"))
+
+    post.people = [people(:david)]
+
+    assert_equal [people(:david)], post.people
+    assert_equal [people(:david)], post.readers.map(&:person)
+  end
+
+  [:destroy_all, :delete_all, :clear].each do |method|
+    define_method("test_has_many_through_#{method}_removes_records_read_through_new_records") do
+      person = people(:michael)
+      post = Post.new(title: "t", body: "b")
+      post.readers.build(person: person)
+
+      assert_no_difference -> { Person.count } do
+        post.people.public_send(method)
+      end
+
+      assert_empty post.people
+      assert_empty post.readers
+    end
+  end
+
+  def test_nested_has_many_through_replace_raises_for_records_read_through_new_records
+    author = Author.new
+    tag = author.posts.build.taggings.build.build_tag
+
+    assert_raises(ActiveRecord::HasManyThroughNestedAssociationsAreReadonly) { author.tags = [] }
+    assert_equal [tag], author.tags
+  end
+
   def test_through_association_readonly_should_be_false
     assert_false people(:michael).posts.first.readonly?
     assert_false people(:michael).posts.to_a.first.readonly?
@@ -1281,6 +1595,183 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     expected = [posts(:welcome)]
     assert_equal expected, Author.preload(:general_categorizations, :general_posts).first.general_posts
     assert_equal expected, Author.eager_load(:general_categorizations, :general_posts).first.general_posts
+  end
+
+  def test_association_scope_cant_remove_source_type_condition
+    tag, post = tag_with_a_post_tagged_as_another_type
+
+    assert_equal [post], tag.tagged_posts_unscoping_source_type.to_a
+    assert_equal [post], Tag.preload(:tagged_posts_unscoping_source_type).find(tag.id).tagged_posts_unscoping_source_type
+    assert_equal [post], Tag.eager_load(:tagged_posts_unscoping_source_type).find(tag.id).tagged_posts_unscoping_source_type
+    assert_equal 1, Tag.joins(:tagged_posts_unscoping_source_type).where(id: tag.id).count
+    assert_equal [post], tag.tagged_posts_unscoping_source_type_without_joins.to_a
+  end
+
+  def test_association_scope_cant_replace_source_type_condition
+    tag, _post = tag_with_a_post_tagged_as_another_type
+
+    assert_empty tag.tagged_posts_rewhering_source_type
+    assert_empty Tag.preload(:tagged_posts_rewhering_source_type).find(tag.id).tagged_posts_rewhering_source_type
+    assert_empty Tag.eager_load(:tagged_posts_rewhering_source_type).find(tag.id).tagged_posts_rewhering_source_type
+    assert_equal 0, Tag.joins(:tagged_posts_rewhering_source_type).where(id: tag.id).count
+  end
+
+  def test_association_scope_removing_source_type_condition_is_deprecated_when_association_scope_keeps_source_type_condition_is_false
+    tag, post, other_post = tag_with_a_post_tagged_as_another_type
+
+    message = /removes or replaces the `source_type:` condition on `taggings.taggable_type` of the `Tag#tagged_posts_unscoping_source_type` association/
+    ActiveRecord.with(association_scope_keeps_source_type_condition: false) do
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_equal [post, other_post], Tag.find(tag.id).tagged_posts_unscoping_source_type.sort_by(&:id)
+      end
+
+      # The other ways of loading the association have always kept it.
+      assert_not_deprecated(ActiveRecord.deprecator) do
+        assert_equal [post], Tag.preload(:tagged_posts_unscoping_source_type).find(tag.id).tagged_posts_unscoping_source_type
+        assert_equal [post], Tag.eager_load(:tagged_posts_unscoping_source_type).find(tag.id).tagged_posts_unscoping_source_type
+        assert_equal 1, Tag.joins(:tagged_posts_unscoping_source_type).where(id: tag.id).count
+        assert_equal [post], Tag.find(tag.id).tagged_posts_unscoping_source_type_without_joins.to_a
+      end
+    end
+  end
+
+  def test_association_scope_narrowing_or_widening_source_type_condition_is_not_deprecated
+    tag = Tag.create!(name: "Tag")
+    post = Post.create!(title: "Tagged", body: "Post")
+    named_post = NamedPost.create!(title: "Named", body: "Post")
+    Tagging.create!(tag: tag, taggable: post)
+    Tagging.create!(tag: tag, taggable: named_post)
+
+    [true, false].each do |keeps|
+      ActiveRecord.with(association_scope_keeps_source_type_condition: keeps) do
+        assert_not_deprecated(ActiveRecord.deprecator) do
+          assert_equal [post, named_post], Tag.find(tag.id).tagged_posts_widening_source_type.sort_by(&:id)
+          assert_equal [named_post], Tag.find(tag.id).tagged_posts_narrowing_source_type.to_a
+        end
+      end
+    end
+  end
+
+  def test_has_many_through_with_through_scope_with_joins_on_source_table
+    david, mary = authors(:david), authors(:mary)
+    expected = [categories(:general)]
+
+    assert_equal expected, david.general_categories
+    assert_equal expected, Author.preload(:general_categories).find(david.id).general_categories
+    assert_equal expected, Author.eager_load(:general_categories).find(david.id).general_categories
+
+    expected = [david, mary]
+    assert_equal expected, Author.joins(:general_categories).order(:id).to_a
+    assert_equal expected, Author.left_joins(:general_categories).where.not(categories: { id: nil }).order(:id).to_a
+
+    # The through scope joins the same table as the source association, so that
+    # join is reused instead of the table being joined a second time.
+    quoted_categories = Regexp.escape(quote_table_name("categories"))
+    quoted_categories_name = Regexp.escape(quote_table_name("categories.name"))
+
+    [Author.eager_load(:general_categories).to_sql, Author.joins(:general_categories).to_sql].each do |sql|
+      assert_equal 1, sql.scan(/JOIN #{quoted_categories}/).size, sql
+      assert_match(/ ON .* #{quoted_categories_name} = /, sql)
+    end
+  end
+
+  def test_has_many_through_with_through_scope_with_joins_on_source_table_keeps_own_scope
+    david, mary = authors(:david), authors(:mary)
+    expected = [categories(:general)]
+
+    assert_equal expected, mary.general_typed_categories
+    assert_equal expected, Author.preload(:general_typed_categories).find(mary.id).general_typed_categories
+    assert_equal expected, Author.eager_load(:general_typed_categories).find(mary.id).general_typed_categories
+
+    expected = [david, mary]
+    assert_equal expected, Author.joins(:general_typed_categories).order(:id).to_a
+    assert_equal expected, Author.left_joins(:general_typed_categories).where.not(categories: { id: nil }).order(:id).to_a
+  end
+
+  def test_has_many_through_with_through_scope_with_hash_joins_on_source_table
+    david, mary = authors(:david), authors(:mary)
+    expected = [categories(:general)] * 2
+
+    assert_equal expected, david.hash_categories
+    assert_equal expected, Author.preload(:hash_categories).find(david.id).hash_categories
+    assert_equal expected.uniq, Author.eager_load(:hash_categories).find(david.id).hash_categories
+
+    expected = [david, david, mary, mary]
+    assert_equal expected, Author.joins(:hash_categories).order(:id).to_a
+    assert_equal expected, Author.left_joins(:hash_categories).where.not(categories: { id: nil }).order(:id).to_a
+
+    # The `Hash` form names the source association as a key, so that join is
+    # reused the same way, and the join nested under it reads the table it
+    # claimed rather than an alias that is no longer there.
+    quoted_categories = Regexp.escape(quote_table_name("categories"))
+    quoted_nested_join = Regexp.escape(
+      "#{quote_table_name("categorizations_categories.category_id")} = #{quote_table_name("categories.id")}"
+    )
+
+    [Author.eager_load(:hash_categories).to_sql, Author.joins(:hash_categories).to_sql].each do |sql|
+      assert_equal 1, sql.scan(/JOIN #{quoted_categories}/).size, sql
+      assert_match(/ ON #{quoted_nested_join}/, sql)
+    end
+  end
+
+
+  def test_has_many_through_with_through_scope_with_hash_joins_on_source_table_keeps_nested_conditions_in_scope
+    david = authors(:david)
+    expected = [categories(:general)]
+
+    assert_equal expected, david.nested_hash_categories
+    assert_equal expected, Author.preload(:nested_hash_categories).find(david.id).nested_hash_categories
+    assert_equal expected, Author.eager_load(:nested_hash_categories).find(david.id).nested_hash_categories
+
+    expected = [david, authors(:mary), authors(:bob)]
+    assert_equal expected, Author.joins(:nested_hash_categories).order(:id).to_a
+    assert_equal expected, Author.left_joins(:nested_hash_categories).where.not(categories: { id: nil }).order(:id).to_a
+
+    # The scope's condition is on the table of the join nested under the source
+    # association, which is joined after the one that is reused, so it has to go
+    # on that join rather than on the one the next link takes over.
+    quoted_categories = Regexp.escape(quote_table_name("categories"))
+    quoted_posts_title = Regexp.escape(quote_table_name("posts.title"))
+
+    [Author.eager_load(:nested_hash_categories).to_sql, Author.joins(:nested_hash_categories).to_sql].each do |sql|
+      assert_equal 1, sql.scan(/JOIN #{quoted_categories}/).size, sql
+      assert_match(/JOIN #{Regexp.escape(quote_table_name("posts"))} ON .* #{quoted_posts_title} = /, sql)
+    end
+  end
+
+  def test_has_many_through_with_through_scope_with_joins_on_source_table_keeps_type_condition
+    mary = authors(:mary)
+    expected = [categories(:sti_test)]
+
+    assert_equal expected, mary.special_typed_categories
+    assert_equal expected, Author.preload(:special_typed_categories).find(mary.id).special_typed_categories
+    assert_equal expected, Author.eager_load(:special_typed_categories).find(mary.id).special_typed_categories
+
+    assert_equal [mary], Author.joins(:special_typed_categories).order(:id).to_a
+    assert_equal [mary], Author.left_joins(:special_typed_categories).where.not(categories: { id: nil }).order(:id).to_a
+  end
+
+  def test_has_many_through_with_through_scope_with_joins_on_source_table_keeps_later_conditions_in_scope
+    david = authors(:david)
+    expected = [categories(:general)]
+
+    assert_equal expected, david.posted_categories
+    assert_equal expected, Author.preload(:posted_categories).find(david.id).posted_categories
+    assert_equal expected, Author.eager_load(:posted_categories).find(david.id).posted_categories
+
+    assert_equal [david], Author.joins(:posted_categories).order(:id).to_a
+    assert_equal [david], Author.left_joins(:posted_categories).where.not(categories: { id: nil }).order(:id).to_a
+
+    # The scope joins another table after the one that is reused, and its
+    # condition is on that table, so the condition goes on the join of that
+    # table rather than on the one the next link takes over.
+    quoted_posts = Regexp.escape(quote_table_name("posts"))
+    quoted_posts_title = Regexp.escape(quote_table_name("posts.title"))
+
+    [Author.eager_load(:posted_categories).to_sql, Author.joins(:posted_categories).to_sql].each do |sql|
+      assert_equal 1, sql.scan(/JOIN #{Regexp.escape(quote_table_name("categories"))}/).size, sql
+      assert_match(/JOIN #{quoted_posts} ON .* #{quoted_posts_title} = /, sql)
+    end
   end
 
   def test_has_many_through_polymorphic_with_rewhere
@@ -2050,6 +2541,17 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
   end
 
   private
+    # A tag with a post tagged as a `Post` and another one tagged as an
+    # `Author`, which the `source_type: "Post"` condition leaves out.
+    def tag_with_a_post_tagged_as_another_type
+      tag = Tag.create!(name: "Tag")
+      post = Post.create!(title: "Tagged", body: "Post")
+      other_post = Post.create!(title: "Other", body: "Post")
+      Tagging.create!(tag: tag, taggable: post)
+      Tagging.create!(tag: tag, taggable: other_post).update_columns(taggable_type: "Author")
+      [tag, post, other_post]
+    end
+
     def make_model(name)
       Class.new(ActiveRecord::Base) { define_singleton_method(:name) { name } }
     end

@@ -17,6 +17,8 @@ module ActiveRecord
     # Returns the query result.
     # If the query wasn't completed yet, accessing `#value` will block until the query completes.
     # If the query failed, `#value` will raise the corresponding error.
+    #
+    #: () -> top
     def value
       return @value if defined? @value
 

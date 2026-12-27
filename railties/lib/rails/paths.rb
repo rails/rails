@@ -210,6 +210,8 @@ module Rails
       end
 
       # Expands all paths against the root and return all unique values.
+      #
+      #: () -> Array[String]
       def expanded
         raise "You need to set a path root" unless @root.path
         result = []

@@ -454,6 +454,8 @@ module ActionController
     # Testing membership still loops, but it's going to be faster than our own loop
     # that converts values. Also, we are not going to build a new array object per
     # fetch.
+    #
+    #: () -> Set[Array[top]]
     def converted_arrays
       @converted_arrays ||= Set.new
     end

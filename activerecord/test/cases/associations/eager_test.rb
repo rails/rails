@@ -1666,6 +1666,42 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_no_queries { assert_empty firm.clients_using_primary_key }
   end
 
+  # A scope that selects without the key the records are matched to their
+  # owners by has it read beside them and kept out of the records.
+  def test_preloading_a_scope_that_selects_without_the_key
+    klass = Class.new(Author) do
+      has_many :titles, -> { select(:title).order(:id) }, class_name: "Post", foreign_key: :author_id
+
+      def self.name
+        "Author"
+      end
+    end
+
+    authors = klass.preload(:titles).order(:id).to_a
+    assert_predicate authors.flat_map(&:titles), :any?
+
+    authors.each do |author|
+      assert_equal Post.where(author_id: author.id).order(:id).pluck(:title), author.titles.map(&:title)
+      author.titles.each do |post|
+        assert_raises(ActiveModel::MissingAttributeError) { post.author_id }
+      end
+    end
+  end
+
+  # One that names an expression is left alone: it may name the key already.
+  def test_preloading_a_scope_that_selects_an_expression_without_the_key
+    klass = Class.new(Author) do
+      has_many :titles, -> { select("UPPER(posts.title) AS title").order(:id) },
+        class_name: "Post", foreign_key: :author_id
+
+      def self.name
+        "Author"
+      end
+    end
+
+    assert_empty klass.preload(:titles).order(:id).flat_map(&:titles)
+  end
+
   def test_include_has_many_using_primary_key
     expected = Firm.find(1).clients_using_primary_key.sort_by(&:name)
     firm = Firm.all.merge!(includes: :clients_using_primary_key, order: "clients_using_primary_keys_companies.name").find(1)
@@ -2156,6 +2192,27 @@ class EagerAssociationTest < ActiveRecord::TestCase
 
     assert_equal order, loaded_order
     assert_equal [agreement], loaded_order.order_agreements
+  end
+
+  # Both of a composite key's columns are read beside the records.
+  test "preloading has_many with cpk and a scope that selects without the key" do
+    klass = Class.new(Cpk::Order) do
+      has_many :titles, -> { select(:title).order(:id) }, class_name: "Cpk::Book",
+        foreign_key: [:shop_id, :order_id]
+
+      def self.name
+        "Cpk::Order"
+      end
+    end
+
+    order = klass.create!(shop_id: 400)
+    order.books.create!(id: [400, 1], title: "One")
+    order.books.create!(id: [400, 2], title: "Two")
+
+    loaded = klass.where(shop_id: 400).preload(:titles).to_a.first
+
+    assert_equal ["One", "Two"], loaded.titles.map(&:title)
+    assert_raises(ActiveModel::MissingAttributeError) { loaded.titles.first.order_id }
   end
 
   test "preloading has_one with cpk" do

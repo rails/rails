@@ -44,6 +44,8 @@ module ActiveSupport
       #   Rails.logger.warn("Attempted to decode invalid JSON: #{some_string}")
       # end
       # ```
+      #
+      #: () -> singleton(StandardError)
       def parse_error
         ::JSON::ParserError
       end

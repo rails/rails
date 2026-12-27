@@ -128,11 +128,15 @@ module ActiveRecord
         end
 
         # Returns the current database name.
+        #
+        #: () -> String
         def current_database
           query_value("SELECT current_database()")
         end
 
         # Returns the current schema name.
+        #
+        #: () -> String?
         def current_schema
           query_value("SELECT current_schema")
         end
@@ -146,16 +150,22 @@ module ActiveRecord
         end
 
         # Returns the current database encoding format.
+        #
+        #: () -> String
         def encoding
           query_value("SELECT pg_encoding_to_char(encoding) FROM pg_database WHERE datname = current_database()")
         end
 
         # Returns the current database collation.
+        #
+        #: () -> String
         def collation
           query_value("SELECT datcollate FROM pg_database WHERE datname = current_database()")
         end
 
         # Returns the current database ctype.
+        #
+        #: () -> String
         def ctype
           query_value("SELECT datctype FROM pg_database WHERE datname = current_database()")
         end
@@ -191,6 +201,8 @@ module ActiveRecord
         end
 
         # Returns an array of schema names.
+        #
+        #: () -> Array[String]
         def schema_names
           query_values(<<~SQL)
             SELECT nspname
@@ -243,6 +255,8 @@ module ActiveRecord
         end
 
         # Returns the active schema search path.
+        #
+        #: () -> String
         def schema_search_path
           @schema_search_path ||=
             with_raw_connection { |conn| conn.parameter_status("search_path") } ||
@@ -250,6 +264,8 @@ module ActiveRecord
         end
 
         # Returns the current client message level.
+        #
+        #: () -> String
         def client_min_messages
           query_value("SHOW client_min_messages")
         end

@@ -121,3 +121,13 @@ You can now continue with the [Getting Started guide](getting_started.html) and
 begin building your Store application. You will be working within VS Code, which serves as
 your entry point to your application's dev container, where you can run code, run tests, and
 run your application.
+
+### Clearing the Application Cache
+
+When the application uses Bootsnap, the generated dev container mounts a volume at `tmp/cache`.
+Run `bin/rails tmp:clear` inside the dev container to clear that volume's cache files.
+
+Rails creates `tmp/cache` when it generates the dev container configuration. On a Linux
+host, create the directory with `mkdir -p tmp/cache` from the application's root before
+opening the dev container in a fresh checkout. Otherwise, Docker can create the mount
+point as root on the host.

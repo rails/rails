@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/array/wrap"
+
 module Arel # :nodoc: all
   module Visitors
     class UnsupportedVisitError < StandardError
@@ -227,12 +229,12 @@ module Arel # :nodoc: all
           window = Nodes::Window.new
           window.partitions = partitions
           window.orders = o.orders
-          core.projections << row_number_over(window, "__ar_row_number__")
+          core.projections << window.row_number("__ar_row_number__")
 
           unless o.orders.empty?
             window = Nodes::Window.new
             window.orders = o.orders
-            core.projections << row_number_over(window, "__ar_order__")
+            core.projections << window.row_number("__ar_order__")
           end
 
           inner = Nodes::SelectStatement.new
@@ -292,10 +294,6 @@ module Arel # :nodoc: all
 
           column = /\A(?:\w+\.)?(\w+)\z/
           (!a.include?(".") || !b.include?(".")) && a[column, 1] && a[column, 1] == b[column, 1]
-        end
-
-        def row_number_over(window, name)
-          Nodes::NamedFunction.new("ROW_NUMBER", []).over(window).as(name)
         end
 
         # Returns the expression and the quoted column name of each column the

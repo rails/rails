@@ -47,7 +47,7 @@ module ActiveRecord
       end
 
       def load_target
-        @association.load_target
+        @association.records
       end
 
       # Returns `true` if the association has been loaded, otherwise `false`.
@@ -533,6 +533,8 @@ module ActiveRecord
       #
       # Pet.find(1) # => Couldn't find Pet with id=1
       # ```
+      #
+      #: () -> Array[ActiveRecord::Base]?
       def destroy_all
         @association.destroy_all.tap { reset_scope }
       end

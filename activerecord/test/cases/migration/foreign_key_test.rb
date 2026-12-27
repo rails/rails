@@ -477,6 +477,28 @@ if ActiveRecord::Base.lease_connection.supports_foreign_keys?
           assert_equal [], @connection.foreign_keys("astronauts")
         end
 
+        def test_remove_foreign_key_by_name_that_needs_quoting
+          ["rocket-fk", "order"].each do |name|
+            @connection.add_foreign_key :astronauts, :rockets, name: name
+            assert_equal [name], @connection.foreign_keys("astronauts").map(&:name)
+
+            @connection.remove_foreign_key :astronauts, name: name
+            assert_empty @connection.foreign_keys("astronauts")
+          end
+        end
+
+        def test_remove_foreign_key_by_name_that_needs_quoting_in_bulk_change_table
+          @connection.add_foreign_key :astronauts, :rockets, name: "rocket-fk"
+
+          @connection.change_table :astronauts, bulk: true do |t|
+            t.remove_foreign_key name: "rocket-fk"
+            t.remove :favorite_rocket_id
+          end
+
+          assert_empty @connection.foreign_keys("astronauts")
+          assert_not @connection.column_exists?(:astronauts, :favorite_rocket_id)
+        end
+
         def test_remove_foreign_key_if_exists_and_custom_column
           @connection.add_column :astronauts, :myrocket_id, :bigint
           @connection.add_foreign_key :astronauts, :rockets

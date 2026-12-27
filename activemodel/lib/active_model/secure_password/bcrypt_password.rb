@@ -43,6 +43,8 @@ module ActiveModel
       end
 
       # Returns the algorithm name.
+      #
+      #: () -> Symbol
       def algorithm_name
         :bcrypt
       end

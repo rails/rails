@@ -424,7 +424,7 @@ module ActiveRecord
 
             nested_attributes_options = self.nested_attributes_options.dup
             nested_attributes_options[association_name.to_sym] = options
-            self.nested_attributes_options = nested_attributes_options
+            self.nested_attributes_options = ActiveSupport::Ractors.try_make_shareable(nested_attributes_options)
 
             type = (reflection.collection? ? :collection : :one_to_one)
             generate_association_writer(association_name, type)

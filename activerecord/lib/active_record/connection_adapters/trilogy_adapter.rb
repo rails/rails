@@ -73,6 +73,11 @@ module ActiveRecord
         end
 
         private
+          def mariadb_ssl_mode_args(ssl_mode)
+            ssl_mode = SSL_MODES.key(ssl_mode) || ssl_mode if ssl_mode.is_a?(Integer)
+            super
+          end
+
           def initialize_type_map(m)
             super
 

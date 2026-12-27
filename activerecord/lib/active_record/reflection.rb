@@ -189,6 +189,12 @@ module ActiveRecord
         false
       end
 
+      # Whether this reads one record of its owner's by a key of its own. One
+      # that reads through links does not: those links read it.
+      def reads_one_record?
+        has_one? && !through_reflection?
+      end
+
       def table_name
         klass.table_name
       end
@@ -236,14 +242,25 @@ module ActiveRecord
           klass_scope._where!(klass.send(:type_condition, table))
         end
 
-        route.each_match do |origin_column, destination_column|
-          destination_attribute = predicate_builder.predicate_attribute(table[destination_column])
-          origin_attribute = predicate_builder.predicate_attribute(foreign_table[origin_column])
-
-          klass_scope._where!(destination_attribute.eq(origin_attribute))
+        join_correlation(table, foreign_table, foreign_klass, predicate_builder).each do |predicate|
+          klass_scope._where!(predicate)
         end
 
         klass_scope
+      end
+
+      # The predicates that tie the rows to their owner's, which #join_scope
+      # ends with. A join of its own can read the owner's table; a subquery
+      # cannot, and leaves them to the join around it.
+      def join_correlation(table, foreign_table, foreign_klass, predicate_builder = nil) # :nodoc:
+        predicate_builder ||= klass.predicate_builder.with(TableMetadata.new(klass, table))
+
+        association_route_for_join(foreign_klass).each_match.map do |origin_column, destination_column|
+          destination_attribute = predicate_builder.predicate_attribute(table[destination_column])
+          origin_attribute = predicate_builder.predicate_attribute(foreign_table[origin_column])
+
+          destination_attribute.eq(origin_attribute)
+        end
       end
 
       # Re-applies the conditions tying the records to the owner (the key and
@@ -330,6 +347,11 @@ module ActiveRecord
           `config.active_record.association_scope_keeps_sti_type_condition = true`.
           To load records of other classes, use `class_name: "#{klass.base_class.name}"` instead.
         MSG
+      end
+
+      # Only a +PolymorphicReflection+, built for a +source_type:+, has a source
+      # type condition to keep.
+      def keep_source_type_condition(scope, table) # :nodoc:
       end
 
       def association_scope_cache(klass, routes, connection, &block)
@@ -460,9 +482,20 @@ module ActiveRecord
         options[:strict_loading]
       end
 
-      # Whether the scope's `limit` picks each owner's own records.
+      # Whether the scope's `limit` picks each owner's own records. The option
+      # says so for one association, the model's default for the ones it declares.
       def limits_per_record?
-        !!options[:limits_per_record]
+        !!options.fetch(:limits_per_record) { active_record.limits_per_record_by_default }
+      end
+
+      # Whether the scope picks the records this reads for each owner of its
+      # own, which a chain reading through it reaches no further than.
+      def limits_own_records?(klass = self.klass)
+        return false unless limits_per_record?
+        # One that takes the owner reads a different limit for each of them.
+        return false unless scope && scope.arity == 0
+
+        scope_for(klass.unscoped).has_limit_or_offset?
       end
 
       def strict_loading_violation_message(owner)
@@ -712,14 +745,19 @@ module ActiveRecord
 
         check_validity!
 
-        unless polymorphic?
+        # The primary keys are only memoized with the option. Without it, a join
+        # model may not even have one.
+        association_primary_key_definition if belongs_to? && options[:primary_key]
+
+        if polymorphic?
+          inverse_name
+        else
           klass
-          association_primary_key_definition if belongs_to?
           inverse_of
           inverse_which_updates_counter_cache
         end
 
-        active_record_primary_key_definition
+        active_record_primary_key_definition if options[:primary_key]
         association_foreign_key_definition
         counter_cache_column
         foreign_key_definition
@@ -1315,9 +1353,8 @@ module ActiveRecord
         check_validity!
         klass
         source_reflection_name
-        association_primary_key
+        association_primary_key if actual_source_reflection.options[:primary_key]
         foreign_key
-        active_record_primary_key
         association_foreign_key
         inverse_which_updates_counter_cache
         deprecated_nested_reflections
@@ -1629,7 +1666,7 @@ module ActiveRecord
 
     class PolymorphicReflection < AbstractReflection # :nodoc:
       delegate :klass, :scope, :options, :plural_name, :type, :name, :active_record, :scope_for,
-               :association_route, :association_route_for_join, to: :@reflection
+               :association_route, :association_route_for_join, :has_one?, to: :@reflection
 
       def initialize(reflection, previous_reflection)
         super()
@@ -1649,16 +1686,60 @@ module ActiveRecord
         @reflection.constraints + [source_type_scope]
       end
 
+      # Re-applies the source type condition on +table+ that the association
+      # scope removed or replaced, or warns that it does when
+      # +association_scope_keeps_source_type_condition+ is disabled. Narrowing
+      # it to, or widening it over, types whose records are in the same table
+      # (e.g. `rewhere(taggable_type: ["Post", "NamedPost"])`) is fine.
+      def keep_source_type_condition(scope, table) # :nodoc:
+        type_clause = source_type_clause(table)
+        removed_clause = type_clause - scope.where_clause
+        return if removed_clause.empty?
+
+        column = @previous_reflection.foreign_type
+        if types = scope.where_clause.to_h(table.name)[column]
+          return if Array(types).all? { |type| source_type?(type) }
+        end
+
+        if ActiveRecord.association_scope_keeps_source_type_condition
+          scope.where_clause += removed_clause
+          return
+        end
+
+        ActiveRecord.deprecator.warn(<<~MSG.squish)
+          An association scope removes or replaces the `source_type:` condition
+          on `#{table.name}.#{column}` of the
+          `#{@previous_reflection.active_record.name}##{@previous_reflection.name}`
+          association. This behavior is deprecated and in Rails 8.3 the
+          condition will always be applied. To opt in to the new behavior now,
+          set `config.active_record.association_scope_keeps_source_type_condition = true`.
+          To load records of other types, declare one association per
+          `source_type:`.
+        MSG
+      end
+
       private
         def source_type_scope
           type = @previous_reflection.foreign_type
           source_type = @previous_reflection.options[:source_type]
           lambda { |object| where(type => source_type) }
         end
+
+        def source_type_clause(table)
+          build_scope(table).instance_exec(nil, &source_type_scope).where_clause
+        end
+
+        # Records of a type in the same table are still correctly classed.
+        def source_type?(type)
+          source_klass = @previous_reflection.klass
+          source_klass.polymorphic_class_for(type).table_name == source_klass.table_name
+        rescue NameError
+          false
+        end
     end
 
     class RuntimeReflection < AbstractReflection # :nodoc:
-      delegate :scope, :type, :constraints, :name, :active_record, to: :@reflection
+      delegate :scope, :type, :constraints, :name, :active_record, :source_reflection, to: :@reflection
 
       def initialize(reflection, association, route)
         super()

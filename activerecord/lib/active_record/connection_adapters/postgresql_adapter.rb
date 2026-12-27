@@ -579,6 +579,8 @@ module ActiveRecord
 
       # Disconnects from the database if already connected. Otherwise, this
       # method does nothing.
+      #
+      #: () -> void
       def disconnect!
         @lock.synchronize do
           super
@@ -651,6 +653,11 @@ module ActiveRecord
 
       #: () -> bool
       def supports_common_table_expressions?
+        true
+      end
+
+      #: () -> bool
+      def supports_window_functions?
         true
       end
 
@@ -770,6 +777,8 @@ module ActiveRecord
       end
 
       # Returns a list of defined enum types, and their values.
+      #
+      #: () -> Array[[String, Array[String]]]
       def enum_types
         query = <<~SQL
           SELECT
@@ -870,6 +879,8 @@ module ActiveRecord
       end
 
       # Returns the configured maximum supported identifier length supported by PostgreSQL
+      #
+      #: () -> Integer
       def max_identifier_length
         @max_identifier_length ||= query_value("SHOW max_identifier_length").to_i
       end
@@ -901,25 +912,6 @@ module ActiveRecord
 
       def default_index_type?(index) # :nodoc:
         index.using == :btree || super
-      end
-
-      def build_insert_sql(insert) # :nodoc:
-        sql = +"INSERT #{insert.into} #{insert.values_list}"
-
-        if insert.skip_duplicates?
-          sql << " ON CONFLICT #{insert.conflict_target} DO NOTHING"
-        elsif insert.update_duplicates?
-          sql << " ON CONFLICT #{insert.conflict_target} DO UPDATE SET "
-          if insert.raw_update_sql?
-            sql << insert.raw_update_sql
-          else
-            sql << insert.touch_model_timestamps_unless { |column| "#{insert.model.quoted_table_name}.#{column} IS NOT DISTINCT FROM excluded.#{column}" }
-            sql << insert.updatable_columns.map { |column| "#{column}=excluded.#{column}" }.join(",")
-          end
-        end
-
-        sql << " RETURNING #{insert.returning}" if insert.returning
-        sql
       end
 
       def check_version # :nodoc:

@@ -13,6 +13,31 @@ module ActiveRecord
         validate :cant_modify_encrypted_attributes_when_frozen, if: -> { has_encrypted_attributes? && ActiveRecord::Encryption.context.frozen_encryption? }
       end
 
+      # Builds the type of an encrypted attribute. It's an object rather than a block, so that it can be shared between
+      # Ractors. Freezing it on the main Ractor builds the scheme, because the digests that derive its keys can't be
+      # used on other Ractors.
+      class EncryptionDecorator # :nodoc:
+        def initialize(model, scheme_options)
+          @model = model
+          @scheme_options = scheme_options
+          @scheme = nil
+        end
+
+        def call(name, cast_type)
+          @model.encrypted_type_for(name, cast_type, @scheme || build_scheme)
+        end
+
+        def freeze
+          @scheme ||= build_scheme unless frozen?
+          super
+        end
+
+        private
+          def build_scheme
+            @model.send(:scheme_for, **@scheme_options)
+          end
+      end
+
       class_methods do
         # Encrypts the `name` attribute.
         #
@@ -47,8 +72,6 @@ module ActiveRecord
         #   the attribute. Each entry of the list can contain the properties supported by #encrypts. Also, when deterministic
         #   encryption is used, they will be used to generate additional ciphertexts to check in the queries.
         def encrypts(*names, key_provider: nil, key: nil, deterministic: false, support_unencrypted_data: nil, downcase: false, ignore_case: false, previous: [], compress: true, compressor: nil, **context_properties)
-          self.encrypted_attributes ||= Set.new # not using :default because the instance would be shared across classes
-
           names.each do |name|
             encrypt_attribute name, key_provider: key_provider, key: key, deterministic: deterministic, support_unencrypted_data: support_unencrypted_data, downcase: downcase, ignore_case: ignore_case, previous: previous, compress: compress, compressor: compressor, **context_properties
           end
@@ -63,9 +86,16 @@ module ActiveRecord
         end
 
         # Returns the list of deterministic encryptable attributes in the model class.
+        #
+        #: () -> Array[Symbol]?
         def deterministic_encrypted_attributes
-          @deterministic_encrypted_attributes ||= encrypted_attributes&.find_all do |attribute_name|
-            type_for_attribute(attribute_name).deterministic?
+          return unless encrypted_attributes
+
+          @deterministic_encrypted_attributes || begin
+            computed = ActiveSupport::Ractors.make_shareable(
+              encrypted_attributes.find_all { |attribute_name| type_for_attribute(attribute_name).deterministic? }
+            )
+            ActiveSupport::Ractors.on_main(self) { @deterministic_encrypted_attributes = computed }
           end
         end
 
@@ -73,6 +103,18 @@ module ActiveRecord
         def source_attribute_from_preserved_attribute(attribute_name)
           attribute_name.to_s.sub(ORIGINAL_ATTRIBUTE_PREFIX, "") if attribute_name.start_with?(ORIGINAL_ATTRIBUTE_PREFIX)
         end
+
+        def encrypted_type_for(name, cast_type, scheme) # :nodoc:
+          ActiveSupport::Ractors.try_make_shareable(
+            ActiveRecord::Encryption::EncryptedAttributeType.new(scheme: scheme, cast_type: cast_type, default: columns_hash[name.to_s]&.default)
+          )
+        end
+
+        protected
+          def reload_schema_from_cache(*)
+            @deterministic_encrypted_attributes = nil
+            super
+          end
 
         private
           def reject_encrypted_accessors(attributes)
@@ -102,18 +144,16 @@ module ActiveRecord
           end
 
           def encrypt_attribute(name, key_provider: nil, key: nil, deterministic: false, support_unencrypted_data: nil, downcase: false, ignore_case: false, previous: [], compress: true, compressor: nil, **context_properties)
-            # Assign a new set, so that a subclass doesn't add to the set of its parent
-            self.encrypted_attributes += [name.to_sym]
+            ActiveSupport::ClassAttribute.update(self, :encrypted_attributes) do |attributes|
+              ActiveSupport::Ractors.make_shareable((attributes || Set.new) | [name.to_sym])
+            end
 
             # Encryption stays the outermost decoration, so that an enum, serializer or normalizer declared after
             # +encrypts+ still transforms the value before it's encrypted. An attribute encrypted again keeps
             # encrypting with each scheme in order.
-            decorate_attributes([name], outermost: true) do |name, cast_type|
-              scheme = scheme_for key_provider: key_provider, key: key, deterministic: deterministic, support_unencrypted_data: support_unencrypted_data, \
-                downcase: downcase, ignore_case: ignore_case, previous: previous, compress: compress, compressor: compressor, **context_properties
-
-              ActiveRecord::Encryption::EncryptedAttributeType.new(scheme: scheme, cast_type: cast_type, default: columns_hash[name.to_s]&.default)
-            end
+            scheme_options = { key_provider: key_provider, key: key, deterministic: deterministic, support_unencrypted_data: support_unencrypted_data,
+              downcase: downcase, ignore_case: ignore_case, previous: previous, compress: compress, compressor: compressor, **context_properties }
+            decorate_attributes([name], EncryptionDecorator.new(self, scheme_options), outermost: true)
 
             preserve_original_encrypted(name) if ignore_case
             ActiveRecord::Encryption.encrypted_attribute_was_declared(self, name)
@@ -132,18 +172,22 @@ module ActiveRecord
 
           def override_accessors_to_preserve_original(name, original_attribute_name)
             include(Module.new do
-              define_method name do
-                if ((value = super()) && encrypted_attribute?(name)) || !ActiveRecord::Encryption.config.support_unencrypted_data
-                  send(original_attribute_name)
+              define_method name, &ActiveSupport::Ractors.shareable_proc {
+                value = super()
+                if value && (encrypted_attribute?(name) || !ActiveRecord::Encryption.config.support_unencrypted_data)
+                  original = send(original_attribute_name)
+                  # Writes that skip this setter (update_column, insert_all, ...) leave the original stale or missing.
+                  # The original is stored as assigned, so cast it to apply any normalization before comparing.
+                  type_for_attribute(name).cast(original)&.downcase == value.downcase ? original : value
                 else
                   value
                 end
-              end
+              }
 
-              define_method "#{name}=" do |value|
+              define_method "#{name}=", &ActiveSupport::Ractors.shareable_proc { |value|
                 self.send "#{original_attribute_name}=", value
                 super(value)
-              end
+              }
             end)
           end
 

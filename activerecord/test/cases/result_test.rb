@@ -261,6 +261,34 @@ module ActiveRecord
       assert_equal rows.sort, result.rows.sort
     end
 
+    test "extract_columns returns the result without the columns, and their values by row" do
+      rest, values = result.extract_columns(["col_2"])
+
+      assert_equal ["col_1"], rest.columns
+      assert_equal [["row 1 col 1"], ["row 2 col 1"], ["row 3 col 1"]], rest.rows
+      assert_equal [["row 1 col 2"], ["row 2 col 2"], ["row 3 col 2"]], values
+    end
+
+    test "extract_columns reads the values in the order it is given" do
+      result = Result.new(["col_1", "col_2", "col_3"], [[1, 2, 3], [4, 5, 6]])
+
+      rest, values = result.extract_columns(["col_3", "col_2"])
+      assert_equal ["col_1"], rest.columns
+      assert_equal [[1], [4]], rest.rows
+      assert_equal [[3, 2], [6, 5]], values
+
+      assert_equal [[2, 3], [5, 6]], result.extract_columns(["col_2", "col_3"]).last
+      assert_equal [[2], [5]], result.extract_columns(["col_2"]).last
+    end
+
+    test "extract_columns keeps the types of the columns it leaves" do
+      types = [Type::Integer.new, Type::Float.new]
+      rest, _ = Result.new(["col_1", "col_2"], [[1, 2.2]], types).extract_columns(["col_1"])
+
+      assert_equal ["col_2"], rest.columns
+      assert_equal types.last, rest.column_types["col_2"]
+    end
+
 private
   def unordered_arel
     Arel::SelectManager.new(Arel::Table.new(name: :posts)).project(Arel.star)

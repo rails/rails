@@ -236,6 +236,8 @@ module ActionCable
         end
 
         # Unsubscribe the subscription under test.
+        #
+        #: () -> void
         def unsubscribe
           check_subscribed!
           subscription.unsubscribe_from_channel
@@ -285,6 +287,8 @@ module ActionCable
         end
 
         # Returns messages transmitted into channel
+        #
+        #: () -> Array[top]
         def transmissions
           # Return only directly sent message (via #transmit)
           socket.transmissions.filter_map { |data| data["message"] }
@@ -310,6 +314,7 @@ module ActionCable
         #       assert_no_streams
         #     end
         #
+        #: () -> void
         def assert_no_streams
           check_subscribed!
           assert subscription.stream_names.empty?, "No streams started was expected, but #{subscription.stream_names.count} found"

@@ -59,6 +59,14 @@ module ActiveRecord
         assert_nil AbstractAdapter.find_cmd(%w[first])
       end
 
+      def test_takes_the_arguments_from_a_block_called_with_the_command_found
+        put_on_path("second")
+
+        executed = find_cmd_and_exec(%w[first second]) { |command| ["--for=#{command}"] }
+
+        assert_equal [client_path("second"), "--for=#{client_path("second")}"], executed
+      end
+
       private
         def find_cmd_and_exec(...)
           executed = nil

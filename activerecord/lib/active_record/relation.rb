@@ -349,6 +349,8 @@ module ActiveRecord
     end
 
     # Converts relation objects to Array.
+    #
+    #: () -> Array[ActiveRecord::Base]
     def to_ary
       records.dup
     end
@@ -365,6 +367,8 @@ module ActiveRecord
     end
 
     # Returns size of the records.
+    #
+    #: () -> (Integer | Hash[top, Integer])
     def size
       if loaded?
         records.length
@@ -1056,6 +1060,8 @@ module ActiveRecord
     # ==== Examples
     #
     #   Person.where(age: 0..18).destroy_all
+    #
+    #: () -> Array[ActiveRecord::Base]
     def destroy_all
       records.each(&:destroy).tap { reset }
     end
@@ -1078,6 +1084,8 @@ module ActiveRecord
     #
     #   Post.distinct.delete_all
     #   # => ActiveRecord::ActiveRecordError: delete_all doesn't support distinct
+    #
+    #: () -> Integer
     def delete_all
       return 0 if @none
 
@@ -1198,6 +1206,8 @@ module ActiveRecord
     # it by prefixing the log line with <tt>ASYNC</tt>:
     #
     #   ASYNC Post Load (0.0ms) (db time 2ms)  SELECT "posts".* FROM "posts" LIMIT 100
+    #
+    #: () -> self
     def load_async
       with_connection do |c|
         return load if !c.async_enabled?
@@ -1233,6 +1243,18 @@ module ActiveRecord
     #: () -> bool
     def scheduled?
       !!@future_result
+    end
+
+    # Read these columns off each row into #extracted_values rather than into
+    # the records. Only where rows and records pair up, so not an eager load.
+    def extract_columns!(names) # :nodoc:
+      @_extract_columns = names
+      self
+    end
+
+    # The extracted columns' values, by row, in the order #records came back.
+    def extracted_values # :nodoc:
+      @_extracted_values if defined?(@_extracted_values)
     end
 
     # Causes the records to be loaded from the database if they have not
@@ -1277,6 +1299,8 @@ module ActiveRecord
     #
     #   User.where(name: 'Oscar').to_sql
     #   # SELECT "users".* FROM "users"  WHERE "users"."name" = 'Oscar'
+    #
+    #: () -> String
     def to_sql
       @to_sql ||= if eager_loading?
         apply_join_dependency do |relation, join_dependency|
@@ -1557,6 +1581,9 @@ module ActiveRecord
           records = @_join_dependency.instantiate(rows, strict_loading_value, &block).freeze
           @_join_dependency = nil
           records
+        elsif defined?(@_extract_columns)
+          rows, @_extracted_values = rows.extract_columns(@_extract_columns)
+          model._load_from_sql(rows, &block).freeze
         else
           model._load_from_sql(rows, &block).freeze
         end

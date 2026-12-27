@@ -30,11 +30,15 @@ module ActiveStorage
     # Returns all the associated attachment records.
     #
     # All methods called on this proxy object that aren't listed here will automatically be delegated to `attachments`.
+    #
+    #: () -> (Array[ActiveStorage::Attachment] | ActiveRecord::Relation)
     def attachments
       change.present? ? change.attachments : record.public_send("#{name}_attachments")
     end
 
     # Returns all attached blobs.
+    #
+    #: () -> (Array[ActiveStorage::Blob] | ActiveRecord::Relation)
     def blobs
       change.present? ? change.blobs : record.public_send("#{name}_blobs")
     end

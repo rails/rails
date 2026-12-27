@@ -220,6 +220,20 @@ class Author < ActiveRecord::Base
 
   has_many :general_categorizations, -> { joins(:category).where("categories.name": "General") }, class_name: "Categorization"
   has_many :general_posts, through: :general_categorizations, source: :post
+  has_many :general_categories, through: :general_categorizations, source: :category
+
+  has_many :hash_categorizations, -> { joins(category: :categorizations).where("categories.name": "General") }, class_name: "Categorization"
+  has_many :hash_categories, through: :hash_categorizations, source: :category
+
+  has_many :nested_hash_categorizations, -> { joins(category: :posts).where("posts.title": "Welcome to the weblog") }, class_name: "Categorization"
+  has_many :nested_hash_categories, through: :nested_hash_categorizations, source: :category
+
+  has_many :typed_categorizations, -> { joins(:category).where.not("categories.type": nil) }, class_name: "Categorization"
+  has_many :general_typed_categories, -> { where(name: "General") }, through: :typed_categorizations, source: :category
+  has_many :special_typed_categories, through: :typed_categorizations, source: :category, class_name: "SpecialCategory"
+
+  has_many :posted_categorizations, -> { joins(:category, :post).where("posts.title": "Welcome to the weblog") }, class_name: "Categorization"
+  has_many :posted_categories, through: :posted_categorizations, source: :category
 
   has_many :special_categories_with_conditions, -> { where(categorizations: { special: true }) }, through: :categorizations, source: :category
   has_many :nonspecial_categories_with_conditions, -> { where(categorizations: { special: false }) }, through: :categorizations, source: :category

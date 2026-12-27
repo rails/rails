@@ -346,6 +346,8 @@ module ActiveSupport
       end
 
       # Get info from redis servers.
+      #
+      #: () -> (String | Array[String])
       def stats
         infos = []
         with_connection_for_each_node { |c| infos << c.call("info") }

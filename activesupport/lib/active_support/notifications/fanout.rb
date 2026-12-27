@@ -434,6 +434,8 @@ module ActiveSupport
       end
 
       # This is a sync queue, so there is no waiting.
+      #
+      #: () -> void
       def wait
       end
 

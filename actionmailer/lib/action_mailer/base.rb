@@ -777,6 +777,7 @@ module ActionMailer
     #  # or by index
     #  mail.attachments[0]                # => Mail::Part (first attachment)
     #
+    #: () -> (Mail::AttachmentsList | ActionMailer::Base::LateAttachmentsProxy)
     def attachments
       if @_mail_was_called
         LateAttachmentsProxy.new(@_message.attachments)

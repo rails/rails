@@ -264,6 +264,8 @@ end
 
 class Hash
   # Hash#reject has its own definition, so this needs one too.
+  #
+  #: () -> Hash[K, V]
   def compact_blank # :nodoc:
     reject { |_k, v| v.blank? }
   end
@@ -276,6 +278,8 @@ class Hash
   # h.compact_blank!
   # # => { b: 1, f: true }
   # ```
+  #
+  #: () -> self
   def compact_blank!
     # use delete_if rather than reject! because it always returns self even if nothing changed
     delete_if { |_k, v| v.blank? }
@@ -308,6 +312,8 @@ class Array # :nodoc:
   # a.compact_blank!
   # # =>  [1, 2, true]
   # ```
+  #
+  #: () -> self
   def compact_blank!
     # use delete_if rather than reject! because it always returns self even if nothing changed
     delete_if(&:blank?)

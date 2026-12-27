@@ -89,6 +89,8 @@ module ActiveRecord
     # Product.cache_versioning = false
     # Product.find(5).cache_key  # => "products/5-20071224150000" (updated_at available)
     # ```
+    #
+    #: () -> String
     def cache_key
       if new_record?
         "#{model_name.cache_key}/new"
@@ -114,6 +116,8 @@ module ActiveRecord
     #
     # Note, this method will return nil if ActiveRecord::Base.cache_versioning is set to
     # `false`.
+    #
+    #: () -> String?
     def cache_version
       return unless cache_versioning
 

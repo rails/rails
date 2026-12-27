@@ -107,6 +107,21 @@
 # Rails.application.config.active_record.association_scope_keeps_sti_type_condition = true
 
 ###
+# Always apply the condition on the type of the polymorphic source of a `has_many :through`
+# that `source_type:` adds, even when the association scope removes or replaces it, e.g. with
+# `unscope` or `rewhere`.
+#
+# Example:
+#   has_many :posts, -> { unscope(where: "taggings.taggable_type") },
+#     through: :taggings, source: :taggable, source_type: "Post"
+#
+#   tag.posts # => SELECT "posts".* FROM "posts" INNER JOIN "taggings" ON "posts"."id" = "taggings"."taggable_id" WHERE "taggings"."tag_id" = ? AND "taggings"."taggable_type" = 'Post'
+#
+# When false, the association scope can remove it, which is deprecated.
+#++
+# Rails.application.config.active_record.association_scope_keeps_source_type_condition = true
+
+###
 # Store the names of the values of an enum declared with an Array on a string, text
 # or database enum column, instead of their positions. Update the existing rows first.
 #

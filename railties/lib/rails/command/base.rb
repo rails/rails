@@ -50,6 +50,8 @@ module Rails
 
         # Convenience method to hide this command from the available ones when
         # running rails command.
+        #
+        #: () -> void
         def hide_command!
           Rails::Command.hidden_commands << self
         end
@@ -103,6 +105,8 @@ module Rails
         # ```
         # Rails::Command::TestCommand.base_name # => 'rails'
         # ```
+        #
+        #: () -> String?
         def base_name
           @base_name ||= if base = name.to_s.split("::").first
             base.underscore
@@ -114,6 +118,8 @@ module Rails
         # ```
         # Rails::Command::TestCommand.command_name # => 'test'
         # ```
+        #
+        #: () -> String?
         def command_name
           @command_name ||= if command = name.to_s.split("::").last
             command.chomp!("Command")
@@ -128,6 +134,8 @@ module Rails
         end
 
         # Path to lookup a USAGE description in a file.
+        #
+        #: () -> String?
         def usage_path
           @usage_path = resolve_path("USAGE") unless defined?(@usage_path)
           @usage_path
@@ -138,6 +146,8 @@ module Rails
         #
         # For a Rails::Command::TestCommand placed in `rails/command/test_command.rb`
         # would return `rails/test`.
+        #
+        #: () -> String?
         def default_command_root
           @default_command_root = resolve_path(".") unless defined?(@default_command_root)
           @default_command_root

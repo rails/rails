@@ -47,6 +47,8 @@ module ActiveJob
     #
     # puts MyJob.new(*args).perform_now # => "Hello World!"
     # ```
+    #
+    #: () -> top
     def perform_now
       ActiveSupport::ExecutionContext.set(job: self) do
         # Guard against jobs that were persisted before we started counting executions by zeroing out nil counters
