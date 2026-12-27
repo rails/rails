@@ -68,8 +68,11 @@ module ActiveRecord
             end
 
             # A `has_one` reads one of the records its scope orders, which the
-            # subquery picks with a `LIMIT` of its own.
-            scope.limit!(1) if partition && !scope.limit_value && !scope.offset_value
+            # subquery picks with a `LIMIT` of its own. An `offset` without a
+            # `limit` still has to keep one row, or the join can take another.
+            if partition && !scope.limit_value && (reflection.reads_one_record? || !scope.offset_value)
+              scope.limit!(1)
+            end
 
             # A link of the chain reads one record of its owner's, which the
             # join cannot say: a query of its own matches the one it reads.
