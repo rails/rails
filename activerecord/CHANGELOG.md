@@ -1,3 +1,17 @@
+*   Dump a nested indifferent Hash in a YAML column too.
+
+    Safe YAML refuses to dump an `ActiveSupport::HashWithIndifferentAccess`, so
+    one handed to a `serialize` column is converted to a regular Hash first.
+    Only the top one was, and `accepts_nested_attributes_for` and strong
+    parameters both hand over a Hash that holds more of them:
+
+    ```ruby
+    record.settings = { "nested" => params.permit(:x).to_h }
+    record.save! # previously raised Psych::DisallowedClass
+    ```
+
+    *Ryuta Kamizono*
+
 *   Use `bigint` for generated references when `primary_key_type` is `bigserial`.
 
     The generators used `bigserial` for references too. On PostgreSQL, such a
