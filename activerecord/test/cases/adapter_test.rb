@@ -1916,6 +1916,28 @@ module ActiveRecord
         connection&.disconnect!
       end
 
+      test "a nested transaction uses the adapter's create_savepoint" do
+        connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
+        connection.singleton_class.define_method(:create_savepoint) do |name = current_savepoint_name|
+          query_command("SAVEPOINT #{name} /* overridden */", "TRANSACTION")
+        end
+        statements = capture_transaction_statements(connection)
+
+        connection.transaction(joinable: false) do
+          connection.transaction(requires_new: true) do
+            connection.execute("SELECT 1")
+          end
+        end
+
+        assert_match(/\ABEGIN/i, statements[0])
+        assert_equal ["SAVEPOINT active_record_1 /* overridden */", "RELEASE SAVEPOINT active_record_1"], statements[1, 2]
+        assert_match(/\ACOMMIT/i, statements[3])
+        assert_equal 4, statements.size
+      ensure
+        ActiveSupport::Notifications.unsubscribe(@subscriber) if @subscriber
+        connection&.disconnect!
+      end
+
       test "a block that rescued a failed reconnect releases its savepoint on a connection that has it" do
         connection = without_ractor_proxy { ActiveRecord::Base.connection_pool }.send(:new_connection)
         statements = nil
