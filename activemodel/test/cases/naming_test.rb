@@ -225,6 +225,8 @@ class NamingUsingRelativeModelNameTest < ActiveModel::TestCase
   # - https://github.com/fxn/zeitwerk/pull/344
   if RUBY_VERSION >= "4.1"
     def test_accessible_from_a_ractor
+      force_skip "https://github.com/ruby-i18n/i18n/pull/741"
+
       fake_model = Class.new do
         extend ActiveModel::Translation
 
