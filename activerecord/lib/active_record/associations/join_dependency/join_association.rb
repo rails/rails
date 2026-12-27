@@ -54,7 +54,8 @@ module ActiveRecord
               raise ArgumentError, "Cannot join or eager load the association '#{reflection.name}', its scope uses distinct_on. Use preload instead."
             end
 
-            partition = partition_join(scope, alias_tracker)
+            applies = applies_limits?(reflection, index, chain.length)
+            partition = partition_join(scope, alias_tracker, applies, own: index.zero?)
 
             # A subquery's own `FROM` hides the table outside it, so the scope
             # reads its table unaliased there, the way its own SQL names it,
@@ -69,6 +70,10 @@ module ActiveRecord
             # A `has_one` reads one of the records its scope orders, which the
             # subquery picks with a `LIMIT` of its own.
             scope.limit!(1) if partition && !scope.limit_value && !scope.offset_value
+
+            # A link of the chain reads one record of its owner's, which the
+            # join cannot say: a query of its own matches the one it reads.
+            match_one_record(scope, reflection, table, foreign_table, foreign_klass) if index > 0 && !partition
 
             unless scope.references_values.empty?
               associations = scope.eager_load_values | scope.includes_values
@@ -123,7 +128,7 @@ module ActiveRecord
               # A subquery of its own cannot read the owner's table, so the
               # predicates that tie the rows to it go in the `ON` clause, where
               # the table goes by the name the join gives it rather than its own.
-              if chain.length > 1
+              if index.zero? && chain.length > 1
                 # The chain's last link ties it to the owner: that tie numbers
                 # the rows, and the scope's own tie takes the `ON` it leaves.
                 within = reflection.join_correlation(scope_table, foreign_table, foreign_klass) if chain.length == 2
@@ -273,19 +278,20 @@ module ActiveRecord
           # be put in whole. Without one, a window function can number each
           # owner's rows for the join to pick from. Without either the join
           # drops its `LIMIT` as before.
-          def partition_join(scope, alias_tracker)
-            return unless reflection.limits_per_record?
-            return unless scope.limit_value || scope.offset_value || picks_one_record?(scope)
+          def partition_join(scope, alias_tracker, applies, own:)
+            return unless scope.has_limit_or_offset? || (own && picks_one_record?(reflection, scope))
 
             # A query of ours that opted out: the limit is applied where the
             # records it picks for are loaded.
             return unless alias_tracker.limits_per_record?
 
-            # A `limit` of a link of the chain, or of its source, is merged
-            # in here, but loading the association leaves it behind too.
-            if reflection.through_reflection? && !own_limits?
-              association = "#{reflection.active_record.name}##{reflection.name}"
-              Associations.warn_scope_limits_ignored("the limit of #{association} is on a link of its chain")
+            # A `limit` of a link of the chain, or of its source, is merged in
+            # here, but loading the association leaves what is left behind too.
+            unless applies
+              if reflection.limits_per_record?
+                association = "#{reflection.active_record.name}##{reflection.name}"
+                Associations.warn_scope_limits_ignored("the limit of #{association} is on a link of its chain")
+              end
               return
             end
 
@@ -298,9 +304,45 @@ module ActiveRecord
             nil
           end
 
+          # Whether the limit merged in here is applied: the association's own,
+          # or that of the chain's last link, which picks the records in between
+          # for the owners. A link further in picks them for a record in between.
+          def applies_limits?(link, index, length)
+            if index.zero?
+              reflection.limits_per_record? && (!reflection.through_reflection? || own_limits?)
+            else
+              index == length - 1 && link.limits_own_records?
+            end
+          end
+
+          # The record a `has_one` link reads, matched by a query of its own:
+          # the join around it stands for every record its owner has.
+          def match_one_record(scope, reflection, table, foreign_table, foreign_klass)
+            key = reflection.klass.primary_key
+            return unless String === key
+
+            inner_table = reflection.klass.arel_table.alias("#{table.name}_one")
+            inner = reflection.join_scope(inner_table, foreign_table, foreign_klass)
+            return unless picks_one_record?(reflection, inner)
+
+            # The owner's table is out of reach where this goes in a subquery
+            # of its own, so the keys it is read by are taken off the row.
+            tie = reflection.join_correlation(inner_table, foreign_table, foreign_klass)
+            inner.where_clause -= Relation::WhereClause.new(tie)
+            reflection.association_route_for_join(foreign_klass).each_match do |_origin_column, destination_column|
+              inner.where!(inner_table[destination_column].eq(table[destination_column]))
+            end
+
+            # MySQL takes no `LIMIT` in an `IN` subquery, where one row is
+            # read: the key is matched to it as the one value it is.
+            inner = inner.reselect(inner_table[key]).limit(1)
+            scope.where!(table[key].eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
+          end
+
           # A `belongs_to` matches a key, so an order picks nothing there.
-          def picks_one_record?(scope)
-            reflection.has_one? && !reflection.through_reflection? && scope.order_values.any?
+          def picks_one_record?(reflection, scope)
+            reflection.limits_per_record? && reflection.reads_one_record? &&
+              !scope.effective_order_values.empty?
           end
 
           # Numbering takes a window function, and a join reads every column of
@@ -337,6 +379,8 @@ module ActiveRecord
             scope.where_clause -= Relation::WhereClause.new(tie)
             scope.where_clause += Relation::WhereClause.new(within) if within
 
+            match_one_record(scope, reflection, table, owner_table, owner_klass)
+
             join = joins.find { |node| node.left.equal?(table) }
             join.right.expr = scope.arel.constraints.first || Arel::Nodes::True.new
             tie
@@ -357,7 +401,7 @@ module ActiveRecord
             return @own_limits if defined?(@own_limits)
 
             scope = reflection.scope && reflection.scope_for(base_klass.unscoped)
-            @own_limits = !!(scope && (scope.limit_value || scope.offset_value))
+            @own_limits = scope&.has_limit_or_offset?
           end
 
           def append_constraints(join, constraints)

@@ -652,6 +652,10 @@ Supply an array to namespace stream names:
 stream_for [:room, @room]
 ```
 
+A subscription can stream from several names. Streaming more than once from the
+same name is deprecated and will raise an error in Rails 8.3. To replace a
+stream, stop it first with `stop_stream_from` or `stop_stream_for`.
+
 [`stream_from`]:
   https://api.rubyonrails.org/classes/ActionCable/Channel/Streams.html#method-i-stream_from
 [`stream_for`]:

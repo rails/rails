@@ -7,7 +7,7 @@ module ActiveRecord
     class Preloader
       class Association # :nodoc:
         class LoaderQuery
-          attr_reader :scope, :destination_key_name, :limits_per_record, :owner_chain
+          attr_reader :scope, :destination_key_name, :limits_per_record, :owner_chain, :picks_one_record
 
           # The key of each record, under the record, where the scope's
           # `select` left it out and the query read it beside them.
@@ -15,22 +15,24 @@ module ActiveRecord
 
           # `nil` where nothing asked for the limit to be applied per record,
           # `false` where something did but these keys are a chain's middle ones.
-          def initialize(scope, destination_key_name, limits_per_record = nil, owner_chain = nil)
+          def initialize(scope, destination_key_name, limits_per_record = nil, owner_chain = nil, picks_one_record = false)
             @scope = scope
             @destination_key_name = destination_key_name
             @key_columns = []
             @extracted_keys = nil
             # A scope with no limit runs the same either way, so this must not
             # keep two such queries from being run as one.
-            if scope.limit_value || scope.offset_value
+            if scope.has_limit_or_offset? || picks_one_record
               @limits_per_record = limits_per_record
               @owner_chain = owner_chain
+              @picks_one_record = picks_one_record
             end
           end
 
           def eql?(other)
             destination_key_name == other.destination_key_name &&
               limits_per_record == other.limits_per_record &&
+              picks_one_record == other.picks_one_record &&
               # Correlated to owners of its own, which another query's are not.
               owner_chain.equal?(other.owner_chain) &&
               # Not one of the scope's values, though the SQL depends on it.
@@ -41,7 +43,7 @@ module ActiveRecord
           end
 
           def hash
-            [destination_key_name, limits_per_record, owner_chain, scope.skip_limits_per_record_value,
+            [destination_key_name, limits_per_record, picks_one_record, owner_chain, scope.skip_limits_per_record_value,
              scope.model.table_name, scope.model.connection_specification_name, scope.values_for_queries].hash
           end
 
@@ -148,6 +150,10 @@ module ActiveRecord
                 next partition_by_lateral(connection, relation, keys) unless reason
                 next partition_by_row_number(relation) if row_number_partition?(connection, relation)
 
+                # Nothing the scope asked for is left out here: the records are
+                # read as they were, and the first of each owner's is kept.
+                next relation if picks_one_record
+
                 Associations.warn_scope_limits_ignored(reason)
                 relation
               end
@@ -246,6 +252,10 @@ module ActiveRecord
                 inner = scope.where(correlations.inject(:and))
               end
 
+              # A `has_one` reads one of the records its scope orders, which the
+              # subquery picks with a `LIMIT` of its own.
+              inner.limit!(1) if picks_one_record
+
               join = Arel::Nodes::CrossJoin.new(
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(inner.arel.ast), table.name)
               )
@@ -314,8 +324,11 @@ module ActiveRecord
               from = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), table.name)
               outer = Relation.create(model).from(from).select(table[Arel.star])
               offset = relation.offset_value
+              # A `has_one` reads one of the records its scope orders, which the
+              # numbered rows are picked by, as a `LIMIT` of one would be.
+              limit = relation.limit_value || (1 if picks_one_record)
               outer = outer.where(number.gt(offset)) if offset
-              outer = outer.where(number.lteq(offset.to_i + relation.limit_value)) if relation.limit_value
+              outer = outer.where(number.lteq(offset.to_i + limit)) if limit
 
               # The number says which rows to keep, not what the records are.
               carry_over(outer, relation).extract_columns!(extracted << number.name)
@@ -690,11 +703,19 @@ module ActiveRecord
         end
 
         def loader_query
-          LoaderQuery.new(scope, destination_key_name, limits_per_record, @owner_chain)
+          LoaderQuery.new(scope, destination_key_name, limits_per_record, @owner_chain, picks_one_record?)
         end
 
         def limits_per_record
           !@through_middle_records if @limits_per_record
+        end
+
+        # A `has_one` keeps the first of the records its scope orders, which the
+        # query can read one of for each owner rather than every one of them.
+        def picks_one_record?
+          reflection.reads_one_record? && !!limits_per_record &&
+            !scope.effective_order_values.empty? && !scope.limit_value && !scope.offset_value &&
+            !scope.skip_limits_per_record_value
         end
 
         def owners_by_key
@@ -722,6 +743,16 @@ module ActiveRecord
 
           # They came back under the owners' limit, which is not what this
           # association means on a record in between, so leave none to reuse.
+          @associate = false
+        end
+
+        # A `has_one` link leaves one record in between for each owner, so the
+        # keys of those records apply the limit per owner as they are.
+        def limits_per_record!
+          @limits_per_record = true
+
+          # They came back under the limit of the association reading through
+          # them, which is not what this one means on a record in between.
           @associate = false
         end
 

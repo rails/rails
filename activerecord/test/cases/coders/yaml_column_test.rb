@@ -4,6 +4,9 @@ require "cases/helper"
 
 module ActiveRecord
   module Coders
+    class IndifferentSubclass < ActiveSupport::HashWithIndifferentAccess # :nodoc:
+    end
+
     class YAMLColumnTest < ActiveRecord::TestCase
       setup do
         @use_yaml_unsafe_load = ActiveRecord.use_yaml_unsafe_load
@@ -197,6 +200,63 @@ module ActiveRecord
         value = { "a" => { "b" => 1 }, "list" => [{ "c" => 2 }] }.with_indifferent_access
 
         assert_equal({ "a" => { "b" => 1 }, "list" => [{ "c" => 2 }] }, coder.load(coder.dump(value)))
+      end
+
+      def test_dump_indifferent_hash_nested_in_a_regular_hash
+        ActiveRecord.use_yaml_unsafe_load = false
+
+        coder = YAMLColumn.new("attr_name")
+        value = { "a" => { "b" => 1 }.with_indifferent_access, list: [{ "c" => 2 }.with_indifferent_access] }
+
+        assert_equal({ "a" => { "b" => 1 }, list: [{ "c" => 2 }] }, coder.load(coder.dump(value)))
+      end
+
+      def test_dump_leaves_a_value_without_an_indifferent_hash_as_it_is
+        ActiveRecord.use_yaml_unsafe_load = false
+
+        coder = YAMLColumn.new("attr_name")
+        value = { "a" => { b: 1 }, "list" => [{ c: 2 }] }
+
+        assert_equal(value, coder.load(coder.dump(value)))
+      end
+
+      def test_dump_keeps_a_permitted_indifferent_hash_subclass
+        ActiveRecord.use_yaml_unsafe_load = false
+
+        coder = YAMLColumn.new("attr_name", permitted_classes: [IndifferentSubclass])
+        value = { "a" => IndifferentSubclass.new("b" => 1), "list" => [{ "c" => 2 }.with_indifferent_access] }
+        loaded = coder.load(coder.dump(value))
+
+        assert_instance_of IndifferentSubclass, loaded["a"]
+        assert_instance_of Hash, loaded["list"].first
+      end
+
+      def test_dump_converts_an_indifferent_hash_when_hash_and_array_are_permitted
+        ActiveRecord.use_yaml_unsafe_load = false
+
+        coder = YAMLColumn.new("attr_name", permitted_classes: [Hash, Array, IndifferentSubclass])
+        value = {
+          "a" => { "b" => 1 }.with_indifferent_access,
+          "list" => [{ "c" => 2 }.with_indifferent_access],
+          "kept" => IndifferentSubclass.new("d" => 3),
+        }
+        loaded = coder.load(coder.dump(value))
+
+        assert_instance_of Hash, loaded["a"]
+        assert_instance_of Hash, loaded["list"].first
+        assert_instance_of IndifferentSubclass, loaded["kept"]
+      end
+
+      def test_dump_a_value_that_contains_itself
+        ActiveRecord.use_yaml_unsafe_load = false
+
+        coder = YAMLColumn.new("attr_name")
+        value = { "a" => 1 }
+        value["self"] = value
+        loaded = coder.load(coder.dump(value))
+
+        assert_equal 1, loaded["a"]
+        assert_same loaded, loaded["self"]
       end
 
       def test_dump_keeps_an_indifferent_hash_that_is_permitted

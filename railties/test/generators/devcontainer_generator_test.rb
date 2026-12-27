@@ -330,6 +330,80 @@ module Rails
         end
       end
 
+      def test_bootsnap_option_default
+        run_generator ["--no-skip-bootsnap"]
+
+        assert_devcontainer_json_file do |devcontainer_json|
+          mount = devcontainer_json["mounts"].sole
+
+          assert_equal "volume", mount["type"]
+          assert_equal "${devcontainerId}-tmp-cache", mount["source"]
+          assert_equal "${containerWorkspaceFolder}/tmp/cache", mount["target"]
+          assert_nil devcontainer_json["initializeCommand"]
+        end
+      end
+
+      def test_bootsnap_setup_checks_for_the_devcontainer_cache_mount
+        skip "requires a POSIX shell" unless File.executable?("/bin/sh")
+        run_generator ["--no-skip-bootsnap"]
+
+        bin_dir = File.join(destination_root, "bin")
+        FileUtils.mkdir_p(bin_dir)
+        commands = {
+          "mountpoint" => 'exit "$MOUNTPOINT_STATUS"',
+          "sudo" => 'echo "sudo $*"; exit "$CHOWN_STATUS"',
+          "setup" => 'echo "setup $*"'
+        }
+        commands.each do |name, command|
+          path = File.join(bin_dir, name)
+          File.write(path, "#!/bin/sh\n#{command}\n")
+          File.chmod(0o755, path)
+        end
+
+        assert_devcontainer_json_file do |config|
+          marker = config.fetch("containerEnv").fetch("RAILS_DEVCONTAINER_CACHE_MOUNT")
+          run_setup = ->(override, mountpoint_status, chown_status = "0") do
+            env = {
+              "PATH" => "#{bin_dir}#{File::PATH_SEPARATOR}#{ENV.fetch("PATH")}",
+              "RAILS_DEVCONTAINER_CACHE_MOUNT" => override,
+              "MOUNTPOINT_STATUS" => mountpoint_status,
+              "CHOWN_STATUS" => chown_status
+            }
+            output = IO.popen([env, "/bin/sh", "-c", config.fetch("postCreateCommand")], chdir: destination_root, &:read)
+            [Process.last_status.exitstatus, output]
+          end
+          setup = "setup --skip-server\n"
+          chown = "sudo chown -R #{Process.euid}:#{Process.egid} tmp/cache\n"
+
+          assert_equal [0, setup], run_setup.call(nil, "0")
+          assert_equal [0, setup], run_setup.call(marker, "1")
+          assert_equal [0, chown + setup], run_setup.call(marker, "0")
+          assert_equal [7, chown], run_setup.call(marker, "0", "7")
+        end
+      end
+
+      def test_revoking_the_bootsnap_devcontainer_preserves_the_cache_directory
+        run_generator ["--no-skip-bootsnap"]
+        cache_file = File.join(destination_root, "tmp/cache/entry")
+        File.write(cache_file, "cached")
+
+        run_generator ["--no-skip-bootsnap"], behavior: :revoke
+
+        assert_no_file ".devcontainer/devcontainer.json"
+        assert_file "tmp/cache/entry", "cached"
+      end
+
+      def test_bootsnap_option_skip
+        run_generator ["--skip-bootsnap"]
+
+        assert_devcontainer_json_file do |devcontainer_json|
+          assert_nil devcontainer_json["mounts"]
+          assert_nil devcontainer_json["initializeCommand"]
+          assert_not_includes devcontainer_json.fetch("containerEnv").keys, "RAILS_DEVCONTAINER_CACHE_MOUNT"
+          assert_equal "bin/setup --skip-server", devcontainer_json["postCreateCommand"]
+        end
+      end
+
       def test_system_test_option_default
         copy_application_system_test_case
 

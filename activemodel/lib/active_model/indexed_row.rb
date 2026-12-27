@@ -182,7 +182,8 @@ module ActiveModel
       self
     end
 
-    #: () ?{ (untyped) -> untyped } -> (Hash[String, untyped] | Enumerator[untyped, Hash[String, untyped]])
+    #: () { (untyped) -> untyped } -> Hash[String, untyped]
+    #: () -> Enumerator[untyped, Hash[String, untyped]]
     def transform_values
       return enum_for(:transform_values) { size } unless block_given?
 
@@ -197,7 +198,8 @@ module ActiveModel
 
     # Like #transform_values, but returns a Mutable row with the same
     # indexes, so the new row keeps the same layout.
-    #: () ?{ (untyped) -> untyped } -> (Mutable | Enumerator[untyped, Mutable])
+    #: () { (untyped) -> untyped } -> Mutable
+    #: () -> Enumerator[untyped, Mutable]
     def transform_row
       return enum_for(:transform_row) { size } unless block_given?
 

@@ -13,7 +13,7 @@ if RUBY_VERSION >= "4.0"
     setup do
       ActiveSupport::Ractors.unshareable_proc_action = :raise
       # mysql2 can lose a new connection when one inherited from the parent process is garbage collected later.
-      GC.start
+      GC.disable
 
       # Copies drop the callbacks that were already compiled, which can't be shared.
       ActiveRecord::Base.__callbacks = Ractor.make_shareable(ActiveRecord::Base.__callbacks.transform_values(&:dup))
