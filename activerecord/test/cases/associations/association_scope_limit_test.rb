@@ -1305,6 +1305,9 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
 
         assert_equal expected, loaded.second_latest_post
       end
+
+      authors = SingularAuthor.order(:id)
+      assert_equal authors.pluck(:id), authors.eager_load(:second_latest_post).pluck(:id)
     end
 
     # A `has_one` reads one of the records its scope orders, which is a limit
