@@ -451,6 +451,16 @@ expressions.
 
 Forces all requests to be served over HTTPS, and sets "https://" as the default protocol when generating URLs. Enforcement of HTTPS is handled by the `ActionDispatch::SSL` middleware, which can be configured via `config.ssl_options`.
 
+#### `config.healthcheck_revision`
+
+When `true`, the built-in health check endpoint (`/up` by default) includes the [application's revision](#config-revision) in the `X-Revision` response header, so you can tell which version is running. The header is omitted when the revision is unknown.
+
+```ruby
+config.healthcheck_revision = true
+```
+
+Defaults to `false`, as the health check is usually publicly accessible.
+
 #### `config.helpers_paths`
 
 Defines an array of additional paths to load view helpers.

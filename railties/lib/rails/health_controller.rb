@@ -27,6 +27,11 @@ module Rails
   #
   # The health check will now be accessible via the `/healthz` path.
   #
+  # To find out which version of the application is running, set
+  # `config.healthcheck_revision = true`. Responses will then include
+  # `Rails.app.revision` in the `X-Revision` header. This is off by default
+  # because the health check is usually publicly accessible.
+  #
   # NOTE: This endpoint does not reflect the status of all of your application's
   # dependencies, such as the database or Redis cluster. Replace
   # `"rails/health#show"` with your own controller action if you have
@@ -39,11 +44,19 @@ module Rails
   class HealthController < ActionController::Base
     rescue_from(Exception) { render_down }
 
+    before_action :set_revision_header
+
     def show
       render_up
     end
 
     private
+      def set_revision_header
+        if Rails.application.config.healthcheck_revision && revision = Rails.application.revision
+          response.set_header("X-Revision", revision)
+        end
+      end
+
       def render_up
         respond_to do |format|
           format.html { render html: html_status(color: "green") }
