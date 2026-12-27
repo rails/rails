@@ -6,6 +6,8 @@ module ActiveRecord
   module Associations
     class JoinDependency # :nodoc:
       class JoinAssociation < JoinPart # :nodoc:
+        include RowNumbering
+
         attr_reader :reflection, :tables
         attr_accessor :table
 
@@ -54,8 +56,13 @@ module ActiveRecord
               raise ArgumentError, "Cannot join or eager load the association '#{reflection.name}', its scope uses distinct_on. Use preload instead."
             end
 
-            applies = applies_limits?(reflection, index, chain.length)
+            applies = applied_limits(reflection, index, chain.length)
             partition = partition_join(scope, alias_tracker, applies, own: index.zero?)
+
+            # The source association picks its records for each record in
+            # between, which the join around reads one row of: its subquery is
+            # correlated to that row, and the chain goes on being joined outside.
+            in_between = partition && applies == :source
 
             # A subquery's own `FROM` hides the table outside it, so the scope
             # reads its table unaliased there, the way its own SQL names it,
@@ -115,7 +122,7 @@ module ActiveRecord
               # The chain's links are joined to the owner's table, outside this
               # subquery: take them in, to correlate the whole chain to the owner.
               # One that keeps rows without a link drops them here all the same.
-              scope = scope.joins(*joins) unless joins.empty?
+              scope = scope.joins(*joins) unless joins.empty? || in_between
 
               # An `ON` clause cannot express a `LIMIT`/`OFFSET` per owner. Run
               # the whole scope once per row of the foreign table instead,
@@ -132,15 +139,16 @@ module ActiveRecord
                 alias_tracker.orders << number.asc
               end
 
-              joins = [join_type.new(
+              joins = [] unless in_between
+              joins << join_type.new(
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(ast), table.name),
                 Arel::Nodes::On.new(Arel::Nodes::True.new)
-              )]
+              )
             elsif partition
               # A subquery of its own cannot read the owner's table, so the
               # predicates that tie the rows to it go in the `ON` clause, where
               # the table goes by the name the join gives it rather than its own.
-              if index.zero? && chain.length > 1
+              if index.zero? && chain.length > 1 && !in_between
                 # The chain's last link ties it to the owner: that tie numbers
                 # the rows, and the scope's own tie takes the `ON` it leaves.
                 within = reflection.join_correlation(scope_table, foreign_table, foreign_klass) if chain.length == 2
@@ -165,10 +173,11 @@ module ActiveRecord
               # one of an owner's rows can come back.
               alias_tracker.orders << number.asc unless scope.limit_value == 1
 
-              joins = [join_type.new(
+              joins = [] unless in_between
+              joins << join_type.new(
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(numbered), table.name),
                 Arel::Nodes::On.new(Arel::Nodes::And.new(outside + number_range(number, scope)))
-              )]
+              )
             else
               # Only the predicates in `others` carry the scope's joins along, so a
               # scope that contributes none joins nothing twice to begin with.
@@ -316,14 +325,18 @@ module ActiveRecord
             nil
           end
 
-          # Whether the limit merged in here is applied: the association's own,
-          # or that of the chain's last link, which picks the records in between
-          # for the owners. A link further in picks them for a record in between.
-          def applies_limits?(link, index, length)
+          # Which records the limit merged in here picks for, if any: the
+          # association's own and the chain's last link pick for the owners, and
+          # the source for each record in between. One further in reaches neither.
+          def applied_limits(link, index, length)
             if index.zero?
-              reflection.limits_per_record? && (!reflection.through_reflection? || own_limits?)
-            else
-              index == length - 1 && link.limits_own_records?
+              if reflection.limits_per_record? && (!reflection.through_reflection? || own_limits?)
+                :own
+              elsif reflection.source_limits_own_records?
+                :source
+              end
+            elsif index == length - 1 && link.limits_own_records?
+              :own
             end
           end
 
@@ -371,24 +384,6 @@ module ActiveRecord
               scope.groupable_distinct?
           end
 
-          # Each owner's rows numbered in the scope's order, for the join to
-          # pick from: the limit and the offset are applied by its `ON` clause.
-          def number_rows(scope, partitions, aliases, name, owners = nil)
-            # Rows a scope rolls up are rolled up before they are numbered,
-            # so what one of them stands for has to be one owner's.
-            ast = scope.unscope(:limit, :offset).group_rows_by(partitions).arel(aliases).ast
-
-            window = Arel::Nodes::Window.new
-            window.partitions = partitions
-            window.orders = ast.orders
-            ast.cores.first.projections << window.row_number(name)
-
-            # A key the owner is matched by is on a link of the chain, which the
-            # join around this reads under the one name the subquery has.
-            owners&.each_with_index { |owner, index| ast.cores.first.projections << partitions[index].as(owner.name) }
-            ast
-          end
-
           # The link's join, less what ties it to the owner's table, which the
           # subquery it goes in cannot read. Returns what was taken out.
           def untie_from_owner(joins, link, owner_table, owner_klass, within)
@@ -403,15 +398,6 @@ module ActiveRecord
             join = joins.find { |node| node.left.equal?(table) }
             join.right.expr = scope.arel.constraints.first || Arel::Nodes::True.new
             tie
-          end
-
-          # The numbers the scope's limit and offset leave, counted from one.
-          def number_range(number, scope)
-            offset = scope.offset_value
-            range = []
-            range << number.gt(offset) if offset
-            range << number.lteq(offset.to_i + scope.limit_value) if scope.limit_value
-            range
           end
 
           # Whether the `limit` is the association's own. The scope takes no

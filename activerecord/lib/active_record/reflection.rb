@@ -490,12 +490,25 @@ module ActiveRecord
 
       # Whether the scope picks the records this reads for each owner of its
       # own, which a chain reading through it reaches no further than.
-      def limits_own_records?(klass = self.klass)
+      def limits_own_records?(klass = nil)
         return false unless limits_per_record?
         # One that takes the owner reads a different limit for each of them.
         return false unless scope && scope.arity == 0
 
+        # Read after the guards: a polymorphic one has no class to read here.
+        klass ||= self.klass
         scope_for(klass.unscoped).has_limit_or_offset?
+      end
+
+      # Whether the source association picks the records it reads for each
+      # record in between, which a chain reading through them reads them of.
+      def source_limits_own_records?
+        return false unless through_reflection? && !source_reflection.through_reflection?
+        # A limit of its own picks the records of the chain for each owner, and
+        # one query cannot pick for them and for the records in between as well.
+        return false if limits_own_records?
+
+        source_reflection.limits_own_records?
       end
 
       def strict_loading_violation_message(owner)
@@ -1739,7 +1752,8 @@ module ActiveRecord
     end
 
     class RuntimeReflection < AbstractReflection # :nodoc:
-      delegate :scope, :type, :constraints, :name, :active_record, :source_reflection, to: :@reflection
+      delegate :scope, :type, :constraints, :name, :active_record, :source_reflection,
+        :source_limits_own_records?, :join_scopes, to: :@reflection
 
       def initialize(reflection, association, route)
         super()
