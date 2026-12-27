@@ -1477,7 +1477,8 @@ module ActiveRecord
         if limited_ids.empty?
           relation.none!
         else
-          relation.where!(**Array(relation.primary_key).zip(limited_ids.transpose).to_h)
+          grouped_ids = limited_ids.group_by { |*prefix, _| prefix }.map { |prefix, ids| [*prefix, ids.map(&:last)] }
+          relation.where!(Array(relation.primary_key) => grouped_ids)
         end
 
         relation.limit_value = relation.offset_value = nil
