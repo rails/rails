@@ -2715,10 +2715,15 @@ module ActiveRecord
         orders = effective_order_values
 
         # A `DISTINCT` query cannot order by a column it does not keep, and
-        # the numbers a join asks for are not ones to select.
-        orders += join_orders unless join_orders.empty? || distinct_value
+        # the numbers a join asks for are not ones to select. One row stands
+        # for many under an aggregate, which no order of a join's tells apart.
+        orders += join_orders unless join_orders.empty? || distinct_value || aggregate_select?
 
         arel.order(*orders) unless orders.empty?
+      end
+
+      def aggregate_select?
+        select_values.any? { |value| Arel::Nodes::Function === value }
       end
 
       VALID_DIRECTIONS = Set.new([:asc, :desc, :ASC, :DESC,

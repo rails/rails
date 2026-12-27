@@ -68,11 +68,8 @@ module ActiveRecord
             end
 
             # A `has_one` reads one of the records its scope orders, which the
-            # subquery picks with a `LIMIT` of its own. An `offset` without a
-            # `limit` still has to keep one row, or the join can take another.
-            if partition && !scope.limit_value && (reflection.reads_one_record? || !scope.offset_value)
-              scope.limit!(1)
-            end
+            # subquery picks with a `LIMIT` of its own, an `offset` and all.
+            scope.limit!(1) if partition && !scope.limit_value && reflection.reads_one_record?
 
             # A link of the chain reads one record of its owner's, which the
             # join cannot say: a query of its own matches the one it reads.
@@ -122,9 +119,21 @@ module ActiveRecord
 
               # An `ON` clause cannot express a `LIMIT`/`OFFSET` per owner. Run
               # the whole scope once per row of the foreign table instead,
-              # correlated on the join keys, so its `ORDER BY` comes along.
+              # correlated on the join keys, so its `ORDER BY` picks the rows.
+              ast = scope.arel(aliases).ast
+
+              # A join does not keep the order a subquery of its own reads in,
+              # so the rows it picks are numbered for the query around it.
+              if number_lateral_rows?(scope, ast)
+                number = table["__row_number"]
+                window = Arel::Nodes::Window.new
+                window.orders = ast.orders
+                ast.cores.first.projections << window.row_number(number.name)
+                alias_tracker.orders << number.asc
+              end
+
               joins = [join_type.new(
-                Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(scope.arel(aliases).ast), table.name),
+                Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(ast), table.name),
                 Arel::Nodes::On.new(Arel::Nodes::True.new)
               )]
             elsif partition
@@ -346,6 +355,13 @@ module ActiveRecord
           def picks_one_record?(reflection, scope)
             reflection.limits_per_record? && reflection.reads_one_record? &&
               !scope.effective_order_values.empty?
+          end
+
+          # A `distinct` scope rolls up rows that a number of their own tells
+          # apart, and a `select` of an expression orders by a name only it reads.
+          def number_lateral_rows?(scope, ast)
+            !ast.orders.empty? && scope.limit_value != 1 &&
+              !scope.distinct_value && scope.selected_columns
           end
 
           # Numbering takes a window function, and a join reads every column of
