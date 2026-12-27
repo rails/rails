@@ -2014,3 +2014,98 @@ if ActiveRecord::Base.lease_connection.adapter_name == "PostgreSQL"
     end
   end
 end
+
+# The records a link of a chain reads are picked by a subquery, and the row
+# of the join is matched to them by the key it is read by: a composite key is
+# matched as the row its columns make.
+class AssociationScopeLimitCompositeKeyTest < ActiveRecord::TestCase
+  class Chapter < ActiveRecord::Base
+    self.table_name = "cpk_chapters"
+    self.primary_key = [:author_id, :id]
+  end
+
+  class Book < ActiveRecord::Base
+    self.table_name = "cpk_books"
+    self.primary_key = [:author_id, :id]
+
+    has_many :chapters, class_name: "AssociationScopeLimitCompositeKeyTest::Chapter",
+      foreign_key: [:author_id, :book_id]
+    has_many :first_chapter, -> { order(:id).limit(1) }, foreign_key: [:author_id, :book_id],
+      class_name: "AssociationScopeLimitCompositeKeyTest::Chapter", limits_per_record: true
+  end
+
+  class Author < ActiveRecord::Base
+    self.table_name = "cpk_authors"
+
+    has_many :first_book, -> { order(:id).limit(1) }, foreign_key: :author_id,
+      class_name: "AssociationScopeLimitCompositeKeyTest::Book", limits_per_record: true
+    has_many :first_book_chapters, through: :first_book, source: :chapters
+
+    has_one :earliest_book, -> { order(:id) }, foreign_key: :author_id,
+      class_name: "AssociationScopeLimitCompositeKeyTest::Book", limits_per_record: true
+    has_many :earliest_book_chapters, through: :earliest_book, source: :chapters
+
+    has_many :books, foreign_key: :author_id,
+      class_name: "AssociationScopeLimitCompositeKeyTest::Book"
+    has_many :first_chapters, through: :books, source: :first_chapter
+  end
+
+  setup do
+    @author = Author.create!(name: "A composite author")
+    [1, 2].each do |book|
+      Book.create!(id: [@author.id, book], title: "Book #{book}")
+      [1, 2].each do |chapter|
+        Chapter.create!(id: [@author.id, book * 10 + chapter], book_id: book, title: "Chapter #{book}.#{chapter}")
+      end
+    end
+    @first_books_chapters = [[@author.id, 11], [@author.id, 12]]
+    @first_chapter_of_each_book = [[@author.id, 11], [@author.id, 21]]
+  end
+
+  # The link's limit picks the book the chain reaches no further than, the one
+  # the composite key of the row the join reads is matched to.
+  def test_a_limit_on_a_link_read_by_a_composite_key_stops_a_chain_at_the_books_it_picks
+    assert_equal @first_books_chapters, @author.first_book_chapters.map(&:id).sort
+  end
+
+  # A `has_one` link reads one book of its owner's, matched the same way.
+  def test_a_has_one_link_read_by_a_composite_key_stops_a_chain_at_the_book_it_reads
+    assert_equal @first_books_chapters, @author.earliest_book_chapters.map(&:id).sort
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  # Picking the records of each record in between takes a `LATERAL` subquery
+  # or a window function, as the joins that read them do.
+  if connection.supports_lateral_joins? || connection.supports_window_functions?
+    # The limit is the source's own, which picks a chapter of every book, each
+    # matched by the composite key it is read by.
+    def test_a_limit_on_the_source_read_by_a_composite_key_picks_a_chapter_of_each_book
+      assert_equal @first_chapter_of_each_book, @author.first_chapters.map(&:id).sort
+    end
+  end
+
+  if connection.supports_window_functions? ||
+    connection.supports_lateral_joins? && connection.supports_values_table?
+    def test_preload_and_eager_load_agree_through_a_link_with_a_limit
+      assert_strategies_agree :first_book_chapters, @first_books_chapters
+    end
+
+    def test_preload_and_eager_load_agree_through_a_has_one_link
+      assert_strategies_agree :earliest_book_chapters, @first_books_chapters
+    end
+
+    def test_preload_and_eager_load_agree_through_a_source_with_a_limit
+      assert_strategies_agree :first_chapters, @first_chapter_of_each_book
+    end
+  end
+
+  private
+    # The other strategies read the records loading the association reads.
+    def assert_strategies_agree(name, expected)
+      [:preload, :eager_load].each do |strategy|
+        author = Author.public_send(strategy, name).find(@author.id)
+        assert_equal expected, author.public_send(name).map(&:id).sort, strategy.inspect
+      end
+    end
+end

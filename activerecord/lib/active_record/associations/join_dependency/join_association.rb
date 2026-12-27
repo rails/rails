@@ -343,8 +343,8 @@ module ActiveRecord
           # The record a `has_one` link reads, matched by a query of its own:
           # the join around it stands for every record its owner has.
           def match_one_record(scope, reflection, table, foreign_table, foreign_klass)
-            key = reflection.klass.primary_key
-            return unless String === key
+            keys = reflection.key_columns
+            return if keys.empty?
 
             inner_table = reflection.klass.arel_table.alias("#{table.name}_one")
             inner = reflection.join_scope(inner_table, foreign_table, foreign_klass)
@@ -360,8 +360,8 @@ module ActiveRecord
 
             # MySQL takes no `LIMIT` in an `IN` subquery, where one row is
             # read: the key is matched to it as the one value it is.
-            inner = inner.reselect(inner_table[key]).limit(1)
-            scope.where!(table[key].eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
+            inner = inner.reselect(keys.map { |key| inner_table[key] }).limit(1)
+            scope.where!(reflection.key_value(table).eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
           end
 
           # A `belongs_to` matches a key, so an order picks nothing there.

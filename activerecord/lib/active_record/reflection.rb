@@ -195,6 +195,19 @@ module ActiveRecord
         has_one? && !through_reflection?
       end
 
+      # The columns a record of the klass is read by. A table with no primary
+      # key has none, so no record of it can be matched by key.
+      def key_columns
+        Array(klass.primary_key)
+      end
+
+      # Those columns read off a table, as the one value a subquery's row is
+      # matched against: a composite key is the row its columns make.
+      def key_value(table)
+        columns = key_columns.map { |column| table[column] }
+        columns.one? ? columns.first : Arel::Nodes::Grouping.new(columns)
+      end
+
       def table_name
         klass.table_name
       end
