@@ -256,6 +256,27 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       end
     end
 
+    # A join does not keep the order a subquery of its own reads in: the rows
+    # it picks are numbered for the query around it to order by.
+    def test_eager_load_orders_by_the_numbers_of_the_rows_the_subquery_picks
+      klass = Class.new(Author) do
+        has_many :offset_posts, -> { order(:id).offset(1) }, class_name: "Post", foreign_key: :author_id,
+          limits_per_record: true
+
+        def self.name
+          "Author"
+        end
+      end
+
+      sql = klass.eager_load(:offset_posts).to_sql
+      assert_match(/ROW_NUMBER\(\) OVER \(ORDER BY/i, sql)
+      assert_match(/ORDER BY .*__row_number/i, sql)
+
+      # One row comes back for each owner where the limit is one, and the
+      # numbers are no use to the query around it.
+      assert_no_match(/__row_number/i, LimitedAuthor.eager_load(:posts_sorted_by_id_limited).to_sql)
+    end
+
     # The lateral subquery has to stay joinable, for a nested eager load.
     def test_eager_load_nested_association_under_an_association_with_limit
       authors = LimitedAuthor.eager_load(posts_sorted_by_id_limited: :comments).to_a
@@ -1665,6 +1686,15 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
           assert_equal expected, author.link_comments.map(&:id).sort, strategy.inspect
         end
       end
+    end
+
+    # An aggregate reads one row of many, which no number of the join's tells
+    # apart: a count does not order by them.
+    def test_count_a_join_that_numbers_the_rows_it_picks
+      expected = NumberedAuthor.all.sum { |author| author.latest_posts.size }
+      assert_predicate expected, :positive?
+
+      assert_equal expected, without_lateral_joins { NumberedAuthor.joins(:latest_posts).count }
     end
 
     # The limit is a link's own, which left itself out: loading the association
