@@ -116,9 +116,10 @@ module ActiveRecord
                 else
                   loaders.each { |loader| loader.correlate_to_owners!(reflection, owners) }
                 end
-              else
+              elsif !reflection.source_limits_own_records?
                 # These keys are the records in between, not the owners here, so
-                # a limit applied per key there is not applied per owner.
+                # a limit applied per key there is not applied per owner. One of
+                # the source's own picks for them, which is what this query loads.
                 loaders.each { |loader| loader.ignore_limits_per_record!(reflection.limits_per_record?) }
               end
             end

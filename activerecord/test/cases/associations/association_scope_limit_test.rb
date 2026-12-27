@@ -44,6 +44,28 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       through: :source_posts, source: :first_comments
   end
 
+  # The option is the source association's, which picks the records it reads
+  # for each record in between, whatever reads through them.
+  class SourceLimitedPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :comments, class_name: "Comment", foreign_key: :post_id
+    has_many :first_comments, -> { order(:id).limit(1) }, class_name: "Comment",
+      foreign_key: :post_id, limits_per_record: true
+  end
+
+  class SourceLimitedAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :source_posts, foreign_key: :author_id, class_name: "SourceLimitedPost"
+    has_many :first_comments, through: :source_posts, source: :first_comments
+    has_many :asked_first_comments, through: :source_posts, source: :first_comments,
+      limits_per_record: true
+    has_many :late_first_comments, -> { where.not(body: "Thank you for the welcome") },
+      through: :source_posts, source: :first_comments
+  end
+
   # A link that reads one record of its owner's leaves the records in between
   # one apiece, where the chain the subquery joins reads every one of them, as
   # loading the association does.
@@ -182,6 +204,37 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
 
     assert_equal expected, author.unordered_comments.map(&:id).sort
     assert_equal expected, author.plain_unordered_comments.map(&:id).sort
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  # Picking the records of each record in between takes a `LATERAL` subquery
+  # or a window function, as the joins that read them do.
+  if connection.supports_lateral_joins? || connection.supports_window_functions?
+    # The option is read off the source association, which picks the records it
+    # reads for each record in between, whatever reads through them declares.
+    def test_a_limit_on_the_source_picks_the_records_of_each_record_in_between
+      author = SourceLimitedAuthor.order(:id).detect { |it| it.source_posts.many? }
+      assert_not_nil author
+      expected = author.source_posts.flat_map { |post| post.first_comments.map(&:id) }.sort
+      assert_not_equal expected, Comment.where(post_id: author.source_posts.map(&:id)).ids.sort
+
+      assert_equal expected, author.first_comments.map(&:id).sort
+      assert_equal expected, author.asked_first_comments.map(&:id).sort
+    end
+
+    # The scope of the chain is in the query that picks them, as it is in the
+    # join, so the source picks among the records the chain reads.
+    def test_a_limit_on_the_source_picks_among_the_records_the_chain_reads
+      author = SourceLimitedAuthor.order(:id).detect { |it| it.source_posts.many? }
+      expected = author.source_posts.flat_map do |post|
+        post.comments.where.not(body: "Thank you for the welcome").order(:id).limit(1).ids
+      end.sort
+
+      assert_predicate expected, :any?
+      assert_not_equal expected, author.first_comments.map(&:id).sort
+      assert_equal expected, author.late_first_comments.map(&:id).sort
+    end
   end
 
   # `eager_load` correlates against a table already in the query, so a LATERAL
@@ -414,9 +467,20 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       end
     end
 
-    # A limit of the source association is merged into the same scope, but it
-    # picks the records of a record in between, which loading the association
-    # leaves behind, so there is none of the owner's it picks to match.
+    # The source association picks its records for each record in between, so
+    # its subquery is correlated to the row the join around it reads, and the
+    # chain goes on being joined outside it.
+    def test_eager_load_a_limit_on_the_source_of_a_through_association
+      expected = SourceLimitedAuthor.order(:id).map { |it| it.first_comments.map(&:id).sort }
+      assert_predicate expected.flatten, :any?
+
+      authors = SourceLimitedAuthor.eager_load(:first_comments).order(:id).to_a
+      assert_equal expected, authors.map { |it| it.first_comments.map(&:id).sort }
+    end
+
+    # A limit of the source association that leaves itself out of the option is
+    # merged into the same scope, but it picks the records of a record in
+    # between, which loading the association leaves behind.
     def test_eager_load_falls_back_for_a_limit_on_the_source_of_a_through_association
       assert_falls_back ThroughSourceAuthor.eager_load(:late_first_comments),
         "the limit of AssociationScopeLimitTest::ThroughSourceAuthor#late_first_comments is on a link of its chain"
@@ -727,6 +791,20 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     # The query in between is the one that picks them, for each of the owners.
     def test_preload_a_limit_on_a_link_reads_the_records_in_between_per_owner
       queries = capture_sql { LimitedAuthor.preload(:unordered_comments).to_a }
+
+      assert_equal 1, queries.count { |sql| sql.include?("__preload_owners") }
+    end
+
+    # The query that loads the source is the one that picks them, for each of
+    # the records in between it loads them for.
+    def test_preload_a_limit_on_the_source_of_a_through_association
+      expected = SourceLimitedAuthor.order(:id).map { |it| it.first_comments.map(&:id).sort }
+      assert_predicate expected.flatten, :any?
+
+      queries = capture_sql do
+        authors = SourceLimitedAuthor.preload(:first_comments).order(:id).to_a
+        assert_equal expected, authors.map { |it| it.first_comments.map(&:id).sort }
+      end
 
       assert_equal 1, queries.count { |sql| sql.include?("__preload_owners") }
     end
@@ -1493,6 +1571,28 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
     end
   end
 
+  # The source association picks the records it reads for each record in
+  # between, which a number for each of them picks as well.
+  class NumberedSourcePost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :first_comments, -> { order(:id).limit(1) }, class_name: "Comment",
+      foreign_key: :post_id, limits_per_record: true
+  end
+
+  class SourceNumberedAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :source_posts, foreign_key: :author_id,
+      class_name: "AssociationScopeLimitRowNumberTest::NumberedSourcePost"
+    has_many :first_comments, through: :source_posts, source: :first_comments
+
+    def self.name
+      "SourceNumberedAuthor"
+    end
+  end
+
   # A limit of a link of the chain, which loading the association leaves behind.
   class LinkLimitedAuthor < ActiveRecord::Base
     self.table_name = "authors"
@@ -1695,6 +1795,22 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
       assert_predicate expected, :positive?
 
       assert_equal expected, without_lateral_joins { NumberedAuthor.joins(:latest_posts).count }
+    end
+
+    # The source association picks its records for each record in between, so
+    # the rows are numbered for each of them rather than for the owner.
+    def test_a_limit_on_the_source_picks_the_records_of_each_record_in_between
+      [:preload, :eager_load].each do |strategy|
+        authors = without_lateral_joins do
+          SourceNumberedAuthor.public_send(strategy, :first_comments).order(:id).to_a
+        end
+        assert_predicate authors.flat_map(&:first_comments), :any?
+
+        authors.each do |author|
+          expected = SourceNumberedAuthor.find(author.id).first_comments.map(&:id).sort
+          assert_equal expected, author.first_comments.map(&:id).sort, strategy.inspect
+        end
+      end
     end
 
     # The limit is a link's own, which left itself out: loading the association
