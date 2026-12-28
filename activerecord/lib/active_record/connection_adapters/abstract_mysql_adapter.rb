@@ -255,7 +255,7 @@ module ActiveRecord
         if mariadb?
           database_version >= "10.2.0"
         else
-          database_version >= "8.0.0"
+          database_version >= "8.0.2"
         end
       end
 

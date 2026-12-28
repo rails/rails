@@ -1623,16 +1623,22 @@ module ActiveRecord
       end
 
       def distinct_relation_for_primary_key(relation) # :nodoc:
-        primary_key_columns = Array(relation.primary_key).map do |column|
-          visitor.compile(relation.table[column])
-        end
+        limited =
+          if supports_window_functions? && ordered_by_joined_table?(relation)
+            distinct_by_row_number(relation)
+          else
+            primary_key_columns = Array(relation.primary_key).map do |column|
+              visitor.compile(relation.table[column])
+            end
 
-        values = columns_for_distinct(
-          primary_key_columns,
-          relation.effective_order_values
-        )
+            values = columns_for_distinct(
+              primary_key_columns,
+              relation.effective_order_values
+            )
 
-        limited = relation.reselect(values).distinct!
+            relation.reselect(values).distinct!
+          end
+
         limited_ids = select_rows(limited.arel, "SQL").map do |results|
           results.last(Array(relation.primary_key).length) # ignores order values for MySQL and PostgreSQL
         end
@@ -1797,6 +1803,57 @@ module ActiveRecord
       end
 
       private
+        # A term of an order that is only a column name, without its table.
+        UNQUALIFIED_COLUMN = /(?:\A|,)\s*["`\[]?([a-zA-Z_]\w*)["`\]]?(?=\s*(?:,|\z)|\s+(?:ASC|DESC|NULLS)\b)/i
+        private_constant :UNQUALIFIED_COLUMN
+
+        # Whether the order is on another table, where the rows of one record can
+        # have different values, so that DISTINCT does not merge them.
+        #
+        # An order without a column is left to DISTINCT, as MySQL raises an error
+        # for a window ordered only by RAND() or a position like 1.
+        def ordered_by_joined_table?(relation)
+          table = relation.table
+          table_names = [table.name, *table.name.split(".")].map!(&:downcase)
+          column_names = relation.model.column_names.map(&:downcase)
+
+          relation.effective_order_values.any? do |order|
+            column = order
+            column = column.expr while column.is_a?(Arel::Nodes::Ordering)
+
+            if column.is_a?(Arel::Attributes::Attribute)
+              column.relation != table
+            else
+              order = visitor.compile(order) unless order.is_a?(String)
+              (relation.send(:tables_in_string, order) - table_names).any? ||
+                (order.scan(UNQUALIFIED_COLUMN).flatten.map!(&:downcase) - column_names).any?
+            end
+          end
+        end
+
+        # Number the joined rows in the order of the relation and put each record
+        # at the position of its first row, so that the limit counts records.
+        def distinct_by_row_number(relation)
+          primary_key = Array(relation.primary_key)
+          global_hints, local_hints = relation.model.adapter_class.partition_optimizer_hints(relation.optimizer_hints_values)
+
+          ast = relation.except(:distinct, :limit, :offset, :optimizer_hints)
+            .reselect(*primary_key.map { |column| relation.table[column] }).optimizer_hints!(*local_hints).arel.ast
+
+          window = Arel::Nodes::Window.new
+          window.orders = ast.orders
+          ast.orders = []
+          ast.cores.first.projections << window.row_number("__row_number")
+
+          # Not named after the table, as an alias can't be qualified with a schema.
+          joined_rows = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), "joined_rows")
+          ids = primary_key.map { |column| joined_rows[column] }
+
+          Relation.create(relation.model).from(joined_rows).select(*ids).group(*ids)
+            .order(joined_rows["__row_number"].minimum).limit(relation.limit_value).offset(relation.offset_value)
+            .optimizer_hints!(*global_hints)
+        end
+
         def fetch_table_options(tables)
           tables.index_with(nil)
         end

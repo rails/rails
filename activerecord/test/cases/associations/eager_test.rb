@@ -1157,6 +1157,120 @@ class EagerAssociationTest < ActiveRecord::TestCase
     )
   end
 
+  def test_limited_eager_with_order_on_the_own_table_does_not_number_rows
+    queries = capture_sql { Post.eager_load(:comments).order("UPPER(posts.title)", id: :desc).limit(2).load }
+
+    assert_match(/SELECT DISTINCT/, queries.first)
+    assert_no_match(/ROW_NUMBER/, queries.first)
+  end
+
+  def test_limited_eager_with_order_on_own_column_or_no_column_does_not_number_rows
+    random = current_adapter?(:Mysql2Adapter, :TrilogyAdapter) ? "RAND()" : "RANDOM()"
+
+    ["title", "TITLE DESC, tags_with_destroy_count", :title, Arel.sql(random), Arel.sql("1")].each do |order|
+      queries = capture_sql { Post.eager_load(:comments).order(order).limit(2).load }
+
+      assert_match(/SELECT DISTINCT/, queries.first)
+      assert_no_match(/ROW_NUMBER/, queries.first)
+    end
+  end
+
+  if ActiveRecord::Base.lease_connection.supports_window_functions?
+    def test_limited_eager_with_order_on_has_many
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+
+      ["comments.id", "comments.id DESC", "ABS(comments.id) DESC", { "comments.id": :desc }].each do |order|
+        ids = Comment.order(order.is_a?(Hash) ? { id: :desc } : order).pluck(:post_id).uniq
+
+        assert_equal ids.first(3), posts.order(order).limit(3).map(&:id)
+        assert_equal ids[1, 3], posts.order(order).limit(3).offset(1).map(&:id)
+      end
+
+      ids = Comment.order(:id).pluck(:post_id).uniq
+      assert_equal ids[2, 2], posts.distinct.order("comments.id").limit(2).offset(2).map(&:id)
+    end
+
+    def test_limited_eager_with_order_on_has_many_column_without_a_table_name
+      Comment.update_all("children_count = id")
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+
+      ["children_count", "title, children_count DESC", { children_count: :desc }, Arel.sql("children_count").desc.nulls_last].each do |order|
+        ids = Comment.joins(:post).order(order).pluck(:post_id).uniq
+
+        assert_equal ids.first(3), posts.order(order).limit(3).map(&:id), order.inspect
+      end
+    end
+
+    def test_limited_eager_with_order_on_has_many_numbers_rows_however_the_table_is_named
+      posts = Post.eager_load(:comments).joins("LEFT JOIN comments c ON c.post_id = posts.id")
+      orders = [{ "comments.id": :desc }, Comment.arel_table[:id].desc.nulls_last, "ABS(comments.id)", "c.id"]
+      orders << Arel.sql("[comments].[id]") if current_adapter?(:SQLite3Adapter)
+
+      orders.each do |order|
+        queries = capture_sql { posts.order(order).limit(2).load }
+
+        assert_match(/ROW_NUMBER/, queries.first)
+      end
+    end
+
+    def test_limited_eager_with_order_on_own_table_does_not_number_rows_however_the_table_is_named
+      orders = [{ id: :desc }, "posts.id", "LOWER(posts.title)"]
+      # The case of a table name can matter on MySQL.
+      orders << "POSTS.id" unless current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+
+      orders.each do |order|
+        queries = capture_sql { Post.eager_load(:comments).order(order).limit(2).load }
+
+        assert_no_match(/ROW_NUMBER/, queries.first)
+      end
+    end
+
+    unless current_adapter?(:SQLite3Adapter)
+      def test_limited_eager_with_order_on_has_many_and_schema_qualified_table_name
+        schema = current_adapter?(:PostgreSQLAdapter) ? "public" : Post.lease_connection.current_database
+
+        post = Class.new(ActiveRecord::Base) do
+          self.table_name = "#{schema}.posts"
+          self.inheritance_column = nil
+          def self.name; "Post"; end
+          has_many :comments, foreign_key: :post_id
+        end
+
+        posts = post.eager_load(:comments).where.not(comments: { id: nil }).order("comments.id").limit(3)
+
+        assert_equal Comment.order(:id).pluck(:post_id).uniq.first(3), posts.map(&:id)
+      end
+    end
+
+    def test_limited_eager_with_order_on_has_many_loads_all_associated_records
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil }).order("comments.id").limit(3).to_a
+
+      assert_equal posts(:welcome, :thinking, :sti_comments), posts
+      posts.each { |post| assert_equal Comment.where(post_id: post.id).order(:id), post.comments }
+    end
+
+    def test_limited_eager_with_order_on_own_table_and_has_many
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil }).order("posts.author_id", "comments.id DESC")
+      ids = Comment.joins(:post).order("posts.author_id", "comments.id DESC").pluck(:post_id).uniq
+
+      assert_equal ids.first(3), posts.limit(3).map(&:id)
+      assert_equal ids[2, 3], posts.limit(3).offset(2).map(&:id)
+    end
+
+    def test_limited_eager_with_order_on_has_many_and_composite_primary_key
+      orders = 3.times.map { |i| Cpk::Order.create!(id: [900 + i % 2, 9000 + i]) }
+      titles = %w[a a c a b]
+      [0, 0, 1, 1, 2].each_with_index do |order, i|
+        Cpk::Book.create!(id: [990, 9000 + i], order: orders[order], title: "limited #{titles[i]}#{i}")
+      end
+
+      relation = Cpk::Order.eager_load(:books).where("cpk_books.title LIKE 'limited%'").order("cpk_books.title")
+
+      assert_equal orders.values_at(0, 1), relation.limit(2).to_a
+      assert_equal orders.values_at(1, 2), relation.limit(2).offset(1).to_a
+    end
+  end
+
   def test_limited_eager_with_numeric_in_association
     assert_equal(
       people(:david, :susan),
