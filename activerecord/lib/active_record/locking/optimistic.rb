@@ -116,11 +116,26 @@ module ActiveRecord
           # updated, otherwise it would drift from the database value.
           if affected_rows > 0 && locking_enabled?
             locking_column = self.class.locking_column
+            lock_attribute_was = @attributes[locking_column]
             self[locking_column] += 1
             clear_attribute_change(locking_column)
+            restore_lock_attribute_after_rollback(lock_attribute_was)
           end
 
           affected_rows
+        end
+
+        def restore_lock_attribute_after_rollback(lock_attribute_was)
+          self.class.with_connection do |connection|
+            connection.current_transaction.after_rollback do
+              locking_column = self.class.locking_column
+
+              # An older version may have been restored already.
+              if !frozen? && self[locking_column].to_i > lock_attribute_was.value
+                @attributes[locking_column] = lock_attribute_was
+              end
+            end
+          end
         end
 
         def _touch_row(attribute_names, time)
