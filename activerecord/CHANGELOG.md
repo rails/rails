@@ -10,7 +10,9 @@
     itself and reads `posts` alone.
 
     This applies when the subquery selects, orders by and compares with values
-    only columns of the model's own table.
+    only columns of the model's own table. It also makes `eager_load` of a
+    `belongs_to` or `has_one` work there on MySQL, which raised an error for the
+    `limit` in the subquery.
 
     *Ryuta Kamizono*
 

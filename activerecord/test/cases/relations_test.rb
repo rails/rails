@@ -299,6 +299,24 @@ class RelationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_subquery_with_limited_eager_loading_of_singular_associations_leaves_out_the_joins
+    # The first post has two comments, which would take two rows of the limit.
+    ids = Post.order(:id).limit(3).ids
+
+    [
+      Post.eager_load(:author),
+      Post.eager_load(:last_comment),
+      Post.includes(:author).references(:authors),
+    ].each do |posts|
+      relation = Post.where(id: posts.order(:id).limit(3))
+
+      queries = capture_sql { assert_equal ids, relation.map(&:id).sort }
+
+      assert_equal 1, queries.size
+      assert_no_match(/JOIN/, queries.first)
+    end
+  end
+
   def test_subquery_with_limited_eager_loading_limits_records_before_distinct_values
     subquery = Post.eager_load(:comments).order(:id).limit(3).select(:author_id).distinct
     author_ids = Post.order(:id).limit(3).map(&:author_id).uniq
