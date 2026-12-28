@@ -102,6 +102,21 @@ class ActiveRecord::Encryption::EncryptionSchemesTest < ActiveRecord::Encryption
     end
   end
 
+  test "the oldest scheme serializes through the attribute's own type" do
+    ActiveRecord::Encryption.config.support_unencrypted_data = false
+
+    encrypted_book_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+
+      serialize :original_name, coder: JSON
+      encrypts :original_name, deterministic: true, previous: { deterministic: true, key: "old key" }
+    end
+
+    book = encrypted_book_class.create!(original_name: { "a" => 1 })
+
+    assert_equal({ "a" => 1 }, book.reload.original_name)
+  end
+
   test "deterministic encryption is fixed by default: it will always use the oldest scheme to encrypt data" do
     ActiveRecord::Encryption.config.support_unencrypted_data = false
     ActiveRecord::Encryption.config.deterministic_key = "12345"
