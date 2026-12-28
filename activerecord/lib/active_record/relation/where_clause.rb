@@ -117,6 +117,12 @@ module ActiveRecord
         predicates.any? { |node| predicate_references_other_table?(node, table) }
       end
 
+      # Whether every predicate only compares columns of `table` with values. Unlike
+      # `references_other_tables?`, it looks at both sides of a comparison.
+      def compares_only_values?(table)
+        predicates.all? { |node| compares_only_values_of?(node, table) }
+      end
+
       # Splits into the predicates only on `table` and the others, such as the
       # ones on other tables or SQL strings.
       def partition_by_table(table)
@@ -138,6 +144,32 @@ module ActiveRecord
       private
         def predicate_references_other_table?(node, table)
           !node.eql?("") && !Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+        end
+
+        def compares_only_values_of?(node, table)
+          case node
+          when Arel::Nodes::And, Arel::Nodes::Or
+            node.children.all? { |child| compares_only_values_of?(child, table) }
+          when Arel::Nodes::Grouping, Arel::Nodes::Not
+            compares_only_values_of?(node.expr, table)
+          when Arel::Nodes::HomogeneousIn
+            node.attribute.relation == table
+          when Arel::Nodes::Binary
+            node.left.is_a?(Arel::Attributes::Attribute) && node.left.relation == table && plain_value?(node.right)
+          else
+            node.eql?("")
+          end
+        end
+
+        def plain_value?(node)
+          case node
+          when nil, ActiveModel::Attribute, Arel::Nodes::Casted, Arel::Nodes::Quoted, Arel::Nodes::BindParam
+            true
+          when Array
+            node.all? { |value| plain_value?(value) }
+          when Arel::Nodes::And # The two ends of a BETWEEN.
+            plain_value?(node.children)
+          end
         end
 
         def each_attributes
