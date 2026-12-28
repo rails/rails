@@ -8,10 +8,10 @@ module ActiveRecord
       private
         # Each owner's rows numbered in the scope's order, for the query to
         # pick from: the limit and the offset are applied by what reads it.
-        def number_rows(scope, partitions, aliases, name, owners = nil)
+        def number_rows(scope, partitions, name, owners = nil)
           # Rows a scope rolls up are rolled up before they are numbered,
           # so what one of them stands for has to be one owner's.
-          ast = scope.unscope(:limit, :offset).group_rows_by(partitions).arel(aliases).ast
+          ast = scope.unscope(:limit, :offset).group_rows_by(partitions).arel.ast
 
           window = Arel::Nodes::Window.new
           window.partitions = partitions

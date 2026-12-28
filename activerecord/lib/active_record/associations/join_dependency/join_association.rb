@@ -169,7 +169,7 @@ module ActiveRecord
               end
 
               number = table["__row_number"]
-              numbered = number_rows(scope, inside.map(&:left), aliases, number.name, owners)
+              numbered = number_rows(scope, inside.map(&:left), number.name, owners)
 
               # A join does not keep the order a subquery of its own reads in,
               # so the query around it orders by the numbers, where more than
@@ -365,7 +365,9 @@ module ActiveRecord
             # read: the key is matched to it as the one value it is.
             inner = inner.reselect(keys.map { |key| inner_table[key] }).limit(1)
             inner.drop_global_optimizer_hints!
-            scope.where!(reflection.key_value(table).eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
+            # Keep the scope's joins from hiding the outer table.
+            aliases = Hash.new(0).merge!(table.name => 1)
+            scope.where!(reflection.key_value(table).eq(Arel::Nodes::Grouping.new(inner.arel(aliases).ast)))
           end
 
           # A `belongs_to` matches a key, so an order picks nothing there.

@@ -238,7 +238,9 @@ module ActiveRecord
           # the key is matched to it as the one value it is.
           inner = inner.reselect(keys.map { |key| table[key] }).limit(1)
           inner.drop_global_optimizer_hints!
-          scope.where!(reflection.key_value(outer).eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
+          # Keep the scope's joins from hiding the outer table.
+          aliases = Hash.new(0).merge!(outer.name => 1)
+          scope.where!(reflection.key_value(outer).eq(Arel::Nodes::Grouping.new(inner.arel(aliases).ast)))
         end
 
         # The records the chain's last link reads for the owner, read by a
@@ -333,12 +335,15 @@ module ActiveRecord
           if picks == :lateral
             # MySQL takes no `LIMIT` in an `IN` subquery: a table of its own
             # carries it, and the keys are read back off that.
-            picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel.ast), name)
+            #
+            # Keep the scope's joins from hiding the outer table.
+            aliases = Hash.new(0).merge!(foreign_table.name => 1)
+            picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel(aliases).ast), name)
             keys = Arel::SelectManager.new(picked).project(Arel.star)
           else
             # The numbers stand in for the `LIMIT`, which the rows of every
             # record in between are read under rather than the one row's.
-            numbered = number_rows(inner, partitions, nil, "__row_number")
+            numbered = number_rows(inner, partitions, "__row_number")
             picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(numbered), name)
             keys = Arel::SelectManager.new(picked).project(*columns.map { |column| picked[column] })
             keys = keys.where(Arel::Nodes::And.new(number_range(picked["__row_number"], inner)))
