@@ -629,6 +629,7 @@ module ActiveRecord
         Array === value ? value.any? : value
       end
       invalid_methods |= [:distinct_on] if from_distinct_on?
+      invalid_methods << "having without group" if having_without_group?
       if invalid_methods.any?
         raise ActiveRecordError.new("update_all doesn't support #{invalid_methods.join(', ')}")
       end
@@ -1094,6 +1095,7 @@ module ActiveRecord
         Array === value ? value.any? : value
       end
       invalid_methods |= [:distinct_on] if from_distinct_on?
+      invalid_methods << "having without group" if having_without_group?
       if invalid_methods.any?
         raise ActiveRecordError.new("delete_all doesn't support #{invalid_methods.join(', ')}")
       end
@@ -1635,6 +1637,10 @@ module ActiveRecord
         # A grouped count returns a hash with one entry per group, and each
         # group is one record of the relation.
         result.is_a?(Hash) ? result.size : result
+      end
+
+      def having_without_group?
+        having_clause.any? && group_values.empty?
       end
 
       def from_distinct_on?
