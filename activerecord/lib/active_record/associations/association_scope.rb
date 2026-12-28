@@ -262,12 +262,9 @@ module ActiveRecord
 
           inner = apply_link_scope(inner, reflection, table, owner)
 
-          # MySQL takes no `LIMIT` in an `IN` subquery: a table of its own
-          # carries it, and the keys are read back off that.
           inner = inner.reselect(keys.map { |key| table[key] })
           inner.drop_global_optimizer_hints!
-          picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel.ast), subquery_name(outer, "limited"))
-          scope.where!(reflection.key_value(outer).in(Arel::SelectManager.new(picked).project(Arel.star)))
+          scope.where!(reflection.key_value(outer).in(inner.arel))
         end
 
         # The records the source association reads for each record in between,
@@ -337,21 +334,16 @@ module ActiveRecord
 
           inner = inner.reselect(columns.map { |column| table[column] })
           inner.drop_global_optimizer_hints!
-          name = subquery_name(outer, "picked")
 
           if picks == :lateral
-            # MySQL takes no `LIMIT` in an `IN` subquery: a table of its own
-            # carries it, and the keys are read back off that.
-            #
             # Keep the scope's joins from hiding the outer table.
             aliases = Hash.new(0).merge!(foreign_table.name => 1)
-            picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel(aliases).ast), name)
-            keys = Arel::SelectManager.new(picked).project(Arel.star)
+            keys = inner.arel(aliases)
           else
             # The numbers stand in for the `LIMIT`, which the rows of every
             # record in between are read under rather than the one row's.
             numbered = number_rows(inner, partitions, "__row_number")
-            picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(numbered), name)
+            picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(numbered), subquery_name(outer, "picked"))
             keys = Arel::SelectManager.new(picked).project(*columns.map { |column| picked[column] })
             keys = keys.where(Arel::Nodes::And.new(number_range(picked["__row_number"], inner)))
           end

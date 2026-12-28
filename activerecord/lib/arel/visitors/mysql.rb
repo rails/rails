@@ -89,6 +89,23 @@ module Arel # :nodoc: all
           super
         end
 
+        def visit_Arel_Nodes_In(o, collector)
+          super(nest_limited_subquery(o), collector)
+        end
+
+        def visit_Arel_Nodes_NotIn(o, collector)
+          super(nest_limited_subquery(o), collector)
+        end
+
+        # MySQL takes no `LIMIT` in an `IN` subquery, but does in a derived table there.
+        def nest_limited_subquery(o)
+          subquery = o.right
+          return o unless Nodes::SelectStatement === subquery && (subquery.limit || subquery.offset)
+
+          records = Nodes::Grouping.new(subquery).as("limited_records")
+          o.class.new(o.left, Arel::SelectManager.new(records).project(Arel.star).ast)
+        end
+
         def emulate_distinct_on(o)
           unless @connection.supports_window_functions?
             raise NotImplementedError, "DISTINCT ON requires window functions, which this version of MySQL does not support"

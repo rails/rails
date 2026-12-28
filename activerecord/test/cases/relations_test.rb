@@ -277,6 +277,31 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal relation.sort_by(&:id), Comment.where(id: relation).sort_by(&:id)
   end
 
+  def test_finding_with_limited_subquery
+    ids = Post.order(:id).ids
+
+    [
+      [Post.order(:id).limit(3), ids.first(3)],
+      [Post.order(id: :desc).limit(2).offset(1), ids.last(3).first(2)],
+      [Post.order(:id).offset(2), ids.drop(2)],
+      [Post.where(author_id: 1).order(:id).limit(2).select(:id), Post.where(author_id: 1).order(:id).limit(2).ids],
+      [Post.joins(:comments).order("comments.id").limit(1), Comment.order(:id).limit(1).pluck(:post_id)],
+    ].each do |subquery, expected|
+      assert_equal expected, Post.where(id: subquery).order(:id).ids
+      assert_equal ids - expected, Post.where.not(id: subquery).order(:id).ids
+    end
+  end
+
+  def test_updating_and_deleting_with_limited_subquery
+    ids = Comment.order(:id).limit(2).ids
+
+    assert_equal 2, Comment.where(id: Comment.order(:id).limit(2)).update_all(body: "limited")
+    assert_equal ids, Comment.where(body: "limited").order(:id).ids
+
+    assert_equal 2, Comment.where(id: Comment.order(:id).limit(2)).delete_all
+    assert_empty Comment.where(id: ids)
+  end
+
   def test_subquery_with_limited_eager_loading_does_not_read_the_ids_first
     limited = Post.eager_load(:comments, :taggings).where(author_id: 1).order(id: :desc)
     expected = Post.where(author_id: 1).order(id: :desc)
