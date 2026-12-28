@@ -166,6 +166,8 @@ class TouchLaterTest < ActiveRecord::TestCase
   class TransactionTest < ActiveRecord::TestCase
     self.use_transactional_tests = false
 
+    fixtures :nodes, :trees
+
     def test_saving_parent_after_committed_association_touch
       owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
 
@@ -235,6 +237,378 @@ class TouchLaterTest < ActiveRecord::TestCase
 
       assert_equal Time.utc(2026, 1, 2), owner.reload.updated_at
     end
+
+    def test_repeated_touch_later_keeps_the_names_given_before
+      owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
+
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { owner.touch_later(:happy_at) }
+        travel_to(Time.utc(2026, 1, 3)) { owner.touch_later }
+      end
+
+      owner.reload
+      assert_equal Time.utc(2026, 1, 3), owner.happy_at
+      assert_equal Time.utc(2026, 1, 3), owner.updated_at
+    end
+
+    def test_touch_later_after_an_immediate_touch_is_applied
+      owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
+
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { owner.touch_later }
+        owner.touch(time: Time.utc(2026, 1, 3))
+        travel_to(Time.utc(2026, 1, 4)) { owner.touch_later }
+      end
+
+      assert_equal Time.utc(2026, 1, 4), owner.reload.updated_at
+    end
+
+    def test_immediate_touch_replaces_the_deferred_touch
+      owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
+
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 3)) { owner.touch_later }
+        owner.touch(time: Time.utc(2026, 1, 2))
+      end
+
+      assert_equal Time.utc(2026, 1, 2), owner.reload.updated_at
+    end
+
+    def test_deferred_touch_is_not_applied_to_a_dup
+      owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create! }
+      copy = nil
+
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { owner.touch_later }
+        copy = owner.dup
+        travel_to(Time.utc(2026, 1, 3)) { copy.save! }
+      end
+
+      assert_equal Time.utc(2026, 1, 3), copy.reload.updated_at
+    ensure
+      Owner.delete(copy.id) if copy&.id
+    end
+
+    def test_timestamp_assigned_after_a_committed_touch_of_nested_records_is_kept
+      root = nil
+      Node.transaction do
+        root = Node.create!(tree: trees(:root))
+        Node.create!(tree: trees(:root), parent: Node.create!(tree: trees(:root), parent: root))
+      end
+
+      root.update!(updated_at: Time.utc(2026, 1, 3))
+      assert_equal Time.utc(2026, 1, 3), root.reload.updated_at
+    ensure
+      Node.where(id: root.id..).delete_all if root
+    end
+  end
+
+  class RollbackTest < ActiveRecord::TestCase
+    self.use_transactional_tests = false
+
+    setup do
+      @owner = travel_to(Time.utc(2026, 1, 1)) { Owner.create!(name: "Original") }
+    end
+
+    teardown do
+      Pet.where(owner_id: @owner.id).delete_all
+      Owner.delete(@owner.id)
+    end
+
+    def test_rollback_restores_timestamps_written_by_touch_later
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later(:happy_at) }
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at
+      assert_nil @owner.happy_at
+      assert_not_predicate @owner, :changed?
+    end
+
+    def test_rollback_restores_timestamps_written_by_repeated_association_touches
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { Pet.create!(owner: @owner) }
+        travel_to(Time.utc(2026, 1, 3)) { Pet.create!(owner: @owner) }
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at
+      assert_not_predicate @owner, :changed?
+    end
+
+    def test_savepoint_rollback_restores_timestamp_of_outer_deferred_touch
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+
+        Owner.transaction(requires_new: true) do
+          travel_to(Time.utc(2026, 1, 3)) { @owner.touch_later }
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal Time.utc(2026, 1, 2), @owner.updated_at
+        assert_not_predicate @owner, :changed?
+      end
+    end
+
+    def test_saving_at_the_time_of_a_rolled_back_touch_updates_the_timestamp
+      travel_to(Time.utc(2026, 1, 2)) do
+        Owner.transaction do
+          @owner.touch_later
+          raise ActiveRecord::Rollback
+        end
+
+        @owner.update!(name: "Updated")
+      end
+
+      assert_equal Time.utc(2026, 1, 2), @owner.reload.updated_at
+    end
+
+    def test_rollback_keeps_timestamp_assigned_after_touch_later
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+        @owner.updated_at = Time.utc(2026, 1, 3)
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal Time.utc(2026, 1, 3), @owner.updated_at
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at_was
+    end
+
+    def test_rollback_of_a_save_after_touch_later_keeps_the_original_timestamp
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+        travel_to(Time.utc(2026, 1, 3)) { @owner.update!(name: "Updated") }
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal "Original", @owner.name_was
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at_was
+    end
+
+    def test_rollback_keeps_saved_timestamp_after_touching_again
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+        travel_to(Time.utc(2026, 1, 3)) { @owner.update!(name: "Updated") }
+        travel_to(Time.utc(2026, 1, 4)) { @owner.touch_later }
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal Time.utc(2026, 1, 3), @owner.updated_at
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at_was
+    end
+
+    def test_rollback_of_a_touch_later_after_a_save_keeps_the_original_timestamp
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.update!(name: "Updated") }
+        travel_to(Time.utc(2026, 1, 3)) { @owner.touch_later }
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at_was
+    end
+
+    def test_rollback_restores_timestamp_after_immediate_touch_in_savepoint
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+        Owner.transaction(requires_new: true) { @owner.touch(time: Time.utc(2026, 1, 3)) }
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at_was
+    end
+
+    def test_failed_commit_restores_timestamp_after_the_deferred_touch_is_applied
+      assert_raises(RuntimeError) do
+        Owner.transaction do
+          travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+          Owner.lease_connection.current_transaction.before_commit { raise "failed" }
+        end
+      end
+
+      assert_equal Time.utc(2026, 1, 1), Owner.find(@owner.id).updated_at
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at_was
+    end
+
+    def test_rollback_restores_timestamp_of_a_destroyed_record
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+        @owner.destroy!
+        raise ActiveRecord::Rollback
+      end
+
+      assert_not_predicate @owner, :frozen?
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at
+      assert_not_predicate @owner, :changed?
+    end
+
+    def test_rollback_restores_timestamp_of_a_deleted_record
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+        @owner.delete
+        raise ActiveRecord::Rollback
+      end
+
+      assert_not_predicate @owner, :frozen?
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at
+      travel_to(Time.utc(2026, 1, 3)) { @owner.update!(name: "Updated") }
+      assert_equal Time.utc(2026, 1, 3), @owner.reload.updated_at
+    end
+
+    def test_savepoint_rollback_restores_timestamp_of_a_record_touched_and_destroyed_after_a_save
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.update!(name: "Updated") }
+
+        Owner.transaction(requires_new: true) do
+          travel_to(Time.utc(2026, 1, 3)) { @owner.touch_later }
+          @owner.destroy!
+          raise ActiveRecord::Rollback
+        end
+
+        assert_not_predicate @owner, :frozen?
+        assert_equal Time.utc(2026, 1, 2), @owner.updated_at
+        assert_not_predicate @owner, :changed?
+      end
+
+      assert_equal Time.utc(2026, 1, 2), @owner.reload.updated_at
+    end
+
+    def test_savepoint_rollback_of_a_deletion_keeps_the_outer_deferred_touch
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+
+        Owner.transaction(requires_new: true) do
+          @owner.delete
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal Time.utc(2026, 1, 2), @owner.updated_at
+      end
+
+      assert_equal Time.utc(2026, 1, 2), @owner.reload.updated_at
+    end
+
+    def test_outer_rollback_restores_timestamps_touched_in_a_released_savepoint
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+        Owner.transaction(requires_new: true) do
+          travel_to(Time.utc(2026, 1, 3)) { @owner.touch_later(:happy_at) }
+        end
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at
+      assert_nil @owner.happy_at
+    end
+
+    def test_touch_later_outside_a_transaction_after_a_rollback
+      Owner.transaction do
+        @owner.touch_later
+        raise ActiveRecord::Rollback
+      end
+
+      assert_nothing_raised { 2.times { @owner.touch_later } }
+    end
+
+    def test_save_at_the_time_of_a_rolled_back_touch_survives_another_savepoint_rollback
+      travel_to(Time.utc(2026, 1, 2)) do
+        Owner.transaction do
+          Owner.transaction(requires_new: true) do
+            @owner.touch_later
+            raise ActiveRecord::Rollback
+          end
+
+          @owner.update!(name: "Updated")
+
+          Owner.transaction(requires_new: true) do
+            @owner.update!(name: "Updated again")
+            raise ActiveRecord::Rollback
+          end
+        end
+      end
+
+      assert_equal Time.utc(2026, 1, 2), @owner.updated_at_was
+    end
+
+    def test_touch_later_in_a_rollback_callback_of_another_record_is_applied
+      owner = @owner
+      other = create_owner_with_after_rollback { owner.touch_later }
+
+      Owner.transaction do
+        Owner.transaction(requires_new: true) do
+          other.touch
+          travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later(:happy_at) }
+          travel_to(Time.utc(2026, 1, 3))
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      @owner.reload
+      assert_equal Time.utc(2026, 1, 3), @owner.updated_at
+      assert_nil @owner.happy_at
+    ensure
+      travel_back
+      Owner.delete(other.id) if other
+    end
+
+    def test_touch_in_a_rollback_callback_of_another_record_ignores_the_rolled_back_touch
+      owner = @owner
+      other = create_owner_with_after_rollback { owner.touch(time: Time.utc(2026, 1, 3)) }
+
+      Owner.transaction do
+        Owner.transaction(requires_new: true) do
+          other.touch
+          travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later(:happy_at) }
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      @owner.reload
+      assert_equal Time.utc(2026, 1, 3), @owner.updated_at
+      assert_nil @owner.happy_at
+    ensure
+      Owner.delete(other.id) if other
+    end
+
+    def test_outer_rollback_after_a_touch_later_in_a_rollback_callback_restores_the_original_timestamp
+      touched = @owner
+      other = create_owner_with_after_rollback { touched&.touch_later }
+
+      Owner.transaction do
+        Owner.transaction(requires_new: true) do
+          other.touch
+          travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+          raise ActiveRecord::Rollback
+        end
+        touched = nil
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at
+    ensure
+      Owner.delete(other.id) if other
+    end
+
+    def test_rollback_restores_timestamp_touched_again_by_a_clone
+      Owner.transaction do
+        travel_to(Time.utc(2026, 1, 2)) { @owner.touch_later }
+        copy = @owner.clone
+        travel_to(Time.utc(2026, 1, 3)) { copy.touch_later }
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal Time.utc(2026, 1, 1), @owner.updated_at
+      assert_not_predicate @owner, :changed?
+    end
+
+    private
+      def create_owner_with_after_rollback(&block)
+        Class.new(Owner) do
+          self.table_name = "owners"
+          def self.name; "Owner"; end
+          after_rollback(&block)
+        end.create!(name: "Other")
+      end
   end
 
   class FullCommitTest < ActiveRecord::TestCase
