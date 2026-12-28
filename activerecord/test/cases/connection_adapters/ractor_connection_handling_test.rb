@@ -1435,6 +1435,23 @@ module ActiveRecord
             assert_equal 0, main_pool.with_connection { |conn| conn.select_value("SELECT COUNT(*) FROM #{widgets_table}") }
           end
 
+          def test_returns_the_unused_connection_of_a_terminated_ractor_without_connecting
+            held = main_pool.checkout
+
+            on_ractor do
+              ActiveRecord::Base.lease_connection.begin_transaction
+              nil
+            end
+
+            wait_until { main_pool.stat[:busy] == 1 }
+            returned = main_pool.connections - [held]
+            assert_equal 1, returned.size
+            assert_not_predicate returned.first, :connected?
+            assert_equal 0, returned.first.open_transactions
+          ensure
+            main_pool.checkin(held) if held
+          end
+
           def test_returns_the_connection_of_a_terminated_thread_when_another_thread_connects
             tokens = on_ractor do
               abandoned = Thread.new { ActiveRecord::Base.lease_connection.instance_variable_get(:@connection_token) }.value

@@ -249,7 +249,8 @@ module ActiveRecord
 
             abandoned.each do |connection|
               reclaim(connection)
-              connection.reset!
+              # A reset would connect a connection that the caller never used.
+              connection.connected? ? connection.reset! : connection.disconnect!
               connection.pool.checkin(connection)
             rescue ActiveRecordError
               connection.pool.remove(connection)
