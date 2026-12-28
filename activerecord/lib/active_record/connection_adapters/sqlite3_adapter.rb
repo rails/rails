@@ -261,6 +261,10 @@ module ActiveRecord
         true
       end
 
+      def materializes_nested_joins? # :nodoc:
+        true
+      end
+
       #: () -> bool
       def supports_window_functions?
         true

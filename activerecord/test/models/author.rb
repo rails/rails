@@ -187,6 +187,20 @@ class Author < ActiveRecord::Base
   has_many :hello_post_comments, through: :hello_posts, source: :comments
   has_many :posts_with_no_comments, -> { where("comments.id" => nil).includes(:comments) }, class_name: "Post"
   has_many :posts_with_no_comments_2, -> { left_joins(:comments).where("comments.id": nil) }, class_name: "Post"
+  has_many :posts_missing_comments, -> { where.missing(:comments) }, class_name: "Post"
+  has_many :posts_with_no_comments_by_string_joins, -> {
+    joins("LEFT OUTER JOIN comments ON comments.post_id = posts.id").where("comments.id": nil)
+  }, class_name: "Post"
+  has_many :posts_with_no_comments_by_arel_joins, -> {
+    comments = Comment.arel_table
+    on = comments.create_on(comments[:post_id].eq(Post.arel_table[:id]))
+    joins(comments.create_join(comments, on, Arel::Nodes::OuterJoin)).where("comments.id": nil)
+  }, class_name: "Post"
+  has_many :tags_of_posts_missing_comments, through: :posts_missing_comments, source: :tags
+  # The join of the scope is on a table of the chain.
+  has_many :comments_without_post_author_essays, -> {
+    joins("LEFT OUTER JOIN essays ON essays.writer_id = posts.title").where("essays.id": nil)
+  }, through: :posts, source: :comments
 
   has_many :hello_posts_with_hash_conditions, -> { where(body: "hello") }, class_name: "Post"
   has_many :hello_post_comments_with_hash_conditions, through: :hello_posts_with_hash_conditions, source: :comments

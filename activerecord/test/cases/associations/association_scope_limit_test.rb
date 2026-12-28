@@ -14,7 +14,7 @@ require "models/tagging"
 # loading strategies are covered here: `includes` picks between them, so they
 # must agree.
 class AssociationScopeLimitTest < ActiveRecord::TestCase
-  fixtures :authors, :author_addresses, :posts, :comments
+  fixtures :authors, :author_addresses, :posts, :comments, :tags, :taggings
 
   # The option is declared on the association, so the shared associations of
   # `Author` are declared again here with it.
@@ -501,6 +501,25 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
         picked = LimitedAuthor.find(author.id).posts_sorted_by_id_limited.map(&:id)
         assert_equal Comment.where(post_id: picked).ids.sort, author.unordered_comments.map(&:id).sort
       end
+    end
+
+    # The link nests the joins of its scope, and the subquery takes it in whole.
+    def test_eager_load_a_limit_on_a_through_association_whose_link_filters_on_its_own_outer_joins
+      klass = Class.new(Author) do
+        has_many :top_tagging, -> { order(id: :desc).limit(1) }, through: :posts_missing_comments, source: :taggings,
+          limits_per_record: true
+
+        def self.name
+          "OuterJoinLinkAuthor"
+        end
+      end
+
+      expected = klass.order(:id).map { |author| author.top_tagging.map(&:id) }
+      assert_includes expected, []
+      assert_predicate expected.flatten, :any?
+
+      authors = klass.eager_load(:top_tagging).order(:id).to_a
+      assert_equal expected, authors.map { |author| author.top_tagging.map(&:id) }
     end
 
     # The source association picks its records for each record in between, so

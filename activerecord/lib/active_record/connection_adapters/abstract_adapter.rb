@@ -882,6 +882,12 @@ module ActiveRecord
         false
       end
 
+      # Does the database read all of the rows of the joins nested in an outer
+      # join, even if only a few of them are looked for?
+      def materializes_nested_joins? # :nodoc:
+        false
+      end
+
       # Can this adapter write an Arel::Nodes::ValuesTable, a table of literal
       # rows for a query to join against?
       #

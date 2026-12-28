@@ -14,7 +14,7 @@ require "models/reference"
 require "models/job"
 
 class LeftOuterJoinAssociationTest < ActiveRecord::TestCase
-  fixtures :authors, :author_addresses, :essays, :posts, :comments, :ratings, :categorizations, :people
+  fixtures :authors, :author_addresses, :essays, :posts, :comments, :ratings, :categorizations, :people, :tags, :taggings
 
   def test_where_missing_applies_to_its_own_join_when_eager_loading_the_same_table
     expected = Post.where.missing(:comments).order(:id).to_a
@@ -152,6 +152,41 @@ class LeftOuterJoinAssociationTest < ActiveRecord::TestCase
     author.categorizations.create! special: true
 
     assert_equal [author], Author.where(id: author).left_outer_joins(:special_categorizations)
+  end
+
+  def test_left_outer_joins_with_scope_filtering_on_its_own_outer_joins
+    authors(:david).posts_missing_comments.each { |post| post.comments.create!(body: "Now with a comment") }
+
+    expected = Author.all.flat_map do |author|
+      post_ids = author.posts_with_no_comments_2.map(&:id)
+      (post_ids.presence || [nil]).map { |post_id| [author.id, post_id] }
+    end
+    assert_includes expected.map(&:last), nil
+    assert_not_empty expected.filter_map(&:last)
+
+    [
+      :posts_with_no_comments,
+      :posts_with_no_comments_2,
+      :posts_missing_comments,
+      :posts_with_no_comments_by_string_joins,
+      :posts_with_no_comments_by_arel_joins,
+    ].each do |association|
+      assert_equal expected.to_set, Author.left_outer_joins(association).pluck("authors.id", "posts.id").to_set, association
+    end
+  end
+
+  def test_left_outer_joins_through_association_with_scope_filtering_on_its_own_outer_joins
+    authors(:bob).posts_missing_comments.first.tags << tags(:general)
+
+    expected = Author.all.flat_map do |author|
+      tag_ids = author.tags_of_posts_missing_comments.map(&:id)
+      (tag_ids.presence || [nil]).map { |tag_id| [author.id, tag_id] }
+    end
+    assert_not_empty expected.filter_map(&:last)
+
+    rows = Author.left_outer_joins(:tags_of_posts_missing_comments).pluck("authors.id", "tags.id")
+    assert_equal expected.reject { |_, tag_id| tag_id.nil? }.sort, rows.reject { |_, tag_id| tag_id.nil? }.sort
+    assert_equal Author.ids.sort, rows.map(&:first).uniq.sort
   end
 
   def test_left_outer_joins_includes_all_nested_associations
