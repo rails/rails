@@ -2141,3 +2141,86 @@ class AssociationScopeLimitCompositeKeyTest < ActiveRecord::TestCase
       end
     end
 end
+
+# A subquery stands in for the table it picks the records of, under an alias
+# that carries no schema of its own, so a qualified name loses it there.
+class AssociationScopeLimitQualifiedNameTest < ActiveRecord::TestCase
+  fixtures :authors, :posts, :comments
+
+  # SQLite reads no table of a schema's of its own.
+  if current_adapter?(:PostgreSQLAdapter, :Mysql2Adapter, :TrilogyAdapter)
+    SCHEMA = if current_adapter?(:PostgreSQLAdapter)
+      "public"
+    else
+      ActiveRecord::Base.connection_db_config.database
+    end
+
+    class QualifiedComment < ActiveRecord::Base
+      self.table_name = "#{SCHEMA}.comments"
+      self.inheritance_column = nil
+    end
+
+    class QualifiedPost < ActiveRecord::Base
+      self.table_name = "#{SCHEMA}.posts"
+      self.inheritance_column = nil
+
+      has_many :comments, class_name: "AssociationScopeLimitQualifiedNameTest::QualifiedComment",
+        foreign_key: :post_id
+    end
+
+    class QualifiedAuthor < ActiveRecord::Base
+      self.table_name = "#{SCHEMA}.authors"
+
+      has_many :first_posts, -> { order(:id).limit(1) },
+        class_name: "AssociationScopeLimitQualifiedNameTest::QualifiedPost",
+        foreign_key: :author_id, limits_per_record: true
+      has_many :first_comments, through: :first_posts, source: :comments
+    end
+
+    setup do
+      @expected = QualifiedAuthor.order(:id).to_a.map do |author|
+        post = QualifiedPost.where(author_id: author.id).order(:id).first
+        post ? post.comments.ids.sort : []
+      end
+      assert_predicate @expected.flatten, :any?
+    end
+
+    connection = ActiveRecord::Base.lease_connection
+
+    # Naming the subquery after the table is what a `LATERAL` subquery and a
+    # window function do: without either, no subquery stands in for one.
+    if connection.supports_lateral_joins? || connection.supports_window_functions?
+      def test_a_qualified_name_is_left_out_of_the_name_a_subquery_goes_by
+        assert_equal @expected, read(:first_comments)
+        assert_equal @expected, read(:first_comments, :eager_load)
+      end
+    end
+
+    if connection.supports_window_functions? ||
+      connection.supports_lateral_joins? && connection.supports_values_table?
+      def test_a_preload_leaves_a_qualified_name_out_of_the_name_as_well
+        assert_equal @expected, read(:first_comments, :preload)
+      end
+    end
+
+    if connection.supports_window_functions?
+      def test_a_qualified_name_is_left_out_where_the_rows_are_numbered
+        without_lateral_joins do
+          [:preload, :eager_load].each do |strategy|
+            assert_equal @expected, read(:first_comments, strategy), strategy.inspect
+          end
+        end
+      end
+    end
+
+    private
+      def read(name, strategy = nil)
+        scope = strategy ? QualifiedAuthor.public_send(strategy, name) : QualifiedAuthor.all
+        scope.order(:id).to_a.map { |author| author.public_send(name).map(&:id).sort }
+      end
+
+      def without_lateral_joins(&block)
+        ActiveRecord::Base.lease_connection.stub(:supports_lateral_joins?, false, &block)
+      end
+  end
+end
