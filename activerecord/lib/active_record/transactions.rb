@@ -488,9 +488,12 @@ module ActiveRecord
         _run_rollback_callbacks
       end
     ensure
-      restore_transaction_record_state(force_restore_state)
-      clear_transaction_record_state
-      @_trigger_update_callback = @_trigger_destroy_callback = false if force_restore_state
+      # If the transaction the state was remembered in rolled back, nothing done since then persisted.
+      if force_restore_state || @_start_transaction_state&.dig(:transaction_state)&.rolledback?
+        restore_transaction_record_state
+        @_start_transaction_state = nil
+        @_trigger_update_callback = @_trigger_destroy_callback = false
+      end
     end
 
     # Executes a block within a transaction and captures its return value as a
@@ -566,9 +569,8 @@ module ActiveRecord
           destroyed: @destroyed,
           attributes: @attributes,
           frozen?: frozen?,
-          level: 0
+          transaction_state: self.class.with_connection(&:current_transaction).state
         }
-        @_start_transaction_state[:level] += 1
 
         if _committed_already_called
           @_new_record_before_last_commit = false
@@ -577,43 +579,31 @@ module ActiveRecord
         end
       end
 
-      # Clear the new record state and id of a record.
-      def clear_transaction_record_state
-        return unless @_start_transaction_state
-        @_start_transaction_state[:level] -= 1
-        @_start_transaction_state = nil if @_start_transaction_state[:level] < 1
-      end
-
       # Restore the new record state and id of a record that was previously saved by a call to save_record_state.
-      def restore_transaction_record_state(force_restore_state = false)
+      def restore_transaction_record_state
         if restore_state = @_start_transaction_state
-          if force_restore_state || restore_state[:level] <= 1
-            @new_record = restore_state[:new_record]
-            @previously_new_record = restore_state[:previously_new_record]
-            if @destroyed && !restore_state[:destroyed]
-              @destroyed_by_association = nil
-              @_trigger_destroy_callback = false
-            end
-            @destroyed = restore_state[:destroyed]
-            attributes = restore_state[:attributes].map do |attr|
-              value = @attributes.fetch_value(attr.name)
-              attr = attr.with_value_from_user(value) if attr.value != value
-              attr
-            end
-            @_lock_history&.restore(attributes)
-            @attributes = attributes
-            @mutations_from_database = nil
-            @mutations_before_last_save = nil
-            columns = self.class.primary_key_definition.columns
-            restored_id = Array(restore_state[:id])
-            if columns.map { |col| @attributes.fetch_value(col) } != restored_id
-              columns.zip(restored_id).each do |col, val|
-                @attributes.write_from_user(col, val)
-              end
-            end
-            freeze if restore_state[:frozen?]
-            @_deletion&.restore
+          @new_record = restore_state[:new_record]
+          @previously_new_record = restore_state[:previously_new_record]
+          @destroyed_by_association = nil if @destroyed && !restore_state[:destroyed]
+          @destroyed = restore_state[:destroyed]
+          attributes = restore_state[:attributes].map do |attr|
+            value = @attributes.fetch_value(attr.name)
+            attr = attr.with_value_from_user(value) if attr.value != value
+            attr
           end
+          @_lock_history&.restore(attributes)
+          @attributes = attributes
+          @mutations_from_database = nil
+          @mutations_before_last_save = nil
+          columns = self.class.primary_key_definition.columns
+          restored_id = Array(restore_state[:id])
+          if columns.map { |col| @attributes.fetch_value(col) } != restored_id
+            columns.zip(restored_id).each do |col, val|
+              @attributes.write_from_user(col, val)
+            end
+          end
+          freeze if restore_state[:frozen?]
+          @_deletion&.restore
         end
       end
 
