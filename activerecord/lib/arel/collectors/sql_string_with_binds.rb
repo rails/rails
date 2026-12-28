@@ -15,6 +15,7 @@ module Arel # :nodoc: all
         @binds << bind
         self
       end
+      alias_method :add_bind_param, :add_bind
 
       def add_binds(binds, proc_for_binds = nil, &)
         super

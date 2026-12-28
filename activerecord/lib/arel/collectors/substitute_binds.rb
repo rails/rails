@@ -5,10 +5,15 @@ module Arel # :nodoc: all
     class SubstituteBinds
       attr_accessor :preparable, :retryable
 
+      # Binds sent as real query parameters rather than substituted into SQL.
+      attr_reader :binds
+
       def initialize(quoter, delegate_collector = (buffer = +""))
         @quoter = quoter
         @delegate = delegate_collector
         @sql = buffer
+        @binds = []
+        @bind_index = 1
       end
 
       def <<(str)
@@ -23,6 +28,18 @@ module Arel # :nodoc: all
 
       def add_binds(binds, proc_for_binds = nil, &)
         self << binds.map { |bind| quoter.quote(bind) }.join(", ")
+      end
+
+      # Keeps +bind+ as a real parameter instead of inlining its value into the
+      # SQL. A placeholder is appended (e.g. +$1+), and the bind is exposed
+      # via #binds so it can be sent over the wire. This
+      # lets a single bind (such as an array for `col = ANY($1)`) avoid being
+      # expanded into the SQL text even when prepared statements are disabled.
+      def add_bind_param(bind, &block)
+        @binds << bind
+        self << block.call(@bind_index)
+        @bind_index += 1
+        self
       end
 
       def value

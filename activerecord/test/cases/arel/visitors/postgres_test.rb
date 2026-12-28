@@ -11,6 +11,27 @@ module Arel
         @attr = @table[:id]
       end
 
+      test "array bind uses one prepared parameter" do
+        connection = Table.engine.lease_connection
+        connection.define_singleton_method(:build_homogeneous_in_bind) { |_attribute, _values| :array_bind }
+        node = Nodes::HomogeneousArrayBind.new([1, 2], @attr, :in)
+
+        sql, binds = @visitor.accept(node, Collectors::SQLStringWithBinds.new).value
+
+        assert_equal %{"users"."id" = ANY($1)}, sql
+        assert_equal [:array_bind], binds
+      end
+
+      test "array bind stays a parameter in unprepared SQL" do
+        connection = Table.engine.lease_connection
+        connection.define_singleton_method(:build_homogeneous_in_bind) { |_attribute, _values| :array_bind }
+        node = Nodes::HomogeneousArrayBind.new([1, 2], @attr, :in)
+        collector = Collectors::SubstituteBinds.new(connection)
+
+        assert_equal %{"users"."id" = ANY($1)}, @visitor.accept(node, collector).value
+        assert_equal [:array_bind], collector.binds
+      end
+
       test "locking defaults to FOR UPDATE" do
         assert_like %{
           FOR UPDATE
