@@ -530,6 +530,7 @@ module ActionController
         cookies.update_cookies_from_jar
         @request.set_header "HTTP_COOKIE", cookies.to_header
         @request.delete_header "action_dispatch.cookies"
+        @request.delete_header "CONTENT_TYPE" if @response.sent?
 
         @request          = TestRequest.new scrub_env!(@request.env), @request.session, @controller.class
         @response         = build_response @response_klass
