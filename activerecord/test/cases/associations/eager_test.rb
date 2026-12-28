@@ -243,6 +243,8 @@ class EagerAssociationTest < ActiveRecord::TestCase
     has_many :included_named_post_comments, through: :included_named_posts, source: :comments
     has_many :technology_categorization_posts, through: :technology_categorizations, source: :post
     has_many :technology_categorization_categories, through: :technology_categorizations, source: :category
+    has_many :included_post_named_categorizations, through: :included_posts, source: :named_categorizations
+    has_many :arel_joined_post_categorizations, through: :arel_joined_posts, source: :named_categorizations
     has_many :twice_joined_post_comments, through: :twice_joined_posts, source: :comments
     has_many :arel_joined_post_comments, through: :arel_joined_posts, source: :comments
     has_many :joined_post_categorizations, through: :joined_posts, source: :categorizations
@@ -264,6 +266,26 @@ class EagerAssociationTest < ActiveRecord::TestCase
       [ScopeJoinsAuthor.order(:id), ScopeJoinsAuthor.order(:id).preload(association)].each do |authors|
         assert_equal expected, authors.map { |a| a.public_send(association).map(&:id).uniq.sort }, association
       end
+    end
+  end
+
+  def test_loading_through_a_scope_with_conditions_on_a_table_joined_again
+    Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+
+    {
+      general_post_named_categorizations: [:general_posts, :named_categorizations],
+      categorized_post_categorizations: [:categorized_posts, :categorizations],
+      included_post_named_categorizations: [:included_posts, :named_categorizations],
+      arel_joined_post_categorizations: [:arel_joined_posts, :named_categorizations],
+    }.each do |association, (through, source)|
+      expected = ScopeJoinsAuthor.order(:id).map { |a| a.public_send(through).uniq.flat_map(&source).map(&:id).sort }
+      actual = ScopeJoinsAuthor.order(:id).map { |a| a.public_send(association).map(&:id).uniq.sort }
+      assert_not_empty expected.flatten, association
+      assert_equal expected, actual, association
+
+      # Another join of the table leaves the conditions where they are.
+      joined = ScopeJoinsAuthor.order(:id).map { |a| a.public_send(association).joins(:category, :post).distinct.ids.sort }
+      assert_equal expected, joined, association
     end
   end
 
