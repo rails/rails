@@ -200,6 +200,12 @@ module ActiveRecord
           scope
         end
 
+        # The name a subquery of this one's goes by. An alias carries no schema
+        # of its own, so a table read under one is named without it here.
+        def subquery_name(outer, picked)
+          "#{outer.name.tr(".", "_")}_#{picked}"
+        end
+
         # The record the link reads, read by a query of its own: the join around
         # it stands for every record the owner has.
         def match_one_record(scope, reflection, owner)
@@ -211,7 +217,7 @@ module ActiveRecord
           # The keys the record is read by are taken off the row of the join,
           # which the owner is matched by already.
           outer = reflection.aliased_table
-          table = reflection.klass.arel_table.alias("#{outer.name}_one")
+          table = reflection.klass.arel_table.alias(subquery_name(outer, "one"))
           inner = reflection.klass_join_scope(table)
           route = reflection.association_route
 
@@ -258,7 +264,7 @@ module ActiveRecord
           # carries it, and the keys are read back off that.
           inner = inner.reselect(keys.map { |key| table[key] })
           inner.drop_global_optimizer_hints!
-          picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel.ast), "#{outer.name}_limited")
+          picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel.ast), subquery_name(outer, "limited"))
           scope.where!(reflection.key_value(outer).in(Arel::SelectManager.new(picked).project(Arel.star)))
         end
 
@@ -322,7 +328,7 @@ module ActiveRecord
 
           inner = inner.reselect(columns.map { |column| table[column] })
           inner.drop_global_optimizer_hints!
-          name = "#{outer.name}_picked"
+          name = subquery_name(outer, "picked")
 
           if picks == :lateral
             # MySQL takes no `LIMIT` in an `IN` subquery: a table of its own

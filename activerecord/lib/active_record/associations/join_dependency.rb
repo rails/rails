@@ -217,6 +217,7 @@ module ActiveRecord
             end
 
             table_name = @references[reflection.name.to_sym]&.to_s
+            table_name ||= unqualified_table_name(reflection, child.reflection)
 
             table = alias_tracker.aliased_table_for(reflection.klass.arel_table, table_name) do
               name = reflection.alias_candidate(parent.table_name)
@@ -226,6 +227,16 @@ module ActiveRecord
             @joined_tables[joined_table_key] ||= [table, root] if shared && join_type == Arel::Nodes::OuterJoin
             table
           end.concat child.children.flat_map { |c| make_constraints(child, c, join_type) }
+        end
+
+        # The name a table read under a schema goes by where a subquery stands
+        # in for it in the join: an alias carries no schema of its own.
+        def unqualified_table_name(reflection, association)
+          return unless alias_tracker.limits_per_record?
+          return unless reflection.limits_per_record? || association.limits_per_record?
+
+          name = reflection.klass.arel_table.name
+          name.tr(".", "_") if name.include?(".")
         end
 
         # The scope is not built yet, so a declared option with no `limit` in
