@@ -26,7 +26,7 @@ module ActionController
       # `json`, `js`, `xml`, `markdown` and `svg` renderers.
       #
       # You can use `ActionController::Renderers.all` to see what renderers exists for an application.
-      attr_reader :all # :doc:
+      attr_reader :all #: Set[Symbol] # :doc:
     end
 
     @all = Set.new.freeze

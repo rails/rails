@@ -21,7 +21,7 @@ module ActionView
 
       class << self
         # Overrides AbstractController::Base#controller_path
-        attr_accessor :controller_path
+        attr_accessor :controller_path #: String?
       end
 
       def controller_path=(path)
@@ -116,7 +116,7 @@ module ActionView
       #   assert_pattern { rendered.json => { title: "Hello, world" } }
       # end
       # ```
-      attr_accessor :rendered
+      attr_accessor :rendered #: String
 
       module ClassMethods
         def inherited(descendant) # :nodoc:

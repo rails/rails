@@ -5,10 +5,10 @@ require "action_view/renderer/partial_renderer"
 module ActionView
   class PartialIteration
     # The number of iterations that will be done by the partial.
-    attr_reader :size
+    attr_reader :size #: Integer?
 
     # The current iteration of the partial.
-    attr_reader :index
+    attr_reader :index #: Integer
 
     #: (Integer?) -> void
     def initialize(size)

@@ -14,17 +14,17 @@ module ActionDispatch
     # with a separate maintenance task.
     class UploadedFile
       # The basename of the file in the client.
-      attr_accessor :original_filename
+      attr_accessor :original_filename #: String?
 
       # A string with the MIME type of the file.
-      attr_accessor :content_type
+      attr_accessor :content_type #: String?
 
       # A `Tempfile` object with the actual uploaded file. Note that some of its
       # interface is available directly.
-      attr_accessor :tempfile
+      attr_accessor :tempfile #: Tempfile
 
       # A string with the headers of the multipart request.
-      attr_accessor :headers
+      attr_accessor :headers #: String?
 
       def initialize(hash) # :nodoc:
         @tempfile = hash[:tempfile]

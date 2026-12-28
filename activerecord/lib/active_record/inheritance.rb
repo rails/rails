@@ -139,7 +139,7 @@ module ActiveRecord
       # Polygon.base_class # => Polygon
       # Square.base_class # => Polygon
       # ```
-      attr_reader :base_class
+      attr_reader :base_class #: singleton(ActiveRecord::Base)
 
       # Returns whether the class is a base class.
       # See #base_class for more information.
