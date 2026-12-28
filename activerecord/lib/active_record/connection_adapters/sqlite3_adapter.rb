@@ -310,10 +310,11 @@ module ActiveRecord
       # Disconnects from the database if already connected. Otherwise, this
       # method does nothing.
       def disconnect!
-        super
-
-        @raw_connection&.close rescue nil
-        @raw_connection = nil
+        @lock.synchronize do
+          super
+          @raw_connection&.close rescue nil
+          @raw_connection = nil
+        end
       end
 
       #: () -> bool
