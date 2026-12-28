@@ -1585,6 +1585,25 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal expected, Categorization.eager_load(:general_essays_by_sql).find(1).general_essays_by_sql
   end
 
+  def test_has_many_through_with_through_scope_comparing_own_column_with_joined_table
+    expected = [categories(:general)]
+    assert_equal expected, authors(:david).own_post_categories
+    assert_equal expected, Author.preload(:own_post_categories).find(1).own_post_categories
+    assert_equal expected, Author.eager_load(:own_post_categories).find(1).own_post_categories
+    assert_equal [authors(:david), authors(:bob)], Author.joins(:own_post_categories).order(:id).to_a
+
+    assert_empty authors(:mary).own_post_categories
+  end
+
+  def test_has_many_through_with_source_scope_comparing_own_column_with_joined_table
+    expected = [categorizations(:david_welcome_general)]
+    assert_equal expected, author_addresses(:david_address).own_post_categorizations
+    assert_equal expected, AuthorAddress.preload(:own_post_categorizations).find(1).own_post_categorizations
+    assert_equal expected, AuthorAddress.eager_load(:own_post_categorizations).find(1).own_post_categorizations
+
+    assert_empty author_addresses(:mary_address).own_post_categorizations
+  end
+
   def test_duplicated_has_many_through_with_through_scope_with_joins
     Categorization.create!(author: authors(:david), post: posts(:thinking), category: categories(:technology))
 

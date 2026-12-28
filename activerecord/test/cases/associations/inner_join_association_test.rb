@@ -300,6 +300,34 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     assert_equal(expected_comment.blog_post, blog_posts.first)
   end
 
+  def test_joins_with_scope_comparing_own_column_with_joined_table
+    assert_equal [authors(:david), authors(:bob)], Author.joins(:own_post_categorizations).order(:id).to_a
+  end
+
+  def test_joins_with_scope_leaves_out_joins_its_conditions_do_not_reference
+    author = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+
+      def self.name
+        "Author"
+      end
+
+      categorizations = Categorization.arel_table
+
+      has_many :categorizations_by_subquery, -> { joins(:post).where(post_id: Post.where(author_id: 1)) },
+        class_name: "Categorization", foreign_key: :author_id
+      has_many :categorizations_by_owner, -> { joins(:post).where(categorizations[:post_id].gteq(Author.arel_table[:id])) },
+        class_name: "Categorization", foreign_key: :author_id
+    end
+
+    [:categorizations_by_subquery, :categorizations_by_owner].each do |association|
+      relation = author.joins(association)
+
+      assert_equal 1, relation.to_sql.scan("JOIN").size
+      assert_not_empty relation.to_a
+    end
+  end
+
   def test_inner_joins_includes_all_nested_associations
     sql, = capture_sql { Friendship.joins(:friend_favorite_reference_job, :follower_favorite_reference_job).to_a }
 

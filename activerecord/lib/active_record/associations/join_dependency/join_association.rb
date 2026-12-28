@@ -104,14 +104,16 @@ module ActiveRecord
             # if its joins are used below. Otherwise the tables of the unused
             # joins would make later joins of the same tables use an alias.
             aliases = alias_tracker.aliases
+            outer_tables = nil
             unless scope.joins_values.empty? && scope.left_outer_joins_values.empty?
               aliases = aliases.dup
+              outer_tables = [owner_table, *chain.drop(index + 1).map(&:last)]
             end
 
             # The predicates not on this table, such as the ones on the tables of
             # the joins of the scope, are appended to the last of those joins.
             # A `LATERAL` subquery takes the scope whole, so they stay in it.
-            scope.where_clause, others = scope.where_clause.partition_by_table(table) unless partition
+            scope.where_clause, others = scope.where_clause.partition_by_table(table, outer_tables) unless partition
 
             # A join reads every column of the table it stands in for, so a
             # subquery in its place projects those, leaving a `select` that

@@ -1870,7 +1870,7 @@ module ActiveRecord
         # It is all of the joins or none: with only some left out, the database
         # can pick a worse plan for the others.
         def removable_joins?(relation)
-          relation.where_clause.compares_only_values?(relation.table) &&
+          relation.where_clause.references_only?(relation.table) &&
             # A FROM clause can repeat the records by itself.
             relation.from_clause.empty? &&
             relation.group_values.empty? && relation.having_clause.empty? &&

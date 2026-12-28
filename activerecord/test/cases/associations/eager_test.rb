@@ -119,6 +119,14 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal [taggings(:normal_comment_rating)], rating.taggings_with_no_tag
   end
 
+  def test_loading_with_scope_comparing_own_column_with_joined_table
+    expected = [categorizations(:david_welcome_general)]
+
+    assert_equal expected, authors(:david).own_post_categorizations
+    assert_equal expected, Author.preload(:own_post_categorizations).find(authors(:david).id).own_post_categorizations
+    assert_equal expected, Author.eager_load(:own_post_categorizations).find(authors(:david).id).own_post_categorizations
+  end
+
   def test_loading_with_scope_including_joins
     member = Member.first
     assert_equal members(:groucho), member
@@ -2481,11 +2489,22 @@ class EagerAssociationTest < ActiveRecord::TestCase
       posts.where(author_id: 1).or(posts.where(title: nil)),
       posts.where(Post.arel_table[:id].between(1..4)),
       posts.where(Post.arel_table[:title].matches("%o%")),
+      posts.where(Post.arel_table[:title].lower.matches("%o%")),
+      posts.where(Post.arel_table[:id].gteq(Post.arel_table[:author_id])),
     ].each do |relation|
       expected = relation.except(:eager_load).to_a
 
       assert_empty left_joined_tables(limited_ids_sql(relation) { |records| assert_equal expected, records })
     end
+  end
+
+  def test_limited_ids_query_leaves_out_unreferenced_joins_with_composite_primary_key_conditions
+    ids = create_cpk_books_with_chapters.map(&:id)
+    books = Cpk::Book.eager_load(:chapters).where([:author_id, :id] => ids.last(4)).order(:author_id, :id).limit(2)
+
+    ids_sql = limited_ids_sql(books) { |records| assert_equal ids.last(4).first(2), records.map(&:id) }
+
+    assert_empty left_joined_tables(ids_sql)
   end
 
   def test_limited_ids_query_keeps_every_join_with_other_conditions_on_own_columns
