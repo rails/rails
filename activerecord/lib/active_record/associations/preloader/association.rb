@@ -541,9 +541,9 @@ module ActiveRecord
           # Join the links the chain reads through, the last of them tied to the
           # table of keys, or, with none, given back to read the owners off.
           def correlate(relation, owners_table = nil)
-            # A table a chain reads through twice takes an alias, as it does
-            # for loading the association.
-            tracker = relation.alias_tracker
+            # The chain takes an alias for a table that it reads twice, as it does for
+            # loading the association, or that the scope joins in its own SQL.
+            tracker = relation.alias_tracker(written_joins(relation))
             tables = chain.each_with_index.map do |link, index|
               next link.klass.arel_table if index.zero?
 
@@ -557,37 +557,66 @@ module ActiveRecord
               matches << tables.first[destination].eq(tables[1][origin])
             end
 
-            ties = [matches.inject(:and)]
+            ties = [matches]
+            scopes = [nil]
             chain.each_with_index.drop(1).each do |link, index|
-              foreign_table = tables[index + 1] || owners_table
-              break unless foreign_table
-
+              foreign_table = tables[index + 1] || owners_table || model.arel_table
               foreign_klass = chain[index + 1]&.klass || model
-              ties << link.join_scope(tables[index], foreign_table, foreign_klass).arel.constraints.first
+
+              tie = link.join_correlation(tables[index], foreign_table, foreign_klass)
+              scope = link.join_scope(tables[index], foreign_table, foreign_klass)
+              scope.where_clause -= Relation::WhereClause.new(tie)
+              ties << tie
+              scopes << scope
             end
 
             if owners_table
               # From the owners inwards: a link names the one before it, which
               # its own join has to come after.
-              relation = relation.where(ties.first)
+              relation = relation.where(ties.first.inject(:and))
               indexes = chain.each_index.drop(1).reverse_each
             else
               # From the scope's table outwards, the last link naming no owners:
               # a link is joined by what ties it to the one it is read through.
-              indexes = ties.each_index
+              indexes = chain.each_index.drop(1)
             end
 
             indexes.each do |index|
-              table = owners_table ? tables[index] : tables[index + 1]
+              tie = owners_table ? ties[index] : ties[index - 1]
               relation = relation.joins(
-                Arel::Nodes::InnerJoin.new(table, Arel::Nodes::On.new(ties[index]))
+                Arel::Nodes::InnerJoin.new(tables[index], Arel::Nodes::On.new(tie.inject(:and))),
+                *scope_joins(scopes[index], tables[index], tracker.aliases)
               )
+              relation.where_clause += scopes[index].where_clause
             end
 
             [relation, tables.last]
           end
 
           private
+            # Joins given as SQL or Arel nodes, which keep the names written there.
+            def written_joins(relation)
+              relation.joins_values.filter_map do |join|
+                case join
+                when String then Arel::Nodes::StringJoin.new(Arel.sql(join.strip))
+                when Arel::Nodes::Join then join
+                end
+              end
+            end
+
+            # Only conditions on other tables need the joins. They are left out
+            # otherwise, as a join of a collection would repeat the rows.
+            def scope_joins(scope, table, aliases)
+              return [] unless scope.where_clause.references_other_tables?(table)
+
+              associations = scope.eager_load_values | scope.includes_values
+              unless scope.references_values.empty? || associations.empty?
+                scope.joins!(scope.construct_join_dependency(associations, Arel::Nodes::OuterJoin))
+              end
+
+              scope.arel(aliases).join_sources
+            end
+
             # A singular link loads one record in between for each owner, where
             # the chain reads every one of them, so a record read back for an
             # owner need not be under a key those records have.
