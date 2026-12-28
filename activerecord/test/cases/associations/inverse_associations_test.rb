@@ -870,6 +870,34 @@ class InverseBelongsToTests < ActiveRecord::TestCase
     end
   end
 
+  def test_with_has_many_inversing_triggers_association_callbacks_when_assigning_the_inverse_of_a_has_many
+    with_has_many_inversing(Interest) do
+      human = Human.new
+      interest = Interest.new(human_with_callbacks: human)
+      assert_predicate human, :add_callback_called?
+      assert_equal [interest], human.interests_with_callbacks.target
+    end
+  end
+
+  def test_with_has_many_inversing_does_not_trigger_association_callbacks_when_assigning_another_instance_of_the_same_owner
+    with_has_many_inversing(Interest) do
+      human = Human.create!
+      interest = Interest.create!(human_with_callbacks: human)
+      same_human = Human.find(human.id)
+      interest.human_with_callbacks = same_human
+      assert_not_predicate same_human, :add_callback_called?
+    end
+  end
+
+  def test_with_has_many_inversing_triggers_association_callbacks_when_building_the_inverse_of_a_has_many
+    with_has_many_inversing(Interest) do
+      interest = Interest.new
+      human = interest.build_human_with_callbacks
+      assert_predicate human, :add_callback_called?
+      assert_equal [interest], human.interests_with_callbacks.target
+    end
+  end
+
   def test_with_has_many_inversing_does_not_add_duplicate_associated_objects
     with_has_many_inversing(Interest) do
       human = Human.new
@@ -1099,6 +1127,15 @@ class InversePolymorphicBelongsToTests < ActiveRecord::TestCase
     with_has_many_inversing(Interest) do
       human = interests(:llama_wrangling).polymorphic_human_with_callbacks
       assert_not_predicate human, :add_callback_called?
+    end
+  end
+
+  def test_with_has_many_inversing_triggers_association_callbacks_when_assigning_the_inverse_of_a_has_many
+    with_has_many_inversing(Interest) do
+      human = Human.new
+      interest = Interest.new(polymorphic_human_with_callbacks: human)
+      assert_predicate human, :add_callback_called?
+      assert_equal [interest], human.polymorphic_interests_with_callbacks.target
     end
   end
 
