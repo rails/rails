@@ -470,11 +470,7 @@ module ActiveRecord
     def destroy
       _raise_readonly_record_error if readonly?
       destroy_associations
-      if @_trigger_destroy_callback
-        destroy_row
-      else
-        @_trigger_destroy_callback = persisted? && destroy_row > 0
-      end
+      @_trigger_destroy_callback ||= persisted? && destroy_row > 0
       @destroyed = true
       @previously_new_record = false
       freeze

@@ -1609,6 +1609,17 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
     assert_nothing_raised { clone.update!(first_name: "after-rollback") }
   end
 
+  def test_destroy_twice_in_transaction
+    p = Person.create!(first_name: "new")
+
+    Person.transaction do
+      p.destroy
+      assert_nothing_raised { p.destroy }
+    end
+
+    assert_not Person.exists?(p.id)
+  end
+
   def test_save_in_after_rollback_callback_of_transaction
     p = Person.find(@person.id)
 
