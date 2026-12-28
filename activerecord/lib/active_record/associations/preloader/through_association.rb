@@ -95,13 +95,38 @@ module ActiveRecord
           end
 
         private
-          # Only the query that loads the source can apply its limit to the records
-          # that meet the conditions, but it can't read the through table.
+          # Only the query that loads the source can apply a limit to the records that
+          # meet the conditions, and it doesn't always join the tables in between.
           def source_query_filters?
             return @source_query_filters if defined?(@source_query_filters)
 
-            @source_query_filters = reflection.source_limits_own_records? &&
-              (!reflection.scope || reads_only_source?(reflection.scope_for(klass.unscoped, owners.first)))
+            @source_query_filters =
+              if reflection.limits_own_records?(klass)
+                source_query_limits_owners? &&
+                  (limits_by_middle_records? ? own_scope_reads_only_source? : source_query_joins_chain?)
+              else
+                reflection.source_limits_own_records? && own_scope_reads_only_source?
+              end
+          end
+
+          def source_query_limits_owners?
+            # The subquery that applies the limit doesn't join what the scope eager loads.
+            !scope.eager_loading? && LoaderQuery.new(scope, nil, true).partitions_by_owner?
+          end
+
+          # One query for all the owners has no single owner to give a link's scope.
+          def source_query_joins_chain?
+            reflection.chain.drop(1).all? { |link| link.scope.nil? || link.scope.arity == 0 }
+          end
+
+          # A `has_one` link leaves one record in between for each owner, so its key
+          # applies the limit per owner as it is.
+          def limits_by_middle_records?
+            through_reflection.limits_per_record? && through_reflection.reads_one_record?
+          end
+
+          def own_scope_reads_only_source?
+            !reflection.scope || reads_only_source?(reflection.scope_for(klass.unscoped, owners.first))
           end
 
           def reads_only_source?(scope)
@@ -125,10 +150,7 @@ module ActiveRecord
               loaders.each(&:ignore_loaded_target!) if source_scope_filters_source? || through_scope_skipped?
 
               if limits_per_owner?
-                # A `has_one` link leaves one record in between for each owner,
-                # so the keys of those records apply the limit per owner as they
-                # are, and the chain reaches no further than them to correlate.
-                if through_reflection.limits_per_record? && through_reflection.reads_one_record?
+                if limits_by_middle_records?
                   loaders.each(&:limits_per_record!)
                 else
                   loaders.each { |loader| loader.correlate_to_owners!(reflection, owners) }
