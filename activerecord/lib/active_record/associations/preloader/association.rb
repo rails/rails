@@ -60,6 +60,12 @@ module ActiveRecord
             end
           end
 
+          def partitions_by_owner?
+            scope.model.with_connection do |connection|
+              !no_lateral_join_reason(connection, scope) || row_number_partition?(connection, scope)
+            end
+          end
+
           def load_records_for_keys(keys, &block)
             return [] if keys.empty?
 

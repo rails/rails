@@ -2329,6 +2329,12 @@ class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
       foreign_key: :post_id, class_name: "Comment", limits_per_record: true
     has_many :last_positive_comments, -> { where("comments.id > 0").order(id: :desc).limit(1) },
       foreign_key: :post_id, class_name: "Comment", limits_per_record: true
+    has_many :positive_comments, -> { where("comments.id > 0") }, foreign_key: :post_id, class_name: "Comment"
+    has_many :categorizations, foreign_key: :post_id
+    has_many :named_categorizations, -> { joins(:category).where("categories.name": ["General", "Technology"]) },
+      foreign_key: :post_id, class_name: "Categorization"
+    has_many :included_categorizations, -> { includes(:category).where("categories.name": "General") },
+      foreign_key: :post_id, class_name: "Categorization"
   end
 
   class JoinsAuthor < ActiveRecord::Base
@@ -2341,6 +2347,19 @@ class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
       through: :posts, source: :last_positive_comments
     has_many :post_last_comments_by_post, -> { order("posts.id") },
       through: :posts, source: :last_positive_comments
+    has_many :last_positive_comment, -> { order(id: :desc).limit(1) },
+      through: :posts, source: :positive_comments, limits_per_record: true
+    has_many :last_comment_on_other_posts, -> { where.not("posts.id": 5).order(id: :desc).limit(1) },
+      through: :posts, source: :comments, limits_per_record: true
+    has_many :last_named_categorization, -> { order(id: :desc).limit(1) },
+      through: :posts, source: :named_categorizations, limits_per_record: true
+    has_many :last_included_categorization, -> { order(id: :desc).limit(1) },
+      through: :posts, source: :included_categorizations, limits_per_record: true
+
+    has_many :later_posts, ->(author) { where("posts.id > ?", author.id) },
+      class_name: "AssociationScopeLimitJoinsTest::JoinsPost", foreign_key: :author_id
+    has_many :last_positive_comment_on_later_posts, -> { order(id: :desc).limit(1) },
+      through: :later_posts, source: :positive_comments, limits_per_record: true
 
     has_one :last_commented_post, -> { joins(comments: :post).order(id: :desc) },
       class_name: "AssociationScopeLimitJoinsTest::JoinsPost", foreign_key: :author_id, limits_per_record: true
@@ -2392,6 +2411,20 @@ class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
       assert_reads last_comment_ids(Comment.where(id: ..8)), JoinsAuthor, :post_last_early_comments
     end
 
+    def test_a_limit_on_a_through_association_whose_source_scope_has_conditions
+      assert_reads last_id_per_author(Comment.all), JoinsAuthor, :last_positive_comment
+    end
+
+    def test_a_limit_on_a_through_association_whose_source_scope_joins_a_table_with_conditions
+      categories = Category.where(name: ["General", "Technology"])
+
+      assert_reads last_id_per_author(Categorization.where(category_id: categories.ids)), JoinsAuthor, :last_named_categorization
+    end
+
+    def test_a_limit_on_a_through_association_with_conditions_on_the_table_in_between
+      assert_reads last_id_per_author(Comment.where.not(post_id: 5)), JoinsAuthor, :last_comment_on_other_posts
+    end
+
     def test_a_link_scope_joining_its_own_table
       expected = JoinsAuthor.order(:id).map do |author|
         post_ids = JoinsPost.where(author_id: author.id).ids
@@ -2429,7 +2462,21 @@ class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
     assert_nothing_raised { JoinsAuthor.preload(:post_last_comments_by_post).to_a }
   end
 
+  # The query that loads the source can't eager load the table of the conditions.
+  def test_preload_a_limit_on_a_through_association_whose_source_scope_includes_a_table_with_conditions
+    assert_nothing_raised { JoinsAuthor.preload(:last_included_categorization).to_a }
+  end
+
+  # The query that loads the source reads the links for all of the owners.
+  def test_preload_a_limit_on_a_through_association_whose_link_scope_takes_the_owner
+    assert_nothing_raised { JoinsAuthor.preload(:last_positive_comment_on_later_posts).to_a }
+  end
+
   private
+    def last_id_per_author(records)
+      JoinsAuthor.order(:id).map { |author| [records.where(post_id: JoinsPost.where(author_id: author.id).ids).maximum(:id)].compact }
+    end
+
     def last_comment_ids(comments = Comment.all)
       JoinsAuthor.order(:id).map do |author|
         JoinsPost.where(author_id: author.id).filter_map { |post| comments.where(post_id: post.id).maximum(:id) }.sort
