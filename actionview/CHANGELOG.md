@@ -1,3 +1,7 @@
+*   Render numeric form placeholders as literal values, including floats and
+    `BigDecimal` values. Only `true` and symbols trigger placeholder translation.
+
+    *Said Kaldybaev*
 *   Fix memory growing with every `render inline:`.
 
     Each inline template compiled a method with a new name, and Ruby never
