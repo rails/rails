@@ -212,6 +212,18 @@ module Rails
         end
       end
 
+      def test_database_postgresql_client_version_matches_server_version
+        run_generator [ "--database", "postgresql" ]
+
+        assert_devcontainer_json_file do |devcontainer_json|
+          client_version = devcontainer_json["features"]["ghcr.io/rails/devcontainer/features/postgres-client"]["version"]
+
+          assert_compose_file do |compose|
+            assert_equal "postgres:#{client_version}", compose["services"]["postgres"]["image"]
+          end
+        end
+      end
+
       def test_database_trilogy
         run_generator [ "--database", "trilogy" ]
 
