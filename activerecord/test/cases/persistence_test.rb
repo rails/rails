@@ -1232,6 +1232,36 @@ class PersistenceTest < ActiveRecord::TestCase
     end
   end
 
+  def test_destroy_after_restart_parent_transaction_rollback
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      Topic.transaction(requires_new: true) do
+        topic.destroy
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    topic.destroy
+    assert_not Topic.exists?(topic.id)
+  end
+
+  def test_destroy_after_savepoint_transaction_rollback
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      Topic.create!(title: "A title")
+
+      Topic.transaction(requires_new: true) do
+        topic.destroy
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    topic.destroy
+    assert_not Topic.exists?(topic.id)
+  end
+
   def test_find_raises_record_not_found_exception
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(99999) }
   end
