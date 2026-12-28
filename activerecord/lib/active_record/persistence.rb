@@ -447,9 +447,7 @@ module ActiveRecord
     #: () -> self
     def delete
       _delete_row if persisted?
-      @destroyed = true
-      @previously_new_record = false
-      freeze
+      mark_as_destroyed
     end
 
     # Deletes the record in the database and freezes this instance to reflect
@@ -471,9 +469,7 @@ module ActiveRecord
       _raise_readonly_record_error if readonly?
       destroy_associations
       @_trigger_destroy_callback ||= persisted? && destroy_row > 0
-      @destroyed = true
-      @previously_new_record = false
-      freeze
+      mark_as_destroyed
     end
 
     # Deletes the record in the database and freezes this instance to reflect
@@ -846,6 +842,7 @@ module ActiveRecord
       @attributes = fresh_object.instance_variable_get(:@attributes)
       @new_record = false
       @previously_new_record = false
+      @destroyed = false
       self
     end
 
@@ -966,6 +963,12 @@ module ActiveRecord
             attribute_in_database(column_name)
           end
         end
+      end
+
+      def mark_as_destroyed
+        @previously_new_record = false
+        @destroyed = true
+        freeze
       end
 
       # A hook to be overridden by association modules.

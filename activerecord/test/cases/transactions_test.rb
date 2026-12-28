@@ -357,6 +357,233 @@ class TransactionTest < ActiveRecord::TestCase
     assert_equal topic.title, topic.reload.title
   end
 
+  def test_rolled_back_delete_restores_the_record
+    topic = topics(:fifth)
+
+    ActiveRecord::Base.transaction do
+      topic.delete
+      raise ActiveRecord::Rollback
+    end
+
+    assert Topic.exists?(topic.id)
+    assert_not_predicate topic, :destroyed?
+    assert_not_predicate topic, :frozen?
+    assert topic.update(title: "Ruby on Rails")
+    assert_equal "Ruby on Rails", topic.reload.title
+  end
+
+  def test_rollback_restores_unsaved_changes_of_deleted_record
+    topic = topics(:fifth)
+    topic.title = "Unsaved title"
+
+    Topic.transaction do
+      topic.delete
+      assert_predicate topic, :changed?
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal ["title"], topic.changed
+    assert topic.save
+    assert_equal "Unsaved title", Topic.find(topic.id).title
+  end
+
+  def test_rollback_keeps_saved_changes_of_deleted_record
+    topic = topics(:fifth)
+    topic.update!(title: "Updated title")
+
+    Topic.transaction do
+      topic.delete
+      raise ActiveRecord::Rollback
+    end
+
+    assert_predicate topic, :saved_change_to_title?
+  end
+
+  def test_savepoint_rollback_restores_record_created_and_deleted_in_savepoint
+    topic = Topic.new(title: "A title")
+
+    Topic.transaction do
+      Topic.transaction(requires_new: true) do
+        topic.save!
+        topic.delete
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_predicate topic, :new_record?
+    assert topic.save
+    assert Topic.exists?(topic.id)
+  end
+
+  def test_savepoint_rollback_restores_changes_saved_after_failed_delete
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      topic.stub(:_delete_row, -> { raise ActiveRecord::InvalidForeignKey }) do
+        assert_raises(ActiveRecord::InvalidForeignKey) { topic.delete }
+      end
+
+      Topic.transaction(requires_new: true) do
+        topic.title = "Updated title"
+        topic.save
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_predicate topic, :title_changed?
+    assert topic.save
+    assert_equal "Updated title", Topic.find(topic.id).title
+  end
+
+  def test_savepoint_rollback_restores_deleted_or_destroyed_record
+    [:delete, :destroy, :destroy!].each do |method|
+      [
+        -> { Topic.create!(title: "A title") },
+        -> { Topic.find(topics(:fifth).id) },
+        -> { Topic.find(topics(:fifth).id).tap { |topic| topic.update!(title: "Outer title") } },
+      ].each do |setup|
+        topic = nil
+
+        Topic.transaction do
+          topic = setup.call
+
+          Topic.transaction(requires_new: true) do
+            topic.public_send(method)
+            raise ActiveRecord::Rollback
+          end
+
+          assert_not_predicate topic, :destroyed?
+          assert_not_predicate topic, :frozen?
+          topic.update!(content: "Some content")
+        end
+
+        assert_equal "Some content", Topic.find(topic.id).content
+      end
+    end
+  end
+
+  def test_savepoint_rollback_restores_dependent_record_with_counter_cache
+    topic = Topic.create!(title: "A title")
+    reply = topic.replies.create!(title: "A reply", content: "Some content")
+
+    Topic.transaction do
+      reply.update!(title: "Outer title")
+
+      Topic.transaction(requires_new: true) do
+        topic.destroy
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_not_predicate reply, :destroyed?
+    assert_nil reply.destroyed_by_association
+    assert_difference(-> { Topic.find(topic.id).replies_count }, -1) { reply.destroy }
+  end
+
+  def test_savepoint_rollback_keeps_record_deleted_again_in_callback
+    klass = Class.new(Topic) do
+      def self.name; "Topic"; end
+      attr_accessor :on_rollback
+      after_rollback { on_rollback&.call }
+    end
+    topic = klass.create!(title: "A title")
+    other = klass.create!(title: "Other title")
+    other.on_rollback = -> { topic.delete }
+
+    Topic.transaction do
+      Topic.transaction(requires_new: true) do
+        topic.destroy
+        other.update!(title: "Updated title")
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_not Topic.exists?(topic.id)
+    assert_predicate topic, :destroyed?
+  end
+
+  def test_destroy_deletes_the_row_after_savepoint_rollback_of_destroy
+    topic = Topic.create!(title: "A title")
+
+    Topic.transaction do
+      topic.update!(title: "Outer title")
+
+      Topic.transaction(requires_new: true) do
+        topic.destroy
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    topic.destroy
+    assert_not Topic.exists?(topic.id)
+  end
+
+  def test_rollback_of_copy_keeps_original_deleted
+    [:dup, :clone].each do |method|
+      topic = Topic.create!(title: "A title")
+
+      Topic.transaction do
+        topic.delete
+        raise ActiveRecord::Rollback
+      end
+
+      copy = topic.public_send(method)
+      topic.delete
+
+      Topic.transaction do
+        copy.update!(title: "Copied title")
+        raise ActiveRecord::Rollback
+      end
+
+      assert_predicate topic, :destroyed?, "after rollback of #{method}"
+    end
+  end
+
+  def test_rollback_restores_record_deleted_in_released_savepoint
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      Topic.transaction(requires_new: true) { topic.delete }
+      raise ActiveRecord::Rollback
+    end
+
+    assert_not_predicate topic, :destroyed?
+  end
+
+  def test_rollback_restores_record_saved_or_destroyed_after_delete
+    [:save, :destroy].each do |method|
+      topic = Topic.create!(title: "A title")
+
+      Topic.transaction do
+        topic.delete
+        topic.public_send(method)
+        raise ActiveRecord::Rollback
+      end
+
+      assert_not_predicate topic, :destroyed?
+      assert topic.update(title: "Updated title")
+    end
+  end
+
+  def test_savepoint_rollback_keeps_record_deleted_in_outer_transaction
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      topic.delete
+
+      Topic.transaction(requires_new: true) do
+        topic.save
+        raise ActiveRecord::Rollback
+      end
+
+      assert_predicate topic, :destroyed?
+    end
+
+    Topic.transaction { raise ActiveRecord::Rollback }
+    assert_predicate topic, :destroyed?
+    assert_not Topic.exists?(topic.id)
+  end
+
   def test_rollback_dirty_changes_then_retry_save_on_new_record
     topic = Topic.new(title: "Ruby on Rails")
 
