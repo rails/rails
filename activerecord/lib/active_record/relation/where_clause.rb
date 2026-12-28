@@ -113,22 +113,27 @@ module ActiveRecord
         end
       end
 
-      def references_other_tables?(table)
-        predicates.any? { |node| predicate_references_other_table?(node, table) }
+      # `outer_tables` are the tables that the query has without the joins of the
+      # scope, so comparing a column with one of theirs needs none of those joins.
+      def references_other_tables?(table, outer_tables = nil)
+        predicates.any? { |node| predicate_references_other_table?(node, table, outer_tables) }
       end
 
-      # Whether every predicate only compares columns of `table` with values. Unlike
-      # `references_other_tables?`, it looks at both sides of a comparison.
-      def compares_only_values?(table)
-        predicates.all? { |node| compares_only_values_of?(node, table) }
+      # False if in doubt, such as for a subquery or an SQL string.
+      def references_only?(table)
+        predicates.all? do |node|
+          node.eql?("") || operands(node).all? do |operand|
+            operand.is_a?(Arel::Attributes::Attribute) ? operand.relation == table : plain_value?(operand)
+          end
+        end
       end
 
       # Splits into the predicates only on `table` and the others, such as the
       # ones on other tables or SQL strings.
-      def partition_by_table(table)
-        return [self, WhereClause.empty] unless references_other_tables?(table)
+      def partition_by_table(table, outer_tables = nil)
+        return [self, WhereClause.empty] unless references_other_tables?(table, outer_tables)
 
-        others, own = predicates.partition { |node| predicate_references_other_table?(node, table) }
+        others, own = predicates.partition { |node| predicate_references_other_table?(node, table, outer_tables) }
         [WhereClause.new(own), WhereClause.new(others)]
       end
 
@@ -142,22 +147,38 @@ module ActiveRecord
         attr_reader :predicates
 
       private
-        def predicate_references_other_table?(node, table)
-          !node.eql?("") && !Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+        def predicate_references_other_table?(node, table, outer_tables)
+          return false if node.eql?("")
+          return true unless Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+          return false unless outer_tables
+
+          # `fetch_attribute` yields only one side of a comparison, so look at both.
+          names = [table, *outer_tables].map(&:name)
+          operands(node).any? do |operand|
+            operand.is_a?(Arel::Attributes::Attribute) && names.exclude?(operand.relation.name)
+          end
         end
 
-        def compares_only_values_of?(node, table)
+        # The columns and values that a predicate is made of, and the nodes that
+        # are not looked into, such as a subquery, which has its own tables.
+        def operands(node)
+          return [node] if plain_value?(node)
+
           case node
-          when Arel::Nodes::And, Arel::Nodes::Or
-            node.children.all? { |child| compares_only_values_of?(child, table) }
-          when Arel::Nodes::Grouping, Arel::Nodes::Not
-            compares_only_values_of?(node.expr, table)
           when Arel::Nodes::HomogeneousIn
-            node.attribute.relation == table
+            [node.attribute]
           when Arel::Nodes::Binary
-            node.left.is_a?(Arel::Attributes::Attribute) && node.left.relation == table && plain_value?(node.right)
+            operands(node.left) + operands(node.right)
+          when Arel::Nodes::Nary
+            operands(node.children)
+          when Arel::Nodes::Unary
+            operands(node.expr)
+          when Arel::Nodes::Function
+            operands(node.expressions)
+          when Array
+            node.flat_map { |child| operands(child) }
           else
-            node.eql?("")
+            [node]
           end
         end
 
@@ -165,10 +186,6 @@ module ActiveRecord
           case node
           when nil, ActiveModel::Attribute, Arel::Nodes::Casted, Arel::Nodes::Quoted, Arel::Nodes::BindParam
             true
-          when Array
-            node.all? { |value| plain_value?(value) }
-          when Arel::Nodes::And # The two ends of a BETWEEN.
-            plain_value?(node.children)
           end
         end
 
