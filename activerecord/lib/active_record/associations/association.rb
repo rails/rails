@@ -192,6 +192,7 @@ module ActiveRecord
       # ActiveRecord::RecordNotFound is rescued within the method, and it is
       # not reraised. The proxy is \reset and `nil` is the return value.
       def load_target
+        reset_negative_cache if stale_target?
         @target = find_target(async: false) if (@stale_state && stale_target?) || find_target?
 
         loaded! unless loaded?
@@ -201,6 +202,7 @@ module ActiveRecord
       end
 
       def async_load_target # :nodoc:
+        reset_negative_cache if stale_target?
         @target = find_target(async: true) if (@stale_state && stale_target?) || find_target?
 
         loaded! unless loaded?
@@ -268,8 +270,8 @@ module ActiveRecord
           end
 
           routes = reflection.association_route_chain(origin_class: owner.class, destination_class: klass)
-          scope = self.scope(routes)
-          if skip_statement_cache?(scope)
+          if skip_statement_cache?
+            scope = self.scope(routes)
             if async
               return scope.load_async.then(&:to_a)
             else
@@ -400,11 +402,22 @@ module ActiveRecord
         end
 
         # Returns true if statement cache should be skipped on the association reader.
-        def skip_statement_cache?(scope)
+        #
+        # Checks where the association scope can get eager loading from, so the
+        # scope does not have to be built to decide.
+        def skip_statement_cache?
           reflection.has_scope? ||
-            scope.eager_loading? ||
             klass.scope_attributes? ||
+            !klass.global_current_scope.nil? ||
             reflection.source_reflection.active_record.has_default_scope?
+        end
+
+        def with_destroyed_by_association(records)
+          records.each { |record| record.destroyed_by_association = reflection }
+          yield
+        ensure
+          # A callback can stop the cascade before all the records are destroyed.
+          records.each { |record| record.destroyed_by_association = nil unless record.destroyed? }
         end
 
         def enqueue_destroy_association(options)

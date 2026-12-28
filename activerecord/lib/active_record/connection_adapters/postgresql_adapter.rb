@@ -8,7 +8,7 @@ require "active_record/connection_adapters/abstract_adapter"
 require "active_record/connection_adapters/statement_pool"
 require "active_record/connection_adapters/postgresql/column"
 require "active_record/connection_adapters/postgresql/database_statements"
-require "active_record/connection_adapters/postgresql/explain_pretty_printer"
+require "active_record/connection_adapters/postgresql/explain"
 require "active_record/connection_adapters/postgresql/oid"
 require "active_record/connection_adapters/postgresql/quoting"
 require "active_record/connection_adapters/postgresql/referential_integrity"
@@ -48,6 +48,9 @@ module ActiveRecord
     #   `SET client_min_messages TO <min_messages>` call on the connection.
     # * `:variables` - An optional hash of additional parameters that
     #   will be used in `SET SESSION key = val` calls on the connection.
+    #   Set `statement_timeout` here to bound a query that a `Timeout.timeout`
+    #   or `Thread#raise` interrupted: the connection reconnects without waiting
+    #   for it, and the server keeps running it until it finishes or times out.
     #
     # Any further options are used as connection parameters to libpq. See
     # https://www.postgresql.org/docs/current/static/libpq-connect.html for the
@@ -97,7 +100,7 @@ module ActiveRecord
           end
           if pg_config[:variables]
             ENV["PGOPTIONS"] = pg_config[:variables].filter_map do |name, value|
-              "-c #{name}=#{value.to_s.gsub(/[ \\]/, '\\\\\0')}" unless value == ":default" || value == :default
+              "-c #{name}=#{value.to_s.gsub(/[ \\]/, '\\\\\0')}" unless value.nil? || value == ":default" || value == :default
             end.join(" ")
           end
           find_cmd_and_exec(ActiveRecord.database_cli[:postgresql], config.database)
@@ -110,15 +113,34 @@ module ActiveRecord
       # data in the PostgreSQL Write-Ahead Log. This can make the tables faster,
       # but significantly increases the risk of data loss if the database
       # crashes. As a result, this should not be used in production
-      # environments. If you would like all created tables to be unlogged in
-      # the test environment you can add the following to your test.rb file:
+      # environments.
       #
-      # ```
-      # ActiveSupport.on_load(:active_record_postgresqladapter) do
-      #   self.create_unlogged_tables = true
-      # end
-      # ```
+      # This setting is deprecated. To create unlogged tables, pass
+      # `unlogged: true` to `create_table` instead.
+      #
+      # If you enabled it only to make tests faster, you can set
+      # `synchronous_commit` to `off` through `variables` in the `test`
+      # environment of `config/database.yml`. Use it only for the test database:
+      # if the database server crashes, transactions that were reported as
+      # committed can be lost.
       class_attribute :create_unlogged_tables, default: false
+
+      module DeprecatedCreateUnloggedTables # :nodoc:
+        def create_unlogged_tables=(value)
+          ActiveRecord.deprecator.warn(<<~MSG.squish)
+            `ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables`
+            is deprecated and will be removed in Rails 8.3. To create unlogged
+            tables, pass `unlogged: true` to `create_table` instead. If you
+            enabled it only to make tests faster, you can set
+            `synchronous_commit: "off"` under `variables` in the `test`
+            environment of `config/database.yml`. Set it only on PostgreSQL
+            databases. Use it only for the test database: if the database server
+            crashes, transactions that were reported as committed can be lost.
+          MSG
+          super
+        end
+      end
+      singleton_class.prepend DeprecatedCreateUnloggedTables
 
       ##
       # :singleton-method:
@@ -163,6 +185,17 @@ module ActiveRecord
       # ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.select_value("select '12.34'::money").class #=> BigDecimal
       # ```
       class_attribute :decode_money, default: false
+
+      ##
+      # :singleton-method:
+      # Toggles whether #extensions returns extension names only.
+      #
+      # ```
+      # ActiveRecord::Base.lease_connection.extensions #=> ["heroku_ext.pgcrypto", "plpgsql"]
+      # ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names = true
+      # ActiveRecord::Base.lease_connection.extensions #=> ["pgcrypto", "plpgsql"]
+      # ```
+      class_attribute :unqualified_extension_names, default: false
 
       ##
       # :singleton-method:
@@ -224,6 +257,7 @@ module ActiveRecord
 
       OID = PostgreSQL::OID # :nodoc:
 
+      include PostgreSQL::Explain
       include PostgreSQL::Quoting
       include PostgreSQL::ReferentialIntegrity
       include PostgreSQL::SchemaStatements
@@ -237,58 +271,72 @@ module ActiveRecord
         )
       end
 
+      #: () -> bool
       def supports_bulk_alter?
         true
       end
 
+      #: () -> bool
       def supports_index_sort_order?
         true
       end
 
+      #: () -> bool
       def supports_partitioned_indexes?
         database_version >= 11_00_00 # >= 11.0
       end
 
+      #: () -> bool
       def supports_partial_index?
         true
       end
 
+      #: () -> bool
       def supports_index_include?
         database_version >= 11_00_00 # >= 11.0
       end
 
+      #: () -> bool
       def supports_expression_index?
         true
       end
 
+      #: () -> bool
       def supports_transaction_isolation?
         true
       end
 
+      #: () -> bool
       def supports_foreign_keys?
         true
       end
 
+      #: () -> bool
       def supports_check_constraints?
         true
       end
 
+      #: () -> bool
       def supports_exclusion_constraints?
         true
       end
 
+      #: () -> bool
       def supports_unique_constraints?
         true
       end
 
+      #: () -> bool
       def supports_validate_constraints?
         true
       end
 
+      #: () -> bool
       def supports_deferrable_constraints?
         true
       end
 
+      #: () -> bool
       def supports_enforced_foreign_keys?
         # `NOT ENFORCED` foreign keys exist from PostgreSQL 18.0, but `DEFERRABLE` was lost on
         # them until 18.4 ("Fix loss of deferrability of foreign-key triggers",
@@ -296,39 +344,48 @@ module ActiveRecord
         database_version >= 18_00_04
       end
 
+      #: () -> bool
       def supports_enforced_check_constraints?
         database_version >= 18_00_00
       end
 
+      #: () -> bool
       def supports_altering_enforced_check_constraints?
         database_version >= 19_00_00
       end
 
+      #: () -> bool
       def supports_views?
         true
       end
 
+      #: () -> bool
       def supports_json?
         true
       end
 
+      #: () -> bool
       def supports_comments?
         true
       end
 
+      #: () -> bool
       def supports_savepoints?
         true
       end
 
+      #: () -> bool
       def supports_restart_db_transaction?
         database_version >= 12_00_00 # >= 12.0
       end
 
+      #: () -> bool
       def supports_insert_returning?
         true
       end
       alias supports_update_returning? supports_insert_returning?
 
+      #: () -> bool
       def supports_insert_on_conflict?
         true
       end
@@ -336,12 +393,24 @@ module ActiveRecord
       alias supports_insert_on_duplicate_update? supports_insert_on_conflict?
       alias supports_insert_conflict_target? supports_insert_on_conflict?
 
+      #: () -> bool
       def supports_virtual_columns?
         database_version >= 12_00_00 # >= 12.0
       end
 
+      #: () -> bool
       def supports_nulls_not_distinct?
         database_version >= 15_00_00 # >= 15.0
+      end
+
+      def supports_row_value_comparison? # :nodoc:
+        true
+      end
+
+      # Before 18, PostgreSQL scans from the first value of an IN list on the first
+      # column unless its bound is repeated. From 18, repeating it makes ranges read too far.
+      def row_value_comparison_needs_leading_bound? # :nodoc:
+        database_version < 18_00_00 # < 18.0
       end
 
       if PG::Connection.method_defined?(:close_prepared) # pg 1.6.0 & libpq 17
@@ -431,7 +500,7 @@ module ActiveRecord
         @use_insert_returning = if @config.key?(:insert_returning)
           ActiveRecord.deprecator.warn(<<~MSG.squish)
             The `insert_returning` option in database configurations is deprecated
-            and will be removed in Rails 9.0. The option only affects single-row
+            and will be removed in Rails 8.3. The option only affects single-row
             INSERT statements; other paths such as `insert_all`, `upsert_all`, and
             RETURNING for `update` already use RETURNING when the database supports
             it, so the option cannot fully disable RETURNING.
@@ -442,14 +511,22 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
       def connected?
         !(@raw_connection.nil? || @raw_connection.finished? || @raw_connection.status != PG::CONNECTION_OK)
       end
 
       # Is this connection alive and ready for queries?
+      #
+      #: () -> bool
       def active?
         @lock.synchronize do
           return false unless connected?
+
+          # A query abandoned by an interrupt is still running: query(";")
+          # would wait for it to finish, so report the connection inactive.
+          return false if query_in_progress?
+
           @raw_connection.query ";"
           verified!
         end
@@ -473,7 +550,12 @@ module ActiveRecord
 
       def reset!
         @lock.synchronize do
-          return connect! unless @raw_connection
+          unless @raw_connection
+            # A connection abandoned past its deadline keeps its invalidated
+            # transactions so their next query raises. A reset discards them.
+            reset_transaction
+            return connect!
+          end
 
           unless @raw_connection.transaction_status == ::PG::PQTRANS_IDLE
             @raw_connection.query "ROLLBACK"
@@ -489,8 +571,16 @@ module ActiveRecord
         @schema_search_path = nil if new_connection
       end
 
+      def query_in_progress? # :nodoc:
+        @raw_connection&.transaction_status == ::PG::PQTRANS_ACTIVE
+      rescue PG::Error
+        false
+      end
+
       # Disconnects from the database if already connected. Otherwise, this
       # method does nothing.
+      #
+      #: () -> void
       def disconnect!
         @lock.synchronize do
           super
@@ -519,26 +609,32 @@ module ActiveRecord
       end
       deprecate :set_standard_conforming_strings, deprecator: ActiveRecord.deprecator
 
+      #: () -> bool
       def supports_ddl_transactions?
         true
       end
 
+      #: () -> bool
       def supports_advisory_locks?
         true
       end
 
+      #: () -> bool
       def supports_explain?
         true
       end
 
+      #: () -> bool
       def supports_extensions?
         true
       end
 
+      #: () -> bool
       def supports_materialized_views?
         true
       end
 
+      #: () -> bool
       def supports_foreign_tables?
         true
       end
@@ -555,10 +651,27 @@ module ActiveRecord
         @has_pg_hint_plan
       end
 
+      #: () -> bool
       def supports_common_table_expressions?
         true
       end
 
+      #: () -> bool
+      def supports_window_functions?
+        true
+      end
+
+      #: () -> bool
+      def supports_lateral_joins?
+        true
+      end
+
+      #: () -> bool
+      def supports_values_table?
+        true
+      end
+
+      #: () -> bool
       def supports_lazy_transactions?
         true
       end
@@ -581,10 +694,25 @@ module ActiveRecord
         query_value("SELECT pg_advisory_unlock(#{lock_id})", nil, materialize_transactions: true)
       end
 
-      def enable_extension(name, **)
-        schema, name = name.to_s.split(".").values_at(-2, -1)
+      # Enables an extension in the database.
+      #
+      # ```ruby
+      # enable_extension "hstore"
+      # ```
+      #
+      # `:schema`
+      # :   The schema in which to install the extension's member objects, not a
+      #     schema the extension belongs to. The schema must already exist.
+      #     Defaults to the current default object creation schema, unless the
+      #     extension's control file specifies a schema.
+      #
+      # ```ruby
+      # enable_extension "postgis", schema: "postgis"
+      # ```
+      def enable_extension(name, schema: nil, **)
+        name, schema_sql = extension_name_and_schema_sql(:enable_extension, name, schema)
         sql = +"CREATE EXTENSION IF NOT EXISTS \"#{name}\""
-        sql << " SCHEMA #{schema}" if schema
+        sql << " SCHEMA #{schema_sql}" if schema_sql
 
         query_command(sql)
         reload_type_map
@@ -595,8 +723,19 @@ module ActiveRecord
       # `:force`
       # :   Set to `:cascade` to drop dependent objects as well.
       # Defaults to false.
-      def disable_extension(name, force: false)
-        _schema, name = name.to_s.split(".").values_at(-2, -1)
+      #
+      # `:schema`
+      # :   The schema the extension's member objects were installed in, not a
+      #     schema the extension belongs to. It does not affect what is dropped
+      #     and is not checked against the database. When the migration is
+      #     reverted, the extension is enabled again with its member objects in
+      #     that schema.
+      #
+      # ```ruby
+      # disable_extension "hstore", schema: "extensions"
+      # ```
+      def disable_extension(name, force: false, schema: nil)
+        name, _schema_sql = extension_name_and_schema_sql(:disable_extension, name, schema)
         query_command("DROP EXTENSION IF EXISTS \"#{name}\"#{' CASCADE' if force == :cascade}")
         reload_type_map
       end
@@ -610,6 +749,14 @@ module ActiveRecord
       end
 
       def extensions
+        if unqualified_extension_names
+          query_values("SELECT extname FROM pg_extension")
+        else
+          extensions_with_schemas.map { |name, schema| [schema, name].compact.join(".") }
+        end
+      end
+
+      def extensions_with_schemas # :nodoc:
         query = <<~SQL
           SELECT
             pg_extension.extname,
@@ -623,14 +770,15 @@ module ActiveRecord
         SQL
         current = current_schema
 
-        query_all(query).cast_values.map do |row|
-          name, schema, control_schema = row
+        query_all(query).cast_values.map do |name, schema, control_schema|
           schema = nil if control_schema || schema == current
-          [schema, name].compact.join(".")
+          [name, schema]
         end
       end
 
       # Returns a list of defined enum types, and their values.
+      #
+      #: () -> Array[[String, Array[String]]]
       def enum_types
         query = <<~SQL
           SELECT
@@ -731,6 +879,8 @@ module ActiveRecord
       end
 
       # Returns the configured maximum supported identifier length supported by PostgreSQL
+      #
+      #: () -> Integer
       def max_identifier_length
         @max_identifier_length ||= query_value("SHOW max_identifier_length").to_i
       end
@@ -738,7 +888,9 @@ module ActiveRecord
       # Set the authorized user for this session
       def session_auth=(user)
         clear_cache!
-        query_command("SET SESSION AUTHORIZATION #{user}", nil, materialize_transactions: true)
+        user = user.to_s
+        authorization = user.casecmp?("default") ? "DEFAULT" : PG::Connection.quote_ident(user)
+        query_command("SET SESSION AUTHORIZATION #{authorization}", nil, materialize_transactions: true)
       end
 
       def use_insert_returning?
@@ -760,25 +912,6 @@ module ActiveRecord
 
       def default_index_type?(index) # :nodoc:
         index.using == :btree || super
-      end
-
-      def build_insert_sql(insert) # :nodoc:
-        sql = +"INSERT #{insert.into} #{insert.values_list}"
-
-        if insert.skip_duplicates?
-          sql << " ON CONFLICT #{insert.conflict_target} DO NOTHING"
-        elsif insert.update_duplicates?
-          sql << " ON CONFLICT #{insert.conflict_target} DO UPDATE SET "
-          if insert.raw_update_sql?
-            sql << insert.raw_update_sql
-          else
-            sql << insert.touch_model_timestamps_unless { |column| "#{insert.model.quoted_table_name}.#{column} IS NOT DISTINCT FROM excluded.#{column}" }
-            sql << insert.updatable_columns.map { |column| "#{column}=excluded.#{column}" }.join(",")
-          end
-        end
-
-        sql << " RETURNING #{insert.returning}" if insert.returning
-        sql
       end
 
       def check_version # :nodoc:
@@ -884,6 +1017,30 @@ module ActiveRecord
 
       private
         attr_reader :type_map
+
+        def extension_name_and_schema_sql(method, name, schema)
+          name = name.to_s
+          schema_sql = quote_schema_name(schema) if schema
+          return [name, schema_sql] unless name.include?(".")
+
+          qualified_schema, name = name.split(".").values_at(-2, -1)
+          schema ||= if qualified_schema.start_with?('"')
+            PostgreSQL::Utils.unquote_identifier(qualified_schema).gsub('""', '"')
+          else
+            qualified_schema.downcase(:ascii)
+          end
+
+          ActiveRecord.deprecator.warn(<<~MSG.squish)
+            Passing a schema-qualified extension name to `#{method}` is deprecated
+            and will be removed in Rails #{ActiveRecord.deprecator.deprecation_horizon}.
+            An extension is a database-level object, not a schema object; the schema
+            only names where its member objects go. Pass the schema with the
+            `:schema` option instead:
+            `#{name.inspect}, schema: #{schema.inspect}`.
+          MSG
+
+          [name, schema_sql || qualified_schema]
+        end
 
         def connection_terminating_severity?(result)
           severity = result&.error_field(PG::PG_DIAG_SEVERITY_NONLOCALIZED)
@@ -1120,10 +1277,11 @@ module ActiveRecord
         # Check here for more details:
         # https://git.postgresql.org/gitweb/?p=postgresql.git;a=blob;f=src/backend/utils/cache/plancache.c#l573
         def is_cached_plan_failure?(pgerror)
-          pgerror.result.result_error_field(PG::PG_DIAG_SQLSTATE) == FEATURE_NOT_SUPPORTED &&
-            pgerror.result.result_error_field(PG::PG_DIAG_SOURCE_FUNCTION) == "RevalidateCachedQuery"
-        rescue
-          false
+          result = pgerror.result
+          return false unless result
+
+          result.result_error_field(PG::PG_DIAG_SQLSTATE) == FEATURE_NOT_SUPPORTED &&
+            result.result_error_field(PG::PG_DIAG_SOURCE_FUNCTION) == "RevalidateCachedQuery"
         end
 
         def in_transaction?
@@ -1140,23 +1298,25 @@ module ActiveRecord
         # the statement key.
         def prepare_statement(sql, binds, conn)
           sql_key = sql_key(sql)
-          unless @statements.key? sql_key
-            nextkey = @statements.next_key
-            begin
-              conn.send_prepare(nextkey, sql)
-              result = get_result(conn)
-              result&.check
-            rescue => e
-              raise translate_exception_class(e, sql, binds)
-            end
-            @statements[sql_key] = nextkey
+          if (stmt = @statements[sql_key])
+            return stmt
           end
-          @statements[sql_key]
+
+          nextkey = @statements.next_key
+          begin
+            conn.send_prepare(nextkey, sql)
+            result = get_result(conn)
+            result&.check
+          rescue => e
+            raise translate_exception_class(e, sql, binds)
+          end
+          @statements[sql_key] = nextkey
         end
 
         # Connects to a PostgreSQL server and sets up the adapter depending on the
         # connected server's characteristics.
         def connect
+          check_deadline!
           @raw_connection = self.class.new_client(@connection_parameters)
         rescue ConnectionNotEstablished => ex
           raise ex.set_pool(@pool)
@@ -1172,6 +1332,14 @@ module ActiveRecord
           connect unless @raw_connection
         end
 
+        def skip_verification?(allow_retry:, reconnectable:)
+          # A retryable query would wait in discard_results for an abandoned
+          # query, so verify and reconnect instead.
+          return false if reconnectable && query_in_progress?
+
+          super
+        end
+
         # Canonical spellings for PostgreSQL GUC names that use non-lowercase
         # casing. parameter_status is case-sensitive, so we need the exact
         # name the server reports.
@@ -1185,6 +1353,11 @@ module ActiveRecord
         # Configures the encoding, verbosity, schema search path, and time zone of the connection.
         # This is called by #connect and should not be called manually.
         def configure_connection
+          # The raw connection has none of the decoders yet, so don't let the
+          # SETs below swap the timestamp decoder in before add_pg_decoders.
+          @mapped_default_timezone = nil
+          @timestamp_decoder = nil
+
           super
 
           if @config[:encoding]
@@ -1258,7 +1431,7 @@ module ActiveRecord
             if @config[:schema_order]
               ActiveRecord.deprecator.warn(<<~MSG.squish)
                 The `schema_order` option in PostgreSQL database configurations is
-                deprecated and will be removed in Rails 9.0. Use `schema_search_path` instead.
+                deprecated and will be removed in Rails 8.3. Use `schema_search_path` instead.
               MSG
             end
             self.schema_search_path = @config[:schema_search_path] || @config[:schema_order]
@@ -1421,9 +1594,6 @@ module ActiveRecord
         end
 
         def add_pg_decoders
-          @mapped_default_timezone = nil
-          @timestamp_decoder = nil
-
           oids_by_name = OID::WellKnown.type_oids_for(server_version: database_version)
           coders_by_name = {
             "int2" => PG::TextDecoder::Integer,

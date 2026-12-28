@@ -97,6 +97,24 @@ Rails.application.config.action_view.erb_implementation = :erubi
 
 Applications with a custom ERB implementation should set it through `config.action_view.erb_implementation`, since the framework default replaces an `ActionView::Base.erb_implementation` assignment made in an initializer.
 
+### JSON responses are no longer HTML-escaped
+
+`render json:` no longer escapes HTML entities and the Unicode characters `U+2028` and `U+2029` in the JSON document,
+which was the behavior for applications that did not load the Rails 8.1 framework defaults.
+`config.action_controller.escape_json_responses` has no effect, and setting it to `true` is deprecated.
+
+If you embed a JSON response in a `<script>` tag in HTML, pass the `:escape` option where needed:
+
+```ruby
+render json: @post, escape: true
+```
+
+### Invalid `config.action_dispatch.show_exceptions` values raise at boot
+
+Replace `true` with `:all` and `false` with `:none` in your application configuration.
+Check `config/environments/test.rb` in particular if the app was generated before Rails 7.1.
+The corresponding string values are not accepted; use symbols.
+
 ### `:controller` and `:action` may no longer be used as dynamic route segments
 
 Routes such as the "default route" that older applications still carry in
@@ -187,6 +205,49 @@ require "action_mailer/railtie"
 ```
 
 Applications that require `rails/all` are not affected.
+
+### Enums declared with an Array store names on string columns
+
+With `config.active_record.enum_array_uses_column_type`, the default for new
+applications, an enum declared with an Array on a string, text or database enum
+column stores the names of its values instead of their positions:
+
+```ruby
+class Book < ActiveRecord::Base
+  enum :cover, [:hard, :soft] # `cover` is a string column
+end
+
+Book.create!(cover: :soft)
+# Before: stores "1"
+# After:  stores "soft"
+```
+
+Before, these enums stored "0", "1", ... and read them back as `nil`.
+Integer columns and enums declared with a Hash are not affected.
+
+The option applies to all enums at once, and a deprecation warning names each
+one it changes. A Hash pins one enum to either behavior whatever the option is,
+so the enums can be moved one at a time. For each of them, either keep the
+positions:
+
+```ruby
+enum :cover, { hard: 0, soft: 1 }
+```
+
+Or update its rows and store the names. While the enum stores positions, its
+type turns `cover: "hard"` back into `"0"`, so update the column with SQL:
+
+```ruby
+Book.where(cover: "0").update_all("cover = 'hard'")
+Book.where(cover: "1").update_all("cover = 'soft'")
+```
+
+```ruby
+enum :cover, { hard: "hard", soft: "soft" }
+```
+
+Once no warning is left, enable the option, and the enums storing names can go
+back to `enum :cover, [:hard, :soft]`.
 
 ### `default_url_options` is frozen by default
 
@@ -321,6 +382,100 @@ recommends isn't enough; Sidekiq 8.0.3 and later load the adapter correctly.
 Sidekiq must be required before Rails initializes, normally through Bundler.
 If its Gemfile entry uses `require: false`, require `"sidekiq"` in
 `config/application.rb` before initialization.
+
+### Custom Active Job serializers must define a public `klass` method
+
+Adding a custom Active Job serializer whose `klass` method is private or missing
+now raises `NotImplementedError` instead of printing a deprecation warning. The
+Rails 8.0 guide defined `klass` as a private method, so serializers written from
+it need to make the method public:
+
+```ruby
+class MoneySerializer < ActiveJob::Serializers::ObjectSerializer
+  # ...
+
+  def klass
+    Money
+  end
+end
+```
+
+### Bulk inserts on an association drop its unpersisted records
+
+`insert`, `insert_all`, `insert!`, `insert_all!`, `upsert` and `upsert_all` called on a
+collection association now always reset the association, as Rails 8.1 warned. Records
+built on the association but not saved yet are lost:
+
+```ruby
+author.books.build(title: "Draft")
+author.books.insert_all([{ title: "Published" }])
+author.books # => only the books in the database; "Draft" is gone
+```
+
+Save those records before the bulk call, or keep a reference to them.
+
+### `store_accessor` on a `serialize` column no longer gives indifferent access
+
+An accessor on a column declared with `serialize` no longer builds an
+`ActiveSupport::HashWithIndifferentAccess`, the way an accessor on a `json` or
+`hstore` column never did. A value read through one is now the stored value
+itself, and a write keeps the key form the Hash is stored under, so a Hash that
+holds String keys no longer answers to a Symbol:
+
+```ruby
+class Record < ActiveRecord::Base
+  serialize :settings, coder: JSON
+  store_accessor :settings, :color, :nested
+end
+
+record.settings    # => { "nested" => { "x" => 1 } }
+record.nested[:x]  # => nil, was 1
+record.nested["x"] # => 1
+```
+
+A write no longer rewrites the rest of the Hash either. A column declared with
+`coder: YAML` can hold Symbol keys, and they are now left as they are rather
+than replaced with String ones.
+
+Index with the key form the Hash holds, or call `with_indifferent_access` where
+you need it. To keep indifferent access over the whole attribute, declare the
+column with `store` instead, which loads the value as a
+`HashWithIndifferentAccess` and dumps it as a regular Hash:
+
+```ruby
+store :settings, accessors: [:color, :nested], coder: JSON
+```
+
+Existing payloads load under either declaration, though a Hash stored with
+Symbol keys is written back with String keys once the column is declared with
+`store`.
+
+### Removed Active Record deprecations
+
+* `update_all` on a relation with `distinct`, `with` or `with_recursive` raises
+  `ActiveRecord::ActiveRecordError`, like `delete_all`. These were never part of the
+  generated query; remove them from the relation.
+* `config.active_record.raise_on_missing_required_finder_order_columns` is removed:
+  order dependent finder methods (e.g. `#first`, `#last`) called without `order` on a
+  model with no `implicit_order_column`, `query_constraints` or `primary_key` always
+  raise `ActiveRecord::MissingRequiredOrderError`. Remove the setting from your
+  configuration.
+* `ActiveRecord::Base.signed_id_verifier_secret` is removed. Configure
+  `Rails.application.message_verifiers` (or `ActiveRecord.message_verifiers`) with the
+  secret, or set `Model.signed_id_verifier` for a model-specific one.
+* `ActiveRecord::DatabaseConfigurations::HashConfig#pool` is removed; use
+  `#max_connections`. The `pool` key in `config/database.yml` keeps working.
+
+### Replace `raise_on_open_redirects`
+
+Rails 8.2 removes `config.action_controller.raise_on_open_redirects`. Rails
+reports an invalid option if the old setting is still present when controller
+configuration is applied. Use `config.action_controller.action_on_open_redirect`
+instead:
+
+- Set it to `:raise` if you previously set `raise_on_open_redirects = true`.
+- Set it to `:log` if you used `raise_on_open_redirects = false` to log and allow
+  redirects to other hosts.
 
 Upgrading from Rails 8.0 to Rails 8.1
 -------------------------------------
@@ -1403,7 +1558,7 @@ All is good!
 
 All known use cases of `require_dependency` have been eliminated, you should grep the project and delete them.
 
-If your application uses Single Table Inheritance, please see the [Single Table Inheritance section](autoloading_and_reloading_constants.html#single-table-inheritance) of the Autoloading and Reloading Constants (Zeitwerk Mode) guide.
+If your application uses Single Table Inheritance, please see the [Single Table Inheritance section](autoloading_and_reloading_constants.html#loading-constants-to-allow-single-table-inheritance of the Autoloading and Reloading Constants (Zeitwerk Mode) guide.
 
 #### Qualified names in class and module definitions
 

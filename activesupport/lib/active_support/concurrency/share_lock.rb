@@ -48,6 +48,7 @@ module ActiveSupport
         end
       end
 
+      #: () -> void
       def initialize
         super()
 
@@ -60,8 +61,8 @@ module ActiveSupport
         @exclusive_depth = 0
       end
 
-      # Returns false if `no_wait` is set and the lock is not
-      # immediately available. Otherwise, returns true after the lock
+      # Returns `false` if `no_wait` is set and the lock is not
+      # immediately available. Otherwise, returns `true` after the lock
       # has been acquired.
       #
       # `purpose` and `compatible` work together; while this owner is
@@ -74,6 +75,8 @@ module ActiveSupport
       # is awaiting a lock, it is not running any other code. With
       # `purpose` matching, it is possible to yield only to other
       # owners whose activity will not interfere.
+      #
+      #: (?purpose: Symbol?, ?compatible: Array[Symbol], ?no_wait: bool) -> bool
       def start_exclusive(purpose: nil, compatible: [], no_wait: false)
         synchronize do
           unless @exclusive_owner == current_owner

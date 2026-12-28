@@ -111,7 +111,7 @@ class Array
   # [1, 2, 3, 4, 5].split(3)              # => [[1, 2], [4, 5]]
   # (1..10).to_a.split { |i| i % 3 == 0 } # => [[1, 2], [4, 5], [7, 8], [10]]
   # ```
-  #: (?untyped) ?{ (E) -> untyped } -> Array[Array[E]]
+  #: (?top) ?{ (E) -> boolish } -> Array[Array[E]]
   def split(value = nil, &block)
     arr = dup
     result = []

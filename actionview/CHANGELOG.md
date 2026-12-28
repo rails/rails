@@ -1,3 +1,97 @@
+*   Fix memory growing with every `render inline:`.
+
+    Each inline template compiled a method with a new name, and Ruby never
+    frees the Symbol a method is named with, so every inline render added a
+    Symbol for the life of the process. Inline templates now reuse the method
+    names of collected ones.
+
+    *Vikash Agarwal*
+
+*   Render `crossorigin: true` and `download: true` with an empty value, and
+    omit the attributes for `false`, in the tag helpers.
+
+    `download: true` used to suggest "true" as the filename, `download: false`
+    still made the link a download, and `crossorigin: false` still made a CORS
+    request. Strings and symbols render as is.
+
+    ```ruby
+    link_to "Report", "/report.pdf", download: true
+    # Before: <a download="true" href="/report.pdf">Report</a>
+    # After:  <a download="" href="/report.pdf">Report</a>
+
+    image_tag "/logo.png", crossorigin: false
+    # Before: <img crossorigin="false" src="/logo.png" />
+    # After:  <img src="/logo.png" />
+    ```
+
+    `stylesheet_link_tag` and `javascript_include_tag` also leave
+    `crossorigin` out of the preload `Link` header for `false`.
+
+    *Rafael Mendonça França*
+
+*   Render `popover: true` as `popover=""` and omit the attribute for `false`
+    in the tag helpers.
+
+    `tag.div(popover: true)` used to render `popover="true"`, an invalid value
+    that browsers read as a manual popover instead of an auto one, and
+    `popover: false` rendered `popover="false"`, which still made the element a
+    popover. Strings and symbols such as `"manual"` or `:hint` render as is.
+
+    Elements rendered with `popover: true` now get light dismiss and close
+    other open auto popovers when shown, and those rendered with
+    `popover: false` are no longer hidden popovers. CSS or
+    JavaScript selecting `[popover="true"]` no longer matches them. Pass
+    `popover: "manual"` to keep the previous behavior.
+
+    *Clément Joubert*
+
+*   Introduce `label_text` form helper
+
+    Generate the text-only label contents for a field:
+
+    ```ruby
+    # Helper method
+    label_text :article, :title # => "Title"
+
+    # FormBuilder method
+    fields model: @article do |form|
+      form.label :title         # => "<label for=\"article_title\">Title</label>"
+      form.label_text :title    # => "Title"
+    end
+    ```
+
+    `label` with `value: false` now looks up its translation under the
+    `false` key, the way `value: true` already did.
+
+    *Sean Doyle*
+
+*   Fix `token_list` and `class_names` raising `ArgumentError` on values whose
+    HTML character references decode to invalid UTF-8.
+
+    A value that holds a character reference to a surrogate code point, such as
+    `&#xD800;`, was unescaped into an invalid byte sequence, and `token_list`
+    then raised while splitting the value into tokens. Such a value is now kept
+    as given and escaped on output, the same as `tag`'s `class` attribute
+    already does.
+
+    *Gannon McGibbon*
+
+*   Fix threads and fibers started during a request changing the locale of the request.
+
+    With i18n 1.15 and later, they inherit a copy of `ActionView::I18nProxy`,
+    which still wrote locale changes into the request's I18n config and lookup context.
+
+    *M Ibtehaj Nasar*
+
+*   Fix the `:ruby` render tracker skipping `render` calls that pass an option
+    it doesn't recognize, like `cached:`, `locale:`, `variants:`, or `handlers:`,
+    or that pass a double splat or a key that isn't a symbol.
+
+    A `cache` block around such a call didn't change its digest when the
+    rendered partial changed, so it kept serving the old fragment.
+
+    *Jose Farias*
+
 *   Fix an unused block warning when the default value of a strict local uses
     the safe navigation operator.
 

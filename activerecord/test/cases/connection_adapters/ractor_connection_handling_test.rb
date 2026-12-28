@@ -210,6 +210,31 @@ module ActiveRecord
             assert_not pool.active_connection?
           end
 
+          def test_with_connection_prevent_permanent_checkout_wont_clear_sticky_lease_set_before_by_lease_connection
+            pool = proxy_pool
+            pool.release_connection
+            assert_not pool.active_connection?
+
+            leased_connection = nil
+            pool.with_connection do |connection|
+              leased_connection = pool.lease_connection
+              assert_same connection, leased_connection
+
+              pool.with_connection(prevent_permanent_checkout: true) do |inner_connection|
+                assert_same leased_connection, inner_connection
+              end
+
+              # NOTE: do not call #lease_connection here: it would set
+              # sticky = true again and hide the bug.
+              assert pool.active_connection?
+            end
+
+            assert pool.active_connection?
+            assert_same leased_connection, pool.lease_connection
+          ensure
+            pool.release_connection
+          end
+
           def test_query_cache_toggles_and_block_forms_restore_previous_state
             pool = proxy_pool
             assert_not pool.query_cache_enabled
@@ -261,6 +286,7 @@ module ActiveRecord
               assert_raises(ActiveRecord::TransactionIsolationError) do
                 pool.with_pool_transaction_isolation_level(:read_committed, true) { }
               end
+              assert_equal :serializable, pool.pool_transaction_isolation_level
             end
           end
         end
@@ -297,11 +323,11 @@ module ActiveRecord
           def test_clear_active_connections_releases_retrieved_connections
             handler = RactorConnectionHandler.instance
             assert_kind_of RactorConnectionHandler::AbstractProxyAdapter, handler.retrieve_connection("ActiveRecord::Base")
-            assert handler.active_connections?
+            assert_true handler.active_connections?
             assert handler.connected?("ActiveRecord::Base")
 
             handler.clear_active_connections!
-            assert_not handler.active_connections?
+            assert_false handler.active_connections?
           end
         end
 
@@ -315,8 +341,17 @@ module ActiveRecord
             assert_equal real.quote_column_name("name"), conn.quote_column_name("name")
             assert_equal real.quote_table_name("a.b"), conn.quote_table_name("a.b")
             assert_equal real.supports_insert_returning?, conn.supports_insert_returning?
+            assert_equal real.supports_lateral_joins?, conn.supports_lateral_joins?
             assert_equal real.supports_savepoints?, conn.supports_savepoints?
+            assert_equal real.supports_values_table?, conn.supports_values_table?
             assert_equal real.high_precision_current_timestamp, conn.high_precision_current_timestamp
+          end
+
+          def test_main_operations_do_not_freeze_the_deadline_of_the_caller
+            deadline = ActiveSupport::Deadline.new(60)
+            ActiveSupport.with_deadline(deadline) { RactorConnectionHandler::Proxy.main_operation { } }
+
+            assert_not_predicate deadline, :frozen?
           end
 
           def test_caches_capability_lookups
@@ -796,6 +831,66 @@ module ActiveRecord
         end
 
         class WorkerRactorTest < RactorConnectionHandlingTest
+          # Executors can't run on a worker Ractor yet, so this stands in for one
+          # whose deadline only the worker sees, like a request it is serving.
+          WorkerOnlyExecutor = Data.define(:ends_at) do
+            def deadline
+              return ActiveSupport::Deadline::Null if Ractor.main?
+
+              ActiveSupport::Deadline.new(ends_at - Process.clock_gettime(Process::CLOCK_MONOTONIC))
+            end
+          end
+
+          def test_connection_checkout_respects_the_worker_deadline
+            outcome = with_worker_deadline(-1) do
+              on_ractor do
+                pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
+                pool.with_connection { "checked out" }
+              rescue => e
+                e.class.name
+              end
+            end
+
+            assert_equal "ActiveRecord::DeadlineExceededError", outcome
+          end
+
+          def test_query_past_the_worker_deadline_raises
+            outcome = with_worker_deadline(1) do
+              on_ractor do
+                pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
+                pool.with_connection do |conn|
+                  sleep ActiveSupport.deadline.remaining + 0.01
+                  conn.select_value("SELECT 1")
+                rescue => e
+                  e.class.name
+                end
+              end
+            end
+
+            assert_equal "ActiveRecord::DeadlineExceededError", outcome
+          end
+
+          def test_commit_past_the_worker_deadline_is_rolled_back
+            table = widgets_table
+            outcome = with_worker_deadline(1) do
+              on_ractor(table) do |widgets|
+                pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
+                pool.with_connection do |conn|
+                  conn.transaction do
+                    conn.insert(Arel.sql("INSERT INTO #{widgets} (name, price) VALUES ('late', 1)"))
+                    sleep ActiveSupport.deadline.remaining + 0.01
+                  end
+                  "committed"
+                rescue => e
+                  e.class.name
+                end
+              end
+            end
+
+            assert_equal "ActiveRecord::DeadlineExceededError", outcome
+            assert_equal 0, ActiveRecord::Base.lease_connection.select_value("SELECT COUNT(*) FROM #{widgets_table} WHERE name = 'late'")
+          end
+
           class WorkerRactorOnlyModel < ActiveRecord::Base
             self.table_name = "topics"
           end
@@ -811,6 +906,18 @@ module ActiveRecord
               ActiveRecord::Base.with_connection { |conn| conn.select_value("SELECT 41 + 1") }
             end
             assert_equal 42, result
+          end
+
+          if supports_explain_generic_plan?
+            def test_explain_generic_plan_leaves_parameters_in_the_plan
+              plan = on_ractor do
+                ActiveRecord::Base.with_connection do |conn|
+                  conn.explain("SELECT * FROM topics WHERE id = $1", [1], [:generic_plan])
+                end
+              end
+
+              assert_includes plan, "(id = $1)"
+            end
           end
 
           def test_all_open_transactions_sees_a_worker_side_transaction
@@ -1016,6 +1123,22 @@ module ActiveRecord
             File.delete(database_path) if File.exist?(database_path)
           end
 
+          def test_establish_connection_raises_adapter_not_found_on_invalid_adapter
+            error_classes = on_ractor do
+              handler = ConnectionAdapters::RactorConnectionHandler.instance
+              config = DatabaseConfigurations::HashConfig.new("arunit", "ractor_invalid_adapter", "adapter" => "ridiculous")
+
+              [config, { "adapter" => "ridiculous" }].map do |invalid_config|
+                handler.establish_connection(invalid_config, owner_name: "RactorInvalidAdapter")
+                nil
+              rescue => error
+                error.class.name
+              end
+            end
+
+            assert_equal ["ActiveRecord::AdapterNotFound", "ActiveRecord::AdapterNotFound"], error_classes
+          end
+
           def test_model_entry_points_work_with_and_without_main_ractor_warmup
             expected = Topic.count
 
@@ -1053,6 +1176,195 @@ module ActiveRecord
             assert_equal expected, actual
           end
 
+          def test_quotes_names_without_a_connection_on_a_ractor
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) { self.table_name = table }
+            quote = ActiveSupport::Ractors.shareable_proc(self: nil) do |model|
+              adapter_class = model.adapter_class
+              [model.quoted_table_name, adapter_class.quote_table_name("a.b"), adapter_class.quote_column_name("a.b")]
+            end
+
+            assert_equal quote.(model), on_ractor(model, &quote)
+          end
+
+          def test_queries_with_quoted_aliases_on_a_ractor
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) do
+              self.table_name = table
+              def self.name = "RactorWidget"
+            end
+            model.create!([{ name: "a", price: 1 }, { name: "a", price: 2 }, { name: "b", price: 3 }])
+
+            result = on_ractor(model) do |model|
+              [
+                model.group(:name).count,
+                model.group(:name).sum(:price),
+                model.select(name: :label).order(:label).map(&:label),
+                model.from(model.quoted_table_name).order(price: :desc).pluck(:price),
+              ]
+            end
+
+            assert_equal [{ "a" => 2, "b" => 1 }, { "a" => 3, "b" => 3 }, ["a", "a", "b"], [3, 2, 1]], result
+          end
+
+          def test_defines_attribute_methods_of_a_model_first_used_on_a_ractor
+            table = widgets_table
+            parent = Class.new(ActiveRecord::Base) do
+              self.table_name = table
+              self.inheritance_column = nil
+              alias_attribute :label, :name
+              def self.name = "RactorWidget"
+            end
+            child = Class.new(parent)
+            assert_not_predicate parent, :attribute_methods_generated?
+
+            result = on_ractor(child) do |child|
+              record = child.new(label: "new")
+              child.insert_all([{ name: "inserted", price: 1 }])
+              [record.name, record.name_changed?, record.price?, child.first.label]
+            end
+
+            assert_equal ["new", true, false, "inserted"], result
+            assert_predicate parent, :attribute_methods_generated?
+            assert_equal "inserted", parent.first.label
+          end
+
+          def test_queries_a_model_without_encrypted_attributes_when_extending_encryption_queries
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) do
+              self.table_name = table
+              def self.name = "RactorWidget"
+            end
+            # Insert without the model, so that its first read of the encrypted attributes is on the Ractor.
+            ActiveRecord::Base.lease_connection.execute("INSERT INTO #{table} (name, price) VALUES ('first', 5)")
+
+            actual = on_ractor(model) do |model|
+              [model.where(name: "first").pluck(:price), model.exists?(name: "second")]
+            end
+
+            assert_equal [[5], false], actual
+          end
+
+          class RactorParrot < ActiveRecord::Base
+            self.table_name = "parrots"
+            self.inheritance_column = nil
+
+            has_many :loots, as: :looter, class_name: "RactorTreasure"
+            has_and_belongs_to_many :treasures, class_name: "RactorTreasure",
+              foreign_key: "parrot_id", association_foreign_key: "treasure_id"
+          end
+
+          class RactorTreasure < ActiveRecord::Base
+            self.table_name = "treasures"
+            self.inheritance_column = nil
+
+            belongs_to :looter, polymorphic: true, optional: true
+          end
+
+          def test_loads_associations_on_a_ractor
+            parrot = RactorParrot.create!(name: "polly")
+            loot = parrot.loots.create!(name: "loot")
+            treasure = parrot.treasures.create!(name: "treasure")
+
+            ActiveSupport::Ractors.with(unshareable_proc_action: :raise) do
+              [RactorParrot, RactorParrot.const_get(:HABTM_Treasures), RactorTreasure].each(&:make_reflections_shareable!)
+            end
+
+            actual = on_ractor(parrot.id, loot.id) do |parrot_id, loot_id|
+              lazy = RactorParrot.find(parrot_id)
+              preloaded = RactorParrot.preload(:loots, :treasures).find(parrot_id)
+
+              [
+                lazy.loots.map(&:name), preloaded.loots.map(&:name),
+                lazy.treasures.map(&:name), preloaded.treasures.map(&:name),
+                lazy.loots.where(name: "loot").count, RactorTreasure.find(loot_id).looter.name,
+              ]
+            end
+
+            assert_equal [["loot"], ["loot"], ["treasure"], ["treasure"], 1, "polly"], actual
+          ensure
+            parrot.treasures.clear
+            [loot, treasure, parrot].each(&:delete)
+          end
+
+          def test_resolves_the_table_name_of_a_habtm_join_model_first_used_on_a_ractor
+            join_model = RactorParrot.const_get(:HABTM_Treasures)
+            assert_nil join_model.instance_variable_get(:@table_name)
+
+            # The second read is of the name that the main Ractor memoized.
+            table_names = on_ractor(join_model) { |model| [model.table_name, model.table_name] }
+
+            assert_equal ["parrots_treasures", "parrots_treasures"], table_names
+          end
+
+          def test_saves_and_destroys_associated_records_on_a_ractor
+            owner, item = ActiveSupport::Ractors.with(unshareable_proc_action: :raise) { define_ship_and_treasure }
+
+            actual = on_ractor(owner, item) do |owner, item|
+              ship = owner.create!(name: "ship", treasures_attributes: [{ name: "gold" }, { name: "" }])
+              ship.treasures.create!(name: "silver")
+              added = ship.added
+              names = ship.reload.treasures.map(&:name).sort
+              count = ship.treasures_count
+              ship.destroy!
+
+              [added, names, count, item.where(ship_id: ship.id).count]
+            end
+
+            assert_equal [["gold", "silver"], ["gold", "silver"], 2, 0], actual
+          end
+
+          def test_insert_all_and_upsert_all_build_sql_on_a_ractor
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) do
+              self.table_name = table
+              def self.name = "RactorWidget"
+            end
+            model.insert_all([{ id: 1, name: "existing", price: 1 }])
+
+            on_ractor(model) do |model|
+              model.insert_all([{ id: 1, name: "skipped", price: 2 }, { id: 2, name: "inserted", price: 3 }])
+              model.upsert_all([{ id: 1, name: "upserted", price: 4 }])
+              nil
+            end
+
+            assert_equal [[1, "upserted", 4], [2, "inserted", 3]], model.order(:id).pluck(:id, :name, :price)
+          end
+
+          def test_insert_all_takes_the_same_round_trips_for_any_number_of_rows
+            without_ractor_proxy do
+              ActiveRecord::Base.lease_connection.change_table(widgets_table) do |t|
+                t.binary :data
+                t.timestamps
+              end
+              ActiveRecord::Base.connection_handler.clear_active_connections!
+            end
+            table = widgets_table
+            model = Class.new(ActiveRecord::Base) { self.table_name = table }
+
+            conn = proxy_connection
+            round_trips = 0
+            conn.define_singleton_method(:main_transaction_operation) do |*args, &block|
+              round_trips += 1
+              super(*args, &block)
+            end
+
+            build_sql = ->(connection, count) do
+              rows = Array.new(count) { |i| { id: nil, name: "it's \\ #{i}", price: Arel.sql("1 + 1"), data: "\x00\xff" } }
+              InsertAll.new(model.all, connection, rows, on_duplicate: :raise).to_sql
+            end
+            expected = without_ractor_proxy { build_sql.(ActiveRecord::Base.lease_connection, 20) }
+
+            build_sql.(conn, 1) # caches the quoted names
+            round_trips = 0
+            build_sql.(conn, 2)
+            round_trips_for_two_rows = round_trips
+            round_trips = 0
+
+            assert_equal expected, build_sql.(conn, 20)
+            assert_equal round_trips_for_two_rows, round_trips
+          end
+
           def test_compiles_arel_locally_matching_the_main_side_compile
             t = Arel::Table.new(name: "topics")
             ast = t.project(Arel.star).where(t[:id].eq(Arel::Nodes::BindParam.new(1))).ast
@@ -1069,21 +1381,143 @@ module ActiveRecord
             assert_equal expected, compiled
           end
 
-          def test_checkin_all_connections_releases_stranded_tokens
-            on_ractor do
-              ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base").lease_connection
-              nil
+          def test_checkin_all_connections_releases_the_tokens_of_live_ractors
+            leased = Ractor::Port.new
+            worker = Ractor.new(leased) do |port|
+              ActiveRecord::Base.lease_connection
+              port << :leased
+              Ractor.receive
             end
+            leased.receive
 
             assert_equal 1, RactorConnectionHandler::Proxy.connections.size
             RactorConnectionHandler::Proxy.checkin_all_connections
             assert_empty RactorConnectionHandler::Proxy.connections
+          ensure
+            worker&.<< :finish
+            worker&.join
+          end
+
+          def test_waiting_for_a_connection_does_not_block_its_release
+            pool = main_pool
+            held = Array.new(pool.size - 1) { pool.checkout }
+
+            leased = Ractor::Port.new
+            holder = Ractor.new(leased) do |port|
+              ActiveRecord::Base.with_connection do
+                port << :leased
+                Ractor.receive
+              end
+              nil
+            end
+            leased.receive
+
+            waiter = Ractor.new { ActiveRecord::Base.with_connection { |conn| conn.select_value("SELECT 1") } }
+            wait_until { pool.num_waiting_in_queue == 1 }
+            holder << :release
+
+            assert_equal 1, waiter.value
+          ensure
+            holder&.join
+            held&.each { |connection| pool.checkin(connection) }
+          end
+
+          def test_returns_the_connection_of_a_terminated_ractor_and_rolls_back
+            on_ractor(widgets_table) do |widgets|
+              conn = ActiveRecord::Base.lease_connection
+              conn.begin_transaction
+              conn.execute("INSERT INTO #{widgets} (name, price) VALUES ('abandoned', 1)")
+              nil
+            end
+
+            wait_until { main_pool.stat[:busy] == 0 }
+            assert_empty RactorConnectionHandler::Proxy.connections
+            assert_equal 0, main_pool.with_connection { |conn| conn.select_value("SELECT COUNT(*) FROM #{widgets_table}") }
+          end
+
+          def test_returns_the_unused_connection_of_a_terminated_ractor_without_connecting
+            held = main_pool.checkout
+
+            on_ractor do
+              ActiveRecord::Base.lease_connection.begin_transaction
+              nil
+            end
+
+            wait_until { main_pool.stat[:busy] == 1 }
+            returned = main_pool.connections - [held]
+            assert_equal 1, returned.size
+            assert_not_predicate returned.first, :connected?
+            assert_equal 0, returned.first.open_transactions
+          ensure
+            main_pool.checkin(held) if held
+          end
+
+          def test_returns_the_connection_of_a_terminated_thread_when_another_thread_connects
+            tokens = on_ractor do
+              abandoned = Thread.new { ActiveRecord::Base.lease_connection.instance_variable_get(:@connection_token) }.value
+              current = ActiveRecord::Base.lease_connection.instance_variable_get(:@connection_token)
+              deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+              while RactorConnectionHandler::Proxy.connection_pinned?(abandoned) && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+                sleep 0.01
+              end
+              [abandoned, current].map { |token| RactorConnectionHandler::Proxy.connection_pinned?(token) }
+            end
+
+            assert_equal [false, true], tokens
+          end
+
+          def test_an_interrupted_operation_does_not_affect_the_next_one
+            results = on_ractor do
+              thread = Thread.current
+              Thread.new do
+                sleep 0.1
+                thread.raise(Interrupt)
+              end
+
+              interrupted = begin
+                RactorConnectionHandler::Proxy.main_operation { sleep 0.3; :first }
+              rescue Interrupt
+                :interrupted
+              end
+              [interrupted, RactorConnectionHandler::Proxy.main_operation { :second }]
+            end
+
+            assert_equal [:interrupted, :second], results
           end
 
           private
+            def wait_until(timeout: 5)
+              deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+              until yield
+                flunk "Timed out" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+                sleep 0.01
+              end
+            end
+
             def install_shareable_notifications_snapshot
               ActiveSupport::Notifications.notifier_subscriptions =
                 ActiveSupport::Notifications::Fanout::Registry.new
+            end
+
+            def define_ship_and_treasure
+              owner = self.class.const_set(:RactorShip, Class.new(ActiveRecord::Base) do
+                self.table_name = "ships"
+                attr_reader :added
+                has_many :treasures, class_name: "RactorShipTreasure", foreign_key: :ship_id, inverse_of: :ship,
+                  dependent: :destroy, before_add: ->(ship, treasure) { ship.note(treasure.name) }
+                accepts_nested_attributes_for :treasures, reject_if: ->(attributes) { attributes[:name].empty? }
+
+                def note(name)
+                  (@added ||= []) << name
+                end
+              end)
+              item = self.class.const_set(:RactorShipTreasure, Class.new(ActiveRecord::Base) do
+                self.table_name = "treasures"
+                self.inheritance_column = nil
+                belongs_to :ship, class_name: "RactorShip", inverse_of: :treasures, counter_cache: :treasures_count, touch: true
+              end)
+
+              [owner, item].each(&:make_reflections_shareable!)
             end
 
             def driver_error_namespace
@@ -1091,6 +1525,11 @@ module ActiveRecord
                 main_pool.with_connection { |connection| connection.select_value("SELECT * FROM nonexistent_ractor_table") }
               end
               error.cause.class.name.split("::").first
+            end
+
+            def with_worker_deadline(timeout, &block)
+              executor = WorkerOnlyExecutor.new(Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout)
+              ActiveSupport.with(executor: ActiveSupport::Ractors.make_shareable(executor), &block)
             end
         end
       end

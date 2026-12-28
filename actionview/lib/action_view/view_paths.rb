@@ -59,6 +59,8 @@ module ActionView
       end
 
       # A list of all of the default view paths for this controller.
+      #
+      #: () -> ActionView::PathSet
       def view_paths
         _view_paths
       end
@@ -94,6 +96,8 @@ module ActionView
     # LookupContext is the object responsible for holding all
     # information required for looking up templates, i.e. view paths and
     # details. Check ActionView::LookupContext for more information.
+    #
+    #: () -> ActionView::LookupContext
     def lookup_context
       @_lookup_context ||=
         ActionView::LookupContext.new(self.class._view_paths, details_for_lookup, _prefixes)

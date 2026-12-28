@@ -205,6 +205,8 @@ class DateTime
   alias_method :gmtime, :utc
 
   # Returns `true` if `offset == 0`.
+  #
+  #: () -> bool
   def utc?
     offset == 0
   end

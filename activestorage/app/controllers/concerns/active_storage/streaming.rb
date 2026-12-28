@@ -10,6 +10,21 @@ module ActiveStorage::Streaming
   include ActionController::Live
 
   private
+    # Whether browsers and CDNs may cache the requested file forever. Override it to return `false` for files that
+    # need authorization, and the proxy controllers send `Cache-Control: no-store` instead.
+    def publicly_cacheable? # :doc:
+      true
+    end
+
+    def cache_blob_forever(**options, &block)
+      if publicly_cacheable?
+        http_cache_forever(public: true, **options, &block)
+      else
+        no_store
+        yield
+      end
+    end
+
     # Stream the blob in byte ranges specified through the header
     def send_blob_byte_range_data(blob, range_header, disposition: nil)
       ranges = Rack::Utils.get_byte_ranges(range_header, blob.byte_size)
@@ -45,11 +60,15 @@ module ActiveStorage::Streaming
 
       send_data(
         data,
-        disposition: blob.forced_disposition_for_serving || disposition || DEFAULT_BLOB_STREAMING_DISPOSITION,
+        disposition: blob_disposition_for_serving(blob, disposition),
         filename: blob.filename.sanitized,
         status: :partial_content,
         type: content_type
       )
+    end
+
+    def blob_disposition_for_serving(blob, disposition)
+      blob.forced_disposition_for_serving || disposition.to_s.presence_in(%w( attachment inline )) || DEFAULT_BLOB_STREAMING_DISPOSITION
     end
 
     def ranges_valid?(ranges)
@@ -58,12 +77,13 @@ module ActiveStorage::Streaming
       ranges.sum { |range| range.end - range.begin } < ActiveStorage.streaming_chunk_max_size
     end
 
-    # Stream the blob from storage directly to the response. The disposition can be controlled by setting `disposition`.
+    # Stream the blob from storage directly to the response. The disposition can be controlled by setting `disposition`
+    # to `:attachment` or `:inline`; any other value falls back to `inline`.
     # The content type and filename is set directly from the `blob`.
     def send_blob_stream(blob, disposition: nil) # :doc:
       send_stream(
           filename: blob.filename.sanitized,
-          disposition: blob.forced_disposition_for_serving || disposition || DEFAULT_BLOB_STREAMING_DISPOSITION,
+          disposition: blob_disposition_for_serving(blob, disposition),
           type: blob.content_type_for_serving) do |stream|
         blob.download do |chunk|
           stream.write chunk

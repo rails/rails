@@ -448,11 +448,11 @@ class DateTimeExtCalculationsTest < ActiveSupport::TestCase
   end
 
   def test_acts_like_date
-    assert_predicate DateTime.new, :acts_like_date?
+    assert_true DateTime.new.acts_like_date?
   end
 
   def test_acts_like_time
-    assert_predicate DateTime.new, :acts_like_time?
+    assert_true DateTime.new.acts_like_time?
   end
 
   def test_blank?

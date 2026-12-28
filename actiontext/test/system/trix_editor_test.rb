@@ -17,7 +17,7 @@ class TrixEditorTest < ApplicationSystemTestCase
 
       click_button "Create Message"
 
-      within class: "trix-content" do
+      within "#content" do
         assert_active_storage_representation image_file
       end
 
@@ -29,7 +29,7 @@ class TrixEditorTest < ApplicationSystemTestCase
 
       click_button "Update Message"
 
-      within class: "trix-content" do
+      within "#content" do
         assert_active_storage_representation image_file
       end
     end
@@ -50,7 +50,7 @@ class TrixEditorTest < ApplicationSystemTestCase
 
       click_button "Create Message"
 
-      within class: "trix-content" do
+      within "#content" do
         assert_css "span", text: alice.name, class: "mentioned-person"
       end
 
@@ -64,7 +64,7 @@ class TrixEditorTest < ApplicationSystemTestCase
 
       click_button "Update Message"
 
-      within class: "trix-content" do
+      within "#content" do
         assert_css "span", text: alice.name, class: "mentioned-person"
       end
     end

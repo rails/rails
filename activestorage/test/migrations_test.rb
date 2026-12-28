@@ -46,6 +46,26 @@ class ActiveStorage::MigrationsTest < ActiveSupport::TestCase
     end
   end
 
+  test "migration creates bigint foreign keys when the primary key type is bigserial" do
+    Rails.configuration.generators do |g|
+      g.orm :active_record, primary_key_type: :bigserial
+    end
+
+    rerun_migration
+
+    assert_equal "bigserial", primary_key(:active_storage_blobs).sql_type
+
+    {
+      active_storage_attachments: %w[ record_id blob_id ],
+      active_storage_variant_records: %w[ blob_id ]
+    }.each do |table, references|
+      columns = @connection.columns(table).index_by(&:name)
+
+      assert_equal "bigserial", columns["id"].sql_type
+      references.each { |name| assert_equal "bigint", columns[name].sql_type }
+    end
+  end
+
   private
     def rerun_migration
       CreateActiveStorageTables.migrate(:down)

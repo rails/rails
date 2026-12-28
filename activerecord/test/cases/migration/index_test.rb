@@ -152,24 +152,24 @@ module ActiveRecord
       def test_remove_index_with_name_which_does_not_exist_doesnt_raise_with_option
         connection.add_index(table_name, [:foo], name: "foo")
 
-        assert connection.index_exists?(table_name, :foo, name: "foo")
+        assert_true connection.index_exists?(table_name, :foo, name: "foo")
 
         connection.remove_index(table_name, nil, name: "foo", if_exists: true)
 
-        assert_not connection.index_exists?(table_name, :foo, name: "foo")
+        assert_false connection.index_exists?(table_name, :foo, name: "foo")
       end
 
       def test_remove_index_with_column_array_which_does_not_exist_doesnt_raise_with_option
         connection.add_index(table_name, [:foo], name: "foo")
 
-        assert connection.index_exists?(table_name, :foo, name: "foo")
+        assert_true connection.index_exists?(table_name, :foo, name: "foo")
 
         assert_nothing_raised do
           connection.remove_index(table_name, column: [:foo, :bar], if_exists: true)
         end
 
-        assert connection.index_exists?(table_name, :foo, name: "foo")
-        assert_not connection.index_exists?(table_name, nil, column: [:foo, :bar], name: "foo")
+        assert_true connection.index_exists?(table_name, :foo, name: "foo")
+        assert_false connection.index_exists?(table_name, nil, column: [:foo, :bar], name: "foo")
       end
 
       def test_internal_index_with_name_matching_database_limit
@@ -182,31 +182,31 @@ module ActiveRecord
 
       def test_index_symbol_names
         connection.add_index table_name, :foo, name: :symbol_index_name
-        assert connection.index_exists?(table_name, :foo, name: :symbol_index_name)
+        assert_true connection.index_exists?(table_name, :foo, name: :symbol_index_name)
 
         connection.remove_index table_name, name: :symbol_index_name
-        assert_not connection.index_exists?(table_name, :foo, name: :symbol_index_name)
+        assert_false connection.index_exists?(table_name, :foo, name: :symbol_index_name)
       end
 
       def test_index_exists
         connection.add_index :testings, :foo
 
-        assert connection.index_exists?(:testings, :foo)
-        assert_not connection.index_exists?(:testings, :bar)
+        assert_true connection.index_exists?(:testings, :foo)
+        assert_false connection.index_exists?(:testings, :bar)
       end
 
       def test_index_exists_on_multiple_columns
         connection.add_index :testings, [:foo, :bar]
 
-        assert connection.index_exists?(:testings, [:foo, :bar])
+        assert_true connection.index_exists?(:testings, [:foo, :bar])
       end
 
       def test_index_exists_with_custom_name_checks_columns
         connection.add_index :testings, [:foo, :bar], name: "my_index"
-        assert connection.index_exists?(:testings, [:foo, :bar], name: "my_index")
-        assert connection.index_exists?(:testings, [], name: "my_index")
-        assert connection.index_exists?(:testings, name: "my_index")
-        assert_not connection.index_exists?(:testings, [:foo], name: "my_index")
+        assert_true connection.index_exists?(:testings, [:foo, :bar], name: "my_index")
+        assert_true connection.index_exists?(:testings, [], name: "my_index")
+        assert_true connection.index_exists?(:testings, name: "my_index")
+        assert_false connection.index_exists?(:testings, [:foo], name: "my_index")
       end
 
       def test_valid_index_options
@@ -218,39 +218,39 @@ module ActiveRecord
       def test_unique_index_exists
         connection.add_index :testings, :foo, unique: true
 
-        assert connection.index_exists?(:testings, :foo, unique: true)
+        assert_true connection.index_exists?(:testings, :foo, unique: true)
       end
 
       def test_named_index_exists
         connection.add_index :testings, :foo, name: "custom_index_name"
 
-        assert connection.index_exists?(:testings, :foo)
-        assert connection.index_exists?(:testings, :foo, name: "custom_index_name")
-        assert_not connection.index_exists?(:testings, :foo, name: "other_index_name")
+        assert_true connection.index_exists?(:testings, :foo)
+        assert_true connection.index_exists?(:testings, :foo, name: "custom_index_name")
+        assert_false connection.index_exists?(:testings, :foo, name: "other_index_name")
       end
 
       def test_remove_named_index
         connection.add_index :testings, :foo, name: "index_testings_on_custom_index_name"
 
-        assert connection.index_exists?(:testings, :foo)
+        assert_true connection.index_exists?(:testings, :foo)
 
         assert_raise(ArgumentError) { connection.remove_index(:testings, "custom_index_name") }
 
         connection.remove_index :testings, :foo
-        assert_not connection.index_exists?(:testings, :foo)
+        assert_false connection.index_exists?(:testings, :foo)
       end
 
       def test_add_index_attribute_length_limit
         connection.add_index :testings, [:foo, :bar], length: { foo: 10, bar: nil }
 
-        assert connection.index_exists?(:testings, [:foo, :bar])
+        assert_true connection.index_exists?(:testings, [:foo, :bar])
       end
 
       def test_add_index
         connection.add_index("testings", "last_name")
-        assert connection.index_exists?("testings", "last_name")
+        assert_true connection.index_exists?("testings", "last_name")
         connection.remove_index("testings", "last_name")
-        assert_not connection.index_exists?("testings", "last_name")
+        assert_false connection.index_exists?("testings", "last_name")
 
         connection.add_index("testings", ["last_name", "first_name"])
         connection.remove_index("testings", column: ["last_name", "first_name"])
@@ -298,54 +298,54 @@ module ActiveRecord
         skip("current adapter doesn't support partial indexes") unless supports_partial_index?
 
         connection.add_index("testings", "last_name", where: "first_name = 'john doe'")
-        assert connection.index_exists?("testings", "last_name")
+        assert_true connection.index_exists?("testings", "last_name")
 
         connection.remove_index("testings", "last_name")
-        assert_not connection.index_exists?("testings", "last_name")
+        assert_false connection.index_exists?("testings", "last_name")
       end
 
       def test_add_index_with_included_column
         skip("current adapter doesn't support include indexes") unless supports_index_include?
 
         connection.add_index("testings", "last_name", include: :foo)
-        assert connection.index_exists?("testings", "last_name", include: :foo)
+        assert_true connection.index_exists?("testings", "last_name", include: :foo)
 
         connection.remove_index("testings", "last_name")
-        assert_not connection.index_exists?("testings", "last_name")
+        assert_false connection.index_exists?("testings", "last_name")
       end
 
       def test_add_index_with_multiple_included_columns
         skip("current adapter doesn't support include indexes") unless supports_index_include?
 
         connection.add_index("testings", "last_name", include: [:foo, :bar])
-        assert connection.index_exists?("testings", "last_name", include: [:foo, :bar])
+        assert_true connection.index_exists?("testings", "last_name", include: [:foo, :bar])
 
         connection.remove_index("testings", "last_name")
-        assert_not connection.index_exists?("testings", "last_name")
+        assert_false connection.index_exists?("testings", "last_name")
       end
 
       def test_add_index_with_included_column_and_where_clause
         skip("current adapter doesn't support include indexes") unless supports_index_include?
 
         connection.add_index("testings", "last_name", include: :foo, where: "first_name = 'john doe'")
-        assert connection.index_exists?("testings", "last_name", include: :foo, where: "first_name = 'john doe'")
+        assert_true connection.index_exists?("testings", "last_name", include: :foo, where: "first_name = 'john doe'")
 
         connection.remove_index("testings", "last_name")
-        assert_not connection.index_exists?("testings", "last_name", include: :foo, where: "first_name = 'john doe'")
+        assert_false connection.index_exists?("testings", "last_name", include: :foo, where: "first_name = 'john doe'")
       end
 
       def test_add_index_with_nulls_not_distinct_assert_exists_with_same_values
         skip("current adapter doesn't support nulls not distinct") unless supports_nulls_not_distinct?
 
         connection.add_index("testings", "last_name", nulls_not_distinct: true)
-        assert connection.index_exists?("testings", "last_name", nulls_not_distinct: true)
+        assert_true connection.index_exists?("testings", "last_name", nulls_not_distinct: true)
       end
 
       def test_add_index_with_nulls_not_distinct_assert_exists_with_different_values
         skip("current adapter doesn't support nulls not distinct") unless supports_nulls_not_distinct?
 
         connection.add_index("testings", "last_name", nulls_not_distinct: false)
-        assert_not connection.index_exists?("testings", "last_name", nulls_not_distinct: true)
+        assert_false connection.index_exists?("testings", "last_name", nulls_not_distinct: true)
       end
 
       def test_add_index_with_expression
@@ -353,9 +353,9 @@ module ActiveRecord
         name = "testings_index_with_expression"
 
         connection.add_index("testings", "(lower(last_name))", name:)
-        assert connection.index_exists?("testings", name:)
+        assert_true connection.index_exists?("testings", name:)
         connection.remove_index("testings", name:)
-        assert_not connection.index_exists?("testings", name:)
+        assert_false connection.index_exists?("testings", name:)
       end
 
       def test_add_index_with_expression_using_array_syntax
@@ -363,48 +363,48 @@ module ActiveRecord
         name = "testings_index_with_expression_using_array_syntax"
 
         connection.add_index("testings", ["(lower(last_name))"], name:)
-        assert connection.index_exists?("testings", name:)
+        assert_true connection.index_exists?("testings", name:)
         connection.remove_index("testings", name:)
-        assert_not connection.index_exists?("testings", name:)
+        assert_false connection.index_exists?("testings", name:)
 
         connection.add_index("testings", ["(lower(last_name))", "first_name"], name:)
-        assert connection.index_exists?("testings", name:)
+        assert_true connection.index_exists?("testings", name:)
         connection.remove_index("testings", name:)
-        assert_not connection.index_exists?("testings", name:)
+        assert_false connection.index_exists?("testings", name:)
 
         connection.add_index("testings", [:first_name, "(lower(last_name))"], name:)
-        assert connection.index_exists?("testings", name:)
+        assert_true connection.index_exists?("testings", name:)
         connection.remove_index("testings", name:)
-        assert_not connection.index_exists?("testings", name:)
+        assert_false connection.index_exists?("testings", name:)
 
         connection.add_index("testings", ["(lower(last_name))", "(upper(first_name))"], name:)
-        assert connection.index_exists?("testings", name:)
+        assert_true connection.index_exists?("testings", name:)
         connection.remove_index("testings", name:)
-        assert_not connection.index_exists?("testings", name:)
+        assert_false connection.index_exists?("testings", name:)
       end
 
       if ActiveRecord::Base.lease_connection.supports_disabling_indexes?
         def test_index_visibility_through_add_index
           connection.add_index(:testings, :foo, enabled: false)
 
-          assert connection.index_exists?(:testings, :foo, enabled: false)
+          assert_true connection.index_exists?(:testings, :foo, enabled: false)
         end
 
         def test_index_disabling_through_disable_index
           connection.add_index(:testings, :foo)
           connection.disable_index(:testings, "index_testings_on_foo")
 
-          assert connection.index_exists?(:testings, :foo, enabled: false)
+          assert_true connection.index_exists?(:testings, :foo, enabled: false)
         end
 
         def test_disable_and_enable_index_with_reserved_word_name
           connection.add_index(:testings, :foo, name: "order")
 
           connection.disable_index(:testings, "order")
-          assert connection.index_exists?(:testings, :foo, name: "order", enabled: false)
+          assert_true connection.index_exists?(:testings, :foo, name: "order", enabled: false)
 
           connection.enable_index(:testings, "order")
-          assert_not connection.index_exists?(:testings, :foo, name: "order", enabled: false)
+          assert_false connection.index_exists?(:testings, :foo, name: "order", enabled: false)
         end
       end
 

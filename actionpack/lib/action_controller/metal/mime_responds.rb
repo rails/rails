@@ -250,6 +250,7 @@ module ActionController # :nodoc:
       include AbstractController::Collector
       attr_accessor :format
 
+      #: (Array[Symbol], ?Array[Symbol]?) -> void
       def initialize(mimes, variant = nil)
         @responses = {}
         @variant = variant

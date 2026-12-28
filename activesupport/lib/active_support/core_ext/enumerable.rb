@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/object/blank"
+
 module ActiveSupport
   module EnumerableCoreExt # :nodoc:
     module Constants
@@ -100,6 +102,8 @@ module Enumerable
   # equivalent to `enum.to_a.size > 1`. Can be called with a block too,
   # much like any?, so `people.many? { |p| p.age > 26 }` returns `true`
   # if more than one person is over 26.
+  #
+  #: () ?{ (E) -> boolish } -> bool
   def many?
     cnt = 0
     if block_given?
@@ -260,6 +264,8 @@ end
 
 class Hash
   # Hash#reject has its own definition, so this needs one too.
+  #
+  #: () -> Hash[K, V]
   def compact_blank # :nodoc:
     reject { |_k, v| v.blank? }
   end
@@ -272,6 +278,8 @@ class Hash
   # h.compact_blank!
   # # => { b: 1, f: true }
   # ```
+  #
+  #: () -> self
   def compact_blank!
     # use delete_if rather than reject! because it always returns self even if nothing changed
     delete_if { |_k, v| v.blank? }
@@ -304,6 +312,8 @@ class Array # :nodoc:
   # a.compact_blank!
   # # =>  [1, 2, true]
   # ```
+  #
+  #: () -> self
   def compact_blank!
     # use delete_if rather than reject! because it always returns self even if nothing changed
     delete_if(&:blank?)

@@ -15,6 +15,8 @@ module ActionCable
         # Chats::AppearancesChannel.channel_name # => 'chats:appearances'
         # FooChats::BarAppearancesChannel.channel_name # => 'foo_chats:bar_appearances'
         # ```
+        #
+        #: () -> String
         def channel_name
           @channel_name ||= name.delete_suffix("Channel").gsub("::", ":").underscore
         end

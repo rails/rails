@@ -56,7 +56,7 @@ class ValidationsTest < ActiveRecord::TestCase
 
   def test_invalid_using_multiple_contexts
     r = WrongReply.new(title: "Wrong Create")
-    assert r.invalid?([:special_case, :create])
+    assert_true r.invalid?([:special_case, :create])
     assert_equal "Invalid", r.errors[:author_name].join
     assert_equal "is Wrong Create", r.errors[:title].join
   end

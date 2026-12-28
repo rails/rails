@@ -11,7 +11,11 @@ module ActionDispatch
         end
 
         def after_teardown
-          Capybara.reset_sessions!
+          begin
+            Capybara.reset_sessions!
+          ensure
+            PendingResponses.wait
+          end
         ensure
           super
         end

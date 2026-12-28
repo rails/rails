@@ -69,6 +69,8 @@ module ActiveRecord
         # Checks if the model has any default scopes. If all_queries
         # is set to true, the method will check if there are any
         # default_scopes for the model  where `all_queries` is true.
+        #
+        #: (?all_queries: bool) -> bool
         def default_scopes?(all_queries: false)
           if all_queries
             self.default_scopes.any?(&:all_queries)

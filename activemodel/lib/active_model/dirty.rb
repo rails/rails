@@ -288,21 +288,6 @@ module ActiveModel
       super
     end
 
-    def init_attributes(other) # :nodoc:
-      attrs = super
-      if self.class.respond_to?(:_default_attributes)
-        da = self.class._default_attributes
-        # mutate the copied @attributes object rather than calling `map` on
-        # the default attributes. This way we can keep the "LazyIndexedAttributeSet"
-        # type
-        da.values.each do |attr|
-          attrs[attr.name] = attr.with_value_from_user(attrs.fetch_value(attr.name))
-        end
-      end
-
-      attrs
-    end
-
     def as_json(options = {}) # :nodoc:
       except = [*options[:except], "mutations_from_database", "mutations_before_last_save"]
       options = options.merge except: except
@@ -311,6 +296,8 @@ module ActiveModel
 
     # Clears dirty data and moves `changes` to `previous_changes` and
     # `mutations_from_database` to `mutations_before_last_save` respectively.
+    #
+    #: () -> void
     def changes_applied
       unless defined?(@attributes)
         mutations_from_database.finalize_changes
@@ -345,6 +332,8 @@ module ActiveModel
     end
 
     # Dispatch target for {*_changed?}[rdoc-ref:#*_changed?] attribute methods.
+    #
+    #: (String | Symbol, **untyped) -> bool
     def attribute_changed?(attr_name, **options)
       attr_name = attr_name.name if attr_name.is_a?(Symbol)
       mutations_from_database.changed?(attr_name.to_s, **options)
@@ -357,6 +346,8 @@ module ActiveModel
     end
 
     # Dispatch target for {*_previously_changed?}[rdoc-ref:#*_previously_changed?] attribute methods.
+    #
+    #: (String | Symbol, **untyped) -> bool
     def attribute_previously_changed?(attr_name, **options)
       attr_name = attr_name.name if attr_name.is_a?(Symbol)
       mutations_before_last_save.changed?(attr_name.to_s, **options)
@@ -374,6 +365,8 @@ module ActiveModel
     end
 
     # Clears all dirty data: current changes and previous changes.
+    #
+    #: () -> void
     def clear_changes_information
       @mutations_before_last_save = nil
       forget_attribute_assignments

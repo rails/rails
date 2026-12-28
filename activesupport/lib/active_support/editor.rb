@@ -25,6 +25,8 @@ module ActiveSupport
       # Returns the current editor pattern if it is known.
       # First check for the `RAILS_EDITOR` environment variable, and if it's
       # missing, check for the `EDITOR` environment variable.
+      #
+      #: () -> ActiveSupport::Editor?
       def current
         if @current == false
           @current = if editor_name = ENV["RAILS_EDITOR"] || ENV["EDITOR"]
@@ -45,6 +47,7 @@ module ActiveSupport
       end
     end
 
+    #: (String) -> void
     def initialize(url_pattern)
       @url_pattern = url_pattern
     end

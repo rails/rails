@@ -23,6 +23,7 @@ module ActionText
 
     delegate :deconstruct, to: "source.elements"
 
+    #: (Nokogiri::XML::DocumentFragment) -> void
     def initialize(source)
       @source = source
     end
@@ -51,6 +52,8 @@ module ActionText
 
     # NOTE: this does not canonicalize, so it is not safe for untrusted content. See the
     # note on ActionText::MarkdownConversion.node_to_markdown.
+    #
+    #: () -> String
     def to_markdown
       @markdown ||= MarkdownConversion.node_to_markdown(source)
     end

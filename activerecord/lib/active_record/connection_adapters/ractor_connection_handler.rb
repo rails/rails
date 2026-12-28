@@ -4,6 +4,7 @@ module ActiveRecord
   module ConnectionAdapters
     # Worker-Ractor stand-in for ConnectionHandler
     class RactorConnectionHandler # :nodoc:
+      autoload :Dispatcher, "active_record/connection_adapters/ractor_connection_handler/dispatcher"
       autoload :Proxy, "active_record/connection_adapters/ractor_connection_handler/proxy"
       autoload :ProxyConnectionPool, "active_record/connection_adapters/ractor_connection_handler/proxy_connection_pool"
       autoload :AbstractProxyAdapter, "active_record/connection_adapters/ractor_connection_handler/abstract_proxy_adapter"
@@ -97,6 +98,7 @@ module ActiveRecord
 
       def establish_connection(config, owner_name: Base, role: Base.current_role, shard: Base.current_shard, clobber: false)
         connection_owner_name = owner_name
+        config.validate! if config.is_a?(DatabaseConfigurations::DatabaseConfig)
         db_config = ActiveSupport::Ractors.make_shareable(config)
         connection_role = role
         connection_shard = shard

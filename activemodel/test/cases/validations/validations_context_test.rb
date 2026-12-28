@@ -39,7 +39,7 @@ class ValidationsContextTest < ActiveModel::TestCase
   test "with a class that adds errors on create and validating a new model" do
     Topic.validates_with(ValidatorThatAddsErrors, on: :create)
     topic = Topic.new
-    assert topic.invalid?(:create), "Validation does run on create if 'on' is set to create"
+    assert_true topic.invalid?(:create), "Validation does run on create if 'on' is set to create"
     assert_includes topic.errors[:base], ERROR_MESSAGE
   end
 
@@ -49,10 +49,10 @@ class ValidationsContextTest < ActiveModel::TestCase
     topic = Topic.new
     assert_predicate topic, :valid?, "Validation ran with no context given when 'on' is set to context1 and context2"
 
-    assert topic.invalid?(:context1), "Validation did not run on context1 when 'on' is set to context1 and context2"
+    assert_true topic.invalid?(:context1), "Validation did not run on context1 when 'on' is set to context1 and context2"
     assert_includes topic.errors[:base], ERROR_MESSAGE
 
-    assert topic.invalid?(:context2), "Validation did not run on context2 when 'on' is set to context1 and context2"
+    assert_true topic.invalid?(:context2), "Validation did not run on context2 when 'on' is set to context1 and context2"
     assert_includes topic.errors[:base], ERROR_MESSAGE
   end
 
@@ -63,7 +63,7 @@ class ValidationsContextTest < ActiveModel::TestCase
     topic = Topic.new
     assert_predicate topic, :valid?, "Validation ran with no context given when 'on' is set to context1 and context2"
 
-    assert topic.invalid?([:context1, :context2]), "Validation did not run on context1 when 'on' is set to context1 and context2"
+    assert_true topic.invalid?([:context1, :context2]), "Validation did not run on context1 when 'on' is set to context1 and context2"
     assert_includes topic.errors[:base], ERROR_MESSAGE
     assert_includes topic.errors[:base], ANOTHER_ERROR_MESSAGE
   end

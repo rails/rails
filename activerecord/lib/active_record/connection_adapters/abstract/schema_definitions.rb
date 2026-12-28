@@ -769,8 +769,8 @@ module ActiveRecord
         @operations << DropColumn.new(column_name)
       end
 
-      def remove_columns(*column_names, **)
-        column_names.each { |column_name| remove_column(column_name) }
+      def remove_columns(*column_names, type: nil, **options)
+        column_names.each { |column_name| remove_column(column_name, type, **options) }
       end
 
       def change_column_default(column_name, default_or_changes)
@@ -795,9 +795,8 @@ module ActiveRecord
         add_column(:updated_at, :datetime, **options)
       end
 
-      def remove_timestamps(**)
-        remove_column(:updated_at)
-        remove_column(:created_at)
+      def remove_timestamps(**options)
+        remove_columns(:updated_at, :created_at, **options)
       end
 
       def add_foreign_key(to_table, **options)
@@ -896,6 +895,7 @@ module ActiveRecord
 
       attr_reader :name
 
+      #: (String | Symbol, ActiveRecord::ConnectionAdapters::AbstractAdapter | ActiveRecord::Migration::CommandRecorder) -> void
       def initialize(table_name, base)
         @name = table_name
         @base = base
@@ -924,6 +924,8 @@ module ActiveRecord
       # ```
       #
       # See [connection.column_exists?](rdoc-ref:SchemaStatements#column_exists?)
+      #
+      #: (String | Symbol, ?Symbol?, **untyped) -> bool
       def column_exists?(column_name, type = nil, **options)
         @base.column_exists?(name, column_name, type, **options)
       end
@@ -952,6 +954,8 @@ module ActiveRecord
       # ```
       #
       # See [connection.index_exists?](rdoc-ref:SchemaStatements#index_exists?)
+      #
+      #: (?(String | Symbol | Array[String | Symbol])?, **untyped) -> bool
       def index_exists?(column_name = nil, **options)
         @base.index_exists?(name, column_name, **options)
       end
@@ -1133,8 +1137,10 @@ module ActiveRecord
       # ```
       #
       # See [connection.foreign_key_exists?](rdoc-ref:SchemaStatements#foreign_key_exists?)
-      def foreign_key_exists?(*args, **options)
-        @base.foreign_key_exists?(name, *args, **options)
+      #
+      #: (?(String | Symbol)?, **untyped) -> bool
+      def foreign_key_exists?(to_table = nil, **options)
+        @base.foreign_key_exists?(name, to_table, **options)
       end
 
       # Adds a check constraint.
@@ -1170,8 +1176,10 @@ module ActiveRecord
       # ```
       #
       # See [connection.check_constraint_exists?](rdoc-ref:SchemaStatements#check_constraint_exists?)
-      def check_constraint_exists?(*args, **options)
-        @base.check_constraint_exists?(name, *args, **options)
+      #
+      #: (**untyped) -> bool
+      def check_constraint_exists?(**options)
+        @base.check_constraint_exists?(name, **options)
       end
 
       private

@@ -169,61 +169,83 @@ module ActiveSupport
     end
 
     # Returns the lowest level of all the loggers in the broadcast.
+    #
+    #: () -> Integer?
     def level
       @broadcasts.map(&:level).min
     end
 
     # True if the log level allows entries with severity `Logger::DEBUG` to be written
     # to at least one broadcast. False otherwise.
+    #
+    #: () -> bool
     def debug?
       @broadcasts.any? { |logger| logger.debug? }
     end
 
     # Sets the log level to `Logger::DEBUG` for the whole broadcast.
+    #
+    #: () -> void
     def debug!
       @broadcasts.each(&:debug!)
     end
 
     # True if the log level allows entries with severity `Logger::INFO` to be written
     # to at least one broadcast. False otherwise.
+    #
+    #: () -> bool
     def info?
       @broadcasts.any? { |logger| logger.info? }
     end
 
     # Sets the log level to `Logger::INFO` for the whole broadcast.
+    #
+    #: () -> void
     def info!
       @broadcasts.each(&:info!)
     end
 
     # True if the log level allows entries with severity `Logger::WARN` to be written
     # to at least one broadcast. False otherwise.
+    #
+    #: () -> bool
     def warn?
       @broadcasts.any? { |logger| logger.warn? }
     end
 
     # Sets the log level to `Logger::WARN` for the whole broadcast.
+    #
+    #: () -> void
     def warn!
       @broadcasts.each(&:warn!)
     end
 
     # True if the log level allows entries with severity `Logger::ERROR` to be written
     # to at least one broadcast. False otherwise.
+    #
+    #: () -> bool
     def error?
       @broadcasts.any? { |logger| logger.error? }
     end
 
     # Sets the log level to `Logger::ERROR` for the whole broadcast.
+    #
+    #: () -> void
     def error!
       @broadcasts.each(&:error!)
     end
 
     # True if the log level allows entries with severity `Logger::FATAL` to be written
     # to at least one broadcast. False otherwise.
+    #
+    #: () -> bool
     def fatal?
       @broadcasts.any? { |logger| logger.fatal? }
     end
 
     # Sets the log level to `Logger::FATAL` for the whole broadcast.
+    #
+    #: () -> void
     def fatal!
       @broadcasts.each(&:fatal!)
     end

@@ -110,6 +110,8 @@ module ActionText
       # Includes all RichText associations in your query to avoid N+1 queries:
       #
       #     Message.all.with_all_rich_text
+      #
+      #: () -> ActiveRecord::Relation
       def with_all_rich_text
         includes(rich_text_association_names)
       end
@@ -118,6 +120,8 @@ module ActionText
       #
       #     Message.rich_text_association_names
       #     # => [:rich_text_content]
+      #
+      #: () -> Array[Symbol]
       def rich_text_association_names
         reflect_on_all_associations(:has_one).collect(&:name).select { |n| n.start_with?("rich_text_") }
       end

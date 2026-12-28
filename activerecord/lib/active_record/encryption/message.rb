@@ -11,6 +11,7 @@ module ActiveRecord
     class Message
       attr_accessor :payload, :headers
 
+      #: (?payload: String?, ?headers: ActiveRecord::Encryption::Properties | Hash[Symbol, String]) -> void
       def initialize(payload: nil, headers: {})
         validate_payload_type(payload)
 

@@ -27,6 +27,8 @@ module ActiveRecord
       end
 
       def merge(other)
+        return EMPTY if EMPTY.equal?(self) && EMPTY.equal?(other)
+
         predicates = empty? ? self.predicates : except_predicates(other.extract_attributes)
 
         WhereClause.new(predicates | other.predicates)
@@ -57,7 +59,7 @@ module ActiveRecord
 
       def to_h(table_name = nil, equality_only: false)
         equalities(predicates, equality_only).each_with_object({}) do |node, hash|
-          next if table_name&.!= node.left.relation.name
+          next if table_name&.!= node.left.try(:relation)&.name
           name = node.left.name.to_s
           value = extract_node_value(node.right)
           hash[name] = value
@@ -111,6 +113,30 @@ module ActiveRecord
         end
       end
 
+      # `outer_tables` are the tables that the query has without the joins of the
+      # scope, so comparing a column with one of theirs needs none of those joins.
+      def references_other_tables?(table, outer_tables = nil)
+        predicates.any? { |node| predicate_references_other_table?(node, table, outer_tables) }
+      end
+
+      # False if in doubt, such as for a subquery or an SQL string.
+      def references_only?(table)
+        predicates.all? do |node|
+          node.eql?("") || operands(node).all? do |operand|
+            operand.is_a?(Arel::Attributes::Attribute) ? operand.relation == table : plain_value?(operand)
+          end
+        end
+      end
+
+      # Splits into the predicates only on `table` and the others, such as the
+      # ones on other tables or SQL strings.
+      def partition_by_table(table, outer_tables = nil)
+        return [self, WhereClause.empty] unless references_other_tables?(table, outer_tables)
+
+        others, own = predicates.partition { |node| predicate_references_other_table?(node, table, outer_tables) }
+        [WhereClause.new(own), WhereClause.new(others)]
+      end
+
       def extract_attributes
         attrs = []
         each_attributes { |attr, _| attrs << attr }
@@ -121,6 +147,48 @@ module ActiveRecord
         attr_reader :predicates
 
       private
+        def predicate_references_other_table?(node, table, outer_tables)
+          return false if node.eql?("")
+          return true unless Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+          return false unless outer_tables
+
+          # `fetch_attribute` yields only one side of a comparison, so look at both.
+          names = [table, *outer_tables].map(&:name)
+          operands(node).any? do |operand|
+            operand.is_a?(Arel::Attributes::Attribute) && names.exclude?(operand.relation.name)
+          end
+        end
+
+        # The columns and values that a predicate is made of, and the nodes that
+        # are not looked into, such as a subquery, which has its own tables.
+        def operands(node)
+          return [node] if plain_value?(node)
+
+          case node
+          when Arel::Nodes::HomogeneousIn
+            [node.attribute]
+          when Arel::Nodes::Binary
+            operands(node.left) + operands(node.right)
+          when Arel::Nodes::Nary
+            operands(node.children)
+          when Arel::Nodes::Unary
+            operands(node.expr)
+          when Arel::Nodes::Function
+            operands(node.expressions)
+          when Array
+            node.flat_map { |child| operands(child) }
+          else
+            [node]
+          end
+        end
+
+        def plain_value?(node)
+          case node
+          when nil, ActiveModel::Attribute, Arel::Nodes::Casted, Arel::Nodes::Quoted, Arel::Nodes::BindParam
+            true
+          end
+        end
+
         def each_attributes
           predicates.each do |node|
             attr = extract_attribute(node) || begin

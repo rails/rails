@@ -37,6 +37,7 @@ module ActiveSupport
   #
   class EncryptedConfiguration < EncryptedFile
     class InvalidContentError < RuntimeError
+      #: (Pathname) -> void
       def initialize(content_path)
         super "Invalid YAML in '#{content_path}'."
       end
@@ -47,19 +48,22 @@ module ActiveSupport
     end
 
     class InvalidKeyError < RuntimeError
+      #: (Pathname, top) -> void
       def initialize(content_path, key)
         super "Key '#{key}' is invalid, it must respond to '#to_sym' from configuration in '#{content_path}'."
       end
     end
 
     class DecryptionError < RuntimeError
-      def initialize(content_path)
-        super "Couldn't decrypt #{content_path}. Perhaps you passed the wrong key?"
+      #: (Pathname, ?String | Pathname | nil) -> void
+      def initialize(content_path, key_source = nil)
+        super "Couldn't decrypt #{content_path}#{" with #{key_source}" if key_source}. Perhaps you passed the wrong key?"
       end
     end
 
     delegate_missing_to :options
 
+    #: (config_path: String | Pathname, key_path: String | Pathname, env_key: String, raise_if_missing_key: boolish) -> void
     def initialize(config_path:, key_path:, env_key:, raise_if_missing_key:)
       super content_path: config_path, key_path: key_path,
         env_key: env_key, raise_if_missing_key: raise_if_missing_key
@@ -129,18 +133,22 @@ module ActiveSupport
     end
 
     # Reload the cached values in case any of them changed or new ones were added during runtime.
+    #
+    #: () -> void
     def reload
       @config = @options = nil
     end
 
     # Reads the file and returns the decrypted content. See EncryptedFile#read.
+    #
+    #: () -> String
     def read
       super
     rescue ActiveSupport::EncryptedFile::MissingContentError
       # Allow a config to be started without a file present
       ""
     rescue ActiveSupport::MessageEncryptor::InvalidMessage
-      raise DecryptionError.new(content_path)
+      raise DecryptionError.new(content_path, @encryptor_key_source)
     end
 
     def validate! # :nodoc:
@@ -161,6 +169,7 @@ module ActiveSupport
     # # => { some_secret: 123, some_namespace: { another_secret: 456 } }
     # ```
     #
+    #: () -> Hash[Symbol, top]
     def config
       @config ||= deep_symbolize_keys(deserialize(read))
     end
@@ -175,6 +184,7 @@ module ActiveSupport
     # # => [:some_secret, :some_namespace]
     # ```
     #
+    #: () -> Array[Symbol]
     def keys
       config.keys
     end

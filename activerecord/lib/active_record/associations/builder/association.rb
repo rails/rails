@@ -148,18 +148,25 @@ module ActiveRecord::Associations::Builder # :nodoc:
       end
     end
 
-    def self.add_destroy_callbacks(model, reflection)
-      name = reflection.name
-      deprecated = reflection.deprecated?
-      model.before_destroy do
-        current_reflection = self.class._reflect_on_association(name)
-        next unless current_reflection.active_record == model
+    DestroyAssociation = Data.define(:name) do
+      def before_destroy(record)
+        reflection = record.class._reflect_on_association(name)
+        return unless reflection.options[:dependent]
+        return if reflection.belongs_to? || (reflection.has_one? && reflection.through_reflection?)
 
-        if deprecated
-          report_deprecated_association(current_reflection, context: ":dependent has a side effect here")
+        if reflection.deprecated?
+          ActiveRecord::Associations::Deprecation.report(reflection, context: ":dependent has a side effect here")
         end
-        association(name).handle_dependency
+
+        record.association(name).handle_dependency
       end
+    end
+    private_constant :DestroyAssociation
+
+    def self.add_destroy_callbacks(model, reflection)
+      # Keep the original callback order when a subclass redefines an association.
+      callback = DestroyAssociation.new(reflection.name)
+      model.before_destroy(callback) unless model._destroy_callbacks.any? { |existing| callback == existing.filter }
     end
 
     def self.add_after_commit_jobs_callback(model, dependent)

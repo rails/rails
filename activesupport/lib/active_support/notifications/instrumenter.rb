@@ -173,6 +173,8 @@ module ActiveSupport
       end
 
       # Record information at the time this event starts
+      #
+      #: () -> void
       def start!
         @time = now
         @cpu_time_start = now_cpu
@@ -181,6 +183,8 @@ module ActiveSupport
       end
 
       # Record information at the time this event finishes
+      #
+      #: () -> void
       def finish!
         @cpu_time_finish = now_cpu
         @gc_time_finish = now_gc
@@ -203,6 +207,8 @@ module ActiveSupport
 
       # Returns the number of allocations made between the call to #start! and
       # the call to #finish!.
+      #
+      #: () -> Integer
       def allocations
         @allocation_count_finish - @allocation_count_start
       end

@@ -5,28 +5,29 @@ const {module, test} = QUnit
 module("ActionCable.SubscriptionGuarantor", hooks => {
   let guarantor
   hooks.beforeEach(() => guarantor = new ActionCable.SubscriptionGuarantor({}))
+  hooks.afterEach(() => guarantor.reset())
 
   module("#guarantee", () => {
-    test("guarantees subscription only once", assert => {
-      const sub = {}
+    test("guarantees an identifier only once", assert => {
+      const identifier = JSON.stringify({ channel: "notifications" })
 
-      assert.equal(guarantor.pendingSubscriptions.length, 0)
-      guarantor.guarantee(sub)
-      assert.equal(guarantor.pendingSubscriptions.length, 1)
-      guarantor.guarantee(sub)
-      assert.equal(guarantor.pendingSubscriptions.length, 1)
+      assert.equal(guarantor.pendingIdentifiers.size, 0)
+      guarantor.guarantee(identifier)
+      assert.equal(guarantor.pendingIdentifiers.size, 1)
+      guarantor.guarantee(identifier)
+      assert.equal(guarantor.pendingIdentifiers.size, 1)
     })
   }),
 
   module("#forget", () => {
-    test("removes subscription", assert => {
-      const sub = {}
+    test("removes an identifier", assert => {
+      const identifier = JSON.stringify({ channel: "notifications" })
 
-      assert.equal(guarantor.pendingSubscriptions.length, 0)
-      guarantor.guarantee(sub)
-      assert.equal(guarantor.pendingSubscriptions.length, 1)
-      guarantor.forget(sub)
-      assert.equal(guarantor.pendingSubscriptions.length, 0)
+      assert.equal(guarantor.pendingIdentifiers.size, 0)
+      guarantor.guarantee(identifier)
+      assert.equal(guarantor.pendingIdentifiers.size, 1)
+      guarantor.forget(identifier)
+      assert.equal(guarantor.pendingIdentifiers.size, 0)
     })
   })
 })

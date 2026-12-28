@@ -25,10 +25,13 @@ require "models/shop_account"
 require "models/customer_carrier"
 require "models/cpk"
 require "models/dats"
+require "models/tag"
+require "models/tagging"
 
 class HasOneThroughAssociationsTest < ActiveRecord::TestCase
   fixtures :member_types, :members, :clubs, :memberships, :sponsors, :organizations, :minivans,
-           :dashboards, :speedometers, :authors, :author_addresses, :posts, :comments, :categories, :essays, :owners
+           :dashboards, :speedometers, :authors, :author_addresses, :posts, :comments, :categories, :essays, :owners,
+           :categorizations
 
   def setup
     @member = members(:groucho)
@@ -368,6 +371,13 @@ class HasOneThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal posts(:welcome).comments.order("id").first, authors(:david).comment_on_first_post
   end
 
+  def test_has_one_through_with_source_scope_merging_a_relation_of_joined_model
+    expected = essays(:david_modest_proposal)
+    assert_equal expected, categorizations(:david_welcome_general).general_essay
+    assert_equal expected, Categorization.preload(:general_essay).find(1).general_essay
+    assert_equal expected, Categorization.eager_load(:general_essay).find(1).general_essay
+  end
+
   def test_has_one_through_many_raises_exception
     assert_raise(ActiveRecord::HasOneThroughCantAssociateThroughCollection) do
       members(:groucho).club_through_many
@@ -562,6 +572,66 @@ class HasOneThroughAssociationsTest < ActiveRecord::TestCase
     ActiveRecord::Associations::Preloader.new(records: [owner], associations: :scoped_parents_mentor).call
 
     assert_equal mentor, owner.scoped_parents_mentor
+  end
+
+  def test_has_one_through_reads_target_through_new_records
+    category = Category.new
+    club = Club.new(name: "LRUG", category: category)
+    member = Member.new(name: "Chris", current_membership: CurrentMembership.new(club: club))
+
+    assert_no_queries do
+      assert_same club, member.club
+      assert_same category, member.club_category
+    end
+  end
+
+  def test_has_one_through_reads_persisted_target_through_new_record
+    club = clubs(:boring_club)
+    member = Member.new(name: "Chris", current_membership: CurrentMembership.new(club: club))
+
+    assert_same club, member.club
+  end
+
+  def test_has_one_through_load_target_reads_target_through_new_records
+    club = Club.new(name: "LRUG")
+    member = Member.new(name: "Chris", current_membership: CurrentMembership.new(club: club))
+
+    assert_same club, member.association(:club).load_target
+  end
+
+  def test_has_one_through_does_not_read_target_through_new_records_when_scoped
+    club = Club.new(name: "LRUG")
+    member = Member.new(name: "Chris", current_membership: CurrentMembership.new(club: club))
+
+    assert_nil member.general_club
+  end
+
+  def test_association_scope_cant_remove_source_type_condition
+    tag = Tag.create!(name: "Tag")
+    post = Post.create!(title: "Tagged", body: "Post")
+    Tagging.create!(tag: tag, taggable: post).update_columns(taggable_type: "Author")
+
+    assert_nil tag.tagged_post_unscoping_source_type
+    assert_nil Tag.preload(:tagged_post_unscoping_source_type).find(tag.id).tagged_post_unscoping_source_type
+    assert_nil Tag.eager_load(:tagged_post_unscoping_source_type).find(tag.id).tagged_post_unscoping_source_type
+
+    message = /removes or replaces the `source_type:` condition on `taggings.taggable_type` of the `Tag#tagged_post_unscoping_source_type` association/
+    ActiveRecord.with(association_scope_keeps_source_type_condition: false) do
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_equal post, Tag.find(tag.id).tagged_post_unscoping_source_type
+      end
+    end
+  end
+
+  def test_has_one_through_read_through_new_records_is_saved_with_owner
+    club = Club.new(name: "LRUG")
+    member = Member.new(name: "Chris", current_membership: CurrentMembership.new(club: club))
+    assert_same club, member.club
+
+    member.save!
+
+    assert_predicate club, :persisted?
+    assert_equal club, member.reload.club
   end
 end
 

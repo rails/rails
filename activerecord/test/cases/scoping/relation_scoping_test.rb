@@ -128,7 +128,7 @@ class RelationScopingTest < ActiveRecord::TestCase
     Developer.select("id, name").scoping do
       developer = Developer.where("name = 'David'").first
       assert_equal "David", developer.name
-      assert_not developer.has_attribute?(:salary)
+      assert_false developer.has_attribute?(:salary)
     end
   end
 
@@ -136,9 +136,9 @@ class RelationScopingTest < ActiveRecord::TestCase
     Developer.select("id, name").scoping do
       developer = Developer.select("salary").where("name = 'David'").first
       assert_equal 80000, developer.salary
-      assert developer.has_attribute?(:id)
-      assert developer.has_attribute?(:name)
-      assert developer.has_attribute?(:salary)
+      assert_true developer.has_attribute?(:id)
+      assert_true developer.has_attribute?(:name)
+      assert_true developer.has_attribute?(:salary)
     end
   end
 

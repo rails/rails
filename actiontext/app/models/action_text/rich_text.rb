@@ -38,7 +38,7 @@ module ActionText
     cattr_accessor :editor, instance_accessor: false
 
     serialize :body, coder: ActionText::Content
-    delegate :render_in, :to_s, :nil?, to: :body
+    delegate :to_s, :nil?, to: :body
 
     ##
     # :method: record
@@ -59,6 +59,10 @@ module ActionText
       self.embeds = body.attachables.grep(ActiveStorage::Blob).uniq if body.present?
     end
 
+    def render_in(view_context, ...)
+      body&.render_in(view_context, ...).to_s
+    end
+
     # Returns a plain-text version of the markup contained by the `body` attribute,
     # with tags removed but HTML entities encoded.
     #
@@ -70,6 +74,8 @@ module ActionText
     #
     #     message = Message.create!(content: "&lt;script&gt;alert()&lt;/script&gt;")
     #     message.content.to_plain_text # => "<script>alert()</script>"
+    #
+    #: () -> String
     def to_plain_text
       body&.to_plain_text.to_s
     end
@@ -126,6 +132,8 @@ module ActionText
     #     #      <img src="http://example.org/rails/active_storage/.../funny.jpg">
     #     #   </figure>
     #     # </div>
+    #
+    #: () -> String?
     def to_editor_html
       body&.to_editor_html
     end

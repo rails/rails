@@ -289,11 +289,11 @@ module ActiveRecord
 
         attr_reader :exclusion_constraints, :unique_constraints, :unlogged
 
-        def initialize(*, **)
+        def initialize(*, unlogged: false, **)
           super
           @exclusion_constraints = []
           @unique_constraints = []
-          @unlogged = ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.create_unlogged_tables
+          @unlogged = unlogged
         end
 
         def exclusion_constraint(expression, **options)
@@ -385,8 +385,10 @@ module ActiveRecord
         # ```
         #
         # See [connection.exclusion_constraint_exists?](rdoc-ref:SchemaStatements#exclusion_constraint_exists?)
-        def exclusion_constraint_exists?(*args, **options)
-          @base.exclusion_constraint_exists?(name, *args, **options)
+        #
+        #: (**untyped) -> bool
+        def exclusion_constraint_exists?(**options)
+          @base.exclusion_constraint_exists?(name, **options)
         end
 
         # Adds a unique constraint.
@@ -444,8 +446,10 @@ module ActiveRecord
         # ```
         #
         # See [connection.unique_constraint_exists?](rdoc-ref:SchemaStatements#unique_constraint_exists?)
-        def unique_constraint_exists?(*args, **options)
-          @base.unique_constraint_exists?(name, *args, **options)
+        #
+        #: (**untyped) -> bool
+        def unique_constraint_exists?(**options)
+          @base.unique_constraint_exists?(name, **options)
         end
       end
 

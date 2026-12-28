@@ -19,8 +19,18 @@ module ActionView
       @original_config.locale
     end
 
+    def initialize_copy(other)
+      super
+      @original_config = @original_config.dup
+      @lookup_context = nil
+    end
+
     def locale=(value)
-      @lookup_context.locale = value
+      if @lookup_context
+        @lookup_context.locale = value
+      else
+        @original_config.locale = value
+      end
     end
   end
 
@@ -50,6 +60,7 @@ module ActionView
       def _helpers
       end
 
+      #: () -> bool
       def inherit_view_context_class?
         superclass.respond_to?(:view_context_class) &&
           supports_path? == superclass.supports_path? &&
@@ -107,6 +118,8 @@ module ActionView
     # * `View#render(option)` — Returns String with the rendered template.
     #
     # Override this method in a module to change the default behavior.
+    #
+    #: () -> ActionView::Base
     def view_context
       view_context_class.new(lookup_context, view_assigns, self)
     end

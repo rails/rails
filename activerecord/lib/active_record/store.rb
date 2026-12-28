@@ -14,9 +14,10 @@ module ActiveRecord
   # of the model. This is very helpful for easily exposing store keys to a form or elsewhere that's
   # already built around just accessing attributes on the model.
   #
-  # Every accessor comes with dirty tracking methods (`key_changed?`, `key_was` and `key_change`) and
-  # methods to access the changes made during the last save (`saved_change_to_key?`, `saved_change_to_key` and
-  # `key_before_last_save`).
+  # Every accessor comes with the dirty tracking methods an attribute has: `key_changed?`, `key_change`, `key_was`
+  # and `restore_key!`, the changes about to be saved (`will_save_change_to_key?`, `key_change_to_be_saved` and
+  # `key_in_database`), and the changes made during the last save (`saved_change_to_key?`, `saved_change_to_key`
+  # and `key_before_last_save`, or `key_previously_changed?`, `key_previous_change` and `key_previously_was`).
   #
   # NOTE: There is no `key_will_change!` method for accessors, use `store_will_change!` instead.
   #
@@ -101,8 +102,61 @@ module ActiveRecord
   #   end
   # end
   # ```
+  #
+  # Transforming store keys
+  # -----------------------
+  #
+  # To use a different key in the stored hash than in the accessor name, pass
+  # `key_transform` anything answering `call`. Every accessor the declaration
+  # names has its key passed through it. For example, an accessor named
+  # `volume_adjustment` can read and write a JSON key named `volumeAdjustment`:
+  #
+  # ```ruby
+  # class Song < ActiveRecord::Base
+  #   store :settings, accessors: [:volume_adjustment], coder: JSON,
+  #     key_transform: ->(key) { key.camelize(:lower) }
+  # end
+  #
+  # song = Song.new(settings: { "volumeAdjustment" => 10 })
+  # song.volume_adjustment # => 10
+  # song.volume_adjustment = 5
+  # song.settings # => { "volumeAdjustment" => 5 }
+  # ```
+  #
+  # `store_accessor` takes it too, which is how a store on a structured column
+  # gets one, and how a subclass gives one to accessors of its own:
+  #
+  # ```ruby
+  # store_accessor :json_options, :enable_friend_requests,
+  #   key_transform: ->(key) { key.camelize(:lower) }
+  # ```
+  #
+  # A transform applies to the keys the declaration names and no others, and is
+  # passed the key rather than the accessor name: an accessor renamed by
+  # `prefix` or `suffix` still has its key transformed.
+  #
+  # The generated methods keep the accessor's own name, dirty tracking included:
+  # `volume_adjustment_changed?`, not `volumeAdjustment_changed?`.
+  #
+  # Normalizing store keys
+  # ----------------------
+  #
+  # A key takes `normalizes`, applied when the accessor is written:
+  #
+  # ```ruby
+  # class User < ActiveRecord::Base
+  #   store :settings, accessors: [:email]
+  #
+  #   normalizes :email, with: ->(email) { email.strip.downcase }
+  # end
+  #
+  # user = User.new(email: " CRUISE-CONTROL@EXAMPLE.COM\n")
+  # user.email # => "cruise-control@example.com"
+  # ```
   module Store
     extend ActiveSupport::Concern
+
+    OPTION_NOT_GIVEN = Object.new.freeze # :nodoc:
 
     included do
       class << self
@@ -119,10 +173,10 @@ module ActiveRecord
       def store(store_attribute, options = {})
         coder = build_column_serializer(store_attribute, options[:coder], Object, options[:yaml])
         serialize store_attribute, coder: IndifferentCoder.new(store_attribute, coder)
-        store_accessor(store_attribute, options[:accessors], **options.slice(:prefix, :suffix)) if options.has_key? :accessors
+        store_accessor(store_attribute, options[:accessors], **options.slice(:prefix, :suffix, :key_transform)) if options.has_key? :accessors
       end
 
-      def store_accessor(store_attribute, *keys, prefix: nil, suffix: nil)
+      def store_accessor(store_attribute, *keys, prefix: nil, suffix: nil, key_transform: nil)
         keys = keys.flatten
 
         accessor_prefix =
@@ -152,62 +206,80 @@ module ActiveRecord
           mod
         end
 
+        names = []
+
         mod.module_eval do
           keys.each do |key|
             accessor_key = "#{accessor_prefix}#{key}#{accessor_suffix}"
+            key = key_transform.call(key.to_s) if key_transform
+            names << accessor_key
 
             define_method("#{accessor_key}=") do |value|
-              write_store_attribute(store_attribute, key, value)
+              write_store_attribute(store_attribute, key, self.class.type_for_accessor(accessor_key).cast(value))
             end
 
             define_method(accessor_key) do
               read_store_attribute(store_attribute, key)
             end
 
-            define_method("#{accessor_key}_changed?") do
-              return false unless attribute_changed?(store_attribute)
-              prev_store, new_store = changes[store_attribute]
-              accessor = store_accessor_for(store_attribute)
-              accessor.get(prev_store, key) != accessor.get(new_store, key)
+            define_method("#{accessor_key}_change") do
+              change_to_store_key(store_attribute, attribute_change(store_attribute), key)
             end
 
-            define_method("#{accessor_key}_change") do
-              return unless attribute_changed?(store_attribute)
-              prev_store, new_store = changes[store_attribute]
-              accessor = store_accessor_for(store_attribute)
-              prev_value, new_value = accessor.get(prev_store, key), accessor.get(new_store, key)
-              [prev_value, new_value] unless prev_value == new_value
+            define_method("#{accessor_key}_changed?") do |**options|
+              store_change_matches?(accessor_key, change_to_store_key(store_attribute, attribute_change(store_attribute), key), **options)
             end
 
             define_method("#{accessor_key}_was") do
               return read_store_attribute(store_attribute, key) unless attribute_changed?(store_attribute)
-              prev_store, _new_store = changes[store_attribute]
-              accessor = store_accessor_for(store_attribute)
-              accessor.get(prev_store, key)
+              store_accessor_for(store_attribute).get(attribute_was(store_attribute), key)
             end
 
-            define_method("saved_change_to_#{accessor_key}?") do
-              return false unless saved_change_to_attribute?(store_attribute)
-              prev_store, new_store = saved_changes[store_attribute]
-              accessor = store_accessor_for(store_attribute)
-              accessor.get(prev_store, key) != accessor.get(new_store, key)
+            define_method("restore_#{accessor_key}!") do
+              restore_store_attribute(store_attribute, key)
             end
 
             define_method("saved_change_to_#{accessor_key}") do
-              return unless saved_change_to_attribute?(store_attribute)
-              prev_store, new_store = saved_changes[store_attribute]
-              accessor = store_accessor_for(store_attribute)
-              prev_value, new_value = accessor.get(prev_store, key), accessor.get(new_store, key)
-              [prev_value, new_value] unless prev_value == new_value
+              change_to_store_key(store_attribute, saved_change_to_attribute(store_attribute), key)
+            end
+
+            define_method("saved_change_to_#{accessor_key}?") do |**options|
+              store_change_matches?(accessor_key, change_to_store_key(store_attribute, saved_change_to_attribute(store_attribute), key), **options)
             end
 
             define_method("#{accessor_key}_before_last_save") do
               return unless saved_change_to_attribute?(store_attribute)
-              prev_store, _new_store = saved_changes[store_attribute]
-              accessor = store_accessor_for(store_attribute)
-              accessor.get(prev_store, key)
+              store_accessor_for(store_attribute).get(attribute_before_last_save(store_attribute), key)
             end
+
+            define_method("#{accessor_key}_previously_was") do
+              store_accessor_for(store_attribute).get(attribute_previously_was(store_attribute), key)
+            end
+
+            define_method("#{accessor_key}_in_database") do
+              # Active Record finds the row to save with `id_in_database`, and `increment!` reads the column with
+              # this, so a key with the same name must not replace them, nor a column with the name of this method.
+              if accessor_key == "id"
+                super()
+              elsif self.class.has_attribute?("#{accessor_key}_in_database")
+                read_attribute("#{accessor_key}_in_database")
+              elsif self.class.has_attribute?(accessor_key)
+                attribute_in_database(resolve_alias(accessor_key))
+              else
+                public_send("#{accessor_key}_was")
+              end
+            end
+
+            alias_method "will_save_change_to_#{accessor_key}?", "#{accessor_key}_changed?"
+            alias_method "#{accessor_key}_change_to_be_saved", "#{accessor_key}_change"
+            alias_method "#{accessor_key}_previously_changed?", "saved_change_to_#{accessor_key}?"
+            alias_method "#{accessor_key}_previous_change", "saved_change_to_#{accessor_key}"
           end
+        end
+
+        unless singleton_class?
+          # A key has no attribute of its own, so a `normalizes` for it rides on this.
+          register_accessor_types(names.index_with { ActiveModel::Type.default_value })
         end
 
         # assign new store attribute and create new hash to ensure that each class in the hierarchy
@@ -227,14 +299,33 @@ module ActiveRecord
     end
 
     private
-      def read_store_attribute(store_attribute, key) # :doc:
+      def read_store_attribute(store_attribute, key)
         accessor = store_accessor_for(store_attribute)
         accessor.read(self, store_attribute, key)
       end
 
-      def write_store_attribute(store_attribute, key, value) # :doc:
+      def write_store_attribute(store_attribute, key, value)
         accessor = store_accessor_for(store_attribute)
         accessor.write(self, store_attribute, key, value)
+      end
+
+      def restore_store_attribute(store_attribute, key)
+        return unless change_to_store_key(store_attribute, attribute_change(store_attribute), key)
+        store_accessor_for(store_attribute).restore(self, store_attribute, key, attribute_was(store_attribute))
+      end
+
+      def change_to_store_key(store_attribute, store_change, key)
+        return unless store_change
+        accessor = store_accessor_for(store_attribute)
+        change = store_change.map { |store| accessor.get(store, key) }
+        change unless change.first == change.last
+      end
+
+      def store_change_matches?(accessor_key, change, from: OPTION_NOT_GIVEN, to: OPTION_NOT_GIVEN)
+        return false unless change
+        type = self.class.type_for_accessor(accessor_key)
+        (OPTION_NOT_GIVEN == from || change.first == type.cast(from)) &&
+          (OPTION_NOT_GIVEN == to || change.last == type.cast(to))
       end
 
       def store_accessor_for(store_attribute)
@@ -261,6 +352,17 @@ module ActiveRecord
           store_object[key] = value if value != store_object[key]
         end
 
+        # Removes a key the original store didn't have, rather than writing nil.
+        def self.restore(object, attribute, key, original_store)
+          if original_store&.key?(key)
+            write(object, attribute, key, original_store[key])
+          else
+            store_object = prepare(object, attribute)
+            store_object.delete(key)
+            object.public_send(:"#{attribute}=", nil) if original_store.nil? && store_object.empty?
+          end
+        end
+
         def self.prepare(object, attribute)
           store_object = object.public_send(attribute)
 
@@ -285,6 +387,10 @@ module ActiveRecord
         def self.write(object, attribute, key, value)
           super object, attribute, key.to_s, value
         end
+
+        def self.restore(object, attribute, key, original_store)
+          super object, attribute, key.to_s, original_store
+        end
       end
 
       class IndifferentHashAccessor < ActiveRecord::Store::HashAccessor # :nodoc:
@@ -292,6 +398,11 @@ module ActiveRecord
           if store_object
             IndifferentCoder.as_indifferent_hash(store_object)[key]
           end
+        end
+
+        def self.restore(object, attribute, key, original_store)
+          original_store = IndifferentCoder.as_indifferent_hash(original_store) unless original_store.nil?
+          super
         end
 
         def self.prepare(object, attribute)
@@ -303,6 +414,61 @@ module ActiveRecord
           end
 
           store_object
+        end
+      end
+
+      # Reads and writes under the key form the Hash already uses, and assigns a
+      # changed copy of it so the value goes through the column's coder.
+      class SerializedHashAccessor < ActiveRecord::Store::HashAccessor # :nodoc:
+        def self.get(store_object, key)
+          if store_object.is_a?(Hash)
+            store_object[key_for(store_object, key)]
+          end
+        end
+
+        def self.write(object, attribute, key, value)
+          store_object = prepare(object, attribute)
+          key = key_for(store_object, key)
+
+          if value != store_object[key]
+            object.public_send(:"#{attribute}=", store_object.merge(key => value))
+          end
+        end
+
+        def self.restore(object, attribute, key, original_store)
+          store_object = prepare(object, attribute)
+          original_hash = original_store.is_a?(Hash) ? original_store : {}
+          current_key = key_for(store_object, key)
+          original_key = key_for(original_hash, key)
+
+          if original_hash.key?(original_key)
+            store_object = store_object.except(current_key) unless current_key == original_key
+            store_object = store_object.merge(original_key => original_hash[original_key])
+          else
+            store_object = store_object.except(current_key)
+            store_object = nil if original_store.nil? && store_object.empty?
+          end
+
+          object.public_send(:"#{attribute}=", store_object)
+        end
+
+        # The column can hold a value that is not a Hash, which has no key to
+        # read or write. A write replaces it, the way `store` does.
+        def self.prepare(object, attribute)
+          store_object = object.public_send(attribute)
+          store_object.is_a?(Hash) ? store_object : {}
+        end
+
+        # Falls back to a String key, the form `store` and the structured types
+        # use, when the Hash holds neither form yet.
+        def self.key_for(store_object, key)
+          string_key = key.to_s
+          return string_key if store_object.key?(string_key)
+
+          symbol_key = string_key.to_sym
+          return symbol_key if store_object.key?(symbol_key)
+
+          store_object.keys.first.is_a?(Symbol) ? symbol_key : string_key
         end
       end
 

@@ -16,13 +16,25 @@ module ActionText
 
     private
       def to_trix_attachment(node)
-        attachment_attributes = node.attributes
+        attachment_attributes = node.attributes.transform_values(&:value)
+
+        # Trix displays the url, so the URL of the file travels as fileurl until the content is submitted.
+        if (preview_url = attachment_attributes.delete("preview-url"))
+          attachment_attributes.update("url" => preview_url, "fileurl" => attachment_attributes["url"])
+        end
+
         TrixAttachment.from_attributes(attachment_attributes)
       end
 
       def from_trix_attachment(node)
         trix_attachment = TrixAttachment.new(node)
-        Attachment.from_attributes(trix_attachment.attributes)
+        attachment_attributes = trix_attachment.attributes
+
+        if (file_url = attachment_attributes["fileurl"])
+          attachment_attributes = attachment_attributes.merge("url" => file_url.presence)
+        end
+
+        Attachment.from_attributes(attachment_attributes)
       end
   end
 

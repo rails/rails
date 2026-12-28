@@ -11,6 +11,7 @@ module ActiveRecord
       # Threadsafe, fair, LIFO queue.  Meant to be used by ConnectionPool
       # with which it shares a Monitor.
       class Queue
+        #: (?(Monitor | MonitorMixin)) -> void
         def initialize(lock = Monitor.new)
           @lock = lock
           @cond = @lock.new_cond
@@ -19,6 +20,8 @@ module ActiveRecord
         end
 
         # Test if any threads are currently waiting on the queue.
+        #
+        #: () -> bool
         def any_waiting?
           synchronize do
             @num_waiting > 0
@@ -27,6 +30,8 @@ module ActiveRecord
 
         # Returns the number of threads currently waiting on this
         # queue.
+        #
+        #: () -> Integer
         def num_waiting
           synchronize do
             @num_waiting
@@ -56,7 +61,20 @@ module ActiveRecord
           end
         end
 
+        # Wake up every thread waiting on the queue, without adding an element.
+        # Each one goes back to waiting, unless the block it gave to #poll
+        # returns true.
+        #
+        #: () -> void
+        def wake_all
+          synchronize do
+            @cond.broadcast
+          end
+        end
+
         # Remove all elements from the queue.
+        #
+        #: () -> void
         def clear
           synchronize do
             @queue.clear
@@ -64,6 +82,8 @@ module ActiveRecord
         end
 
         # Number of elements in the queue.
+        #
+        #: () -> Integer
         def size
           synchronize do
             @queue.size
@@ -81,18 +101,22 @@ module ActiveRecord
         # available, waiting up to `timeout` seconds for an element to
         # become available.
         #
+        # If a block is given as well, a waiting thread that is woken up while
+        # no element is available calls it, and stops waiting and returns
+        # `nil` when the block returns true.
+        #
         # Raises:
         #
         # - ActiveRecord::ConnectionTimeoutError if `timeout` is given and no element
         #
         # becomes available within `timeout` seconds,
-        def poll(timeout = nil)
-          synchronize { internal_poll(timeout) }
+        def poll(timeout = nil, &block)
+          synchronize { internal_poll(timeout, &block) }
         end
 
         private
-          def internal_poll(timeout)
-            no_wait_poll || (timeout && wait_poll(timeout))
+          def internal_poll(timeout, &block)
+            no_wait_poll || (timeout && wait_poll(timeout, &block))
           end
 
           def synchronize(&block)
@@ -135,6 +159,7 @@ module ActiveRecord
               @cond.wait(timeout - elapsed)
 
               return remove if any?
+              return if block_given? && yield
 
               elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
               if elapsed >= timeout
@@ -159,6 +184,7 @@ module ActiveRecord
             @other_cond = other_cond
             @preferred_thread = preferred_thread
             @num_waiting_on_real_cond = 0
+            @signals = 0
           end
 
           def broadcast
@@ -168,12 +194,14 @@ module ActiveRecord
 
           def broadcast_on_biased
             @num_waiting_on_real_cond = 0
+            @signals = 0
             @real_cond.broadcast
           end
 
           def signal
             if @num_waiting_on_real_cond > 0
               @num_waiting_on_real_cond -= 1
+              @signals += 1
               @real_cond
             else
               @other_cond
@@ -181,12 +209,22 @@ module ActiveRecord
           end
 
           def wait(timeout)
-            if Thread.current == @preferred_thread
+            if ActiveSupport::IsolatedExecutionState.context == @preferred_thread
               @num_waiting_on_real_cond += 1
-              @real_cond
+              begin
+                @real_cond.wait(timeout)
+              ensure
+                # A wait that timed out was not signalled: stop counting it, or
+                # the next signal goes to nobody.
+                if @signals > 0
+                  @signals -= 1
+                else
+                  @num_waiting_on_real_cond -= 1 if @num_waiting_on_real_cond > 0
+                end
+              end
             else
-              @other_cond
-            end.wait(timeout)
+              @other_cond.wait(timeout)
+            end
           end
         end
 
@@ -215,7 +253,7 @@ module ActiveRecord
         include BiasableQueue
 
         private
-          def internal_poll(timeout)
+          def internal_poll(timeout, &block)
             conn = super
             conn.lease if conn
             conn

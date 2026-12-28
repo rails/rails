@@ -55,6 +55,7 @@ module ActiveRecord
 
   # Superclass for all errors raised from an Active Record adapter.
   class AdapterError < ActiveRecordError
+    #: (?_ToS?, ?connection_pool: ActiveRecord::ConnectionAdapters::ConnectionPool?) -> void
     def initialize(message = nil, connection_pool: nil)
       @connection_pool = connection_pool
       super(message)
@@ -67,6 +68,7 @@ module ActiveRecord
   # [ActiveRecord::Base.lease_connection=](rdoc-ref:ConnectionHandling#lease_connection)
   # is given a `nil` object).
   class ConnectionNotEstablished < AdapterError
+    #: (?_ToS?, ?connection_pool: ActiveRecord::ConnectionAdapters::ConnectionPool?) -> void
     def initialize(message = nil, connection_pool: nil)
       super(message, connection_pool: connection_pool)
     end
@@ -86,9 +88,16 @@ module ActiveRecord
   class ConnectionTimeoutError < ConnectionNotEstablished
   end
 
+  # Raised when a query couldn't be executed or timed out early
+  # because the overall unit of work deadline was exceeded.
+  class DeadlineExceededError < ActiveRecordError
+    include ActiveSupport::Deadline::Error
+  end
+
   # Raised when a database connection pool is requested but
   # has not been defined.
   class ConnectionNotDefined < ConnectionNotEstablished
+    #: (?String?, ?connection_name: String?, ?role: Symbol?, ?shard: Symbol?) -> void
     def initialize(message = nil, connection_name: nil, role: nil, shard: nil)
       super(message)
       @connection_name = connection_name
@@ -102,6 +111,7 @@ module ActiveRecord
   # Raised when connection to the database could not been established because it was not
   # able to connect to the host or when the authorization failed.
   class DatabaseConnectionError < ConnectionNotEstablished
+    #: (?String?) -> void
     def initialize(message = nil)
       super(message || "Database connection error")
     end
@@ -144,6 +154,7 @@ module ActiveRecord
   class RecordNotFound < ActiveRecordError
     attr_reader :model, :primary_key, :id
 
+    #: (?String?, ?String?, ?(String | Array[String])?, ?top) -> void
     def initialize(message = nil, model = nil, primary_key = nil, id = nil)
       @primary_key = primary_key
       @model = model
@@ -171,6 +182,7 @@ module ActiveRecord
   class RecordNotSaved < ActiveRecordError
     attr_reader :record
 
+    #: (?String?, ?ActiveRecord::Base?) -> void
     def initialize(message = nil, record = nil)
       @record = record
       super(message)
@@ -194,6 +206,7 @@ module ActiveRecord
   class RecordNotDestroyed < ActiveRecordError
     attr_reader :record
 
+    #: (?String?, ?ActiveRecord::Base?) -> void
     def initialize(message = nil, record = nil)
       @record = record
       super(message)
@@ -204,7 +217,9 @@ module ActiveRecord
   class SoleRecordExceeded < ActiveRecordError
     attr_reader :record
 
+    #: (?ActiveRecord::Relation?) -> void
     def initialize(record = nil)
+      # Despite the name, this is the relation `sole` was called on, and `#record` returns it (see #56281).
       @record = record
       super "Wanted only one #{record&.name || "record"}"
     end
@@ -214,6 +229,7 @@ module ActiveRecord
   #
   # Wraps the underlying database error as `cause`.
   class StatementInvalid < AdapterError
+    #: (?String?, ?sql: String?, ?binds: Array[top]?, ?connection_pool: ActiveRecord::ConnectionAdapters::ConnectionPool?) -> void
     def initialize(message = nil, sql: nil, binds: nil, connection_pool: nil)
       super(message || $!&.message, connection_pool: connection_pool)
       @sql = sql
@@ -363,6 +379,7 @@ module ActiveRecord
       ActiveRecord::Tasks::DatabaseTasks.create_current
     end
 
+    #: (?String?, ?connection_pool: ActiveRecord::ConnectionAdapters::ConnectionPool?) -> void
     def initialize(message = nil, connection_pool: nil)
       super(message || "Database not found", connection_pool: connection_pool)
     end
@@ -402,6 +419,7 @@ module ActiveRecord
   class StaleObjectError < ActiveRecordError
     attr_reader :record, :attempted_action
 
+    #: (?ActiveRecord::Base?, ?String?) -> void
     def initialize(record = nil, attempted_action = nil)
       if record && attempted_action
         @record = record
@@ -482,6 +500,7 @@ module ActiveRecord
   class AttributeAssignmentError < ActiveRecordError
     attr_reader :exception, :attribute
 
+    #: (?String?, ?Exception?, ?String?) -> void
     def initialize(message = nil, exception = nil, attribute = nil)
       super(message)
       @exception = exception
@@ -496,6 +515,7 @@ module ActiveRecord
   class MultiparameterAssignmentErrors < ActiveRecordError
     attr_reader :errors
 
+    #: (?Array[ActiveRecord::AttributeAssignmentError]?) -> void
     def initialize(errors = nil)
       @errors = errors
     end
@@ -586,6 +606,16 @@ module ActiveRecord
   # This is a subclass of TransactionRollbackError, please make sure to check
   # its documentation to be aware of its caveats.
   class Deadlocked < TransactionRollbackError
+  end
+
+  # TransactionAborted will be raised when a statement, a nested transaction
+  # or a commit is attempted in a transaction that the database has already
+  # rolled back, for example after a rescued deadlock on MySQL. Its +cause+ is
+  # the error that rolled the transaction back. Retry the whole transaction.
+  #
+  # This is a subclass of TransactionRollbackError, please make sure to check
+  # its documentation to be aware of its caveats.
+  class TransactionAborted < TransactionRollbackError
   end
 
   # MissingRequiredOrderError is raised when a relation requires ordering but

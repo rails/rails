@@ -3,6 +3,12 @@
 module Arel # :nodoc: all
   module Visitors
     class SQLite < Arel::Visitors::ToSql
+      # SQLite rejects expressions deeper than 1,000 levels by default, and each
+      # `OR` adds a level. When split into groups, only the number of groups and
+      # the size of one group add up, so keep both far below the limit.
+      MAX_OR_CHAIN = 100
+      private_constant :MAX_OR_CHAIN
+
       private
         def visit_Arel_Nodes_UpdateStatement(o, collector)
           collector.retryable = false
@@ -49,6 +55,13 @@ module Arel # :nodoc: all
           collector << quote_table_name(o.name)
         end
 
+        def visit_Arel_Nodes_Or(o, collector)
+          return super if o.children.size <= MAX_OR_CHAIN
+
+          groups = o.children.each_slice(MAX_OR_CHAIN).map { |nodes| Nodes::Grouping.new(Nodes::Or.new(nodes)) }
+          visit Nodes::Or.new(groups), collector
+        end
+
         # Locks are not supported in SQLite
         def visit_Arel_Nodes_Lock(o, collector)
           collector
@@ -71,6 +84,10 @@ module Arel # :nodoc: all
           visit o.right, collector
         end
 
+        def emulate_row_value_in?
+          false
+        end
+
         # Queries used in UNION should not be wrapped by parentheses,
         # because it is an invalid syntax in SQLite.
         def infix_value_with_paren(o, collector, value, suppress_parens = false)
@@ -80,7 +97,7 @@ module Arel # :nodoc: all
           collector = if left.class == o.class
             infix_value_with_paren(left, collector, value, true)
           else
-            grouping_parentheses left, collector, false
+            visit left, collector
           end
 
           collector << value
@@ -89,7 +106,7 @@ module Arel # :nodoc: all
           collector = if right.class == o.class
             infix_value_with_paren(right, collector, value, true)
           else
-            grouping_parentheses right, collector, false
+            visit right, collector
           end
 
           collector << " )" unless suppress_parens

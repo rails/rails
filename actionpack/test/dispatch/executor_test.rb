@@ -256,6 +256,22 @@ class ExecutorTest < ActiveSupport::TestCase
     assert_equal 1, completed_count, "the response_finished callback must not run a second complete!"
   end
 
+  def test_request_runs_without_a_deadline_by_default
+    deadline = nil
+    call_and_return_body { deadline = executor.deadline; [200, {}, []] }.close
+
+    assert_same ActiveSupport::Deadline::Null, deadline
+  end
+
+  def test_request_runs_with_the_configured_timeout
+    remaining = nil
+    app = proc { remaining = executor.deadline.remaining; [200, {}, []] }
+    _, _, body = ActionDispatch::Executor.new(app, executor, timeout: 10).call(Rack::MockRequest.env_for)
+    body.close
+
+    assert_operator remaining, :<=, 10
+  end
+
   private
     def unlinted_middleware(inner_app)
       ActionDispatch::Executor.new(inner_app, executor)

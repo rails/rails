@@ -65,7 +65,7 @@ module Arel
     end
   end
 
-  STAR = ActiveSupport::Ractors.make_shareable(Arel::Nodes::SqlLiteral.new("*", retryable: true).freeze) # :nodoc:
+  STAR = ActiveSupport::Ractors.make_shareable(Arel::Nodes::SqlLiteral.new("*", retryable: true, preparable: true).freeze) # :nodoc:
   private_constant :STAR
 
   def self.star # :nodoc:

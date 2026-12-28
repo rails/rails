@@ -13,6 +13,7 @@ module ActiveSupport
         end
       end
 
+      #: () -> bool
       def self.forking_env?
         !ENV["NO_FORK"] && Process.respond_to?(:fork)
       end

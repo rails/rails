@@ -176,6 +176,8 @@ class Author < ActiveRecord::Base
 
   has_many :sti_posts, class_name: "StiPost"
   has_many :sti_post_comments, through: :sti_posts, source: :comments
+  has_many :sub_sti_posts, -> { where(type: "SubStiPost") }, class_name: "StiPost"
+  has_many :sub_sti_post_special_comments, through: :sub_sti_posts, source: :special_comments
 
   has_many :special_nonexistent_posts, -> { where("posts.body = 'nonexistent'") }, class_name: "SpecialPost"
   has_many :special_nonexistent_post_comments, -> { where("comments.post_id" => 0) }, through: :special_nonexistent_posts, source: :comments
@@ -218,6 +220,25 @@ class Author < ActiveRecord::Base
 
   has_many :general_categorizations, -> { joins(:category).where("categories.name": "General") }, class_name: "Categorization"
   has_many :general_posts, through: :general_categorizations, source: :post
+  has_many :general_categories, through: :general_categorizations, source: :category
+
+  has_many :hash_categorizations, -> { joins(category: :categorizations).where("categories.name": "General") }, class_name: "Categorization"
+  has_many :hash_categories, through: :hash_categorizations, source: :category
+
+  has_many :nested_hash_categorizations, -> { joins(category: :posts).where("posts.title": "Welcome to the weblog") }, class_name: "Categorization"
+  has_many :nested_hash_categories, through: :nested_hash_categorizations, source: :category
+
+  has_many :typed_categorizations, -> { joins(:category).where.not("categories.type": nil) }, class_name: "Categorization"
+  has_many :general_typed_categories, -> { where(name: "General") }, through: :typed_categorizations, source: :category
+  has_many :special_typed_categories, through: :typed_categorizations, source: :category, class_name: "SpecialCategory"
+
+  has_many :posted_categorizations, -> { joins(:category, :post).where("posts.title": "Welcome to the weblog") }, class_name: "Categorization"
+  has_many :posted_categories, through: :posted_categorizations, source: :category
+
+  has_many :own_post_categorizations, -> {
+    joins(:post).where(Categorization.arel_table[:author_id].eq(Post.arel_table[:author_id]))
+  }, class_name: "Categorization"
+  has_many :own_post_categories, through: :own_post_categorizations, source: :category
 
   has_many :special_categories_with_conditions, -> { where(categorizations: { special: true }) }, through: :categorizations, source: :category
   has_many :nonspecial_categories_with_conditions, -> { where(categorizations: { special: false }) }, through: :categorizations, source: :category
@@ -243,6 +264,7 @@ class Author < ActiveRecord::Base
 
   has_many :author_favorites
   has_many :favorite_authors, -> { order("name") }, through: :author_favorites
+  has_many :favorite_non_bob_authors, -> { where.not(name: "Bob").order("name") }, through: :author_favorites, source: :favorite_author
 
   has_many :taggings,        through: :posts, source: :taggings
   has_many :taggings_2,      through: :posts, source: :tagging
@@ -283,6 +305,9 @@ class Author < ActiveRecord::Base
   has_many :essay_owners, through: :essays, source: :owner
 
   has_many :essays_2, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_many :general_essays, -> { general }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_one :general_essay, -> { general }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
+  has_many :general_essays_by_sql, -> { general_by_sql }, primary_key: :name, class_name: "Essay", foreign_key: :author_id
   has_many :essay_categories_2, through: :essays_2, source: :category
 
   belongs_to :owned_essay, primary_key: :name, class_name: "Essay"
@@ -388,6 +413,7 @@ end
 
 class AuthorAddress < ActiveRecord::Base
   has_one :author
+  has_many :own_post_categorizations, through: :author
 
   def self.destroyed_author_address_ids
     @destroyed_author_address_ids ||= []

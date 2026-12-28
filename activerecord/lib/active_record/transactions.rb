@@ -270,13 +270,18 @@ module ActiveRecord
         end
 
         old_level = connection_pool.pool_transaction_isolation_level
-        connection_pool.pool_transaction_isolation_level = isolation_level
-        yield
-      ensure
-        connection_pool.pool_transaction_isolation_level = old_level
+
+        begin
+          connection_pool.pool_transaction_isolation_level = isolation_level
+          yield
+        ensure
+          connection_pool.pool_transaction_isolation_level = old_level
+        end
       end
 
       # Returns the default isolation level for the connection pool, set earlier by #with_pool_transaction_isolation_level.
+      #
+      #: () -> Symbol?
       def pool_transaction_isolation_level
         connection_pool.pool_transaction_isolation_level
       end
@@ -288,6 +293,8 @@ module ActiveRecord
       # To check if a transaction was opened, use `current_transaction.open?`.
       #
       # See the ActiveRecord::Transaction documentation for detailed behavior.
+      #
+      #: () -> ActiveRecord::Transaction
       def current_transaction
         connection_pool.active_connection&.current_transaction&.user_transaction || Transaction::NULL_TRANSACTION
       end
@@ -461,15 +468,18 @@ module ActiveRecord
       self.class.with_connection do |connection|
         connection.pool.with_pool_transaction_isolation_level(ActiveRecord.default_transaction_isolation_level, connection.transaction_open?) do
           status = nil
+          transaction = nil
           ensure_finalize = !connection.transaction_open?
 
           implicit_persistence_transaction(connection) do
+            transaction = connection.current_transaction
             add_to_transaction(ensure_finalize || has_transactional_callbacks?)
             remember_transaction_record_state
 
             status = yield
             raise ActiveRecord::Rollback unless status
           end
+          status = nil if status && transaction.state&.rolledback?
           @_last_transaction_return_status = status
           status
         end
@@ -525,25 +535,18 @@ module ActiveRecord
           if force_restore_state || restore_state[:level] <= 1
             @new_record = restore_state[:new_record]
             @previously_new_record = restore_state[:previously_new_record]
+            if @destroyed && !restore_state[:destroyed]
+              @destroyed_by_association = nil
+              @_trigger_destroy_callback = false
+            end
             @destroyed = restore_state[:destroyed]
-            locking_column = self.class.locking_column if self.class.locking_enabled?
-            @attributes = restore_state[:attributes].map do |attr|
-              if attr.name == locking_column
-                # The locking column is bumped by `_update_row` itself, not the caller, and
-                # `_update_row` writes the new value into the same `@attributes` object that
-                # the snapshot is holding a reference to (because the snapshot wraps the
-                # `AttributeSet` rather than deep-duping it). After a successful save,
-                # `forget_attribute_assignments` reassigns `@attributes`, so subsequent
-                # operations see a clean attribute, but the snapshot retains the dirty one.
-                # Forcibly rebuild the locking column attribute from its (still-correct)
-                # original value so the next save uses the pristine value in the WHERE
-                # clause and doesn't raise `StaleObjectError` after a rollback.
-                next attr.with_value_from_database(attr.original_value)
-              end
+            attributes = restore_state[:attributes].map do |attr|
               value = @attributes.fetch_value(attr.name)
               attr = attr.with_value_from_user(value) if attr.value != value
               attr
             end
+            @_lock_history&.restore(attributes)
+            @attributes = attributes
             @mutations_from_database = nil
             @mutations_before_last_save = nil
             columns = self.class.primary_key_definition.columns
@@ -554,19 +557,6 @@ module ActiveRecord
               end
             end
             freeze if restore_state[:frozen?]
-          elsif self.class.locking_enabled?
-            # Nested savepoint rollback. The full restore above only runs at the
-            # outermost level, but the same `_update_row` mutation that bumps the
-            # in-memory locking column happens for saves performed inside the
-            # savepoint too. Leaving the bumped value in memory after the
-            # savepoint reverts those rows raises `StaleObjectError` on the next
-            # save in the surrounding transaction. Reset just the locking column
-            # so subsequent saves can match the row that the savepoint restored.
-            locking_column = self.class.locking_column
-            attr = restore_state[:attributes][locking_column]
-            if attr
-              @attributes.write_from_database(locking_column, attr.original_value)
-            end
           end
         end
       end

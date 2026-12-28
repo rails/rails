@@ -43,6 +43,7 @@ module ActiveSupport
     # # => "#<Object:0x007fb9b34c34b0>"
     # ```
     class DeprecatedObjectProxy < DeprecationProxy
+      #: (top, String, ActiveSupport::Deprecation) -> void
       def initialize(object, message, deprecator)
         @object = object
         @message = message
@@ -141,6 +142,7 @@ module ActiveSupport
         super
       end
 
+      #: (String, String, ActiveSupport::Deprecation, ?message: String) -> void
       def initialize(old_const, new_const, deprecator, message: "#{old_const} is deprecated! Use #{new_const} instead.")
         Kernel.require "active_support/inflector/methods"
 
@@ -153,6 +155,8 @@ module ActiveSupport
 
       # Don't give a deprecation warning on inspect since test/unit and error
       # logs rely on it for diagnostics.
+      #
+      #: () -> String
       def inspect
         target.inspect
       end
@@ -168,6 +172,8 @@ module ActiveSupport
       # PLANETS = ActiveSupport::Deprecation::DeprecatedConstantProxy.new('PLANETS', 'PLANETS_POST_2006', ActiveSupport::Deprecation.new)
       # PLANETS.class # => Array
       # ```
+      #
+      #: () -> Class
       def class
         target.class
       end

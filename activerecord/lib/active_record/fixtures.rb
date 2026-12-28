@@ -651,6 +651,8 @@ module ActiveRecord
       end
 
       # Superclass for the evaluation contexts used by \ERB fixtures.
+      #
+      #: () -> Class
       def context_class
         @context_class ||= Class.new
       end
@@ -723,6 +725,7 @@ module ActiveRecord
 
     attr_reader :table_name, :name, :fixtures, :model_class, :ignored_fixtures, :config
 
+    #: (top, String, (Class | String)?, String, ?singleton(ActiveRecord::Base)) -> void
     def initialize(_, name, class_name, path, config = ActiveRecord::Base)
       @name     = name
       @path     = path
@@ -752,6 +755,8 @@ module ActiveRecord
 
     # Returns a hash of rows to be inserted. The key is the table, the value is
     # a list of rows to insert to that table.
+    #
+    #: () -> Hash[String | Symbol, Array[Hash[String, top]]]
     def table_rows
       # allow specifying fixtures to be ignored by setting `ignore` in `_fixture` section
       fixtures.except!(*ignored_fixtures)

@@ -1,9 +1,15 @@
 # frozen_string_literal: true
 
+require "drb"
+require "drb/unix" unless Gem.win_platform?
+
 module ActiveSupport
   module Testing
     class Parallelization # :nodoc:
       class Worker
+        attr_reader :id
+
+        #: (Integer, String) -> void
         def initialize(number, url)
           @id = SecureRandom.uuid
           @number = number
@@ -27,11 +33,26 @@ module ActiveSupport
             work_from_queue
           rescue Interrupt
             @queue.interrupt
+          rescue Exception => stopped_early
+            # Reported below, so it does not fail the run a second time
+            # through the worker's exit status.
           ensure
             set_process_title("(stopping)")
 
-            run_cleanup
-            @queue.stop_worker(@id)
+            begin
+              run_cleanup
+            rescue => error
+              report_cleanup_error(error)
+            ensure
+              if stopped_early
+                # The server would wait forever for the tests left in the
+                # queue of a worker that stopped. Report why, and let the
+                # server find this worker as one that died.
+                report_cleanup_error(stopped_early)
+              else
+                @queue.stop_worker(@id)
+              end
+            end
           end
         end
 
@@ -95,6 +116,17 @@ module ActiveSupport
         end
 
         private
+          def report_cleanup_error(error)
+            @queue.report_worker_error(@number, error)
+          rescue DRb::DRbConnError, TypeError
+            # The original exception could not cross the DRb connection (for
+            # example, it cannot be unmarshalled in the parent process). Retry
+            # with a plain RuntimeError so the failure is still reported.
+            reported_error = RuntimeError.new("#{error.class}: #{error.message}")
+            reported_error.set_backtrace(error.backtrace)
+            @queue.report_worker_error(@number, reported_error)
+          end
+
           def add_setup_exception(result)
             result.failures.prepend Minitest::UnexpectedError.new(@setup_exception)
           end

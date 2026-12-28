@@ -418,7 +418,7 @@ end
 
 class DateExtBehaviorTest < ActiveSupport::TestCase
   def test_date_acts_like_date
-    assert_predicate Date.new, :acts_like_date?
+    assert_true Date.new.acts_like_date?
   end
 
   def test_blank?

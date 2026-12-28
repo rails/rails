@@ -52,6 +52,8 @@ module ActionDispatch
       # Access the contents of the flash. Returns an ActionDispatch::Flash::FlashHash.
       #
       # See ActionDispatch::Flash for example usage.
+      #
+      #: () -> ActionDispatch::Flash::FlashHash
       def flash
         flash = flash_hash
         return flash if flash
@@ -177,6 +179,7 @@ module ActionDispatch
         @flashes.keys
       end
 
+      #: (String | Symbol) -> bool
       def key?(name)
         @flashes.key? name.to_s
       end
@@ -194,6 +197,7 @@ module ActionDispatch
         @flashes.dup
       end
 
+      #: () -> bool
       def empty?
         @flashes.empty?
       end
@@ -235,6 +239,8 @@ module ActionDispatch
       #
       #     flash.now.notice = "Good luck now!"
       #     # Equivalent to flash.now[:notice] = "Good luck now!"
+      #
+      #: () -> ActionDispatch::Flash::FlashNow
       def now
         @now ||= FlashNow.new(self)
       end
@@ -274,6 +280,8 @@ module ActionDispatch
       end
 
       # Convenience accessor for `flash[:alert]`.
+      #
+      #: () -> String?
       def alert
         self[:alert]
       end
@@ -284,6 +292,8 @@ module ActionDispatch
       end
 
       # Convenience accessor for `flash[:notice]`.
+      #
+      #: () -> String?
       def notice
         self[:notice]
       end

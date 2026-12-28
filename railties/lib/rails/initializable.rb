@@ -16,6 +16,7 @@ module Rails
         @name, @before, @after, @context, @block = name, before, after, context, block
       end
 
+      #: (Symbol) -> bool
       def belongs_to?(group)
         @group == group || @group == :all
       end
@@ -40,6 +41,7 @@ module Rails
 
       delegate_missing_to :@collection
 
+      #: (?Array[Rails::Initializable::Initializer]?) -> void
       def initialize(initializers = nil)
         @order = Hash.new { |hash, key| hash[key] = Set.new }
         @resolve = Hash.new { |hash, key| hash[key] = Set.new }

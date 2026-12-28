@@ -2068,7 +2068,7 @@ class BasicsTest < ActiveRecord::TestCase
 
   test "can call #connected_to with role and shard on abstract classes" do
     SecondAbstractClass.connected_to(role: :reading, shard: :default) do
-      assert SecondAbstractClass.connected_to?(role: :reading, shard: :default)
+      assert_true SecondAbstractClass.connected_to?(role: :reading, shard: :default)
     end
   end
 
@@ -2081,11 +2081,11 @@ class BasicsTest < ActiveRecord::TestCase
   end
 
   test "#connected_to sets prevent_writes if role is reading" do
-    assert_not SecondAbstractClass.connected_to?(role: :reading)
+    assert_false SecondAbstractClass.connected_to?(role: :reading)
     assert_not SecondAbstractClass.current_preventing_writes
 
     SecondAbstractClass.connected_to(role: :reading) do
-      assert SecondAbstractClass.connected_to?(role: :reading)
+      assert_true SecondAbstractClass.connected_to?(role: :reading)
       assert SecondAbstractClass.current_preventing_writes
     end
   end
@@ -2101,7 +2101,7 @@ class BasicsTest < ActiveRecord::TestCase
   test "#connecting_to with role" do
     SecondAbstractClass.connecting_to(role: :reading)
 
-    assert SecondAbstractClass.connected_to?(role: :reading)
+    assert_true SecondAbstractClass.connected_to?(role: :reading)
     assert SecondAbstractClass.current_preventing_writes
   ensure
     ActiveRecord::Base.connected_to_stack.pop
@@ -2110,7 +2110,7 @@ class BasicsTest < ActiveRecord::TestCase
   test "#connecting_to with role and shard" do
     SecondAbstractClass.connecting_to(role: :reading, shard: :default)
 
-    assert SecondAbstractClass.connected_to?(role: :reading, shard: :default)
+    assert_true SecondAbstractClass.connected_to?(role: :reading, shard: :default)
   ensure
     ActiveRecord::Base.connected_to_stack.pop
   end
@@ -2118,19 +2118,19 @@ class BasicsTest < ActiveRecord::TestCase
   test "#connecting_to with prevent_writes" do
     SecondAbstractClass.connecting_to(role: :writing, prevent_writes: true)
 
-    assert SecondAbstractClass.connected_to?(role: :writing)
+    assert_true SecondAbstractClass.connected_to?(role: :writing)
     assert SecondAbstractClass.current_preventing_writes
   ensure
     ActiveRecord::Base.connected_to_stack.pop
   end
 
   test "#connecting_to sets prevent_writes if role is reading" do
-    assert_not SecondAbstractClass.connected_to?(role: :reading)
+    assert_false SecondAbstractClass.connected_to?(role: :reading)
     assert_not SecondAbstractClass.current_preventing_writes
 
     SecondAbstractClass.connecting_to(role: :reading)
 
-    assert SecondAbstractClass.connected_to?(role: :reading)
+    assert_true SecondAbstractClass.connected_to?(role: :reading)
     assert SecondAbstractClass.current_preventing_writes
   ensure
     ActiveRecord::Base.connected_to_stack.pop
@@ -2166,6 +2166,24 @@ class BasicsTest < ActiveRecord::TestCase
     end
   end
 
+  test "#connected_to_many keeps enclosing prevent_writes when role is nil" do
+    SecondAbstractClass.connected_to(role: :reading) do
+      assert SecondAbstractClass.current_preventing_writes
+
+      ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: nil, shard: :default) do
+        assert SecondAbstractClass.current_preventing_writes
+      end
+
+      ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: nil, shard: :default, prevent_writes: false) do
+        assert_not SecondAbstractClass.current_preventing_writes
+      end
+    end
+
+    ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: nil, shard: :default) do
+      assert_not SecondAbstractClass.current_preventing_writes
+    end
+  end
+
   test "#connected_to_many cannot be called with the reading role and prevent_writes: false" do
     error = assert_raises ArgumentError do
       ActiveRecord::Base.connected_to_many([SecondAbstractClass], role: :reading, prevent_writes: false) { }
@@ -2176,16 +2194,16 @@ class BasicsTest < ActiveRecord::TestCase
 
   test "#connected_to_many with a single argument for classes" do
     ActiveRecord::Base.connected_to_many(SecondAbstractClass, role: :reading) do
-      assert SecondAbstractClass.connected_to?(role: :reading)
-      assert_not ActiveRecord::Base.connected_to?(role: :reading)
+      assert_true SecondAbstractClass.connected_to?(role: :reading)
+      assert_false ActiveRecord::Base.connected_to?(role: :reading)
     end
   end
 
   test "#connected_to_many with a multiple classes without brackets works" do
     ActiveRecord::Base.connected_to_many(FirstAbstractClass, SecondAbstractClass, role: :reading) do
-      assert FirstAbstractClass.connected_to?(role: :reading)
-      assert SecondAbstractClass.connected_to?(role: :reading)
-      assert_not ActiveRecord::Base.connected_to?(role: :reading)
+      assert_true FirstAbstractClass.connected_to?(role: :reading)
+      assert_true SecondAbstractClass.connected_to?(role: :reading)
+      assert_false ActiveRecord::Base.connected_to?(role: :reading)
     end
   end
 
@@ -2210,7 +2228,7 @@ class BasicsTest < ActiveRecord::TestCase
       end
     end
 
-    assert_not SecondAbstractClass.connected_to?(role: :reading)
+    assert_false SecondAbstractClass.connected_to?(role: :reading)
     parent_left.count_down
     assert_equal [true, true], thread.value
   ensure

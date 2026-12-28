@@ -30,11 +30,15 @@ module ActiveStorage
     # Returns all the associated attachment records.
     #
     # All methods called on this proxy object that aren't listed here will automatically be delegated to `attachments`.
+    #
+    #: () -> (Array[ActiveStorage::Attachment] | ActiveRecord::Relation)
     def attachments
       change.present? ? change.attachments : record.public_send("#{name}_attachments")
     end
 
     # Returns all attached blobs.
+    #
+    #: () -> (Array[ActiveStorage::Blob] | ActiveRecord::Relation)
     def blobs
       change.present? ? change.blobs : record.public_send("#{name}_blobs")
     end
@@ -71,7 +75,7 @@ module ActiveStorage
       attach(*attachables) || raise(ActiveRecord::RecordNotSaved.new("Failed to save the record", record))
     end
 
-    # Returns true if any attachments have been made.
+    # Returns `true` if any attachments have been made.
     #
     # ```
     # class Gallery < ApplicationRecord
@@ -80,6 +84,8 @@ module ActiveStorage
     #
     # Gallery.new.photos.attached? # => false
     # ```
+    #
+    #: () -> bool
     def attached?
       attachments.any?
     end
@@ -89,6 +95,8 @@ module ActiveStorage
     # ```
     # document.images.byte_size # => 2048
     # ```
+    #
+    #: () -> Integer
     def byte_size
       blobs.pluck(:byte_size).sum
     end

@@ -11,6 +11,7 @@ module ActiveRecord
                     :excluded_from_filter_parameters, :extend_queries, :previous_schemes, :forced_encoding_for_deterministic_encryption,
                     :compressor
 
+      #: () -> void
       def initialize
         set_defaults
       end
@@ -36,15 +37,13 @@ module ActiveRecord
 
       %w(key_derivation_salt primary_key deterministic_key).each do |key|
         silence_redefinition_of_method "has_#{key}?"
-        define_method("has_#{key}?") do
-          instance_variable_get(:"@#{key}").presence
-        end
+        define_method("has_#{key}?", &ActiveSupport::Ractors.shareable_proc { instance_variable_get(:"@#{key}").presence })
 
         silence_redefinition_of_method key
-        define_method(key) do
+        define_method(key, &ActiveSupport::Ractors.shareable_proc {
           public_send("has_#{key}?") or
             raise Errors::Configuration, "Missing Active Record encryption credential: active_record_encryption.#{key}"
-        end
+        })
       end
 
       private

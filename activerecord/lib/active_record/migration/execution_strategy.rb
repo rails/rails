@@ -44,6 +44,7 @@ module ActiveRecord
     # The strategy receives the current migration instance when initialized,
     # accessible via the `migration` attribute.
     class ExecutionStrategy
+      #: (ActiveRecord::Migration) -> void
       def initialize(migration)
         @migration = migration
       end

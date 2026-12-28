@@ -56,6 +56,16 @@ class RactorsTest < ActiveSupport::TestCase
       assert_equal :bar, object.foo
     end
 
+    def test_on_main_while_another_ractor_loads_ractor_dispatch
+      late = Ractor.new do
+        nil until defined?(Ractor::Dispatch)
+        ActiveSupport::Ractors.on_main { :late }
+      end
+      first = Ractor.new { ActiveSupport::Ractors.on_main { :first } }
+
+      assert_equal [:first, :late], [first.value, late.value]
+    end
+
     def test_non_main_ractors_cannot_read_the_event_reporter_before_it_is_shareable
       error = Ractor.new do
         ActiveSupport.event_reporter
@@ -236,6 +246,18 @@ class RactorsTest < ActiveSupport::TestCase
       end
     ensure
       ActiveSupport::Ractors.unshareable_proc_action = old
+    end
+
+    def test_try_make_shareable_warns_when_a_nested_make_shareable_in_freeze_fails
+      unshareable = proc { }
+      obj = Class.new { define_method(:freeze) { ActiveSupport::Ractors.make_shareable(unshareable) } }.new
+
+      ActiveSupport::Ractors.with(unshareable_proc_action: :warn) do
+        assert_deprecated(/Rails attempted to make an object .* Ractor shareable/, ActiveSupport.deprecator) do
+          attempted = ActiveSupport::Ractors.try_make_shareable(obj)
+          assert_same(obj, attempted)
+        end
+      end
     end
 
     def test_store_if_absent_is_ractor_local

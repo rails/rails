@@ -8,12 +8,14 @@ require "active_support/inspect_backport"
 module ActiveSupport
   class EncryptedFile
     class MissingContentError < RuntimeError
+      #: (Pathname) -> void
       def initialize(content_path)
         super "Missing encrypted content file in #{content_path}."
       end
     end
 
     class MissingKeyError < RuntimeError
+      #: (key_path: Pathname, env_key: String) -> void
       def initialize(key_path:, env_key:)
         super \
           "Missing encryption key to decrypt file with. " +
@@ -40,16 +42,20 @@ module ActiveSupport
 
     attr_reader :content_path, :key_path, :env_key, :raise_if_missing_key
 
+    #: (content_path: Pathname | String, key_path: Pathname | String, env_key: String, raise_if_missing_key: boolish) -> void
     def initialize(content_path:, key_path:, env_key:, raise_if_missing_key:)
       @content_path = Pathname.new(content_path).yield_self { |path| path.symlink? ? path.realpath : path }
       @key_path = Pathname.new(key_path)
       @env_key, @raise_if_missing_key = env_key, raise_if_missing_key
+      @encryptor_key_source = nil
     end
 
     # Returns the encryption key, first trying the environment variable
     # specified by `env_key`, then trying the key file specified by `key_path`.
     # If `raise_if_missing_key` is true, raises MissingKeyError if the
     # environment variable is not set and the key file does not exist.
+    #
+    #: () -> String?
     def key
       read_env_key || read_key_file || handle_missing_key
     end
@@ -70,6 +76,8 @@ module ActiveSupport
     # - InvalidKeyLengthError if the key does not have the expected length.
     # - ActiveSupport::MessageEncryptor::InvalidMessage if the content cannot be
     #   decrypted or verified.
+    #
+    #: () -> String
     def read
       if !key.nil? && content_path.exist?
         decrypt content_path.binread.strip
@@ -119,6 +127,7 @@ module ActiveSupport
 
       def encryptor
         @encryptor ||= begin
+          @encryptor_key_source = read_env_key ? "ENV['#{env_key}']" : key_path
           primary_key, *rotated_keys = encryption_keys
           encryptor = ActiveSupport::MessageEncryptor.new(primary_key, cipher: CIPHER, serializer: Marshal)
           rotated_keys.each { |rotated_key| encryptor.rotate(rotated_key) }

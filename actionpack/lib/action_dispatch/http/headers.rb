@@ -72,6 +72,7 @@ module ActionDispatch
         @req.add_header env_name(key), value
       end
 
+      #: (String | Symbol) -> bool
       def key?(key)
         @req.has_header? env_name(key)
       end

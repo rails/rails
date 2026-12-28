@@ -104,7 +104,11 @@ module ActiveRecord
                     pool.reaper_lock do
                       pool.reap
                       pool.flush
-                      pool.prepopulate
+                      # An error here would end the thread, and with it the
+                      # maintenance of every other pool.
+                      ActiveSupport.error_reporter.handle(source: "active_record.connection_pool") do
+                        pool.prepopulate
+                      end
                       pool.retire_old_connections
                       pool.keep_alive
                       pool.preconnect

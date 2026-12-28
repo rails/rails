@@ -12,7 +12,7 @@ class Module
   #
   # ```
   #
-  # The `anonymous?` predicate returns true if the module does not have a name, false otherwise:
+  # The `anonymous?` predicate returns `true` if the module does not have a name, `false` otherwise:
   #
   # ```
   # Module.new.anonymous? # => true
@@ -32,6 +32,8 @@ class Module
   # m.name         # => "M"
   # m.anonymous?   # => false
   # ```
+  #
+  #: () -> bool
   def anonymous?
     name.nil?
   end

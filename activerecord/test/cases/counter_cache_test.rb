@@ -246,6 +246,18 @@ class CounterCacheTest < ActiveRecord::TestCase
     end
   end
 
+  test "belongs_to counter cache with touch updates the parent timestamp in memory" do
+    topic = topics(:first)
+    topic.update_columns(updated_at: 5.minutes.ago, replies_count: 0)
+    previous_updated_at = topic.updated_at
+
+    Reply.create!(topic_with_primary_key: topic)
+
+    assert_equal 1, topic.replies_count
+    assert_operator previous_updated_at, :<, topic.updated_at
+    assert_equal Topic.find(topic.id).updated_at, topic.updated_at
+  end
+
   test "belongs_to counter cache is maintained when composite foreign key is manually set" do
     author = Cpk::Author.create!(name: "author")
     book = Cpk::Book.create!(id: [author.id, 9999], title: "Book")
@@ -315,6 +327,52 @@ class CounterCacheTest < ActiveRecord::TestCase
     assert_difference "joanna.reload.dogs_count", -1 do
       david.destroy
     end
+  end
+
+  test "counter cache after a rolled back dependent destroy" do
+    car = cars(:honda)
+    car.engines.create!
+    engine = car.reload.engines.to_a.first
+
+    Car.transaction do
+      car.destroy!
+      raise ActiveRecord::Rollback
+    end
+
+    assert_predicate engine, :persisted?
+    engine.destroy!
+    assert_equal 0, car.engines.count
+    assert_equal 0, car.reload.engines_count
+  end
+  uses_transaction :test_counter_cache_after_a_rolled_back_dependent_destroy
+
+  test "counter cache for an unvisited sibling after a dependent destroy fails" do
+    car = cars(:honda)
+    2.times { car.engines.create! }
+    first, second = car.reload.engines.to_a
+    first.readonly!
+
+    assert_raises(ActiveRecord::ReadOnlyRecord) { car.destroy! }
+
+    second.destroy!
+    assert_equal 1, car.engines.count
+    assert_equal 1, car.reload.engines_count
+  end
+
+  test "destroying a duplicate of a dependently destroyed record decrements the new parent's counter cache" do
+    car, other_car = cars(:honda, :zyke)
+    car.engines.create!
+    engine = car.reload.engines.to_a.first
+    car.destroy!
+    assert_equal :engines, engine.destroyed_by_association.name
+
+    copy = engine.dup
+    copy.update!(my_car: other_car)
+    assert_equal 1, other_car.reload.engines_count
+
+    copy.destroy!
+    assert_equal 0, other_car.engines.count
+    assert_equal 0, other_car.reload.engines_count
   end
 
   test "reset the right counter if two have the same foreign key" do
@@ -523,6 +581,24 @@ class CounterCacheTest < ActiveRecord::TestCase
       Topic.update_counters(@topic.id, replies_count: 1, unique_replies_count: 1)
       Topic.reset_counters(@topic.id, :replies, :unique_replies, touch: { time: Time.now.utc })
     end
+  end
+
+  test "update counters doesn't modify the touch option" do
+    touch = [:written_on, { time: Time.utc(2021, 1, 1) }].freeze
+
+    Topic.update_counters(@topic.id, replies_count: 1, touch: touch)
+
+    assert_equal Time.utc(2021, 1, 1), @topic.reload.updated_at
+    assert_equal Time.utc(2021, 1, 1), @topic.written_on
+  end
+
+  test "reset counters doesn't modify the touch option" do
+    touch = [:written_on, { time: Time.utc(2021, 1, 1) }].freeze
+
+    Topic.reset_counters(@topic.id, :replies, touch: touch)
+
+    assert_equal Time.utc(2021, 1, 1), @topic.reload.updated_at
+    assert_equal Time.utc(2021, 1, 1), @topic.written_on
   end
 
   test "increment counters with touch: true" do

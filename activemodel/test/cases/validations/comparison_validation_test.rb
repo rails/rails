@@ -314,7 +314,7 @@ class ComparisonValidationTest < ActiveModel::TestCase
   private
     def assert_invalid_values(values, error = nil)
       with_each_topic_approved_value(values) do |topic, value|
-        assert_predicate topic, :invalid?, "#{value.inspect} failed comparison"
+        assert_true topic.invalid?, "#{value.inspect} failed comparison"
         assert_predicate topic.errors[:approved], :any?, "FAILED for #{value.inspect}"
         assert_match error, topic.errors[:approved].first if error
       end

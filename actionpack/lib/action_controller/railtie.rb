@@ -112,22 +112,6 @@ module ActionController
       end
     end
 
-    initializer "action_controller.open_redirects" do |app|
-      ActiveSupport.on_load(:action_controller, run_once: true) do
-        if app.config.action_controller.has_key?(:raise_on_open_redirects)
-          ActiveSupport.deprecator.warn(<<~MSG.squish)
-            `raise_on_open_redirects` is deprecated and will be removed in a future Rails version.
-            Use `config.action_controller.action_on_open_redirect = :raise` instead.
-          MSG
-
-          # Fallback to the default behavior in case of `load_default` set `action_on_open_redirect`, but apps set `raise_on_open_redirects`.
-          if app.config.action_controller.raise_on_open_redirects == false && app.config.action_controller.action_on_open_redirect == :raise
-            self.action_on_open_redirect = :log
-          end
-        end
-      end
-    end
-
     initializer "action_controller.query_log_tags" do |app|
       query_logs_tags_enabled = app.config.respond_to?(:active_record) &&
         app.config.active_record.query_log_tags_enabled &&
@@ -170,6 +154,7 @@ module ActionController
         [AbstractController::Base, *AbstractController::Base.descendants].each do |controller|
           Ractor.make_shareable(controller.config)
           Ractor.make_shareable(controller._wrapper_options) if controller.include?(ActionController::ParamsWrapper)
+          Ractor.make_shareable(controller.etaggers) if controller.include?(ActionController::ConditionalGet)
           Ractor.make_shareable(controller.renderer) if controller.respond_to?(:renderer)
         end
       end

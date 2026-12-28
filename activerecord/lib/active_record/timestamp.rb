@@ -75,6 +75,14 @@ module ActiveRecord
         attribute_names.index_with(time || current_time_from_proper_timezone)
       end
 
+      def touch_attributes_for_option(touch)
+        return {} unless touch
+
+        names = touch == true ? [] : Array.wrap(touch).dup
+        options = names.extract_options!
+        touch_attributes_with_time(*names, **options)
+      end
+
       def timestamp_attributes_for_create_in_model
         mapped_table.timestamp_attributes_for_create_in_model
       end

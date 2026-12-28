@@ -54,6 +54,17 @@ module ActionText
           representable?
         end
 
+        def editor_preview_url # :nodoc:
+          # Other representable files, like audio with a custom transformer, may not have an image to display.
+          if !web_image? && (previewable? || variable_image?)
+            routes = ActionText::Content.renderer.try(:main_app)
+
+            if routes.respond_to?(:rails_representation_url)
+              routes.rails_representation_url(representation(resize_to_limit: [ 1024, 768 ]))
+            end
+          end
+        end
+
         def attachable_plain_text_representation(caption = nil)
           "[#{caption || filename}]"
         end

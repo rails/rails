@@ -28,13 +28,14 @@ class MessageVerifierTest < ActiveSupport::TestCase
   end
 
   def test_valid_message
+    assert_true @verifier.valid_message?(@verifier.generate(@data))
     data, hash = @verifier.generate(@data).split("--")
-    assert_not @verifier.valid_message?(nil)
-    assert_not @verifier.valid_message?("")
-    assert_not @verifier.valid_message?("\xff") # invalid encoding
-    assert_not @verifier.valid_message?("#{data.reverse}--#{hash}")
-    assert_not @verifier.valid_message?("#{data}--#{hash.reverse}")
-    assert_not @verifier.valid_message?("purejunk")
+    assert_false @verifier.valid_message?(nil)
+    assert_false @verifier.valid_message?("")
+    assert_false @verifier.valid_message?("\xff") # invalid encoding
+    assert_false @verifier.valid_message?("#{data.reverse}--#{hash}")
+    assert_false @verifier.valid_message?("#{data}--#{hash.reverse}")
+    assert_false @verifier.valid_message?("purejunk")
   end
 
   def test_simple_round_tripping

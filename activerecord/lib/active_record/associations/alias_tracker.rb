@@ -6,7 +6,7 @@ module ActiveRecord
   module Associations
     # Keeps track of table aliases for ActiveRecord::Associations::JoinDependency
     class AliasTracker # :nodoc:
-      def self.create(pool, initial_table, joins, aliases = nil)
+      def self.create(pool, initial_table, joins, aliases = nil, limits_per_record: true)
         pool.with_connection do |connection|
           if joins.empty?
             aliases ||= Hash.new(0)
@@ -21,7 +21,8 @@ module ActiveRecord
             }
           end
           aliases[initial_table] = 1
-          new(connection.table_alias_length, aliases)
+          new(connection.table_alias_length, aliases, connection.supports_lateral_joins?,
+              connection.supports_window_functions?, limits_per_record)
         end
       end
 
@@ -36,7 +37,7 @@ module ActiveRecord
             name_escaped ||= Regexp.escape(name)
 
             # Table names + table aliases
-            join.left.scan(
+            join.string.scan(
               /JOIN(?:\s+\w+)?\s+(?:\S+\s+)?(?:#{quoted_name_escaped}|#{name_escaped})\sON/i
             ).size
           elsif join.is_a?(Arel::Nodes::Join)
@@ -50,9 +51,31 @@ module ActiveRecord
       end
 
       # table_joins is an array of arel joins which might conflict with the aliases we assign here
-      def initialize(table_alias_length, aliases)
+      def initialize(table_alias_length, aliases, supports_lateral_joins = false,
+                     supports_window_functions = false, limits_per_record = true)
         @aliases = aliases
         @table_alias_length = table_alias_length
+        @supports_lateral_joins = supports_lateral_joins
+        @supports_window_functions = supports_window_functions
+        @limits_per_record = limits_per_record
+        @orders = []
+      end
+
+      # Note the reflections a chain only passes through, which share a join.
+      # Read off the connection up front, like +table_alias_length+, so that
+      # building a join can ask without leasing one of its own.
+      def supports_lateral_joins?
+        @supports_lateral_joins
+      end
+
+      def supports_window_functions?
+        @supports_window_functions
+      end
+
+      # A query that joins the association only to pick which owners it loads
+      # says no: it is not the one those owners come back from.
+      def limits_per_record?
+        @limits_per_record
       end
 
       def aliased_table_for(arel_table, table_name = nil)
@@ -78,6 +101,10 @@ module ActiveRecord
       end
 
       attr_reader :aliases
+
+      # The orders a join of this query asks the query around it for: a join
+      # does not keep the order of a subquery it reads.
+      attr_reader :orders
 
       private
         def table_alias_for(table_name)

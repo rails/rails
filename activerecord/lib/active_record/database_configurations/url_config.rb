@@ -42,6 +42,8 @@ module ActiveRecord
       # * `:config` - The config hash. This is the hash that contains the
       #   database adapter, name, and other important information for database
       #   connections.
+      #
+      #: (String, String, String, ?Hash[String | Symbol, top]) -> void
       def initialize(env_name, name, url, configuration_hash = {})
         super(env_name, name, configuration_hash)
 

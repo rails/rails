@@ -189,8 +189,24 @@ module ActiveRecord
           raise ActiveRecordError, "Schema statements can only be executed on the main Ractor"
         end
 
+        # The concrete adapter's `build_insert_sql` only builds a string from the
+        # builder, which calls back into this proxy for quoting and capabilities,
+        # so we run it locally and send just the resulting SQL to the main Ractor.
         def build_insert_sql(insert) # :nodoc:
-          raise ActiveRecordError, "insert_all/upsert_all can only be executed on the main Ractor"
+          method = adapter_class.instance_method(:build_insert_sql)
+          # A method defined in a class can't be bound to this proxy, only one defined
+          # in a module can.
+          unless method.owner.instance_of?(Module)
+            raise ActiveRecordError, "insert_all/upsert_all can only be executed on the main Ractor"
+          end
+
+          method.bind_call(self, insert)
+        end
+
+        # Built on the main Ractor, since quoting each value from here would take a
+        # round trip per value.
+        def build_values_list(rows) # :nodoc:
+          pure_remote_dispatch(:build_values_list, rows)
         end
 
         def execute(...)
@@ -230,8 +246,9 @@ module ActiveRecord
         end
 
         def begin_savepoint_transaction(name) # :nodoc:
+          instrument = !silencing_transaction?
           main_transaction_operation(@main_transaction_manager_id) do |connection|
-            connection.begin_transaction(_lazy: false)
+            connection.begin_transaction(_lazy: false, _instrument: instrument)
             nil
           end
         end
@@ -261,8 +278,8 @@ module ActiveRecord
             false
           end
 
-          def build_retry_budget(allow_retry:, reconnectable:)
-            super(allow_retry: false, reconnectable: false)
+          def build_retry_budget(allow_retry:, reconnectable:, **)
+            super(allow_retry: false, reconnectable: false, **)
           end
 
           def arel_visitor
@@ -393,8 +410,9 @@ module ActiveRecord
           # resets its transactions without restoring them, so we record its
           # identity to later notice if we get out of sync.
           def begin_main_transaction(isolation, joinable)
+            instrument = !silencing_transaction?
             @main_transaction_manager_id = main_transaction_operation(nil) do |connection|
-              connection.begin_transaction(isolation: isolation, joinable: joinable, _lazy: false)
+              connection.begin_transaction(isolation: isolation, joinable: joinable, _lazy: false, _instrument: instrument)
               connection.transaction_manager.object_id
             end
           end

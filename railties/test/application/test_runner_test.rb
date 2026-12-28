@@ -38,6 +38,70 @@ module ApplicationTests
       assert_match "1 runs, 1 assertions, 0 failures", run_test_command("#{app_path}/test/models/foo_test.rb")
     end
 
+    def test_run_absolute_file_with_a_literal_bracket_in_its_path
+      path = app_file "test/models/app[/example_test.rb", <<~RUBY
+        require "test_helper"
+        class ExampleTest < ActiveSupport::TestCase
+          test("first") { assert true }
+          test("second") { assert true }
+        end
+      RUBY
+
+      assert_match "2 runs, 2 assertions, 0 failures", run_test_command(path)
+      assert_match "1 runs, 1 assertions, 0 failures", run_test_command("#{path}:3")
+    end
+
+    def test_directory_mixed_with_a_line_filter
+      create_test_file :models, "foo"
+      create_test_file :controllers, "bar"
+      create_test_file "controllers/admin", "baz"
+
+      output = run_test_command("test/models/foo_test.rb:4 test/controllers")
+      assert_match "3 runs, 3 assertions, 0 failures", output
+    end
+
+    def test_glob_mixed_with_a_line_filter
+      create_test_file :models, "foo"
+      create_test_file :controllers, "bar"
+      create_test_file "controllers/admin", "baz"
+
+      output = run_test_command("test/{controllers,helpers}/*_test.rb test/models/foo_test.rb:4")
+      assert_match "2 runs, 2 assertions, 0 failures", output
+    end
+
+    def test_literal_paths_with_brackets_mixed_with_a_line_filter
+      create_test_file :models, "foo"
+      create_test_file "models/[ab]", "bar"
+      create_test_file "controllers/[cd]", "baz"
+
+      output = run_test_command("test/models/foo_test.rb:4 test/models/[ab]/bar_test.rb test/controllers/[cd]")
+      assert_match "3 runs, 3 assertions, 0 failures", output
+    end
+
+    def test_directory_mixed_with_a_line_filter_in_an_application_path_with_brackets
+      create_test_file :models, "foo"
+      create_test_file :controllers, "bar"
+      FileUtils.cp_r app_path, "#{app_path}[1]"
+
+      output = Dir.chdir("#{app_path}[1]") { `bin/rails test test/models/foo_test.rb:4 test/controllers` }
+      assert_match "2 runs, 2 assertions, 0 failures", output
+    ensure
+      FileUtils.rm_rf "#{app_path}[1]"
+    end
+
+    def test_run_literal_directory_and_glob_with_brackets
+      create_test_file "models/[ab]/nested", "literal"
+      create_test_file "models/a/nested", "other"
+
+      output = run_test_command("test/models/[ab]")
+      assert_match "LiteralTest", output
+      assert_match "1 runs, 1 assertions, 0 failures", output
+
+      output = run_test_command("test/models/[ab]/nested/*_test.rb")
+      assert_match "OtherTest", output
+      assert_match "1 runs, 1 assertions, 0 failures", output
+    end
+
     def test_run_multiple_files
       create_test_file :models,  "foo"
       create_test_file :models,  "bar"
@@ -451,6 +515,8 @@ module ApplicationTests
           def test_line_filter_does_not_run_this
             assert true
           end
+
+          alias_method :test_without_source_location, :itself
         end
       RUBY
 
@@ -459,6 +525,22 @@ module ApplicationTests
         assert_match "PostTest", output
         assert_match "2 runs, 2 assertions", output
       end
+    end
+
+    def test_line_filter_skips_tests_defined_in_eval
+      app_file "test/models/post_test.rb", <<-RUBY
+        require "test_helper"
+
+        class PostTest < ActiveSupport::TestCase
+          test "regular" do
+            assert true
+          end
+
+          class_eval "def test_generated; flunk; end"
+        end
+      RUBY
+
+      assert_match "1 runs, 1 assertions, 0 failures", run_test_command("test/models/post_test.rb:5")
     end
 
     def test_more_than_one_line_filter_macro_syntax

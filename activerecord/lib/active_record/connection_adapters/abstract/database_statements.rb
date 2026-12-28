@@ -11,7 +11,7 @@ module ActiveRecord
       def to_sql(arel_or_sql, binds = nil)
         unless binds.nil?
           ActiveRecord.deprecator.warn(<<~MSG)
-            Passing `binds` to `to_sql` is deprecated and will be removed in Rails 9.0.
+            Passing `binds` to `to_sql` is deprecated and will be removed in Rails 8.3.
             The `binds` argument has been unused since bind parameters were moved into
             the Arel AST in Rails 5.2.
           MSG
@@ -254,14 +254,14 @@ module ActiveRecord
         unless pk.nil?
           ActiveRecord.deprecator.warn(<<~MSG.squish)
             Passing `pk` as a positional argument to `insert` is deprecated
-            and will be removed in Rails 9.0. Pass `returning:` instead —
+            and will be removed in Rails 8.3. Pass `returning:` instead —
             `insert(arel, name, "id")` becomes `insert(arel, name, returning: "id")`.
           MSG
         end
         unless id_value.nil?
           ActiveRecord.deprecator.warn(<<~MSG.squish)
             Passing `id_value` as a positional argument to `insert` is
-            deprecated and will be removed in Rails 9.0. `id_value` was
+            deprecated and will be removed in Rails 8.3. `id_value` was
             returned when the database couldn't compute the last inserted id;
             callers that pass it already know the value and can use it
             directly rather than reading it back from `insert`.
@@ -270,7 +270,7 @@ module ActiveRecord
         unless sequence_name.nil?
           ActiveRecord.deprecator.warn(<<~MSG.squish)
             Passing `sequence_name` as a positional argument to `insert` is
-            deprecated and will be removed in Rails 9.0. It was only used by
+            deprecated and will be removed in Rails 8.3. It was only used by
             PostgreSQL's `use_insert_returning?` currval fallback, which is
             deprecated on its own — drop the argument once the
             `insert_returning` option is removed.
@@ -279,7 +279,7 @@ module ActiveRecord
         if binds.any?
           ActiveRecord.deprecator.warn(<<~MSG.squish)
             Passing `binds` as a positional argument to `insert` is
-            deprecated and will be removed in Rails 9.0. Use
+            deprecated and will be removed in Rails 8.3. Use
             `Arel.sql(sql_with_placeholders, *binds)` to carry bind values
             inside the arel node instead —
             `insert(sql, name, nil, nil, nil, binds)` becomes
@@ -317,7 +317,7 @@ module ActiveRecord
         if binds.any?
           ActiveRecord.deprecator.warn(<<~MSG.squish)
             Passing `binds` as a positional argument to `update` is
-            deprecated and will be removed in Rails 9.0. Use
+            deprecated and will be removed in Rails 8.3. Use
             `Arel.sql(sql_with_placeholders, *binds)` to carry bind values
             inside the arel node instead —
             `update(sql, name, binds)` becomes
@@ -347,7 +347,7 @@ module ActiveRecord
         if binds.any?
           ActiveRecord.deprecator.warn(<<~MSG.squish)
             Passing `binds` as a positional argument to `delete` is
-            deprecated and will be removed in Rails 9.0. Use
+            deprecated and will be removed in Rails 8.3. Use
             `Arel.sql(sql_with_placeholders, *binds)` to carry bind values
             inside the arel node instead —
             `delete(sql, name, binds)` becomes
@@ -527,6 +527,10 @@ module ActiveRecord
                   "invalid transaction isolation level: #{iso.inspect}"
           end
 
+          # The lazy test transaction would otherwise begin with the hint's
+          # isolation. Any other transaction begins with it, as it always has.
+          materialize_transactions unless current_transaction.instrumented?
+
           isolation_override = true
           old_isolation = current_transaction.isolation
           current_transaction.isolation = iso
@@ -554,6 +558,7 @@ module ActiveRecord
                :disable_lazy_transactions!, :enable_lazy_transactions!, :dirty_current_transaction,
                to: :transaction_manager
 
+      #: () -> bool
       def transaction_open?
         current_transaction.open?
       end
@@ -565,8 +570,14 @@ module ActiveRecord
         @transaction_manager = ConnectionAdapters::TransactionManager.new(self)
 
         if block_given?
-          # Reconfigure the connection without any transaction state in the way
-          result = yield
+          begin
+            # Reconfigure the connection without any transaction state in the way
+            result = yield
+          rescue Exception
+            # Put the transaction state back, so a retry can still restore it
+            @transaction_manager = old_state if old_state
+            raise
+          end
 
           # Now the connection's fully established, we can swap back
           if old_state
@@ -653,7 +664,10 @@ module ActiveRecord
       end
 
       def begin_savepoint_transaction(name) # :nodoc:
-        create_savepoint(name)
+        # A transaction's own SAVEPOINT is transaction control: it must not dirty the
+        # transaction, or reconnect! could not restore it again if the SAVEPOINT is lost.
+        materialize_transactions
+        query_command("SAVEPOINT #{name}", "TRANSACTION", materialize_transactions: false)
       end
 
       def commit_savepoint_transaction(name) # :nodoc:
@@ -730,6 +744,10 @@ module ActiveRecord
         DEFAULT_INSERT_VALUE
       end
 
+      def build_values_list(rows) # :nodoc:
+        visitor.compile(Arel::Nodes::ValuesList.new(rows))
+      end
+
       # Lowest-level abstract execution of a query, called only from the intent itself.
       # Final wrapper around the subclass-specific `perform_query`. Delivers the outcome
       # back to the calling intent.
@@ -744,16 +762,26 @@ module ActiveRecord
         start_intent_log(intent)
         begin
           @lock.synchronize do
+            # A reconnect holding the lock can restore transactions the materialize above missed.
             reconnectable = ensure_connection_ready(
               allow_retry: intent.allow_retry,
-              materialize_transactions: false
+              materialize_transactions: intent.materialize_transactions
             )
+            # A reconnect restores the transactions, and a start_transaction.active_record
+            # subscriber can rescue an error that rolled them back.
+            transaction_manager.raise_if_aborted if intent.materialize_transactions
 
-            intent.retry_budget ||= build_retry_budget(
-              allow_retry: intent.allow_retry, reconnectable: reconnectable
-            )
+            if intent.retry_budget&.expired? && retryable_connection_error?(intent.retry_error)
+              # The reconnect has its own budget, so it can run past this
+              # query's deadline: never re-send the query once it has.
+              intent.abandon_retry
+            else
+              intent.retry_budget ||= build_retry_budget(
+                allow_retry: intent.allow_retry, reconnectable: reconnectable, deadline: intent.deadline
+              )
 
-            perform_sync_attempt(intent)
+              perform_sync_attempt(intent)
+            end
           end
         rescue Exception => error
           intent.finish_log(exception: error) unless intent.raw_result_available?
@@ -933,6 +961,19 @@ module ActiveRecord
           raise NotImplementedError
         end
 
+        # For clients that can't adjust their timeouts dynamically, the best we can do
+        # is to check the deadline before making a blocking call.
+        def check_deadline!(intent = nil) # :nodoc:
+          deadline = intent ? intent.deadline : ActiveSupport.deadline
+          deadline_exceeded! if deadline.exceeded?
+        end
+
+        def deadline_exceeded!
+          error = DeadlineExceededError.new("Deadline exceeded")
+          abandon_connection(error)
+          raise error
+        end
+
         def internal_build_intent(sql, name = "SQL", binds = [], prepare: false, allow_retry: false, materialize_transactions: true, &block)
           QueryIntent.new(
             adapter: self,
@@ -1029,8 +1070,13 @@ module ActiveRecord
             returning_statement = returning.map { |c| quote_column_name(c) }.join(", ")
             intent.raw_sql = "#{arel_or_sql} RETURNING #{returning_statement}"
           else
-            arel_or_sql.returning(returning.map { |column| Arel.sql(quote_column_name(column)) })
+            preparable = prepare_insert_returning?
+            arel_or_sql.returning(returning.map { |column| Arel::Nodes::SqlLiteral.new(quote_column_name(column), preparable: preparable) })
           end
+        end
+
+        def prepare_insert_returning?
+          false
         end
 
         def primary_key_for_insert(arel_or_sql)

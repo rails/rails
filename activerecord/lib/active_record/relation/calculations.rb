@@ -7,8 +7,10 @@ require "active_support/core_ext/enumerable"
 module ActiveRecord
   # = Active Record \Calculations
   module Calculations
-    COUNT_COLUMN_ALIAS = Arel.sql("count_column", retryable: true).freeze # :nodoc:
+    COUNT_COLUMN_ALIAS = Arel::Nodes::SqlLiteral.new("count_column", retryable: true, preparable: true).freeze # :nodoc:
     SUBQUERY_FOR_COUNT_ALIAS = Arel.sql("subquery_for_count", retryable: true).freeze # :nodoc:
+    AGGREGATE_FUNCTION = /\b(?:COUNT|SUM|AVG|MIN|MAX|TOTAL|GROUP_CONCAT|\w+_AGG|JSON_ARRAYAGG|JSON_OBJECTAGG|BOOL_AND|BOOL_OR|BIT_AND|BIT_OR|BIT_XOR|EVERY|STDDEV\w*|VAR_POP|VAR_SAMP|VARIANCE)\s*\(/i # :nodoc:
+    private_constant :AGGREGATE_FUNCTION
 
     class ColumnAliasTracker # :nodoc:
       def initialize(connection)
@@ -233,11 +235,13 @@ module ActiveRecord
         end
       end
 
-      if has_include?(column_name)
+      if distinct_on_values.any?
+        distinct_on_aggregation.calculate(operation, column_name)
+      elsif has_include?(column_name)
         relation = apply_join_dependency
 
         if operation == "count"
-          unless distinct_value || distinct_select?(column_name || select_for_count)
+          unless distinct_value || distinct_select?(column_name || select_for_count(references: false))
             relation.distinct!
             relation.select_values = Array(model.primary_key || table[Arel.star])
           end
@@ -249,6 +253,9 @@ module ActiveRecord
         end
 
         relation.calculate(operation, column_name)
+      elsif operation == "count" && select_values.any?
+        # Counting select_values can add to references_values, so don't do it on self.
+        spawn.send(:perform_calculation, operation, column_name)
       else
         perform_calculation(operation, column_name)
       end
@@ -319,8 +326,13 @@ module ActiveRecord
         end
       end
 
-      if has_include?(column_names.first)
-        relation = apply_join_dependency
+      if distinct_on_values.any? && column_names.any? { |column_name| aggregate_function?(column_name) }
+        distinct_on_aggregation.pluck(*column_names)
+      elsif has_include?(column_names.first)
+        # An aggregate folds the joined rows into one, so the limit is not
+        # meant to pick records first.
+        eager_loading = group_values.empty? && column_names.none? { |column_name| aggregate_function?(column_name) }
+        relation = apply_join_dependency(eager_loading: eager_loading)
         relation.pluck(*column_names)
       else
         model.disallow_raw_sql!(flattened_args(column_names))
@@ -372,6 +384,11 @@ module ActiveRecord
         return @async ? Promise::Complete.new(result) : result
       end
 
+      if distinct_on_values.any? && column_names.any? { |column_name| aggregate_function?(column_name) }
+        # Limit the aggregated rows, not the rows DISTINCT ON keeps.
+        return distinct_on_aggregation.pick(*column_names)
+      end
+
       limit(1).pluck(*column_names).then(&:first)
     end
 
@@ -385,9 +402,11 @@ module ActiveRecord
     #
     #   Person.ids # SELECT people.id FROM people
     #   Person.joins(:company).ids # SELECT people.id FROM people INNER JOIN companies ON companies.id = people.company_id
+    #
+    #: () -> Array[top]
     def ids
       if !loaded? && has_include?(primary_key)
-        return apply_join_dependency.group(*primary_key).pluck(*primary_key)
+        return apply_join_dependency(eager_loading: false).group(*primary_key).pluck(*primary_key)
       end
 
       pluck(*primary_key)
@@ -395,6 +414,8 @@ module ActiveRecord
 
     # Same as #ids, but performs the query asynchronously and returns an
     # ActiveRecord::Promise.
+    #
+    #: () -> ActiveRecord::Promise
     def async_ids
       async.ids
     end
@@ -412,6 +433,30 @@ module ActiveRecord
       end
 
     private
+      def aggregate_function?(column_name)
+        case column_name
+        when Arel::Nodes::Count, Arel::Nodes::Sum, Arel::Nodes::Avg, Arel::Nodes::Min, Arel::Nodes::Max
+          true
+        when Arel::Nodes::NamedFunction
+          AGGREGATE_FUNCTION.match?("#{column_name.name}(")
+        when Arel::Nodes::As
+          aggregate_function?(column_name.left)
+        when String
+          AGGREGATE_FUNCTION.match?(column_name)
+        else
+          false
+        end
+      end
+
+      def distinct_on_aggregation
+        # Group the rows DISTINCT ON keeps, not the rows it picks them from.
+        relation = except(:group, :having).distinct_on_subquery
+        relation.group_values = group_values
+        relation.having_clause = having_clause
+        relation.async! if @async
+        relation
+      end
+
       def all_attributes?(column_names)
         (column_names.map(&:to_s) - model.attribute_names - model.attribute_aliases.keys).empty?
       end
@@ -432,8 +477,8 @@ module ActiveRecord
           if column_name == :all
             if !distinct
               distinct = distinct_select?(select_for_count) if group_values.empty?
-            elsif group_values.any? || select_values.empty? && order_values.empty?
-              column_name = primary_key unless model.composite_primary_key?
+            elsif group_values.any? || select_values.empty? && (order_values.empty? || from_clause.empty?)
+              column_name = primary_key if primary_key && !model.composite_primary_key?
             end
           elsif distinct_select?(column_name)
             distinct = nil
@@ -629,7 +674,8 @@ module ActiveRecord
           model.attribute_types
         else
           join_dependencies = nil
-          columns.map.with_index do |column, i|
+          Array.new(columns.size) do |i|
+            column = columns[i]
             column.try(:type_caster) { result.column_types[i] || Type.default_value } ||
               model.attribute_types.fetch(name = result.columns[i]) do
                 join_dependencies ||= build_join_dependencies
@@ -659,12 +705,12 @@ module ActiveRecord
         end
       end
 
-      def select_for_count
+      def select_for_count(references: true)
         if select_values.empty?
           :all
         else
           with_connection do |conn|
-            arel_columns(select_values).map { |column| conn.visitor.compile(column) }.join(", ")
+            arel_columns(select_values, references: references).map { |column| conn.visitor.compile(column) }.join(", ")
           end
         end
       end
@@ -677,10 +723,14 @@ module ActiveRecord
       end
 
       def build_count_subquery(relation, column_name, distinct)
+        # The order cannot change how many rows or distinct primary keys are counted.
+        if column_name == :all || distinct && column_name == primary_key
+          relation.order_values = relation.fallback_order_values = []
+        end
+
         if column_name == :all
           column_alias = Arel.star
           relation.select_values = [ FinderMethods::ONE_AS_ONE_LITERAL ] unless distinct
-          relation = relation.except(:order, :fallback_order)
         else
           column_alias = COUNT_COLUMN_ALIAS
           relation.select_values = [ relation.aggregate_column(column_name).as(column_alias) ]

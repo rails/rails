@@ -159,15 +159,19 @@ class ActiveStorage::Blob < ActiveStorage::Record
       end
     end
 
-    # Concatenate multiple blobs into a single "composed" blob.
+    # Concatenate multiple blobs into a single "composed" blob. The blob instance is going to
+    # be saved before the composed file is written to the service, so a failed save writes nothing.
+    # The composed blob uses the same service as the given blobs.
     def compose(blobs, key: nil, filename:, content_type: nil, metadata: nil)
       raise ActiveRecord::RecordNotSaved, "All blobs must be persisted." if blobs.any?(&:new_record?)
 
       content_type ||= blobs.pluck(:content_type).compact.first
+      service_name = blobs.pluck(:service_name).first
 
-      new(key: key, filename: filename, content_type: content_type, metadata: metadata, byte_size: blobs.sum(&:byte_size)).tap do |combined_blob|
-        combined_blob.compose(blobs.pluck(:key))
+      new(key: key, filename: filename, content_type: content_type, metadata: metadata, service_name: service_name, byte_size: blobs.sum(&:byte_size)).tap do |combined_blob|
+        combined_blob.composed = true
         combined_blob.save!
+        combined_blob.compose(blobs.pluck(:key))
       end
     end
 
@@ -216,6 +220,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
   # secure-token format from \Rails in lower case. So it'll look like: xtapjjcjiudrlk3tmwyjgpuobabd.
   # This key is not intended to be revealed directly to the user.
   # Always refer to blobs using the signed_id or a verified form of the key.
+  #
+  #: () -> String
   def key
     # We can't wait until the record is first saved to have a key for it
     self[:key] ||= self.class.generate_unique_secure_token(length: MINIMUM_TOKEN_LENGTH)
@@ -224,11 +230,15 @@ class ActiveStorage::Blob < ActiveStorage::Record
   # Returns an ActiveStorage::Filename instance of the filename that can be
   # queried for basename, extension, and a sanitized version of the filename
   # that's safe to use in URLs.
+  #
+  #: () -> ActiveStorage::Filename
   def filename
     ActiveStorage::Filename.new(self[:filename])
   end
 
   # Returns a Hash of the custom metadata to be stored on the cloud storage provider.
+  #
+  #: () -> Hash[String | Symbol, top]
   def custom_metadata
     self[:metadata][:custom] || {}
   end
@@ -288,6 +298,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
   end
 
   # Returns a Hash of headers for `service_url_for_direct_upload` requests.
+  #
+  #: () -> Hash[String, top]
   def service_headers_for_direct_upload
     service.headers_for_direct_upload key, filename: filename, content_type: content_type, content_length: byte_size, checksum: checksum, custom_metadata: custom_metadata
   end
@@ -322,7 +334,6 @@ class ActiveStorage::Blob < ActiveStorage::Record
   end
 
   def compose(keys) # :nodoc:
-    self.composed = true
     service.compose(keys, key, **service_metadata)
   end
 
@@ -384,6 +395,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
   # Deletes the files on the service associated with the blob. This should only be done if the blob is going to be
   # deleted as well or you will essentially have a dead reference. It's recommended to use #purge and #purge_later
   # methods in most circumstances.
+  #
+  #: () -> void
   def delete
     service.delete(key)
     service.delete_prefixed("variants/#{key}/") if image?
@@ -392,6 +405,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
   # Destroys the blob record and then deletes the file on the service. This is the recommended way to dispose of unwanted
   # blobs. Note, though, that deleting the file off the service will initiate an HTTP connection to the service, which may
   # be slow or prevented, so you should not use this method inside a transaction or in callbacks. Use #purge_later instead.
+  #
+  #: () -> void
   def purge
     destroy
     delete if previously_persisted?
@@ -400,6 +415,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
 
   # Enqueues an ActiveStorage::PurgeJob to call #purge. This is the recommended way to purge blobs from a transaction,
   # an Active Record callback, or in any other real-time scenario.
+  #
+  #: () -> void
   def purge_later
     ActiveStorage::PurgeJob.perform_later(self)
   end
@@ -409,6 +426,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
   end
 
   # Returns an instance of service, which can be configured globally or per attachment
+  #
+  #: () -> ActiveStorage::Service?
   def service
     services.fetch(service_name) if service_name
   end
@@ -454,14 +473,13 @@ class ActiveStorage::Blob < ActiveStorage::Record
       file.rewind
 
       if block_given?
-        begin
-          yield file
-        ensure
-          file.close!
-        end
+        yield file
       else
+        keep_file = true
         file
       end
+    ensure
+      file&.close! unless keep_file
     end
 
     def extract_content_type(io)

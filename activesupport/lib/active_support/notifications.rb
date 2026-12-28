@@ -254,6 +254,8 @@ module ActiveSupport
       # Returns a singleton no-op instrumenter that executes blocks without
       # publishing any notifications. Useful for suppressing instrumentation
       # on specific connections or components.
+      #
+      #: () -> ActiveSupport::Notifications::NullInstrumenter
       def null_instrumenter
         @null_instrumenter ||= NullInstrumenter.new
       end

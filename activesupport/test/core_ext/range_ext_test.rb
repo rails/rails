@@ -132,145 +132,145 @@ class RangeTest < ActiveSupport::TestCase
   end
 
   def test_include_uses_ruby_include
-    assert((1..3).include?(1.5))
-    assert(("a".."d").include?("c"))
+    assert_true((1..3).include?(1.5))
+    assert_true(("a".."d").include?("c"))
 
-    assert_not(("a".."d").include?("cc")) # As opposed to `=== 'cc'` => `true`
+    assert_false(("a".."d").include?("cc")) # As opposed to `=== 'cc'` => `true`
   end
 
   def test_should_include_identical_inclusive
-    assert((1..10).include?(1..10))
+    assert_true((1..10).include?(1..10))
   end
 
   def test_should_include_identical_exclusive
-    assert((1...10).include?(1...10))
+    assert_true((1...10).include?(1...10))
   end
 
   def test_should_include_other_with_exclusive_end
-    assert((1..10).include?(1...11))
+    assert_true((1..10).include?(1...11))
   end
 
   def test_include_returns_false_for_backwards
-    assert_not((1..10).include?(5..3))
-    assert_not((10..1).include?(3..5))
-    assert_not((10..1).include?(5..3))
+    assert_false((1..10).include?(5..3))
+    assert_false((10..1).include?(3..5))
+    assert_false((10..1).include?(5..3))
   end
 
   # Match quirky plain-Ruby behavior
   def test_include_returns_false_for_empty_exclusive_end
-    assert_not((1..5).include?(3...3))
+    assert_false((1..5).include?(3...3))
   end
 
   def test_include_with_endless_range
-    assert((1..).include?(2))
+    assert_true((1..).include?(2))
   end
 
   def test_should_include_range_with_endless_range
-    assert((1..).include?(2..4))
-    assert_not((2..4).include?(1..))
+    assert_true((1..).include?(2..4))
+    assert_false((2..4).include?(1..))
   end
 
   def test_should_not_include_range_with_endless_range
-    assert_not((1..).include?(0..4))
-    assert_not((0..4).include?(1..))
+    assert_false((1..).include?(0..4))
+    assert_false((0..4).include?(1..))
   end
 
   def test_include_with_beginless_range
-    assert((..2).include?(1))
+    assert_true((..2).include?(1))
   end
 
   def test_should_include_range_with_beginless_range
-    assert((..2).include?(-1..1))
-    assert((..2).include?(..1))
+    assert_true((..2).include?(-1..1))
+    assert_true((..2).include?(..1))
   end
 
   def test_should_not_include_range_with_beginless_range
-    assert_not((..2).include?(-1..3))
-    assert_not((..1).include?(..2))
-    assert_not((-1..1).include?(..2))
+    assert_false((..2).include?(-1..3))
+    assert_false((..1).include?(..2))
+    assert_false((-1..1).include?(..2))
   end
 
   def test_case_equality_uses_ruby_case_equality
-    assert((1..3) === 1.5)
-    assert(("a".."d") === "c")
+    assert_true((1..3) === 1.5)
+    assert_true(("a".."d") === "c")
 
-    assert(("a".."d") === "cc") # As opposed to `.include?('cc')` => `false`
+    assert_true(("a".."d") === "cc") # As opposed to `.include?('cc')` => `false`
   end
 
   def test_should_compare_identical_inclusive
-    assert((1..10) === (1..10))
+    assert_true((1..10) === (1..10))
   end
 
   def test_should_compare_identical_exclusive
-    assert((1...10) === (1...10))
+    assert_true((1...10) === (1...10))
   end
 
   def test_should_compare_other_with_exclusive_end
-    assert((1..10) === (1...11))
+    assert_true((1..10) === (1...11))
   end
 
   def test_compare_returns_false_for_backwards
-    assert_not((1..10) === (5..3))
+    assert_false((1..10) === (5..3))
   end
 
   # Match quirky plain-Ruby behavior
   def test_compare_returns_false_for_empty_exclusive_end
-    assert_not((1..5) === (3...3))
+    assert_false((1..5) === (3...3))
   end
 
   def test_should_compare_range_with_endless_range
-    assert((1..) === (2..4))
-    assert((1..) === (1..))
-    assert((1..) === (2..))
+    assert_true((1..) === (2..4))
+    assert_true((1..) === (1..))
+    assert_true((1..) === (2..))
   end
 
   def test_should_not_compare_range_with_endless_range
-    assert_not((1..) === (0..4))
-    assert_not((0..4) === (1..))
-    assert_not((2..) === (1..))
+    assert_false((1..) === (0..4))
+    assert_false((0..4) === (1..))
+    assert_false((2..) === (1..))
   end
 
   def test_should_compare_range_with_beginless_range
-    assert((..2) === (-1..1))
-    assert((..2) === (..1))
+    assert_true((..2) === (-1..1))
+    assert_true((..2) === (..1))
   end
 
   def test_should_not_compare_range_with_beginless_range
-    assert_not((..2) === (-1..3))
-    assert_not((..1) === (..2))
-    assert_not((-1..3) === (..2))
+    assert_false((..2) === (-1..3))
+    assert_false((..1) === (..2))
+    assert_false((-1..3) === (..2))
   end
 
   def test_exclusive_end_should_not_include_identical_with_inclusive_end
-    assert_not_includes (1...10), 1..10
+    assert_false (1...10).include?(1..10)
   end
 
   def test_should_not_include_overlapping_first
-    assert_not_includes (2..8), 1..3
+    assert_false (2..8).include?(1..3)
   end
 
   def test_should_not_include_overlapping_last
-    assert_not_includes (2..8), 5..9
+    assert_false (2..8).include?(5..9)
   end
 
   def test_should_include_identical_exclusive_with_floats
-    assert((1.0...10.0).include?(1.0...10.0))
+    assert_true((1.0...10.0).include?(1.0...10.0))
   end
 
   def test_should_include_exclusive_end_float_range
-    assert((1.0..10.0).include?(2.0...5.0))
-    assert((1.0..10.0) === (2.0...5.0))
+    assert_true((1.0..10.0).include?(2.0...5.0))
+    assert_true((1.0..10.0) === (2.0...5.0))
   end
 
   def test_should_not_include_exclusive_end_float_range_past_end
-    assert_not((1.0..10.0).include?(2.0...10.5))
-    assert_not((1.0..10.0) === (2.0...10.5))
+    assert_false((1.0..10.0).include?(2.0...10.5))
+    assert_false((1.0..10.0) === (2.0...10.5))
   end
 
   def test_should_include_exclusive_end_time_range
     range = Time.utc(2005, 12, 10, 15, 30)..Time.utc(2005, 12, 10, 17, 30)
-    assert(range.include?(Time.utc(2005, 12, 10, 16, 0)...Time.utc(2005, 12, 10, 17, 0)))
-    assert(range === (Time.utc(2005, 12, 10, 16, 0)...Time.utc(2005, 12, 10, 17, 0)))
+    assert_true(range.include?(Time.utc(2005, 12, 10, 16, 0)...Time.utc(2005, 12, 10, 17, 0)))
+    assert_true(range === (Time.utc(2005, 12, 10, 16, 0)...Time.utc(2005, 12, 10, 17, 0)))
   end
 
   def test_cover_is_not_override
@@ -319,7 +319,7 @@ class RangeTest < ActiveSupport::TestCase
 
   def test_case_equals_on_time_with_zone
     twz = ActiveSupport::TimeWithZone.new(nil, ActiveSupport::TimeZone["Eastern Time (US & Canada)"], Time.utc(2006, 11, 28, 10, 30))
-    assert ((twz - 1.hour)..twz) === twz
+    assert_true ((twz - 1.hour)..twz) === twz
   end
 
   def test_date_time_with_each

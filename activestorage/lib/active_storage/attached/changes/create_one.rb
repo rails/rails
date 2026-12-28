@@ -42,7 +42,7 @@ module ActiveStorage
       end
 
       def find_attachment
-        if record.public_send("#{name}_blob") == blob
+        if !pending_upload? && record.public_send("#{name}_blob") == blob
           record.public_send("#{name}_attachment")
         end
       end

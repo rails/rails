@@ -95,6 +95,25 @@ module ActiveRecord
           intent.finish
         end
 
+        def build_insert_sql(insert) # :nodoc:
+          sql = +"INSERT #{insert.into} #{insert.values_list}"
+
+          if insert.skip_duplicates?
+            sql << " ON CONFLICT #{insert.conflict_target} DO NOTHING"
+          elsif insert.update_duplicates?
+            sql << " ON CONFLICT #{insert.conflict_target} DO UPDATE SET "
+            if insert.raw_update_sql?
+              sql << insert.raw_update_sql
+            else
+              sql << insert.touch_model_timestamps_unless { |column| "#{column} IS excluded.#{column}" }
+              sql << insert.updatable_columns.map { |column| "#{column}=excluded.#{column}" }.join(",")
+            end
+          end
+
+          sql << " RETURNING #{insert.returning}" if insert.returning
+          sql
+        end
+
         private
           def internal_begin_transaction(mode, isolation)
             if isolation
@@ -110,6 +129,8 @@ module ActiveRecord
           end
 
           def perform_query(raw_connection, intent)
+            check_deadline!(intent)
+
             total_changes_before_query = raw_connection.total_changes
             affected_rows = nil
 
@@ -117,8 +138,7 @@ module ActiveRecord
               raw_connection.execute_batch2(intent.processed_sql)
             else
               stmt = if intent.prepare
-                @statements[intent.processed_sql] ||= raw_connection.prepare(intent.processed_sql)
-                @statements[intent.processed_sql].reset!
+                (@statements[intent.processed_sql] ||= raw_connection.prepare(intent.processed_sql)).reset!
               else
                 # Don't cache statements if they are not prepared.
                 raw_connection.prepare(intent.processed_sql)

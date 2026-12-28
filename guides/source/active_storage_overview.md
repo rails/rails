@@ -631,7 +631,96 @@ even if the rest of your application requires authentication. Also, the
 not apply to Active Storage’s built-in controllers.
 
 If your files require stricter access control, such as “a user may only view
-their own files”, you can replace the built-in controllers with your own
+their own files”, you have two options: add your own authorization to the
+built-in controllers through their [load hooks](configuring.html#load-hooks), or
+replace them entirely with your own controllers.
+
+#### Adding Authorization to the Built-in Controllers
+
+Each controller runs a load hook, so you can include your own module into it
+from an initializer. The controllers do not inherit from your
+`ApplicationController`, so the module also has to find out who is signed in.
+This example uses the `Authentication` concern created by `bin/rails generate
+authentication`:
+
+```ruby
+# app/controllers/concerns/blob_authorization.rb
+module BlobAuthorization
+  extend ActiveSupport::Concern
+
+  included do
+    include Authentication
+    allow_unauthenticated_access # authorize_blob refuses these requests instead
+    before_action :authorize_blob
+  end
+
+  private
+    def authorize_blob
+      head :not_found unless authenticated? && Current.user.owns?(@blob)
+    end
+
+    def publicly_cacheable?
+      false
+    end
+end
+```
+
+`owns?` is a method you write, with the rule that fits your application.
+
+```ruby
+# config/initializers/active_storage_authorization.rb
+%i[
+  active_storage_blobs_proxy_controller
+  active_storage_blobs_redirect_controller
+  active_storage_representations_proxy_controller
+  active_storage_representations_redirect_controller
+].each do |hook|
+  ActiveSupport.on_load(hook) do
+    include BlobAuthorization
+  end
+end
+
+# The direct uploads controller has no blob to authorize yet.
+ActiveSupport.on_load(:active_storage_direct_uploads_controller) do
+  include Authentication
+  allow_unauthenticated_access
+  before_action { head :unauthorized unless authenticated? }
+end
+```
+
+By default, the proxy controllers let browsers and CDNs cache full responses
+forever, and a CDN would serve its copy without asking your application. When
+`publicly_cacheable?` returns `false`, they send `Cache-Control: no-store`
+instead. The method can use `@blob` to decide for each file. Copies that browsers
+and CDNs stored before you added the method stay there: purge the CDN, and
+expect browsers to keep using theirs.
+
+WARNING: The redirect controllers check the request and then redirect to a
+service URL. Anyone who has that URL can download the file, without this check,
+until the URL expires (see [Expiring URLs](#expiring-urls)). If the service is
+[public](#public-access), its URLs never expire.
+
+If every download has to be authorized, keep the service private, serve files
+through the proxy controllers and refuse requests to the redirect controllers,
+which stay routed even when your application only generates proxy URLs:
+
+```ruby
+# config/initializers/active_storage_proxy_only.rb
+Rails.application.config.active_storage.resolve_model_to_route = :rails_storage_proxy
+
+%i[
+  active_storage_blobs_redirect_controller
+  active_storage_representations_redirect_controller
+].each do |hook|
+  ActiveSupport.on_load(hook) do
+    before_action { head :not_found }
+  end
+end
+```
+
+#### Replacing the Built-in Controllers
+
+Alternatively, you can replace the built-in controllers with your own
 authenticated controllers. These controllers should wrap the behavior of the
 following built-in controllers but apply your own authorization logic before
 serving the file :
@@ -960,6 +1049,50 @@ can use the `process: :later` option (with both `has_one_attached` and
 `has_many_attached`) to specify that Rails should generate them ahead of time
 (and not lazily).
 
+When only some of your records need their variants ahead of time, `process` also
+accepts a proc or the name of a method on the record. Either one is called with
+the record when a file is attached, and must return `:lazily`, `:later`, or
+`:immediately`. With `has_many_attached`, it decides for every file attached to
+that record:
+
+```ruby
+class User < ApplicationRecord
+  has_one_attached :profile_photo do |attachable|
+    attachable.variant :thumb, resize_to_limit: [100, 100],
+      process: ->(user) { user.public_profile? ? :later : :lazily }
+
+    attachable.variant :medium, resize_to_limit: [300, 300],
+      process: :profile_photo_process
+  end
+
+  def profile_photo_process
+    public_profile? ? :later : :lazily
+  end
+end
+```
+
+Transformation values can also depend on the record the file is attached to.
+When a value is a `Proc`, it is called with the record each time the variant is
+requested:
+
+```ruby
+class User < ApplicationRecord
+  has_one_attached :profile_photo do |attachable|
+    # Calls user.thumbnail_size
+    attachable.variant :thumb, resize_to_limit: :thumbnail_size.to_proc
+
+    # Calls the lambda with the user, e.g. returning [left, top, width, height]
+    attachable.variant :cropped, crop: ->(user) { user.crop_area }
+  end
+end
+```
+
+Variants are identified by their transformations, so when a `Proc` returns a
+different value, a new variant is generated instead of reusing the previous one.
+Any other value, including a symbol such as `format: :png`, is used as is. Only
+the top-level values are called, so return the whole value from the `Proc`, as
+in `saver: ->(user) { { quality: user.image_quality } }`.
+
 WARNING: It should be considered unsafe to provide arbitrary user supplied
 transformations or parameters to variant processors. This can potentially enable
 command injection vulnerabilities in your app.
@@ -1265,6 +1398,10 @@ local:
   service: Disk
   root: <%= Rails.root.join("storage") %>
 ```
+
+Tests running in [parallel processes](testing.html#parallel-testing-with-processes)
+store each worker's files in a subdirectory of `root`, for example
+`tmp/storage/worker-0`.
 
 ### S3 Service (Amazon S3 and S3-compatible APIs)
 
@@ -1680,6 +1817,7 @@ The JavaScript library supports events that can be used for the upload form:
 | `direct-upload:before-blob-request` | `<input>` | `{id, file, xhr}` | Before making a request to your application for direct upload metadata. |
 | `direct-upload:before-storage-request` | `<input>` | `{id, file, xhr}` | Before making a request to store a file. |
 | `direct-upload:progress` | `<input>` | `{id, file, progress}` | As requests to store files progress. |
+| `direct-upload:success` | `<input>` | `{id, file, blob, hiddenInput}` | A request succeeded. The `blob` contains upload metadata. The `hiddenInput` is an `<input type="hidden">` element whose `value` stores the signed id. |
 | `direct-upload:error` | `<input>` | `{id, file, error}` | An error occurred. An `alert` will display unless this event is canceled. |
 | `direct-upload:end` | `<input>` | `{id, file}` | A direct upload has ended. |
 | `direct-uploads:end` | `<form>` | None | All direct uploads have ended. |
@@ -1725,6 +1863,13 @@ addEventListener("direct-upload:error", event => {
   const element = document.getElementById(`direct-upload-${id}`)
   element.classList.add("direct-upload--error")
   element.setAttribute("title", error)
+})
+
+addEventListener("direct-upload:success", event => {
+  const { id, blob } = event.detail
+  const element = document.getElementById(`direct-upload-${id}`)
+  element.classList.add("direct-upload--success")
+  element.setAttribute("title", `Uploaded ${blob.signed_id}`)
 })
 
 addEventListener("direct-upload:end", event => {

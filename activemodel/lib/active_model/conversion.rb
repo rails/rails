@@ -51,6 +51,8 @@ module ActiveModel
     # If your model does not act like an \Active \Model object, then you should
     # define `:to_model` yourself returning a proxy object that wraps
     # your object with \Active \Model compliant methods.
+    #
+    #: () -> self
     def to_model
       self
     end
@@ -71,6 +73,8 @@ module ActiveModel
     # person = Person.new(1)
     # person.to_key # => [1]
     # ```
+    #
+    #: () -> Array[top]?
     def to_key
       key = respond_to?(:id) && id
       key ? Array(key) : nil
@@ -96,6 +100,8 @@ module ActiveModel
     # person = Person.new(1)
     # person.to_param # => "1"
     # ```
+    #
+    #: () -> String?
     def to_param
       (persisted? && (key = to_key) && key.all?) ? key.join(self.class.param_delimiter) : nil
     end
@@ -111,6 +117,8 @@ module ActiveModel
     # person = Person.new
     # person.to_partial_path # => "people/person"
     # ```
+    #
+    #: () -> String
     def to_partial_path
       self.class._to_partial_path
     end

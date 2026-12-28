@@ -706,7 +706,7 @@ booknotes_development=# \dt
 ```
 
 The `dbconsole` command is a very convenient shorthand, it's equivalent to
-running the `psql` command (or `mysql` or `sqlite`) with the appropriate
+running the `psql` command (or `mariadb`, `mysql` or `sqlite3`) with the appropriate
 arguments from your `database.yml`:
 
 ```bash

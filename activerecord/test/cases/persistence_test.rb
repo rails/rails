@@ -391,6 +391,7 @@ class PersistenceTest < ActiveRecord::TestCase
     travel(1.second) do
       topic.increment!(:replies_count, touch: true)
     end
+    assert_operator previously_updated_at, :<, topic.updated_at
     assert_equal 2, topic.reload.replies_count
     assert_operator previously_updated_at, :<, topic.updated_at
   end
@@ -403,9 +404,43 @@ class PersistenceTest < ActiveRecord::TestCase
     travel(1.second) do
       topic.increment!(:replies_count, touch: :written_on)
     end
+    assert_operator previously_updated_at, :<, topic.updated_at
+    assert_operator previously_written_on, :<, topic.written_on
     assert_equal 2, topic.reload.replies_count
     assert_operator previously_updated_at, :<, topic.updated_at
     assert_operator previously_written_on, :<, topic.written_on
+  end
+
+  def test_increment_with_touch_keeps_in_memory_timestamps_in_sync_with_database
+    topic = topics(:first)
+    topic.increment!(:replies_count, touch: :written_on)
+
+    persisted = Topic.find(topic.id)
+    assert_equal persisted.updated_at, topic.updated_at
+    assert_equal persisted.written_on, topic.written_on
+    assert_not_predicate topic, :changed?
+  end
+
+  def test_increment_with_touch_does_not_update_in_memory_timestamps_when_no_rows_are_updated
+    topic = topics(:first)
+    previously_updated_at = topic.updated_at
+    previously_written_on = topic.written_on
+    Topic.where(id: topic.id).delete_all
+
+    topic.increment!(:replies_count, touch: :written_on)
+
+    assert_equal previously_updated_at, topic.updated_at
+    assert_equal previously_written_on, topic.written_on
+  end
+
+  def test_increment_does_not_modify_touch_option
+    topic = topics(:first)
+    touch = [:written_on, { time: Time.utc(2021, 1, 1) }].freeze
+
+    topic.increment!(:replies_count, touch: touch)
+
+    assert_equal Time.utc(2021, 1, 1), topic.updated_at
+    assert_equal Time.utc(2021, 1, 1), topic.written_on
   end
 
   def test_increment_with_no_arg
@@ -593,10 +628,39 @@ class PersistenceTest < ActiveRecord::TestCase
   def test_becomes_preserve_mark_for_destruction
     topic = topics(:first)
     topic.mark_for_destruction
-    assert_predicate topic, :marked_for_destruction?
+    assert_true topic.marked_for_destruction?
 
     reply = topic.becomes(Reply)
-    assert_predicate reply, :marked_for_destruction?
+    assert_true reply.marked_for_destruction?
+  end
+
+  def test_becomes_preserves_readonly
+    topic = topics(:first)
+    topic.readonly!
+
+    reply = topic.becomes(Reply)
+    assert_true reply.readonly?
+    assert_raises(ActiveRecord::ReadOnlyRecord) { reply.save }
+  end
+
+  def test_becomes_preserves_strict_loading
+    developer = Developer.find(developers(:david).id)
+    developer.strict_loading!
+
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub, :strict_loading?
+    assert_predicate sub, :strict_loading_all?
+
+    developer.strict_loading!(true, mode: :n_plus_one_only)
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub, :strict_loading?
+    assert_predicate sub, :strict_loading_n_plus_one_only?
+
+    SubDeveloper.with(strict_loading_by_default: true) do
+      developer.strict_loading!(false)
+      sub = developer.becomes(SubDeveloper)
+      assert_not_predicate sub, :strict_loading?
+    end
   end
 
   def test_becomes_initializes_missing_attributes
@@ -627,11 +691,138 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_equal "David", developer.name
   end
 
+  class ReversedString < ActiveRecord::Type::Value
+    def serialize(value)
+      value&.reverse
+    end
+
+    def deserialize(value)
+      value&.reverse
+    end
+  end
+
+  class ReversedTitleTopic < ActiveRecord::Base
+    self.table_name = "topics"
+    self.inheritance_column = nil
+
+    attribute :title, ReversedString.new
+  end
+
+  def test_becomes_reads_attributes_with_the_types_of_the_new_class
+    topic = Topic.create!(title: "elppa")
+
+    reversed = topic.becomes(ReversedTitleTopic)
+
+    assert_equal "apple", reversed.title
+    assert_equal "elppa", topic.title
+    assert_equal "apple", reversed.attributes["title"]
+  end
+
+  def test_becomes_reads_nil_for_an_attribute_the_new_class_declares_later
+    klass = Class.new(ReversedTitleTopic) { def self.name; "Topic"; end }
+    reversed = topics(:first).becomes(klass)
+    klass.attribute :declared_later, :string, default: "default"
+
+    assert_equal "default", klass.new.declared_later
+    assert_nil reversed.declared_later
+  end
+
+  def test_becomes_writes_attributes_with_the_types_of_the_new_class
+    topic = topics(:first)
+
+    reversed = topic.becomes(ReversedTitleTopic)
+    reversed.title = "apple"
+
+    assert_equal "apple", topic.title
+    assert_equal ["title"], reversed.changed
+
+    reversed.save!
+
+    assert_equal "apple", reversed.title
+    assert_not_predicate reversed, :changed?
+    assert_equal "elppa", Topic.find(topic.id).title
+    assert_equal "apple", ReversedTitleTopic.find(topic.id).title
+  end
+
+  class JsonContentTopic < ActiveRecord::Base
+    self.table_name = "topics"
+    self.inheritance_column = nil
+
+    attribute :content, :json
+  end
+
+  def test_becomes_dup_keeps_in_place_changes_with_the_types_of_the_new_class
+    json = ReversedTitleTopic.create!(content: '{"a":1}').becomes(JsonContentTopic)
+    json.content["b"] = 2
+
+    assert_equal({ "a" => 1, "b" => 2 }, json.dup.content)
+  end
+
+  def test_becomes_clone_keeps_in_place_changes_with_the_types_of_the_new_class
+    json = ReversedTitleTopic.create!(content: '{"a":1}').becomes(JsonContentTopic)
+    json.content["b"] = 2
+    frozen = json.clone.freeze
+
+    json.content = { "c" => 3 }
+    json.content
+
+    assert_equal({ "a" => 1, "b" => 2 }, frozen.content)
+  end
+
+  def test_becomes_saves_in_place_changes_with_the_types_of_the_new_class
+    topic = ReversedTitleTopic.create!(content: '{"a":1}')
+    assert_not_predicate topic, :changed?
+
+    json = topic.becomes(JsonContentTopic)
+    json.content["b"] = 2
+
+    assert_equal ["content"], json.changed
+    json.save!
+    assert_equal({ "a" => 1, "b" => 2 }, JsonContentTopic.find(topic.id).content)
+  end
+
+  def test_becomes_shares_serialized_attributes_with_a_class_of_the_same_types
+    john = Admin::User.create!(name: "John Doe", settings: { "color" => "black" })
+
+    became = john.becomes(Class.new(Admin::User))
+    became.settings["color"] = "blue"
+
+    assert_equal "blue", john.settings["color"]
+  end
+
+  def test_becomes_inserts_attributes_with_the_types_of_the_new_class
+    reversed = Topic.new(title: "apple").becomes(ReversedTitleTopic)
+    reversed.save!
+
+    assert_equal "elppa", Topic.find(reversed.id).title
+    assert_equal "apple", ReversedTitleTopic.find(reversed.id).title
+  end
+
   def test_becomes_same_class_makes_clone
     original = Company.new(name: "GrowingCompany")
     clone = original.becomes(Company)
     assert_instance_of Company, clone
     assert_not_equal original.object_id, clone.object_id
+  end
+
+  def test_becomes_keeps_strict_loading_association_cache
+    ship = Ship.create!(name: "Endurance", developer: Developer.first)
+    developer = Developer.preload(:strict_loading_ship).find(ship.developer_id)
+    sub = developer.becomes(SubDeveloper)
+    assert_predicate sub.association(:strict_loading_ship), :loaded?
+    assert_equal ship, sub.strict_loading_ship
+  end
+
+  def test_becomes_without_loaded_associations
+    developer = Developer.find(developers(:david).id)
+    sub = developer.becomes(SubDeveloper)
+    assert_not_predicate sub.association(:strict_loading_ship), :loaded?
+  end
+
+  def test_becomes_does_not_copy_non_strict_loading_association_cache
+    firm = Firm.preload(:account).first!
+    agency = firm.becomes(Agency)
+    assert_not_predicate agency.association(:account), :loaded?
   end
 
   def test_delete_many
@@ -995,8 +1186,8 @@ class PersistenceTest < ActiveRecord::TestCase
 
   def test_delete
     topic = Topic.find(1)
-    assert_equal topic, topic.delete, "topic.delete did not return self"
-    assert_predicate topic, :frozen?, "topic not frozen after delete"
+    assert_same topic, topic.delete, "topic.delete did not return self"
+    assert_true topic.frozen?, "topic not frozen after delete"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
@@ -1021,15 +1212,15 @@ class PersistenceTest < ActiveRecord::TestCase
 
   def test_destroy
     topic = Topic.find(1)
-    assert_equal topic, topic.destroy, "topic.destroy did not return self"
-    assert_predicate topic, :frozen?, "topic not frozen after destroy"
+    assert_same topic, topic.destroy, "topic.destroy did not return self"
+    assert_true topic.frozen?, "topic not frozen after destroy"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
   def test_destroy!
     topic = Topic.find(1)
-    assert_equal topic, topic.destroy!, "topic.destroy! did not return self"
-    assert_predicate topic, :frozen?, "topic not frozen after destroy!"
+    assert_same topic, topic.destroy!, "topic.destroy! did not return self"
+    assert_true topic.frozen?, "topic not frozen after destroy!"
     assert_raise(ActiveRecord::RecordNotFound) { Topic.find(topic.id) }
   end
 
@@ -1039,6 +1230,36 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_raises(ActiveRecord::RecordNotDestroyed, match: /Failed to destroy Cpk::Book with \["author_id", "id"\]=/) do
       book.destroy!
     end
+  end
+
+  def test_destroy_after_restart_parent_transaction_rollback
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      Topic.transaction(requires_new: true) do
+        topic.destroy
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    topic.destroy
+    assert_not Topic.exists?(topic.id)
+  end
+
+  def test_destroy_after_savepoint_transaction_rollback
+    topic = topics(:fifth)
+
+    Topic.transaction do
+      Topic.create!(title: "A title")
+
+      Topic.transaction(requires_new: true) do
+        topic.destroy
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    topic.destroy
+    assert_not Topic.exists?(topic.id)
   end
 
   def test_find_raises_record_not_found_exception
@@ -1088,50 +1309,50 @@ class PersistenceTest < ActiveRecord::TestCase
   def test_delete_new_record
     client = Client.new(name: "37signals")
     client.delete
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
   def test_delete_record_with_associations
     client = Client.find(3)
     client.delete
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_kind_of Firm, client.firm
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
   def test_destroy_new_record
     client = Client.new(name: "37signals")
     client.destroy
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
   def test_destroy_record_with_associations
     client = Client.find(3)
     client.destroy
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_kind_of Firm, client.firm
 
     assert_not client.save
     assert_raise(ActiveRecord::RecordNotSaved) { client.save! }
 
-    assert_predicate client, :frozen?
+    assert_true client.frozen?
     assert_raise(RuntimeError) { client.name = "something else" }
   end
 
@@ -1400,6 +1621,16 @@ class PersistenceTest < ActiveRecord::TestCase
     assert_changes -> { topic.updated_at }, to: new_updated_at do
       topic.update_columns(title: "super_title", "updated_at" => new_updated_at, touch: true)
     end
+  end
+
+  def test_update_columns_does_not_modify_touch_option
+    topic = topics(:first)
+    touch = [:written_on, { time: Time.utc(2021, 1, 1) }].freeze
+
+    topic.update_columns(title: "super_title", touch: touch)
+
+    assert_equal Time.utc(2021, 1, 1), topic.updated_at
+    assert_equal Time.utc(2021, 1, 1), topic.written_on
   end
 
   def test_update_columns_touch_option_with_specific_time

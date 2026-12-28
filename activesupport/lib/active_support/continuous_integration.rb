@@ -100,6 +100,7 @@ module ActiveSupport
       abort unless success?
     end
 
+    #: () -> void
     def initialize
       @results = []
       @groups = []
@@ -165,7 +166,9 @@ module ActiveSupport
       abort if failing_fast?
     end
 
-    # Returns true if all steps were successful.
+    # Returns `true` if all steps were successful.
+    #
+    #: () -> bool
     def success?
       results.map(&:first).all?
     end

@@ -126,6 +126,23 @@ module ActionView
         ].tap(&:compact!).join("_")
       end
 
+      # Generate the text-only content that would be used for a label for the given name and
+      # field combination.
+      #
+      # ```ruby
+      # label_text :post, :title
+      # # => "Title"
+      #
+      # label_text :post, :published, value: true
+      # # => "Published"
+      #
+      # label_text :post, :published, value: false
+      # # => "Draft"
+      # ```
+      def label_text(object_name, method_name, object: nil, value: nil)
+        Tags::Label.new(object_name, method_name, self, object: object, value: value).translation
+      end
+
       # Generate an HTML `name` attribute value for the given name and
       # field combination
       #

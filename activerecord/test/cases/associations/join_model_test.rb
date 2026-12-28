@@ -739,7 +739,7 @@ class AssociationsJoinModelTest < ActiveRecord::TestCase
     category = Category.create!(name: "Not Associated")
 
     assert_not_predicate david.categories, :loaded?
-    assert_not david.categories.include?(category)
+    assert_false david.categories.include?(category)
   end
 
   def test_has_many_through_goes_through_all_sti_classes
@@ -776,6 +776,26 @@ class AssociationsJoinModelTest < ActiveRecord::TestCase
     assert_nothing_raised do
       Post.joins(:very_special_comment_with_string_joins).first
     end
+  end
+
+  def test_joins_association_with_string_joins_in_its_scope_with_includes
+    posts = Post.joins(:very_special_comment_with_string_joins)
+    expected = posts.order(:id).to_a
+
+    assert_not_empty expected
+    assert_equal expected, posts.includes(:author).order(:id).to_a
+
+    referencing = posts.includes(:author).where(authors: { name: "David" })
+    assert_predicate referencing, :eager_loading?
+    assert_equal expected.select { |post| post.author&.name == "David" }, referencing.order(:id).to_a
+  end
+
+  def test_joins_with_the_join_sources_of_an_association_with_string_joins_in_its_scope
+    posts = Post.joins(:very_special_comment_with_string_joins)
+    relation = Post.joins(*posts.arel.join_sources).joins(:very_special_comment)
+
+    assert_not_empty posts.to_a
+    assert_equal posts.order(:id).to_a, relation.distinct.order(:id).to_a
   end
 
   private

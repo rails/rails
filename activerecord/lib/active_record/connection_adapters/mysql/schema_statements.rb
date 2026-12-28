@@ -17,11 +17,37 @@ module ActiveRecord
         end
 
         def remove_foreign_key(from_table, to_table = nil, **options)
-          # RESTRICT is by default in MySQL.
-          options.delete(:on_update) if options[:on_update] == :restrict
-          options.delete(:on_delete) if options[:on_delete] == :restrict
-          super
+          super(from_table, to_table, **without_restrict_actions(options))
         end
+
+        # Drops the foreign key and the columns in one +ALTER TABLE+ statement,
+        # so +algorithm+ and +lock+ apply to all of them, and nothing is dropped
+        # when they are invalid or rejected by the server.
+        def remove_reference(table_name, ref_name, foreign_key: false, polymorphic: false, **options)
+          return super unless foreign_key && use_foreign_keys?
+
+          if_exists = options[:if_exists] == true
+          column_options = options.slice(:algorithm, :lock)
+          foreign_key_options = without_restrict_actions(reference_foreign_key_options(ref_name, foreign_key))
+          foreign_key_if_exists = foreign_key_options.delete(:if_exists) == true || if_exists
+          to_table = foreign_key_options[:to_table]
+
+          at = build_alter_table_definition(table_name)
+
+          unless foreign_key_if_exists && !foreign_key_exists?(table_name, to_table, **foreign_key_options.slice(:column, :name))
+            at.remove_foreign_key(to_table, **foreign_key_options, **column_options)
+          end
+
+          column_names = ["#{ref_name}_id"]
+          column_names << "#{ref_name}_type" if polymorphic
+          column_names.each do |column_name|
+            next if if_exists && !column_exists?(table_name, column_name)
+            at.remove_column(column_name, **column_options)
+          end
+
+          execute_alter_table(at)
+        end
+        alias :remove_belongs_to :remove_reference
 
         def check_constraint_options(table_name, expression, options) # :nodoc:
           if options.key?(:enforced) && !supports_enforced_check_constraints?
@@ -86,6 +112,14 @@ module ActiveRecord
         end
 
         private
+          # RESTRICT is by default in MySQL.
+          def without_restrict_actions(options)
+            options = options.dup
+            options.delete(:on_update) if options[:on_update] == :restrict
+            options.delete(:on_delete) if options[:on_delete] == :restrict
+            options
+          end
+
           def fetch_indexes(tables)
             return {} if tables.empty?
 

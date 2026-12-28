@@ -33,6 +33,7 @@ module ActiveRecord
         raise Errors::Decryption
       end
 
+      #: () -> bool
       def binary?
         true
       end

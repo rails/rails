@@ -61,6 +61,13 @@ class ActionText::PlainTextConversionTest < ActiveSupport::TestCase
     end
   end
 
+  test "<pre> tags are separated by two new lines and keep their line breaks" do
+    assert_converted_to(
+      "Run this:\n\nbin/setup\n  bin/dev\n\nThen visit the app.",
+      "<p>Run this:</p><pre>bin/setup\n  bin/dev</pre><p>Then visit the app.</p>"
+    )
+  end
+
   test "<li> tags are separated by one new line" do
     assert_converted_to(
       "• one\n• two\n• three",

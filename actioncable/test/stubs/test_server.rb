@@ -24,18 +24,22 @@ class TestServer < ActionCable::Server::Base
     @mutex = Monitor.new
   end
 
-  def pubsub
-    @pubsub ||= @config.subscription_adapter.new(self)
-  end
+  #=== Action Cable Server interface ===
 
-  def event_loop
-    @event_loop ||= ActionCable::Server::StreamEventLoop.new
-  end
+  def websocket_server = self
 
   def executor
     @executor ||= ActionCable::Server::ThreadedExecutor.new.tap do |ex|
       ex.instance_variable_set(:@executor, Concurrent.global_io_executor)
     end
+  end
+
+  def new_tagged_logger = ActionCable::Server::TaggedLoggerProxy.new(logger, tags: [])
+
+  #=== WebSocket server interface ===
+
+  def event_loop
+    @event_loop ||= ActionCable::Server::StreamEventLoop.new
   end
 
   def worker_pool
@@ -44,5 +48,5 @@ class TestServer < ActionCable::Server::Base
     end
   end
 
-  def new_tagged_logger = ActionCable::Server::TaggedLoggerProxy.new(logger, tags: [])
+  def server = self
 end

@@ -56,6 +56,8 @@ module ActiveJob
     end
 
     # Returns the priority that the job will be created with
+    #
+    #: () -> Integer?
     def priority
       if @priority.is_a?(Proc)
         @priority = instance_exec(&@priority)

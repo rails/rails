@@ -19,6 +19,8 @@ module ActiveSupport
     # ```
     #
     # The given range must be fully bounded, with both start and end.
+    #
+    #: (top) -> bool
     def ===(value)
       if value.is_a?(::Range)
         cover?(value)
@@ -44,6 +46,8 @@ module ActiveSupport
     # ```
     #
     # The given range must be fully bounded, with both start and end.
+    #
+    #: (top) -> bool
     def include?(value)
       if value.is_a?(::Range)
         cover?(value)

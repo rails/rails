@@ -12,6 +12,8 @@ class BugReportTemplatesTest < ActiveSupport::TestCase
       case file
       when "bug_report_templates/action_mailbox.rb", "bug_report_templates/active_storage.rb"
         skip "activesupport-8.1.3.1 has a compatiblity issue with json 3.0.0"
+      when "bug_report_templates/action_text.rb"
+        skip "runs a system test, which needs Chrome"
       end
 
       success = silence_stream($stdout) do

@@ -12,6 +12,7 @@ module ActiveStorage
   class Service::DiskService < Service
     attr_accessor :root
 
+    #: (root: String | Pathname, ?public: boolish, **untyped) -> void
     def initialize(root:, public: false, **options)
       @root = root
       @public = public
@@ -74,6 +75,7 @@ module ActiveStorage
       end
     end
 
+    #: (String) -> bool
     def exist?(key)
       instrument :exist, key: key do |payload|
         answer = File.exist? path_for(key)

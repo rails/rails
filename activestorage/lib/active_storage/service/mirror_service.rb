@@ -29,6 +29,7 @@ module ActiveStorage
       end
     end
 
+    #: (primary: ActiveStorage::Service, mirrors: Array[ActiveStorage::Service]) -> void
     def initialize(primary:, mirrors:)
       @primary, @mirrors = primary, mirrors
       @executor = Concurrent::ThreadPoolExecutor.new(

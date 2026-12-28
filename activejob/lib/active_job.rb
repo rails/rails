@@ -47,6 +47,7 @@ module ActiveJob
     autoload :Continuation
     autoload :Serializers
     autoload :ConfiguredJob
+    autoload :ErrorContext
   end
 
   autoload :TestCase
@@ -60,6 +61,14 @@ module ActiveJob
   # their relevant enqueue log lines. Defaults to false.
   singleton_class.attr_accessor :verbose_enqueue_logs
   self.verbose_enqueue_logs = false
+
+  ##
+  # :singleton-method: execution_timeout
+  #
+  # The number of seconds each job execution is given to complete, exposed through
+  # ActiveSupport.deadline. Defaults to `nil`, no limit.
+  singleton_class.attr_accessor :execution_timeout
+  self.execution_timeout = nil
 
   # Push many jobs onto the queue at once without running enqueue callbacks.
   # Queue adapters may communicate the enqueue status of each job by setting

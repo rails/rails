@@ -47,6 +47,8 @@ module ActiveJob
     #
     # puts MyJob.new(*args).perform_now # => "Hello World!"
     # ```
+    #
+    #: () -> top
     def perform_now
       ActiveSupport::ExecutionContext.set(job: self) do
         # Guard against jobs that were persisted before we started counting executions by zeroing out nil counters
@@ -62,6 +64,9 @@ module ActiveJob
         run_after_discard_procs(exception)
         raise
       end
+    rescue Exception => exception
+      ErrorContext.attach(exception, self)
+      raise
     end
 
     def perform(*)
@@ -71,7 +76,11 @@ module ActiveJob
     private
       def _perform_job
         run_callbacks :perform do
-          perform(*arguments)
+          if (kwargs = arguments.last).is_a?(Arguments::KeywordArguments)
+            perform(*arguments[0...-1], **kwargs)
+          else
+            perform(*arguments)
+          end
         end
       end
   end

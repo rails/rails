@@ -33,6 +33,7 @@ module ActiveRecord
       #     database adapter, name, and other important information for database
       #     connections.
       #
+      #: (String, String, Hash[String | Symbol, top]) -> void
       def initialize(env_name, name, configuration_hash)
         super(env_name, name)
         @configuration_hash = configuration_hash.symbolize_keys.freeze
@@ -64,6 +65,8 @@ module ActiveRecord
 
       # The migrations paths for a database configuration. If the `migrations_paths`
       # key is present in the config, `migrations_paths` will return its value.
+      #
+      #: () -> (String | Array[String])?
       def migrations_paths
         configuration_hash[:migrations_paths]
       end
@@ -94,9 +97,6 @@ module ActiveRecord
       def min_connections
         (configuration_hash[:min_connections] || 0).to_i
       end
-
-      alias :pool :max_connections
-      deprecate pool: :max_connections, deprecator: ActiveRecord.deprecator
 
       def min_threads
         (configuration_hash[:min_threads] || 0).to_i
@@ -174,6 +174,8 @@ module ActiveRecord
 
       # The path to the schema cache dump file for a database. If omitted, the
       # filename will be read from ENV or a default will be derived.
+      #
+      #: () -> String?
       def schema_cache_path
         configuration_hash[:schema_cache_path]
       end

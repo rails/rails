@@ -7,6 +7,7 @@ module ActiveSupport
     # #silence method silences all deprecators in the collection for the
     # duration of a given block.
     class Deprecators
+      #: () -> void
       def initialize
         @options = {}
         @deprecators = {}

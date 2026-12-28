@@ -7,7 +7,7 @@ module ActionText
     SELECTOR = "[data-trix-attachment]"
 
     COMPOSED_ATTRIBUTES = %w( caption presentation ).freeze
-    ATTRIBUTES = %w( sgid contentType url href filename filesize width height previewable content ) + COMPOSED_ATTRIBUTES
+    ATTRIBUTES = %w( sgid contentType url fileurl href filename filesize width height previewable content ) + COMPOSED_ATTRIBUTES
     ATTRIBUTE_TYPES = {
       "previewable" => ->(value) { value.to_s == "true" },
       "filesize"    => ->(value) { Integer(value.to_s, exception: false) || value },

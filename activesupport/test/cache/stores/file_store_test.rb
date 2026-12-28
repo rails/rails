@@ -102,11 +102,11 @@ class FileStoreTest < ActiveSupport::TestCase
 
     @cache.write(submaximal_key + "AB", "value")
     @cache.delete_matched(/AB/)
-    assert_not @cache.exist?(submaximal_key + "AB")
+    assert_false @cache.exist?(submaximal_key + "AB")
 
     @cache.write(submaximal_key + "/A", "value")
     @cache.delete_matched(/A/)
-    assert_not @cache.exist?(submaximal_key + "/A")
+    assert_false @cache.exist?(submaximal_key + "/A")
   end
 
   # If nothing has been stored in the cache, there is a chance the cache directory does not yet exist
@@ -143,9 +143,9 @@ class FileStoreTest < ActiveSupport::TestCase
     @cache.write("quux", "corge", expires_in: 20)
     Time.stub(:now, time + 15) do
       @cache.cleanup
-      assert_not @cache.exist?("foo")
-      assert @cache.exist?("baz")
-      assert @cache.exist?("quux")
+      assert_false @cache.exist?("foo")
+      assert_true @cache.exist?("baz")
+      assert_true @cache.exist?("quux")
       assert_equal 2, Dir.glob(File.join(cache_dir, "**")).size
     end
   end
@@ -163,6 +163,21 @@ class FileStoreTest < ActiveSupport::TestCase
     assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
     @cache.write(1, nil)
     assert_false @cache.write(1, "aaaaaaaaaa", unless_exist: true)
+  end
+
+  def test_write_expired_value_with_unless_exist
+    assert_true @cache.write(1, "aaaa", expires_in: 10.seconds)
+    travel 20.seconds
+    assert_true @cache.write(1, "bbbb", unless_exist: true)
+    assert_equal "bbbb", @cache.read(1)
+  end
+
+  def test_write_non_expired_value_with_unless_exist
+    assert_true @cache.write(1, "aaaa", expires_in: 10.seconds)
+    assert_false @cache.write(1, "bbbb", unless_exist: true)
+    travel 20.seconds
+    assert_true @cache.write(1, "bbbb", unless_exist: true)
+    assert_equal "bbbb", @cache.read(1)
   end
 
   private

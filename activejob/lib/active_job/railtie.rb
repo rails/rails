@@ -97,11 +97,15 @@ module ActiveJob
       ActiveSupport.on_load(:active_job) do
         reloader = app.reloader
         ActiveJob::Callbacks.singleton_class.set_callback(:execute, :around, prepend: true) do |_, inner|
-          reloader.wrap do
+          reloader.wrap(timeout: ActiveJob.execution_timeout) do
             inner.call
           end
         end
       end
+    end
+
+    initializer "active_job.error_context" do
+      ActiveSupport.error_reporter.add_middleware(ActiveJob::ErrorContext)
     end
 
     initializer "active_job.query_log_tags" do |app|

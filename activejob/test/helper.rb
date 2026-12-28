@@ -26,3 +26,4 @@ end
 require_relative "../../tools/test_common"
 
 ActiveJob::Base.include(ActiveJob::EnqueueAfterTransactionCommit)
+ActiveSupport.error_reporter.add_middleware(ActiveJob::ErrorContext)

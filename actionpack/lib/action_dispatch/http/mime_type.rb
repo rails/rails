@@ -113,7 +113,7 @@ module Mime
         ActionDispatch.deprecator.warn(<<~DEPRECATION.squish)
           Registering or unregistering a MIME type after the application has been initialized is deprecated.
           Register custom MIME types from an initializer instead (e.g. config/initializers/mime_types.rb).
-          This will raise a FrozenError in Rails 9.0.
+          This will raise a FrozenError in Rails 8.3.
         DEPRECATION
         registry, string_lookup, extension_lookup = @registry.dup, @lookup_by_string.dup, @lookup_by_extension.dup
         yield registry, string_lookup, extension_lookup
@@ -221,7 +221,7 @@ module Mime
       # all media-type parameters need to be before the q-parameter
       # https://www.rfc-editor.org/rfc/rfc7231#section-5.3.2
       PARAMETER_SEPARATOR_REGEXP = /;\s*q="?/
-      ACCEPT_HEADER_REGEXP = /[^,\s"](?:[^,"]|"(?:\\.|[^"\\])*")*/
+      ACCEPT_HEADER_REGEXP = /[^,\s"](?:[^,"]|"(?:\\.?|[^"\\])*(?:"|\z))*/
 
       def on_change(&block) # :nodoc:
         @on_change_callbacks << block
@@ -338,6 +338,7 @@ module Mime
 
     class InvalidMimeType < StandardError; end
 
+    #: (String, ?Symbol?, ?Array[String]?) -> void
     def initialize(string, symbol = nil, synonyms = nil)
       unless MIME_REGEXP.match?(string)
         raise InvalidMimeType, "#{string.inspect} is not a valid MIME type"
@@ -395,6 +396,7 @@ module Mime
       @symbol == mime_symbol || @synonyms.any? { |synonym| synonym.to_sym == mime_symbol }
     end
 
+    #: (top) -> bool
     def eql?(other)
       super || (self.class == other.class &&
                 @string    == other.string &&
@@ -408,16 +410,19 @@ module Mime
       @synonyms.any? { |synonym| synonym.to_s =~ regexp } || @string =~ regexp
     end
 
+    #: ((String | Symbol)?) -> bool
     def match?(mime_type)
       return false unless mime_type
       regexp = Regexp.new(Regexp.quote(mime_type.to_s))
       @synonyms.any? { |synonym| synonym.to_s.match?(regexp) } || @string.match?(regexp)
     end
 
+    #: () -> bool
     def html?
       (symbol == :html) || @string.include?("html")
     end
 
+    #: () -> bool
     def all?; false; end
 
     protected
@@ -447,7 +452,9 @@ module Mime
       super "*/*", nil
     end
 
+    #: () -> bool
     def all?; true; end
+    #: () -> bool
     def html?; true; end
   end
 
@@ -459,6 +466,7 @@ module Mime
   class NullType
     include Singleton
 
+    #: () -> bool
     def nil?
       true
     end

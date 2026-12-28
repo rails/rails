@@ -73,6 +73,10 @@ class RedirectController < ActionController::Base
     redirect_back_or_to "http://www.rubyonrails.org/", status: 307
   end
 
+  def redirect_back_allowing_other_host
+    redirect_back_or_to "/things/stuff", status: 307, allow_other_host: true
+  end
+
   def safe_redirect_back_with_status
     redirect_back_or_to "/things/stuff", status: 307, allow_other_host: false
   end
@@ -107,6 +111,10 @@ class RedirectController < ActionController::Base
 
   def unsafe_redirect_with_illegal_http_header_value_character
     redirect_to "javascript:alert(document.domain)\b", allow_other_host: true
+  end
+
+  def unsafe_redirect_with_del_character
+    redirect_to "http://test.host/\x7F"
   end
 
   def only_path_redirect
@@ -391,6 +399,15 @@ class RedirectTest < ActionController::TestCase
     assert_equal "http://test.host/things/stuff", redirect_to_url
   end
 
+  def test_redirect_back_with_blank_referer
+    @request.env["HTTP_REFERER"] = ""
+
+    get :redirect_back_allowing_other_host
+
+    assert_response 307
+    assert_equal "http://test.host/things/stuff", redirect_to_url
+  end
+
   def test_redirect_back_with_no_referer_redirects_to_another_host
     get :redirect_back_with_status_and_fallback_location_to_another_host
 
@@ -536,7 +553,7 @@ class RedirectTest < ActionController::TestCase
   end
 
   def test_unsafe_redirect
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       error = assert_raise(ActionController::Redirecting::UnsafeRedirectError) do
         get :unsafe_redirect
       end
@@ -546,7 +563,7 @@ class RedirectTest < ActionController::TestCase
   end
 
   def test_unsafe_redirect_back
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       error = assert_raise(ActionController::Redirecting::UnsafeRedirectError) do
         get :unsafe_redirect_back
       end
@@ -556,7 +573,7 @@ class RedirectTest < ActionController::TestCase
   end
 
   def test_unsafe_redirect_with_malformed_url
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       error = assert_raise(ActionController::Redirecting::UnsafeRedirectError) do
         get :unsafe_redirect_malformed
       end
@@ -566,7 +583,7 @@ class RedirectTest < ActionController::TestCase
   end
 
   def test_unsafe_redirect_with_protocol_relative_double_slash_url
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       error = assert_raise(ActionController::Redirecting::UnsafeRedirectError) do
         get :unsafe_redirect_protocol_relative_double_slash
       end
@@ -576,7 +593,7 @@ class RedirectTest < ActionController::TestCase
   end
 
   def test_unsafe_redirect_with_protocol_relative_triple_slash_url
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       error = assert_raise(ActionController::Redirecting::UnsafeRedirectError) do
         get :unsafe_redirect_protocol_relative_triple_slash
       end
@@ -586,7 +603,7 @@ class RedirectTest < ActionController::TestCase
   end
 
   def test_unsafe_redirect_with_illegal_http_header_value_character
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       error = assert_raise(ActionController::Redirecting::UnsafeRedirectError) do
         get :unsafe_redirect_with_illegal_http_header_value_character
       end
@@ -598,8 +615,19 @@ class RedirectTest < ActionController::TestCase
     end
   end
 
+  def test_unsafe_redirect_with_del_character
+    error = assert_raise(ActionController::Redirecting::UnsafeRedirectError) do
+      get :unsafe_redirect_with_del_character
+    end
+
+    msg = "The redirect URL http://test.host/\x7F contains one or more illegal HTTP header field character. " \
+      "Set of legal characters defined in https://datatracker.ietf.org/doc/html/rfc7230#section-3.2.6"
+
+    assert_equal msg, error.message
+  end
+
   def test_only_path_redirect
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       get :only_path_redirect
       assert_response :redirect
       assert_redirected_to "/redirect/other_host"
@@ -607,7 +635,7 @@ class RedirectTest < ActionController::TestCase
   end
 
   def test_url_from
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       get :safe_redirect_with_fallback, params: { redirect_url: "http://test.host/app" }
       assert_response :redirect
       assert_redirected_to "http://test.host/app"
@@ -615,7 +643,7 @@ class RedirectTest < ActionController::TestCase
   end
 
   def test_url_from_fallback
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       get :safe_redirect_with_fallback, params: { redirect_url: "http://www.rubyonrails.org/" }
       assert_response :redirect
       assert_redirected_to "http://test.host/fallback"
@@ -797,7 +825,7 @@ class RedirectTest < ActionController::TestCase
   end
 
   def test_redirect_with_allowed_redirect_hosts
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       with_allowed_redirect_hosts(hosts: ["www.rubyonrails.org"]) do
         get :redirect_to_url
         assert_response :redirect
@@ -807,7 +835,7 @@ class RedirectTest < ActionController::TestCase
   end
 
   def test_not_redirect_with_allowed_redirect_hosts
-    with_raise_on_open_redirects do
+    with_action_on_open_redirect(:raise) do
       with_allowed_redirect_hosts(hosts: ["www.ruby-lang.org"]) do
         assert_raise ActionController::Redirecting::UnsafeRedirectError do
           get :redirect_to_url
@@ -909,17 +937,6 @@ class RedirectTest < ActionController::TestCase
     end
   end
 
-  def test_raise_on_open_redirects_overrides_action_on_open_redirect
-    with_action_on_open_redirect(:log) do
-      with_raise_on_open_redirects do
-        error = assert_raise(ActionController::Redirecting::UnsafeRedirectError) do
-          get :redirect_to_url
-        end
-        assert_match(/Unsafe redirect/, error.message)
-      end
-    end
-  end
-
   def test_action_on_open_redirect_does_not_affect_internal_redirects
     with_action_on_open_redirect(:raise) do
       get :simple_redirect
@@ -964,14 +981,6 @@ class RedirectTest < ActionController::TestCase
       yield
     ensure
       ActionController::Base.action_on_path_relative_redirect = old_config
-    end
-
-    def with_raise_on_open_redirects
-      old_raise_on_open_redirects = ActionController::Base.raise_on_open_redirects
-      ActionController::Base.raise_on_open_redirects = true
-      yield
-    ensure
-      ActionController::Base.raise_on_open_redirects = old_raise_on_open_redirects
     end
 
     def with_action_on_open_redirect(action)

@@ -78,6 +78,7 @@ module ActiveRecord
         end
       end
 
+      #: () -> void
       def initialize
         # These caches are keyed by pool_config.connection_name (PoolConfig#connection_name).
         @connection_name_to_pool_manager = Concurrent::Map.new(initial_capacity: 2)
@@ -157,8 +158,10 @@ module ActiveRecord
         end
       end
 
-      # Returns true if there are any active connections among the connection
+      # Returns `true` if there are any active connections among the connection
       # pools that the ConnectionHandler is managing.
+      #
+      #: (?Symbol?) -> bool
       def active_connections?(role = nil)
         role = nil if role == :all
         ConnectionPool.each_used_pool do |pool|

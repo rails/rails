@@ -12,6 +12,7 @@ class ActiveStorage::VariantWithRecord
   delegate :service, to: :blob
   delegate :content_type, to: :variation
 
+  #: (ActiveStorage::Blob, ActiveStorage::Variation) -> void
   def initialize(blob, variation)
     @blob, @variation = blob, ActiveStorage::Variation.wrap(variation)
   end
@@ -30,13 +31,17 @@ class ActiveStorage::VariantWithRecord
   end
 
   # Destroys record and deletes file from service.
+  #
+  #: () -> void
   def destroy
     record&.destroy
   end
 
   delegate :key, :url, :download, to: :image, allow_nil: true
 
-  # Returns true if the variant has already been processed and stored.
+  # Returns `true` if the variant has already been processed and stored.
+  #
+  #: () -> bool
   def processed?
     record.present?
   end
@@ -48,7 +53,7 @@ class ActiveStorage::VariantWithRecord
 
     def transform_blob
       blob.open do |input|
-        variation.transform(input) do |output|
+        variation.transform(input, transformer: blob.transformer_class) do |output|
           yield io: output, filename: "#{blob.filename.base}.#{variation.format.downcase}",
             content_type: variation.content_type, service_name: blob.service.name
         end

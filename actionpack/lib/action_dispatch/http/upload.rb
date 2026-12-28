@@ -63,6 +63,8 @@ module ActionDispatch
       end
 
       # Shortcut for `tempfile.open`.
+      #
+      #: () -> File
       def open
         @tempfile.open
       end
@@ -73,26 +75,36 @@ module ActionDispatch
       end
 
       # Shortcut for `tempfile.path`.
+      #
+      #: () -> String?
       def path
         @tempfile.path
       end
 
       # Shortcut for `tempfile.to_path`.
+      #
+      #: () -> String?
       def to_path
         @tempfile.to_path
       end
 
       # Shortcut for `tempfile.rewind`.
+      #
+      #: () -> Integer
       def rewind
         @tempfile.rewind
       end
 
       # Shortcut for `tempfile.size`.
+      #
+      #: () -> Integer
       def size
         @tempfile.size
       end
 
       # Shortcut for `tempfile.eof?`.
+      #
+      #: () -> bool
       def eof?
         @tempfile.eof?
       end

@@ -95,7 +95,7 @@ module ActiveSupport
     end
     alias_method :getlocal, :localtime
 
-    # Returns true if the current time is within Daylight Savings \Time for the
+    # Returns `true` if the current time is within Daylight Savings \Time for the
     # specified time zone.
     #
     # ```
@@ -103,12 +103,14 @@ module ActiveSupport
     # Time.zone.parse("2012-5-30").dst?           # => true
     # Time.zone.parse("2012-11-30").dst?          # => false
     # ```
+    #
+    #: () -> bool
     def dst?
       period.dst?
     end
     alias_method :isdst, :dst?
 
-    # Returns true if the current time zone is set to UTC.
+    # Returns `true` if the current time zone is set to UTC.
     #
     # ```
     # Time.zone = 'UTC'                           # => 'UTC'
@@ -116,6 +118,8 @@ module ActiveSupport
     # Time.zone = 'Eastern Time (US & Canada)'    # => 'Eastern Time (US & Canada)'
     # Time.zone.now.utc?                          # => false
     # ```
+    #
+    #: () -> bool
     def utc?
       if @is_utc.nil?
         @is_utc = time_zone.utc? || zone == "UTC" || zone == "UCT"
@@ -261,10 +265,19 @@ module ActiveSupport
     end
     alias_method :to_formatted_s, :to_fs
 
-    # Replaces `%Z` directive with +zone before passing to Time#strftime,
-    # so that zone information is correct.
+    # Replaces `%Z` with the zone abbreviation before passing the format to `Time#strftime`.
     def strftime(format)
-      format = format.gsub(/((?:\A|[^%])(?:%%)*)%Z/, "\\1#{zone}") if format.include?("%Z")
+      if format.include?("%Z")
+        abbreviation = zone
+        format = if !format.valid_encoding? || abbreviation.include?("\\")
+          # Preserve the original regexp's encoding validation and replacement backreferences.
+          format.gsub(/((?:\A|[^%])(?:%%)*)%Z/, "\\1#{abbreviation}")
+        elsif format.include?("%%")
+          format.gsub(/%[%Z]/, "%%" => "%%", "%Z" => abbreviation)
+        else
+          format.gsub("%Z", abbreviation)
+        end
+      end
       getlocal(utc_offset).strftime(format)
     end
 
@@ -281,32 +294,42 @@ module ActiveSupport
       utc.between?(min, max)
     end
 
-    # Returns true if the current object's time is in the past.
+    # Returns `true` if the current object's time is in the past.
+    #
+    #: () -> bool
     def past?
       utc.past?
     end
 
-    # Returns true if the current object's time falls within
+    # Returns `true` if the current object's time falls within
     # the current day.
+    #
+    #: () -> bool
     def today?
       time.today?
     end
 
-    # Returns true if the current object's time falls within
+    # Returns `true` if the current object's time falls within
     # the next day (tomorrow).
+    #
+    #: () -> bool
     def tomorrow?
       time.tomorrow?
     end
     alias :next_day? :tomorrow?
 
-    # Returns true if the current object's time falls within
+    # Returns `true` if the current object's time falls within
     # the previous day (yesterday).
+    #
+    #: () -> bool
     def yesterday?
       time.yesterday?
     end
     alias :prev_day? :yesterday?
 
-    # Returns true if the current object's time is in the future.
+    # Returns `true` if the current object's time is in the future.
+    #
+    #: () -> bool
     def future?
       utc.future?
     end
@@ -566,19 +589,21 @@ module ActiveSupport
       @to_datetime ||= utc.to_datetime.new_offset(Rational(utc_offset, 86_400))
     end
 
-    # Returns an instance of `Time`, either with the same timezone as `self`,
-    # with the same UTC offset as `self` or in the local system timezone
-    # depending on the setting of `ActiveSupport.to_time_preserves_timezone`.
+    # Returns an instance of `Time` with the same timezone as `self`.
     def to_time
       @to_time_with_timezone ||= getlocal(time_zone)
     end
 
     # So that `self` `acts_like?(:time)`.
+    #
+    #: () -> bool
     def acts_like_time?
       true
     end
 
     # Say we're a Time to thwart type checking.
+    #
+    #: (Module) -> bool
     def is_a?(klass)
       klass == ::Time || super
     end

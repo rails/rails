@@ -386,7 +386,7 @@ if ActiveRecord::Base.lease_connection.supports_foreign_keys?
 
         def test_add_foreign_key_with_non_existent_to_table_raises
           e = assert_raises StatementInvalid do
-            @connection.add_foreign_key :missions, :rockets
+            @connection.add_foreign_key :astronauts, :missions, column: "rocket_id"
           end
           assert_match(/missions/, e.message)
         end
@@ -394,15 +394,15 @@ if ActiveRecord::Base.lease_connection.supports_foreign_keys?
         def test_foreign_key_exists
           @connection.add_foreign_key :astronauts, :rockets
 
-          assert @connection.foreign_key_exists?(:astronauts, :rockets)
-          assert_not @connection.foreign_key_exists?(:astronauts, :stars)
+          assert_true @connection.foreign_key_exists?(:astronauts, :rockets)
+          assert_false @connection.foreign_key_exists?(:astronauts, :stars)
         end
 
         def test_foreign_key_exists_referencing_table_having_keyword_as_name
           @connection.create_table :user, force: true
           @connection.add_column :rockets, :user_id, :bigint
           @connection.add_foreign_key :rockets, :user
-          assert @connection.foreign_key_exists?(:rockets, :user)
+          assert_true @connection.foreign_key_exists?(:rockets, :user)
         ensure
           @connection.remove_foreign_key :rockets, :user
           @connection.drop_table :user
@@ -411,25 +411,25 @@ if ActiveRecord::Base.lease_connection.supports_foreign_keys?
         def test_foreign_key_exists_by_column
           @connection.add_foreign_key :astronauts, :rockets, column: "rocket_id"
 
-          assert @connection.foreign_key_exists?(:astronauts, column: "rocket_id")
-          assert_not @connection.foreign_key_exists?(:astronauts, column: "star_id")
+          assert_true @connection.foreign_key_exists?(:astronauts, column: "rocket_id")
+          assert_false @connection.foreign_key_exists?(:astronauts, column: "star_id")
         end
 
         def test_foreign_key_exists_by_name
           @connection.add_foreign_key :astronauts, :rockets, column: "rocket_id", name: "fancy_named_fk"
 
-          assert @connection.foreign_key_exists?(:astronauts, name: "fancy_named_fk")
-          assert_not @connection.foreign_key_exists?(:astronauts, name: "other_fancy_named_fk")
+          assert_true @connection.foreign_key_exists?(:astronauts, name: "fancy_named_fk")
+          assert_false @connection.foreign_key_exists?(:astronauts, name: "other_fancy_named_fk")
         end
 
         def test_foreign_key_exists_in_change_table
           @connection.change_table(:astronauts) do |t|
             t.foreign_key :rockets, column: "rocket_id", name: "fancy_named_fk"
 
-            assert t.foreign_key_exists?(column: "rocket_id")
-            assert_not t.foreign_key_exists?(column: "star_id")
-            assert t.foreign_key_exists?(name: "fancy_named_fk")
-            assert_not t.foreign_key_exists?(name: "other_fancy_named_fk")
+            assert_true t.foreign_key_exists?(column: "rocket_id")
+            assert_false t.foreign_key_exists?(column: "star_id")
+            assert_true t.foreign_key_exists?(name: "fancy_named_fk")
+            assert_false t.foreign_key_exists?(name: "other_fancy_named_fk")
           end
         end
 
@@ -475,6 +475,28 @@ if ActiveRecord::Base.lease_connection.supports_foreign_keys?
           assert_equal 1, @connection.foreign_keys("astronauts").size
           @connection.remove_foreign_key :astronauts, name: "fancy_named_fk"
           assert_equal [], @connection.foreign_keys("astronauts")
+        end
+
+        def test_remove_foreign_key_by_name_that_needs_quoting
+          ["rocket-fk", "order"].each do |name|
+            @connection.add_foreign_key :astronauts, :rockets, name: name
+            assert_equal [name], @connection.foreign_keys("astronauts").map(&:name)
+
+            @connection.remove_foreign_key :astronauts, name: name
+            assert_empty @connection.foreign_keys("astronauts")
+          end
+        end
+
+        def test_remove_foreign_key_by_name_that_needs_quoting_in_bulk_change_table
+          @connection.add_foreign_key :astronauts, :rockets, name: "rocket-fk"
+
+          @connection.change_table :astronauts, bulk: true do |t|
+            t.remove_foreign_key name: "rocket-fk"
+            t.remove :favorite_rocket_id
+          end
+
+          assert_empty @connection.foreign_keys("astronauts")
+          assert_not @connection.column_exists?(:astronauts, :favorite_rocket_id)
         end
 
         def test_remove_foreign_key_if_exists_and_custom_column
@@ -1269,19 +1291,19 @@ if ActiveRecord::Base.lease_connection.supports_foreign_keys?
         def test_foreign_key_exists
           @connection.add_foreign_key :astronauts, :rockets, primary_key: [:tenant_id, :id]
 
-          assert @connection.foreign_key_exists?(:astronauts, :rockets)
-          assert_not @connection.foreign_key_exists?(:astronauts, :stars)
+          assert_true @connection.foreign_key_exists?(:astronauts, :rockets)
+          assert_false @connection.foreign_key_exists?(:astronauts, :stars)
         end
 
         def test_foreign_key_exists_by_options
           @connection.add_foreign_key :astronauts, :rockets, primary_key: [:tenant_id, :id]
 
-          assert @connection.foreign_key_exists?(:astronauts, :rockets, primary_key: [:tenant_id, :id])
-          assert @connection.foreign_key_exists?(:astronauts, :rockets, column: [:rocket_tenant_id, :rocket_id], primary_key: [:tenant_id, :id])
+          assert_true @connection.foreign_key_exists?(:astronauts, :rockets, primary_key: [:tenant_id, :id])
+          assert_true @connection.foreign_key_exists?(:astronauts, :rockets, column: [:rocket_tenant_id, :rocket_id], primary_key: [:tenant_id, :id])
 
-          assert_not @connection.foreign_key_exists?(:astronauts, :rockets, primary_key: [:id, :tenant_id])
-          assert_not @connection.foreign_key_exists?(:astronauts, :rockets, primary_key: :id)
-          assert_not @connection.foreign_key_exists?(:astronauts, :rockets, column: :rocket_id)
+          assert_false @connection.foreign_key_exists?(:astronauts, :rockets, primary_key: [:id, :tenant_id])
+          assert_false @connection.foreign_key_exists?(:astronauts, :rockets, primary_key: :id)
+          assert_false @connection.foreign_key_exists?(:astronauts, :rockets, column: :rocket_id)
         end
 
         def test_remove_foreign_key

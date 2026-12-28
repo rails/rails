@@ -3,6 +3,10 @@
 module CacheStoreVersionBehavior
   ModelWithKeyAndVersion = Struct.new(:cache_key, :cache_version)
 
+  def test_supports_cache_versioning
+    assert_true @cache.class.supports_cache_versioning?
+  end
+
   def test_fetch_with_right_version_should_hit
     key = SecureRandom.uuid
     value = SecureRandom.alphanumeric
@@ -38,14 +42,14 @@ module CacheStoreVersionBehavior
     key = SecureRandom.uuid
 
     @cache.write(key, SecureRandom.alphanumeric, version: 1)
-    assert @cache.exist?(key, version: 1)
+    assert_true @cache.exist?(key, version: 1)
   end
 
   def test_exist_with_wrong_version_should_be_false
     key = SecureRandom.uuid
 
     @cache.write(key, SecureRandom.alphanumeric, version: 1)
-    assert_not @cache.exist?(key, version: 2)
+    assert_false @cache.exist?(key, version: 2)
   end
 
   def test_reading_and_writing_with_model_supporting_cache_version
@@ -97,7 +101,7 @@ module CacheStoreVersionBehavior
     value = SecureRandom.alphanumeric
 
     @cache.write(m1v1, value)
-    assert @cache.exist?(m1v1)
+    assert_true @cache.exist?(m1v1)
     assert_not @cache.fetch(m1v2)
   end
 

@@ -151,6 +151,8 @@ class FileSystemResolverRactorTest < ActiveSupport::TestCase
   end
 
   test "non-strict templates compile inside a non-main Ractor" do
+    force_skip "https://github.com/rails/rails/issues/58736" if RUBY_VERSION >= "4.1"
+
     Dir.mktmpdir do |dir|
       Dir.mkdir(File.join(dir, "test"))
       File.write(File.join(dir, "test", "_card.html.erb"), "<%= post %>")

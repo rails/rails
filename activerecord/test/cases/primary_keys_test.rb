@@ -99,7 +99,7 @@ class PrimaryKeysTest < ActiveRecord::TestCase
 
   def test_write_attribute_with_custom_primary_key
     keyboard = Keyboard.create!
-    msg = "Using write_attribute(:id, value) to write the primary key value is deprecated and will be removed in Rails 9.0. Use #id= instead."
+    msg = "Using write_attribute(:id, value) to write the primary key value is deprecated and will be removed in Rails 8.3. Use #id= instead."
     assert_deprecated(msg, ActiveRecord.deprecator) do
       keyboard.write_attribute(:id, 42)
     end

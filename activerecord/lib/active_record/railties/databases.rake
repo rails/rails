@@ -48,6 +48,7 @@ db_namespace = namespace :db do
 
   namespace :drop do
     task all: [:load_config, :check_protected_environments] do
+      ActiveRecord::Tasks::DatabaseTasks.check_additional_protected_environments!(:local)
       ActiveRecord::Tasks::DatabaseTasks.drop_all
     end
 
@@ -62,6 +63,7 @@ db_namespace = namespace :db do
 
   desc "Drop the database from DATABASE_URL or config/database.yml for the current RAILS_ENV (use db:drop:all to drop all databases in the config). Without RAILS_ENV or when RAILS_ENV is development, it defaults to dropping the development and test databases, except when DATABASE_URL is present."
   task drop: [:load_config, :check_protected_environments] do
+    ActiveRecord::Tasks::DatabaseTasks.check_additional_protected_environments!(:current)
     db_namespace["drop:_unsafe"].invoke
   end
 
@@ -71,6 +73,7 @@ db_namespace = namespace :db do
 
   namespace :purge do
     task all: [:load_config, :check_protected_environments] do
+      ActiveRecord::Tasks::DatabaseTasks.check_additional_protected_environments!(:local)
       ActiveRecord::Tasks::DatabaseTasks.purge_all
     end
   end
@@ -82,6 +85,7 @@ db_namespace = namespace :db do
 
   # desc "Empty the database from DATABASE_URL or config/database.yml for the current RAILS_ENV (use db:purge:all to purge all databases in the config). Without RAILS_ENV it defaults to purging the development and test databases, except when DATABASE_URL is present."
   task purge: [:load_config, :check_protected_environments] do
+    ActiveRecord::Tasks::DatabaseTasks.check_additional_protected_environments!(:current)
     ActiveRecord::Tasks::DatabaseTasks.purge_current
   end
 
@@ -466,7 +470,11 @@ db_namespace = namespace :db do
 
     desc "Load a database schema file (either db/schema.rb or db/structure.sql, depending on `ENV['SCHEMA_FORMAT']` or `config.active_record.schema_format`) into the database"
     task load: [:load_config, :check_protected_environments] do
-      ActiveRecord::Tasks::DatabaseTasks.load_schema_current(ENV["SCHEMA_FORMAT"], ENV["SCHEMA"])
+      tasks = ActiveRecord::Tasks::DatabaseTasks
+      tasks.check_additional_protected_environments!(:current) do |db_config|
+        tasks.schema_dump_path(db_config, ENV["SCHEMA_FORMAT"] || db_config.schema_format)
+      end
+      tasks.load_schema_current(ENV["SCHEMA_FORMAT"], ENV["SCHEMA"])
     end
 
     namespace :dump do
@@ -544,6 +552,7 @@ db_namespace = namespace :db do
 
     # desc "Empty the test database"
     task purge: %w(load_config check_protected_environments) do
+      ActiveRecord::Tasks::DatabaseTasks.check_additional_protected_environments!(:test)
       ActiveRecord::Base.configurations.configs_for(env_name: "test").each do |db_config|
         ActiveRecord::Tasks::DatabaseTasks.purge(db_config)
       end
@@ -571,6 +580,7 @@ db_namespace = namespace :db do
       # desc "Empty the #{name} test database"
       namespace :purge do
         task name => %w(load_config check_protected_environments) do
+          ActiveRecord::Tasks::DatabaseTasks.check_additional_protected_environments!(:test, name: name)
           ActiveRecord::Tasks::DatabaseTasks.with_temporary_pool_for_each(env: "test", name: name) do |pool|
             db_config = pool.db_config
             ActiveRecord::Tasks::DatabaseTasks.purge(db_config)

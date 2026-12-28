@@ -10,7 +10,7 @@ module ActiveRecord
         def type; :integer; end
       end
 
-      FakeBuilder = Struct.new(:indexes)
+      FakeBuilder = Struct.new(:indexes, :names)
 
       def setup
         @klass = Class.new(Class.new { def self.initialize_generated_modules; end }) do
@@ -42,7 +42,7 @@ module ActiveRecord
           end
 
           def self.attributes_builder
-            FakeBuilder.new(attribute_names.each_with_index.to_h)
+            FakeBuilder.new(attribute_names.each_with_index.to_h, attribute_names)
           end
         end
       end

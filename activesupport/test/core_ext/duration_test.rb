@@ -4,10 +4,12 @@ require_relative "../abstract_unit"
 require "active_support/inflector"
 require "active_support/time"
 require "active_support/json"
+require "active_support/testing/ractors_assertions"
 require_relative "../time_zone_test_helpers"
 require "yaml"
 
 class DurationTest < ActiveSupport::TestCase
+  include ActiveSupport::Testing::RactorsAssertions
   include TimeZoneTestHelpers
 
   def test_is_a
@@ -76,6 +78,12 @@ class DurationTest < ActiveSupport::TestCase
     assert_in_delta 12.0, 1.year.in_months
   end
 
+  def test_in_quarters
+    assert_in_delta 1.0, 3.months.in_quarters
+    assert_in_delta 4.0, 1.year.in_quarters
+    assert_in_delta 0.46, 6.weeks.in_quarters
+  end
+
   def test_in_years
     assert_in_delta 0.082, 30.days.in_years
     assert_in_delta 1.0, 365.days.in_years
@@ -88,14 +96,14 @@ class DurationTest < ActiveSupport::TestCase
   end
 
   def test_eql
-    assert 1.minute.eql?(1.minute)
-    assert 1.minute.eql?(60.seconds)
-    assert 2.days.eql?(48.hours)
-    assert_not 1.second.eql?(1)
+    assert_true 1.minute.eql?(1.minute)
+    assert_true 1.minute.eql?(60.seconds)
+    assert_true 2.days.eql?(48.hours)
+    assert_false 1.second.eql?(1)
     assert_not 1.eql?(1.second)
-    assert 1.minute.eql?(180.seconds - 2.minutes)
-    assert_not 1.minute.eql?(60)
-    assert_not 1.minute.eql?("foo")
+    assert_true 1.minute.eql?(180.seconds - 2.minutes)
+    assert_false 1.minute.eql?(60)
+    assert_false 1.minute.eql?("foo")
   end
 
   def test_inspect
@@ -231,6 +239,42 @@ class DurationTest < ActiveSupport::TestCase
 
     assert_equal 1.month, 13.months % 1.year
     assert_instance_of ActiveSupport::Duration, 13.months % 1.year
+  end
+
+  def test_modulo_method
+    assert_equal 1.minute, 5.minutes.modulo(120)
+    assert_instance_of ActiveSupport::Duration, 5.minutes.modulo(120)
+
+    assert_equal 1.minute, 5.minutes.modulo(2.minutes)
+    assert_instance_of ActiveSupport::Duration, 5.minutes.modulo(2.minutes)
+  end
+
+  def test_divmod
+    quotient, remainder = 1.day.divmod(7.hours)
+    assert_equal 3, quotient
+    assert_equal 3.hours, remainder
+    assert_instance_of ActiveSupport::Duration, remainder
+    assert_equal({ hours: 3 }, remainder.parts)
+
+    quotient, remainder = 10.seconds.divmod(3)
+    assert_equal 3, quotient
+    assert_equal 1.second, remainder
+    assert_instance_of ActiveSupport::Duration, remainder
+
+    quotient, remainder = 5.minutes.divmod(ActiveSupport::Duration::Scalar.new(120))
+    assert_equal 2, quotient
+    assert_equal 1.minute, remainder
+
+    quotient, remainder = -5.minutes.divmod(2.minutes)
+    assert_equal(-3, quotient)
+    assert_equal 1.minute, remainder
+
+    assert_equal [5.minutes % 2.minutes], [5.minutes.divmod(2.minutes).last]
+
+    exception = assert_raises(TypeError) do
+      1.day.divmod("foo")
+    end
+    assert_equal "no implicit conversion of String into ActiveSupport::Duration", exception.message
   end
 
   def test_date_added_with_zero_days
@@ -672,6 +716,32 @@ class DurationTest < ActiveSupport::TestCase
       assert_equal expected_output, duration.iso8601, expected_output.inspect
       assert_equal duration, ActiveSupport::Duration.parse(duration.iso8601), expected_output.inspect
     end
+  end
+
+  def test_iso8601_output_carries_fractions_into_smaller_parts
+    time = Time.utc(2026, 1, 31, 12)
+    expectations = [
+      ["PT1H45M",     1.5.hours + 15.minutes        ],
+      ["PT40S",       0.5.minutes + 10.seconds      ],
+      ["P1DT14H",     1.5.days + 2.hours            ],
+      ["P1DT6H1M",    1.25.days + 1.minute          ],
+      ["P17DT15H",    2.5.weeks + 3.hours           ],
+      ["P1Y1DT13H",   1.year + 1.5.days + 1.hour    ],
+      ["P-1DT-14H",   -1.5.days - 2.hours           ],
+      ["PT-1H-45M",   -(1.5.hours + 15.minutes)     ],
+      ["PT1H30M0.5S", Rational(3, 2).hours + 0.5.seconds],
+      ["P1.5D",       1.5.days                      ],
+      ["P1DT1.5H",    1.day + 1.5.hours             ],
+    ]
+    expectations.each do |expected_output, duration|
+      assert_equal expected_output, duration.iso8601, expected_output.inspect
+      assert_equal duration, ActiveSupport::Duration.parse(duration.iso8601), expected_output.inspect
+      assert_equal time + duration, time + ActiveSupport::Duration.parse(duration.iso8601), expected_output.inspect
+    end
+  end
+
+  def test_iso8601_output_in_ractor
+    assert_equal "PT1H45M", on_ractor { (1.5.hours + 15.minutes).iso8601 }
   end
 
   def test_iso8601_output_precision

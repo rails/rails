@@ -407,6 +407,30 @@ class NestedThroughAssociationsTest < ActiveRecord::TestCase
     Club.default_scopes = prev_default_scope
   end
 
+  def test_reader_eager_loads_when_a_through_default_scope_adds_references_to_a_scoping_for_all_queries
+    prev_post_default_scopes = Post.default_scopes
+    prev_comment_default_scopes = Comment.default_scopes
+    # Neither scope eager loads alone: the scoping adds `includes`, and the
+    # default scope on the through model adds `references`. The source
+    # reflection's owner, Comment, has no default scope of its own here.
+    Post.default_scopes = [ActiveRecord::Scoping::DefaultScope.new(proc { Post.includes(:author).references(:authors) })]
+    Comment.default_scopes = []
+    author = authors(:david)
+    ratings = nil
+
+    # A named scope body runs without the current scope, but the scope for all
+    # queries still applies.
+    Rating.includes(comment: { post: :author }).scoping(all_queries: true) do
+      Rating.all._exec_scope { ratings = author.ratings.to_a; self }
+    end
+
+    assert_not_empty ratings
+    assert ratings.all? { |rating| rating.association(:comment).loaded? }
+  ensure
+    Post.default_scopes = prev_post_default_scopes
+    Comment.default_scopes = prev_comment_default_scopes
+  end
+
   def test_has_one_through_has_one_through_with_belongs_to_source_reflection_preload
     member = assert_queries_count(4) { Member.includes(:club_category).first }
     general = categories(:general)
@@ -487,6 +511,43 @@ class NestedThroughAssociationsTest < ActiveRecord::TestCase
 
     assert_equal expected, post.special_comments_except_sub_ratings.to_a
     assert_equal expected.map(&:id), Post.joins(:special_comments_except_sub_ratings).where(id: post.id).pluck("ratings.id")
+  end
+
+  def test_has_many_through_with_sti_on_through_reflection_whose_scope_removes_the_type_condition
+    post = posts(:sti_comments)
+    expected = post.special_comments_ratings.sort_by(&:id)
+    assert_not_equal post.comment_ratings.sort_by(&:id), expected
+
+    assert_equal expected, post.special_comments_unscoping_type_ratings.sort_by(&:id)
+    assert_equal expected, post.no_joins_special_comments_unscoping_type_ratings.sort_by(&:id)
+    assert_equal expected, Post.preload(:special_comments_unscoping_type_ratings).find(post.id).special_comments_unscoping_type_ratings.sort_by(&:id)
+    assert_equal expected, Post.eager_load(:special_comments_unscoping_type_ratings).find(post.id).special_comments_unscoping_type_ratings.sort_by(&:id)
+    assert_equal expected.size, Post.joins(:special_comments_unscoping_type_ratings).where(id: post.id).count
+  end
+
+  def test_removing_sti_type_condition_on_through_reflection_is_deprecated_when_association_scope_keeps_sti_type_condition_is_false
+    post = posts(:sti_comments)
+    ratings = post.comment_ratings.sort_by(&:id)
+    special_ratings = post.special_comments_ratings.sort_by(&:id)
+    assert_not_equal ratings, special_ratings
+
+    ActiveRecord.with(association_scope_keeps_sti_type_condition: false) do
+      assert_deprecated(/An association scope removes the STI type condition of `SpecialComment`/, ActiveRecord.deprecator) do
+        assert_equal ratings, post.special_comments_unscoping_type_ratings.sort_by(&:id)
+      end
+      assert_deprecated(/An association scope removes the STI type condition of `SpecialComment`/, ActiveRecord.deprecator) do
+        assert_equal ratings, post.no_joins_special_comments_unscoping_type_ratings.sort_by(&:id)
+      end
+      assert_deprecated(/An association scope removes the STI type condition of `SpecialComment`/, ActiveRecord.deprecator) do
+        assert_raises(ActiveRecord::SubclassNotFound) { Post.preload(:special_comments_unscoping_type_ratings).find(post.id) }
+      end
+
+      # Joining the association has always kept it.
+      assert_not_deprecated(ActiveRecord.deprecator) do
+        assert_equal special_ratings, Post.eager_load(:special_comments_unscoping_type_ratings).find(post.id).special_comments_unscoping_type_ratings.sort_by(&:id)
+        assert_equal special_ratings.size, Post.joins(:special_comments_unscoping_type_ratings).where(id: post.id).count
+      end
+    end
   end
 
   def test_has_many_through_with_sti_on_nested_through_reflection
@@ -664,6 +725,22 @@ class NestedThroughAssociationsTest < ActiveRecord::TestCase
     preloaded = Category.preload(:ordered_post_comments).find(1, 2).last
     original = Category.find(2)
     assert_equal original.ordered_post_comments.ids, preloaded.ordered_post_comments.ids
+  end
+
+  def test_nested_has_many_through_do_not_cache_association_reader_if_any_through_model_has_default_scopes
+    club = Club.create!
+    member_detail = MemberDetail.create!(member: Member.create!)
+    other_member_detail = MemberDetail.create!(member: Member.create!)
+    TenantMembership.create!(member: member_detail.member, club: club)
+    TenantMembership.create!(member: other_member_detail.member, club: club)
+
+    TenantMembership.current_member = member_detail.member
+    assert_equal [member_detail], club.tenant_member_details
+
+    TenantMembership.current_member = other_member_detail.member
+    assert_equal [other_member_detail], Club.find(club.id).tenant_member_details
+  ensure
+    TenantMembership.current_member = nil
   end
 
   private

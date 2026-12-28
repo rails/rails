@@ -585,7 +585,7 @@ class UniquenessValidationTest < ActiveRecord::TestCase
     assert todays_topic.save, "1st topic written today with this title should save"
 
     todays_topic_duplicate = Topic.new(title: "Highlights of the Day", written_on: today_midday + 1.minute)
-    assert_predicate todays_topic_duplicate, :invalid?, "2nd topic written today with this title should be invalid"
+    assert_true todays_topic_duplicate.invalid?, "2nd topic written today with this title should be invalid"
 
     tomorrows_topic = Topic.new(title: "Highlights of the Day", written_on: today_midday + 1.day)
     assert_predicate tomorrows_topic, :valid?, "1st topic written tomorrow with this title should be valid"

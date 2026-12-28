@@ -16,7 +16,7 @@ module ActionView
           end
 
           def translation
-            method_and_value = @tag_value.present? ? "#{@method_name}.#{@tag_value}" : @method_name
+            method_and_value = @tag_value.to_s.present? ? "#{@method_name}.#{@tag_value}" : @method_name
 
             content ||= Translator
               .new(object, @object_name, method_and_value, scope: "helpers.label")
@@ -43,6 +43,10 @@ module ActionView
           end
 
           super(object_name, method_name, template_object, options)
+        end
+
+        def translation
+          LabelBuilder.new(@template_object, @object_name, @method_name, @object, @options[:value]).translation
         end
 
         def render(&block)

@@ -109,6 +109,7 @@ module ActionDispatch
           end
       end
 
+      #: (ActionDispatch::Request, boolish, Enumerable[IPAddr | Regexp]) -> void
       def initialize(req, check_ip, proxies)
         @req      = req
         @check_ip = check_ip
@@ -133,6 +134,8 @@ module ActionDispatch
       # In order to find the first address that is (probably) accurate, we take the
       # list of IPs, remove known and trusted proxies, and then take the last address
       # left, which was presumably set by one of those proxies.
+      #
+      #: () -> String?
       def calculate_ip
         # Set by the Rack web server, this is a single value.
         remote_addr = sanitize_ips(ips_from(@req.remote_addr)).last
@@ -167,11 +170,13 @@ module ActionDispatch
 
         # If every single IP option is in the trusted list, return the IP that's
         # furthest away
-        first_non_proxy(ips) || ips[-2] || ips.last
+        filter_proxies(ips).first || ips[-2] || ips.last
       end
 
       # Memoizes the value returned by #calculate_ip and returns it for
       # ActionDispatch::Request to use.
+      #
+      #: () -> String?
       def to_s
         @ip ||= calculate_ip
       end
@@ -232,17 +237,25 @@ module ActionDispatch
         ips
       end
 
-      def first_non_proxy(ips) # :doc:
-        ips.find do |raw_ip|
-          return unless raw_ip
+      def filter_proxies(ips) # :doc:
+        ips.reject { |ip| proxy?(ip) }
+      end
 
-          ip = @parsed_ips&.[](raw_ip) || IPAddr.new(raw_ip)
-          @proxies.none? do |proxy|
-            if proxy.is_a?(IPAddr)
-              proxy.include?(ip)
-            else
-              proxy === raw_ip
-            end
+      def first_non_proxy(ips)
+        ips.find { |ip| !proxy?(ip) }
+      end
+
+      def proxy?(raw_ip)
+        return false unless raw_ip
+
+        ip = @parsed_ips[raw_ip] if @parsed_ips
+        ip ||= IPAddr.new(raw_ip)
+
+        @proxies.any? do |proxy|
+          if proxy.is_a?(IPAddr)
+            proxy.include?(ip)
+          else
+            proxy === raw_ip
           end
         end
       end

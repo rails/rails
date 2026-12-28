@@ -14,18 +14,21 @@ module ActionCable
       class Error < StandardError; end
 
       class AlreadySubscribedError < Error
+        #: (String) -> void
         def initialize(identifier)
           super "Already subscribed to #{identifier}"
         end
       end
 
       class ChannelNotFound < Error
+        #: (String?) -> void
         def initialize(channel_id)
           super "Channel not found: #{channel_id}"
         end
       end
 
       class MalformedCommandError < Error
+        #: (Hash[String, top] | String) -> void
         def initialize(data)
           super "Malformed command: #{data.inspect}"
         end
@@ -38,6 +41,7 @@ module ActionCable
       end
 
       class UnknownSubscription < Error
+        #: (String) -> void
         def initialize(identifier)
           super "Unable to find subscription with identifier: #{identifier}"
         end
@@ -92,6 +96,7 @@ module ActionCable
 
       def remove_subscription(subscription)
         subscription.unsubscribe_from_channel
+      ensure
         subscriptions.delete(subscription.identifier)
       end
 
@@ -105,8 +110,15 @@ module ActionCable
         subscriptions.keys
       end
 
+      # Unsubscribes every channel when the connection is cut. A channel that
+      # raises is logged and does not keep the others from unsubscribing. It
+      # iterates a copy, as each subscription is removed along the way.
       def unsubscribe_from_all
-        subscriptions.each { |id, channel| remove_subscription(channel) }
+        subscriptions.values.each do |subscription|
+          remove_subscription(subscription)
+        rescue Exception => e
+          logger.error "Could not unsubscribe from channel: #{filtered_identifier(subscription.identifier)} [#{e.class} - #{e.message}]: #{e.backtrace.first(5).join(" | ")}"
+        end
       end
 
       private

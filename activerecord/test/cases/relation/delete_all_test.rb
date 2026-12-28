@@ -23,7 +23,7 @@ class DeleteAllTest < ActiveRecord::TestCase
     assert_difference("Author.count", -1) do
       destroyed = davids.destroy_all
       assert_equal [authors(:david)], destroyed
-      assert_predicate destroyed.first, :frozen?
+      assert_true destroyed.first.frozen?
     end
 
     assert_equal [], davids.to_a

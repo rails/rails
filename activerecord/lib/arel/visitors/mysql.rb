@@ -15,6 +15,58 @@ module Arel # :nodoc: all
       DUAL = Nodes::SqlLiteral.new("DUAL", retryable: true).freeze
 
       private
+        def visit_Arel_Nodes_ValuesTable(o, collector)
+          if supports_table_value_constructor?
+            super
+          else
+            # The first `SELECT` names the columns and the rest follow it,
+            # which works where the column alias list on a derived table
+            # does not.
+            collector << "("
+            o.rows.each_with_index do |row, i|
+              collector << " UNION ALL " unless i == 0
+              collector << "SELECT "
+              row.each_with_index do |value, k|
+                collector << ", " unless k == 0
+                collector = visit(value, collector)
+                collector << " AS #{quote_column_name(o.columns[k])}" if i == 0
+              end
+            end
+            collector << ") AS "
+            collector << quote_table_name(o.name)
+          end
+        end
+
+        # Naming a table value constructor's columns takes both the
+        # constructor and the column alias list on a derived table. MySQL has
+        # had the list since 8.0.1 and the constructor since 8.0.19; MariaDB
+        # has had the constructor since 10.3.3 and the list only since 11.7.
+        def supports_table_value_constructor?
+          if @connection.mariadb?
+            @connection.database_version >= "11.7"
+          else
+            @connection.database_version >= "8.0.19"
+          end
+        end
+
+        # MySQL spells each row `ROW(...)`, which leaves the columns unnamed
+        # (`column_0`, `column_1`, ...) until the alias names them. MariaDB
+        # takes the rows bare, the way the generic visitor writes them.
+        def values_table_rows(o, collector)
+          return super if @connection.mariadb?
+
+          o.rows.each_with_index do |row, i|
+            collector << ", " unless i == 0
+            collector << "ROW("
+            row.each_with_index do |value, k|
+              collector << ", " unless k == 0
+              collector = visit(value, collector)
+            end
+            collector << ")"
+          end
+          collector
+        end
+
         def visit_Arel_Nodes_Bin(o, collector)
           collector << "CAST("
           visit o.expr, collector
@@ -35,6 +87,36 @@ module Arel # :nodoc: all
             o.limit = Arel::Nodes::Limit.new(18446744073709551615)
           end
           super
+        end
+
+        def emulate_distinct_on(o)
+          unless @connection.supports_window_functions?
+            raise NotImplementedError, "DISTINCT ON requires window functions, which this version of MySQL does not support"
+          end
+          super
+        end
+
+        def emulate_row_value_in?
+          false
+        end
+
+        # `IN` may match nothing on a `time` column in a prepared statement, so
+        # `collect_row_value_in` can't be used with one.
+        def row_comparable?(condition)
+          super && condition.children.none? { |node| node.right.type.type == :time }
+        end
+
+        # MySQL only uses an index for a list of rows if the index contains the
+        # first column, so give it the values of the other columns as well. The
+        # first column's would only use up `range_optimizer_max_mem_size` sooner.
+        def collect_row_value_in(attributes, rows, collector)
+          super
+          attributes.zip(rows.transpose).drop(1).each do |attribute, values|
+            collector << " AND "
+            visit(attribute, collector) << " IN ("
+            inject_join(values.uniq, collector, ", ") << ")"
+          end
+          collector
         end
 
         def visit_Arel_Nodes_SelectCore(o, collector)

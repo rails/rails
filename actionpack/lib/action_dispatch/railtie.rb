@@ -33,9 +33,8 @@ module ActionDispatch
     config.action_dispatch.log_rescued_responses = true
     config.action_dispatch.debug_exception_log_level = :fatal
     config.action_dispatch.strict_freshness = false
+    config.action_dispatch.request_timeout = nil
 
-    config.action_dispatch.ignore_leading_brackets = nil
-    config.action_dispatch.strict_query_string_separator = nil
     config.action_dispatch.verbose_redirect_logs = false
 
     config.action_dispatch.default_headers = {
@@ -69,13 +68,6 @@ module ActionDispatch
         ActionDispatch::Http::URL.domain_extractor = app.config.action_dispatch.domain_extractor
       end
 
-      unless app.config.action_dispatch.ignore_leading_brackets.nil?
-        ActionDispatch::ParamBuilder.ignore_leading_brackets = app.config.action_dispatch.ignore_leading_brackets
-      end
-      unless app.config.action_dispatch.strict_query_string_separator.nil?
-        ActionDispatch::QueryParser.strict_query_string_separator = app.config.action_dispatch.strict_query_string_separator
-      end
-
       unless app.config.action_dispatch.allow_rack_multipart_encoding
         ActionDispatch::CoreExt::RackMultipartParser.apply
       end
@@ -105,6 +97,18 @@ module ActionDispatch
 
       ActionDispatch::Http::Cache::Request.strict_freshness = app.config.action_dispatch.strict_freshness
       ActionDispatch.test_app = app
+    end
+
+    config.after_initialize do |app|
+      case show_exceptions = app.config.action_dispatch.show_exceptions
+      when :all, :rescuable, :none, nil
+      when true, false
+        raise ArgumentError, "Setting config.action_dispatch.show_exceptions to #{show_exceptions} is no longer supported. " \
+          "Use #{show_exceptions ? ":all" : ":none"} instead."
+      else
+        raise ArgumentError, "Unrecognized value for config.action_dispatch.show_exceptions: #{show_exceptions.inspect}. " \
+          "Use :all, :rescuable, or :none."
+      end
     end
 
     initializer "action_dispatch.ractorize" do

@@ -500,6 +500,19 @@ class RequestIP < BaseRequestTest
     assert_equal "3.4.5.6", get_ip.calculate_ip
   end
 
+  test "remote ip can be customized by overriding filter_proxies" do
+    get_ip_class = Class.new(ActionDispatch::RemoteIp::GetIp) do
+      private
+        def filter_proxies(ips)
+          super.drop(1)
+        end
+    end
+
+    request = stub_request "REMOTE_ADDR" => "10.0.0.1", "HTTP_X_FORWARDED_FOR" => "1.2.3.4, 3.4.5.6"
+    assert_equal "3.4.5.6", ActionDispatch::RemoteIp::GetIp.new(request, true, ActionDispatch::RemoteIp::TRUSTED_PROXIES).calculate_ip
+    assert_equal "1.2.3.4", get_ip_class.new(request, true, ActionDispatch::RemoteIp::TRUSTED_PROXIES).calculate_ip
+  end
+
   test "remote ip middleware not present still returns an IP" do
     request = stub_request("REMOTE_ADDR" => "127.0.0.1")
     assert_equal "127.0.0.1", request.remote_ip
@@ -606,19 +619,19 @@ class RequestPort < BaseRequestTest
   test "standard_port?" do
     request = stub_request
     assert_not_predicate request, :ssl?
-    assert_predicate request, :standard_port?
+    assert_true request.standard_port?
 
     request = stub_request "HTTPS" => "on"
     assert_predicate request, :ssl?
-    assert_predicate request, :standard_port?
+    assert_true request.standard_port?
 
     request = stub_request "HTTP_HOST" => "www.example.org:8080"
     assert_not_predicate request, :ssl?
-    assert_not_predicate request, :standard_port?
+    assert_false request.standard_port?
 
     request = stub_request "HTTP_HOST" => "www.example.org:8443", "HTTPS" => "on"
     assert_predicate request, :ssl?
-    assert_not_predicate request, :standard_port?
+    assert_false request.standard_port?
   end
 
   test "optional port" do
@@ -1075,15 +1088,15 @@ class RequestProtocol < BaseRequestTest
   test "xml http request" do
     request = stub_request
 
-    assert_not_predicate request, :xml_http_request?
+    assert_false request.xml_http_request?
     assert_not_predicate request, :xhr?
 
     request = stub_request "HTTP_X_REQUESTED_WITH" => "DefinitelyNotAjax1.0"
-    assert_not_predicate request, :xml_http_request?
+    assert_false request.xml_http_request?
     assert_not_predicate request, :xhr?
 
     request = stub_request "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"
-    assert_predicate request, :xml_http_request?
+    assert_true request.xml_http_request?
     assert_predicate request, :xhr?
   end
 
@@ -1225,7 +1238,7 @@ class RequestMethod < BaseRequestTest
 
     assert_equal "QUERY", request.request_method
     assert_equal :query, request.request_method_symbol
-    assert_predicate request, :query?
+    assert_true request.query?
     assert_not_predicate request, :get?
     assert_not_predicate request, :post?
   end
@@ -1233,7 +1246,7 @@ class RequestMethod < BaseRequestTest
   test "query? returns false when the request is not a QUERY" do
     request = stub_request("REQUEST_METHOD" => "GET")
 
-    assert_not_predicate request, :query?
+    assert_false request.query?
   end
 
   test "post masquerading as query" do
@@ -1245,7 +1258,7 @@ class RequestMethod < BaseRequestTest
     assert_equal "POST", request.method
     assert_equal :post, request.method_symbol
     assert_equal "QUERY", request.request_method
-    assert_predicate request, :query?
+    assert_true request.query?
   end
 end
 
@@ -1253,16 +1266,16 @@ class RequestSafety < BaseRequestTest
   %w[GET HEAD QUERY OPTIONS TRACE].each do |method|
     test "#{method} is a safe method" do
       request = stub_request("REQUEST_METHOD" => method)
-      assert_predicate request, :safe_method?
-      assert_not_predicate request, :unsafe_method?
+      assert_true request.safe_method?
+      assert_false request.unsafe_method?
     end
   end
 
   %w[POST PUT PATCH DELETE].each do |method|
     test "#{method} is an unsafe method" do
       request = stub_request("REQUEST_METHOD" => method)
-      assert_not_predicate request, :safe_method?
-      assert_predicate request, :unsafe_method?
+      assert_false request.safe_method?
+      assert_true request.unsafe_method?
     end
   end
 end
@@ -1346,7 +1359,7 @@ class RequestFormat < BaseRequestTest
     request = stub_request("QUERY_STRING" => "format=hello")
 
     assert_true request.format.nil?
-    assert_not_predicate request.format, :html?
+    assert_false request.format.html?
     assert_not_predicate request.format, :xml?
     assert_not_predicate request.format, :json?
   end
@@ -1354,7 +1367,7 @@ class RequestFormat < BaseRequestTest
   test "format does not throw exceptions when malformed GET parameters" do
     request = stub_request("QUERY_STRING" => "x[y]=1&x[y][][w]=2")
     assert request.formats
-    assert_predicate request.format, :html?
+    assert_true request.format.html?
   end
 
   test "format does not throw exceptions when invalid POST parameters" do
@@ -1368,7 +1381,7 @@ class RequestFormat < BaseRequestTest
       "action_dispatch.logger" => Logger.new(output = StringIO.new)
     )
     assert request.formats
-    assert_predicate request.format, :html?
+    assert_true request.format.html?
 
     output.rewind && (err = output.read)
     assert_match(/Error occurred while parsing request parameters/, err)
@@ -1438,6 +1451,30 @@ class RequestFormat < BaseRequestTest
                            "QUERY_STRING" => ""
 
     assert_equal [Mime[:json]], request.formats
+  end
+end
+
+class RequestAccepts < BaseRequestTest
+  test "accepts returns the MIME types in the Accept header in order of preference" do
+    request = stub_request "HTTP_ACCEPT" => "text/html;q=0.5, application/json"
+
+    assert_equal [Mime[:json], Mime[:html]], request.accepts
+  end
+
+  test "accepts falls back to the content type without an Accept header" do
+    request = stub_request "CONTENT_TYPE" => "application/json"
+
+    assert_equal [Mime[:json]], request.accepts
+  end
+
+  test "accepts falls back to the content type with a blank Accept header" do
+    request = stub_request "HTTP_ACCEPT" => "", "CONTENT_TYPE" => "application/json"
+
+    assert_equal [Mime[:json]], request.accepts
+  end
+
+  test "accepts is empty without an Accept header or a content type" do
+    assert_equal [], stub_request.accepts
   end
 end
 
@@ -1688,6 +1725,85 @@ class RequestParameters < BaseRequestTest
     assert_equal e.cause.backtrace, e.backtrace
   end
 
+  test "reading content_length preserves form parameters on a non-rewindable input" do
+    input = StringIO.new("name=David")
+    input.singleton_class.undef_method(:rewind)
+    env = { "REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "application/x-www-form-urlencoded", "rack.input" => input }
+
+    assert_equal input.size, ActionDispatch::Request.new(env).content_length
+    assert_equal({ "name" => "David" }, ActionDispatch::Request.new(env).request_parameters)
+  end
+
+  test "reading raw_post preserves multipart parameters on a non-rewindable input" do
+    data = "--abc\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nDavid\r\n--abc--\r\n"
+    input = StringIO.new(data)
+    def input.rewind; true; end
+    env = { "REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "multipart/form-data; boundary=abc", "rack.input" => input }
+
+    assert_equal data, ActionDispatch::Request.new(env).raw_post
+    assert_equal({ "name" => "David" }, ActionDispatch::Request.new(env).request_parameters)
+  end
+
+  test "reading raw_post does not make Rack parse a form again" do
+    data = "--abc\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nDavid\r\n--abc--\r\n"
+    env = { "REQUEST_METHOD" => "POST", "CONTENT_TYPE" => "multipart/form-data; boundary=abc", "rack.input" => StringIO.new(data) }
+    method_override = Rack::MethodOverride.new(->(_) { [200, {}, []] })
+    method_override.call(env)
+    form = env["rack.request.form_hash"]
+
+    assert_equal data, ActionDispatch::Request.new(env).raw_post
+    method_override.call(env)
+    assert_same form, env["rack.request.form_hash"]
+  end
+
+  test "the connection of an upgrade request is not read as its body" do
+    input = StringIO.new
+    def input.read(length = nil) = length == 0 ? "" : raise("would block")
+    env = { "REQUEST_METHOD" => "GET", "CONTENT_TYPE" => "application/json", "rack.protocol" => ["h2c"], "rack.input" => input }
+
+    [env, env.merge("HTTP_TRANSFER_ENCODING" => "chunked")].each do |upgrade_env|
+      request = ActionDispatch::Request.new(upgrade_env)
+
+      assert_equal 0, request.content_length
+      assert_empty request.request_parameters
+      assert_equal "", request.raw_post
+    end
+  end
+
+  test "an empty body skips an invalid content type" do
+    env = { "CONTENT_TYPE" => "", "rack.input" => StringIO.new }
+
+    assert_empty ActionDispatch::Request.new(env.merge("CONTENT_LENGTH" => "0")).request_parameters
+    assert_empty ActionDispatch::Request.new(env.merge("HTTP_TRANSFER_ENCODING" => "chunked")).request_parameters
+    assert_empty ActionDispatch::Request.new(env).request_parameters
+  end
+
+  test "an empty JSON body of unknown length is not parsed" do
+    request = ActionDispatch::Request.new("CONTENT_TYPE" => "application/json", "rack.input" => StringIO.new)
+
+    assert_empty request.request_parameters
+  end
+
+  test "an invalid content type still raises for a declared or transfer-encoded body" do
+    env = { "CONTENT_TYPE" => "", "rack.input" => StringIO.new("x") }
+
+    assert_raises(ActionDispatch::Http::MimeNegotiation::InvalidType) do
+      ActionDispatch::Request.new(env.merge("CONTENT_LENGTH" => "1")).request_parameters
+    end
+    assert_raises(ActionDispatch::Http::MimeNegotiation::InvalidType) do
+      ActionDispatch::Request.new(env.merge("HTTP_TRANSFER_ENCODING" => "chunked")).request_parameters
+    end
+  end
+
+  test "request_parameters leaves an unparsed body of unknown length unread" do
+    input = StringIO.new("data")
+    request = ActionDispatch::Request.new("rack.input" => input, "CONTENT_TYPE" => "application/octet-stream")
+
+    assert_empty request.request_parameters
+    assert_same input, request.body
+    assert_equal "data", request.raw_post
+  end
+
   test "raw_post does not raise when rack.input is nil" do
     request = stub_request
 
@@ -1727,6 +1843,16 @@ class RequestParameterFilter < BaseRequestTest
     assert_equal "[FILTERED]", request.raw_post
     assert_equal "[FILTERED]", request.params["amount"]
     assert_equal "1", request.params["step"]
+  end
+
+  test "filtered_env filters rack.request.form_pairs" do
+    request = stub_request(
+      "REQUEST_METHOD" => "POST",
+      "rack.request.form_pairs" => [["credit_card_payment[card_number]", "4111111111111111"]],
+      "action_dispatch.parameter_filter" => [:card_number]
+    )
+
+    assert_equal "[FILTERED]", request.filtered_env["rack.request.form_pairs"]
   end
 
   test "filtered_path returns path with filtered query string" do
@@ -1946,13 +2072,13 @@ end
 
 class RequestFormData < BaseRequestTest
   test "media_type is from the FORM_DATA_MEDIA_TYPES array" do
-    assert_predicate stub_request("CONTENT_TYPE" => "application/x-www-form-urlencoded"), :form_data?
-    assert_predicate stub_request("CONTENT_TYPE" => "multipart/form-data"), :form_data?
+    assert_true stub_request("CONTENT_TYPE" => "application/x-www-form-urlencoded").form_data?
+    assert_true stub_request("CONTENT_TYPE" => "multipart/form-data").form_data?
   end
 
   test "media_type is not from the FORM_DATA_MEDIA_TYPES array" do
-    assert_not_predicate stub_request("CONTENT_TYPE" => "application/xml"), :form_data?
-    assert_not_predicate stub_request("CONTENT_TYPE" => "multipart/related"), :form_data?
+    assert_false stub_request("CONTENT_TYPE" => "application/xml").form_data?
+    assert_false stub_request("CONTENT_TYPE" => "multipart/related").form_data?
   end
 
   test "no Content-Type header is provided and the request_method is POST" do
@@ -1960,7 +2086,7 @@ class RequestFormData < BaseRequestTest
 
     assert_nil request.media_type
     assert_equal "POST", request.request_method
-    assert_not_predicate request, :form_data?
+    assert_false request.form_data?
   end
 end
 
@@ -2126,26 +2252,26 @@ class RequestCacheControlDirectives < BaseRequestTest
 
   test "max_stale? returns true when max-stale is present with or without a value" do
     request = stub_request("HTTP_CACHE_CONTROL" => "max-stale=300")
-    assert_predicate request.cache_control_directives, :max_stale?
+    assert_true request.cache_control_directives.max_stale?
 
     request = stub_request("HTTP_CACHE_CONTROL" => "max-stale")
-    assert_predicate request.cache_control_directives, :max_stale?
+    assert_true request.cache_control_directives.max_stale?
   end
 
   test "max_stale? returns false when max-stale is not present" do
     request = stub_request
-    assert_not_predicate request.cache_control_directives, :max_stale?
+    assert_false request.cache_control_directives.max_stale?
   end
 
   test "max_stale_unlimited? returns true only when max-stale is present without a value" do
     request = stub_request("HTTP_CACHE_CONTROL" => "max-stale")
-    assert_predicate request.cache_control_directives, :max_stale_unlimited?
+    assert_true request.cache_control_directives.max_stale_unlimited?
 
     request = stub_request("HTTP_CACHE_CONTROL" => "max-stale=300")
-    assert_not_predicate request.cache_control_directives, :max_stale_unlimited?
+    assert_false request.cache_control_directives.max_stale_unlimited?
 
     request = stub_request
-    assert_not_predicate request.cache_control_directives, :max_stale_unlimited?
+    assert_false request.cache_control_directives.max_stale_unlimited?
   end
 
   test "min_fresh properly returns the min-fresh directive value" do

@@ -27,7 +27,7 @@ module ActiveRecord
 
         # make sure we have an active connection
         assert ActiveRecord::Base.lease_connection
-        assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+        assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
       end
 
       def test_app_delegation
@@ -47,7 +47,7 @@ module ActiveRecord
       def test_connections_are_cleared_after_body_close
         _, _, body = @management.call(@env)
         body.close
-        assert_not ActiveRecord::Base.connection_handler.active_connections?(:all)
+        assert_false ActiveRecord::Base.connection_handler.active_connections?(:all)
       end
 
       test "connections are cleared even if inside a non-joinable transaction" do
@@ -55,10 +55,10 @@ module ActiveRecord
         ActiveRecord::Base.lease_connection.begin_transaction(joinable: false, _lazy: false)
         Thread.new do
           assert ActiveRecord::Base.lease_connection
-          assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+          assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
           _, _, body = @management.call(@env)
           body.close
-          assert_not ActiveRecord::Base.connection_handler.active_connections?(:all)
+          assert_false ActiveRecord::Base.connection_handler.active_connections?(:all)
         end.join
       ensure
         connection = ActiveRecord::Base.lease_connection
@@ -66,11 +66,30 @@ module ActiveRecord
         ActiveRecord::Base.connection_pool.unpin_connection!
       end
 
+      test "a borrowed pinned connection is cleared even inside the pinning thread's joinable transaction" do
+        pool = ActiveRecord::Base.connection_pool
+        pool.pin_connection!(Thread.current)
+        connection = pool.lease_connection
+        connection.begin_transaction(joinable: false, _lazy: false)
+        connection.begin_transaction(_lazy: false)
+
+        Thread.new do
+          executor.wrap { assert_same connection, ActiveRecord::Base.lease_connection }
+          assert_false ActiveRecord::Base.connection_handler.active_connections?(:all)
+        end.join
+
+        executor.wrap { ActiveRecord::Base.lease_connection }
+        assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
+      ensure
+        connection.rollback_transaction while connection.transaction_open?
+        pool.unpin_connection!
+      end
+
       def test_active_connections_are_not_cleared_on_body_close_during_transaction
         ActiveRecord::Base.transaction do
           _, _, body = @management.call(@env)
           body.close
-          assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+          assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
         end
       end
 
@@ -78,7 +97,7 @@ module ActiveRecord
         app       = Class.new(App) { def call(env); raise NotImplementedError; end }.new
         explosive = middleware(app)
         assert_raises(NotImplementedError) { explosive.call(@env) }
-        assert_not ActiveRecord::Base.connection_handler.active_connections?(:all)
+        assert_false ActiveRecord::Base.connection_handler.active_connections?(:all)
       end
 
       def test_connections_not_closed_if_exception_inside_transaction
@@ -86,7 +105,7 @@ module ActiveRecord
           app               = Class.new(App) { def call(env); raise RuntimeError; end }.new
           explosive         = middleware(app)
           assert_raises(RuntimeError) { explosive.call(@env) }
-          assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+          assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
         end
       end
 
@@ -115,7 +134,7 @@ module ActiveRecord
       test "doesn't clear active connections when running in a test case" do
         executor.wrap do
           @management.call(@env)
-          assert ActiveRecord::Base.connection_handler.active_connections?(:all)
+          assert_true ActiveRecord::Base.connection_handler.active_connections?(:all)
         end
       end
 

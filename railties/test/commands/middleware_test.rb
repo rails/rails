@@ -36,8 +36,8 @@ class Rails::Command::MiddlewareTest < ActiveSupport::TestCase
       "Rack::MethodOverride",
       "ActionDispatch::RequestId",
       "ActionDispatch::RemoteIp",
-      "Rails::Rack::Logger",
       "ActionDispatch::ShowExceptions",
+      "Rails::Rack::Logger",
       "ActionDispatch::DebugExceptions",
       "ActionDispatch::Reloader",
       "ActionDispatch::Callbacks",
@@ -71,8 +71,8 @@ class Rails::Command::MiddlewareTest < ActiveSupport::TestCase
       "Rack::MethodOverride",
       "ActionDispatch::RequestId",
       "ActionDispatch::RemoteIp",
-      "Rails::Rack::Logger",
       "ActionDispatch::ShowExceptions",
+      "Rails::Rack::Logger",
       "ActionDispatch::DebugExceptions",
       "ActionDispatch::ActionableExceptions",
       "ActionDispatch::Reloader",
@@ -103,8 +103,8 @@ class Rails::Command::MiddlewareTest < ActiveSupport::TestCase
       "Rack::Runtime",
       "ActionDispatch::RequestId",
       "ActionDispatch::RemoteIp",
-      "Rails::Rack::Logger",
       "ActionDispatch::ShowExceptions",
+      "Rails::Rack::Logger",
       "ActionDispatch::DebugExceptions",
       "ActionDispatch::Reloader",
       "ActionDispatch::Callbacks",
@@ -125,6 +125,11 @@ class Rails::Command::MiddlewareTest < ActiveSupport::TestCase
     dependencies = [
       # Logger needs a fully "corrected" request environment
       %w(Rails::Rack::Logger Rack::MethodOverride ActionDispatch::RequestId ActionDispatch::RemoteIp),
+
+      # Errors raised by the logger must be rendered, by an exceptions app
+      # that can use the request id and the remote IP
+      %w(Rails::Rack::Logger ActionDispatch::ShowExceptions),
+      %w(ActionDispatch::ShowExceptions ActionDispatch::RequestId ActionDispatch::RemoteIp),
 
       # Serving public/ doesn't invoke user code, so it should skip
       # locks etc

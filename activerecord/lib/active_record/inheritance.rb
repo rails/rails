@@ -85,6 +85,8 @@ module ActiveRecord
 
       # Returns `true` if this does not need STI type condition. Returns
       # `false` if STI type condition needs to be applied.
+      #
+      #: () -> bool
       def descends_from_active_record?
         if self == Base
           false
@@ -141,6 +143,8 @@ module ActiveRecord
 
       # Returns whether the class is a base class.
       # See #base_class for more information.
+      #
+      #: () -> bool
       def base_class?
         base_class == self
       end
@@ -193,6 +197,8 @@ module ActiveRecord
       attr_accessor :abstract_class
 
       # Returns whether this class is an abstract class or not.
+      #
+      #: () -> bool
       def abstract_class?
         @abstract_class == true
       end
@@ -203,6 +209,8 @@ module ActiveRecord
       # ApplicationRecord for your primary abstract class. This class
       # will share a database connection with Active Record. It is the class
       # that connects to your primary database.
+      #
+      #: () -> void
       def primary_abstract_class
         if ActiveRecord.application_record_class && ActiveRecord.application_record_class.name != name
           raise ArgumentError, "The `primary_abstract_class` is already set to #{ActiveRecord.application_record_class.inspect}. There can only be one `primary_abstract_class` in an application."
@@ -213,6 +221,8 @@ module ActiveRecord
       end
 
       # Returns the value to be stored in the inheritance column for STI.
+      #
+      #: () -> String
       def sti_name
         store_full_sti_class && store_full_class_name ? name : name.demodulize
       end
@@ -237,6 +247,8 @@ module ActiveRecord
       end
 
       # Returns the value to be stored in the polymorphic type column for Polymorphic Associations.
+      #
+      #: () -> String
       def polymorphic_name
         store_full_class_name ? base_class.name : base_class.name.demodulize
       end

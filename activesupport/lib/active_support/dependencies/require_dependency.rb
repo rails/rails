@@ -5,7 +5,7 @@ module ActiveSupport::Dependencies::RequireDependency
   def require_dependency(filename)
     ActiveSupport.deprecator.warn <<~MSG
       require_dependency is deprecated without replacement and will be removed
-      in Rails 9.
+      in Rails 8.3.
 
       - Recommendations for applications:
 

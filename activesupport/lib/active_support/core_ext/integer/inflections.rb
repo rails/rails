@@ -14,6 +14,8 @@ class Integer
   # -11.ordinalize   # => "-11th"
   # -1001.ordinalize # => "-1001st"
   # ```
+  #
+  #: () -> String
   def ordinalize
     ActiveSupport::Inflector.ordinalize(self)
   end
@@ -29,6 +31,8 @@ class Integer
   # -11.ordinal   # => "th"
   # -1001.ordinal # => "st"
   # ```
+  #
+  #: () -> String
   def ordinal
     ActiveSupport::Inflector.ordinal(self)
   end

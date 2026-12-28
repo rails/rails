@@ -647,18 +647,18 @@ class QueryCacheTest < ActiveRecord::TestCase
 
   def test_query_cache_does_not_establish_connection_if_unconnected
     ActiveRecord::Base.connection_handler.clear_active_connections!(:all)
-    assert_not ActiveRecord::Base.connection_handler.active_connections?(:all) # Double check they are cleared
+    assert_false ActiveRecord::Base.connection_handler.active_connections?(:all) # Double check they are cleared
 
     middleware {
-      assert_not ActiveRecord::Base.connection_handler.active_connections?(:all), "QueryCache forced ActiveRecord::Base to establish a connection in setup"
+      assert_false ActiveRecord::Base.connection_handler.active_connections?(:all), "QueryCache forced ActiveRecord::Base to establish a connection in setup"
     }.call({})
 
-    assert_not ActiveRecord::Base.connection_handler.active_connections?(:all), "QueryCache forced ActiveRecord::Base to establish a connection in cleanup"
+    assert_false ActiveRecord::Base.connection_handler.active_connections?(:all), "QueryCache forced ActiveRecord::Base to establish a connection in cleanup"
   end
 
   def test_query_cache_is_enabled_on_connections_established_after_middleware_runs
     ActiveRecord::Base.connection_handler.clear_active_connections!(:all)
-    assert_not ActiveRecord::Base.connection_handler.active_connections?(:all) # Double check they are cleared
+    assert_false ActiveRecord::Base.connection_handler.active_connections?(:all) # Double check they are cleared
 
     middleware {
       assert_predicate ActiveRecord::Base.lease_connection, :query_cache_enabled
@@ -976,8 +976,6 @@ end
 
 class QueryCacheExpiryTest < ActiveRecord::TestCase
   fixtures :tasks, :posts, :categories, :categories_posts
-
-  skip_under_ractor_proxy :test_insert_all, :test_insert_all_bang, :test_upsert_all
 
   def teardown
     Task.lease_connection.clear_query_cache

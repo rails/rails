@@ -1,3 +1,81 @@
+*   Keep Bootsnap's cache in a volume in dev containers.
+
+    `rails new --devcontainer` and `bin/rails devcontainer` now mount a volume at
+    the application's `tmp/cache` when it uses Bootsnap. The application's folder
+    is slow to read when Docker Desktop shares it from Windows, and every boot
+    reads more than a thousand files from the cache.
+
+    *Marcello Costagliola*
+
+*   Add `--package-manager` option to `rails new`.
+
+    Choose Yarn (the default), npm, or pnpm for new applications that use Node.js
+    to bundle JavaScript or CSS.
+
+    *David Lowenfels*
+
+*   Apply the `shared` section of `config/database.yml` to environments left empty.
+
+    An environment with no value, such as `development:`, now gets the
+    `shared` configuration. It used to raise `NoMethodError` at boot and
+    `InvalidConfigurationError` in database tasks.
+
+    *Andy Wang*
+
+*   Yield the application to `config.after_routes_loaded` on reload, as on the
+    initial route load. Previously, the hook yielded the reloader on reload.
+
+    *Daniel (dB.) Doubrovkine*
+
+*   Add `assert_gem`, `assert_gems`, `assert_no_gem`, and `assert_no_gems` to `Rails::Generators::TestCase`
+
+    *Sean Doyle*
+
+*   Run the tests in directories and globs passed to `bin/rails test` along with a test line.
+
+    `bin/rails test test/models/post_test.rb:5 test/controllers` loaded the tests in
+    `test/controllers` but didn't run them.
+
+    *Andy Wang*
+
+*   Fix `bin/rails test FILE:LINE` failing when the suite includes tests defined by `eval` or tests without a Ruby source location.
+
+    *Andy Wang*
+
+*   Remove deprecated `rails/tasks/statistics.rake`.
+
+    *Rafael Mendonça França*
+
+*   Skip Solid installers whose gem is not in the `Gemfile` of a new application.
+
+    A template that removed `solid_cache` from the `Gemfile` made `rails new`
+    abort with `Unrecognized command "solid_cache:install"`, because the
+    generator ran every Solid installer. It now runs `solid_cache:install`,
+    `solid_queue:install` and `solid_cable:install` only for the gems that
+    are dependencies of the new application, including a gem declared
+    through `eval_gemfile`, as `gem("solid_cache")` or over several lines.
+
+    *Viktor Schmidt*
+
+*   Allow `config.content_security_policy_report_only` to accept a block that
+    defines a separate report-only policy.
+
+    Fixes #40452.
+
+    *Shaun Russell*
+
+*   Match partial or complete route paths literally when searching the routes page, and return empty search results for a missing JSON query.
+
+    *Andy Wang*
+
+*   Print usable test rerun paths when the application directory contains regexp characters or shares a prefix with a sibling directory.
+
+    *Andy Wang*
+
+*   Allow engines to extend inherited generator callbacks and hidden namespaces independently, including when the application defaults are frozen.
+
+    *Andy Wang*
+
 *   Generate the ERB scaffold record partial at the model's lookup path when `--model-name` selects a different model. Existing shared model partials are preserved when generating or removing the scaffold.
 
     *Andy Wang*

@@ -571,6 +571,8 @@ module ActionMailer
 
       # Returns the name of the current mailer. This method is also being used as a path for a view lookup.
       # If this is an anonymous mailer, this method will return +anonymous+ instead.
+      #
+      #: () -> String
       def mailer_name
         @mailer_name ||= anonymous? ? "anonymous" : name.underscore
       end
@@ -652,6 +654,7 @@ module ActionMailer
 
     attr_internal :message
 
+    #: () -> void
     def initialize
       super()
       @_mail_was_called = false
@@ -689,6 +692,8 @@ module ActionMailer
     end
 
     # Returns the name of the mailer object.
+    #
+    #: () -> String
     def mailer_name
       self.class.mailer_name
     end
@@ -772,6 +777,7 @@ module ActionMailer
     #  # or by index
     #  mail.attachments[0]                # => Mail::Part (first attachment)
     #
+    #: () -> (Mail::AttachmentsList | ActionMailer::Base::LateAttachmentsProxy)
     def attachments
       if @_mail_was_called
         LateAttachmentsProxy.new(@_message.attachments)

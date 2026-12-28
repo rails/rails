@@ -78,17 +78,27 @@ module ActiveSupport
     end
 
     def with(**kwargs)
-      # We need to manage exception handling manually here in order
-      # to work correctly with `Timeout.timeout` and `Thread#raise`.
-      # Otherwise an interrupted Thread can leak connections.
-      Thread.handle_interrupt(Exception => :never) do
-        conn = checkout(**kwargs)
+      # Mask checkout and checkin, but leave the block under the caller's mask.
+      conn = nil
+      checked_out = false
+      begin
+        Thread.handle_interrupt(Exception => :never) do
+          conn = checkout(**kwargs)
+          checked_out = true
+        end
+        yield conn
+      ensure
         begin
-          Thread.handle_interrupt(Exception => :immediate) do
-            yield conn
+          Thread.handle_interrupt(Exception => :never) do
+            if checked_out
+              checked_out = false
+              checkin
+            end
           end
-        ensure
-          checkin
+        rescue Exception
+          # Interrupted before checkin was masked. Never retry checkin itself.
+          Thread.handle_interrupt(Exception => :never) { checkin if checked_out }
+          raise
         end
       end
     end

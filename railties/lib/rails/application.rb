@@ -127,7 +127,7 @@ module Rails
 
       @executor          = Class.new(ActiveSupport::Executor).set_temporary_name("ActiveSupport::Executor(#{inspect})")
       @reloader          = Class.new(ActiveSupport::Reloader).set_temporary_name("ActiveSupport::Reloader(#{inspect})")
-      @reloader.executor = @executor
+      @reloader.executor = ActiveSupport.executor = @executor
 
       @autoloaders = Rails::Autoloaders.new
 
@@ -136,7 +136,9 @@ module Rails
       @block = block
     end
 
-    # Returns true if the application is initialized.
+    # Returns `true` if the application is initialized.
+    #
+    #: () -> bool
     def initialized?
       @initialized
     end
@@ -144,6 +146,8 @@ module Rails
     # Returns the dasherized application name.
     #
     #   MyApp::Application.new.name => "my-app"
+    #
+    #: () -> String
     def name
       self.class.name.underscore.dasherize.delete_suffix("/application")
     end
@@ -163,6 +167,8 @@ module Rails
     end
 
     # Reload application routes regardless if they changed or not.
+    #
+    #: () -> void
     def reload_routes!
       routes_reloader.reload!
     end
@@ -211,6 +217,7 @@ module Rails
     #     app.message_verifiers.rotate(secret_key_base: "old secret_key_base")
     #   end
     #
+    #: () -> ActiveSupport::MessageVerifiers
     def message_verifiers
       @message_verifiers ||=
         ActiveSupport::MessageVerifiers.new do |salt, secret_key_base: Rails.application.secret_key_base|
@@ -247,6 +254,8 @@ module Rails
     # The collection's configuration methods affect all deprecators in the
     # collection. Additionally, the collection's +silence+ method silences all
     # deprecators in the collection for the duration of a given block.
+    #
+    #: () -> ActiveSupport::Deprecation::Deprecators
     def deprecators
       @deprecators ||= ActiveSupport::Deprecation::Deprecators.new.tap do |deprecators|
         deprecators[:railties] = Rails.deprecator
@@ -319,6 +328,8 @@ module Rails
 
     # Stores some of the \Rails initial environment parameters which
     # will be used by middlewares and engines to configure themselves.
+    #
+    #: () -> Hash[String, top]
     def env_config
       @app_env_config ||= super.merge(
           "action_dispatch.parameter_filter" => filter_parameters,
@@ -400,6 +411,8 @@ module Rails
     #
     # Set via config.revision (string), ENV["REVISION"], or REVISION file.
     # Always either a String or +nil+.
+    #
+    #: () -> String?
     def revision
       unless @revision_initialized
         @revision = begin
@@ -508,6 +521,8 @@ module Rails
     # need access to the production secrets.
     #
     # Dockerfile example: <tt>RUN SECRET_KEY_BASE_DUMMY=1 bundle exec rails assets:precompile</tt>.
+    #
+    #: () -> String
     def secret_key_base
       config.secret_key_base
     end
@@ -529,6 +544,8 @@ module Rails
     #   Rails.app.creds.require(:aws, :access_key_id)
     #   Rails.app.creds.option(:cache_host, default: "cache-host-1")
     #   Rails.app.creds.option(:cache_host, default: -> { HostProvider.cache })
+    #
+    #: () -> ActiveSupport::CombinedConfiguration
     def creds
       if Rails.env.development?
         @creds ||= ActiveSupport::CombinedConfiguration.new(envs, dotenvs, credentials)
@@ -557,6 +574,8 @@ module Rails
     #   Rails.app.envs.option(:cache_host) # ENV["CACHE_HOST"]
     #   Rails.app.envs.option(:cache_host, default: "cache-host-1") # ENV.fetch("CACHE_HOST", "cache-host-1")
     #   Rails.app.envs.option(:cache_host, default: -> { HostProvider.cache }) # ENV.fetch("CACHE_HOST") { HostProvider.cache }
+    #
+    #: () -> ActiveSupport::EnvConfiguration
     def envs
       @envs ||= ActiveSupport::EnvConfiguration.new
     end
@@ -604,6 +623,8 @@ module Rails
     # environment, or +config/master.key+ if that file does not exist.
     #
     # Is best used via #creds to ensure that values can be overwritten via ENV (or .env in dev).
+    #
+    #: () -> ActiveSupport::EncryptedConfiguration
     def credentials
       @credentials ||= encrypted(config.credentials.content_path, key_path: config.credentials.key_path)
     end
@@ -662,6 +683,8 @@ module Rails
     end
 
     # Eager loads the application code.
+    #
+    #: () -> void
     def eager_load!
       Rails.autoloaders.each(&:eager_load)
     end

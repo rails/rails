@@ -38,6 +38,7 @@ module Rails
       # If you'd like to add `lib` to it, please see `autoload_lib`.
       attr_reader :eager_load_paths
 
+      #: (?Pathname?) -> void
       def initialize(root = nil)
         super()
         @root = root

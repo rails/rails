@@ -1,24 +1,27 @@
 # frozen_string_literal: true
 
 require "cases/helper"
+require "models/aircraft"
 require "models/reply"
 require "models/topic"
 require "models/movie"
 require "models/car"
+require "models/pirate"
+require "models/bird"
 
 module ActiveRecord
   class DupTest < ActiveRecord::TestCase
     fixtures :topics, :cars
 
     def test_dup
-      assert_not_predicate Topic.new.freeze.dup, :frozen?
+      assert_false Topic.new.freeze.dup.frozen?
     end
 
     def test_not_readonly
       topic = Topic.first
 
       duped = topic.dup
-      assert_not duped.readonly?, "should not be readonly"
+      assert_false duped.readonly?, "should not be readonly"
     end
 
     def test_is_readonly
@@ -26,7 +29,7 @@ module ActiveRecord
       topic.readonly!
 
       duped = topic.dup
-      assert_predicate duped, :readonly?, "should be readonly"
+      assert_true duped.readonly?, "should be readonly"
     end
 
     def test_dup_not_persisted
@@ -52,6 +55,26 @@ module ActiveRecord
       assert_not_predicate duped, :destroyed?
     end
 
+    def test_dup_not_marked_for_destruction
+      topic = Topic.first
+      topic.mark_for_destruction
+
+      duped = topic.dup
+      assert_false duped.marked_for_destruction?
+    end
+
+    def test_dup_of_a_record_marked_for_destruction_is_saved_through_autosave
+      pirate = Pirate.create!(catchphrase: "Don' botharrr talkin' like one, savvy?")
+      bird = pirate.birds.create!(name: "Polly")
+      bird.mark_for_destruction
+
+      other_pirate = Pirate.new(catchphrase: "Arr")
+      other_pirate.birds << bird.dup
+      other_pirate.save!
+
+      assert_equal ["Polly"], other_pirate.reload.birds.map(&:name)
+    end
+
     def test_dup_has_no_id
       topic = Topic.first
       duped = topic.dup
@@ -63,6 +86,62 @@ module ActiveRecord
       topic.author_name = "Aaron"
       duped = topic.dup
       assert_equal "Aaron", duped.author_name
+    end
+
+    def test_dup_preserves_came_from_user_state
+      topic = Topic.new(title: "Hello")
+      assert_predicate topic, :title_came_from_user?
+      assert_not_predicate topic, :author_name_came_from_user?
+
+      duped = topic.dup
+      assert_predicate duped, :title_came_from_user?
+      assert_not_predicate duped, :author_name_came_from_user?
+    end
+
+    def test_dup_of_destroyed_record_saves_all_attributes
+      [true, false].each do |partial_inserts|
+        Topic.with(partial_inserts: partial_inserts) do
+          topic = Topic.create!(title: "Hello", author_name: "Aaron")
+          topic.destroy
+
+          duped = topic.dup
+          assert_predicate duped, :title_changed?
+          assert_predicate duped, :author_name_changed?
+          duped.save!
+          duped.reload
+          assert_equal "Hello", duped.title
+          assert_equal "Aaron", duped.author_name
+        end
+      end
+    end
+
+    def test_dup_of_new_record_uses_database_default_for_unassigned_attributes
+      [true, false].each do |partial_inserts|
+        Aircraft.with(partial_inserts: partial_inserts) do
+          duped = Aircraft.new(name: "Boeing").dup
+          duped.save!
+          assert_not_nil duped.reload.manufactured_at
+        end
+      end
+    end
+
+    def test_dup_of_new_record_keeps_explicit_nil_for_default_function_attributes
+      if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.database_version < "8.0"
+        skip "MySQL < 8.0 does not preserve explicit NULL for timestamp defaults"
+      end
+
+      [true, false].each do |partial_inserts|
+        Aircraft.with(partial_inserts: partial_inserts) do
+          duped = Aircraft.new(name: "Boeing", manufactured_at: nil).dup
+          duped.save!
+          assert_nil duped.reload.manufactured_at
+        end
+      end
+    end
+
+    def test_dup_of_new_record_keeps_values_before_type_cast
+      duped = Topic.new(parent_id: "abc").dup
+      assert_equal "abc", duped.parent_id_before_type_cast
     end
 
     def test_dup_with_changes
@@ -156,11 +235,11 @@ module ActiveRecord
 
         duped = topic.dup
         duped.title = nil
-        assert_predicate duped, :invalid?
+        assert_true duped.invalid?
 
         topic.title = nil
         duped.title = "Mathematics"
-        assert_predicate topic, :invalid?
+        assert_true topic.invalid?
         assert_predicate duped, :valid?
       end
     end

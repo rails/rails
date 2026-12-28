@@ -6,6 +6,7 @@ module ActionMailbox
   # that it's both eligible (by virtue of having already been processed) and time to do so (that is,
   # the `InboundEmail` was processed after the `incinerate_after` time).
   class InboundEmail::Incineratable::Incineration
+    #: (ActionMailbox::InboundEmail) -> void
     def initialize(inbound_email)
       @inbound_email = inbound_email
     end

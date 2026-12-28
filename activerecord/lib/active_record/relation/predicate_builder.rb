@@ -155,10 +155,11 @@ module ActiveRecord
             raise ArgumentError, "Expected corresponding value for #{key} to be an Array" unless ids_set.is_a?(Array)
             build_from_hash(key.zip(ids_set).to_h, &block)
           end
-          grouping_queries(queries)
+          grouping_queries(queries, queries.empty? ? Arel::Nodes::Grouping : Arel::Nodes::RowValueIn)
         elsif value.is_a?(Hash) && !table.has_column?(key)
+          value = value.transform_keys { |k| k.is_a?(Array) ? k.map(&:to_s) : k.to_s }
           table.associated_table(key, &block)
-            .predicate_builder.expand_from_hash(value.stringify_keys, &block)
+            .predicate_builder.expand_from_hash(value, &block)
         elsif (associated_reflection = table.associated_with(key))
           # Find the foreign key when using queries such as:
           # Post.where(author: author)
@@ -231,7 +232,7 @@ module ActiveRecord
     private
       attr_reader :table
 
-      def grouping_queries(queries)
+      def grouping_queries(queries, grouping = Arel::Nodes::Grouping)
         if queries.one?
           queries.first
         else
@@ -243,7 +244,7 @@ module ActiveRecord
             end
           }
           queries = Arel::Nodes::Or.new(queries)
-          Arel::Nodes::Grouping.new(queries)
+          grouping.new(queries)
         end
       end
 

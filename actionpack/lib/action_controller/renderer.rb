@@ -26,8 +26,7 @@ module ActionController
     attr_reader :controller
 
     DEFAULTS = {
-      method: "get",
-      input: ""
+      method: "get"
     }.freeze
 
     def self.normalize_env(env) # :nodoc:
@@ -148,11 +147,13 @@ module ActionController
       delegate :normalize_env, to: :class
 
       def env_for_request
-        if @env.key?("HTTP_HOST") || controller._routes.nil?
+        env = if @env.key?("HTTP_HOST") || controller._routes.nil?
           @env.dup
         else
           controller._routes.default_env.merge(@env)
         end
+        env["rack.input"] = @env["rack.input"] || StringIO.new
+        env
       end
   end
 end

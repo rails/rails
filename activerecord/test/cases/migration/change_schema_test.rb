@@ -417,8 +417,8 @@ module ActiveRecord
           t.column :foo, :string
         end
 
-        assert connection.column_exists?(:testings, :foo)
-        assert_not connection.column_exists?(:testings, :bar)
+        assert_true connection.column_exists?(:testings, :foo)
+        assert_false connection.column_exists?(:testings, :bar)
       end
 
       def test_column_exists_with_type
@@ -427,11 +427,11 @@ module ActiveRecord
           t.column :bar, :decimal, precision: 8, scale: 2
         end
 
-        assert connection.column_exists?(:testings, :foo, :string)
-        assert_not connection.column_exists?(:testings, :foo, :integer)
+        assert_true connection.column_exists?(:testings, :foo, :string)
+        assert_false connection.column_exists?(:testings, :foo, :integer)
 
-        assert connection.column_exists?(:testings, :bar, :decimal)
-        assert_not connection.column_exists?(:testings, :bar, :integer)
+        assert_true connection.column_exists?(:testings, :bar, :decimal)
+        assert_false connection.column_exists?(:testings, :bar, :integer)
       end
 
       def test_column_exists_with_definition
@@ -442,14 +442,14 @@ module ActiveRecord
           t.column :taggable_type, :string, default: "Photo"
         end
 
-        assert connection.column_exists?(:testings, :foo, :string, limit: 100)
-        assert_not connection.column_exists?(:testings, :foo, :string, limit: nil)
-        assert connection.column_exists?(:testings, :bar, :decimal, precision: 8, scale: 2)
-        assert_not connection.column_exists?(:testings, :bar, :decimal, precision: nil, scale: nil)
-        assert connection.column_exists?(:testings, :taggable_id, :integer, null: false)
-        assert_not connection.column_exists?(:testings, :taggable_id, :integer, null: true)
-        assert connection.column_exists?(:testings, :taggable_type, :string, default: "Photo")
-        assert_not connection.column_exists?(:testings, :taggable_type, :string, default: nil)
+        assert_true connection.column_exists?(:testings, :foo, :string, limit: 100)
+        assert_false connection.column_exists?(:testings, :foo, :string, limit: nil)
+        assert_true connection.column_exists?(:testings, :bar, :decimal, precision: 8, scale: 2)
+        assert_false connection.column_exists?(:testings, :bar, :decimal, precision: nil, scale: nil)
+        assert_true connection.column_exists?(:testings, :taggable_id, :integer, null: false)
+        assert_false connection.column_exists?(:testings, :taggable_id, :integer, null: true)
+        assert_true connection.column_exists?(:testings, :taggable_type, :string, default: "Photo")
+        assert_false connection.column_exists?(:testings, :taggable_type, :string, default: nil)
       end
 
       def test_column_exists_on_table_with_no_options_parameter_supplied
@@ -457,8 +457,8 @@ module ActiveRecord
           t.string :foo
         end
         connection.change_table :testings do |t|
-          assert t.column_exists?(:foo)
-          assert_not (t.column_exists?(:bar))
+          assert_true t.column_exists?(:foo)
+          assert_false t.column_exists?(:bar)
         end
       end
 
@@ -503,8 +503,8 @@ module ActiveRecord
           end
 
           assert connection.table_exists?(:testings)
-          assert connection.index_exists?(:testings, :foo)
-          assert connection.index_exists?(:testings, :bar)
+          assert_true connection.index_exists?(:testings, :foo)
+          assert_true connection.index_exists?(:testings, :bar)
           assert_equal "This is a table", connection.table_comment(:testings)
           assert_equal "This is a column", connection.columns(:testings).find { |c| c.name == "foo" }.comment
           assert_equal "This is an index", connection.indexes(:testings).find { |i| i.columns == ["foo"] }.comment

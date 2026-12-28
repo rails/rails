@@ -24,6 +24,17 @@
 # Anyone who knows the URL can access the file, even if the rest of your application requires
 # authentication. If your files require access control consider implementing
 # [Authenticated Controllers](https://guides.rubyonrails.org/active_storage_overview.html#authenticated-controllers).
+#
+# Authorization can be added through the `:active_storage_blobs_proxy_controller` load hook:
+#
+# ```
+# ActiveSupport.on_load(:active_storage_blobs_proxy_controller) do
+#   include MyBlobAuthorization
+# end
+# ```
+#
+# WARNING: Responses are publicly cacheable by default. Define a private `publicly_cacheable?` method that
+# returns `false` for the files that caches must not store.
 class ActiveStorage::Blobs::ProxyController < ActiveStorage::BaseController
   include ActiveStorage::SetBlob
   include ActiveStorage::Streaming
@@ -31,9 +42,10 @@ class ActiveStorage::Blobs::ProxyController < ActiveStorage::BaseController
 
   def show
     if request.headers["Range"].present?
+      no_store unless publicly_cacheable?
       send_blob_byte_range_data @blob, request.headers["Range"]
     else
-      http_cache_forever public: true, last_modified: @blob.created_at do
+      cache_blob_forever last_modified: @blob.created_at do
         response.headers["Accept-Ranges"] = "bytes"
         response.headers["Content-Length"] = @blob.byte_size.to_s
 
@@ -42,3 +54,5 @@ class ActiveStorage::Blobs::ProxyController < ActiveStorage::BaseController
     end
   end
 end
+
+ActiveSupport.run_load_hooks :active_storage_blobs_proxy_controller, ActiveStorage::Blobs::ProxyController

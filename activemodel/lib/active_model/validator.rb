@@ -117,11 +117,15 @@ module ActiveModel
     # PresenceValidator.kind   # => :presence
     # AcceptanceValidator.kind # => :acceptance
     # ```
+    #
+    #: () -> Symbol?
     def self.kind
       @kind ||= name.split("::").last.underscore.chomp("_validator").to_sym unless anonymous?
     end
 
     # Accepts options that will be made available through the `options` reader.
+    #
+    #: (?Hash[Symbol, top]) -> void
     def initialize(options = {})
       @options = options.except(:class).freeze
     end
@@ -132,6 +136,8 @@ module ActiveModel
     # PresenceValidator.new(attributes: [:username]).kind # => :presence
     # AcceptanceValidator.new(attributes: [:terms]).kind  # => :acceptance
     # ```
+    #
+    #: () -> Symbol?
     def kind
       self.class.kind
     end
@@ -157,6 +163,8 @@ module ActiveModel
     # Returns a new validator instance. All options will be available via the
     # `options` reader, however the `:attributes` option will be removed
     # and instead be made available through the `attributes` reader.
+    #
+    #: (Hash[Symbol, top]) -> void
     def initialize(options)
       @attributes = Array(options.delete(:attributes))
       raise ArgumentError, ":attributes cannot be blank" if @attributes.empty?
@@ -185,6 +193,8 @@ module ActiveModel
     # Hook method that gets called by the initializer allowing verification
     # that the arguments supplied are valid. You could for example raise an
     # `ArgumentError` when invalid options are supplied.
+    #
+    #: () -> void
     def check_validity!
     end
 

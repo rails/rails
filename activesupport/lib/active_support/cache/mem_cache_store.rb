@@ -36,8 +36,24 @@ module ActiveSupport
       OVERRIDDEN_OPTIONS = UNIVERSAL_OPTIONS
 
       # Advertise cache versioning support.
+      #
+      #: () -> bool
       def self.supports_cache_versioning?
         true
+      end
+
+      if Dalli::Client.instance_method(:with).arity != 0 && Dalli::Client.method_defined?(:with_deadline) # Dalli >= 5.4
+        Client = Dalli::Client # :nodoc:
+      else
+        class Client < Dalli::Client # :nodoc:
+          def with(...)
+            yield self
+          end
+
+          def with_deadline(...)
+            yield self
+          end
+        end
       end
 
       prepend Strategy::LocalCache
@@ -60,9 +76,9 @@ module ActiveSupport
         pool_options = retrieve_pool_options(options)
 
         if pool_options
-          ConnectionPool.new(**pool_options) { Dalli::Client.new(addresses, options.merge(threadsafe: false)) }
+          ConnectionPool.new(**pool_options) { Client.new(addresses, options.merge(threadsafe: false)) }
         else
-          Dalli::Client.new(addresses, options)
+          Client.new(addresses, options)
         end
       end
 
@@ -96,6 +112,8 @@ module ActiveSupport
         # Set the default serializer for Dalli to prevent warning about
         # inheriting the default serializer.
         @mem_cache_options[:serializer] = Marshal
+        pool_options = self.class.send(:retrieve_pool_options, @mem_cache_options.dup)
+        @checkout_timeout = pool_options && pool_options[:timeout]
         @data = self.class.build_mem_cache(*(addresses + [@mem_cache_options]))
       end
 
@@ -149,7 +167,7 @@ module ActiveSupport
 
         instrument(:increment, key, amount: amount) do
           rescue_error_with nil do
-            @data.with { |c| c.incr(key, amount, options[:expires_in], amount) }
+            with_connection { |c| c.incr(key, amount, options[:expires_in], amount) }
           end
         end
       end
@@ -186,7 +204,43 @@ module ActiveSupport
 
         instrument(:decrement, key, amount: amount) do
           rescue_error_with nil do
-            @data.with { |c| c.decr(key, amount, options[:expires_in], 0) }
+            with_connection { |c| c.decr(key, amount, options[:expires_in], 0) }
+          end
+        end
+      end
+
+      if Client.method_defined?(:incr_multi) # Dalli >= 5.6.0
+        # Increments multiple counters using Dalli's `incr_multi`, in one round
+        # trip per memcached server. Returns a hash of names to the updated
+        # values, like #increment.
+        #
+        # ```
+        # cache.increment_multi("foo" => 1, "bar" => 10) # => { "foo" => 1, "bar" => 10 }
+        # ```
+        def increment_multi(amounts, options = nil)
+          instrument_counters(:increment_multi, amounts, options) do |keys, options|
+            counters = keys.zip(amounts.values).to_h
+            # Passing the amounts as the defaults creates a missing counter at its amount.
+            counts = rescue_error_with({}) do
+              with_connection { |c| c.incr_multi(counters, options[:expires_in], counters) }
+            end
+            amounts.keys.zip(keys).to_h { |name, key| [name, counts[key]] }
+          end
+        end
+
+        # Decrements multiple counters using Dalli's `decr_multi`, in one round
+        # trip per memcached server. Returns a hash of names to the updated
+        # values, like #decrement.
+        #
+        # ```
+        # cache.decrement_multi("foo" => 1, "bar" => 10) # => { "foo" => 0, "bar" => 0 }
+        # ```
+        def decrement_multi(amounts, options = nil)
+          instrument_counters(:decrement_multi, amounts, options) do |keys, options|
+            counts = rescue_error_with({}) do
+              with_connection { |c| c.decr_multi(keys.zip(amounts.values).to_h, options[:expires_in], 0) }
+            end
+            amounts.keys.zip(keys).to_h { |name, key| [name, counts[key]] }
           end
         end
       end
@@ -194,15 +248,35 @@ module ActiveSupport
       # Clear the entire cache on all memcached servers. This method should
       # be used with care when shared cache is being used.
       def clear(options = nil)
-        rescue_error_with(nil) { @data.with { |c| c.flush_all } }
+        rescue_error_with(nil) { with_connection { |c| c.flush_all } }
       end
 
       # Get the statistics from the memcached servers.
+      #
+      #: () -> Hash[String, Hash[String, String]?]
       def stats
-        @data.with { |c| c.stats }
+        with_connection { |c| c.stats }
       end
 
       private
+        def with_connection(&block)
+          deadline = ActiveSupport.deadline
+          if @checkout_timeout
+            @data.with(timeout: deadline.clamp(@checkout_timeout)) do |c|
+              c.with_deadline(deadline.remaining, &block)
+            end
+          else
+            @data.with do |c|
+              c.with_deadline(deadline.remaining, &block)
+            end
+          end
+        rescue ConnectionPool::TimeoutError, Dalli::DalliError => error
+          if deadline.exceeded? || (defined?(Dalli::DeadlineExceededError) && error.is_a?(Dalli::DeadlineExceededError))
+            raise Deadline::Exceeded, error.message
+          end
+          raise
+        end
+
         # Read an entry from the cache.
         def read_entry(key, **options)
           deserialize_entry(read_serialized_entry(key, **options), **options)
@@ -210,7 +284,7 @@ module ActiveSupport
 
         def read_serialized_entry(key, **options)
           rescue_error_with(nil) do
-            @data.with { |c| c.get(key, options) }
+            with_connection { |c| c.get(key, options) }
           end
         end
 
@@ -223,20 +297,26 @@ module ActiveSupport
           method = options[:unless_exist] ? :add : :set
           expires_in, dalli_options = dalli_write_options(options)
           rescue_error_with nil do
-            @data.with { |c| !!c.send(method, key, payload, expires_in, **dalli_options) }
+            with_connection { |c| !!c.send(method, key, payload, expires_in, **dalli_options) }
           end
         end
 
-        if Dalli::Client.method_defined?(:set_multi)
+        if Client.method_defined?(:set_multi)
           def write_multi_entries(entries, **options)
             return if entries.empty?
             # Dalli has no multi counterpart to add.
             return super if options[:unless_exist]
 
-            entries = entries.transform_values { |entry| serialize_entry(entry, **options) }
+            payloads = entries.transform_values { |entry| serialize_entry(entry, **options) }
+            write_multi_serialized_entries(payloads, **options)
+          end
+
+          def write_multi_serialized_entries(payloads, **options)
             expires_in, dalli_options = dalli_write_options(options)
             rescue_error_with(nil) do
-              @data.with { |c| c.set_multi(entries, expires_in, dalli_options) }
+              # set_multi raises on failure, its return value carries no information.
+              with_connection { |c| c.set_multi(payloads, expires_in, dalli_options) }
+              true
             end
           end
         end
@@ -254,30 +334,29 @@ module ActiveSupport
         # Reads multiple entries from the cache implementation.
         def read_multi_entries(names, **options)
           keys_to_names = names.index_by { |name| normalize_key(name, options) }
+          payloads = read_multi_serialized_entries(keys_to_names.keys, **options)
 
-          rescue_error_with({}) do
-            raw_values = @data.with { |c| c.get_multi(keys_to_names.keys) }
+          keys_to_names.each_with_object({}) do |(key, name), values|
+            entry = deserialize_entry(payloads[key], raw: options[:raw])
 
-            values = {}
-
-            raw_values.each do |key, value|
-              entry = deserialize_entry(value, raw: options[:raw])
-
-              unless entry.nil? || entry.expired? || entry.mismatched?(normalize_version(keys_to_names[key], options))
-                begin
-                  values[keys_to_names[key]] = entry.value
-                rescue DeserializationError
-                end
+            unless entry.nil? || entry.expired? || entry.mismatched?(normalize_version(name, options))
+              begin
+                values[name] = entry.value
+              rescue DeserializationError
               end
             end
+          end
+        end
 
-            values
+        def read_multi_serialized_entries(keys, **options)
+          rescue_error_with({}) do
+            with_connection { |c| c.get_multi(keys) }
           end
         end
 
         # Delete an entry from the cache.
         def delete_entry(key, **options)
-          rescue_error_with(false) { @data.with { |c| c.delete(key) } }
+          rescue_error_with(false) { with_connection { |c| c.delete(key) } }
         end
 
         # Dalli's delete_multi doesn't return the deleted count before version 5.0.6.
@@ -286,7 +365,7 @@ module ActiveSupport
             return 0 if entries.empty?
 
             rescue_error_with(0) do
-              @data.with { |c| c.delete_multi(entries) }
+              with_connection { |c| c.delete_multi(entries) }
             end
           end
         end

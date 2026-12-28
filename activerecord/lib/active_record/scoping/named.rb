@@ -27,7 +27,7 @@ module ActiveRecord
             all_queries = nil
           else
             ActiveRecord.deprecator.warn(
-              "The `all_queries` keyword argument to `ActiveRecord::Base.all` is deprecated and will be removed in Rails 9.0."
+              "The `all_queries` keyword argument to `ActiveRecord::Base.all` is deprecated and will be removed in Rails 8.3."
             )
           end
 

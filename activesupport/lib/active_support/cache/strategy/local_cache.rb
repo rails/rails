@@ -35,6 +35,7 @@ module ActiveSupport
         # Simple memory backed cache. This cache is not thread safe and is intended only
         # for serving as a temporary memory cache for a single thread.
         class LocalStore
+          #: () -> void
           def initialize
             @data = {}
           end
@@ -76,71 +77,79 @@ module ActiveSupport
         end
 
         # Set a new local cache.
+        #
+        #: () -> void
         def new_local_cache
           LocalCacheRegistry.set_cache_for(local_cache_key, LocalStore.new)
         end
 
         # Unset the current local cache.
+        #
+        #: () -> void
         def unset_local_cache
           LocalCacheRegistry.set_cache_for(local_cache_key, nil)
         end
 
         # The current local cache.
+        #
+        #: () -> ActiveSupport::Cache::Strategy::LocalCache::LocalStore?
         def local_cache
           LocalCacheRegistry.cache_for(local_cache_key)
         end
 
         # Middleware class can be inserted as a Rack handler to be local cache for the
         # duration of request.
+        #
+        #: () -> ActiveSupport::Cache::Strategy::LocalCache::Middleware
         def middleware
           @middleware ||= Middleware.new("ActiveSupport::Cache::Strategy::LocalCache", self)
         end
 
         def clear(options = nil) # :nodoc:
-          return super unless cache = local_cache
-          cache.clear(options)
+          local_cache&.clear(options)
           super
         end
 
         def cleanup(options = nil) # :nodoc:
-          return super unless cache = local_cache
-          cache.clear(options)
+          local_cache&.clear(options)
           super
         end
 
         def delete_matched(matcher, options = nil) # :nodoc:
-          return super unless cache = local_cache
-          cache.clear(options)
+          local_cache&.clear(options)
           super
         end
 
         def increment(name, amount = 1, **options) # :nodoc:
-          return super unless local_cache
           value = super
-          write_cache_value(name, value, raw: true, **options)
+          if local_cache
+            write_cache_value(name, value, raw: true, **options)
+          end
           value
         end
 
         def decrement(name, amount = 1, **options) # :nodoc:
-          return super unless local_cache
           value = super
-          write_cache_value(name, value, raw: true, **options)
+          if local_cache
+            write_cache_value(name, value, raw: true, **options)
+          end
           value
         end
 
-        def fetch_multi(*names, &block) # :nodoc:
-          return super if local_cache.nil? || names.empty?
-
-          options = names.extract_options!
-          options = merged_options(options)
-
-          results = options[:force] ? {} : read_multi_entries_from_local_cache(names, options)
-
-          if results.size < names.size
-            results.merge!(super(*(names - results.keys), options, &block))
+        def increment_multi(amounts, options = nil) # :nodoc:
+          values = super
+          if local_cache
+            write_cache_values(values, options)
           end
+          values
+        end
 
-          results.slice(*names)
+        def decrement_multi(amounts, options = nil) # :nodoc:
+          values = super
+          if local_cache
+            write_cache_values(values, options)
+          end
+          values
         end
 
         private
@@ -166,39 +175,22 @@ module ActiveSupport
             end
           end
 
-          def read_multi_entries_from_local_cache(names, options)
-            keys_to_names = names.index_by { |name| normalize_key(name, options) }
+          # Like +read_serialized_entry+, records misses so they aren't requested again.
+          def read_multi_serialized_entries(keys, **options)
+            cache = local_cache
+            return super unless cache
 
-            local_entries = local_cache.read_multi_entries(keys_to_names.keys)
-
-            local_entries.each_with_object({}) do |(key, value), result|
-              # If we recorded a miss in the local cache, the caller will forward
-              # that key to the real store, and the entry will be replaced
-              next if value.nil?
-
-              entry = deserialize_entry(value, **options)
-
-              normalized_key = keys_to_names[key]
-              if entry.nil?
-                result[normalized_key] = nil
-              elsif entry.expired? || entry.mismatched?(normalize_version(normalized_key, options))
-                local_cache.delete_entry(key)
-              else
-                result[normalized_key] = entry.value
+            payloads = cache.read_multi_entries(keys)
+            missing = keys - payloads.keys
+            unless missing.empty?
+              fetched = super(missing, **options)
+              missing.each do |key|
+                payloads[key] = fetched[key]
+                cache.write_entry(key, fetched[key])
               end
             end
-          end
-
-          def read_multi_entries(names, **options)
-            return super unless local_cache
-
-            results = read_multi_entries_from_local_cache(names, options)
-
-            if results.size < names.size
-              results.merge!(super(names - results.keys, **options))
-            end
-
-            results.slice(*names)
+            payloads.compact!
+            payloads
           end
 
           def write_serialized_entry(key, payload, **)
@@ -206,6 +198,18 @@ module ActiveSupport
               local_cache.write_entry(key, payload) if local_cache
             else
               local_cache.delete_entry(key) if local_cache
+            end
+            return_value
+          end
+
+          def write_multi_serialized_entries(payloads, **)
+            return_value = super
+            if cache = local_cache
+              if return_value
+                payloads.each { |key, payload| cache.write_entry(key, payload) }
+              else
+                payloads.each_key { |key| cache.delete_entry(key) }
+              end
             end
             return_value
           end
@@ -219,7 +223,7 @@ module ActiveSupport
           end
 
           def delete_entry(key, **)
-            local_cache.delete_entry(key) if local_cache
+            local_cache&.delete_entry(key)
             super
           end
 
@@ -239,6 +243,11 @@ module ActiveSupport
             else
               cache.delete_entry(name)
             end
+          end
+
+          def write_cache_values(values, options)
+            options = merged_options(options).merge(raw: true)
+            values.each { |name, value| write_cache_value(name, value, **options) }
           end
 
           def use_temporary_local_cache(temporary_cache)

@@ -30,12 +30,15 @@ module ActiveJob
         delegate :serialize?, :serialize, :deserialize, to: :instance
       end
 
+      #: () -> void
       def initialize
         super
         @template = { Serializers::OBJECT_SERIALIZER_KEY => self.class.name }.freeze
       end
 
       # Determines if an argument should be serialized by a serializer.
+      #
+      #: (top) -> bool
       def serialize?(argument)
         argument.is_a?(klass)
       end

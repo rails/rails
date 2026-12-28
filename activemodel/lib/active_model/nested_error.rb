@@ -4,6 +4,7 @@ require "active_model/error"
 
 module ActiveModel
   class NestedError < Error
+    #: (top, ActiveModel::Error, ?Hash[Symbol, top]) -> void
     def initialize(base, inner_error, override_options = {})
       @base = base
       @inner_error = inner_error

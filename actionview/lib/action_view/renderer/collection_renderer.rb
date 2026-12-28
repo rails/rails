@@ -10,17 +10,22 @@ module ActionView
     # The current iteration of the partial.
     attr_reader :index
 
+    #: (Integer?) -> void
     def initialize(size)
       @size  = size
       @index = 0
     end
 
     # Check if this is the first iteration of the partial.
+    #
+    #: () -> bool
     def first?
       index == 0
     end
 
     # Check if this is the last iteration of the partial.
+    #
+    #: () -> bool
     def last?
       index == size - 1
     end

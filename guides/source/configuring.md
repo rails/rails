@@ -69,8 +69,13 @@ Below are the default values associated with each target version. In cases of co
 - [`config.action_view.erb_implementation`](#config-action-view-erb-implementation): `:herb`
 - [`config.active_job.enqueue_after_transaction_commit`](#config-active-job-enqueue-after-transaction-commit): `true`
 - [`config.active_record.association_scope_keeps_owner_conditions`](#config-active-record-association-scope-keeps-owner-conditions): `true`
+- [`config.active_record.association_scope_keeps_source_type_condition`](#config-active-record-association-scope-keeps-source-type-condition): `true`
+- [`config.active_record.association_scope_keeps_sti_type_condition`](#config-active-record-association-scope-keeps-sti-type-condition): `true`
+- [`config.active_record.enum_array_uses_column_type`](#config-active-record-enum-array-uses-column-type): `true`
 - [`config.active_record.postgresql_adapter_decode_bytea`](#config-active-record-postgresql-adapter-decode-bytea): `true`
 - [`config.active_record.postgresql_adapter_decode_money`](#config-active-record-postgresql-adapter-decode-money): `true`
+- [`config.active_record.postgresql_adapter_unqualified_extension_names`](#config-active-record-postgresql-adapter-unqualified-extension-names): `true`
+- [`config.active_record.where_association_uses_subquery`](#config-active-record-where-association-uses-subquery): `true`
 - [`config.active_storage.analyze`](#config-active-storage-analyze): `:immediately`
 - [`config.active_storage.s3_public_uploads_via_acl`](#config-active-storage-s3-public-uploads-via-acl): `false`
 - [`config.active_support.message_serializer`](#config-active-support-message-serializer): `:json`
@@ -81,7 +86,6 @@ Below are the default values associated with each target version. In cases of co
 - [`config.action_controller.escape_json_responses`](#config-action-controller-escape-json-responses): `false`
 - [`config.action_view.remove_hidden_field_autocomplete`](#config-action-view-remove-hidden-field-autocomplete): `true`
 - [`config.action_view.render_tracker`](#config-action-view-render-tracker): `:ruby`
-- [`config.active_record.raise_on_missing_required_finder_order_columns`](#config-active-record-raise-on-missing-required-finder-order-columns): `true`
 - [`config.active_support.escape_js_separators_in_json`](#config-active-support-escape-js-separators-in-json): `false`
 - [`config.yjit`](#config-yjit): `!Rails.env.local?`
 
@@ -273,7 +277,7 @@ Accepts an array of paths from which Rails will autoload constants that won't be
 
 #### `config.autoload_paths`
 
-Accepts an array of paths from which Rails will autoload constants. Default is an empty array. Since [Rails 6](upgrading_ruby_on_rails.html#autoloading), it is not recommended to adjust this. See [Autoloading and Reloading Constants](autoloading_and_reloading_constants.html#config-autoload-paths).
+Accepts an array of paths from which Rails will autoload constants. Default is an empty array. Since [Rails 6](upgrading_ruby_on_rails.html#autoloading), it is not recommended to adjust this. See [Autoloading and Reloading Constants](autoloading_and_reloading_constants.html#adding-autoload-paths).
 
 #### `config.beginning_of_week`
 
@@ -322,6 +326,10 @@ See [Adding a Nonce](security.html#adding-a-nonce) in the Security Guide
 See [Adding a Nonce](security.html#adding-a-nonce) in the Security Guide
 
 #### `config.content_security_policy_report_only`
+
+Set to `true` to send the `content_security_policy` as
+`Content-Security-Policy-Report-Only` instead of enforcing it, or pass a block to
+define a separate policy that is reported alongside the enforced one.
 
 See the [Security guide](security.html#adding-a-csp-to-legacy-content) for more
 information.
@@ -879,7 +887,7 @@ Makes a unique X-Request-Id header available to the response and enables the `Ac
 
 Checks for IP spoofing attacks and gets valid `client_ip` from request headers. Configurable with the `config.action_dispatch.ip_spoofing_check`, and `config.action_dispatch.trusted_proxies` options.
 
-The client address is read from the RFC 7239 `Forwarded` header, the `X-Forwarded-For` header, or the `Client-Ip` header. Make sure your proxies strip or overwrite any of these headers they do not manage themselves. When `ip_spoofing_check` is enabled (the default), requests carrying conflicting client addresses in these headers raise `ActionDispatch::RemoteIp::IpSpoofAttackError`.
+The client address is read from the RFC 7239 `Forwarded` header, the `X-Forwarded-For` header, or the `Client-Ip` header. Make sure your proxies strip or overwrite any of these headers they do not manage themselves. When `ip_spoofing_check` is enabled (the default), requests carrying conflicting client addresses in these headers raise `ActionDispatch::RemoteIp::IpSpoofAttackError`, which is rendered as `400 Bad Request`.
 
 #### `Rack::Sendfile`
 
@@ -1363,6 +1371,12 @@ The options are `:schema_search_path` (the default) which dumps any schemas list
 `:all` which always dumps all schemas regardless of the `schema_search_path`,
 or a string of comma separated schemas.
 
+PostgreSQL extensions are database-level objects rather than schema objects, so
+`enable_extension` statements are dumped regardless of this setting. So is
+`create_schema "name", if_not_exists: true` for a schema that one of them names
+with `schema:`, other than `public` and system schemas. See
+[Extensions](active_record_postgresql.html#extensions) in the PostgreSQL guide.
+
 #### `config.active_record.before_committed_on_all_records`
 
 Enable before_committed! callbacks on all enrolled records in a transaction.
@@ -1524,7 +1538,7 @@ database.
 | (original)            | `false`              |
 | 7.1                   | `true`               |
 
-Note: This configuration has been deprecated in Rails 8.2 and will be removed in 9.0.
+Note: This configuration has been deprecated in Rails 8.2 and will be removed in Rails 8.3.
 
 #### `config.active_record.run_commit_callbacks_on_first_saved_instances_in_transaction`
 
@@ -1716,6 +1730,25 @@ The default value depends on the `config.load_defaults` target version:
 | (original)            | `false`              |
 | 8.2                   | `true`               |
 
+#### `config.active_record.postgresql_adapter_unqualified_extension_names`
+
+Specifies whether `PostgreSQLAdapter#extensions` returns extension names only.
+When `false`, it can return a schema-qualified name, such as
+`"heroku_ext.pgcrypto"`.
+
+```ruby
+ActiveRecord::Base.lease_connection.extensions
+# => ["pgcrypto", "plpgsql"]            when true
+# => ["heroku_ext.pgcrypto", "plpgsql"] when false
+```
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
 #### `config.active_record.association_scope_keeps_owner_conditions`
 
 Specifies whether an association always applies the conditions tying the
@@ -1736,6 +1769,95 @@ car.all_bulbs
 
 When `false`, the scope removes or replaces them as before, and a deprecation
 warning is shown.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+#### `config.active_record.association_scope_keeps_source_type_condition`
+
+Specifies whether a `has_many :through` association always applies the
+condition on the type of its polymorphic source that `source_type:` adds.
+When `true`, it is kept even when the association scope removes or replaces
+it, e.g. with `unscope` or `rewhere`, when loading the association, the same
+as preloading, joining and eager loading it. Narrowing it to, or widening it
+over, types whose records are in the same table, e.g.
+`rewhere(taggable_type: ["Post", "NamedPost"])`, is still allowed.
+
+```ruby
+class Tag < ActiveRecord::Base
+  has_many :taggings
+  has_many :posts, -> { unscope(where: "taggings.taggable_type") },
+    through: :taggings, source: :taggable, source_type: "Post"
+end
+
+tag.posts
+# true:  SELECT "posts".* FROM "posts" INNER JOIN "taggings" ON "posts"."id" = "taggings"."taggable_id" WHERE "taggings"."tag_id" = ? AND "taggings"."taggable_type" = 'Post'
+# false: SELECT "posts".* FROM "posts" INNER JOIN "taggings" ON "posts"."id" = "taggings"."taggable_id" WHERE "taggings"."tag_id" = ?
+```
+
+When `false`, the association scope can remove it as before, and a
+deprecation warning is shown. To load records of other types, declare one
+association per `source_type:`.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+#### `config.active_record.association_scope_keeps_sti_type_condition`
+
+Specifies whether an association always applies the STI type conditions of
+the classes it loads and loads through. When `true`, they are kept even when
+the association scope removes them, e.g. with `unscope(where: :type)` or
+`rewhere`, when loading the association and preloading it, the same as
+joining and eager loading it. Narrowing them to some of the class's own
+subclasses, e.g. `rewhere(type: "SubClass")`, is still allowed.
+
+```ruby
+class Post < ActiveRecord::Base
+  has_many :all_comments, -> { unscope(where: :type) }, class_name: "SpecialComment"
+end
+
+post.all_comments
+# true:  SELECT "comments".* FROM "comments" WHERE "comments"."post_id" = ? AND "comments"."type" = 'SpecialComment'
+# false: SELECT "comments".* FROM "comments" WHERE "comments"."post_id" = ?
+```
+
+When `false`, the association scope can remove them as before, and a
+deprecation warning is shown. To load records of other classes, use the base
+class, e.g. `class_name: "Comment"`.
+
+The default value depends on the `config.load_defaults` target version:
+
+| Starting with version | The default value is |
+| --------------------- | -------------------- |
+| (original)            | `false`              |
+| 8.2                   | `true`               |
+
+#### `config.active_record.enum_array_uses_column_type`
+
+Specifies whether an enum declared with an Array stores the names of its
+values on a string, text or database enum column, instead of their positions.
+Other columns, like integer ones, store the positions either way.
+
+```ruby
+class Book < ActiveRecord::Base
+  enum :cover, [:hard, :soft] # `cover` is a string column
+end
+
+Book.create!(cover: :soft)
+# true:  INSERT INTO "books" ("cover") VALUES ('soft')
+# false: INSERT INTO "books" ("cover") VALUES ('1')
+```
+
+When `false`, a deprecation warning is shown for each such enum. Existing rows
+store the positions, so update them before enabling it.
 
 The default value depends on the `config.load_defaults` target version:
 
@@ -1870,15 +1992,27 @@ warning, or neither.
 #### `config.active_record.database_cli`
 
 Controls which CLI tool will be used for accessing the database when running `bin/rails dbconsole`. By default
-the standard tool for the database will be used (e.g. `psql` for PostgreSQL and `mysql` for MySQL). The option
-takes a hash which specifies the tool per-database system, and an array can be used where fallback options are
-required:
+the standard tool for the database will be used: `psql` for PostgreSQL, `sqlite3` for SQLite, and, for MySQL and
+MariaDB, `mariadb` when it is on the `PATH` and `mysql` otherwise. The option takes a hash which specifies the tool
+per-database system, and an array can be used where fallback options are required. The hash replaces the default,
+so it should list every database system the application uses:
 
 ```ruby
 # config/application.rb
 
-config.active_record.database_cli = { postgresql: "pgcli", mysql: %w[ mycli mysql ] }
+config.active_record.database_cli = { postgresql: "pgcli", mysql: %w[ mycli mysql ], sqlite: "sqlite3" }
 ```
+
+On a machine that has both MariaDB's `mariadb` and MySQL's `mysql`, `bin/rails dbconsole` runs `mariadb`, which
+takes some options from `config/database.yml` differently:
+
+* With `sslca` or `sslcapath` (`ssl_ca` or `ssl_capath` for Trilogy) set and no `ssl_mode`, `mysql` refuses a server
+  that offers no TLS, and `mariadb` 10.6 and 10.11 connect to it in plaintext.
+* With `port` set and no `socket`, and `host` set to `localhost` or not set, `mysql` connects through the Unix socket,
+  and `mariadb` connects to that port over TCP.
+
+To run `mysql` first, set `mysql: %w[ mysql mariadb ]`. The structure dump and load choose their client with
+[`ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client`](#activerecord-tasks-databasetasks-mysql-structure-client).
 
 #### `config.active_record.use_legacy_signed_id_verifier`
 
@@ -1913,15 +2047,42 @@ up performance but adds a risk of data loss if the database crashes. It is
 highly recommended that you do not enable this in a production environment.
 Defaults to `false` in all environments.
 
-To enable this for tests:
+This setting is deprecated and will be removed in Rails 8.3. Setting it emits a
+deprecation warning, whatever the value.
+
+To create unlogged tables, pass `unlogged: true` to `create_table` instead:
 
 ```ruby
-# config/environments/test.rb
-
-ActiveSupport.on_load(:active_record_postgresqladapter) do
-  self.create_unlogged_tables = true
+create_table :import_rows, unlogged: true do |t|
+  t.jsonb :payload
 end
 ```
+
+If you set it to `true` only to make tests faster, you can set
+`synchronous_commit` to `off` in the `test` environment of `config/database.yml`.
+Set it only on PostgreSQL databases:
+
+```yaml
+# config/database.yml
+
+test:
+  <<: *default
+  database: my_app_test
+  variables:
+    synchronous_commit: "off"
+```
+
+Use this only for the test database. With `synchronous_commit` set to `off`,
+transactions that were reported as committed can be lost if the database server
+crashes. Never set it in production or in any environment whose data you need
+to keep.
+
+Tables already created as unlogged stay unlogged after you stop setting
+`create_unlogged_tables`. Recreate the test databases, including those for
+parallel testing such as `my_app_test_0`, which `bin/rails db:test:prepare`
+doesn't recreate. Recreate them before running migrations or dumping the schema
+in the test environment. Otherwise `unlogged: true` is written to
+`db/schema.rb` for those tables.
 
 #### `ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.datetime_type`
 
@@ -1957,6 +2118,25 @@ Allows setting a different regular expression that will be used to decide
 whether a foreign key's name should be dumped to db/schema.rb or not. By
 default, foreign key names starting with `fk_rails_` are not exported to the
 database schema dump. Defaults to `/^fk_rails_[0-9a-f]{10}$/`.
+
+#### `ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client`
+
+Controls which command-line client `bin/rails db:schema:dump` and
+`bin/rails db:schema:load` run for a MySQL or MariaDB database when the schema
+format is `:sql`. By default the dump runs `mariadb-dump` when it is on the
+`PATH` and `mysqldump` otherwise, and the load runs `mariadb` when it is on the
+`PATH` and `mysql` otherwise. Set it to `:mysql` to always run `mysqldump` and
+`mysql`, or to `:mariadb` to always run `mariadb-dump` and `mariadb`:
+
+```ruby
+ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client = :mysql
+```
+
+The setting chooses the command names. On a machine where `mysqldump` and
+`mysql` are links to MariaDB's clients, `:mysql` runs MariaDB's clients.
+
+It does not affect `bin/rails dbconsole`, which uses
+[`config.active_record.database_cli`](#config-active-record-database-cli).
 
 #### `config.active_record.encryption.support_unencrypted_data`
 
@@ -2068,18 +2248,61 @@ always have a clean stack trace.
 
 Clean backtraces are computed using the Active Record backtrace cleaner.
 
-#### `config.active_record.raise_on_missing_required_finder_order_columns`
+#### `config.active_record.where_association_uses_subquery`
 
-Raises an error when order dependent finder methods (e.g. `#first`, `#second`) are called without `order` values
-on the relation, and the model does not have any order columns (`implicit_order_column`, `query_constraints`, or
-`primary_key`) to fall back on.
+Matches the association in `where.associated` and `where.missing` with a subquery, rather than by joining it.
+
+A join returns one row per associated record, so `where.associated` returned a record once per associated
+record it has, and `where.missing` matched a record as soon as one of its rows had no match, rather than
+none of them.
+
+```ruby
+Post.where.associated(:comments).pluck(:id)
+# false: [1, 1, 1, 2]
+# true:  [1, 2]
+```
+
+The associated table is not joined with this enabled, so conditions on it go in a block, which narrows
+the subquery:
+
+```ruby
+Post.where.associated(:comments) { where(approved: true) }
+```
+
+The block is evaluated on a relation of the associated model, so a scope of its own can be called in it.
+It matches the association with the subquery whether this is enabled or not, since a condition it holds
+cannot be expressed as a join.
 
 The default value depends on the `config.load_defaults` target version:
 
 | Starting with version | The default value is |
 | --------------------- | -------------------- |
 | (original)            | `false`              |
-| 8.1                   | `true`               |
+| 8.2                   | `true`               |
+
+#### `config.active_record.limits_per_record_by_default`
+
+Applies a `limit` or `offset` in an association's scope to each record's own associated records, rather
+than to the one query that loads them for many records at once.
+
+```ruby
+class Author < ApplicationRecord
+  has_many :top_posts, -> { order(score: :desc).limit(3) }, class_name: "Post"
+end
+
+Author.preload(:top_posts)
+# false: three posts in all, which the first authors get
+# true:  three posts for each author
+```
+
+An association leaves it off with `limits_per_record: false`, and takes it without this enabled with
+`limits_per_record: true`. The attribute is read off the model that declares the association, so a
+model can take it for its own associations alone. Where the limit cannot be applied per record, it goes
+on covering the query as a whole, and the log says so. See
+[the association basics guide](association_basics.html#limits-per-record) for what that takes and where
+it does not reach.
+
+The default value is `false`, and `config.load_defaults` does not change it.
 
 #### `config.active_record.shuffle_unordered_selects`
 
@@ -2269,39 +2492,20 @@ Raises an `AbstractController::ActionNotFound` when the action specified in call
 | 7.1                   | `true` (development and test), `false` (other envs)|
 
 
-#### `config.action_controller.raise_on_open_redirects`
-
-Protect an application from unintentionally redirecting to an external host
-(also known as an "open redirect") by making external redirects opt-in.
-
-When this configuration is set to `true`, an
-`ActionController::Redirecting::UnsafeRedirectError` will be raised when a URL
-with an external host is passed to [redirect_to][]. If an open redirect should
-be allowed, then `allow_other_host: true` can be added to the call to
-`redirect_to`.
-
-| Starting with version | The default value is |
-| --------------------- | -------------------- |
-| (original)            | `false`              |
-
-[redirect_to]: https://api.rubyonrails.org/classes/ActionController/Redirecting.html#method-i-redirect_to
-
 #### `config.action_controller.action_on_open_redirect`
 
-Controls how Rails handles open redirect attempts (redirects to external hosts).
-
-**Note:** This configuration replaces the deprecated [`config.action_controller.raise_on_open_redirects`](#config-action-controller-raise-on-open-redirects)
-option, which will be removed in a future Rails version. The new configuration provides more
-flexible control over open redirect protection.
+Controls how Rails handles open redirect attempts (redirects to external hosts)
+when calling [redirect_to][].
 
 When set to `:log`, Rails will log a warning when an open redirect is detected.
 When set to `:notify`, Rails will publish an `open_redirect.action_controller`
 notification event. When set to `:raise`, Rails will raise an
 `ActionController::Redirecting::UnsafeRedirectError`.
 
-If `raise_on_open_redirects` is set to `true`, it will take precedence
-over this configuration for backward compatibility, effectively forcing `:raise`
-behavior.
+To explicitly allow a redirect to a trusted external host, pass
+`allow_other_host: true` to `redirect_to`.
+
+[redirect_to]: https://api.rubyonrails.org/classes/ActionController/Redirecting.html#method-i-redirect_to
 
 The default value depends on the `config.load_defaults` target version:
 
@@ -2372,13 +2576,11 @@ the top level, or on individual controllers.
 
 #### `config.action_controller.escape_json_responses`
 
-Configures the JSON renderer to escape HTML entities and Unicode characters that are invalid in JavaScript.
+This configuration has no effect: the JSON renderer no longer escapes HTML entities and Unicode characters that are
+invalid in JavaScript. Setting it to `true` is deprecated and the configuration will be removed in Rails 8.3.
 
-This is useful if you relied on the JSON response having those characters escaped to embed the JSON document in
-\<script> tags in HTML.
-
-This is mainly for compatibility when upgrading Rails applications, otherwise you can use the `:escape` option for
-`render json:` in specific controller actions.
+If you relied on the JSON response having those characters escaped to embed the JSON document in \<script> tags in
+HTML, use the `:escape` option for `render json:` in specific controller actions.
 
 | Starting with version | The default value is |
 | --------------------- | -------------------- |
@@ -2563,7 +2765,7 @@ The default value depends on the `config.load_defaults` target version:
 
 #### `config.action_dispatch.perform_deep_munge`
 
-Configures whether `deep_munge` method should be performed on the request parameters. This method automatically filters an array parameter to remove `nil` objects, which may be used to add undesireable `IS NULL` clauses to a SQL query.
+Configures whether `deep_munge` method should be performed on the request parameters. This method automatically filters an array parameter to remove `nil` objects, which may be used to add undesirable `IS NULL` clauses to a SQL query.
 
 See [CVE-2012-2660](https://groups.google.com/g/rubyonrails-security/c/8SA-M3as7A8/m/Mr9fi9X4kNgJ), [CVE-2012-2694](https://groups.google.com/g/rubyonrails-security/c/jILZ34tAHF4/m/7x0hLH-o0-IJ), and [CVE-2013-0155](https://groups.google.com/g/rubyonrails-security/c/c7jT-EeN9eI/m/L0u4e87zYGMJ) for further information.
 
@@ -2591,6 +2793,7 @@ Use `ActionDispatch::ExceptionWrapper.rescue_responses` to observe the configura
   "ActionController::InvalidAuthenticityToken" => :unprocessable_entity,
   "ActionController::InvalidCrossOriginRequest" => :unprocessable_entity,
   "ActionDispatch::Http::Parameters::ParseError" => :bad_request,
+  "ActionDispatch::RemoteIp::IpSpoofAttackError" => :bad_request,
   "ActionController::BadRequest" => :bad_request,
   "ActionController::ParameterMissing" => :bad_request,
   "Rack::QueryParser::ParameterTypeError" => :bad_request,
@@ -2713,10 +2916,11 @@ Setting the value to `:none` configures Action Pack to raise all exceptions.
 * `:rescuable` - render error pages for exceptions declared by [`config.action_dispatch.rescue_responses`](/configuring.html#config-action-dispatch-rescue-responses)
 * `:none` - raise all exceptions
 
-| Starting with version | The default value is  |
-| --------------------- | --------------------- |
-| (original)            | `true`                |
-| 7.1                   | `:all`                |
+The only other accepted value is `nil`, which is treated as unset and behaves like
+`:all`. Other values, including `true` and `false`, raise an `ArgumentError` at boot.
+
+The default is `:all`, regardless of the version passed to `config.load_defaults`.
+New applications set `:rescuable` in `config/environments/test.rb`.
 
 #### `config.action_dispatch.strict_freshness`
 
@@ -2730,6 +2934,26 @@ If set to `false`, when both headers are present, both headers are checked and b
 | --------------------- | --------------------- |
 | (original)            | `false`               |
 | 8.0                   | `true`                |
+
+#### `config.action_dispatch.request_timeout`
+
+Sets the maximum amount of time in seconds that a request is given to complete.
+Defaults to `nil`, no limit.
+
+This timeout is purely cooperative: only code that is aware of `ActiveSupport.deadline` and does the necessary work to respect it
+will be timed out.
+
+Clients can use `ActiveSupport.deadline` to shorten their own timeouts:
+
+```ruby
+http = Net::HTTP.new(host, port)
+http.read_timeout = ActiveSupport.deadline.clamp(5)
+http.request(request)
+```
+
+Errors raised when the deadline is exceeded include `ActiveSupport::Deadline::Error`. `ActiveSupport::Deadline::Exceeded` and `ActiveRecord::DeadlineExceededError` are rendered as `503 Service Unavailable` by default, other errors must be added to [`config.action_dispatch.rescue_responses`](#config-action-dispatch-rescue-responses).
+
+It should be set a few seconds lower than any preceding timeout (web server, reverse proxy, etc).
 
 #### `config.action_dispatch.always_write_cookie`
 
@@ -3601,6 +3825,13 @@ Controls if the arguments of a job are logged. Defaults to `true`.
 
 Specifies if source locations of methods that enqueue background jobs should be logged below relevant enqueue log lines. By default, the flag is `true` in development and `false` in all other environments.
 
+#### `config.active_job.execution_timeout`
+
+Sets the maximum amount of time in seconds that a job is given to complete, exposed through `ActiveSupport.deadline`.
+Defaults to `nil`, no limit.
+
+Like [`config.action_dispatch.request_timeout`](#config-action-dispatch-request-timeout), this timeout is purely cooperative.
+
 #### `config.active_job.retry_jitter`
 
 Controls the amount of "jitter" (random variation) applied to the delay time calculated when retrying failed jobs.
@@ -3651,6 +3882,21 @@ only the configured origins.
 
 Determines the request origins which will be accepted by the cable server.
 The default value is `/https?:\/\/localhost:\d+/` in the `development` environment.
+
+#### `config.action_cable.websocket_server`
+
+Accepts a callable that receives `ActionCable.server` and returns the WebSocket
+server handling the requests to the mounted Action Cable endpoint. It must
+respond to `call(env)` and send a heartbeat to its connections. Defaults to
+`ActionCable::Server::WebSocketServer`, which uses Rack hijack and a pool of
+`config.action_cable.worker_pool_size` threads.
+
+#### `config.action_cable.executor`
+
+Accepts a callable that receives `ActionCable.server` and returns the executor
+Action Cable uses for timers and asynchronous work, like pub/sub callbacks. It
+must respond to `post`, `timer(interval)` and `shutdown`. Defaults to a pool of
+`config.action_cable.executor_pool_size` threads.
 
 ### Configuring Active Storage
 
@@ -3746,6 +3992,22 @@ config.active_storage.previewers = [ActiveStorage::Previewer::PopplerPDFPreviewe
 ```
 
 `PopplerPDFPreviewer` and `MuPDFPreviewer` can generate a thumbnail from the first page of a PDF blob; `VideoPreviewer` from the relevant frame of a video blob.
+
+#### `config.active_storage.transformers`
+
+Accepts an array of classes indicating the transformers available for Active Storage blobs, in
+addition to the one set by [`config.active_storage.variant_processor`](#config-active-storage-variant-processor).
+Each class must implement the interface defined by `ActiveStorage::Transformers::Transformer`,
+including `accept?`. A blob accepted by one of them is variable even when its media type is not an
+image, and its variants default to the blob's own format rather than to PNG.
+
+```ruby
+# config/application.rb
+require_relative "../lib/audio_transformer" # to resolve AudioTransformer
+config.active_storage.transformers = [ AudioTransformer ]
+```
+
+The default value is `[]`.
 
 #### `config.active_storage.paths`
 
@@ -4260,6 +4522,29 @@ production:
   advisory_locks: false
 ```
 
+`bin/rails dbconsole` and the structure dump and load pass connection options from `config/database.yml` to the command-line client they run. By default that is `mariadb` and `mariadb-dump` when they are on the `PATH`, and `mysql` and `mysqldump` otherwise. [`config.active_record.database_cli`](#config-active-record-database-cli) and `ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client` change which one is run. `mariadb` and `mariadb-dump` do not have `--ssl-mode`, so `ssl_mode` is passed to them as the options they have:
+
+| `ssl_mode` | Options passed to `mariadb` and `mariadb-dump` |
+| ---------- | ---------------------------------------------- |
+| `disabled` | `--skip-ssl --skip-ssl-verify-server-cert` |
+| `preferred` | `--ssl --skip-ssl-verify-server-cert` |
+| `required`, `verify_ca`, `verify_identity` | `--ssl --ssl-verify-server-cert` |
+
+With `--ssl --skip-ssl-verify-server-cert`, MariaDB's client connects in plaintext to a server that offers no TLS, so Rails passes `--ssl-verify-server-cert` for `required`. This can cause MariaDB's client to reject a certificate that MySQL's client accepts with `required`. `ssl_mode` is also the setting of the application's connection, so changing it for the command-line client changes both.
+
+To use MySQL's client instead, set `mysql: "mysql"` in [`config.active_record.database_cli`](#config-active-record-database-cli) and set [`ActiveRecord::Tasks::DatabaseTasks.mysql_structure_client`](#activerecord-tasks-databasetasks-mysql-structure-client) to `:mysql`. Make sure `mysql` and `mysqldump` are MySQL's clients and use an unprefixed mode name such as `required` or `verify_identity` for `ssl_mode`.
+
+The checks MariaDB's client makes for `--ssl-verify-server-cert` are its own and depend on its version. They differ from the checks MySQL's client makes for `verify_ca` and `verify_identity`:
+
+* MariaDB's client normally checks the host name even for `verify_ca`.
+* From 11.4.4, on a local connection, MariaDB's client does not check the host name of the certificate, and it checks that the certificate is signed by a trusted CA only when `sslca` or `sslcapath` (`ssl_ca` or `ssl_capath` for Trilogy) is set. Without them, it checks the validity period of the certificate but not who signed it. A local connection is one through a Unix socket, to `127.0.0.1` or `::1`, and on Windows to `localhost`, through a named pipe or through shared memory. MySQL's client refuses `verify_ca` and `verify_identity` when no CA is set.
+* When both the client and the server are MariaDB 11.4 or later, a nonempty password is given and neither `sslca` nor `sslcapath` is set, the client can accept a certificate it cannot verify, host name included, because the client can authenticate the server using the password. This depends on the authentication plugin. A MySQL server does not do this.
+* On Windows, a connection through a named pipe or shared memory, such as with `host: "."`, does not use TLS whatever `ssl_mode` is.
+
+The options are chosen by the name of the command. A `mysql` or `mysqldump` that is a link to MariaDB's client still receives `--ssl-mode`.
+
+When `ssl_mode` is not set, MariaDB's client uses its own defaults, which depend on its version, and the other TLS options such as `sslca`, `sslcert` and `sslkey` turn TLS on. With `sslca` set, 10.6 and 10.11 still connect in plaintext to a server that offers no TLS. The defaults can be changed in the `[client-mariadb]` group of an option file such as `~/.my.cnf`, which MySQL's client does not read. The options passed for `ssl_mode` override the same options in the option file.
+
 #### Configuring a PostgreSQL Database
 
 If you choose to use PostgreSQL, your `config/database.yml` will be customized to use PostgreSQL databases:
@@ -4603,53 +4888,66 @@ end
 
 These are the load hooks you can use in your own code. To run code when a class or module loads, use its hook.
 
-| Class or Module                      | Hook                                 |
-| -------------------------------------| ------------------------------------ |
-| `ActionCable`                        | `action_cable`                       |
-| `ActionCable::Channel::Base`         | `action_cable_channel`               |
-| `ActionCable::Connection::Base`      | `action_cable_connection`            |
-| `ActionCable::Connection::TestCase`  | `action_cable_connection_test_case`  |
-| `ActionController::API`              | `action_controller_api`              |
-| `ActionController::API`              | `action_controller`                  |
-| `ActionController::Base`             | `action_controller_base`             |
-| `ActionController::Base`             | `action_controller`                  |
-| `ActionController::Live`             | `action_controller_live`             |
-| `ActionController::TestCase`         | `action_controller_test_case`        |
-| `ActionDispatch::IntegrationTest`    | `action_dispatch_integration_test`   |
-| `ActionDispatch::Response`           | `action_dispatch_response`           |
-| `ActionDispatch::Request`            | `action_dispatch_request`            |
-| `ActionDispatch::SystemTestCase`     | `action_dispatch_system_test_case`   |
-| `ActionMailbox::Base`                | `action_mailbox`                     |
-| `ActionMailbox::InboundEmail`        | `action_mailbox_inbound_email`       |
-| `ActionMailbox::Record`              | `action_mailbox_record`              |
-| `ActionMailbox::TestCase`            | `action_mailbox_test_case`           |
-| `ActionMailer::Base`                 | `action_mailer`                      |
-| `ActionMailer::TestCase`             | `action_mailer_test_case`            |
-| `ActionMailer::TestHelper`           | `action_mailer_test_helper`          |
-| `ActionText::Content`                | `action_text_content`                |
-| `ActionText::Record`                 | `action_text_record`                 |
-| `ActionText::RichText`               | `action_text_rich_text`              |
-| `ActionText::EncryptedRichText`      | `action_text_encrypted_rich_text`    |
-| `ActionView::Base`                   | `action_view`                        |
-| `ActionView::TestCase`               | `action_view_test_case`              |
-| `ActiveJob::Base`                    | `active_job`                         |
-| `ActiveJob::TestCase`                | `active_job_test_case`               |
-| `ActiveModel::Model`                 | `active_model`                       |
-| `ActiveModel::Translation`           | `active_model_translation`           |
-| `ActiveRecord::Base`                 | `active_record`                      |
-| `ActiveRecord::DatabaseConfigurations` | `active_record_database_configurations` |
-| `ActiveRecord::Encryption`           | `active_record_encryption`           |
-| `ActiveRecord::TestFixtures`         | `active_record_fixtures`             |
-| `ActiveRecord::ConnectionAdapters::PostgreSQLAdapter`    | `active_record_postgresqladapter`    |
-| `ActiveRecord::ConnectionAdapters::Mysql2Adapter`        | `active_record_mysql2adapter`        |
-| `ActiveRecord::ConnectionAdapters::TrilogyAdapter`       | `active_record_trilogyadapter`       |
-| `ActiveRecord::ConnectionAdapters::SQLite3Adapter`       | `active_record_sqlite3adapter`       |
-| `ActiveStorage::Attachment`          | `active_storage_attachment`          |
-| `ActiveStorage::VariantRecord`       | `active_storage_variant_record`      |
-| `ActiveStorage::Blob`                | `active_storage_blob`                |
-| `ActiveStorage::Record`              | `active_storage_record`              |
-| `ActiveSupport::TestCase`            | `active_support_test_case`           |
-| `i18n`                               | `i18n`                               |
+| Class or Module                                       | Hook                                                 |
+| ----------------------------------------------------- | ---------------------------------------------------- |
+| `ActionCable`                                         | `action_cable`                                       |
+| `ActionCable::Channel::Base`                          | `action_cable_channel`                               |
+| `ActionCable::Connection::Base`                       | `action_cable_connection`                            |
+| `ActionCable::Connection::TestCase`                   | `action_cable_connection_test_case`                  |
+| `ActionController::API`                               | `action_controller_api`                              |
+| `ActionController::API`                               | `action_controller`                                  |
+| `ActionController::Base`                              | `action_controller_base`                             |
+| `ActionController::Base`                              | `action_controller`                                  |
+| `ActionController::Live`                              | `action_controller_live`                             |
+| `ActionController::TestCase`                          | `action_controller_test_case`                        |
+| `ActionDispatch::IntegrationTest`                     | `action_dispatch_integration_test`                   |
+| `ActionDispatch::Response`                            | `action_dispatch_response`                           |
+| `ActionDispatch::Request`                             | `action_dispatch_request`                            |
+| `ActionDispatch::SystemTestCase`                      | `action_dispatch_system_test_case`                   |
+| `ActionMailbox::Base`                                 | `action_mailbox`                                     |
+| `ActionMailbox::InboundEmail`                         | `action_mailbox_inbound_email`                       |
+| `ActionMailbox::Record`                               | `action_mailbox_record`                              |
+| `ActionMailbox::TestCase`                             | `action_mailbox_test_case`                           |
+| `ActionMailer::Base`                                  | `action_mailer`                                      |
+| `ActionMailer::TestCase`                              | `action_mailer_test_case`                            |
+| `ActionMailer::TestHelper`                            | `action_mailer_test_helper`                          |
+| `ActionText::Content`                                 | `action_text_content`                                |
+| `ActionText::Record`                                  | `action_text_record`                                 |
+| `ActionText::RichText`                                | `action_text_rich_text`                              |
+| `ActionText::EncryptedRichText`                       | `action_text_encrypted_rich_text`                    |
+| `ActionView::Base`                                    | `action_view`                                        |
+| `ActionView::TestCase`                                | `action_view_test_case`                              |
+| `ActiveJob::Base`                                     | `active_job`                                         |
+| `ActiveJob::TestCase`                                 | `active_job_test_case`                               |
+| `ActiveModel::Model`                                  | `active_model`                                       |
+| `ActiveModel::Translation`                            | `active_model_translation`                           |
+| `ActiveRecord::Base`                                  | `active_record`                                      |
+| `ActiveRecord::DatabaseConfigurations`                | `active_record_database_configurations`              |
+| `ActiveRecord::Encryption`                            | `active_record_encryption`                           |
+| `ActiveRecord::TestFixtures`                          | `active_record_fixtures`                             |
+| `ActiveRecord::ConnectionAdapters::PostgreSQLAdapter` | `active_record_postgresqladapter`                    |
+| `ActiveRecord::ConnectionAdapters::Mysql2Adapter`     | `active_record_mysql2adapter`                        |
+| `ActiveRecord::ConnectionAdapters::TrilogyAdapter`    | `active_record_trilogyadapter`                       |
+| `ActiveRecord::ConnectionAdapters::SQLite3Adapter`    | `active_record_sqlite3adapter`                       |
+| `ActiveStorage::Attachment`                           | `active_storage_attachment`                          |
+| `ActiveStorage::VariantRecord`                        | `active_storage_variant_record`                      |
+| `ActiveStorage::Blob`                                 | `active_storage_blob`                                |
+| `ActiveStorage::Record`                               | `active_storage_record`                              |
+| `ActiveStorage::BaseJob`                              | `active_storage_base_job`                            |
+| `ActiveStorage::AnalyzeJob`                           | `active_storage_analyze_job`                         |
+| `ActiveStorage::CreateVariantsJob`                    | `active_storage_create_variants_job`                 |
+| `ActiveStorage::MirrorJob`                            | `active_storage_mirror_job`                          |
+| `ActiveStorage::PurgeJob`                             | `active_storage_purge_job`                           |
+| `ActiveStorage::SyncMetadataJob`                      | `active_storage_sync_metadata_job`                   |
+| `ActiveStorage::TransformJob`                         | `active_storage_transform_job`                       |
+| `ActiveStorage::Blobs::ProxyController`               | `active_storage_blobs_proxy_controller`              |
+| `ActiveStorage::Blobs::RedirectController`            | `active_storage_blobs_redirect_controller`           |
+| `ActiveStorage::DirectUploadsController`              | `active_storage_direct_uploads_controller`           |
+| `ActiveStorage::DiskController`                       | `active_storage_disk_controller`                     |
+| `ActiveStorage::Representations::ProxyController`     | `active_storage_representations_proxy_controller`    |
+| `ActiveStorage::Representations::RedirectController`  | `active_storage_representations_redirect_controller` |
+| `ActiveSupport::TestCase`                             | `active_support_test_case`                           |
+| `i18n`                                                | `i18n`                                               |
 
 Initialization Events
 ---------------------

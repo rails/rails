@@ -47,7 +47,7 @@ module ActiveRecord
       end
 
       def load_target
-        @association.load_target
+        @association.records
       end
 
       # Returns `true` if the association has been loaded, otherwise `false`.
@@ -533,6 +533,8 @@ module ActiveRecord
       #
       # Pet.find(1) # => Couldn't find Pet with id=1
       # ```
+      #
+      #: () -> Array[ActiveRecord::Base]?
       def destroy_all
         @association.destroy_all.tap { reset_scope }
       end
@@ -838,6 +840,8 @@ module ActiveRecord
       # # Because the collection is already loaded, this will behave like
       # # collection.size and no SQL count query is executed.
       # ```
+      #
+      #: () -> Integer
       def size
         @association.size
       end
@@ -891,6 +895,8 @@ module ActiveRecord
       # person.pets.count  # => 0
       # person.pets.empty? # => true
       # ```
+      #
+      #: () -> bool
       def empty?
         @association.empty?
       end
@@ -997,6 +1003,8 @@ module ActiveRecord
       # person.pets.include?(Pet.find(20)) # => true
       # person.pets.include?(Pet.find(21)) # => false
       # ```
+      #
+      #: (top) -> bool
       def include?(record)
         !!@association.include?(record)
       end
@@ -1016,11 +1024,15 @@ module ActiveRecord
       # allowing you to make calls like `person.pets.proxy_association.owner`.
       #
       # See Associations::ClassMethods@Association+extensions for more.
+      #
+      #: () -> ActiveRecord::Associations::CollectionAssociation
       def proxy_association
         @association
       end
 
       # Returns a Relation object for the records in this association
+      #
+      #: () -> ActiveRecord::Relation
       def scope
         @scope ||= @association.scope
       end
@@ -1145,6 +1157,8 @@ module ActiveRecord
       # Note that because `delete_all` removes records by directly
       # running an SQL query into the database, the `updated_at` column of
       # the object is not changed.
+      #
+      #: () -> self
       def clear
         delete_all
         self
@@ -1166,6 +1180,8 @@ module ActiveRecord
       # person.pets.reload # fetches pets from the database
       # # => [#<Pet id: 1, name: "Snoop", group: "dogs", person_id: 1>]
       # ```
+      #
+      #: () -> self
       def reload
         proxy_association.reload(true)
         reset_scope
@@ -1189,6 +1205,8 @@ module ActiveRecord
       # person.pets  # fetches pets from the database
       # # => [#<Pet id: 1, name: "Snoop", group: "dogs", person_id: 1>]
       # ```
+      #
+      #: () -> self
       def reset
         proxy_association.reset
         proxy_association.reset_scope
@@ -1212,27 +1230,27 @@ module ActiveRecord
       end
 
       def insert(...) # :nodoc:
-        bulk_write(:insert) { scope.insert(...) }
+        scope.insert(...).tap { reset }
       end
 
       def insert_all(...) # :nodoc:
-        bulk_write(:insert_all) { scope.insert_all(...) }
+        scope.insert_all(...).tap { reset }
       end
 
       def insert!(...) # :nodoc:
-        bulk_write(:insert!) { scope.insert!(...) }
+        scope.insert!(...).tap { reset }
       end
 
       def insert_all!(...) # :nodoc:
-        bulk_write(:insert_all!) { scope.insert_all!(...) }
+        scope.insert_all!(...).tap { reset }
       end
 
       def upsert(...) # :nodoc:
-        bulk_write(:upsert) { scope.upsert(...) }
+        scope.upsert(...).tap { reset }
       end
 
       def upsert_all(...) # :nodoc:
-        bulk_write(:upsert_all) { scope.upsert_all(...) }
+        scope.upsert_all(...).tap { reset }
       end
 
       delegate_methods = [
@@ -1265,22 +1283,6 @@ module ActiveRecord
 
         def exec_queries
           load_target
-        end
-
-        def bulk_write(method)
-          if @association&.target&.any? { |r| r.new_record? }
-            association_name = @association.reflection.name
-            ActiveRecord.deprecator.warn(<<~MSG)
-              Using #{method} on association #{association_name} with unpersisted records
-              is deprecated and will be removed in Rails 8.2.
-              The unpersisted records will be lost after this operation.
-              Please either persist your records first or store them separately before
-              calling #{method}.
-            MSG
-            yield
-          else
-            yield.tap { reset }
-          end
         end
     end
   end

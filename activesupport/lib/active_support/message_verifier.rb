@@ -167,6 +167,8 @@ module ActiveSupport
     #
     #   If you don't pass a truthy value, the default is set using
     #   +config.active_support.use_message_serializer_for_metadata+.
+    #
+    #: (String, **untyped) -> void
     def initialize(secret, **options)
       raise ArgumentError, "Secret should not be nil." unless secret
       super(**options)
@@ -183,6 +185,8 @@ module ActiveSupport
     #
     #   tampered_message = signed_message.chop # editing the message invalidates the signature
     #   verifier.valid_message?(tampered_message) # => false
+    #
+    #: (String?) -> bool
     def valid_message?(message)
       !!catch_and_ignore(:invalid_message_format) { extract_encoded(message) }
     end

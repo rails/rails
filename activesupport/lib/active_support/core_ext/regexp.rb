@@ -10,6 +10,8 @@ class Regexp
   # Regexp.new(".").multiline?                    # => false
   # Regexp.new(".", Regexp::MULTILINE).multiline? # => true
   # ```
+  #
+  #: () -> bool
   def multiline?
     options & MULTILINE == MULTILINE
   end

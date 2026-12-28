@@ -2,6 +2,8 @@
 
 module ActiveRecord
   # Returns the currently loaded version of Active Record as a `Gem::Version`.
+  #
+  #: () -> Gem::Version
   def self.gem_version
     Gem::Version.new VERSION::STRING
   end

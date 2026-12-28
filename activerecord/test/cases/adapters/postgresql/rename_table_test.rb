@@ -75,7 +75,7 @@ class PostgresqlRenameTableTest < ActiveRecord::PostgreSQLTestCase
 
     @connection.rename_table :before_rename, :after_rename
 
-    assert @connection.index_name_exists?(:other_table, "before_rename_pkey")
+    assert_true @connection.index_name_exists?(:other_table, "before_rename_pkey")
   end
 
   test "renaming a table in another schema renames its own primary key index" do
@@ -86,8 +86,8 @@ class PostgresqlRenameTableTest < ActiveRecord::PostgreSQLTestCase
 
     @connection.rename_table "rename_table_schema.before_rename", :after_rename
 
-    assert @connection.index_name_exists?("rename_table_schema.after_rename", "after_rename_pkey")
-    assert @connection.index_name_exists?(:after_rename, "before_rename_pkey")
+    assert_true @connection.index_name_exists?("rename_table_schema.after_rename", "after_rename_pkey")
+    assert_true @connection.index_name_exists?(:after_rename, "before_rename_pkey")
   ensure
     @connection.drop_schema "rename_table_schema", if_exists: true
   end
@@ -102,8 +102,8 @@ class PostgresqlRenameTableTest < ActiveRecord::PostgreSQLTestCase
       @connection.rename_table :before_rename, :after_rename
     end
 
-    assert @connection.index_name_exists?("public.after_rename", "after_rename_pkey")
-    assert @connection.index_name_exists?("rename_table_schema.after_rename", "before_rename_pkey")
+    assert_true @connection.index_name_exists?("public.after_rename", "after_rename_pkey")
+    assert_true @connection.index_name_exists?("rename_table_schema.after_rename", "before_rename_pkey")
   ensure
     @connection.drop_schema "rename_table_schema", if_exists: true
   end
@@ -141,7 +141,7 @@ class PostgresqlRenameTableTest < ActiveRecord::PostgreSQLTestCase
 
     @connection.rename_table :before_rename, :after_rename
 
-    assert @connection.index_name_exists?(:after_rename, "custom_pkey")
+    assert_true @connection.index_name_exists?(:after_rename, "custom_pkey")
   end
 
   test "renaming a temporary table also renames the primary key index" do
@@ -158,7 +158,7 @@ class PostgresqlRenameTableTest < ActiveRecord::PostgreSQLTestCase
 
     @connection.rename_table old_name, new_name
 
-    assert @connection.index_name_exists?(new_name, "#{"x" * 58}_pkey")
+    assert_true @connection.index_name_exists?(new_name, "#{"x" * 58}_pkey")
     assert_equal "#{"x" * 56}_id_seq", @connection.pk_and_sequence_for(new_name).last.identifier
   end
 

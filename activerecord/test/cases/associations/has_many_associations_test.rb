@@ -128,6 +128,60 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     Client.destroyed_client_ids.clear
   end
 
+  def test_association_scope_cant_remove_sti_type_condition
+    post = posts(:sti_comments)
+    expected = post.special_comments.sort_by(&:id)
+    assert_not_equal post.comments.count, expected.size
+
+    assert_equal expected, post.special_comments_unscoping_type.sort_by(&:id)
+    assert_equal expected.size, post.special_comments_unscoping_type.count
+    assert_equal expected, Post.preload(:special_comments_unscoping_type).find(post.id).special_comments_unscoping_type.sort_by(&:id)
+    assert_equal expected, Post.eager_load(:special_comments_unscoping_type).find(post.id).special_comments_unscoping_type.sort_by(&:id)
+    assert_equal expected.size, Post.joins(:special_comments_unscoping_type).where(id: post.id).count
+  end
+
+  def test_association_scope_removing_sti_type_condition_is_deprecated_when_association_scope_keeps_sti_type_condition_is_false
+    post = posts(:sti_comments)
+    comments_count = post.comments.count
+    special_comments_count = post.special_comments.count
+    assert_not_equal comments_count, special_comments_count
+
+    message = /An association scope removes the STI type condition of `SpecialComment`/
+    ActiveRecord.with(association_scope_keeps_sti_type_condition: false) do
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_equal comments_count, Post.find(post.id).special_comments_unscoping_type.count
+      end
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_raises(ActiveRecord::SubclassNotFound) { Post.find(post.id).special_comments_unscoping_type.to_a }
+      end
+      assert_deprecated(message, ActiveRecord.deprecator) do
+        assert_raises(ActiveRecord::SubclassNotFound) { Post.preload(:special_comments_unscoping_type).find(post.id) }
+      end
+
+      # Joining the association has always kept it.
+      assert_not_deprecated(ActiveRecord.deprecator) do
+        assert_equal special_comments_count, Post.eager_load(:special_comments_unscoping_type).find(post.id).special_comments_unscoping_type.size
+        assert_equal special_comments_count, Post.joins(:special_comments_unscoping_type).where(id: post.id).count
+      end
+    end
+  end
+
+  def test_association_scope_narrowing_sti_type_condition_is_not_deprecated
+    post = posts(:sti_comments)
+    expected = post.special_comments.select { |comment| comment.is_a?(SubSpecialComment) }.sort_by(&:id)
+    assert_not_empty expected
+
+    [true, false].each do |keeps|
+      ActiveRecord.with(association_scope_keeps_sti_type_condition: keeps) do
+        assert_not_deprecated(ActiveRecord.deprecator) do
+          assert_equal expected, Post.find(post.id).sub_special_comments_by_rewhere.sort_by(&:id)
+          assert_equal expected, Post.preload(:sub_special_comments_by_rewhere).find(post.id).sub_special_comments_by_rewhere.sort_by(&:id)
+          assert_equal expected, Post.eager_load(:sub_special_comments_by_rewhere).find(post.id).sub_special_comments_by_rewhere.sort_by(&:id)
+        end
+      end
+    end
+  end
+
   def test_ids_methods_for_associations_whose_names_singularize_to_the_same_word
     contact = Person.create!(first_name: "Contact")
     agent = Person.create!(first_name: "Agent", primary_contact_id: contact.id)
@@ -625,6 +679,27 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     assert_equal [reply], parent.replies.reload
   end
 
+  class TopicWithProtectedReplies < ActiveRecord::Base
+    self.table_name = "topics"
+    has_many :approved_replies, -> { where(approved: true) }, class_name: "TopicWithProtectedReplies",
+      foreign_key: :parent_id, dependent: :restrict_with_exception
+    has_many :replies, class_name: "TopicWithProtectedReplies", foreign_key: :parent_id, dependent: :destroy
+  end
+
+  class TopicWithRestrictedReplies < TopicWithProtectedReplies
+    has_many :approved_replies, -> { where(approved: true) }, class_name: "TopicWithProtectedReplies",
+      foreign_key: :parent_id, dependent: :restrict_with_error
+  end
+
+  def test_redefining_a_dependency_preserves_its_position_before_other_dependencies
+    topic = TopicWithRestrictedReplies.create!
+    reply = topic.replies.create!(approved: true)
+
+    assert_not topic.destroy
+    assert_predicate topic.errors, :any?
+    assert_equal topic.id, reply.reload.parent_id
+  end
+
   def test_association_enum_works_properly
     author = SpecialAuthor.create!(name: "Test")
     book = SpecialBook.create!(last_read: "reading")
@@ -839,7 +914,79 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
 
     # The ORDER BY is baked into the cached SQL, so the statement cache must
     # not be bypassed.
-    assert_not association.send(:skip_statement_cache?, association.scope)
+    assert_not association.send(:skip_statement_cache?)
+  end
+
+  def test_reader_does_not_build_the_association_scope_when_using_the_statement_cache
+    author = authors(:david)
+    association = author.association(:posts)
+    expected = Post.where(author_id: author.id).ids.sort
+
+    assert_not_called(association, :scope) do
+      assert_equal expected, author.posts.to_a.map(&:id).sort
+    end
+  end
+
+  def test_reader_eager_loads_from_the_association_scope
+    posts = authors(:david).posts_with_comments.to_a
+
+    assert posts.all? { |post| post.association(:comments).loaded? }
+  end
+
+  def test_reader_eager_loads_from_a_scoping_for_all_queries
+    author = authors(:david)
+    posts = Post.eager_load(:comments).scoping(all_queries: true) { author.posts.to_a }
+
+    assert posts.all? { |post| post.association(:comments).loaded? }
+  end
+
+  def test_reader_eager_loads_from_a_scoping_for_all_queries_inside_a_named_scope_body
+    author = authors(:david)
+    posts = nil
+
+    # A named scope body runs without the current scope, but the scope for all
+    # queries still applies.
+    Post.eager_load(:comments).scoping(all_queries: true) do
+      Post.all._exec_scope { posts = author.posts.to_a; self }
+    end
+
+    assert posts.all? { |post| post.association(:comments).loaded? }
+  end
+
+  def test_reader_applies_a_scoping_for_all_queries_inside_a_named_scope_body
+    author = authors(:david)
+    post = posts(:welcome)
+    posts = nil
+
+    assert_operator author.posts.to_a.size, :>, 1
+
+    Post.where(id: post.id).scoping(all_queries: true) do
+      Post.all._exec_scope { posts = author.posts.reload.to_a; self }
+    end
+
+    assert_equal [post], posts
+  end
+
+  def test_reader_eager_loads_from_a_private_default_scope_method
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      self.inheritance_column = :disabled
+      def self.name = "PostWithPrivateDefaultScope"
+      has_many :comments, foreign_key: :post_id
+
+      class << self
+        private def default_scope = eager_load(:comments)
+      end
+    end
+    author_class = Class.new(Author) do
+      def self.name = "AuthorWithPrivateDefaultScopePosts"
+      has_many :posts_with_private_default_scope, anonymous_class: post_class, foreign_key: :author_id
+    end
+
+    posts = author_class.find(authors(:david).id).posts_with_private_default_scope.to_a
+
+    assert_not_empty posts
+    assert posts.all? { |post| post.association(:comments).loaded? }
   end
 
   def test_finding
@@ -1506,10 +1653,12 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     blog_id = Regexp.escape(quote_table_name("sharded_comments.blog_id"))
     id = Regexp.escape(quote_table_name("sharded_comments.id"))
 
-    query_constraints = /#{blog_id} = .* AND #{id} = .*/
-    expectation = /DELETE.*WHERE.* \(#{query_constraints} OR #{query_constraints}\)/
-
-    assert_match(expectation, sql.second)
+    if current_adapter?(:PostgreSQLAdapter)
+      query_constraints = /#{blog_id} = .* AND #{id} = .*/
+      assert_match(/DELETE.*WHERE.* \(#{query_constraints} OR #{query_constraints}\)/, sql.second)
+    else
+      assert_match(/DELETE.*WHERE.* \(\(#{blog_id}, #{id}\) IN \(\(.*\), \(.*\)\)/, sql.second)
+    end
 
     blog_post.reload
 
@@ -1526,6 +1675,14 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     topic = Topic.select(:id).find(topics(:first).id)
 
     assert_no_queries { assert_equal 0, topic.replies.size }
+  end
+
+  def test_size_from_a_stale_cached_counter_does_not_mark_the_association_as_loaded
+    topic = Topic.select(:id).find(topics(:first).id)
+    topic.replies.size
+
+    assert_not_predicate topic.replies, :loaded?
+    assert_equal topics(:first).replies.to_a, topic.replies.to_a
   end
 
   def test_has_many_without_counter_cache_option
@@ -2251,7 +2408,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     great_author = cpk_authors(:cpk_great_author)
     book = great_author.books.first
 
-    assert great_author.books.include?(book)
+    assert_true great_author.books.include?(book)
   end
 
   def test_collection_for_new_record_owner_with_composite_primary_key_present
@@ -2270,7 +2427,7 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
 
     new_book = Cpk::Book.new(author_id: 1)
     assert_predicate new_book, :new_record?
-    assert_not new_book.attribute_present?(:id)
+    assert_false new_book.attribute_present?(:id)
 
     assert_empty new_book.chapters
   end
@@ -3584,8 +3741,8 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
       Unknown key: :trough. Valid keys are:
       :anonymous_class, :primary_key, :foreign_key, :dependent, :validate, :inverse_of,
       :strict_loading, :query_constraints, :deprecated, :autosave, :class_name, :before_add,
-      :after_add, :before_remove, :after_remove, :extend, :counter_cache, :join_table,
-      :index_errors, :fallback_order, :as, :through
+      :after_add, :before_remove, :after_remove, :extend, :limits_per_record, :counter_cache,
+      :join_table, :index_errors, :fallback_order, :as, :through
     MESSAGE
   end
 
@@ -3734,6 +3891,16 @@ class DeprecatedHasManyAssociationsTest < ActiveRecord::TestCase
       @car.destroy
     end
     assert_predicate @car, :destroyed?
+  end
+
+  class CarWithRedefinedTires < DATS::Car
+    has_many :deprecated_tires, class_name: "DATS::Tire", foreign_key: :car_id
+  end
+
+  test "destroy does not report a deprecated association redefined without dependent" do
+    assert_not_deprecated_association(:deprecated_tires) do
+      CarWithRedefinedTires.find(@car.id).destroy!
+    end
   end
 
   test "destroy (deprecated)" do

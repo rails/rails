@@ -71,6 +71,21 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_reader_does_not_build_the_association_scope_when_using_the_statement_cache
+    post = posts(:welcome)
+    association = post.association(:author)
+
+    assert_not_called(association, :scope) do
+      assert_equal authors(:david), post.author
+    end
+  end
+
+  def test_reader_eager_loads_from_the_association_scope
+    post = posts(:welcome)
+
+    assert_predicate post.author_with_posts.association(:posts), :loaded?
+  end
+
   def test_where_with_custom_primary_key
     assert_equal [authors(:david)], Author.where(owned_essay: essays(:david_modest_proposal))
   end
@@ -1523,7 +1538,7 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
 
   def test_cant_save_readonly_association
     assert_raise(ActiveRecord::ReadOnlyRecord) { companies(:first_client).readonly_firm.save! }
-    assert_predicate companies(:first_client).readonly_firm, :readonly?
+    assert_true companies(:first_client).readonly_firm.readonly?
   end
 
   def test_polymorphic_assignment_foreign_key_type_string
@@ -1661,6 +1676,26 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
     assert_equal [author_address.id], AuthorAddress.destroyed_author_address_ids
   end
 
+  def test_dependent_destroy_with_belongs_to_read_before_the_foreign_key_was_set
+    author = Author.create!(name: "Jane")
+    author_address = AuthorAddress.create!
+
+    assert_nil author.author_address
+    author.update!(author_address_id: author_address.id)
+
+    assert_difference "AuthorAddress.count", -1 do
+      author.destroy
+    end
+  end
+
+  def test_load_target_of_polymorphic_belongs_to_read_before_the_foreign_key_was_set_without_type
+    sponsor = Sponsor.new
+    assert_nil sponsor.sponsorable
+
+    sponsor.sponsorable_id = 1
+    assert_nil sponsor.association(:sponsorable).load_target
+  end
+
   def test_belongs_to_invalid_dependent_option_raises_exception
     error = assert_raise ArgumentError do
       Class.new(Author).belongs_to :special_author_address, dependent: :nullify
@@ -1764,6 +1799,103 @@ class BelongsToAssociationsTest < ActiveRecord::TestCase
 
     post.update!(title: "The Silmarillion")
     assert_nil author.post
+  end
+
+  def test_changing_an_association_clears_the_previous_associations_inverse
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    post = jimmy.create_post!(title: "The silly medallion", body: "")
+    assert_equal post, jimmy.post
+
+    post.author = david
+    assert_no_queries { assert_nil jimmy.post }
+    assert_same post, david.post
+
+    post.save!
+    assert_nil jimmy.post
+    assert_nil jimmy.reload.post
+    assert_equal post, david.reload.post
+  end
+
+  def test_reassigning_the_same_record_keeps_the_associations_inverse
+    author = Author.create!(name: "Jimmy Tolkien")
+    post = author.create_post!(title: "The silly medallion", body: "")
+
+    post.author = author
+    assert_same post, author.post
+  end
+
+  def test_reassigning_another_instance_of_the_same_record_keeps_the_associations_inverse
+    author = Author.create!(name: "Jimmy Tolkien")
+    post = author.create_post!(title: "The silly medallion", body: "")
+
+    post.update!(author: Author.find(author.id))
+    assert_same post, author.post
+  end
+
+  def test_swapping_associations_keeps_the_new_inverses
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    jimmys_post = jimmy.create_post!(title: "The silly medallion", body: "")
+    davids_post = david.create_post!(title: "Welcome to the weblog", body: "")
+
+    jimmys_post.update!(author: david)
+    davids_post.update!(author: jimmy)
+
+    assert_same davids_post, jimmy.post
+    assert_same jimmys_post, david.post
+  end
+
+  def test_removing_an_association_keeps_a_newer_inverse
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    jimmys_post = jimmy.create_post!(title: "The silly medallion", body: "")
+    davids_post = david.create_post!(title: "Welcome to the weblog", body: "")
+
+    jimmys_post.author = david
+    davids_post.author = nil
+
+    assert_same jimmys_post, david.post
+  end
+
+  def test_changing_an_association_does_not_mark_an_unloaded_inverse_as_loaded
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    jimmys_post = jimmy.create_post!(title: "The silly medallion", body: "")
+    davids_post = david.create_post!(title: "Welcome to the weblog", body: "")
+
+    jimmys_post.update!(author: david)
+    david.reload
+    davids_post.update!(author: jimmy)
+
+    assert_equal jimmys_post, david.post
+  end
+
+  def test_removing_an_association_does_not_mark_an_unloaded_inverse_as_loaded
+    jimmy = Author.create!(name: "Jimmy Tolkien")
+    david = Author.create!(name: "DHH")
+    jimmys_post = jimmy.create_post!(title: "The silly medallion", body: "")
+    davids_post = david.create_post!(title: "Welcome to the weblog", body: "")
+
+    jimmys_post.update!(author: david)
+    david.reload
+    davids_post.update!(author: nil)
+
+    assert_equal jimmys_post, david.post
+  end
+
+  def test_changing_an_association_keeps_unsaved_records_in_the_previous_inverse_with_has_many_inversing
+    with_has_many_inversing do
+      book = Book.create!
+      other_book = Book.create!
+      citation = book.citations.create!
+      new_citation = book.citations.build
+
+      citation.book = other_book
+
+      assert_includes book.citations.target, new_citation
+      assert_same other_book, citation.book
+    end
   end
 
   def test_destroying_child_with_unloaded_parent_and_foreign_key_and_touch_is_possible_with_has_many_inversing

@@ -9,7 +9,7 @@ class ActiveStorage::PreviewImageJob < ActiveStorage::BaseJob
   def initialize(*arguments)
     ActiveStorage.deprecator.warn(<<~MSG.squish)
       ActiveStorage::PreviewImageJob is no longer used by Rails.
-      It is deprecated and will be removed in Rails 9.0.
+      It is deprecated and will be removed in Rails 8.3.
       Use the ActiveStorage::CreateVariantsJob instead.
     MSG
     super

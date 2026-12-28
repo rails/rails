@@ -91,6 +91,8 @@ module ActiveSupport
       end
 
       # Wait notifications to be published.
+      #
+      #: () -> void
       def wait
         @notifier.wait
       end

@@ -80,11 +80,15 @@ module ActionCable
       # This method is called every time an Action Cable client establishes an underlying connection.
       # Override it in your class to define authentication logic and
       # populate connection identifiers.
+      #
+      #: () -> void
       def connect
       end
 
       # This method is called every time an Action Cable client disconnects.
       # Override it in your class to cleanup the relevant application state (e.g., presence, online counts, etc.)
+      #
+      #: () -> void
       def disconnect
       end
 
@@ -117,6 +121,10 @@ module ActionCable
         socket.transmit(data)
       end
 
+      def raw_transmit(data) # :nodoc:
+        socket.raw_transmit(data)
+      end
+
       # Close the connection.
       def close(reason: nil, reconnect: true)
         transmit(
@@ -130,6 +138,8 @@ module ActionCable
       # Return a basic hash of statistics for the connection keyed with `identifier`,
       # `started_at`, `subscriptions`, and `request_id`. This can be returned by a
       # health check against the connection.
+      #
+      #: () -> { identifier: String, started_at: Time, subscriptions: Array[String], request_id: String? }
       def statistics
         {
           identifier: connection_identifier,

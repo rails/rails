@@ -23,6 +23,10 @@ class ActiveStorage::Service::MirrorServiceTest < ActiveSupport::TestCase
     assert_equal :mirror, @service.name
   end
 
+  test "is not public" do
+    assert_false @service.public?
+  end
+
   test "uploading to all services" do
     old_service = ActiveStorage::Blob.service
     ActiveStorage::Blob.service = @service

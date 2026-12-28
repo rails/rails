@@ -69,6 +69,15 @@ module ActionView
       # when you call translate in a template and translators know which keys
       # they can provide HTML values for.
       #
+      # A string `:default`, or a string that a proc `:default` returns, is not
+      # marked as `html_safe`, even for these keys, so views escape it. To render
+      # HTML from a `:default`, use an `html_safe` string that interpolates no
+      # values:
+      #
+      # ```
+      # <%= translate("missing_html", default: "<b>Bye</b>".html_safe) %>
+      # ```
+      #
       # To access the translated text along with the fully resolved
       # translation key, `translate` accepts a block:
       #

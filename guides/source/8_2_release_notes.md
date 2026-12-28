@@ -33,6 +33,8 @@ Please refer to the [Changelog][railties] for detailed changes.
 
 ### Removals
 
+*   Remove deprecated `rails/tasks/statistics.rake` file.
+
 ### Deprecations
 
 ### Notable changes
@@ -55,6 +57,9 @@ Please refer to the [Changelog][action-cable] for detailed changes.
 
 ### Deprecations
 
+*   Deprecate streaming more than once from the same broadcasting in a channel
+    instance.
+
 ### Notable changes
 
 Action Pack
@@ -63,6 +68,21 @@ Action Pack
 Please refer to the [Changelog][action-pack] for detailed changes.
 
 ### Removals
+
+*   Remove deprecated `config.action_controller.raise_on_open_redirects`.
+    Use `config.action_controller.action_on_open_redirect` instead.
+
+*   Remove deprecated support for passing a Hash to routing mapper methods.
+
+*   Remove deprecated `ActionDispatch::ParamBuilder.ignore_leading_brackets`.
+
+*   Remove deprecated `ActionDispatch::QueryParser.strict_query_string_separator`.
+
+*   Remove the effect of `config.action_controller.escape_json_responses = true`.
+    JSON responses are no longer HTML-escaped.
+
+*   Remove support for dynamic `:controller` and `:action` route segments.
+    ([Pull Request](https://github.com/rails/rails/pull/58893))
 
 ### Deprecations
 
@@ -94,6 +114,9 @@ Please refer to the [Changelog][action-view] for detailed changes.
 
 ### Deprecations
 
+*   Deprecate `render` calls with `:renderable` objects that respond to
+    `#render_in` without accepting keyword arguments.
+
 ### Notable changes
 
 *   Add ability to pass a block when rendering a collection. The block is executed
@@ -117,9 +140,30 @@ Please refer to the [Changelog][active-record] for detailed changes.
 
 ### Removals
 
+*   Reset the association after `insert_all`/`upsert_all`, dropping unpersisted records.
+
+*   Raise `ActiveRecordError` when calling `update_all` with `distinct`, `with` or `with_recursive`.
+
+*   Always raise `MissingRequiredOrderError` when calling an order dependent finder method
+    without `order` on a model with no order columns; remove
+    `config.active_record.raise_on_missing_required_finder_order_columns`.
+
+*   Remove deprecated `ActiveRecord::Base.signed_id_verifier_secret`.
+
+*   Remove deprecated `ActiveRecord::DatabaseConfigurations::HashConfig#pool`.
+
 ### Deprecations
 
+*   Deprecate passing a schema-qualified extension name to `enable_extension`
+    and `disable_extension` on PostgreSQL in favor of the `:schema` option,
+    e.g. `enable_extension "hstore", schema: "extensions"`.
+
 ### Notable changes
+
+*   `PostgreSQLAdapter#extensions` returns extension names only, without the
+    schema of their member objects, when
+    `config.active_record.postgresql_adapter_unqualified_extension_names` is
+    `true`, which is the default with `config.load_defaults 8.2`.
 
 *   PostgreSQL `DROP DATABASE` now automatically uses the `FORCE` option on
     supported versions, disconnecting clients before dropping. This allows
@@ -181,6 +225,19 @@ Please refer to the [Changelog][active-support] for detailed changes.
 
 ### Removals
 
+*   Remove deprecated `ActiveSupport::Concurrency::LoadInterlockAwareMonitor`.
+
+*   Remove deprecated `ActiveSupport::Dependencies::Interlock#loading`.
+
+*   Remove deprecated `ActiveSupport::Dependencies.load_interlock`.
+
+*   Remove deprecated `ActiveSupport::Configurable`.
+
+*   Remove deprecated `config.active_support.to_time_preserves_timezone`.
+
+*   Remove deprecated `ActiveSupport::Multibyte::Chars`, `String#mb_chars` and
+    `ActiveSupport::Multibyte.proxy_class=`.
+
 ### Deprecations
 
 ### Notable changes
@@ -203,6 +260,8 @@ Please refer to the [Changelog][active-job] for detailed changes.
 *   Remove deprecated `sidekiq` Active Job adapter.
 
     The adapter is available in the `sidekiq` gem.
+
+*   Raise when a custom Active Job serializer doesn't define a public `#klass`.
 
 ### Deprecations
 

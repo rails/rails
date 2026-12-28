@@ -28,6 +28,8 @@ module ActiveRecord
       class_attribute :_destroy_association_async_job, instance_accessor: false, default: "ActiveRecord::DestroyAssociationAsyncJob"
 
       # The job class used to destroy associations in the background.
+      #
+      #: () -> Class?
       def self.destroy_association_async_job
         if _destroy_association_async_job.is_a?(String)
           self._destroy_association_async_job = _destroy_association_async_job.constantize
@@ -82,6 +84,8 @@ module ActiveRecord
       self.configurations = {}
 
       # Returns a fully resolved ActiveRecord::DatabaseConfigurations object.
+      #
+      #: () -> ActiveRecord::DatabaseConfigurations
       def self.configurations
         @@configurations
       end
@@ -100,6 +104,11 @@ module ActiveRecord
       class_attribute :strict_loading_mode, instance_accessor: false, default: :all
 
       class_attribute :has_many_inversing, instance_accessor: false, default: false
+
+      # Whether a `limit` or an `offset` in an association's scope picks each
+      # record's own associated records. An association says so for itself with
+      # the `limits_per_record` option.
+      class_attribute :limits_per_record_by_default, instance_accessor: false, default: false
 
       class_attribute :run_commit_callbacks_on_first_saved_instances_in_transaction, instance_accessor: false, default: true
 
@@ -140,7 +149,7 @@ module ActiveRecord
         end
       end
 
-      self.filter_attributes = []
+      @filter_attributes = []
 
       def self.connection_handler
         ActiveSupport::IsolatedExecutionState[:active_record_connection_handler] ||
@@ -176,6 +185,8 @@ module ActiveRecord
       #   ActiveRecord::Base.current_role #=> :reading
       # end
       # ```
+      #
+      #: () -> Symbol
       def self.current_role
         connected_to_stack.reverse_each do |hash|
           return hash[:role] if hash[:role] && hash[:klasses].include?(Base)
@@ -185,7 +196,7 @@ module ActiveRecord
         default_role
       end
 
-      # Returns the symbol representing the current connected shard.
+      # Returns the symbol or integer representing the current connected shard.
       #
       # ```
       # ActiveRecord::Base.connected_to(role: :reading) do
@@ -196,6 +207,8 @@ module ActiveRecord
       #   ActiveRecord::Base.current_shard #=> :one
       # end
       # ```
+      #
+      #: () -> (Symbol | Integer)
       def self.current_shard
         connected_to_stack.reverse_each do |hash|
           return hash[:shard] if hash[:shard] && hash[:klasses].include?(Base)
@@ -217,6 +230,8 @@ module ActiveRecord
       #   ActiveRecord::Base.current_preventing_writes #=> false
       # end
       # ```
+      #
+      #: () -> bool
       def self.current_preventing_writes
         connected_to_stack.reverse_each do |hash|
           return hash[:prevent_writes] if !hash[:prevent_writes].nil? && hash[:klasses].include?(Base)
@@ -383,13 +398,11 @@ module ActiveRecord
       end
 
       # Returns columns which shouldn't be exposed while calling `#inspect`.
+      #
+      #: () -> Array[Symbol | String | Regexp | Proc]
       def filter_attributes
         if @filter_attributes.nil?
-          if superclass <= Base
-            superclass.filter_attributes
-          else
-            nil
-          end
+          superclass.filter_attributes
         else
           @filter_attributes
         end
@@ -397,15 +410,15 @@ module ActiveRecord
 
       # Specifies columns which shouldn't be exposed while calling `#inspect`.
       def filter_attributes=(filter_attributes)
-        @inspection_filter = nil
         previous = if @filter_attributes
           self.filter_attributes
         else
           Base.filter_attributes
         end
-        changes = @filter_attributes = filter_attributes
+        changes = filter_attributes - previous
+        @filter_attributes = filter_attributes
+        @inspection_filter = nil
 
-        changes -= previous if previous
         FilterAttributeHandler.sensitive_attribute_was_declared(self, changes)
       end
 
@@ -608,6 +621,8 @@ module ActiveRecord
     ##
     def initialize_dup(other) # :nodoc:
       @attributes = init_attributes(other)
+      @destroyed_by_association = nil
+      @marked_for_destruction = false
 
       _run_initialize_callbacks
 
@@ -707,6 +722,8 @@ module ActiveRecord
     # ```
     # [ Person.find(1), Person.find(2), Person.find(3) ] & [ Person.find(1), Person.find(4) ] # => [ Person.find(1) ]
     # ```
+    #
+    #: () -> Integer
     def hash
       id = self.id
 
@@ -720,12 +737,16 @@ module ActiveRecord
     # Clone and freeze the attributes hash such that associations are still
     # accessible, even on destroyed records, but cloned models will not be
     # frozen.
+    #
+    #: () -> self
     def freeze
       @attributes = @attributes.clone.freeze
       self
     end
 
     # Returns `true` if the attributes hash has been frozen.
+    #
+    #: () -> bool
     def frozen?
       @attributes.frozen?
     end
@@ -748,6 +769,8 @@ module ActiveRecord
     end
 
     # Returns `true` if the record is read only.
+    #
+    #: () -> bool
     def readonly?
       @readonly
     end
@@ -804,11 +827,15 @@ module ActiveRecord
     attr_reader :strict_loading_mode
 
     # Returns `true` if the record uses strict_loading with `:n_plus_one_only` mode enabled.
+    #
+    #: () -> bool
     def strict_loading_n_plus_one_only?
       @strict_loading_mode == :n_plus_one_only
     end
 
     # Returns `true` if the record uses strict_loading with `:all` mode enabled.
+    #
+    #: () -> bool
     def strict_loading_all?
       @strict_loading_mode == :all
     end
@@ -842,6 +869,8 @@ module ActiveRecord
     # ```
     #
     # but you won't be able to persist the changes.
+    #
+    #: () -> void
     def readonly!
       @readonly = true
     end
@@ -864,6 +893,8 @@ module ActiveRecord
     # Post.first.inspect
     # #=> "#<Post id: 1, title: "Hello, World!">"
     # ```
+    #
+    #: () -> String
     def inspect
       inspect_with_attributes(attributes_for_inspect)
     end
@@ -876,6 +907,7 @@ module ActiveRecord
     # #=> "#<Post id: 1, title: "Hello, World!", published_at: "2023-10-23 14:28:11 +0000">"
     # ```
     #
+    #: () -> String
     def full_inspect
       inspect_with_attributes(all_attributes_for_inspect)
     end

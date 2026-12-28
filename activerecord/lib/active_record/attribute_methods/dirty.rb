@@ -84,12 +84,14 @@ module ActiveRecord
       # #### Options
       #
       # `from`
-      # :   When specified, this method will return false unless the original
+      # :   When specified, this method will return `false` unless the original
       # value is equal to the given value.
       #
       # `to`
-      # :   When specified, this method will return false unless the value will be
+      # :   When specified, this method will return `false` unless the value will be
       # changed to the given value.
+      #
+      #: (String | Symbol, **untyped) -> bool
       def saved_change_to_attribute?(attr_name, **options)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_before_last_save.changed?(attr_name.to_s, **options)
@@ -141,12 +143,14 @@ module ActiveRecord
       # #### Options
       #
       # `from`
-      # :   When specified, this method will return false unless the original
+      # :   When specified, this method will return `false` unless the original
       # value is equal to the given value.
       #
       # `to`
-      # :   When specified, this method will return false unless the value will be
+      # :   When specified, this method will return `false` unless the value will be
       # changed to the given value.
+      #
+      #: (String | Symbol, **untyped) -> bool
       def will_save_change_to_attribute?(attr_name, **options)
         attr_name = attr_name.name if attr_name.is_a?(Symbol)
         mutations_from_database.changed?(attr_name.to_s, **options)
@@ -211,6 +215,22 @@ module ActiveRecord
         mutations_from_database.changed_values
       end
 
+      def init_attributes(other) # :nodoc:
+        attrs = super
+
+        # The duplicate has to insert every value the row had, also when the
+        # record was destroyed. A new record already tracks what it has to insert.
+        unless other.new_record?
+          # Mutate the copied attributes rather than calling `map` on the
+          # defaults, to keep the "LazyIndexedAttributeSet" type.
+          self.class._default_attributes.values.each do |attr|
+            attrs[attr.name] = attr.with_value_from_user(attrs.fetch_value(attr.name))
+          end
+        end
+
+        attrs
+      end
+
       private
         def init_internals
           super
@@ -267,11 +287,17 @@ module ActiveRecord
 
         def attribute_names_for_partial_inserts
           if partial_inserts?
-            changed_attribute_names_to_save
+            names = changed_attribute_names_to_save | attribute_names_to_always_insert
+            self.class.mapped_table.nullable_default_function_columns.each do |name|
+              names << name if user_provided_nil?(name) && !names.include?(name)
+            end
+            names
           else
             attribute_names.reject do |attr_name|
-              if column_for_attribute(attr_name).auto_populated_on_insert? ||
-                  self.class.counter_cache_column?(attr_name)
+              column = column_for_attribute(attr_name)
+              if column.auto_populated_on_insert?
+                !attribute_changed?(attr_name) && !(column.null && user_provided_nil?(attr_name))
+              elsif self.class.counter_cache_column?(attr_name)
                 !attribute_changed?(attr_name) && !user_provided_nil?(attr_name)
               end
             end

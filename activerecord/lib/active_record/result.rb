@@ -64,12 +64,16 @@ module ActiveRecord
       @affected_rows = affected_rows
     end
 
-    # Returns true if this result set includes the column named `name`
+    # Returns `true` if this result set includes the column named `name`
+    #
+    #: (String) -> bool
     def includes_column?(name)
       @columns.include? name
     end
 
     # Returns the number of elements in the rows array.
+    #
+    #: () -> Integer
     def length
       @rows.length
     end
@@ -88,12 +92,16 @@ module ActiveRecord
       end
     end
 
-    # Returns true if there are no records, otherwise false.
+    # Returns `true` if there are no records, otherwise `false`.
+    #
+    #: () -> bool
     def empty?
       rows.empty?
     end
 
     # Returns an array of hashes representing each row record.
+    #
+    #: () -> Array[Hash[String, top]]
     def to_ary
       hash_rows
     end
@@ -112,6 +120,8 @@ module ActiveRecord
     # Returns the `ActiveRecord::Type` type of all columns.
     # Note that not all database adapters return the result types,
     # so the hash may be empty.
+    #
+    #: () -> Hash[String | Integer, ActiveModel::Type::Value]
     def column_types
       if @column_types
         @types_hash ||= begin
@@ -209,6 +219,19 @@ module ActiveRecord
       @rows.map { |row| yield layout.build(row), indexes }
     end
 
+    # Skips building a RowLayout when the rows are already in the builder's slot order.
+    #: [T] (ActiveModel::AttributeSet::Builder) { (Array[untyped], Hash[String, Integer] | ActiveModel::IndexedRow::ExtendedIndexes) -> T } -> Array[T]
+    def map_rows_for_attributes(builder, &block) # :nodoc:
+      indexes = builder.indexes
+      names = builder.names
+      # Ignored columns can leave holes in the builder's slots.
+      if names.size == indexes.size && names.eql?(@columns)
+        @rows.map { |row| yield row, indexes }
+      else
+        map_rows(indexes, &block)
+      end
+    end
+
     # Like #map_rows, but each row is laid out for the column map that
     # +column_map_for+ returns for that row's value of +column_name+, and
     # that value is yielded with the row. +column_map_for+ is called once
@@ -223,6 +246,26 @@ module ActiveRecord
         layout = layouts[value] ||= RowLayout.new(@columns, column_map_for.call(value), @column_types)
         yield layout.build(row), layout.indexes, value
       end
+    end
+
+    # Returns this result without the columns named, and those columns' values
+    # by row. Both are in row order, so a caller can pair them up.
+    #: (Array[String]) -> [Result, Array[Array[untyped]]]
+    def extract_columns(names) # :nodoc:
+      taken = names.map { |name| @columns.index(name) }
+      kept = @columns.each_index.to_a - taken
+      values = []
+
+      # The columns are selected after the record's own, so each row splits.
+      rows = if taken == (kept.size...@columns.size).to_a
+        @rows.map { |row| values << row[kept.size..]; row[0, kept.size] }
+      else
+        @rows.map { |row| values << taken.map { |i| row[i] }; kept.map { |i| row[i] } }
+      end
+
+      rest = Result.new(@columns.values_at(*kept), rows, @column_types&.values_at(*kept),
+                        affected_rows: @affected_rows)
+      [rest, values]
     end
 
     def indexed_rows # :nodoc:

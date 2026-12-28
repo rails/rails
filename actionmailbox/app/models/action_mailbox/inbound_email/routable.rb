@@ -13,11 +13,15 @@ module ActionMailbox::InboundEmail::Routable
   end
 
   # Enqueue a `RoutingJob` for this `InboundEmail`.
+  #
+  #: () -> void
   def route_later
     ActionMailbox::RoutingJob.perform_later self
   end
 
   # Route this `InboundEmail` using the routing rules declared on the `ApplicationMailbox`.
+  #
+  #: () -> void
   def route
     ApplicationMailbox.route self
   end

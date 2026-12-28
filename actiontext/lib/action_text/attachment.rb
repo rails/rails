@@ -55,7 +55,7 @@ module ActionText
         end
 
         def process_attributes(attributes)
-          attributes.transform_keys { |key| key.to_s.underscore.dasherize }.slice(*ATTRIBUTES)
+          attributes.transform_keys { |key| key.to_s.underscore.dasherize }.slice(*ATTRIBUTES).compact
         end
     end
 
@@ -64,6 +64,7 @@ module ActionText
     delegate :to_param, to: :attachable
     delegate_missing_to :attachable
 
+    #: (Nokogiri::XML::Element, top) -> void
     def initialize(node, attachable)
       @node = node
       @attachable = attachable
@@ -78,12 +79,16 @@ module ActionText
     #
     # A caption is shown alongside the attachment, whereas alternative text
     # describes it for people who cannot see it. They serve different purposes,
-    # so an attachment may have either, both, or neither.
+    # so an attachment may have either, both, or neither. An empty string (`""`)
+    # is preserved to mark a decorative image, while `nil` indicates that no
+    # `alt` attribute was set.
     #
     #     attachment = ActionText::Attachment.from_attachable(attachable, alt: "A racecar on a track")
     #     attachment.alt # => "A racecar on a track"
+    #
+    #: () -> String?
     def alt
-      node_attributes["alt"].presence
+      node_attributes["alt"]
     end
 
     def full_attributes
@@ -119,6 +124,8 @@ module ActionText
     #     attachable = Person.create! name: "Javan"
     #     attachment = ActionText::Attachment.from_attachable(attachable)
     #     attachment.to_plain_text # => "[Javan]"
+    #
+    #: () -> String
     def to_plain_text
       if respond_to?(:attachable_plain_text_representation)
         attachable_plain_text_representation(caption)
@@ -202,6 +209,8 @@ module ActionText
     #     attachable = Person.create! name: "Javan"
     #     attachment = ActionText::Attachment.from_attachable(attachable)
     #     attachment.to_html # => "<action-text-attachment sgid=\"BAh7CEk...
+    #
+    #: () -> String
     def to_html
       HtmlConversion.node_to_html(node)
     end

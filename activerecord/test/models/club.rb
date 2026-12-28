@@ -23,6 +23,8 @@ class Club < ActiveRecord::Base
 
   has_many :tenant_memberships
   has_many :tenant_members, through: :tenant_memberships, source: :member
+  has_many :tenant_simple_members, through: :tenant_memberships, source: :simple_member
+  has_many :tenant_member_details, through: :tenant_members, source: :member_detail
 
   accepts_nested_attributes_for :membership
 

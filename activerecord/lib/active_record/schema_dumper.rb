@@ -102,7 +102,7 @@ module ActiveRecord
 
       # turns 20170404131909 into "2017_04_04_131909"
       def formatted_version
-        stringified = @version.to_s
+        stringified = +@version.to_s
         return stringified unless stringified.length == 14
         stringified.insert(4, "_").insert(7, "_").insert(10, "_")
       end
@@ -349,7 +349,7 @@ module ActiveRecord
 
           unless check_invalid.empty?
             remaining = StringIO.new
-            table_name = remove_prefix_and_suffix(table).inspect
+            table_name = relation_name(remove_prefix_and_suffix(table)).inspect
 
             add_check_constraint_statements = check_invalid.map do |check|
               "  add_check_constraint #{([table_name] + check_parts(check)).join(', ')}"

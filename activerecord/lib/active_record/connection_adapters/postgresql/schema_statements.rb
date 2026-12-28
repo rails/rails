@@ -79,12 +79,16 @@ module ActiveRecord
           execute drop_table_sql(*table_names, **options)
         end
 
-        # Returns true if schema exists.
+        # Returns `true` if schema exists.
+        #
+        #: (String) -> bool
         def schema_exists?(name)
           query_value("SELECT COUNT(*) FROM pg_namespace WHERE nspname = #{quote(name)}").to_i > 0
         end
 
         # Verifies existence of an index with a given name.
+        #
+        #: (Symbol | String, String) -> bool
         def index_name_exists?(table_name, index_name)
           table = quoted_scope(table_name)
           index = quoted_scope(index_name)
@@ -124,11 +128,15 @@ module ActiveRecord
         end
 
         # Returns the current database name.
+        #
+        #: () -> String
         def current_database
           query_value("SELECT current_database()")
         end
 
         # Returns the current schema name.
+        #
+        #: () -> String?
         def current_schema
           query_value("SELECT current_schema")
         end
@@ -142,16 +150,22 @@ module ActiveRecord
         end
 
         # Returns the current database encoding format.
+        #
+        #: () -> String
         def encoding
           query_value("SELECT pg_encoding_to_char(encoding) FROM pg_database WHERE datname = current_database()")
         end
 
         # Returns the current database collation.
+        #
+        #: () -> String
         def collation
           query_value("SELECT datcollate FROM pg_database WHERE datname = current_database()")
         end
 
         # Returns the current database ctype.
+        #
+        #: () -> String
         def ctype
           query_value("SELECT datctype FROM pg_database WHERE datname = current_database()")
         end
@@ -187,6 +201,8 @@ module ActiveRecord
         end
 
         # Returns an array of schema names.
+        #
+        #: () -> Array[String]
         def schema_names
           query_values(<<~SQL)
             SELECT nspname
@@ -239,6 +255,8 @@ module ActiveRecord
         end
 
         # Returns the active schema search path.
+        #
+        #: () -> String
         def schema_search_path
           @schema_search_path ||=
             with_raw_connection { |conn| conn.parameter_status("search_path") } ||
@@ -246,6 +264,8 @@ module ActiveRecord
         end
 
         # Returns the current client message level.
+        #
+        #: () -> String
         def client_min_messages
           query_value("SHOW client_min_messages")
         end
@@ -777,6 +797,7 @@ module ActiveRecord
         # exclusion_constraint_exists?(:invoices, name: "invoices_date_overlap")
         # ```
         #
+        #: (String | Symbol, **untyped) -> bool
         def exclusion_constraint_exists?(table_name, **options)
           if !options.key?(:name) && !options.key?(:expression)
             raise ArgumentError, "At least one of :name or :expression must be supplied"
@@ -846,6 +867,8 @@ module ActiveRecord
         # to provide this in a migration's `change` method so it can be reverted.
         # In that case, `column_name` will be used by #add_unique_constraint.
         def remove_unique_constraint(table_name, column_name = nil, **options)
+          options[:name] ||= unique_constraint_name(table_name, column: column_name, **options)
+
           at = build_alter_table_definition(table_name)
           at.remove_unique_constraint(column_name, **options)
 
@@ -858,6 +881,7 @@ module ActiveRecord
         # unique_constraint_exists?(:sections, name: "unique_position")
         # ```
         #
+        #: (String | Symbol, **untyped) -> bool
         def unique_constraint_exists?(table_name, **options)
           if !options.key?(:name) && !options.key?(:column)
             raise ArgumentError, "At least one of :name or :column must be supplied"
@@ -1099,7 +1123,7 @@ module ActiveRecord
           def resolved_tables(schema, tables)
             <<~SQL.chomp
               WITH tables AS (
-                SELECT DISTINCT ON (c.relname) c.oid, c.relname, c.relkind
+                SELECT DISTINCT ON (c.relname) c.oid, c.relname, c.relkind, c.relpersistence
                 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 WHERE n.nspname = #{schema}
@@ -1156,6 +1180,7 @@ module ActiveRecord
                 SELECT t.relname AS table_name,
                        pg_catalog.obj_description(t.oid, 'pg_class') AS comment,
                        pg_catalog.pg_get_partkeydef(t.oid) AS partition_key,
+                       t.relpersistence = 'u' AS unlogged,
                        i.inhparent::regclass::text AS parent
                 FROM tables t
                 LEFT JOIN pg_inherits i ON i.inhrelid = t.oid
@@ -1173,6 +1198,12 @@ module ActiveRecord
             return options unless first
 
             options[:comment] = first["comment"] if first["comment"]
+
+            # PostgreSQL can't distinguish explicitly unlogged tables from those
+            # created by the create_unlogged_tables setting.
+            if first["unlogged"] && !PostgreSQLAdapter.create_unlogged_tables
+              options[:unlogged] = true
+            end
 
             parents = rows.filter_map { |row| row["parent"] }
 
@@ -1289,9 +1320,17 @@ module ActiveRecord
             inddef[(inddef.index(head) + head.size)...-1]
           end
 
-          def fetch_foreign_keys(tables)
+          def foreign_key_for(from_table, to_table: nil, **options)
+            return super unless to_table && use_foreign_keys?
+
+            keys = fetch_foreign_keys([from_table.to_s], to_table: to_table)[from_table.to_s]
+            find_matching_foreign_key(keys, to_table, options)
+          end
+
+          def fetch_foreign_keys(tables, to_table: nil)
             fetch_by_schema(tables) do |schema, group|
               conenforced_column = supports_enforced_foreign_keys? ? ", c.conenforced AS enforced" : ""
+              to_table_condition = "AND c.confrelid = to_regclass(#{quote(quote_table_name(to_table))})" if to_table
 
               rows = query_all(<<~SQL)
                 #{resolved_tables(schema, group)}
@@ -1310,7 +1349,7 @@ module ActiveRecord
                   ) AS confkey_names
                 FROM pg_constraint c
                 JOIN tables t ON c.conrelid = t.oid
-                WHERE c.contype = 'f'
+                WHERE c.contype = 'f' #{to_table_condition}
                 ORDER BY c.conname
               SQL
               by_name = rows.group_by { |row| row["from_table"] }
@@ -1448,6 +1487,10 @@ module ActiveRecord
 
           def valid_primary_key_options
             super + [:identity]
+          end
+
+          def valid_table_definition_options
+            super + [:unlogged]
           end
 
           def create_table_definition(name, **options)
@@ -1606,11 +1649,11 @@ module ActiveRecord
               raise(ArgumentError, "Table '#{table_name}' has no unique constraint for #{column || options}")
           end
 
-          # Every table on the search path as [regclass::text, relname]. regclass::text
+          # Every table on the search path as [regclass::text, relname, nspname]. regclass::text
           # schema-qualifies a name unless it resolves unqualified on the search path.
           def search_path_tables
             query_rows(<<~SQL, "SCHEMA")
-              SELECT c.oid::regclass::text, c.relname
+              SELECT c.oid::regclass::text, c.relname, n.nspname
               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
               WHERE n.nspname = ANY (current_schemas(false)) AND c.relkind IN ('r','p')
             SQL

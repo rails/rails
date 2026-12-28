@@ -180,6 +180,43 @@ class AttributeMethodsTest < ActiveModel::TestCase
     assert_equal "value of foo", klass.new.foo
   end
 
+  test "attribute method patterns added to a parent reach subclasses that added their own first" do
+    parent = Class.new(ModelWithAttributes) do
+      private
+        def attribute_upcased(name) = attribute(name).upcase
+        def attribute_reversed(name) = attribute(name).reverse
+        def first_attribute(name) = attribute(name).split.first
+        def wrapped_attribute_now(name) = "[#{attribute(name)}]"
+    end
+    child = Class.new(parent) { attribute_method_suffix "_upcased" }
+    parent.attribute_method_suffix "_reversed"
+    parent.attribute_method_prefix "first_"
+    parent.attribute_method_affix prefix: "wrapped_", suffix: "_now"
+    child.define_attribute_methods(:foo)
+
+    assert_equal "VALUE OF FOO", child.new.foo_upcased
+    assert_equal "oof fo eulav", child.new.foo_reversed
+    assert_equal "value", child.new.first_foo
+    assert_equal "[value of foo]", child.new.wrapped_foo_now
+  end
+
+  test "attribute method patterns added to a parent keep the methods a subclass already generated" do
+    parent = Class.new(ModelWithAttributes) do
+      private
+        def attribute_upcased(name) = attribute(name).upcase
+        def attribute_reversed(name) = attribute(name).reverse
+    end
+    child = Class.new(parent) { attribute_method_suffix "_upcased" }
+    child.define_attribute_methods(:foo)
+    parent.attribute_method_suffix "_reversed"
+
+    assert_equal "value of foo", child.new.foo
+    assert_equal "VALUE OF FOO", child.new.foo_upcased
+
+    child.define_attribute_methods(:foo)
+    assert_equal "oof fo eulav", child.new.foo_reversed
+  end
+
   test "#define_attribute_method generates attribute method with invalid identifier characters" do
     ModelWithWeirdNamesAttributes.define_attribute_method(:'a?b')
 
@@ -356,14 +393,14 @@ class AttributeMethodsTest < ActiveModel::TestCase
     m.attributes = { "private_method" => "<3", "protected_method" => "O_o" }
 
     assert_not_respond_to m, :private_method
-    assert m.respond_to?(:private_method, true)
+    assert_true m.respond_to?(:private_method, true)
 
     c = ClassWithProtected.new
 
     # This is messed up, but it's how Ruby works at the moment. Apparently it will be changed
     # in the future.
     assert_equal c.respond_to?(:protected_method), m.respond_to?(:protected_method)
-    assert m.respond_to?(:protected_method, true)
+    assert_true m.respond_to?(:protected_method, true)
   end
 
   test "should use attribute_missing to dispatch a missing attribute" do

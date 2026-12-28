@@ -69,6 +69,7 @@ module ActiveSupport
       true
     end
 
+    #: () -> bool
     def extractable_options?
       true
     end
@@ -100,6 +101,7 @@ module ActiveSupport
   # h.boy  # => 'John'
   # ```
   class InheritableOptions < OrderedOptions
+    #: (?Hash[Symbol, top]?) -> void
     def initialize(parent = nil)
       @parent = parent
       if @parent.kind_of?(OrderedOptions)
@@ -143,6 +145,7 @@ module ActiveSupport
       pp.pp_hash(to_h)
     end
 
+    #: (top) -> bool
     def key?(key)
       super || @parent.key?(key)
     end
@@ -154,6 +157,7 @@ module ActiveSupport
       @parent.keys | super
     end
 
+    #: (_ToSym) -> bool
     def overridden?(key)
       !!(@parent && @parent.key?(key) && own_key?(key.to_sym))
     end

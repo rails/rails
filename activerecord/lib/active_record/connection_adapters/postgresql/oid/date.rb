@@ -6,6 +6,8 @@ module ActiveRecord
       module OID # :nodoc:
         class Date < Type::Date # :nodoc:
           def cast_value(value)
+            return super unless value.is_a?(::String)
+
             case value
             when "infinity" then ::Float::INFINITY
             when "-infinity" then -::Float::INFINITY

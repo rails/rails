@@ -78,7 +78,10 @@ module ActiveSupport
         return obj unless unshareable_proc_action
 
         make_shareable(obj, **)
-      rescue Ractor::IsolationError
+      rescue Ractor::Error => error
+        # Ruby 4.1 wraps an error raised by a #freeze method in a Ractor::Error.
+        raise unless error.is_a?(Ractor::IsolationError) || error.cause.is_a?(Ractor::IsolationError)
+
         case unshareable_proc_action
         when :raise
           raise
@@ -115,7 +118,9 @@ module ActiveSupport
           if Ractor.main?
             obj.instance_eval(&block)
           else
-            require "ractor/dispatch" unless defined?(Ractor::Dispatch)
+            # Check for the method, as the constant is defined before the gem has
+            # finished loading, possibly in another Ractor.
+            require "ractor/dispatch" unless defined?(Ractor::Dispatch.main)
             shareable_block = Ractor.shareable_proc(&block)
             Ractor::Dispatch.main.run { obj.instance_eval(&shareable_block) }
           end

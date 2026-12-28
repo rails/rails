@@ -102,29 +102,71 @@ module ActiveRecord
           hints
         end
 
+        def build_order_for_value_position(arel_column, values, filter: true) # :nodoc:
+          # `FIELD` doesn't always compare values like `=` does, so only use it for
+          # values cast to integers. Values of an SQL expression are not cast.
+          if values.all? { |value| value.is_a?(Arel::Nodes::Quoted) && value.value.is_a?(Integer) }
+            # `FIELD` returns the first match, which in the reversed list is the
+            # last position of a repeated value.
+            Arel::Nodes::NamedFunction.new("FIELD", [arel_column, *values.uniq.reverse]).desc
+          else
+            super
+          end
+        end
+
         def cli_args(config) # :nodoc:
           cli_arg_map.filter_map { |opt, arg| "#{arg}=#{config[opt]}" if config[opt] }
+        end
+
+        def cli_args_for(command, config) # :nodoc:
+          return cli_args(config) unless config[:ssl_mode] && mariadb_cli?(command)
+
+          cli_args(config.except(:ssl_mode)) + mariadb_ssl_mode_args(config[:ssl_mode])
         end
 
         def dbconsole(config, options = {})
           mysql_config = config.configuration_hash
 
-          args = cli_args(mysql_config.except(:password))
+          find_cmd_and_exec(ActiveRecord.database_cli[:mysql]) do |command|
+            args = cli_args_for(command, mysql_config.except(:password))
 
-          if mysql_config[:password] && options[:include_password]
-            args << "--password=#{mysql_config[:password]}"
-          elsif mysql_config[:password] && !mysql_config[:password].to_s.empty?
-            args << "-p"
+            if mysql_config[:password] && options[:include_password]
+              args << "--password=#{mysql_config[:password]}"
+            elsif mysql_config[:password] && !mysql_config[:password].to_s.empty?
+              args << "-p"
+            end
+
+            args << config.database
           end
-
-          args << config.database
-
-          find_cmd_and_exec(ActiveRecord.database_cli[:mysql], *args)
         end
 
         def native_database_types # :nodoc:
           NATIVE_DATABASE_TYPES
         end
+
+        private
+          def mariadb_cli?(command)
+            %w[mariadb mariadb-dump].include?(File.basename(command.to_s).downcase.delete_suffix(".exe"))
+          end
+
+          # MariaDB's client has no --ssl-mode. With --ssl and no certificate verification
+          # it connects in plaintext to a server that offers no TLS, so REQUIRED and
+          # VERIFY_CA get the options of VERIFY_IDENTITY. An option file can turn
+          # verification on, which keeps TLS on in MariaDB 10.6 and 10.11, so DISABLED
+          # turns both off.
+          def mariadb_ssl_mode_args(ssl_mode)
+            case ssl_mode.to_s.upcase.delete_prefix("SSL_MODE_")
+            when "DISABLED"
+              ["--skip-ssl", "--skip-ssl-verify-server-cert"]
+            when "PREFERRED"
+              ["--ssl", "--skip-ssl-verify-server-cert"]
+            when "REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY"
+              ["--ssl", "--ssl-verify-server-cert"]
+            else
+              # Let the client reject an unknown value.
+              ["--ssl-mode=#{ssl_mode}"]
+            end
+          end
       end
 
       def get_database_version # :nodoc:
@@ -137,38 +179,47 @@ module ActiveRecord
         /mariadb/i.match?(full_version)
       end
 
+      #: () -> bool
       def supports_bulk_alter?
         true
       end
 
+      #: () -> bool
       def supports_index_sort_order?
         mariadb? ? database_version >= "10.8.1" : database_version >= "8.0.1"
       end
 
+      #: () -> bool
       def supports_expression_index?
         !mariadb? && database_version >= "8.0.13"
       end
 
+      #: () -> bool
       def supports_transaction_isolation?
         true
       end
 
+      #: () -> bool
       def supports_restart_db_transaction?
         true
       end
 
+      #: () -> bool
       def supports_explain?
         true
       end
 
+      #: () -> bool
       def supports_indexes_in_create?
         true
       end
 
+      #: () -> bool
       def supports_foreign_keys?
         true
       end
 
+      #: () -> bool
       def supports_check_constraints?
         if mariadb?
           database_version >= "10.3.10" || (database_version < "10.3" && database_version >= "10.2.22")
@@ -177,23 +228,38 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
       def supports_enforced_check_constraints?
         !mariadb? && database_version >= "8.0.16"
       end
 
+      #: () -> bool
       def supports_views?
         true
       end
 
+      #: () -> bool
       def supports_virtual_columns?
         true
       end
 
       # See https://dev.mysql.com/doc/refman/en/optimizer-hints.html for more details.
+      #
+      #: () -> bool
       def supports_optimizer_hints?
         !mariadb?
       end
 
+      #: () -> bool
+      def supports_window_functions?
+        if mariadb?
+          database_version >= "10.2.0"
+        else
+          database_version >= "8.0.2"
+        end
+      end
+
+      #: () -> bool
       def supports_common_table_expressions?
         if mariadb?
           database_version >= "10.2.1"
@@ -202,18 +268,32 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
+      def supports_lateral_joins?
+        !mariadb? && database_version >= "8.0.14"
+      end
+
+      #: () -> bool
+      def supports_values_table?
+        true
+      end
+
+      #: () -> bool
       def supports_advisory_locks?
         true
       end
 
+      #: () -> bool
       def supports_insert_on_duplicate_skip?
         true
       end
 
+      #: () -> bool
       def supports_insert_on_duplicate_update?
         true
       end
 
+      #: () -> bool
       def supports_insert_returning?
         mariadb? && database_version >= "10.5.0"
       end
@@ -224,6 +304,8 @@ module ActiveRecord
 
       # See https://dev.mysql.com/doc/refman/8.0/en/invisible-indexes.html for more details on MySQL feature.
       # See https://mariadb.com/kb/en/ignored-indexes/ for more details on the MariaDB feature.
+      #
+      #: () -> bool
       def supports_disabling_indexes?
         if mariadb?
           database_version >= "10.6.0"
@@ -242,26 +324,32 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
       def supports_json?
         !mariadb?
       end
 
+      #: () -> bool
       def supports_comments?
         true
       end
 
+      #: () -> bool
       def supports_comments_in_create?
         true
       end
 
+      #: () -> bool
       def supports_savepoints?
         true
       end
 
+      #: () -> bool
       def savepoint_errors_invalidate_transactions?
         true
       end
 
+      #: () -> bool
       def supports_lazy_transactions?
         true
       end
@@ -291,6 +379,8 @@ module ActiveRecord
       # * `:none` - Allow concurrent reads and writes (online DDL).
       # * `:shared` - Allow concurrent reads but block writes.
       # * `:exclusive` - Block all concurrent reads and writes.
+      #
+      #: () -> { default: String, none: String, shared: String, exclusive: String }
       def lock_options
         {
           default:   "LOCK = DEFAULT",
@@ -307,6 +397,7 @@ module ActiveRecord
         end
       end
 
+      #: () -> bool
       def connected?
         !(@raw_connection.nil? || @raw_connection.closed?)
       end
@@ -428,11 +519,15 @@ module ActiveRecord
       end
 
       # Returns the database character set.
+      #
+      #: () -> String
       def charset
         show_variable "character_set_database"
       end
 
       # Returns the database collation strategy.
+      #
+      #: () -> String
       def collation
         show_variable "collation_database"
       end
@@ -659,7 +754,7 @@ module ActiveRecord
           @strict_mode_deprecation_warned = true
           ActiveRecord.deprecator.warn(<<~MSG.squish)
             The `strict` option in database configurations is deprecated and
-            will be removed in Rails 9.0. Use `variables: { sql_mode: "..." }`
+            will be removed in Rails 8.3. Use `variables: { sql_mode: "..." }`
             to configure sql_mode directly instead.
           MSG
         end
@@ -686,50 +781,6 @@ module ActiveRecord
         disable_referential_integrity do
           execute_batch(statements, "Delete Tables")
         end
-      end
-
-      def build_insert_sql(insert) # :nodoc:
-        # Can use any column as it will be assigned to itself.
-        no_op_column = quote_column_name(insert.keys.first) if insert.keys.first
-
-        # MySQL 8.0.19 replaces `VALUES(<expression>)` clauses with row and column alias names, see https://dev.mysql.com/worklog/task/?id=6312 .
-        # then MySQL 8.0.20 deprecates the `VALUES(<expression>)` see https://dev.mysql.com/worklog/task/?id=13325 .
-        if supports_insert_raw_alias_syntax? && insert.update_duplicates? && insert.raw_update_sql?
-          sql = +"INSERT #{insert.into} #{insert.values_list} ON DUPLICATE KEY UPDATE #{insert.raw_update_sql}"
-        elsif supports_insert_raw_alias_syntax?
-          quoted_table_name = insert.model.quoted_table_name
-          values_alias = quote_table_name("#{insert.model.table_name.parameterize}_values")
-          sql = +"INSERT #{insert.into} #{insert.values_list} AS #{values_alias}"
-
-          if insert.skip_duplicates?
-            if no_op_column
-              sql << " ON DUPLICATE KEY UPDATE #{no_op_column}=#{quoted_table_name}.#{no_op_column}"
-            end
-          elsif insert.update_duplicates?
-            sql << " ON DUPLICATE KEY UPDATE "
-            sql << insert.touch_model_timestamps_unless { |column| "#{quoted_table_name}.#{column}<=>#{values_alias}.#{column}" }
-            sql << insert.updatable_columns.map { |column| "#{column}=#{values_alias}.#{column}" }.join(",")
-          end
-        else
-          sql = +"INSERT #{insert.into} #{insert.values_list}"
-
-          if insert.skip_duplicates?
-            if no_op_column
-              sql << " ON DUPLICATE KEY UPDATE #{no_op_column}=#{no_op_column}"
-            end
-          elsif insert.update_duplicates?
-            sql << " ON DUPLICATE KEY UPDATE "
-            if insert.raw_update_sql?
-              sql << insert.raw_update_sql
-            else
-              sql << insert.touch_model_timestamps_unless { |column| "#{column}<=>VALUES(#{column})" }
-              sql << insert.updatable_columns.map { |column| "#{column}=VALUES(#{column})" }.join(",")
-            end
-          end
-        end
-
-        sql << " RETURNING #{insert.returning}" if insert.returning
-        sql
       end
 
       def check_version # :nodoc:

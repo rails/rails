@@ -116,7 +116,9 @@ module ActiveRecord
       @internal_transaction&.after_rollback(&block)
     end
 
-    # Returns true if the transaction exists and isn't finalized yet.
+    # Returns `true` if the transaction exists and isn't finalized yet.
+    #
+    #: () -> bool
     def open?
       !closed?
     end
@@ -129,6 +131,8 @@ module ActiveRecord
     alias_method :blank?, :closed?
 
     # Returns a UUID for this transaction or `nil` if no transaction is open.
+    #
+    #: () -> String?
     def uuid
       if @internal_transaction
         @uuid ||= Digest::UUID.uuid_v4

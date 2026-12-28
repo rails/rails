@@ -86,6 +86,10 @@ module ActiveRecord
           pure_remote_dispatch(:supports_partial_index?)
         end
 
+        def supports_row_value_comparison?
+          pure_remote_dispatch(:supports_row_value_comparison?)
+        end
+
         def supports_savepoints?
           pure_remote_dispatch(:supports_savepoints?)
         end
@@ -100,6 +104,10 @@ module ActiveRecord
 
         def supports_virtual_columns?
           pure_remote_dispatch(:supports_virtual_columns?)
+        end
+
+        def supports_window_functions?
+          pure_remote_dispatch(:supports_window_functions?)
         end
 
         # QUOTING =================================================
@@ -270,6 +278,10 @@ module ActiveRecord
 
           def build_truncate_statement(...)
             remote_dispatch(:build_truncate_statement, ...)
+          end
+
+          def prepare_insert_returning?
+            true
           end
 
           # SCHEMA STATEMENTS =======================================

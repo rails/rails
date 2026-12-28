@@ -26,6 +26,7 @@ module ActiveStorage
     config.active_storage = ActiveSupport::OrderedOptions.new
     config.active_storage.previewers = [ ActiveStorage::Previewer::PopplerPDFPreviewer, ActiveStorage::Previewer::MuPDFPreviewer, ActiveStorage::Previewer::VideoPreviewer ]
     config.active_storage.analyzers = [ ActiveStorage::Analyzer::ImageAnalyzer::Vips, ActiveStorage::Analyzer::ImageAnalyzer::ImageMagick, ActiveStorage::Analyzer::VideoAnalyzer, ActiveStorage::Analyzer::AudioAnalyzer ]
+    config.active_storage.transformers = []
     config.active_storage.paths = ActiveSupport::OrderedOptions.new
     config.active_storage.queues = ActiveSupport::InheritableOptions.new
     config.active_storage.precompile_assets = true
@@ -78,7 +79,15 @@ module ActiveStorage
 
     config.eager_load_namespaces << ActiveStorage
 
-    guard_load_hooks(:active_storage_record, :active_storage_attachment, :active_storage_blob, :active_storage_variant_record)
+    guard_load_hooks(
+      :active_storage_record, :active_storage_attachment, :active_storage_blob, :active_storage_variant_record,
+      :active_storage_base_job, :active_storage_analyze_job, :active_storage_create_variants_job,
+      :active_storage_mirror_job, :active_storage_purge_job, :active_storage_sync_metadata_job,
+      :active_storage_transform_job,
+      :active_storage_blobs_proxy_controller, :active_storage_blobs_redirect_controller,
+      :active_storage_representations_proxy_controller, :active_storage_representations_redirect_controller,
+      :active_storage_direct_uploads_controller, :active_storage_disk_controller,
+    )
 
     initializer "active_storage.deprecator", before: :load_environment_config do |app|
       app.deprecators[:active_storage] = ActiveStorage.deprecator
@@ -94,6 +103,7 @@ module ActiveStorage
         ActiveStorage.variant_processor = app.config.active_storage.variant_processor || :mini_magick
         ActiveStorage.previewers        = app.config.active_storage.previewers || []
         ActiveStorage.analyzers         = app.config.active_storage.analyzers || []
+        ActiveStorage.transformers      = app.config.active_storage.transformers || []
 
         if ActiveStorage::MINIMAGICK_AVAILABLE && !ActiveStorage::MINIMAGICK_UNSECURABLE
           ActiveStorage::ImageMagick.apply_policy
@@ -151,13 +161,6 @@ module ActiveStorage
         ActiveStorage.draw_direct_upload_route = app.config.active_storage.draw_direct_upload_route != false
         ActiveStorage.resolve_model_to_route = app.config.active_storage.resolve_model_to_route || :rails_storage_redirect
 
-        ActiveStorage.base_controller_parent = app.config.active_storage.base_controller_parent ||
-          if app.config.api_only
-            "::ActionController::API"
-          else
-            "::ActionController::Base"
-          end
-
         ActiveStorage.supported_image_processing_methods += app.config.active_storage.supported_image_processing_methods || []
         ActiveStorage.unsupported_image_processing_arguments = app.config.active_storage.unsupported_image_processing_arguments || %w(
           -debug
@@ -191,6 +194,16 @@ module ActiveStorage
       end
     end
 
+    # The base controller is loaded with its parent class, so the parent has to be set before eager loading.
+    initializer "active_storage.base_controller_parent", after: :load_config_initializers do |app|
+      ActiveStorage.base_controller_parent = app.config.active_storage.base_controller_parent ||
+        if app.config.api_only
+          "::ActionController::API"
+        else
+          "::ActionController::Base"
+        end
+    end
+
     initializer "active_storage.attached" do
       require "active_storage/attached"
 
@@ -221,6 +234,12 @@ module ActiveStorage
         if config_choice = app.config.active_storage.service
           ActiveStorage::Blob.service = ActiveStorage::Blob.services.fetch(config_choice)
         end
+      end
+    end
+
+    initializer "active_storage.parallel_testing" do
+      ActiveSupport.on_load(:active_support_test_case) do
+        require "active_storage/test_disk_services"
       end
     end
 

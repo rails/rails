@@ -94,6 +94,18 @@ class TransactionIsolationTest < ActiveRecord::TestCase
       end
     end
 
+    test "pool_transaction_isolation_level is kept after being rejected within open transaction" do
+      Tag.with_pool_transaction_isolation_level(:read_committed) do
+        Tag.transaction do
+          assert_raises(ActiveRecord::TransactionIsolationError) do
+            Tag.with_pool_transaction_isolation_level(:repeatable_read) { }
+          end
+        end
+
+        assert_equal :read_committed, Tag.pool_transaction_isolation_level
+      end
+    end
+
     test "pool_transaction_isolation_level but transaction overrides isolation" do
       assert_nil Tag.pool_transaction_isolation_level
 
@@ -160,16 +172,28 @@ class TransactionIsolationTest < ActiveRecord::TestCase
     end
 
     test "with_transaction_isolation_level cannot be changed within the block" do
-      Tag.transaction do
-        assert_raises(ActiveRecord::TransactionIsolationError) do
-          ActiveRecord.with_transaction_isolation_level(:repeatable_read) do
-            Tag.transaction do
-              ActiveRecord.with_transaction_isolation_level(:serializable) do
-                assert_raises do
-                  Tag.create!(name: "some tag")
-                end
-              end
+      ActiveRecord.with_transaction_isolation_level(:repeatable_read) do
+        Tag.transaction do
+          ActiveRecord.with_transaction_isolation_level(:serializable) do
+            assert_raises(ActiveRecord::TransactionIsolationError) do
+              Tag.create!(name: "some tag")
             end
+          end
+        end
+      end
+    end
+
+    test "with_transaction_isolation_level is kept after a change is rejected within the block" do
+      ActiveRecord.with_transaction_isolation_level(:repeatable_read) do
+        Tag.transaction do
+          ActiveRecord.with_transaction_isolation_level(:serializable) do
+            assert_raises(ActiveRecord::TransactionIsolationError) do
+              Tag.create!(name: "some tag")
+            end
+          end
+
+          assert_nothing_raised do
+            Tag.create!(name: "some tag")
           end
         end
       end
@@ -230,6 +254,21 @@ class TransactionIsolationTest < ActiveRecord::TestCase
           Tag.create
         end
       end
+    end
+
+    test "an isolation hint directly inside a non-joinable transaction begins it with that isolation" do
+      events = capture_notifications("sql.active_record") do
+        Tag.transaction(joinable: false) do
+          Tag.transaction(isolation: :serializable) do
+            if current_adapter?(:PostgreSQLAdapter)
+              assert_equal "serializable", Tag.lease_connection.select_value("SHOW transaction_isolation")
+            end
+            Tag.create!
+          end
+        end
+      end.map { |e| e.payload[:sql] }
+
+      assert_begin_isolation_level_event(events, isolation: "SERIALIZABLE")
     end
 
     test "setting isolation when joining a transaction raises an error" do

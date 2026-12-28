@@ -16,6 +16,19 @@ class ActiveStorage::CreateVariantsJobTest < ActiveJob::TestCase
     end
   end
 
+  test "ignores previewable blob whose file is missing" do
+    blob = create_file_blob(filename: "report.pdf", content_type: "application/pdf")
+    blob.service.delete(blob.key)
+
+    perform_enqueued_jobs do
+      assert_nothing_raised do
+        ActiveStorage::CreateVariantsJob.perform_later blob, variants: @variants, process: :later
+      end
+    end
+
+    assert_not blob.reload.preview_image.attached?
+  end
+
   test "enqueues individual transform jobs for each transformation when process: :later" do
     blob = create_file_blob
     ActiveStorage::CreateVariantsJob.perform_now blob, variants: @variants, process: :later

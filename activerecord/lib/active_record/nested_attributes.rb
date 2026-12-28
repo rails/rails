@@ -11,7 +11,24 @@ module ActiveRecord
 
     extend ActiveSupport::Concern
 
+    module AssociationBuilderExtension # :nodoc:
+      # Redeclaring an association creates a new reflection, which would lose the
+      # autosave that `accepts_nested_attributes_for` enabled on the previous one.
+      def self.build(model, reflection)
+        if model.nested_attributes_options.key?(reflection.name) && !reflection.options.key?(:autosave)
+          reflection.autosave = true
+          model.send(:define_autosave_validation_callbacks, reflection)
+        end
+      end
+
+      def self.valid_options
+        []
+      end
+    end
+
     included do
+      Associations::Builder::Association.extensions << AssociationBuilderExtension
+
       class_attribute :nested_attributes_options, instance_writer: false, default: {}
     end
 
@@ -407,7 +424,7 @@ module ActiveRecord
 
             nested_attributes_options = self.nested_attributes_options.dup
             nested_attributes_options[association_name.to_sym] = options
-            self.nested_attributes_options = nested_attributes_options
+            self.nested_attributes_options = ActiveSupport::Ractors.try_make_shareable(nested_attributes_options)
 
             type = (reflection.collection? ? :collection : :one_to_one)
             generate_association_writer(association_name, type)

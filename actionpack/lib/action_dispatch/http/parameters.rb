@@ -17,6 +17,7 @@ module ActionDispatch
       # Raised when raw data from the request cannot be parsed by the parser defined
       # for request's content MIME type.
       class ParseError < StandardError
+        #: (?String) -> void
         def initialize(message = $!.message)
           super(message)
         end
@@ -85,6 +86,8 @@ module ActionDispatch
       # Returned hash keys are symbols:
       #
       #     { action: "my_action", controller: "my_controller" }
+      #
+      #: () -> Hash[Symbol, top]
       def path_parameters
         @env[PARAMETERS_KEY] ||= {}
       end
@@ -98,9 +101,19 @@ module ActionDispatch
         end
 
         def parse_formatted_parameters(parsers)
-          return yield if content_length.zero? || content_mime_type.nil?
+          length = has_header?("HTTP_TRANSFER_ENCODING") ? content_length : declared_content_length
+          return yield if length == 0
 
-          strategy = parsers.fetch(content_mime_type.symbol) { return yield }
+          begin
+            mime_type = content_mime_type
+          rescue MimeNegotiation::InvalidType
+            raise if length
+            return yield
+          end
+
+          return yield unless mime_type
+          strategy = parsers.fetch(mime_type.symbol) { return yield }
+          return yield if length.nil? && raw_post.to_s.empty?
 
           begin
             strategy.call(raw_post)

@@ -50,6 +50,10 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
     @nested_illegal_symbols = { [] => { [] => 3 } }
   end
 
+  def test_extractable_options
+    assert_true HashWithIndifferentAccess.new.extractable_options?
+  end
+
   def test_symbolize_keys_for_hash_with_indifferent_access
     assert_instance_of Hash, @symbols.with_indifferent_access.symbolize_keys
     assert_equal @symbols, @symbols.with_indifferent_access.symbolize_keys
@@ -388,8 +392,8 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
 
     replaced = hash.replace(b: 12)
 
-    assert hash.key?("b")
-    assert_not hash.key?(:a)
+    assert_true hash.key?("b")
+    assert_false hash.key?(:a)
     assert_equal 12, hash[:b]
     assert_same hash, replaced
   end
@@ -400,8 +404,8 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
 
     replaced = hash.replace(HashByConversion.new(b: 12))
 
-    assert hash.key?("b")
-    assert_not hash.key?(:a)
+    assert_true hash.key?("b")
+    assert_false hash.key?(:a)
     assert_equal 12, hash[:b]
     assert_same hash, replaced
   end
@@ -966,7 +970,7 @@ class HashWithIndifferentAccessTest < ActiveSupport::TestCase
 
   def test_new_with_to_hash_conversion
     hash = HashWithIndifferentAccess.new(HashByConversion.new(a: 1))
-    assert hash.key?("a")
+    assert_true hash.key?("a")
     assert_equal 1, hash[:a]
   end
 

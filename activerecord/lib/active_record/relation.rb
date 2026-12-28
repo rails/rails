@@ -57,14 +57,14 @@ module ActiveRecord
                             :order, :fallback_order, :joins, :left_outer_joins,
                             :references, :extending, :unscope, :optimizer_hints,
                             :annotate,
-                            :with].freeze
+                            :with, :distinct_on].freeze
 
     SINGLE_VALUE_METHODS = [:limit, :offset, :lock, :readonly, :reordering, :strict_loading,
                             :reverse_order, :distinct, :create_with, :skip_query_cache,
                             :with_recursive].freeze
 
     CLAUSE_METHODS = [:where, :having, :from].freeze
-    INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL = [:distinct, :with, :with_recursive].freeze
+    INVALID_METHODS_FOR_UPDATE_AND_DELETE_ALL = [:distinct, :distinct_on, :with, :with_recursive].freeze
 
     VALUE_METHODS = (MULTI_VALUE_METHODS + SINGLE_VALUE_METHODS + CLAUSE_METHODS).freeze
 
@@ -73,7 +73,7 @@ module ActiveRecord
     include SignedId::RelationMethods, TokenFor::RelationMethods
 
     attr_reader :table, :model, :loaded, :predicate_builder
-    attr_accessor :skip_preloading_value
+    attr_accessor :skip_preloading_value, :skip_limits_per_record_value
     alias :klass :model
     alias :loaded? :loaded
     alias :locked? :lock_value
@@ -349,6 +349,8 @@ module ActiveRecord
     end
 
     # Converts relation objects to Array.
+    #
+    #: () -> Array[ActiveRecord::Base]
     def to_ary
       records.dup
     end
@@ -365,6 +367,8 @@ module ActiveRecord
     end
 
     # Returns size of the records.
+    #
+    #: () -> (Integer | Hash[top, Integer])
     def size
       if loaded?
         records.length
@@ -373,7 +377,9 @@ module ActiveRecord
       end
     end
 
-    # Returns true if there are no records.
+    # Returns `true` if there are no records.
+    #
+    #: () -> bool
     def empty?
       return true if @none
 
@@ -496,7 +502,15 @@ module ActiveRecord
           timestamp = records.filter_map { |record| record.read_attribute(timestamp_column) }.max
         end
       else
-        collection = eager_loading? ? apply_join_dependency : self
+        collection = if distinct_on_values.any?
+          # The timestamp column doesn't have to be in a custom select, and
+          # the select doesn't change which rows DISTINCT ON keeps.
+          except(:select).distinct_on_subquery
+        elsif eager_loading?
+          apply_join_dependency
+        else
+          self
+        end
 
         with_connection do |c|
           column = c.visitor.compile(table[timestamp_column])
@@ -534,6 +548,8 @@ module ActiveRecord
     private :compute_cache_version
 
     # Returns a cache key along with the version.
+    #
+    #: () -> String
     def cache_key_with_version
       if version = cache_version
         "#{cache_key}-#{version}"
@@ -612,21 +628,17 @@ module ActiveRecord
         value = @values[method]
         Array === value ? value.any? : value
       end
+      invalid_methods |= [:distinct_on] if from_distinct_on?
       if invalid_methods.any?
-        ActiveRecord.deprecator.warn <<~MESSAGE
-          `#{invalid_methods.join(', ')}` is not supported by `update_all` and was never included in the generated query.
-
-          Calling `#{invalid_methods.join(', ')}` with `update_all` will raise an error in Rails 8.2.
-        MESSAGE
+        raise ActiveRecordError.new("update_all doesn't support #{invalid_methods.join(', ')}")
       end
 
       if updates.is_a?(Hash)
-        if model.locking_enabled? &&
-            updates.keys.none? { |key| (model.attribute_alias(key) || key.to_s) == model.locking_column }
-          attr = table[model.locking_column]
-          updates[attr.name] = _increment_attribute(attr)
-        end
         values = _substitute_values(updates)
+        if model.locking_enabled? && values.none? { |attr, _| attr.name == model.locking_column }
+          attr = table[model.locking_column]
+          values << [attr, _increment_attribute(attr)]
+        end
       else
         values = Arel.sql(model.sanitize_sql_for_assignment(updates, table.name))
       end
@@ -1001,15 +1013,7 @@ module ActiveRecord
         updates[attr.name] = _increment_attribute(attr, value)
       end
 
-      if touch
-        names = touch if touch != true
-        names = Array.wrap(names)
-        options = names.extract_options!
-        touch_updates = model.touch_attributes_with_time(*names, **options)
-        updates.merge!(touch_updates) unless touch_updates.empty?
-      end
-
-      update_all updates
+      update_all updates.merge!(model.touch_attributes_for_option(touch))
     end
 
     # Touches all records in the current relation, setting the +updated_at+/+updated_on+ attributes to the current time or the time specified.
@@ -1056,6 +1060,8 @@ module ActiveRecord
     # ==== Examples
     #
     #   Person.where(age: 0..18).destroy_all
+    #
+    #: () -> Array[ActiveRecord::Base]
     def destroy_all
       records.each(&:destroy).tap { reset }
     end
@@ -1078,6 +1084,8 @@ module ActiveRecord
     #
     #   Post.distinct.delete_all
     #   # => ActiveRecord::ActiveRecordError: delete_all doesn't support distinct
+    #
+    #: () -> Integer
     def delete_all
       return 0 if @none
 
@@ -1085,6 +1093,7 @@ module ActiveRecord
         value = @values[method]
         Array === value ? value.any? : value
       end
+      invalid_methods |= [:distinct_on] if from_distinct_on?
       if invalid_methods.any?
         raise ActiveRecordError.new("delete_all doesn't support #{invalid_methods.join(', ')}")
       end
@@ -1197,6 +1206,8 @@ module ActiveRecord
     # it by prefixing the log line with <tt>ASYNC</tt>:
     #
     #   ASYNC Post Load (0.0ms) (db time 2ms)  SELECT "posts".* FROM "posts" LIMIT 100
+    #
+    #: () -> self
     def load_async
       with_connection do |c|
         return load if !c.async_enabled?
@@ -1226,10 +1237,24 @@ module ActiveRecord
       end
     end
 
-    # Returns <tt>true</tt> if the relation was scheduled on the background
+    # Returns `true` if the relation was scheduled on the background
     # thread pool.
+    #
+    #: () -> bool
     def scheduled?
       !!@future_result
+    end
+
+    # Read these columns off each row into #extracted_values rather than into
+    # the records. Only where rows and records pair up, so not an eager load.
+    def extract_columns!(names) # :nodoc:
+      @_extract_columns = names
+      self
+    end
+
+    # The extracted columns' values, by row, in the order #records came back.
+    def extracted_values # :nodoc:
+      @_extracted_values if defined?(@_extracted_values)
     end
 
     # Causes the records to be loaded from the database if they have not
@@ -1240,6 +1265,9 @@ module ActiveRecord
     #   Post.where(published: true).load # => #<ActiveRecord::Relation>
     def load(&block)
       if !loaded? || scheduled?
+        # A scheduled relation is already marked as loaded; reset that, so that
+        # it is queried again if the query fails.
+        @loaded = nil
         @records = exec_queries(&block)
         @loaded = true
       end
@@ -1248,6 +1276,8 @@ module ActiveRecord
     end
 
     # Forces reloading of relation.
+    #
+    #: () -> self
     def reload
       reset
       load
@@ -1269,9 +1299,12 @@ module ActiveRecord
     #
     #   User.where(name: 'Oscar').to_sql
     #   # SELECT "users".* FROM "users"  WHERE "users"."name" = 'Oscar'
+    #
+    #: () -> String
     def to_sql
       @to_sql ||= if eager_loading?
         apply_join_dependency do |relation, join_dependency|
+          relation = eager_load_distinct_on_rows(relation)
           relation = join_dependency.apply_column_aliases(relation)
           relation.to_sql
         end
@@ -1296,7 +1329,9 @@ module ActiveRecord
       hash
     end
 
-    # Returns true if relation needs eager loading.
+    # Returns `true` if relation needs eager loading.
+    #
+    #: () -> bool
     def eager_loading?
       @should_eager_load ||=
         eager_load_values.any? ||
@@ -1370,7 +1405,8 @@ module ActiveRecord
     end
 
     def alias_tracker(joins = FROZEN_EMPTY_ARRAY, aliases = nil) # :nodoc:
-      ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases)
+      ActiveRecord::Associations::AliasTracker.create(model.connection_pool, table.name, joins, aliases,
+        limits_per_record: !skip_limits_per_record_value)
     end
 
     class StrictLoadingScope # :nodoc:
@@ -1380,6 +1416,10 @@ module ActiveRecord
 
       def self.strict_loading_value
         true
+      end
+
+      def self.skip_limits_per_record_value
+        false
       end
     end
 
@@ -1393,6 +1433,8 @@ module ActiveRecord
     end
 
     protected
+      attr_reader :eager_loaded_rows_count
+
       def load_records(records)
         @records = records.freeze
         @loaded = true
@@ -1507,6 +1549,7 @@ module ActiveRecord
                 if relation.null_relation?
                   [].freeze
                 else
+                  relation = eager_load_distinct_on_rows(relation)
                   relation = join_dependency.apply_column_aliases(relation)
                   @_join_dependency = join_dependency
                   c.select_all(relation.arel, "#{model.name} Eager Load", async: async)
@@ -1521,12 +1564,26 @@ module ActiveRecord
         end
       end
 
+      # DISTINCT ON over the joined rows keeps one associated record per group.
+      # Pick the records it keeps in a subquery, then load them with all of
+      # their associated records.
+      def eager_load_distinct_on_rows(relation)
+        return relation if distinct_on_values.empty?
+
+        kept = model.unscoped.from(relation.reselect(primary_key), model.table_name).select(primary_key)
+        relation.except(:distinct_on, :limit, :offset).where!(primary_key => kept)
+      end
+
       def instantiate_records(rows, &block)
         return [].freeze if rows.empty?
         if eager_loading?
+          @eager_loaded_rows_count = rows.length
           records = @_join_dependency.instantiate(rows, strict_loading_value, &block).freeze
           @_join_dependency = nil
           records
+        elsif defined?(@_extract_columns)
+          rows, @_extracted_values = rows.extract_columns(@_extract_columns)
+          model._load_from_sql(rows, &block).freeze
         else
           model._load_from_sql(rows, &block).freeze
         end
@@ -1549,27 +1606,28 @@ module ActiveRecord
       end
 
       def references_eager_loaded_tables?
+        referenced_tables = references_values.map(&:to_s) - [table.name.downcase]
+        return false if referenced_tables.empty?
+
         joined_tables = build_joins([]).flat_map do |join|
           if join.is_a?(Arel::Nodes::StringJoin)
-            tables_in_string(join.left)
+            tables_in_string(join.string)
           else
             join.left.name
           end
         end
 
-        joined_tables << table.name
-
         # always convert table names to downcase as in Oracle quoted table names are in uppercase
         joined_tables.map!(&:downcase)
 
-        !(references_values.map(&:to_s) - joined_tables).empty?
+        !(referenced_tables - joined_tables).empty?
       end
 
       def tables_in_string(string)
         return [] if string.blank?
         # always convert table names to downcase as in Oracle quoted table names are in uppercase
         # ignore raw_sql_ that is used by Oracle adapter as alias for limit/offset subqueries
-        string.scan(/[a-zA-Z_][.\w]+(?=.?\.)/).map!(&:downcase) - ["raw_sql_"]
+        string.scan(/[a-zA-Z_][.\w]*(?=.?\.)/).map!(&:downcase) - ["raw_sql_"]
       end
 
       def limited_count
@@ -1577,6 +1635,13 @@ module ActiveRecord
         # A grouped count returns a hash with one entry per group, and each
         # group is one record of the relation.
         result.is_a?(Hash) ? result.size : result
+      end
+
+      def from_distinct_on?
+        # Batches and reverse_order query the rows DISTINCT ON keeps from a
+        # subquery, which delete_all and update_all would replace with the table.
+        subquery = from_clause.value
+        Relation === subquery && subquery.distinct_on_values.any?
       end
   end
 end

@@ -39,6 +39,7 @@ module ActiveSupport
 
     InvalidMatch = Class.new(StandardError)
 
+    #: (String, ?on_rotation: (^() -> void)?) -> void
     def initialize(value, on_rotation: nil)
       @value = value
       @rotate_values = []
@@ -49,6 +50,7 @@ module ActiveSupport
       @rotate_values << previous_value
     end
 
+    #: (String, ?on_rotation: (^() -> void)?) -> bool
     def secure_compare!(other_value, on_rotation: @on_rotation)
       if secure_compare(@value, other_value)
         true

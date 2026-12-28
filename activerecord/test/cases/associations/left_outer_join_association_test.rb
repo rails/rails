@@ -185,4 +185,31 @@ class LeftOuterJoinAssociationTest < ActiveRecord::TestCase
     assert_equal friend_job, loaded_friendship.friend.favorite_reference_job
     assert_equal follower_job, loaded_friendship.follower.favorite_reference_job
   end
+
+  if ActiveRecord::Base.lease_connection.supports_lateral_joins?
+    def test_joins_with_a_lateral_join
+      assert_equal Post.joins(:comments).order(:id).ids, posts_joined_with_lateral("latest").joins(:comments).order(:id).ids
+    end
+
+    def test_joins_does_not_table_name_collide_with_a_lateral_join
+      assert_equal Post.joins(:comments).order(:id).ids, posts_joined_with_lateral("comments").joins(:comments).order(:id).ids
+    end
+
+    def test_includes_with_a_lateral_join
+      posts = posts_joined_with_lateral("latest").includes(:comments)
+
+      assert_not_predicate posts.references(:latest), :eager_loading?
+      assert_predicate posts.references(:comments), :eager_loading?
+      assert_equal Post.order(:id).ids, posts.references(:comments).order(:id).map(&:id)
+    end
+  end
+
+  private
+    def posts_joined_with_lateral(name)
+      comments = Comment.arel_table
+      latest = comments.project(comments[:id]).where(comments[:post_id].eq(Post.arel_table[:id])).order(comments[:id].desc).take(1)
+      on = Arel::Nodes::On.new(Arel::Nodes::True.new)
+
+      Post.joins(Arel::Nodes::OuterJoin.new(latest.lateral(name), on))
+    end
 end

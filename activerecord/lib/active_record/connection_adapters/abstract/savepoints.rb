@@ -10,6 +10,9 @@ module ActiveRecord
       end
 
       def create_savepoint(name = current_savepoint_name)
+        # A savepoint the application makes is state a reconnect cannot restore, so
+        # it dirties the transaction: while it may hold one, the transaction is
+        # neither restored nor restarted in place of nesting a savepoint.
         query_command("SAVEPOINT #{name}", "TRANSACTION")
       end
 

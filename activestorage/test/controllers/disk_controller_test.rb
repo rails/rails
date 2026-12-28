@@ -101,6 +101,18 @@ class ActiveStorage::DiskControllerTest < ActionDispatch::IntegrationTest
     assert_equal data, blob.download
   end
 
+  test "directly uploading blob without a declared length" do
+    data = "Something else entirely!"
+    blob = create_blob_before_direct_upload byte_size: data.size, checksum: OpenSSL::Digest::MD5.base64digest(data)
+    input = StringIO.new(data)
+    input.singleton_class.undef_method(:size) # Keeps Rack::MockRequest from setting CONTENT_LENGTH.
+
+    put blob.service_url_for_direct_upload, params: input, headers: { "Content-Type" => "text/plain" }
+    assert_nil request.get_header("CONTENT_LENGTH")
+    assert_response :no_content
+    assert_equal data, blob.download
+  end
+
   test "directly uploading blob without integrity" do
     data = "Something else entirely!"
     blob = create_blob_before_direct_upload byte_size: data.size, checksum: OpenSSL::Digest::MD5.base64digest("bad data")

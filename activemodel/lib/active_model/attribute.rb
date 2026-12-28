@@ -137,6 +137,16 @@ module ActiveModel
       defined?(@value)
     end
 
+    # For an attribute built after its value was read from the row. #initialize
+    # doesn't store a +nil+ cast value, so #has_been_read? can't tell.
+    def mark_as_accessed
+      @accessed = true
+    end
+
+    def accessed?
+      @accessed || has_been_read?
+    end
+
     def ==(other)
       self.class == other.class &&
         name == other.name &&

@@ -5,6 +5,18 @@ require "models/admin"
 require "models/admin/user"
 require "models/admin/user_json"
 require "models/account"
+require "models/keyboard"
+
+# Stands in for a coder that hands out a value the accessor must not mutate.
+class FrozenHashCoder # :nodoc:
+  def self.dump(object)
+    YAML.dump(object)
+  end
+
+  def self.load(payload)
+    (payload ? YAML.unsafe_load(payload) : {}).freeze
+  end
+end
 
 class StoreTest < ActiveRecord::TestCase
   fixtures :'admin/users'
@@ -433,4 +445,634 @@ class StoreTest < ActiveRecord::TestCase
       user.color = "blue"
     end
   end
+
+  CAMELIZE_STORE_KEY = ->(key) { key.camelize(:lower) }
+
+  test "key_transform transforms the key the accessors it is declared with read and write" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(favorite_drink: "Coffee")
+
+    assert_equal "Coffee", user.favorite_drink
+    assert_equal({ "favoriteDrink" => "Coffee" }, user.settings)
+  end
+
+  test "key_transform applies to no key the declaration does not name" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    # `favorite_food` is declared on the superclass, without a transform, and
+    # shares the store: one store can hold keys spelled both ways.
+    user = model.new(favorite_drink: "Coffee", favorite_food: "Pizza")
+
+    assert_equal({ "favoriteDrink" => "Coffee", "favorite_food" => "Pizza" }, user.settings)
+  end
+
+  test "key_transform is taken by store" do
+    model = Class.new(ActiveRecord::Base) do
+      def self.name; "AdminUserWithTransformedStore"; end
+      self.table_name = "admin_users"
+      store :settings, accessors: [:favorite_food], coder: JSON, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(favorite_food: "Pizza")
+
+    assert_equal "Pizza", user.favorite_food
+    assert_equal({ "favoriteFood" => "Pizza" }, user.settings)
+  end
+
+  test "key_transform is taken by a store on a structured column" do
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.mariadb?
+      skip "MariaDB doesn't support JSON store_accessor"
+    end
+
+    model = Class.new(ActiveRecord::Base) do
+      def self.name; "AdminUserWithTransformedJsonStore"; end
+      self.table_name = "admin_users"
+      store_accessor :json_options, :enable_friend_requests, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(enable_friend_requests: true)
+
+    assert_equal true, user.enable_friend_requests
+    assert_equal({ "enableFriendRequests" => true }, user.json_options)
+  end
+
+  test "key_transform is inherited" do
+    superclass = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+    model = Class.new(superclass)
+
+    assert_equal({ "favoriteDrink" => "Coffee" }, model.new(favorite_drink: "Coffee").settings)
+  end
+
+  test "key_transform transforms the key, not the accessor name" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, prefix: true, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.new(settings_favorite_drink: "Coffee")
+
+    assert_equal "Coffee", user.settings_favorite_drink
+    assert_equal({ "favoriteDrink" => "Coffee" }, user.settings)
+  end
+
+  test "key_transform tracks changes under the transformed key" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :favorite_drink, key_transform: CAMELIZE_STORE_KEY
+    end
+
+    user = model.create!(favorite_drink: "Coffee")
+    user.favorite_drink = "Tea"
+
+    assert_predicate user, :favorite_drink_changed?
+    assert_equal ["Coffee", "Tea"], user.favorite_drink_change
+    assert_equal "Coffee", user.favorite_drink_was
+
+    user.save!
+
+    assert_predicate user, :saved_change_to_favorite_drink?
+    assert_equal ["Coffee", "Tea"], user.saved_change_to_favorite_drink
+    assert_equal "Coffee", user.favorite_drink_before_last_save
+  end
+
+  test "normalizes applies to a store accessor" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    user = model.new(homepage: "  37SIGNALS.COM \n")
+
+    assert_equal "37signals.com", user.homepage
+    assert_equal({ "homepage" => "37signals.com" }, user.settings)
+  end
+
+  test "normalizes is not applied to a store accessor read from the database" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    @john.update!(homepage: "  37SIGNALS.COM \n")
+
+    assert_equal "  37SIGNALS.COM \n", model.find(@john.id).homepage
+  end
+
+  test "normalizing a store accessor does not give it an attribute" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    assert_not_includes model.attribute_names, "homepage"
+    assert_not model.has_attribute?(:homepage)
+    assert_not_includes model.new.as_json.keys, "homepage"
+  end
+
+  test "an accessor on a singleton class" do
+    user = Admin::User.new
+    user.singleton_class.store_accessor :settings, :scratch
+    user.scratch = "value"
+
+    assert_equal "value", user.scratch
+    assert_equal [nil, "value"], user.scratch_change_to_be_saved
+  end
+
+  test "normalizing an accessor named after a column raises" do
+    error = assert_raises ActiveRecord::ConfigurationError do
+      Class.new(Admin::User) do
+        store_accessor :settings, :name
+        normalizes :name, with: ->(name) { name.strip }
+      end.new
+    end
+
+    assert_match(/`normalizes :name`/, error.message)
+  end
+
+  test "an accessor named after a method Active Record defines raises" do
+    assert_raises ActiveRecord::DangerousAttributeError do
+      Class.new(Admin::User) { store_accessor :settings, :save }
+    end
+  end
+
+  test "normalize_value_for returns the normalized value of a store accessor" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    assert_equal "37signals.com", model.normalize_value_for(:homepage, "  37SIGNALS.COM \n")
+  end
+
+  test "normalizes declared before the accessor it names raises" do
+    error = assert_raises ArgumentError do
+      Class.new(Admin::User) do
+        normalizes :favorite_drink, with: ->(drink) { drink.strip.downcase }
+        store_accessor :settings, :favorite_drink
+      end
+    end
+
+    assert_match(/Declare `normalizes :favorite_drink`/, error.message)
+  end
+
+  test "normalizes composes and takes apply_to_nil for a store accessor" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.to_s.strip }
+      normalizes :homepage, with: ->(homepage) { homepage.upcase }
+      normalizes :favorite_food, with: ->(food) { food || "anything" }, apply_to_nil: true
+    end
+
+    user = model.new(homepage: "  37signals.com ", favorite_food: nil)
+
+    assert_equal "37SIGNALS.COM", user.homepage
+    assert_equal "anything", user.favorite_food
+  end
+
+  test "normalizes applies to a store accessor renamed by prefix" do
+    model = Class.new(Admin::User) do
+      normalizes :parent_name, with: ->(name) { name.strip.downcase }
+    end
+
+    assert_equal "quinn", model.new(parent_name: "  QUINN \n").parent_name
+  end
+
+  test "normalizing a store accessor leaves a column of the same model alone" do
+    model = Class.new(Admin::User) do
+      normalizes :name, with: ->(name) { name.strip.upcase }
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    user = model.new(name: "  john doe ", homepage: "  37SIGNALS.COM \n")
+
+    assert_equal "JOHN DOE", user.name
+    assert_equal "37signals.com", user.homepage
+    assert_includes model.attribute_names, "name"
+    assert_not_includes model.attribute_names, "homepage"
+  end
+
+  test "dirty tracking of a normalized store accessor" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+
+    @john.update!(homepage: "37signals.com")
+    user = model.find(@john.id)
+    user.homepage = "  BASECAMP.COM \n"
+
+    assert_predicate user, :homepage_changed?
+    assert_equal ["37signals.com", "basecamp.com"], user.homepage_change
+    assert_equal "37signals.com", user.homepage_was
+  end
+
+  test "accessors have every dirty tracking method an attribute has" do
+    not_generated = %w[ color_will_change! clear_color_change ]
+    dirty_patterns = Admin::User.attribute_method_patterns.select do |pattern|
+      ActiveRecord::AttributeMethods::Dirty.method_defined?(pattern.proxy_target) ||
+        ActiveRecord::AttributeMethods::Dirty.private_method_defined?(pattern.proxy_target)
+    end
+
+    methods = dirty_patterns.map { |pattern| pattern.method_name("color") } - not_generated
+
+    assert_includes methods, "color_in_database"
+    assert_empty methods.reject { |name| @john.respond_to?(name) }
+  end
+
+  test "changes to be saved for accessors" do
+    assert_not @john.will_save_change_to_color?
+    assert_nil @john.color_change_to_be_saved
+    assert_equal "black", @john.color_in_database
+
+    @john.color = "red"
+
+    assert_predicate @john, :will_save_change_to_color?
+    assert_equal ["black", "red"], @john.color_change_to_be_saved
+    assert_equal "black", @john.color_in_database
+  end
+
+  test "previous changes for accessors" do
+    @john.color = "red"
+    @john.save!
+
+    assert_predicate @john, :color_previously_changed?
+    assert_equal ["black", "red"], @john.color_previous_change
+    assert_equal "black", @john.color_previously_was
+  end
+
+  test "from and to options for accessor changes" do
+    @john.color = "red"
+
+    assert @john.color_changed?(from: "black", to: "red")
+    assert_not @john.color_changed?(from: "blue")
+    assert_not @john.will_save_change_to_color?(to: "blue")
+
+    @john.save!
+
+    assert @john.saved_change_to_color?(from: "black", to: "red")
+    assert_not @john.color_previously_changed?(to: "blue")
+  end
+
+  test "restoring an accessor puts back the stored value" do
+    @john.color = "red"
+    @john.restore_color!
+
+    assert_equal "black", @john.color
+    assert_not_predicate @john, :settings_changed?
+  end
+
+  test "restoring an accessor removes a key the store didn't have" do
+    @john.favorite_food = "Pizza"
+    @john.restore_favorite_food!
+
+    assert_not @john.settings.key?(:favorite_food)
+    assert_not_predicate @john, :settings_changed?
+  end
+
+  test "an accessor named after a column leaves the column alone" do
+    model = Class.new(Admin::User) { store_accessor :settings, :name }
+    user = model.find(@john.id)
+    user.name = "from the store"
+
+    assert_equal ["settings"], user.changed
+
+    user.save!
+
+    assert_equal "John Doe", Admin::User.where(id: @john.id).pick(:name)
+    assert_equal "from the store", user.reload.name
+  end
+
+  test "incrementing a column that shares its name with an accessor" do
+    model = Class.new(Admin::User) do
+      store_accessor :settings, :account_id
+      def account_id
+        self[:account_id]
+      end
+    end
+    Admin::User.where(id: @john.id).update_all(account_id: 5)
+    @john.reload.update!(settings: { account_id: 100 })
+
+    model.find(@john.id).increment!(:account_id)
+
+    assert_equal 6, Admin::User.where(id: @john.id).pick(:account_id)
+  end
+
+  test "an accessor does not replace a column named like its _in_database method" do
+    model = Class.new(Admin::User) { attribute :color_in_database, :boolean, default: false }
+
+    assert_equal false, model.new(color: "red").color_in_database
+  end
+
+  test "_in_database of an accessor that shares its name with an attribute of a subclass" do
+    model = Class.new(Admin::User) { attribute :color, :string, default: "from the attribute" }
+
+    assert_equal "from the attribute", model.new.color_in_database
+  end
+
+  test "an accessor named id does not change which row is saved" do
+    model = Class.new(Admin::User) { store_accessor :settings, :id }
+    other = Admin::User.create!(name: "Other")
+    @john.update!(settings: { id: other.id })
+
+    model.find(@john.id).update!(color: "green")
+
+    assert_equal "green", @john.reload.color
+    assert_equal({}, other.reload.settings)
+  end
+
+  test "an accessor named id does not replace the primary key of another name" do
+    model = Class.new(Keyboard) { store :name, accessors: [:id], coder: JSON }
+    keyboard = model.create!(name: { id: "from the store" })
+
+    assert_equal keyboard.key_number, keyboard.id_in_database
+  end
+
+  test "restoring a normalized accessor puts back the value as it was stored" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+    @john.update!(homepage: "  37SIGNALS.COM \n")
+    user = model.find(@john.id)
+    user.homepage = "basecamp.com"
+    user.restore_homepage!
+
+    assert_equal "  37SIGNALS.COM \n", user.homepage
+    assert_not_predicate user, :settings_changed?
+  end
+
+  test "from and to options of a normalized accessor are normalized" do
+    model = Class.new(Admin::User) do
+      normalizes :homepage, with: ->(homepage) { homepage.strip.downcase }
+    end
+    @john.update!(homepage: "37signals.com")
+    user = model.find(@john.id)
+    user.homepage = "basecamp.com"
+
+    assert user.homepage_changed?(from: " 37SIGNALS.COM ", to: " BASECAMP.COM ")
+    assert_not user.homepage_changed?(to: "37signals.com")
+
+    user.save!
+
+    assert user.saved_change_to_homepage?(from: " 37SIGNALS.COM ", to: " BASECAMP.COM ")
+  end
+
+  test "restoring an accessor on a null serialized column leaves it null" do
+    model = Class.new(Admin::User) do
+      serialize :settings, coder: JSON
+    end
+    user = model.find(model.create!(settings: nil).id)
+    user.color = "red"
+    user.restore_color!
+
+    assert_nil user.settings
+    assert_not_predicate user, :changed?
+  end
+
+  test "restoring an accessor on a null structured column leaves it null" do
+    if current_adapter?(:Mysql2Adapter, :TrilogyAdapter) && ActiveRecord::Base.lease_connection.mariadb?
+      skip "MariaDB doesn't support JSON store_accessor"
+    end
+
+    user = Admin::User.find(Admin::User.create!.id)
+    user.enable_friend_requests = true
+    user.restore_enable_friend_requests!
+
+    assert_nil user.json_options
+    assert_not_predicate user, :changed?
+  end
+
+  test "reading _previously_was after saving another attribute returns the value" do
+    @john.update!(name: "Johnny")
+
+    assert_not_predicate @john, :color_previously_changed?
+    assert_equal "black", @john.color_previously_was
+  end
+
+  test "writing through an accessor keeps the symbol keys of a serialized Hash" do
+    model = serialized_hash_model
+
+    user = model.new(params: { color: "black" })
+    user.color = "red"
+
+    assert_equal({ color: "red" }, user.params)
+
+    user.save!
+
+    assert_equal({ color: "red" }, model.find(user.id).params)
+    assert_equal "red", model.find(user.id).color
+  end
+
+  test "writing through an accessor keeps the string keys of a serialized Hash" do
+    model = serialized_hash_model
+
+    user = model.new(params: { "color" => "black" })
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+  end
+
+  test "writing through an accessor of an empty serialized Hash uses a string key" do
+    model = serialized_hash_model(type: Hash)
+
+    user = model.new
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+
+    user.save!
+
+    assert_equal({ "color" => "red" }, model.find(user.id).params)
+  end
+
+  test "writing a key a serialized Hash does not hold yet follows the keys it has" do
+    model = serialized_hash_model
+
+    user = model.new(params: { "color" => "black" })
+    user.size = "large"
+
+    assert_equal({ "color" => "black", "size" => "large" }, user.params)
+
+    user = model.new(params: { color: "black" })
+    user.size = "large"
+
+    assert_equal({ color: "black", size: "large" }, user.params)
+  end
+
+  test "writing to a serialized Hash that already mixes key forms keeps the key it has" do
+    model = serialized_hash_model
+
+    user = model.new(params: { "color" => "black", size: "large" })
+    user.size = "small"
+
+    assert_equal({ "color" => "black", size: "small" }, user.params)
+  end
+
+  test "writing to a serialized Hash that holds both forms of a key reads the value back" do
+    model = serialized_hash_model
+
+    user = model.create!(params: { "color" => "black", color: "red" })
+    user.color = "green"
+
+    assert_equal "green", user.color
+    assert_equal({ "color" => "green", color: "red" }, user.params)
+    assert user.color_changed?
+  end
+
+  test "writing through an accessor of a null serialized column uses a string key" do
+    model = serialized_hash_model
+
+    user = model.new
+
+    assert_nil user.params
+
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+
+    user.save!
+
+    assert_equal({ "color" => "red" }, model.find(user.id).params)
+  end
+
+  test "restoring an accessor of a serialized Hash follows the keys it has" do
+    model = serialized_hash_model
+
+    user = model.create!(params: { "color" => "black" })
+    user.size = "large"
+    user.restore_size!
+
+    assert_equal({ "color" => "black" }, user.params)
+
+    user.color = "red"
+    user.restore_color!
+
+    assert_equal({ "color" => "black" }, user.params)
+  end
+
+  test "writing through an accessor of a serialized JSON column uses a string key" do
+    model = serialized_hash_model(coder: JSON)
+
+    user = model.new
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+    assert_equal "red", user.params["color"]
+
+    user.save!
+
+    assert_equal({ "color" => "red" }, model.find(user.id).params)
+  end
+
+  test "reading through an accessor of a serialized Hash gives back the stored value" do
+    model = serialized_hash_model
+
+    user = model.create!(params: { "nested" => { "x" => 1 } })
+    user.reload
+
+    assert_same user.params["nested"], user.nested
+    assert_nil user.nested[:x]
+    assert_equal 1, user.nested["x"]
+  end
+
+  test "mutating a value read through an accessor of a serialized Hash is saved" do
+    model = serialized_hash_model
+
+    user = model.create!(params: { tags: ["a"] })
+    user.reload
+    user.tags << "x"
+
+    assert user.changed?
+
+    user.save!
+
+    assert_equal({ tags: ["a", "x"] }, model.find(user.id).params)
+  end
+
+  test "writing back a merged value read through an accessor of a serialized Hash" do
+    model = serialized_hash_model
+
+    user = model.create!(params: { nested: { x: 1 } })
+    user.reload
+    user.nested = user.nested.merge(y: 2)
+    user.save!
+
+    assert_equal({ nested: { x: 1, y: 2 } }, model.find(user.id).params)
+  end
+
+  test "reading through an accessor of a serialized column that holds no Hash gives nil" do
+    model = serialized_hash_model
+
+    user = model.create!(params: [1])
+    user.reload
+
+    assert_nil user.color
+  end
+
+  test "writing through an accessor of a serialized column that holds no Hash replaces it" do
+    model = serialized_hash_model
+
+    user = model.create!(params: [1])
+    user.reload
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+
+    user.save!
+
+    assert_equal({ "color" => "red" }, model.find(user.id).params)
+  end
+
+  test "writing through an accessor of a serialized column that holds a String" do
+    model = serialized_hash_model
+
+    user = model.create!
+    model.where(id: user.id).update_all(params: "")
+    user = model.find(user.id)
+
+    assert_equal "", user.params
+
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+  end
+
+  test "restoring an accessor of a serialized column that holds no Hash" do
+    model = serialized_hash_model
+
+    user = model.create!(params: [1])
+    user.reload
+    user.color = "red"
+    user.restore_color!
+
+    assert_equal({}, user.params)
+  end
+
+  test "writing an indifferent Hash through an accessor of a serialized Hash" do
+    model = serialized_hash_model(type: Hash)
+
+    user = model.new
+    user.nested = ActiveSupport::HashWithIndifferentAccess.new(x: 1)
+    user.save!
+
+    assert_equal({ "nested" => { "x" => 1 } }, model.find(user.id).params)
+  end
+
+  test "writing through an accessor does not mutate the serialized Hash" do
+    model = serialized_hash_model(coder: FrozenHashCoder)
+
+    user = model.create!(params: { "color" => "black" })
+    user.reload
+    user.color = "red"
+
+    assert_equal({ "color" => "red" }, user.params)
+  end
+
+  private
+    def serialized_hash_model(coder: YAML, **options)
+      Class.new(ActiveRecord::Base) do
+        def self.name; "AdminUserWithSerializedHash"; end
+        self.table_name = "admin_users"
+        serialize :params, coder: coder, **options
+        store_accessor :params, :color, :size, :nested, :tags
+      end
+    end
 end

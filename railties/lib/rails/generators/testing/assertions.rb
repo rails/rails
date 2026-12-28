@@ -169,6 +169,142 @@ module Rails
         def assert_initializer(name, *contents, &block)
           assert_file("config/initializers/#{name}", *contents, &block)
         end
+
+        # Asserts that the `Gemfile` declares the given gem.
+        #
+        # ```
+        # assert_gem "rails"
+        # ```
+        #
+        # An optional second argument can be passed to constrain the assertion:
+        #
+        # ```
+        # assert_gem "rails", "~> 8.0.0"
+        # assert_gem "rails", ["> 6.1", "<=8.0.0"]
+        # assert_gem "rails", github: "rails/rails", branch: "main"
+        # ```
+        def assert_gem(name, constraint = nil)
+          assert_gems(name => constraint)
+        end
+
+        # Asserts that the `Gemfile` at the generator destination declares each
+        # of the given gems. Matches `gem` calls with literal names without
+        # evaluating the file or following `eval_gemfile`.
+        #
+        # ```
+        # assert_gems "rails", "propshaft"
+        # ```
+        #
+        # Pass a hash to match the exact list of version strings or a subset of
+        # the literal options on a declaration. Option order does not matter.
+        # Option values can be strings, symbols, booleans, `nil`, or arrays of
+        # those values.
+        #
+        # ```
+        # assert_gems rails: "~> 8.0.0"
+        # assert_gems rails: ["> 6.1", "<=8.0.0"]
+        # assert_gems rails: {github: "rails/rails", branch: "main"}
+        # ```
+        #
+        # Both styles can be combined in a single call:
+        #
+        # ```
+        # assert_gems "propshaft", rails: "~> 8.0.0"
+        # ```
+        def assert_gems(*names)
+          constraints = names.extract_options!.transform_keys(&:to_s)
+          declarations = gemfile_declarations
+
+          names.map(&:to_s).index_with { nil }.merge(constraints).each do |name, constraint|
+            matches = declarations.fetch(name, []).any? do |arguments|
+              gem_declaration_matches?(arguments, constraint)
+            end
+            expected = constraint.nil? ? name.inspect : "#{name.inspect} with #{constraint.inspect}"
+            assert matches, "Expected the Gemfile to declare #{expected}"
+          end
+        end
+
+        # Asserts that the `Gemfile` does not declare any of the given gems.
+        # Uses the same literal declaration matching as `assert_gems`.
+        #
+        # ```
+        # assert_no_gems "sprockets", "sprockets-rails"
+        # ```
+        def assert_no_gems(*names)
+          declarations = gemfile_declarations
+          names.each do |name|
+            assert_not declarations.key?(name.to_s), "Expected the Gemfile not to declare #{name.inspect}"
+          end
+        end
+        alias_method :assert_no_gem, :assert_no_gems
+
+        private
+          def gemfile_declarations
+            require "prism"
+
+            declarations = Hash.new { |hash, name| hash[name] = [] }
+            assert_file "Gemfile" do |content|
+              result = Prism.parse(content)
+              assert result.success?, "Expected the Gemfile to be valid Ruby: #{result.errors.map(&:message).join(", ")}"
+
+              nodes = [result.value]
+              while node = nodes.pop
+                nodes.concat(node.compact_child_nodes)
+                next unless node.is_a?(Prism::CallNode) && node.name == :gem && node.receiver.nil?
+
+                name, *arguments = node.arguments&.arguments
+                declarations[name.unescaped] << arguments if name.is_a?(Prism::StringNode)
+              end
+            end
+            declarations
+          end
+
+          def gem_declaration_matches?(arguments, constraint)
+            options = arguments.last
+            has_options = options.is_a?(Prism::KeywordHashNode) || options.is_a?(Prism::HashNode)
+
+            case constraint
+            when nil
+              true
+            when String, Array
+              versions = has_options ? arguments[0...-1] : arguments
+              versions = versions.first.elements if versions.one? && versions.first.is_a?(Prism::ArrayNode)
+              expected = Array(constraint)
+              versions.size == expected.size && versions.zip(expected).all? do |node, version|
+                node.is_a?(Prism::StringNode) && node.unescaped == version
+              end
+            when Hash
+              return false unless has_options
+
+              values = {}
+              options.elements.each do |element|
+                return false unless element.is_a?(Prism::AssocNode)
+
+                key = element.key
+                return false unless key.is_a?(Prism::SymbolNode) || key.is_a?(Prism::StringNode)
+
+                values[key.unescaped] = element.value
+              end
+              constraint.all? { |key, value| gem_option_matches?(values[key.to_s], value) }
+            else
+              false
+            end
+          end
+
+          def gem_option_matches?(node, value)
+            case value
+            when String then node.is_a?(Prism::StringNode) && node.unescaped == value
+            when Symbol then node.is_a?(Prism::SymbolNode) && node.unescaped == value.to_s
+            when true then node.is_a?(Prism::TrueNode)
+            when false then node.is_a?(Prism::FalseNode)
+            when nil then node.is_a?(Prism::NilNode)
+            when Array
+              node.is_a?(Prism::ArrayNode) && node.elements.size == value.size &&
+                node.elements.zip(value).all? { |element, expected| gem_option_matches?(element, expected) }
+            else
+              false
+            end
+          end
       end
     end
   end

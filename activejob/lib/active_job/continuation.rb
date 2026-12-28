@@ -290,6 +290,7 @@ module ActiveJob
       end
     end
 
+    #: () -> bool
     def started?
       completed.any? || current.present?
     end

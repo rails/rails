@@ -171,6 +171,12 @@ module Arel # :nodoc: all
           visit_edge o, "name"
         end
 
+        def visit_Arel_Nodes_ValuesTable(o)
+          visit_edge o, "name"
+          visit_edge o, "columns"
+          visit_edge o, "rows"
+        end
+
         def visit_Arel_Nodes_Casted(o)
           visit_edge o, "value"
           visit_edge o, "attribute"

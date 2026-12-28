@@ -25,7 +25,7 @@ class PrimaryClassTest < ActiveRecord::TestCase
 
     assert_predicate ApplicationRecord, :primary_class?
     assert_predicate ApplicationRecord, :application_record_class?
-    assert_predicate ApplicationRecord, :abstract_class?
+    assert_true ApplicationRecord.abstract_class?
   ensure
     ActiveRecord.application_record_class = nil
     Object.send(:remove_const, :ApplicationRecord)
@@ -36,15 +36,15 @@ class PrimaryClassTest < ActiveRecord::TestCase
 
     assert_predicate PrimaryClassTest::PrimaryAppRecord, :primary_class?
     assert_predicate PrimaryClassTest::PrimaryAppRecord, :application_record_class?
-    assert_predicate PrimaryClassTest::PrimaryAppRecord, :abstract_class?
+    assert_true PrimaryClassTest::PrimaryAppRecord.abstract_class?
 
     assert_not_predicate AnotherAppRecord, :primary_class?
     assert_not_predicate AnotherAppRecord, :application_record_class?
-    assert_predicate AnotherAppRecord, :abstract_class?
+    assert_true AnotherAppRecord.abstract_class?
 
     assert_predicate ActiveRecord::Base, :primary_class?
     assert_not_predicate ActiveRecord::Base, :application_record_class?
-    assert_not_predicate ActiveRecord::Base, :abstract_class?
+    assert_false ActiveRecord::Base.abstract_class?
   ensure
     ActiveRecord.application_record_class = nil
   end
@@ -65,15 +65,15 @@ class PrimaryClassTest < ActiveRecord::TestCase
 
     assert_predicate PrimaryClassTest::PrimaryAppRecord, :primary_class?
     assert_predicate PrimaryClassTest::PrimaryAppRecord, :application_record_class?
-    assert_predicate PrimaryClassTest::PrimaryAppRecord, :abstract_class?
+    assert_true PrimaryClassTest::PrimaryAppRecord.abstract_class?
 
     assert_not_predicate ApplicationRecord, :primary_class?
     assert_not_predicate ApplicationRecord, :application_record_class?
-    assert_predicate ApplicationRecord, :abstract_class?
+    assert_true ApplicationRecord.abstract_class?
 
     assert_predicate ActiveRecord::Base, :primary_class?
     assert_not_predicate ActiveRecord::Base, :application_record_class?
-    assert_not_predicate ActiveRecord::Base, :abstract_class?
+    assert_false ActiveRecord::Base.abstract_class?
   ensure
     ActiveRecord.application_record_class = nil
     Object.send(:remove_const, :ApplicationRecord)
@@ -84,17 +84,17 @@ class PrimaryClassTest < ActiveRecord::TestCase
 
     assert_predicate ApplicationRecord, :primary_class?
     assert_predicate ApplicationRecord, :application_record_class?
-    assert_predicate ApplicationRecord, :abstract_class?
+    assert_true ApplicationRecord.abstract_class?
 
     PrimaryClassTest::PrimaryAppRecord.primary_abstract_class
 
     assert_predicate PrimaryClassTest::PrimaryAppRecord, :primary_class?
     assert_predicate PrimaryClassTest::PrimaryAppRecord, :application_record_class?
-    assert_predicate PrimaryClassTest::PrimaryAppRecord, :abstract_class?
+    assert_true PrimaryClassTest::PrimaryAppRecord.abstract_class?
 
     assert_not_predicate ApplicationRecord, :primary_class?
     assert_not_predicate ApplicationRecord, :application_record_class?
-    assert_predicate ApplicationRecord, :abstract_class?
+    assert_true ApplicationRecord.abstract_class?
   ensure
     ActiveRecord.application_record_class = nil
     Object.send(:remove_const, :ApplicationRecord)
@@ -123,7 +123,7 @@ class PrimaryClassTest < ActiveRecord::TestCase
 
       assert_predicate PrimaryClassTest::PrimaryAppRecord, :primary_class?
       assert_predicate PrimaryClassTest::PrimaryAppRecord, :application_record_class?
-      assert_predicate PrimaryClassTest::PrimaryAppRecord, :abstract_class?
+      assert_true PrimaryClassTest::PrimaryAppRecord.abstract_class?
       assert_equal ActiveRecord::Base.lease_connection, PrimaryClassTest::PrimaryAppRecord.lease_connection
     ensure
       PrimaryClassTest::PrimaryAppRecord.remove_connection

@@ -38,6 +38,10 @@ module AdapterHelper
     end
   end
 
+  def supports_explain_generic_plan?
+    current_adapter?(:PostgreSQLAdapter) && ActiveRecord::Base.lease_connection.database_version >= 16_00_00
+  end
+
   def supports_virtual_columns_in_primary_key?
     return false unless supports_virtual_columns?
 
@@ -196,18 +200,23 @@ module AdapterHelper
   # Uses a separate connection to admin-kill the connection with the given ID
   # from the server side. Skips if we can't do so.
   def kill_connection_from_server(connection_id, pool = ActiveRecord::Base.connection_pool)
+    sql =
+      case pool.db_config.adapter
+      when "mysql2", "trilogy"
+        "KILL #{connection_id}"
+      when "postgresql"
+        "SELECT pg_terminate_backend(#{connection_id})"
+      else
+        skip("kill_connection_from_server unsupported")
+      end
+
     actor_connection = pool.checkout
     pool.remove(actor_connection)
-
-    case actor_connection.adapter_name
-    when "Mysql2", "Trilogy"
-      actor_connection.execute("KILL #{connection_id}")
-    when "PostgreSQL"
-      actor_connection.execute("SELECT pg_terminate_backend(#{connection_id})")
-    else
-      skip("kill_connection_from_server unsupported")
+    begin
+      actor_connection.execute(sql)
+    ensure
+      # The pool no longer has it, so checking it in would hand it out again.
+      actor_connection.disconnect!
     end
-
-    actor_connection.close
   end
 end

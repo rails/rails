@@ -9,7 +9,7 @@ class DateTime # :nodoc:
   # DateTime.now.blank? # => false
   # ```
   #
-  # @return [false]
+  #: () -> false
   def blank?
     false
   end

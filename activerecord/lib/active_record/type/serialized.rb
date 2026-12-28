@@ -53,7 +53,11 @@ module ActiveRecord
       end
 
       def accessor
-        ActiveRecord::Store::IndifferentHashAccessor
+        if coder.is_a?(ActiveRecord::Store::IndifferentCoder)
+          ActiveRecord::Store::IndifferentHashAccessor
+        else
+          ActiveRecord::Store::SerializedHashAccessor
+        end
       end
 
       def assert_valid_value(value)
@@ -68,6 +72,17 @@ module ActiveRecord
 
       def serialized? # :nodoc:
         true
+      end
+
+      def ==(other)
+        self.class == other.class &&
+          subtype == other.subtype &&
+          coder == other.coder
+      end
+      alias eql? ==
+
+      def hash
+        [self.class, subtype, coder].hash
       end
 
       def freezable? # :nodoc:

@@ -2,6 +2,8 @@
 
 module Rails
   # Returns the currently loaded version of \Rails as a `Gem::Version`.
+  #
+  #: () -> Gem::Version
   def self.gem_version
     Gem::Version.new VERSION::STRING
   end

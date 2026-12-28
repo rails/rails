@@ -184,6 +184,7 @@ module ActionDispatch
           end
         else
           request = recognized_request_for(path, extras, msg)
+          recognized_options = request.path_parameters.with_indifferent_access
 
           expected_options = expected_options.clone
 
@@ -191,10 +192,10 @@ module ActionDispatch
 
           msg = message(msg, "") {
             sprintf("The recognized options <%s> did not match <%s>, difference:",
-                    request.path_parameters, expected_options)
+                    recognized_options, expected_options)
           }
 
-          assert_equal(expected_options, request.path_parameters, msg)
+          assert_equal(expected_options, recognized_options, msg)
         end
       end
 
@@ -335,7 +336,7 @@ module ActionDispatch
           params = fail_on(ActionController::RoutingError, msg) do
             @routes.recognize_path(path, method: method, extras: extras)
           end
-          request.path_parameters = params.with_indifferent_access
+          request.path_parameters = params
 
           request
         end

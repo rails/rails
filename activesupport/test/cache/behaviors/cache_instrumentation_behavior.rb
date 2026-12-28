@@ -43,6 +43,31 @@ module CacheInstrumentationBehavior
     assert_equal %w[ cache_read_multi.active_support cache_write_multi.active_support ], operations.map(&:name)
   end
 
+  def test_increment_multi_instrumentation
+    key_1 = SecureRandom.uuid
+    key_2 = SecureRandom.uuid
+
+    events = capture_notifications("cache_increment_multi.active_support") do
+      @cache.increment_multi(key_1 => 1, key_2 => 2)
+    end
+
+    assert_equal %w[ cache_increment_multi.active_support ], events.map(&:name)
+    assert_equal [normalized_key(key_1), normalized_key(key_2)], events[0].payload[:key]
+    assert_equal @cache.class.name, events[0].payload[:store]
+  end
+
+  def test_decrement_multi_instrumentation
+    key_1 = SecureRandom.uuid
+    key_2 = SecureRandom.uuid
+
+    events = capture_notifications("cache_decrement_multi.active_support") do
+      @cache.decrement_multi(key_1 => 1, key_2 => 2)
+    end
+
+    assert_equal %w[ cache_decrement_multi.active_support ], events.map(&:name)
+    assert_equal [normalized_key(key_1), normalized_key(key_2)], events[0].payload[:key]
+  end
+
   def test_read_multi_instrumentation
     key_1 = SecureRandom.uuid
     @cache.write(key_1, SecureRandom.alphanumeric)

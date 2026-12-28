@@ -80,7 +80,11 @@ module ActionDispatch
         end
 
         def to_s
-          @to_s ||= Visitors::String::INSTANCE.accept(self, "".dup).freeze
+          return @to_s if @to_s
+
+          string = Visitors::String::INSTANCE.accept(self, "".dup).freeze
+          @to_s = string unless frozen?
+          string
         end
 
         def to_dot

@@ -504,6 +504,7 @@ module Rails
     delegate :middleware, :root, :paths, to: :config
     delegate :engine_name, :isolated?, to: :class
 
+    #: () -> void
     def initialize
       @_all_autoload_paths = nil
       @_all_load_paths     = nil
@@ -572,6 +573,8 @@ module Rails
     end
 
     # Returns a module with all the helpers defined for the engine.
+    #
+    #: () -> Module
     def helpers
       @helpers ||= begin
         helpers = Module.new
@@ -583,6 +586,8 @@ module Rails
     end
 
     # Returns all registered helpers paths.
+    #
+    #: () -> Array[String]
     def helpers_paths
       paths["app/helpers"].existent
     end
@@ -611,6 +616,8 @@ module Rails
     end
 
     # Defines additional Rack env configuration that is added on each call.
+    #
+    #: () -> Hash[String, top]
     def env_config
       @env_config ||= {}
     end
@@ -637,6 +644,8 @@ module Rails
     end
 
     # Define the configuration object for the engine.
+    #
+    #: () -> Rails::Engine::Configuration
     def config
       @config ||= Engine::Configuration.new(self.class.find_root(self.class.called_from))
     end

@@ -166,6 +166,8 @@ module ActionDispatch
 
     # Built lazily: most Request objects are created by middlewares that
     # never need the underlying Rack::Request.
+    #
+    #: () -> Rack::Request
     def rack_request
       @rack_request ||= Rack::Request.new(env)
     end
@@ -251,6 +253,8 @@ module ActionDispatch
     # converted to a GET, or if a _method parameter was used to determine the method
     # the application should use), this method returns the overridden value, not the
     # original.
+    #
+    #: () -> String
     def request_method
       @request_method ||= check_method(super)
     end
@@ -259,6 +263,8 @@ module ActionDispatch
     # format as `bin/rails routes`:
     #
     #     request.route_uri_pattern # => "/posts/:id(.:format)"
+    #
+    #: () -> String?
     def route_uri_pattern
       unless pattern = get_header("action_dispatch.route_uri_pattern")
         route = get_header("action_dispatch.route")
@@ -308,6 +314,8 @@ module ActionDispatch
     end
 
     # Returns a symbol form of the #request_method.
+    #
+    #: () -> Symbol
     def request_method_symbol
       HTTP_METHOD_LOOKUP[request_method]
     end
@@ -315,6 +323,8 @@ module ActionDispatch
     # Checks the HTTP request method (or verb) to see if it was of type `QUERY`.
     # QUERY is a safe and idempotent HTTP method for queries with a request body,
     # defined in [RFC 10008: The HTTP QUERY Method](https://www.ietf.org/rfc/rfc10008.txt).
+    #
+    #: () -> bool
     def query?
       request_method == "QUERY"
     end
@@ -336,6 +346,8 @@ module ActionDispatch
     end
 
     # Returns a symbol form of the #method.
+    #
+    #: () -> Symbol
     def method_symbol
       HTTP_METHOD_LOOKUP[method]
     end
@@ -410,13 +422,14 @@ module ActionDispatch
     # Returns the content length of the request as an integer.
     #: () -> Integer
     def content_length
-      return raw_post.bytesize if has_header?(TRANSFER_ENCODING)
-      super.to_i
+      declared_content_length || raw_post.to_s.bytesize
     end
 
-    # Returns true if the `X-Requested-With` header contains "XMLHttpRequest"
+    # Returns `true` if the `X-Requested-With` header contains "XMLHttpRequest"
     # (case-insensitive), which may need to be manually added depending on the
     # choice of JavaScript libraries and frameworks.
+    #
+    #: () -> bool
     def xml_http_request?
       /XMLHttpRequest/i.match?(get_header("HTTP_X_REQUESTED_WITH"))
     end
@@ -462,12 +475,16 @@ module ActionDispatch
     alias_method :uuid, :request_id
 
     # Returns the lowercase name of the HTTP server software.
+    #
+    #: () -> String?
     def server_software
       (get_header("SERVER_SOFTWARE") && /^([a-zA-Z]+)/ =~ get_header("SERVER_SOFTWARE")) ? $1.downcase : nil
     end
 
     # Read the request body. This is useful for web services that need to work with
     # raw requests directly.
+    #
+    #: () -> String?
     def raw_post
       unless has_header? "RAW_POST_DATA"
         set_header("RAW_POST_DATA", read_body_stream)
@@ -493,6 +510,8 @@ module ActionDispatch
     #
     # A request body is not assumed to contain form-data when no `Content-Type`
     # header is provided and the request_method is POST.
+    #
+    #: () -> bool
     def form_data?
       FORM_DATA_MEDIA_TYPES.include?(media_type)
     end
@@ -515,6 +534,8 @@ module ActionDispatch
     end
 
     # Override Rack's GET method to support indifferent access.
+    #
+    #: () -> ActiveSupport::HashWithIndifferentAccess
     def GET
       fetch_header("action_dispatch.request.query_parameters") do |k|
         encoding_template = Http::Utils::CustomParamEncoder.action_encoding_template(routed_controller_class, path_parameters[:action])
@@ -528,6 +549,8 @@ module ActionDispatch
     alias :query_parameters :GET
 
     # Override Rack's POST method to support indifferent access.
+    #
+    #: () -> ActiveSupport::HashWithIndifferentAccess
     def POST
       fetch_header("action_dispatch.request.request_parameters") do
         encoding_template = Http::Utils::CustomParamEncoder.action_encoding_template(routed_controller_class, path_parameters[:action])
@@ -580,6 +603,8 @@ module ActionDispatch
 
     # Returns the authorization header regardless of whether it was specified
     # directly or through one of the proxy alternatives.
+    #
+    #: () -> String?
     def authorization
       get_header("HTTP_AUTHORIZATION")   ||
       get_header("X-HTTP_AUTHORIZATION") ||
@@ -588,17 +613,23 @@ module ActionDispatch
     end
 
     # Returns the bearer token embedded in the authorization header or nil if missing.
+    #
+    #: () -> String?
     def bearer_token
       authorization.to_s[/\ABearer (.+)\z/i, 1]
     end
 
-    # True if the request method is safe per RFC 9110 §9.2.1 (GET, HEAD,
+    # Returns `true` if the request method is safe per RFC 9110 §9.2.1 (GET, HEAD,
     # OPTIONS, or TRACE) or RFC 10008 (QUERY).
+    #
+    #: () -> bool
     def safe_method?
       get? || head? || query? || options? || trace?
     end
 
-    # True if the request method may modify resources. Inverse of #safe_method?.
+    # Returns `true` if the request method may modify resources. Inverse of #safe_method?.
+    #
+    #: () -> bool
     def unsafe_method?
       !safe_method?
     end
@@ -654,15 +685,27 @@ module ActionDispatch
         Http::Session.disabled(self)
       end
 
+      def declared_content_length
+        if !has_header?(TRANSFER_ENCODING) && length = get_header("CONTENT_LENGTH")
+          length.to_i
+        elsif get_header("rack.protocol").present?
+          # The input of an upgrade request is the connection itself, which has no
+          # end to read to.
+          0
+        end
+      end
+
       def read_body_stream
-        if body_stream
-          reset_stream(body_stream) do
-            if has_header?(TRANSFER_ENCODING)
-              body_stream.read # Read body stream until EOF if "Transfer-Encoding" is present
-            else
-              body_stream.read(content_length)
-            end
+        if stream = body_stream
+          length = declared_content_length
+          data = reset_stream(stream) { stream.read(length) }
+
+          # Rack may still have to parse a form from an input that can't rewind.
+          if length.nil? && !has_header?("rack.request.form_input")
+            set_header("rack.input", StringIO.new(data, "rb"))
           end
+
+          data
         end
       end
 

@@ -16,10 +16,10 @@ class ReadOnlyTest < ActiveRecord::TestCase
 
   def test_cant_save_readonly_record
     dev = Developer.find(1)
-    assert_not_predicate dev, :readonly?
+    assert_false dev.readonly?
 
     dev.readonly!
-    assert_predicate dev, :readonly?
+    assert_true dev.readonly?
 
     assert_nothing_raised do
       dev.name = "Luscious forbidden fruit."
@@ -39,10 +39,10 @@ class ReadOnlyTest < ActiveRecord::TestCase
 
   def test_cant_touch_readonly_record
     dev = Developer.find(1)
-    assert_not_predicate dev, :readonly?
+    assert_false dev.readonly?
 
     dev.readonly!
-    assert_predicate dev, :readonly?
+    assert_true dev.readonly?
 
     e = assert_raise(ActiveRecord::ReadOnlyRecord) { dev.touch  }
     assert_equal "Developer is marked as readonly", e.message
@@ -57,10 +57,10 @@ class ReadOnlyTest < ActiveRecord::TestCase
 
   def test_cant_update_column_readonly_record
     dev = Developer.find(1)
-    assert_not_predicate dev, :readonly?
+    assert_false dev.readonly?
 
     dev.readonly!
-    assert_predicate dev, :readonly?
+    assert_true dev.readonly?
 
     e = assert_raise(ActiveRecord::ReadOnlyRecord) { dev.update_column(:name, "New name")  }
     assert_equal "Developer is marked as readonly", e.message
@@ -68,10 +68,10 @@ class ReadOnlyTest < ActiveRecord::TestCase
 
   def test_cant_update_columns_readonly_record
     dev = Developer.find(1)
-    assert_not_predicate dev, :readonly?
+    assert_false dev.readonly?
 
     dev.readonly!
-    assert_predicate dev, :readonly?
+    assert_true dev.readonly?
 
     e = assert_raise(ActiveRecord::ReadOnlyRecord) { dev.update_columns(name: "New name")  }
     assert_equal "Developer is marked as readonly", e.message
@@ -108,40 +108,40 @@ class ReadOnlyTest < ActiveRecord::TestCase
   end
 
   def test_has_many_with_through_is_not_implicitly_marked_readonly_while_finding_by_id
-    assert_not_predicate posts(:welcome).people.find(1), :readonly?
+    assert_false posts(:welcome).people.find(1).readonly?
   end
 
   def test_has_many_with_through_is_not_implicitly_marked_readonly_while_finding_first
-    assert_not_predicate posts(:welcome).people.first, :readonly?
+    assert_false posts(:welcome).people.first.readonly?
   end
 
   def test_has_many_with_through_is_not_implicitly_marked_readonly_while_finding_last
-    assert_not_predicate posts(:welcome).people.last, :readonly?
+    assert_false posts(:welcome).people.last.readonly?
   end
 
   def test_readonly_scoping
     Post.where("1=1").scoping do
-      assert_not_predicate Post.find(1), :readonly?
-      assert_predicate Post.readonly(true).find(1), :readonly?
-      assert_not_predicate Post.readonly(false).find(1), :readonly?
+      assert_false Post.find(1).readonly?
+      assert_true Post.readonly(true).find(1).readonly?
+      assert_false Post.readonly(false).find(1).readonly?
     end
 
     Post.joins("   ").scoping do
-      assert_not_predicate Post.find(1), :readonly?
-      assert_predicate Post.readonly.find(1), :readonly?
-      assert_not_predicate Post.readonly(false).find(1), :readonly?
+      assert_false Post.find(1).readonly?
+      assert_true Post.readonly.find(1).readonly?
+      assert_false Post.readonly(false).find(1).readonly?
     end
 
     Post.joins(", developers").scoping do
-      assert_not_predicate Post.find(1), :readonly?
-      assert_predicate Post.readonly.find(1), :readonly?
-      assert_not_predicate Post.readonly(false).find(1), :readonly?
+      assert_false Post.find(1).readonly?
+      assert_true Post.readonly.find(1).readonly?
+      assert_false Post.readonly(false).find(1).readonly?
     end
 
     Post.readonly(true).scoping do
-      assert_predicate Post.find(1), :readonly?
-      assert_predicate Post.readonly.find(1), :readonly?
-      assert_not_predicate Post.readonly(false).find(1), :readonly?
+      assert_true Post.find(1).readonly?
+      assert_true Post.readonly.find(1).readonly?
+      assert_false Post.readonly(false).find(1).readonly?
     end
   end
 
@@ -149,10 +149,10 @@ class ReadOnlyTest < ActiveRecord::TestCase
     developer = Developer.find(1)
     project   = Post.find(1)
 
-    assert_not_predicate developer.projects.all_as_method.first, :readonly?
-    assert_not_predicate developer.projects.all_as_scope.first, :readonly?
+    assert_false developer.projects.all_as_method.first.readonly?
+    assert_false developer.projects.all_as_scope.first.readonly?
 
-    assert_not_predicate project.comments.all_as_method.first, :readonly?
-    assert_not_predicate project.comments.all_as_scope.first, :readonly?
+    assert_false project.comments.all_as_method.first.readonly?
+    assert_false project.comments.all_as_scope.first.readonly?
   end
 end

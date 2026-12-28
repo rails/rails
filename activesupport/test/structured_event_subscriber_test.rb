@@ -37,6 +37,35 @@ class StructuredEventSubscriberTest < ActiveSupport::TestCase
     ActiveSupport::StructuredEventSubscriber.detach_from :test
   end
 
+  def test_silenced
+    reporter = ActiveSupport::EventReporter.new(raise_on_error: true)
+    reporter.debug_mode = false
+
+    ActiveSupport.stub(:event_reporter, reporter) do
+      assert_true @subscriber.silenced?("event.test")
+
+      reporter.subscribe(TestEventReporterSubscriber.new)
+      assert_false @subscriber.silenced?("event.test")
+
+      @subscriber.silenced_events = { "debug_only_event.test" => true }
+      assert_true @subscriber.silenced?("debug_only_event.test")
+
+      reporter.debug_mode = true
+      assert_false @subscriber.silenced?("debug_only_event.test")
+    end
+  end
+
+  def test_emitting
+    reporter = ActiveSupport::EventReporter.new(raise_on_error: true)
+
+    ActiveSupport.stub(:event_reporter, reporter) do
+      assert_false @subscriber.emitting?("test.event")
+
+      reporter.subscribe(TestEventReporterSubscriber.new)
+      assert_true @subscriber.emitting?("test.event")
+    end
+  end
+
   def test_emit_event_calls_event_reporter_notify
     event = assert_event_reported("test.event", payload: { key: "value" }) do
       @subscriber.emit_event("test.event", { key: "value" })

@@ -347,6 +347,75 @@ module ApplicationTests
       assert Rails.app.reloader.name.starts_with?("ActiveSupport::Reloader(#<AppTemplate::Application:")
     end
 
+    test "Rails.app executor is the ActiveSupport executor" do
+      app "development"
+
+      assert_same Rails.app.executor, ActiveSupport.executor
+    end
+
+    test "requests and jobs have no deadline by default" do
+      app "development"
+
+      assert_nil Rails.app.config.action_dispatch.request_timeout
+      assert_nil ActiveJob.execution_timeout
+      Rails.app.executor.wrap do
+        assert_same ActiveSupport::Deadline::Null, ActiveSupport.deadline
+      end
+    end
+
+    test "config.action_dispatch.request_timeout sets the deadline of requests" do
+      app_file "app/controllers/deadlines_controller.rb", <<-RUBY
+        class DeadlinesController < ActionController::Base
+          def show
+            render plain: ActiveSupport.deadline.remaining.to_s
+          end
+        end
+      RUBY
+
+      add_to_config <<-RUBY
+        config.action_dispatch.request_timeout = 5
+        routes.prepend do
+          get "/deadline", to: "deadlines#show"
+        end
+      RUBY
+
+      app "development"
+
+      get "/deadline"
+      assert_operator Float(last_response.body), :<=, 5
+      Rails.app.executor.wrap do
+        assert_same ActiveSupport::Deadline::Null, ActiveSupport.deadline
+      end
+    end
+
+    test "config.active_job.execution_timeout sets the deadline of jobs" do
+      app_file "app/jobs/deadline_job.rb", <<-RUBY
+        class DeadlineJob < ActiveJob::Base
+          singleton_class.attr_accessor :remaining
+
+          def perform
+            self.class.remaining = ActiveSupport.deadline.remaining
+          end
+        end
+      RUBY
+
+      add_to_config <<-RUBY
+        config.active_job.execution_timeout = 5
+      RUBY
+
+      app "development"
+
+      assert_equal 5, ActiveJob.execution_timeout
+      ActiveJob::Base.execute(DeadlineJob.new.serialize)
+      assert_operator DeadlineJob.remaining, :<=, 5
+
+      DeadlineJob.remaining = nil
+      Rails.application.reloader.wrap do
+        ActiveJob::Base.execute(DeadlineJob.new.serialize)
+      end
+      assert_operator DeadlineJob.remaining, :<=, 5
+    end
+
     test "config.enable_reloading is !config.cache_classes" do
       app "development"
 
@@ -1671,37 +1740,32 @@ module ApplicationTests
       assert_equal "https://foo.example.com:9001/bar/posts", posts_url
     end
 
-    test "ActionController::Base.raise_on_open_redirects is false by default for upgraded apps" do
-      remove_from_config '.*config\.load_defaults.*\n'
-      add_to_config 'config.load_defaults "6.1"'
-      app "development"
+    [true, false].product(%w[Base API]).each do |value, controller|
+      test "ActionController::#{controller} rejects raise_on_open_redirects set to #{value}" do
+        add_to_config "config.action_controller.raise_on_open_redirects = #{value}"
 
-      assert_false ActionController::Base.raise_on_open_redirects
+        error = assert_raise(RuntimeError) do
+          app "development"
+          ActionController.const_get(controller)
+        end
+
+        assert_equal "Invalid option key: raise_on_open_redirects=", error.message
+      end
     end
 
-    test "ActionController::Base.raise_on_open_redirects can be configured in the new framework defaults" do
-      remove_from_config '.*config\.load_defaults.*\n'
-
-      app_file "config/initializers/new_framework_defaults_6_2.rb", <<-RUBY
-        Rails.application.config.action_controller.raise_on_open_redirects = true
-      RUBY
-
-      app "development"
-
-      assert_true ActionController::Base.raise_on_open_redirects
-    end
-
-    test "ActionController::Base.action_on_open_redirect is :raise by default for new apps" do
+    test "action_on_open_redirect is :raise by default for new apps" do
       app "development"
 
       assert_equal :raise, ActionController::Base.action_on_open_redirect
+      assert_equal :raise, ActionController::API.action_on_open_redirect
     end
 
-    test "ActionController::Base.action_on_open_redirect is :log when raise_on_open_redirects is false" do
-      add_to_config "config.action_controller.raise_on_open_redirects = false"
+    test "action_on_open_redirect can be set to log" do
+      add_to_config "config.action_controller.action_on_open_redirect = :log"
       app "development"
 
       assert_equal :log, ActionController::Base.action_on_open_redirect
+      assert_equal :log, ActionController::API.action_on_open_redirect
     end
 
     test "config.action_dispatch.show_exceptions is sent in env" do
@@ -1717,6 +1781,63 @@ module ApplicationTests
 
       get "/"
       assert_equal "all", last_response.body
+    end
+
+    test "config.action_dispatch.show_exceptions raises when set to false" do
+      add_to_config "config.action_dispatch.show_exceptions = false"
+
+      error = assert_raises(ArgumentError) do
+        app "development"
+      end
+
+      assert_equal "Setting config.action_dispatch.show_exceptions to false is no longer supported. Use :none instead.", error.message
+    end
+
+    test "config.action_dispatch.show_exceptions raises when set to true" do
+      add_to_config "config.action_dispatch.show_exceptions = true"
+
+      error = assert_raises(ArgumentError) do
+        app "development"
+      end
+
+      assert_equal "Setting config.action_dispatch.show_exceptions to true is no longer supported. Use :all instead.", error.message
+    end
+
+    test "config.action_dispatch.show_exceptions raises for an unrecognized value" do
+      add_to_config "config.action_dispatch.show_exceptions = :rescueable"
+
+      error = assert_raises(ArgumentError) do
+        app "development"
+      end
+
+      assert_equal "Unrecognized value for config.action_dispatch.show_exceptions: :rescueable. Use :all, :rescuable, or :none.", error.message
+    end
+
+    test "config.action_dispatch.show_exceptions raises for an invalid value set in an initializer" do
+      app_file "config/initializers/show_exceptions.rb", <<~RUBY
+        Rails.application.config.action_dispatch.show_exceptions = false
+      RUBY
+
+      error = assert_raises(ArgumentError) do
+        app "development"
+      end
+
+      assert_equal "Setting config.action_dispatch.show_exceptions to false is no longer supported. Use :none instead.", error.message
+    end
+
+    test "config.action_dispatch.show_exceptions accepts a valid override in an initializer" do
+      add_to_config "config.action_dispatch.show_exceptions = false"
+      app_file "config/initializers/show_exceptions.rb", <<~RUBY
+        Rails.application.config.action_dispatch.show_exceptions = :none
+      RUBY
+
+      assert_equal :none, app("development").env_config["action_dispatch.show_exceptions"]
+    end
+
+    test "config.action_dispatch.show_exceptions can be nil" do
+      add_to_config "config.action_dispatch.show_exceptions = nil"
+
+      assert_nil app("development").env_config["action_dispatch.show_exceptions"]
     end
 
     test "config.action_controller.wrap_parameters is set in ActionController::Base" do
@@ -2692,6 +2813,72 @@ module ApplicationTests
       assert_equal "sqlite3", ar_config["development"]["two"]["adapter"]
     end
 
+    test "loads database.yml using shared keys for a nil environment" do
+      app_file "config/database.yml", <<-YAML
+        shared:
+          username: bobby
+          adapter: sqlite3
+          database: 'dev_db'
+
+        development:
+        test: {}
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      development = ar_config.fetch("development")
+      assert_equal "sqlite3", development["adapter"]
+      assert_equal "bobby",   development["username"]
+      assert_equal "dev_db",  development["database"]
+      assert_equal({}, ar_config.fetch("test"))
+    end
+
+    test "loads database.yml using 3-tier shared keys for a nil environment" do
+      app_file "config/database.yml", <<-YAML
+        shared:
+          one:
+            adapter: sqlite3
+            database: 'one_db'
+          two:
+            adapter: sqlite3
+            database: 'two_db'
+
+        development:
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      development = ar_config.fetch("development")
+      assert_equal "one_db", development["one"]["database"]
+      assert_equal "two_db", development["two"]["database"]
+    end
+
+    test "inheriting shared database configuration is unaffected by merges through YAML aliases" do
+      app_file "config/database.yml", <<~YAML
+        shared:
+          primary: &primary
+            adapter: sqlite3
+            database: primary.sqlite3
+          primary_replica:
+            adapter: sqlite3
+            database: replica.sqlite3
+            replica: true
+
+        test:
+          primary_replica: *primary
+
+        development:
+      YAML
+
+      app "development"
+
+      ar_config = Rails.application.config.database_configuration
+      assert_equal true, ar_config.dig("test", "primary_replica", "replica")
+      assert_nil ar_config.dig("development", "primary", "replica")
+    end
+
     test "config.action_mailer.show_previews defaults to true in development" do
       app "development"
 
@@ -3265,6 +3452,40 @@ module ApplicationTests
 
       _ = ActiveRecord::Base
       assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.decode_dates
+    end
+
+    test "PostgresqlAdapter.unqualified_extension_names is true by default for new apps" do
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names
+    end
+
+    test "PostgresqlAdapter.unqualified_extension_names is false by default for upgraded apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_false ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names
+    end
+
+    test "PostgresqlAdapter.unqualified_extension_names can be configured via config.active_record.postgresql_adapter_unqualified_extension_names" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config "config.active_record.postgresql_adapter_unqualified_extension_names = true"
+
+      app_file "config/initializers/active_record.rb", <<~RUBY
+        ActiveRecord::Base.establish_connection(adapter: "postgresql")
+      RUBY
+
+      app "development"
+
+      assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.unqualified_extension_names
     end
 
     test "PostgresqlAdapter.decode_money is true by default for new apps" do
@@ -5294,6 +5515,81 @@ module ApplicationTests
       assert_true ActiveRecord.association_scope_keeps_owner_conditions
     end
 
+    test "association_scope_keeps_sti_type_condition is true in new apps" do
+      app "development"
+
+      assert_true ActiveRecord.association_scope_keeps_sti_type_condition
+    end
+
+    test "association_scope_keeps_sti_type_condition is false in upgrading apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app "development"
+
+      assert_false ActiveRecord.association_scope_keeps_sti_type_condition
+    end
+
+    test "association_scope_keeps_sti_type_condition can be set via framework defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        Rails.application.config.active_record.association_scope_keeps_sti_type_condition = true
+      RUBY
+      app "development"
+
+      assert_true ActiveRecord.association_scope_keeps_sti_type_condition
+    end
+
+    test "association_scope_keeps_source_type_condition is true in new apps" do
+      app "development"
+
+      assert_true ActiveRecord.association_scope_keeps_source_type_condition
+    end
+
+    test "association_scope_keeps_source_type_condition is false in upgrading apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app "development"
+
+      assert_false ActiveRecord.association_scope_keeps_source_type_condition
+    end
+
+    test "association_scope_keeps_source_type_condition can be set via framework defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        Rails.application.config.active_record.association_scope_keeps_source_type_condition = true
+      RUBY
+      app "development"
+
+      assert_true ActiveRecord.association_scope_keeps_source_type_condition
+    end
+
+    test "enum_array_uses_column_type is true in new apps" do
+      app "development"
+
+      assert_true ActiveRecord.enum_array_uses_column_type
+    end
+
+    test "enum_array_uses_column_type is false in upgrading apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app "development"
+
+      assert_false ActiveRecord.enum_array_uses_column_type
+    end
+
+    test "enum_array_uses_column_type can be set via framework defaults" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        Rails.application.config.active_record.enum_array_uses_column_type = true
+      RUBY
+      app "development"
+
+      assert_true ActiveRecord.enum_array_uses_column_type
+    end
+
     test "run_after_transaction_callbacks_in_order_defined is true in new apps" do
       app "development"
 
@@ -5618,6 +5914,20 @@ module ApplicationTests
         assert_predicate RubyVM::YJIT, :enabled?
         assert_not RubyVM::ZJIT.enabled? if defined?(RubyVM::ZJIT)
       end
+    end
+
+    test "config.yjit and config.zjit leave the JIT already enabled alone" do
+      if defined?(RubyVM::ZJIT.enabled?) && RubyVM::ZJIT.enabled? && defined?(RubyVM::YJIT.enable)
+        add_to_config "config.yjit = true"
+      elsif defined?(RubyVM::YJIT.enabled?) && RubyVM::YJIT.enabled? && defined?(RubyVM::ZJIT.enable)
+        add_to_config "config.zjit = true"
+      else
+        force_skip "requires a JIT enabled before boot and another one available"
+      end
+
+      _, err = capture_io { app "development" }
+
+      assert_no_match(/Only one JIT can be enabled/, err)
     end
 
     test "action_controller.logger defaults to Rails.logger" do

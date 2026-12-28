@@ -21,6 +21,8 @@ module ActionDispatch
       end
 
       # The MIME type of the HTTP request, such as [Mime](:xml).
+      #
+      #: () -> Mime::Type?
       def content_mime_type
         fetch_header("action_dispatch.request.content_type") do |k|
           v = if (content_type = get_header("CONTENT_TYPE"))
@@ -37,13 +39,17 @@ module ActionDispatch
         get_header "CONTENT_TYPE"
       end
 
-      # Returns the accepted MIME type for the request.
+      # Returns the MIME types in the `Accept` header, in order of preference.
+      # If the header is missing or blank, returns an array with the MIME type of
+      # the request's `Content-Type`, or an empty array if there is none.
+      #
+      #: () -> Array[Mime::Type]
       def accepts
         fetch_header("action_dispatch.request.accepts") do |k|
           header = get_header("HTTP_ACCEPT").to_s.strip
 
           v = if header.empty?
-            [content_mime_type]
+            Array(content_mime_type)
           else
             Mime::Type.parse(header)
           end
@@ -155,6 +161,8 @@ module ActionDispatch
       #     request.variant.desktop?                # => false
       #     request.variant.any?(:phone, :desktop)  # => true
       #     request.variant.any?(:desktop, :watch)  # => false
+      #
+      #: () -> ActiveSupport::ArrayInquirer
       def variant
         @variant ||= ActiveSupport::ArrayInquirer.new
       end
@@ -210,6 +218,7 @@ module ActionDispatch
         order.include?(Mime::ALL) ? format : nil
       end
 
+      #: () -> bool
       def should_apply_vary_header?
         !params_readable?
       end

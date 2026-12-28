@@ -7,7 +7,7 @@ require "arel/nodes/terminal"
 
 module Arel # :nodoc: all
   class SelectManager < Arel::TreeManager
-    FOR_UPDATE = Nodes::SqlLiteral.new("FOR UPDATE").freeze
+    FOR_UPDATE = Nodes::SqlLiteral.new("FOR UPDATE", preparable: true).freeze
     DISTINCT = Nodes::Distinct.new.freeze
 
     include Arel::Crud
@@ -177,11 +177,11 @@ module Arel # :nodoc: all
       self
     end
 
-    def distinct_on(value)
-      if value
-        @ctx.set_quantifier = Arel::Nodes::DistinctOn.new(value)
+    def distinct_on(*columns)
+      @ctx.set_quantifier = if columns.compact_blank.empty? # For backwards compatibility
+        nil
       else
-        @ctx.set_quantifier = nil
+        Arel::Nodes::DistinctOn.new columns
       end
       self
     end
@@ -236,8 +236,10 @@ module Arel # :nodoc: all
     alias :minus :except
 
     def lateral(table_name = nil)
-      base = table_name.nil? ? ast : as(table_name)
-      Nodes::Lateral.new(base)
+      lateral = Nodes::Lateral.new(ast)
+      return lateral if table_name.nil?
+
+      create_table_alias lateral, Nodes::SqlLiteral.new(table_name, retryable: true)
     end
 
     def with(*subqueries)
@@ -284,7 +286,7 @@ module Arel # :nodoc: all
 
     private
       def collapse(exprs)
-        exprs = exprs.compact
+        exprs.compact!
         exprs.map! { |expr|
           if String === expr
             # FIXME: Don't do this automatically

@@ -8,8 +8,15 @@ module ActiveRecord
     class KeyGenerator
       attr_reader :hash_digest_class
 
+      #: (?hash_digest_class: singleton(OpenSSL::Digest)) -> void
       def initialize(hash_digest_class: ActiveRecord::Encryption.config.hash_digest_class)
         @hash_digest_class = hash_digest_class
+      end
+
+      def freeze
+        key_length
+        key_derivation_salt if ActiveRecord::Encryption.config.has_key_derivation_salt?
+        super
       end
 
       # Returns a random key. The key will have a size in bytes of `:length` (configured `Cipher`'s length by default)

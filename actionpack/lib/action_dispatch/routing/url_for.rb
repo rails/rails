@@ -113,6 +113,8 @@ module ActionDispatch
 
       # Hook overridden in controller to add request information with
       # `default_url_options`. Application logic should not go into url_options.
+      #
+      #: () -> Hash[Symbol, top]
       def url_options
         default_url_options
       end

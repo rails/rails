@@ -121,6 +121,14 @@ class RendererTest < ActiveSupport::TestCase
     assert_equal value, content
   end
 
+  test "rendering a template that reads the request body" do
+    renderer = ApplicationController.renderer.new("CONTENT_TYPE" => "application/json")
+
+    assert_equal "0", renderer.render(inline: "<%= request.content_length %>")
+    assert_equal "{}", renderer.render(inline: "<%= request.request_parameters.to_h %>")
+    assert_equal "", renderer.render(inline: "<%= request.raw_post %>")
+  end
+
   test "rendering with defaults" do
     renderer = ApplicationController.renderer.new https: true
     content = renderer.render inline: "<%= request.ssl? %>"

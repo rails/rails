@@ -17,7 +17,7 @@ class ConfirmationValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.title_confirmation = "Parallel Lives"
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
 
     t.title_confirmation = nil
     t.title = "Parallel Lives"
@@ -31,7 +31,7 @@ class ConfirmationValidationTest < ActiveModel::TestCase
     Topic.validates_confirmation_of(:title)
 
     t = Topic.new("title" => "We should be confirmed", "title_confirmation" => "")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
 
     t.title_confirmation = "We should be confirmed"
     assert_predicate t, :valid?
@@ -44,7 +44,7 @@ class ConfirmationValidationTest < ActiveModel::TestCase
     assert_predicate t, :valid?
 
     t.approved_confirmation = false
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
 
     t.approved_confirmation = true
     assert_predicate t, :valid?
@@ -55,7 +55,7 @@ class ConfirmationValidationTest < ActiveModel::TestCase
 
     p = Person.new
     p.karma_confirmation = "None"
-    assert_predicate p, :invalid?
+    assert_true p.invalid?
 
     assert_equal ["doesn't match Karma"], p.errors[:karma_confirmation]
 
@@ -76,7 +76,7 @@ class ConfirmationValidationTest < ActiveModel::TestCase
     Topic.validates_confirmation_of(:title)
 
     t = Topic.new("title" => "We should be confirmed", "title_confirmation" => "")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
     assert_equal ["doesn't match Test Title"], t.errors[:title_confirmation]
   ensure
     I18n.load_path.replace @old_load_path
@@ -120,7 +120,7 @@ class ConfirmationValidationTest < ActiveModel::TestCase
     Topic.validates_confirmation_of(:title, case_sensitive: true)
 
     t = Topic.new(title: "title", title_confirmation: "Title")
-    assert_predicate t, :invalid?
+    assert_true t.invalid?
   end
 
   def test_title_confirmation_with_case_sensitive_option_false

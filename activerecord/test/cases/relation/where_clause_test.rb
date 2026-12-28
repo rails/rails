@@ -312,6 +312,117 @@ class ActiveRecord::Relation
       assert_equal expected, h
     end
 
+    test "to_h for a table skips equalities on expressions" do
+      where_clause = WhereClause.new([table["name"].lower.eq("sean"), table["id"].eq(1)])
+
+      assert_equal({ "id" => 1 }, where_clause.to_h(table.name))
+    end
+
+    test "references_other_tables?" do
+      other_table = Arel::Table.new(name: "other")
+
+      assert_not WhereClause.empty.references_other_tables?(table)
+      assert_not WhereClause.new([""]).references_other_tables?(table)
+      assert_not WhereClause.new([table["id"].eq(bind_param(1))]).references_other_tables?(table)
+      assert WhereClause.new([other_table["id"].eq(bind_param(1))]).references_other_tables?(table)
+      assert WhereClause.new([table["id"].eq(bind_param(1)), Arel.sql("other.id = 1")]).references_other_tables?(table)
+    end
+
+    test "references_only? with columns of the table and values" do
+      own = table["id"].eq(bind_param(1))
+
+      [
+        own,
+        table["id"].eq(nil),
+        table["id"].in([1, 2]),
+        table["id"].between(1..2),
+        table["id"].eq(table["parent_id"]),
+        table["name"].lower.eq("a"),
+        own.or(table["name"].matches("%a%")),
+        own.and(table["id"].not_eq(2)).not,
+      ].each do |node|
+        assert WhereClause.new([node]).references_only?(table), "for #{node.to_sql}"
+      end
+
+      assert WhereClause.new([""]).references_only?(table)
+      assert WhereClause.empty.references_only?(table)
+    end
+
+    test "references_only? with anything else" do
+      other_table = Arel::Table.new(name: "other")
+      subquery = other_table.project(other_table["id"])
+      own = table["id"].eq(bind_param(1))
+
+      [
+        table["id"].eq(other_table["id"]),
+        other_table["id"].eq(table["id"]),
+        other_table["id"].eq(1),
+        own.or(other_table["id"].eq(1)),
+        table["id"].in([1, other_table["id"]]),
+        table["name"].eq(other_table["name"].lower),
+        Arel::Nodes::Between.new(table["id"], Arel::Nodes::And.new([other_table["min"], other_table["max"]])),
+        Arel::Nodes::Case.new(table["id"]).when(1).then(other_table["id"]).eq(1),
+        table.alias("aliased")["id"].eq(1),
+        table["id"].in(subquery),
+        table["id"].eq(Arel::Nodes::Grouping.new(subquery.ast)),
+        subquery.exists,
+        table["id"].eq(Arel.sql("other.id")),
+        Arel::Nodes::NamedFunction.new("ABS", [Arel.sql("other.id")]).eq(1),
+        Arel::Nodes::Grouping.new(Arel.sql("other.id = 1")),
+      ].each do |node|
+        assert_not WhereClause.new([node]).references_only?(table), "for #{node.to_sql}"
+      end
+
+      assert_not WhereClause.new(["other.id = 1"]).references_only?(table)
+    end
+
+    test "references_other_tables? with a comparison with a column of another table" do
+      other_table = Arel::Table.new(name: "other")
+      outer_table = Arel::Table.new(name: "outer")
+
+      own = table["id"].eq(bind_param(1))
+      other = table["id"].eq(other_table["id"])
+
+      [
+        other,
+        other_table["id"].eq(table["id"]),
+        own.or(other),
+        Arel::Nodes::Grouping.new(Arel::Nodes::And.new([own, other])),
+        Arel::Nodes::Between.new(table["id"], Arel::Nodes::And.new([other_table["min"], other_table["max"]])),
+        table["id"].eq(other_table["id"] + 1),
+        table["name"].eq(other_table["name"].lower),
+        other_table["name"].lower.eq(table["name"]),
+      ].each do |node|
+        assert WhereClause.new([node]).references_other_tables?(table, [outer_table]), "for #{node.to_sql}"
+      end
+
+      subquery = other_table.project(other_table["id"])
+
+      [
+        own,
+        table["id"].eq(table["parent_id"]),
+        table["id"].eq(outer_table["id"]),
+        table["id"].in(subquery),
+        table["id"].eq(Arel::Nodes::Grouping.new(subquery.ast)),
+      ].each do |node|
+        assert_not WhereClause.new([node]).references_other_tables?(table, [outer_table]), "for #{node.to_sql}"
+      end
+    end
+
+    test "partition_by_table" do
+      own = table["id"].eq(bind_param(1))
+      other = Arel::Table.new(name: "other")["id"].eq(bind_param(2))
+
+      where_clause = WhereClause.new([own])
+      own_clause, others_clause = where_clause.partition_by_table(table)
+      assert_same where_clause, own_clause
+      assert_same WhereClause.empty, others_clause
+
+      own_clause, others_clause = WhereClause.new([own, other]).partition_by_table(table)
+      assert_equal WhereClause.new([own]), own_clause
+      assert_equal WhereClause.new([other]), others_clause
+    end
+
     private
       def table
         Arel::Table.new(name: "table")

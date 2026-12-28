@@ -200,6 +200,8 @@ module ActionController
     #
     # #### Returns
     # *   `string`
+    #
+    #: () -> String?
     def self.controller_name
       @controller_name ||= (name.demodulize.delete_suffix("Controller").underscore.freeze unless anonymous?)
     end
@@ -231,6 +233,8 @@ module ActionController
     end
 
     # Delegates to the class's ::controller_name.
+    #
+    #: () -> String?
     def controller_name
       self.class.controller_name
     end
@@ -285,6 +289,7 @@ module ActionController
     # Delegates to ActionDispatch::Response#media_type
     delegate :media_type, to: "@_response"
 
+    #: () -> void
     def initialize
       @_request = nil
       @_response = nil
@@ -386,6 +391,8 @@ module ActionController
     # Read more about [Rails middleware stack]
     # (https://guides.rubyonrails.org/rails_on_rack.html#action-dispatcher-middleware-stack)
     # in the guides.
+    #
+    #: () -> ActionController::MiddlewareStack::Proxy
     def self.middleware
       ActionController::MiddlewareStack::Proxy.new(self)
     end

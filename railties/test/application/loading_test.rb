@@ -394,6 +394,38 @@ class LoadingTest < ActiveSupport::TestCase
     assert_equal "3", last_response.body
   end
 
+  test "after_routes_loaded yields the application on boot and on reload" do
+    add_to_config <<-RUBY
+      config.enable_reloading = true
+    RUBY
+
+    app_file "config/routes.rb", <<-RUBY
+      Rails.application.routes.draw do
+        get '/c', to: lambda { |env| [200, {"Content-Type" => "text/plain"}, ["ok"]] }
+      end
+    RUBY
+
+    app_file "config/initializers/after_routes_loaded.rb", <<-RUBY
+      $yielded = []
+      Rails.configuration.after_routes_loaded do |app|
+        $yielded << app
+      end
+    RUBY
+
+    require "rack/test"
+    extend Rack::Test::Methods
+
+    require "#{rails_root}/config/environment"
+
+    get "/c"
+    assert_equal [Rails.application], $yielded
+
+    app_file "db/schema.rb", ""
+
+    get "/c"
+    assert_equal [Rails.application, Rails.application], $yielded
+  end
+
   test "after_routes_loaded hooks that access routes do not reload infinitely" do
     add_to_config <<-RUBY
       config.enable_reloading = true
@@ -511,10 +543,10 @@ class LoadingTest < ActiveSupport::TestCase
     require "#{app_path}/config/application"
 
     assert_not_predicate Rails, :initialized?
-    assert_not_predicate Rails.application, :initialized?
+    assert_false Rails.application.initialized?
     Rails.initialize!
     assert_predicate Rails, :initialized?
-    assert_predicate Rails.application, :initialized?
+    assert_true Rails.application.initialized?
   end
 
   test "frameworks aren't loaded during initialization" do

@@ -105,11 +105,15 @@ module ActiveRecord
       # task.attributes_before_type_cast
       # # => {"id"=>nil, "title"=>nil, "is_done"=>true, "completed_on"=>"2012-10-21", "created_at"=>nil, "updated_at"=>nil}
       # ```
+      #
+      #: () -> Hash[String, top]
       def attributes_before_type_cast
         @attributes.values_before_type_cast
       end
 
       # Returns a hash of attributes for assignment to the database.
+      #
+      #: () -> Hash[String, top]
       def attributes_for_database
         @attributes.values_for_database
       end

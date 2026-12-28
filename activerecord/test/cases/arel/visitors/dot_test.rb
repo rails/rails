@@ -248,6 +248,18 @@ module Arel
         assert_edge("returning", dot)
       end
 
+      def test_Arel_Nodes_ValuesTable
+        rows = [ [ 1, 2 ] ].map { |row| row.map { |value| Nodes::BindParam.new(value) } }
+        node = Nodes::ValuesTable.new("owners", [ "id", "author_id" ], rows)
+
+        dot = @visitor.accept(node, Arel::Collectors::PlainString.new).value
+
+        assert_match '[label="<f0>Arel::Nodes::ValuesTable"]', dot
+        assert_edge("name", dot)
+        assert_edge("columns", dot)
+        assert_edge("rows", dot)
+      end
+
       def test_Arel_Nodes_DeleteStatement
         node = Arel::Nodes::DeleteStatement.new
 

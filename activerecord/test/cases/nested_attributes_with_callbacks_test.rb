@@ -140,7 +140,7 @@ class NestedAttributesWithCallbacksTest < ActiveRecord::TestCase
     association = @pirate.public_send(association_name)
     assert_predicate association.detect { |b| b == bird_to_update }, :name_changed?,
       "Update record not updated"
-    assert_predicate association.detect { |b| b == bird_to_destroy }, :marked_for_destruction?,
+    assert_true association.detect { |b| b == bird_to_destroy }.marked_for_destruction?,
       "Destroy record not marked for destruction"
   end
 end

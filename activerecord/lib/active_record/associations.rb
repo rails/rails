@@ -41,8 +41,24 @@ module ActiveRecord
       autoload :AssociationScope
       autoload :DisableJoinsAssociationScope
       autoload :AliasTracker
+      autoload :RowNumbering
 
       autoload :Deprecation
+    end
+
+    @scope_limits_ignored = Concurrent::Map.new
+
+    # Say once for each reason the limit cannot be applied per record, rather
+    # than quietly loading the records the option was enabled to stop loading.
+    def self.warn_scope_limits_ignored(reason) # :nodoc:
+      # The reasons said so far, and the logger, are the main Ractor's own.
+      return unless ActiveSupport::Ractors.main?
+      return unless @scope_limits_ignored.put_if_absent(reason, true).nil?
+
+      ActiveRecord::Base.logger&.warn(
+        "An association is declared with limits_per_record, but #{reason}, " \
+        "so the scope's limit or offset is not applied to each record's own associated records."
+      )
     end
 
     def self.eager_load!
@@ -819,6 +835,10 @@ module ActiveRecord
       #
       #   Picture.includes(:most_recent_comments).first.most_recent_comments # => returns all associated comments.
       #
+      # Declare the association with <tt>limits_per_record: true</tt> to apply such a
+      # <tt>:limit</tt> (or <tt>:offset</tt>) to each record's own associated objects
+      # instead.
+      #
       # Eager loading is supported with polymorphic associations.
       #
       #   class Address < ActiveRecord::Base
@@ -1398,6 +1418,34 @@ module ActiveRecord
         # [+:strict_loading+]
         #   When set to +true+, enforces strict loading every time the associated record is loaded through this
         #   association.
+        # [+:limits_per_record+]
+        #   When set to +true+, a <tt>limit</tt> or <tt>offset</tt> in the scope picks each record's own
+        #   associated records, rather than being ignored by +eager_load+ and applied to the batch as a whole
+        #   by +preload+.
+        #
+        #     has_many :top_posts, -> { order(score: :desc).limit(3) }, class_name: "Post",
+        #       limits_per_record: true
+        #
+        #   A <tt>has_many :through</tt> association takes the option too, where the <tt>limit</tt> picks each
+        #   record's own associated records from across the whole chain, and so does a link of that chain,
+        #   which picks the records in between and lets the chain reach no further than them, and its source
+        #   association, which picks the records it reads for each record in between. Setting
+        #   <tt>limits_per_record_by_default</tt> on a model applies it to every association it declares
+        #   whose scope has a <tt>limit</tt> or an <tt>offset</tt>, which one leaves itself out of with
+        #   <tt>limits_per_record: false</tt>.
+        #
+        #   This takes running the scope once per record, which +preload+ and +eager_load+ do with a +LATERAL+
+        #   subquery on PostgreSQL and MySQL 8.0.14+, and by numbering each record's own associated records
+        #   with a window function elsewhere.
+        #
+        #   The <tt>limit</tt> goes on covering the query as a whole, and the log says so once, where the link
+        #   or the source it belongs to leaves itself out of the option, or where that association is further
+        #   in than the records the chain reaches: a link read through another link rather than by the owner,
+        #   or the source of a source.
+        #   Without a +LATERAL+ subquery a scope can put the numbering out of reach as well: one that calls
+        #   <tt>lock</tt> or <tt>distinct_on</tt>, one that is <tt>distinct</tt> and groups as well or orders
+        #   by anything but a column it reads, or one whose <tt>select</tt> names an expression rather than
+        #   columns.
         # [+:ensuring_owner_was+]
         #   Specifies an instance method to be called on the owner. The method must return true in order for the
         #   associated records to be deleted in a background job.
@@ -1613,6 +1661,16 @@ module ActiveRecord
         #   +:inverse_of+ to avoid an extra query during validation.
         # [+:strict_loading+]
         #   Enforces strict loading every time the associated record is loaded through this association.
+        # [+:limits_per_record+]
+        #   When set to +true+, a <tt>limit</tt> or <tt>offset</tt> in the scope counts within each
+        #   record's own associated records, rather than being ignored by +eager_load+ and applied to
+        #   the batch as a whole by +preload+. A scope that only orders counts too, since a
+        #   <tt>has_one</tt> reads the first of the records it orders.
+        #
+        #     has_one :runner_up_post, -> { order(score: :desc).offset(1) }, class_name: "Post",
+        #       limits_per_record: true
+        #
+        #   See the option under #has_many for what this takes and where it does not reach.
         # [+:ensuring_owner_was+]
         #   Specifies an instance method to be called on the owner. The method must return true in order for the
         #   associated records to be deleted in a background job.
@@ -1629,6 +1687,8 @@ module ActiveRecord
         #   has_one :credit_card, dependent: :nullify  # updates the associated records foreign
         #                                                 # key value to NULL rather than destroying it
         #   has_one :last_comment, -> { order(posted_on: :desc) }, class_name: "Comment"
+        #   has_one :runner_up_post, -> { order(score: :desc).offset(1) }, class_name: "Post",
+        #     limits_per_record: true
         #   has_one :project_manager, -> { where(role: 'project_manager') }, class_name: "Person"
         #   has_one :attachment, as: :attachable
         #   has_one :boss, -> { readonly }
@@ -2053,7 +2113,9 @@ module ActiveRecord
           end
 
           has_many name, scope, **hm_options, &extension
-          _reflections[name].parent_reflection = habtm_reflection
+          reflection = _reflections[name]
+          habtm_reflection.autosave = true if reflection.options[:autosave]
+          reflection.parent_reflection = habtm_reflection
         end
       end
   end

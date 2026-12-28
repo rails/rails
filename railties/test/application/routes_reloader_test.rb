@@ -20,10 +20,10 @@ class RoutesReloaderTest < ActiveSupport::TestCase
   test "loaded reports whether the routes are loaded" do
     reloader = build_reloader { }
 
-    assert_not reloader.loaded
+    assert_false reloader.loaded
 
     assert_true reloader.execute_unless_loaded
-    assert reloader.loaded
+    assert_true reloader.loaded
   end
 
   test "execute marks the routes as loaded" do
@@ -31,7 +31,7 @@ class RoutesReloaderTest < ActiveSupport::TestCase
 
     reloader.execute
 
-    assert reloader.loaded
+    assert_true reloader.loaded
   end
 
   test "execute does not leave the routes to be drawn again" do
@@ -49,7 +49,7 @@ class RoutesReloaderTest < ActiveSupport::TestCase
 
     assert_raises(RuntimeError) { reloader.execute }
 
-    assert_not reloader.loaded
+    assert_false reloader.loaded
   end
 
   test "a failed initial load is surfaced to waiting threads and retried" do

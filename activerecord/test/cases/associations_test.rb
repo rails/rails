@@ -2,6 +2,7 @@
 
 require "pp"
 require "cases/helper"
+require "active_support/core_ext/object/with"
 require "models/computer"
 require "models/developer"
 require "models/project"
@@ -88,7 +89,7 @@ class AssociationsTest < ActiveRecord::TestCase
     ship = Ship.create!(name: "The good ship Dollypop")
     part = ship.parts.create!(name: "Mast")
     part.mark_for_destruction
-    assert_predicate ship.parts[0], :marked_for_destruction?
+    assert_true ship.parts[0].marked_for_destruction?
   end
 
   def test_loading_the_association_target_should_load_most_recent_attributes_for_child_records_marked_for_destruction
@@ -842,6 +843,24 @@ class PreloaderTest < ActiveRecord::TestCase
     has_one :parents_mentor, through: :parent, source: :mentor
   end
 
+  if ActiveRecord::Base.lease_connection.supports_lateral_joins? &&
+    ActiveRecord::Base.lease_connection.supports_values_table?
+    class LimitedCpkAuthor < Cpk::Author
+      has_many :first_book, -> { order(:title).limit(1) }, class_name: "Cpk::Book",
+        foreign_key: :author_id, limits_per_record: true
+    end
+
+    def test_preload_with_limit_on_a_model_with_a_composite_primary_key
+      authors = LimitedCpkAuthor.preload(:first_book).to_a
+
+      assert_predicate Cpk::Book, :composite_primary_key?
+      authors.each do |author|
+        expected = author.books.order(:title).limit(1).to_a
+        assert_equal expected, author.association(:first_book).target
+      end
+    end
+  end
+
   def test_preload_with_scope
     post = posts(:welcome)
 
@@ -1005,6 +1024,24 @@ class PreloaderTest < ActiveRecord::TestCase
     assert_no_queries do
       assert_equal expected_member_detail_ids.sort, member.organization_member_details_2.map(&:id).sort
     end
+  end
+
+  def test_preload_through_ordered_records
+    alexandre = Author.create!(name: "Alexandre")
+    neal = Author.create!(name: "Neal")
+    victor = Author.create!(name: "Victor")
+
+    mary = authors(:mary)
+    AuthorFavorite.create!(author: mary, favorite_author: neal)
+    AuthorFavorite.create!(author: mary, favorite_author: victor)
+
+    bob = authors(:bob)
+    AuthorFavorite.create!(author: bob, favorite_author: alexandre)
+    AuthorFavorite.create!(author: bob, favorite_author: victor)
+
+    ActiveRecord::Associations::Preloader.new(records: [mary, bob], associations: :favorite_non_bob_authors).call
+    assert_equal [neal, victor], mary.favorite_non_bob_authors
+    assert_equal [alexandre, victor], bob.favorite_non_bob_authors
   end
 
   def test_preload_with_instance_dependent_scope

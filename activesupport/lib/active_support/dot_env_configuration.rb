@@ -37,12 +37,15 @@ module ActiveSupport
   # option(:database, :host, default: -> { "missing" }) # => value of DATABASE__HOST from .env or "missing" if not found
   # ```
   class DotEnvConfiguration < EnvConfiguration
+    #: (String | Pathname) -> void
     def initialize(path)
       @path = path
       reload
     end
 
     # Reload the cached .env values in case the file changed during runtime.
+    #
+    #: () -> void
     def reload
       @envs = parse_env_file
     end

@@ -89,6 +89,10 @@ module Arel # :nodoc: all
           infix_value o, collector, op
         end
 
+        def emulate_distinct_on?(o)
+          false
+        end
+
         def visit_Arel_Nodes_DistinctOn(o, collector)
           collector << "DISTINCT ON ( "
           visit(o.expr, collector) << " )"
@@ -112,17 +116,6 @@ module Arel # :nodoc: all
         def visit_Arel_Nodes_GroupingSet(o, collector)
           collector << "GROUPING SETS"
           grouping_array_or_grouping_element o, collector
-        end
-
-        def visit_Arel_Nodes_Lateral(o, collector)
-          collector << "LATERAL "
-          grouping_parentheses o.expr, collector
-        end
-
-        def visit_Arel_Nodes_InnerJoin(o, collector)
-          return super if o.right
-          collector << "CROSS JOIN "
-          visit o.left, collector
         end
 
         def visit_Arel_Nodes_IsNotDistinctFrom(o, collector)

@@ -13,7 +13,6 @@ require_relative "../support/config"
 require_relative "../support/connection"
 require_relative "../support/adapter_helper"
 require_relative "../support/load_schema_helper"
-require_relative "../support/postgresql_config"
 
 module ActiveRecord
   # = Active Record Test Case
@@ -81,6 +80,8 @@ module ActiveRecord
           end
         end
 
+        wait_for_ractor_dispatchers(pool)
+
         # Avoid racing the pool reaper while it is performing maintenance.
         pool.reaper_lock do
           wait_for_pool_maintenance(pool)
@@ -110,6 +111,15 @@ module ActiveRecord
       end
     end
 
+    # The connections of a caller on another Ractor are returned in the
+    # background once the caller is gone.
+    def wait_for_ractor_dispatchers(pool)
+      pool.connections.each do |conn|
+        owner = conn.owner
+        owner.join(5) if owner.is_a?(Thread) && owner.name == "ActiveRecord Ractor dispatcher"
+      end
+    end
+
     def wait_for_pool_maintenance(pool)
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
 
@@ -117,7 +127,7 @@ module ActiveRecord
         pool.synchronize do
           executor = pool.async_executor
 
-          return if pool.instance_variable_get(:@maintaining).zero? &&
+          return if pool.instance_variable_get(:@maintaining).empty? &&
             executor&.completed_task_count == executor&.scheduled_task_count
         end
 

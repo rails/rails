@@ -23,6 +23,7 @@ module ActiveJob
       # The cursor for the step.
       attr_reader :cursor
 
+      #: (Symbol | String, top, job: ActiveJob::Base, resumed: bool) -> void
       def initialize(name, cursor, job:, resumed:)
         @name = name.to_sym
         @initial_cursor = cursor
@@ -33,6 +34,8 @@ module ActiveJob
 
       # Check if the job should be interrupted, and if so raise an Interrupt exception.
       # The job will be requeued for retry.
+      #
+      #: () -> void
       def checkpoint!
         job.checkpoint!
       end
@@ -59,11 +62,15 @@ module ActiveJob
       end
 
       # Has this step been resumed from a previous job execution?
+      #
+      #: () -> bool
       def resumed?
         @resumed
       end
 
       # Has the cursor been advanced during this job execution?
+      #
+      #: () -> bool
       def advanced?
         initial_cursor != cursor
       end

@@ -55,6 +55,92 @@ module ApplicationTests
       end
     end
 
+    test "renders deadline exceeded errors as 503" do
+      routes <<~'RUBY'
+        get "/foo" => "foo#index"
+      RUBY
+      controller :foo, <<~'RUBY'
+        class FooController < ActionController::Base
+          def index
+            raise ActiveRecord::DeadlineExceededError
+          end
+        end
+      RUBY
+
+      quietly do
+        get "/foo", {}, { "HTTPS" => "on" }
+        assert_equal 503, last_response.status
+      end
+    end
+
+    test "renders IP spoofing errors raised by the logger as 400" do
+      add_to_env_config :production, "config.log_level = :info"
+
+      quietly { get "/", {}, spoofed_ip_headers }
+      assert_equal 400, last_response.status
+      assert_predicate last_response.headers["X-Request-Id"], :present?
+      assert_equal File.read("#{app_path}/public/400.html"), last_response.body
+    end
+
+    test "renders IP spoofing errors raised by a log tag as 400" do
+      add_to_env_config :production, "config.log_level = :fatal"
+      add_to_env_config :production, "config.log_tags = [ :remote_ip ]"
+
+      quietly { get "/", {}, spoofed_ip_headers }
+      assert_equal 400, last_response.status
+    end
+
+    test "renders IP spoofing errors raised by the application as 400" do
+      add_to_env_config :production, "config.log_level = :fatal"
+      routes <<~'RUBY'
+        get "/foo" => "foo#index"
+      RUBY
+      controller :foo, <<~'RUBY'
+        class FooController < ActionController::Base
+          def index
+            render plain: request.remote_ip
+          end
+        end
+      RUBY
+
+      quietly { get "/foo", {}, spoofed_ip_headers }
+      assert_equal 400, last_response.status
+    end
+
+    test "renders errors raised by the logger with the configured exceptions app" do
+      add_to_env_config :production, "config.log_level = :info"
+      add_to_config "config.exceptions_app = routes"
+      add_to_config 'config.action_dispatch.rescue_responses["ActionDispatch::RemoteIp::IpSpoofAttackError"] = :forbidden'
+      routes <<~'RUBY'
+        get "/403" => "errors#show"
+      RUBY
+      controller :errors, <<~'RUBY'
+        class ErrorsController < ActionController::Base
+          protect_from_forgery with: :exception
+
+          def show
+            render inline: <<~ERB, status: :forbidden
+              <%= csrf_meta_tags %><%= flash[:notice] %><%= session[:user_id] %><%= cookies[:theme] %>
+              <%= request.env["action_dispatch.original_path"] %> refused
+            ERB
+          end
+        end
+      RUBY
+
+      quietly { get "/foo", {}, spoofed_ip_headers }
+      assert_equal 403, last_response.status
+      assert_match "/foo refused", last_response.body
+    end
+
+    test "raises IP spoofing errors when not showing exceptions" do
+      add_to_env_config :production, "config.log_level = :info"
+      add_to_config "config.action_dispatch.show_exceptions = :none"
+
+      quietly do
+        assert_raises(ActionDispatch::RemoteIp::IpSpoofAttackError) { get "/", {}, spoofed_ip_headers }
+      end
+    end
+
     test "renders unknown http methods as 405" do
       quietly do
         request("/", { "REQUEST_METHOD" => "NOT_AN_HTTP_METHOD", "HTTPS" => "on" })
@@ -130,6 +216,33 @@ module ApplicationTests
         get("/foo", {}, "HTTPS" => "on")
         assert_equal 404, last_response.status
         assert_equal "YOU FAILED", last_response.body
+      end
+    end
+
+    test "reports the exceptions app failure with the original error as its cause" do
+      routes <<~'RUBY'
+        get "/boom" => ->(_) { raise "application failed" }
+      RUBY
+      add_to_config <<~'RUBY'
+        config.exceptions_app = ->(_) { raise "exceptions_app failed" }
+        config.enable_reloading = false
+        config.consider_all_requests_local = false
+        config.action_dispatch.show_exceptions = :all
+      RUBY
+
+      quietly do
+        app
+        { "/boom" => RuntimeError, "/does-not-exist" => ActionController::RoutingError }.each do |path, cause_class|
+          reports = capture_error_reports do
+            get path, {}, "HTTPS" => "on"
+          end
+
+          assert_equal 500, last_response.status
+          assert_includes last_response.body, "500 Internal Server Error"
+          assert_equal 1, reports.size
+          assert_equal "exceptions_app failed", reports.first.error.message
+          assert_instance_of cause_class, reports.first.error.cause
+        end
       end
     end
 
@@ -335,5 +448,10 @@ module ApplicationTests
       error = assert_raises(RuntimeError) { get("/foo", {}, { "HTTPS" => "on" }) }
       assert_equal "oops", error.message
     end
+
+    private
+      def spoofed_ip_headers
+        { "HTTPS" => "on", "HTTP_CLIENT_IP" => "5.6.7.8", "HTTP_X_FORWARDED_FOR" => "1.2.3.4" }
+      end
   end
 end

@@ -16,6 +16,7 @@ require "models/friendship"
 require "models/reference"
 require "models/job"
 require "models/item"
+require "models/user"
 
 class InnerJoinAssociationTest < ActiveRecord::TestCase
   fixtures :authors, :author_addresses, :essays, :posts, :comments, :categories, :categories_posts, :categorizations,
@@ -113,6 +114,24 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     assert_equal 3, Person.eager_load(:agents).joins(arel_join).count
   end
 
+  unless current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+    def test_joins_with_an_aliased_function_join
+      assert_equal Post.joins(:comments).order(:id).ids, posts_joined_with_function("j").joins(:comments).order(:id).ids
+    end
+
+    def test_joins_does_not_table_name_collide_with_an_aliased_function_join
+      assert_equal Post.joins(:comments).order(:id).ids, posts_joined_with_function("comments").joins(:comments).order(:id).ids
+    end
+
+    def test_includes_with_an_aliased_function_join
+      posts = posts_joined_with_function("j").includes(:comments)
+
+      assert_not_predicate posts.references(:j), :eager_loading?
+      assert_predicate posts.references(:comments), :eager_loading?
+      assert_equal Post.order(:id).ids, posts.references(:comments).order(:id).map(&:id)
+    end
+  end
+
   def test_construct_finder_sql_ignores_empty_joins_hash
     sql = Author.joins({}).to_sql
     assert_no_match(/JOIN/i, sql)
@@ -142,6 +161,25 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
   def test_join_with_reserved_word
     assert_equal [categories_posts(:technology_welcome)],
       Post::CategoryPost.joins(:group).where("group.id": categories(:technology))
+  end
+
+  def test_where_references_association_name_same_as_join_table_name
+    user, other_user = User.create!, User.create!
+    job = user.jobs_pool.create!
+    other_user.jobs_pool.create!
+
+    assert_equal [user], User.joins(:jobs_pool).where(jobs_pool: { id: job.id })
+    assert_equal [user], User.joins(:jobs_pool).where("jobs_pool.id": job.id)
+    assert_equal [user], User.left_joins(:jobs_pool).where(jobs_pool: { id: job.id })
+    assert_equal [user], User.left_joins(:jobs_pool).where("jobs_pool.id": job.id)
+
+    users = User.includes(:jobs_pool).where(jobs_pool: { id: job.id }).to_a
+    assert_equal [user], users
+    assert_equal [job], users.first.jobs_pool
+
+    users = User.includes(:jobs_pool).where("jobs_pool.id": job.id).to_a
+    assert_equal [user], users
+    assert_equal [job], users.first.jobs_pool
   end
 
   def test_find_with_implicit_inner_joins_without_select_does_not_imply_readonly
@@ -262,10 +300,46 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
     assert_equal(expected_comment.blog_post, blog_posts.first)
   end
 
+  def test_joins_with_scope_comparing_own_column_with_joined_table
+    assert_equal [authors(:david), authors(:bob)], Author.joins(:own_post_categorizations).order(:id).to_a
+  end
+
+  def test_joins_with_scope_leaves_out_joins_its_conditions_do_not_reference
+    author = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+
+      def self.name
+        "Author"
+      end
+
+      categorizations = Categorization.arel_table
+
+      has_many :categorizations_by_subquery, -> { joins(:post).where(post_id: Post.where(author_id: 1)) },
+        class_name: "Categorization", foreign_key: :author_id
+      has_many :categorizations_by_owner, -> { joins(:post).where(categorizations[:post_id].gteq(Author.arel_table[:id])) },
+        class_name: "Categorization", foreign_key: :author_id
+    end
+
+    [:categorizations_by_subquery, :categorizations_by_owner].each do |association|
+      relation = author.joins(association)
+
+      assert_equal 1, relation.to_sql.scan("JOIN").size
+      assert_not_empty relation.to_a
+    end
+  end
+
   def test_inner_joins_includes_all_nested_associations
     sql, = capture_sql { Friendship.joins(:friend_favorite_reference_job, :follower_favorite_reference_job).to_a }
 
     assert_match %r(#{Regexp.escape(quote_table_name("friendships.friend_id"))}), sql
     assert_match %r(#{Regexp.escape(quote_table_name("friendships.follower_id"))}), sql
   end
+
+  private
+    def posts_joined_with_function(name)
+      function = Arel::Nodes::NamedFunction.new("json_each", [Arel.sql(%q('{"a": 1}'))])
+      on = Arel::Nodes::On.new(Arel.sql("1 = 1"))
+
+      Post.joins(Arel::Nodes::InnerJoin.new(function.as(name), on))
+    end
 end

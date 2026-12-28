@@ -513,7 +513,7 @@ masquerade as a legitimate user.
 
 The hashing process is computationally too expensive to reverse,
 meaning the original password cannot be recovered from the hash.
-The hashing algorithm is determininstic and hence will always produce
+The hashing algorithm is deterministic and hence will always produce
 the same output for a given input. When a user attempts to log in,
 we hash the supplied password and compare it to the hash in the database.
 
@@ -1850,6 +1850,39 @@ end
 This way, you can monitor and fix violations before enforcing
 the policy.
 
+To roll out a stricter policy gradually, keep enforcing your current policy and
+report violations of the new one. Pass a block to define a separate policy that
+is sent in the `Content-Security-Policy-Report-Only` header, alongside the
+`Content-Security-Policy` header:
+
+```ruby
+Rails.application.configure do
+  config.content_security_policy do |policy|
+    policy.default_src :self, :https
+    policy.script_src  :self, :https, :unsafe_inline
+  end
+
+  config.content_security_policy_report_only do |policy|
+    policy.default_src :self, :https
+    policy.script_src  :self, :https
+    policy.report_uri  "/csp-violation-report-endpoint"
+  end
+end
+```
+
+Like `content_security_policy`, the report-only policy can be overridden or
+removed in a controller:
+
+```ruby
+class PostsController < ApplicationController
+  content_security_policy_report_only only: :index do |policy|
+    policy.img_src :self
+  end
+
+  content_security_policy_report_only false, only: :show
+end
+```
+
 [`Content-Security-Policy-Report-Only`]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy-Report-Only
 [`report-uri`]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy/report-uri
 
@@ -2038,7 +2071,7 @@ readable.
 
 In some cases, a browser may initiate a
 [pre-flight request](https://developer.mozilla.org/en-US/docs/Glossary/Preflight_request)
-to verify CORS permissions before making the specidied HTTP request.
+to verify CORS permissions before making the specified HTTP request.
 In other cases, the specified request will be initiated and fulfilled
 by the destination server, but the browser will block the response
 from being read without an appropriate CORS header.
@@ -2260,7 +2293,7 @@ The Rails team may sometimes bump dependencies to address security
 issues. Use `bundle update --conservative gem_name` to update
 vulnerable dependencies to the minimum required version. This way,
 developers are not forced to upgrade to the latest version of a
-depedency to pull in security fixes, and can upgrade on their own
+dependency to pull in security fixes, and can upgrade on their own
 timeline.
 
 [`bundler-audit`](https://github.com/rubysec/bundler-audit) can help you

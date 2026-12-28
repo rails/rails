@@ -52,6 +52,8 @@ module ActiveSupport
     to_run(:after) { self.class.prepare! }
 
     # Initiate a manual reload
+    #
+    #: () -> void
     def self.reload!
       executor.wrap do
         new.tap do |instance|
@@ -63,7 +65,7 @@ module ActiveSupport
       prepare!
     end
 
-    def self.run!(reset: false) # :nodoc:
+    def self.run!(reset: false, timeout: nil) # :nodoc:
       if check!
         super
       else
@@ -72,8 +74,8 @@ module ActiveSupport
     end
 
     # Run the supplied block as a work unit, reloading code as needed
-    def self.wrap(**kwargs)
-      return yield if active?
+    def self.wrap(**kwargs, &block)
+      return with_nested_timeout(kwargs[:timeout], &block) if active?
 
       executor.wrap(**kwargs) do
         instance = run!
@@ -103,6 +105,7 @@ module ActiveSupport
       new.run_callbacks(:prepare)
     end
 
+    #: () -> void
     def initialize
       super
       @locked = false
@@ -110,6 +113,8 @@ module ActiveSupport
 
     # Acquire the ActiveSupport::Dependencies::Interlock unload lock,
     # ensuring it will be released automatically
+    #
+    #: () -> void
     def require_unload_lock!
       unless @locked
         ActiveSupport::Dependencies.interlock.start_unloading
@@ -118,6 +123,8 @@ module ActiveSupport
     end
 
     # Release the unload lock if it has been previously obtained
+    #
+    #: () -> void
     def release_unload_lock!
       if @locked
         @locked = false
@@ -125,7 +132,7 @@ module ActiveSupport
       end
     end
 
-    def run! # :nodoc:
+    def run!(timeout: nil) # :nodoc:
       super
       release_unload_lock!
     end

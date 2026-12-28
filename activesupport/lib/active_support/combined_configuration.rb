@@ -87,6 +87,8 @@ module ActiveSupport
     end
 
     # Reload the cached values for all of the backend configurations.
+    #
+    #: () -> void
     def reload
       @configurations.each { |config| config.try(:reload) }
     end
@@ -103,6 +105,7 @@ module ActiveSupport
     # # => [:db_host, :secret_key_base, :aws]
     # ```
     #
+    #: () -> Array[Symbol]
     def keys
       @configurations.flat_map(&:keys).uniq
     end

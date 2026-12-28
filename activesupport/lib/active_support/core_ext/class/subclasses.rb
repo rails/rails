@@ -16,8 +16,12 @@ class Class
   # C.descendants # => [B, A]
   #
   # class D < C; end
-  # C.descendants # => [B, A, D]
+  # C.descendants # => [D, B, A]
   # ```
+  #
+  # The order in which classes are returned is unspecified.
+  #
+  #: () -> Array[Class]
   def descendants
     subclasses.concat(subclasses.flat_map(&:descendants))
   end

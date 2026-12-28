@@ -104,6 +104,8 @@ module ActiveModel
     # person = Person.new(id: 1, name: 'bob')
     # person.persisted? # => false
     # ```
+    #
+    #: () -> bool
     def persisted?
       false
     end

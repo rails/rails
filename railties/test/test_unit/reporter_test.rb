@@ -28,6 +28,26 @@ class TestUnitReporterTest < ActiveSupport::TestCase
     assert_rerun_snippet_count 1
   end
 
+  test "prints a relative rerun path when the app root contains regexp metacharacters" do
+    root = File.expand_path("app[", __dir__)
+    Rails::TestUnitReporter.app_root = root
+    result = failed_test
+    result.source_location = [File.join(root, "test/example_test.rb"), 12]
+    record(result)
+
+    assert_includes @output.string, "#{Rails::TestUnitReporter.executable} test/example_test.rb:12"
+  end
+
+  test "prints the absolute rerun path for a sibling of the app root" do
+    Rails::TestUnitReporter.app_root = File.expand_path("app", __dir__)
+    path = File.expand_path("app_engine/test/example_test.rb", __dir__)
+    result = failed_test
+    result.source_location = [path, 12]
+    record(result)
+
+    assert_includes @output.string, "#{Rails::TestUnitReporter.executable} #{path}:12"
+  end
+
   test "prints rerun snippet for every failed test" do
     record(failed_test)
     record(failed_test)

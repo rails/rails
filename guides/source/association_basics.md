@@ -2782,6 +2782,109 @@ class Paperback < ApplicationRecord; end
 Enforces strict loading every time an associated record is loaded through this
 association.
 
+#### `:limits_per_record`
+
+A `limit` or `offset` in an association's scope is ignored when many records
+load the association at once: `eager_load` drops it from its `LEFT OUTER JOIN`
+and returns every associated record, and `preload` applies it to the one query
+that covers every record, so the records come back to the first owners and the
+rest get none.
+
+The `:limits_per_record` option applies it to each record's own associated
+records instead:
+
+```ruby
+class Author < ApplicationRecord
+  has_many :top_posts, -> { order(score: :desc).limit(3) },
+    class_name: "Post", limits_per_record: true
+end
+
+Author.preload(:top_posts) # each author gets their own three posts
+```
+
+Set `ActiveRecord::Base.limits_per_record_by_default` to apply it to every
+association whose scope has a `limit` or an `offset`, or set it on one model to
+apply it to the associations that model declares. An association leaves itself
+out of that with `limits_per_record: false`.
+
+A `has_many :through` association takes the option too, where the `limit` picks
+each record's own associated records from across the whole chain:
+
+```ruby
+class Author < ApplicationRecord
+  has_many :posts
+  has_many :top_comments, -> { order(id: :desc).limit(3) },
+    through: :posts, source: :comments, limits_per_record: true
+end
+```
+
+A `has_one` takes it too, where the scope reads one record of several, which its
+`order` picks, as a `limit` of one or an `offset` does:
+
+```ruby
+class Author < ApplicationRecord
+  has_one :runner_up_post, -> { order(score: :desc).offset(1) },
+    class_name: "Post", limits_per_record: true
+end
+```
+
+A link of a `has_many :through` chain picks the records in between with a
+`limit` of its own where the link takes the option, and the chain reaches no
+further than the ones it picks:
+
+```ruby
+class Author < ApplicationRecord
+  has_many :top_posts, -> { order(score: :desc).limit(3) },
+    class_name: "Post", limits_per_record: true
+  has_many :top_post_comments, through: :top_posts, source: :comments
+end
+
+Author.preload(:top_post_comments) # the comments of each author's three posts
+```
+
+The option is read off the link, so the association reading through it says
+nothing about it, as `top_post_comments` does not here.
+
+The source association of a chain picks the records it reads for each record in
+between, where it takes the option, and the chain reads them of every one of
+them:
+
+```ruby
+class Post < ApplicationRecord
+  has_many :first_comments, -> { order(:id).limit(1) },
+    class_name: "Comment", limits_per_record: true
+end
+
+class Author < ApplicationRecord
+  has_many :posts
+  has_many :post_first_comments, through: :posts, source: :first_comments
+end
+
+Author.preload(:post_first_comments) # the first comment of each of their posts
+```
+
+This takes running the scope once per record, which `preload` and `eager_load`
+do with a `LATERAL` subquery the scope goes into whole, on a database that has
+one: PostgreSQL, or MySQL 8.0.14 and up. Where the database has none, SQLite and
+MariaDB among them, they number each record's own associated records with a
+window function instead, and keep the ones the `limit` picks.
+
+The `limit` goes on covering the query as a whole, and the log says so once for
+each reason, where the link or the source it belongs to leaves itself out of
+the option. It covers it too where that association is further in than the
+records the chain reaches: a link read through another link rather than by the
+owner, or the source of a source. Without a `LATERAL` subquery the numbering
+takes its place, which a scope can put out of reach as well:
+
+* `preload` leaves the `limit` behind for a scope that calls `lock` or
+  `distinct_on`.
+* `eager_load` leaves it behind for a scope whose `select` names an expression,
+  since its join reads every column of the table it stands in for and leaves a
+  `select` of the scope's own behind.
+* Both leave it behind for a `distinct` scope that groups as well, or that
+  orders by anything but a column it reads, since the rows are rolled up into a
+  group of the columns the scope reads before they are numbered.
+
 #### `:association_foreign_key`
 
 The `:association_foreign_key` can be found on a `has_and_belongs_to_many`

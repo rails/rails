@@ -54,6 +54,24 @@ class ActiveStorage::VariantWithRecordTest < ActiveSupport::TestCase
     assert_equal 67, image.height
   end
 
+  test "serving a variant processed with a Symbol format when looked up with a String format" do
+    blob = create_file_blob(filename: "racecar.jpg")
+
+    # Variants defined in the model keep their format as a Symbol in memory.
+    assert_difference -> { blob.variant_records.count }, +1 do
+      blob.variant(resize_to_limit: [100, 100], format: :webp).processed
+    end
+
+    # When a variant is requested from a signed key, the message serializer can
+    # turn the format into a String (e.g. the JSON serializer). The String form
+    # must resolve to the same record instead of being re-processed.
+    variant = blob.variant(resize_to_limit: [100, 100], format: "webp")
+
+    assert_no_difference -> { blob.variant_records.count } do
+      variant.processed
+    end
+  end
+
   test "variant of a blob is on the same service" do
     blob = create_file_blob(filename: "racecar.jpg", service_name: "local_public")
     variant = blob.variant(resize_to_limit: [100, 100]).processed
@@ -300,13 +318,15 @@ class ActiveStorage::VariantWithRecordTest < ActiveSupport::TestCase
       # More queries here because we are creating a different variant.
       # The second time we load this variant, we are back down to just 3 queries.
 
-      assert_queries_match(/SELECT/i, count: 10) do
-        # 10 queries:
+      assert_queries_match(/SELECT/i, count: 8) do
+        # 8 queries:
         # attachments (vlogs) initial load x 1
         # blob x 1 (gets both records)
         # variant record x 1 (gets both records)
         # preview_image_attachments for non-images
-        # 2x get blob, attachment, variant records again, this happens when loading the new blob inside `VariantWithRecord#key`
+        # attachments for the existing variant records x 1
+        # blobs for the attachments for the existing variant records x 1
+        # attachment of each new variant record x 2, looked up when attaching its image
         user.vlogs.with_all_variant_records.each do |vlog|
           rep = vlog.representation(resize_to_limit: [200, 200])
           rep.processed

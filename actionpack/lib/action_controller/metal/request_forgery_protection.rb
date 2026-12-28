@@ -11,7 +11,7 @@ module ActionController # :nodoc:
   include ActiveSupport::Deprecation::DeprecatedConstantAccessor
   deprecate_constant "InvalidAuthenticityToken", "ActionController::InvalidCrossOriginRequest",
     deprecator: ActionController.deprecator,
-    message: "ActionController::InvalidAuthenticityToken has been deprecated and will be removed in Rails 9.0. Use ActionController::InvalidCrossOriginRequest instead."
+    message: "ActionController::InvalidAuthenticityToken has been deprecated and will be removed in Rails 8.3. Use ActionController::InvalidCrossOriginRequest instead."
 
   # # Action Controller Request Forgery Protection
   #
@@ -360,6 +360,7 @@ module ActionController # :nodoc:
 
     module ProtectionMethods
       class NullSession
+        #: (ActionController::Metal & ActionController::RequestForgeryProtection) -> void
         def initialize(controller)
           @controller = controller
         end
@@ -402,6 +403,7 @@ module ActionController # :nodoc:
       end
 
       class ResetSession
+        #: (ActionController::Metal & ActionController::RequestForgeryProtection) -> void
         def initialize(controller)
           @controller = controller
         end
@@ -414,6 +416,7 @@ module ActionController # :nodoc:
       class Exception
         attr_accessor :warning_message
 
+        #: (ActionController::Metal & ActionController::RequestForgeryProtection) -> void
         def initialize(controller)
           @controller = controller
         end
@@ -439,6 +442,7 @@ module ActionController # :nodoc:
     end
 
     class CookieStore
+      #: (?Symbol) -> void
       def initialize(cookie = :csrf_token)
         @cookie_name = cookie
       end
@@ -911,14 +915,18 @@ module ActionController # :nodoc:
         end
       end
 
+      # Resolves the action against the path of the page the form is on, the
+      # way a browser does when it submits the form (RFC 3986 section 5.2).
+      #
+      # The page is `request.path`, the path a token is verified against, with
+      # the trailing slash of the original path. That slash decides the result
+      # ("edit" is "/posts/edit" on "/posts/", but "/edit" on "/posts") and the
+      # router does not keep it: it strips it, and adds one at a mount point.
       def normalize_relative_action_path(rel_action_path)
-        uri = URI.parse(request.path)
-        # add the action path to the request.path
-        uri.path += "/#{rel_action_path}"
-        # relative path with "./path"
-        uri.path.gsub!("/./", "/")
+        page_path = request.path.chomp("/")
+        page_path += "/" if request.original_fullpath.partition("?").first.end_with?("/")
 
-        uri.path.chomp("/")
+        URI::HTTP.build(path: page_path).merge(rel_action_path).path.chomp("/")
       end
 
       def generate_csrf_token

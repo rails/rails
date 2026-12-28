@@ -55,11 +55,13 @@ module ActiveSupport
         end
     end
 
+    #: () -> void
     def initialize
       super
       @silenced_events = {}
     end
 
+    #: (String) -> bool
     def silenced?(event)
       ActiveSupport.event_reporter.subscribers.none? || (@silenced_events.key?(event) && !ActiveSupport.event_reporter.debug_mode?)
     end
@@ -69,6 +71,8 @@ module ActiveSupport
     # Whether any event reporter subscriber would currently consume an event
     # with the given name. Handlers can use this to skip building payloads
     # for events that would go nowhere.
+    #
+    #: (String | Symbol) -> bool
     def emitting?(name)
       ActiveSupport.event_reporter.emitting?(name)
     end

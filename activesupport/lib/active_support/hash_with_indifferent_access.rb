@@ -68,6 +68,8 @@ module ActiveSupport
   class HashWithIndifferentAccess < Hash
     # Returns `true` so that `Array#extract_options!` finds members of
     # this class.
+    #
+    #: () -> bool
     def extractable_options?
       true
     end
@@ -188,6 +190,8 @@ module ActiveSupport
     # hash.key?(:key)  # => true
     # hash.key?('key') # => true
     # ```
+    #
+    #: (top) -> bool
     def key?(key)
       super(convert_key(key))
     end
@@ -321,6 +325,8 @@ module ActiveSupport
     # hash[:a][:c] # => "c"
     # dup[:a][:c]  # => "c"
     # ```
+    #
+    #: () -> instance
     def dup
       copy_defaults(self.class.new(self))
     end
@@ -445,6 +451,8 @@ module ActiveSupport
     end
 
     # Convert to a regular hash with string keys.
+    #
+    #: () -> Hash[String, top]
     def to_hash
       copy = Hash[self]
       copy.transform_values! { |v| convert_value_to_hash(v) }

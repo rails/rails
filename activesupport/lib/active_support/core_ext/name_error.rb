@@ -11,6 +11,8 @@ class NameError
   # end
   # # => "HelloWorld"
   # ```
+  #
+  #: () -> String?
   def missing_name
     # Since ruby v2.3.0 `did_you_mean` gem is loaded by default.
     # It extends NameError#message with spell corrections which are SLOW.
@@ -45,6 +47,8 @@ class NameError
   # end
   # # => true
   # ```
+  #
+  #: (_ToS) -> bool
   def missing_name?(name)
     if name.is_a? Symbol
       self.name == name

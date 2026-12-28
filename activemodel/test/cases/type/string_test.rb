@@ -32,6 +32,16 @@ module ActiveModel
         assert_true f.frozen?
       end
 
+      test "#to_immutable_string returns an immutable counterpart" do
+        type = Type::String.new(true: "aye", false: "nay", limit: 255)
+        immutable = type.to_immutable_string
+
+        assert_instance_of Type::ImmutableString, immutable
+        assert_predicate immutable.cast(+"foo"), :frozen?
+        assert_equal "aye", immutable.cast(true)
+        assert_equal 255, immutable.limit
+      end
+
       test "values are duped coming out" do
         type = Type::String.new
 

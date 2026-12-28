@@ -127,6 +127,14 @@ class MessageEncryptorTest < ActiveSupport::TestCase
     assert_equal @data, encryptor.decrypt_and_verify(message)
   end
 
+  test "rejects malformed encrypted messages before building a decrypt cipher" do
+    encryptor = ActiveSupport::MessageEncryptor.new(@secret, cipher: "aes-256-gcm")
+
+    assert_not_called(encryptor, :new_cipher) do
+      assert_aead_not_decrypted(encryptor, "invalid format")
+    end
+  end
+
   def test_aead_mode_with_hmac_cbc_cipher_text
     encryptor = ActiveSupport::MessageEncryptor.new(@secret, cipher: "aes-256-gcm")
 
@@ -177,6 +185,14 @@ class MessageEncryptorTest < ActiveSupport::TestCase
 
       assert_equal "alice", encryptor.decrypt_and_verify(message), cipher
     end
+  end
+
+  test "a short secret raises when encrypting or decrypting, not on initialize" do
+    encryptor = ActiveSupport::MessageEncryptor.new("short", cipher: "aes-256-gcm")
+    assert_raise(ArgumentError) { encryptor.encrypt_and_sign("alice") }
+
+    valid_message = ActiveSupport::MessageEncryptor.new(@secret, cipher: "aes-256-gcm").encrypt_and_sign("alice")
+    assert_raise(ArgumentError) { encryptor.decrypt_and_verify(valid_message) }
   end
 
   def test_invalid_base64_argument

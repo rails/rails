@@ -58,6 +58,8 @@ module ActiveRecord
     # user = User.find_by(name: 'Phusion')
     # user_path(user)  # => "/users/Phusion"
     # ```
+    #
+    #: () -> String?
     def to_param
       id = self.id
       return unless id
@@ -87,6 +89,8 @@ module ActiveRecord
     # Product.cache_versioning = false
     # Product.find(5).cache_key  # => "products/5-20071224150000" (updated_at available)
     # ```
+    #
+    #: () -> String
     def cache_key
       if new_record?
         "#{model_name.cache_key}/new"
@@ -112,6 +116,8 @@ module ActiveRecord
     #
     # Note, this method will return nil if ActiveRecord::Base.cache_versioning is set to
     # `false`.
+    #
+    #: () -> String?
     def cache_version
       return unless cache_versioning
 
@@ -129,6 +135,8 @@ module ActiveRecord
     end
 
     # Returns a cache key along with the version.
+    #
+    #: () -> String
     def cache_key_with_version
       if version = cache_version
         "#{cache_key}-#{version}"
@@ -202,10 +210,7 @@ module ActiveRecord
       def can_use_fast_cache_version?(timestamp)
         timestamp.is_a?(String) &&
           cache_timestamp_format == :usec &&
-          # FIXME: checking out a connection for this is wasteful
-          # we should store/cache this information in the schema cache
-          # or similar.
-          self.class.with_connection(&:default_timezone) == :utc &&
+          self.class.connection_db_config.default_timezone == :utc &&
           !updated_at_came_from_user?
       end
 

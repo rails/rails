@@ -65,6 +65,12 @@ module ActiveModel
         assert_nil type.deserialize("")
       end
 
+      test "casting string with ASCII-incompatible encoding" do
+        type = Type::Integer.new
+        assert_nil type.cast("12".encode("UTF-16LE"))
+        assert_nil type.cast("12".encode("UTF-32BE"))
+      end
+
       test "changed?" do
         type = Type::Integer.new
 

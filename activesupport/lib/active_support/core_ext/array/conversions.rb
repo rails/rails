@@ -61,7 +61,7 @@ class Array
   # ['uno', 'dos', 'tres'].to_sentence(locale: :es)
   # # => "uno o dos o al menos tres"
   # ```
-  #: (?Hash[untyped, untyped]) -> String
+  #: (?Hash[Symbol, top]) -> String
   def to_sentence(options = {})
     options.assert_valid_keys(:words_connector, :two_words_connector, :last_word_connector, :locale)
 

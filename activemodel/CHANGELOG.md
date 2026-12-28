@@ -1,3 +1,64 @@
+*   `ActiveModel::Type::ImmutableString` is now a subclass of
+    `ActiveModel::Type::String`, rather than its superclass.
+
+    Immutability is a specialization of a string type, not the other way
+    around, so the inheritance ran backwards: a mutable
+    `ActiveModel::Type::String` was an `ActiveModel::Type::ImmutableString`,
+    and an `ActiveModel::Type::Helpers::Immutable` with it.
+
+    Code that checks for these classes may need updating: an `ImmutableString`
+    is now also a `String`, and a `String`, or a subclass of it such as
+    `ActiveRecord::Type::Text`, is no longer an `ImmutableString`.
+
+    *Ryuta Kamizono*
+
+*   Fix `accessed_fields` missing attributes that were read as `nil`.
+
+    ```ruby
+    Post.create!(title: "Hello") # body is NULL
+    post = Post.first
+    post.body
+    post.accessed_fields
+    # Before: []
+    # After:  ["body"]
+    ```
+
+    *Rafael Mendonça França*
+
+*   Fix `has_json` and `has_delegated_json` attributes serializing their schema.
+
+    Serializing a model with `as_json` or `to_json` wrapped these attributes in
+    `"data"` and `"schema"` keys. They now serialize as their JSON data.
+
+    ```ruby
+    class Account < ApplicationRecord
+      has_json :settings, max_invites: 10
+    end
+
+    Account.new.to_json
+    # Before: {"id":null,"settings":{"data":{"max_invites":10},"schema":{"max_invites":10}}}
+    # After:  {"id":null,"settings":{"max_invites":10}}
+    ```
+
+    *Orlando Contreras*
+
+*   Fix `normalizes` added to a parent class later not being re-applied on in-place changes in subclasses that declared their own.
+
+    *Carlos Daniel Pohlod*
+
+*   Fix subclasses missing `attribute_method_prefix`, `attribute_method_suffix` and `attribute_method_affix` patterns added to their parent class later.
+
+    *Carlos Daniel Pohlod*
+
+*   Combine `except_on` given at both the `validates` level and inside a specific
+    validator, like `on` already does.
+
+    The inner option replaced the outer one, so `validates :password,
+    presence: { except_on: :create }, except_on: :update` still validated in the
+    `:update` context.
+
+    *Carlos Daniel Pohlod*
+
 *   Fix numericality `:odd` and `:even` options raising for non-finite values.
 
     Infinity, NaN, and numeric strings that overflow to infinity, such as

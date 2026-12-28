@@ -308,6 +308,11 @@ class EnumerableTests < ActiveSupport::TestCase
     assert_true very_long_enum.many? { |x| x > 100 }
   end
 
+  def test_many_with_truthy_and_falsey_block_results
+    assert_true GenericEnumerable.new([0, "", nil, false]).many? { |value| value }
+    assert_false GenericEnumerable.new([0, nil, false]).many? { |value| value }
+  end
+
   def test_exclude?
     assert_true GenericEnumerable.new([ 1 ]).exclude?(2)
     assert_false GenericEnumerable.new([ 1 ]).exclude?(1)
@@ -385,9 +390,10 @@ class EnumerableTests < ActiveSupport::TestCase
 
   def test_array_compact_blank!
     values = [1, "", nil, 2, " ", [], {}, false, true]
-    values.compact_blank!
 
+    assert_same values, values.compact_blank!
     assert_equal [1, 2, true], values
+    assert_same values, values.compact_blank!
   end
 
   def test_hash_compact_blank
@@ -397,8 +403,10 @@ class EnumerableTests < ActiveSupport::TestCase
 
   def test_hash_compact_blank!
     values = { a: "", b: 1, c: nil, d: [], e: false, f: true }
-    values.compact_blank!
+
+    assert_same values, values.compact_blank!
     assert_equal({ b: 1, f: true }, values)
+    assert_same values, values.compact_blank!
   end
 
   def test_in_order_of

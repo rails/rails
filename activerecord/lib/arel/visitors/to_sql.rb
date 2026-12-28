@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/array/wrap"
+
 module Arel # :nodoc: all
   module Visitors
     class UnsupportedVisitError < StandardError
@@ -132,7 +134,17 @@ module Arel # :nodoc: all
           collector
         end
 
+        def visit_Arel_Nodes_ValuesTable(o, collector)
+          collector << "(VALUES "
+          collector = values_table_rows(o, collector)
+          collector << ") AS "
+          collector << quote_table_name(o.name)
+          values_table_column_names(o.columns, collector)
+        end
+
         def visit_Arel_Nodes_SelectStatement(o, collector)
+          return visit(emulate_distinct_on(o), collector) if emulate_distinct_on?(o)
+
           if o.with
             collector = visit o.with, collector
             collector << " "
@@ -181,6 +193,173 @@ module Arel # :nodoc: all
 
         def visit_Arel_Nodes_Comment(o, collector)
           collector << o.values.map { |v| "/* #{sanitize_as_sql_comment(v)} */" }.join(" ")
+        end
+
+        def emulate_distinct_on?(o)
+          Nodes::DistinctOn === o.cores.first.set_quantifier
+        end
+
+        # Databases without DISTINCT ON keep the first row of each partition
+        # with a window function instead:
+        #
+        #   SELECT __ar_column_0 AS "id", ... FROM (
+        #     SELECT "posts"."id" AS __ar_column_0, ...,
+        #       ROW_NUMBER() OVER (PARTITION BY "posts"."author_id" ORDER BY ...) AS __ar_row_number__,
+        #       ROW_NUMBER() OVER (ORDER BY ...) AS __ar_order__
+        #     FROM "posts"
+        #   ) __ar_distinct_on__ WHERE __ar_row_number__ = 1 ORDER BY __ar_order__
+        #
+        # Every projection gets an alias in the subquery and its original name
+        # back outside of it, so the result has the same columns as with
+        # DISTINCT ON.
+        def emulate_distinct_on(o)
+          core = o.cores.first.clone
+          partitions = Array.wrap(core.set_quantifier.expr)
+          core.set_quantifier = nil
+          check_distinct_on_order(partitions, o.orders)
+
+          outer_projections = []
+          core.projections = core.projections.flat_map { |projection| distinct_on_projections(projection, core) }
+            .each_with_index.map do |(expr, name), i|
+              column = Nodes::SqlLiteral.new("__ar_column_#{i}", retryable: true, preparable: true)
+              outer_projections << Nodes::As.new(column, name)
+              Nodes::As.new(expr, column)
+            end
+
+          window = Nodes::Window.new
+          window.partitions = partitions
+          window.orders = o.orders
+          core.projections << window.row_number("__ar_row_number__")
+
+          unless o.orders.empty?
+            window = Nodes::Window.new
+            window.orders = o.orders
+            core.projections << window.row_number("__ar_order__")
+          end
+
+          inner = Nodes::SelectStatement.new
+          inner.cores[0] = core
+
+          outer = Nodes::SelectStatement.new
+          outer.with, outer.limit, outer.offset, outer.lock = o.with, o.limit, o.offset, o.lock
+          outer.orders = [Nodes::SqlLiteral.new("__ar_order__", retryable: true, preparable: true)] unless o.orders.empty?
+          outer_core = outer.cores.first
+          outer_core.from = Nodes::TableAlias.new(Nodes::Grouping.new(inner), Nodes::SqlLiteral.new("__ar_distinct_on__", retryable: true))
+          outer_core.projections = outer_projections
+          outer_core.wheres << Nodes::SqlLiteral.new("__ar_row_number__ = 1", retryable: true, preparable: true)
+          outer
+        end
+
+        # Like PostgreSQL, refuse an order whose leading expressions aren't the
+        # DISTINCT ON expressions: the rows kept for each group would depend on
+        # the database.
+        def check_distinct_on_order(partitions, orders)
+          orders = orders.flat_map { |order| String === order ? split_sql_list(order) : order }
+          leading = orders.first(partitions.size).map { |order| distinct_on_expression(order) }
+          partitions = partitions.flat_map { |partition| String === partition ? split_sql_list(partition) : partition }
+          expected = partitions.map { |partition| distinct_on_expression(partition) }
+
+          unless leading.all? { |order| expected.any? { |partition| same_distinct_on_expression?(order, partition) } }
+            raise ArgumentError, "The order of a relation with distinct_on must start with its distinct_on columns"
+          end
+        end
+
+        # Splits an order or a list of columns given as SQL on the commas outside
+        # of parentheses and quotes.
+        def split_sql_list(sql)
+          depth, quoted = 0, nil
+          sql.each_char.slice_when do |char, _|
+            if quoted
+              quoted = nil if char == quoted
+            elsif char == "'" || char == '"' || char == "`"
+              quoted = char
+            else
+              depth += 1 if char == "("
+              depth -= 1 if char == ")"
+            end
+            char == "," && depth == 0 && !quoted
+          end.map { |chars| chars.join.delete_suffix(",") }
+        end
+
+        def distinct_on_expression(node)
+          node = node.expr while Nodes::NullsFirst === node || Nodes::NullsLast === node
+          node = node.expr if Nodes::Ordering === node
+          sql = String === node ? node : compile(node)
+          sql.sub(/\s+(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?\s*\z/i, "").sub(/\s+NULLS\s+(?:FIRST|LAST)\s*\z/i, "").delete("\"`").strip
+        end
+
+        # A column matches with or without its table name.
+        def same_distinct_on_expression?(a, b)
+          return true if a == b
+
+          column = /\A(?:\w+\.)?(\w+)\z/
+          (!a.include?(".") || !b.include?(".")) && a[column, 1] && a[column, 1] == b[column, 1]
+        end
+
+        # Returns the expression and the quoted column name of each column the
+        # projection selects.
+        def distinct_on_projections(projection, core)
+          case projection
+          when Nodes::As
+            [[projection.left, projection.right]]
+          when Attributes::Attribute
+            if projection.name == "*"
+              check_distinct_on_star_source(core, projection.relation.name)
+              distinct_on_columns(projection.relation)
+            else
+              [[projection, column_alias(projection.name)]]
+            end
+          when String
+            columns = split_sql_list(projection)
+            if columns.many?
+              return columns.flat_map { |column| distinct_on_projections(Nodes::SqlLiteral.new(column.strip), core) }
+            end
+
+            case projection
+            when "*"
+              check_distinct_on_star_source(core, core.from.try(:name))
+              unless Table === core.from && core.source.right.empty?
+                raise ArgumentError, "Cannot emulate DISTINCT ON with SELECT * over several tables, select the columns explicitly"
+              end
+              distinct_on_columns(core.from)
+            when /\A(?:["`]?(\w+)["`]?\.)\*\z/
+              check_distinct_on_star_source(core, $1)
+              distinct_on_columns(Table.new(name: $1))
+            when /\A(.+)\s+AS\s+(\w+|"(?:[^"]|"")+"|`(?:[^`]|``)+`)\z/im
+              [[Nodes::SqlLiteral.new($1), Nodes::SqlLiteral.new($2)]]
+            when /\A((?:["`]?\w+["`]?\.)?["`]?\w+["`]?)\s+(\w+)\z/
+              [[Nodes::SqlLiteral.new($1), column_alias($2)]]
+            when /\A(.*(?:\)|\bEND))\s+(?!END\z)(\w+|"(?:[^"]|"")+"|`(?:[^`]|``)+`)\z/im
+              # An alias without AS after a function call or a CASE expression.
+              [[Nodes::SqlLiteral.new($1), Nodes::SqlLiteral.new($2)]]
+            when /\A(?:\S+\.)?["`]?(\w+)["`]?\z/
+              [[projection, column_alias($1)]]
+            else
+              [[projection, column_alias(projection.to_s)]]
+            end
+          else
+            [[projection, column_alias(compile(projection))]]
+          end
+        end
+
+        # The columns of * come from the schema of the table it names, which a
+        # subquery in FROM with the same name doesn't have to select.
+        def check_distinct_on_star_source(core, name)
+          from = core.from
+          if Nodes::TableAlias === from && !(Table === from.relation) && from.name.to_s == name.to_s
+            raise ArgumentError, "Cannot emulate DISTINCT ON with SELECT * from a subquery, select the columns explicitly"
+          end
+        end
+
+        def column_alias(name)
+          Nodes::SqlLiteral.new(quote_column_name(name), retryable: true, preparable: true)
+        end
+
+        def distinct_on_columns(table)
+          table_name = table.respond_to?(:table_name) ? table.table_name : table.name
+          @connection.schema_cache.columns(table_name).map do |column|
+            [table[column.name], column_alias(column.name)]
+          end
         end
 
         def collect_nodes_for(nodes, collector, spacer, connector = ", ")
@@ -334,6 +513,7 @@ module Arel # :nodoc: all
         LOCK_CLAUSES = { update: "FOR UPDATE" }.freeze
 
         def visit_Arel_Nodes_Lock(o, collector)
+          collector.retryable = false
           if o.expr.is_a?(Symbol)
             collector << lock_clause_for(o.expr)
           else
@@ -384,6 +564,53 @@ module Arel # :nodoc: all
             collector.add_binds(values, o.proc_for_binds, &bind_block)
           end
 
+          collector << ")"
+        end
+
+        def visit_Arel_Nodes_RowValueIn(o, collector)
+          return visit(Nodes::Grouping.new(o.expr), collector) if emulate_row_value_in?
+
+          rows, others = o.expr.children.partition { |condition| row_comparable?(condition) }
+          groups = rows.group_by { |row| row.children.map(&:left) }
+
+          collector << "("
+          groups.each_with_index do |(attributes, conditions), i|
+            collector << " OR " unless i == 0
+            if conditions.one?
+              visit(conditions.first, collector)
+            else
+              collector.preparable = false
+              collect_row_value_in(attributes, conditions.map { |row| row.children.map(&:right) }, collector)
+            end
+          end
+          unless others.empty?
+            collector << " OR " unless groups.empty?
+            visit(Nodes::Or.new(others), collector)
+          end
+          collector << ")"
+        end
+
+        # Not every database can compare a row with a list of rows (SQL Server
+        # can't, for example), so visitors have to opt in.
+        def emulate_row_value_in?
+          true
+        end
+
+        # NULL never matches in a list, so only non-NULL equalities can be combined.
+        def row_comparable?(condition)
+          condition.is_a?(Nodes::And) && condition.children.all? do |node|
+            node.instance_of?(Nodes::Equality) && node.left.instance_of?(Attributes::Attribute) &&
+              node.right.is_a?(ActiveModel::Attribute) && !unboundable?(node.right) && !node.right.nil?
+          end
+        end
+
+        def collect_row_value_in(attributes, rows, collector)
+          collector << "("
+          inject_join(attributes, collector, ", ") << ") IN ("
+          rows.each_with_index do |row, i|
+            collector << (i == 0 ? "(" : ", (")
+            inject_join(row, collector, ", ") << ")"
+          end
           collector << ")"
         end
 
@@ -576,6 +803,11 @@ module Arel # :nodoc: all
           visit o.right, collector
         end
 
+        def visit_Arel_Nodes_CrossJoin(o, collector)
+          collector << "CROSS JOIN "
+          visit o.left, collector
+        end
+
         def visit_Arel_Nodes_InnerJoin(o, collector)
           collector << "INNER JOIN "
           collector = visit o.left, collector
@@ -585,6 +817,11 @@ module Arel # :nodoc: all
           else
             collector
           end
+        end
+
+        def visit_Arel_Nodes_Lateral(o, collector)
+          collector << "LATERAL "
+          grouping_parentheses o.expr, collector
         end
 
         def visit_Arel_Nodes_On(o, collector)
@@ -806,7 +1043,7 @@ module Arel # :nodoc: all
         end
 
         def visit_Arel_Nodes_SqlLiteral(o, collector)
-          collector.preparable = false
+          collector.preparable &&= o.preparable
           collector.retryable &&= o.retryable
           collector << o.to_s
         end
@@ -906,6 +1143,28 @@ module Arel # :nodoc: all
 
         def visit_Arel_Nodes_Fragments(o, collector)
           inject_join o.values, collector, " "
+        end
+
+        def values_table_rows(o, collector)
+          o.rows.each_with_index do |row, i|
+            collector << ", " unless i == 0
+            collector << "("
+            row.each_with_index do |value, k|
+              collector << ", " unless k == 0
+              collector = visit(value, collector)
+            end
+            collector << ")"
+          end
+          collector
+        end
+
+        def values_table_column_names(columns, collector)
+          collector << "("
+          columns.each_with_index do |column, i|
+            collector << ", " unless i == 0
+            collector << quote_column_name(column)
+          end
+          collector << ")"
         end
 
         def quote(value)
@@ -1055,7 +1314,7 @@ module Arel # :nodoc: all
         end
 
         def aggregate(name, o, collector)
-          collector << "#{name}("
+          collector << name << "("
           if o.distinct
             collector << "DISTINCT "
           end

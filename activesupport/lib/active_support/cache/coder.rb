@@ -94,6 +94,7 @@ module ActiveSupport
         MARSHAL_SIGNATURE = "\x04\x08".b.freeze
 
         class StringDeserializer
+          #: (Encoding) -> void
           def initialize(encoding)
             @encoding = encoding
           end
@@ -103,7 +104,7 @@ module ActiveSupport
           end
         end
 
-        STRING_DESERIALIZERS = STRING_ENCODINGS.transform_values { |encoding| StringDeserializer.new(encoding) }
+        STRING_DESERIALIZERS = STRING_ENCODINGS.transform_values { |encoding| StringDeserializer.new(encoding).freeze }.freeze
 
         class LazyEntry < Cache::Entry
           def initialize(serializer, compressor, payload, **options)

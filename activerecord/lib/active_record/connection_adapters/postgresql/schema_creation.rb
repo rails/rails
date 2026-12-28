@@ -159,10 +159,11 @@ module ActiveRecord
           # Returns any SQL string to go between CREATE and TABLE. May be nil.
           def table_modifier_in_create(o)
             # A table cannot be both TEMPORARY and UNLOGGED, since all TEMPORARY
-            # tables are already UNLOGGED.
+            # tables are already UNLOGGED. If both are given explicitly, let
+            # PostgreSQL reject it.
             if o.temporary
-              " TEMPORARY"
-            elsif o.unlogged
+              o.unlogged ? " TEMPORARY UNLOGGED" : " TEMPORARY"
+            elsif o.unlogged || PostgreSQLAdapter.create_unlogged_tables
               " UNLOGGED"
             end
           end

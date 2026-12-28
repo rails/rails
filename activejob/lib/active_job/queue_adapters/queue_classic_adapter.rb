@@ -24,7 +24,7 @@ module ActiveJob
     class QueueClassicAdapter < AbstractAdapter
       def check_adapter
         ActiveJob.deprecator.warn <<~MSG.squish
-          The built-in `queue_classic` adapter is deprecated and will be removed in Rails 9.0.
+          The built-in `queue_classic` adapter is deprecated and will be removed in Rails 8.3.
         MSG
       end
 

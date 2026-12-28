@@ -102,7 +102,7 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_raise(ActiveRecord::StaleObjectError) { s2.destroy }
 
     assert s1.destroy
-    assert_predicate s1, :frozen?
+    assert_true s1.frozen?
     assert_predicate s1, :destroyed?
     assert_raises(ActiveRecord::RecordNotFound) { StringKeyObject.find("record1") }
   end
@@ -137,7 +137,7 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_raises(ActiveRecord::StaleObjectError) { p2.destroy }
 
     assert p1.destroy
-    assert_predicate p1, :frozen?
+    assert_true p1.frozen?
     assert_predicate p1, :destroyed?
     assert_raises(ActiveRecord::RecordNotFound) { Person.find(1) }
   end
@@ -728,6 +728,37 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_equal 1, Person.find(person.id).lock_version
   end
 
+  def test_increment_bang_does_not_advance_in_memory_lock_version_when_no_rows_are_updated
+    person = PersonWithLockVersionDefaultScope.unscoped.create!(first_name: "outside", lock_version: 1)
+
+    person.increment!(:followers_count)
+
+    assert_equal 1, person.lock_version
+    assert_not_predicate person, :lock_version_changed?
+  end
+
+  def test_increment_bang_does_not_advance_in_memory_lock_version_when_query_constraints_do_not_match
+    person = PersonWithLockVersionQueryConstraints.create!(first_name: "tenant", lock_version: 0)
+    PersonWithLockVersionQueryConstraints.where(id: person.id).update_all(lock_version: 5)
+
+    person.increment!(:followers_count)
+
+    assert_equal 0, person.lock_version
+    assert_equal 0, Person.find(person.id).followers_count
+    assert_equal 5, Person.find(person.id).lock_version
+  end
+
+  def test_increment_bang_advances_in_memory_lock_version_when_the_row_is_updated
+    person = Person.find(people(:michael).id)
+    assert_equal 0, person.lock_version
+
+    person.increment!(:followers_count)
+
+    assert_equal 1, person.lock_version
+    assert_not_predicate person, :lock_version_changed?
+    assert_equal 1, Person.find(person.id).lock_version
+  end
+
   def test_polymorphic_destroy_with_dependencies_and_lock_version
     car = Car.create!
 
@@ -1214,7 +1245,7 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
     # trigger StaleObjectError on the next save without an explicit reload.
     assert_equal 0, Person.find(@person.id).lock_version
     assert_equal 0, p.lock_version
-    assert_not p.will_save_change_to_attribute?(:lock_version)
+    assert_false p.will_save_change_to_attribute?(:lock_version)
     assert_nothing_raised do
       p.update!(first_name: "after-rollback")
     end
@@ -1238,7 +1269,7 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
       # doesn't raise `StaleObjectError` against a row the savepoint just reverted.
       assert_equal 0, Person.find(@person.id).lock_version
       assert_equal 0, p.lock_version
-      assert_not p.will_save_change_to_attribute?(:lock_version)
+      assert_false p.will_save_change_to_attribute?(:lock_version)
       assert_nothing_raised do
         p.update!(first_name: "after-savepoint-rollback")
       end
@@ -1267,11 +1298,383 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
     # doesn't raise `StaleObjectError`.
     assert_equal 0, Person.find(@person.id).lock_version
     assert_equal 0, p.lock_version
-    assert_not p.will_save_change_to_attribute?(:lock_version)
+    assert_false p.will_save_change_to_attribute?(:lock_version)
     assert_nothing_raised do
       p.update!(first_name: "after-tx")
     end
     assert_equal 1, p.lock_version
     assert_equal "after-tx", Person.find(@person.id).first_name
+  end
+
+  def test_lock_version_restored_after_rolled_back_increment
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.increment!(:followers_count)
+      p.increment!(:followers_count)
+      assert_equal 2, p.lock_version
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal 0, p.lock_version
+    assert_not_predicate p, :changed?
+    assert_nothing_raised do
+      p.update!(first_name: "after-rollback")
+    end
+    assert_equal 1, Person.find(@person.id).lock_version
+  end
+
+  def test_retrying_rolled_back_increment_does_not_count_twice
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.increment!(:followers_count)
+      raise ActiveRecord::Rollback
+    end
+    p.increment!(:followers_count)
+
+    person = Person.find(@person.id)
+    assert_equal 1, person.followers_count
+    assert_equal 1, person.lock_version
+    assert_equal 1, p.lock_version
+  end
+
+  def test_assigned_lock_version_restored_after_rolled_back_increment
+    p = Person.find(@person.id)
+    p.update!(first_name: "updated")
+    p.lock_version = 0
+
+    Person.transaction do
+      p.increment!(:followers_count)
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal [1, 0], p.lock_version_change
+    assert_raises(ActiveRecord::StaleObjectError) { p.update!(first_name: "stale") }
+  end
+
+  def test_lock_version_restored_after_savepoint_rollback_of_increment
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.increment!(:followers_count)
+
+      Person.transaction(requires_new: true) do
+        p.increment!(:followers_count)
+        raise ActiveRecord::Rollback
+      end
+      assert_equal 1, p.lock_version
+
+      Person.transaction(requires_new: true) do
+        p.update!(first_name: "savepoint-target")
+        raise ActiveRecord::Rollback
+      end
+      assert_equal 1, p.lock_version
+
+      assert_nothing_raised do
+        p.update!(first_name: "after-savepoint-rollback")
+      end
+    end
+
+    assert_equal 2, p.lock_version
+    assert_equal 2, Person.find(@person.id).lock_version
+  end
+
+  def test_lock_version_restored_after_rollback_of_increment_in_released_savepoint
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.increment!(:followers_count)
+      Person.transaction(requires_new: true) { p.increment!(:followers_count) }
+      assert_equal 2, p.lock_version
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal 0, p.lock_version
+  end
+
+  def test_lock_version_restored_after_rollback_of_increment_and_save
+    [
+      -> p { p.increment!(:followers_count); p.update!(first_name: "rollback-target") },
+      -> p { p.update!(first_name: "rollback-target"); p.increment!(:followers_count) },
+      -> p { p.increment!(:followers_count); p.destroy! },
+    ].each do |change|
+      p = Person.find(@person.id)
+
+      Person.transaction do
+        change.call(p)
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal 0, p.lock_version
+      assert_nothing_raised do
+        Person.transaction do
+          p.update!(first_name: "after-rollback")
+          raise ActiveRecord::Rollback
+        end
+      end
+    end
+  end
+
+  def test_rollback_after_increment_and_delete
+    p = Person.find(@person.id)
+
+    assert_nothing_raised do
+      Person.transaction do
+        p.increment!(:followers_count)
+        p.delete
+        raise ActiveRecord::Rollback
+      end
+    end
+  end
+
+  def test_lock_version_restored_after_savepoint_rollback_following_outer_save
+    changes = [
+      -> p { p.update!(first_name: SecureRandom.hex) },
+      -> p { p.touch },
+      -> p { p.increment!(:followers_count) },
+    ]
+
+    changes.product(changes) do |outer, inner|
+      p = Person.find(@person.id)
+      lock_version = p.lock_version
+
+      Person.transaction do
+        outer.call(p)
+
+        2.times do
+          Person.transaction(requires_new: true) do
+            2.times { inner.call(p) }
+            raise ActiveRecord::Rollback
+          end
+          assert_equal lock_version + 1, p.lock_version
+        end
+
+        assert_nothing_raised { p.update!(first_name: SecureRandom.hex) }
+      end
+
+      assert_equal lock_version + 2, p.lock_version
+      assert_equal lock_version + 2, Person.find(@person.id).lock_version
+    end
+  end
+
+  def test_lock_version_restored_after_rollback_of_released_and_nested_savepoints
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.update!(first_name: "outer")
+
+      Person.transaction(requires_new: true) do
+        p.update!(first_name: "middle")
+        Person.transaction(requires_new: true) { p.update!(first_name: "inner") }
+        assert_equal 3, p.lock_version
+        raise ActiveRecord::Rollback
+      end
+      assert_equal 1, p.lock_version
+
+      Person.transaction(requires_new: true) { p.update!(first_name: "released") }
+      assert_equal 2, p.lock_version
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal 0, p.lock_version
+    assert_nothing_raised { p.update!(first_name: "after-rollback") }
+  end
+
+  def test_assigned_lock_version_restored_after_rolled_back_save
+    p = Person.find(@person.id)
+    p.update!(first_name: "updated")
+    Person.find(@person.id).update!(first_name: "updated by another")
+    p.lock_version = 2
+
+    Person.transaction do
+      p.update!(first_name: "rollback-target")
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal [1, 2], p.lock_version_change
+    assert_nothing_raised { p.update!(first_name: "after-rollback") }
+  end
+
+  def test_save_in_after_rollback_callback_of_transaction_after_increment
+    [
+      -> p { p.increment!(:followers_count) },
+      -> p { Person.transaction(requires_new: true) { p.increment!(:followers_count) } },
+    ].each do |change|
+      p = Person.find(@person.id)
+      lock_version = p.lock_version
+
+      assert_nothing_raised do
+        Person.transaction do |transaction|
+          transaction.after_rollback { p.update!(first_name: SecureRandom.hex) }
+          change.call(p)
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      assert_equal lock_version + 1, p.lock_version
+    end
+  end
+
+  def test_lock_version_restored_after_rolled_back_increment_when_callback_raises
+    klass = Class.new(Person) do
+      def self.name; "Person"; end
+      after_rollback { raise "callback error" }
+    end
+    p = Person.find(@person.id)
+    other = klass.create!(first_name: "other")
+
+    assert_raises(RuntimeError, match: "callback error") do
+      Person.transaction do
+        p.increment!(:followers_count)
+        other.touch
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_equal 0, p.lock_version
+  ensure
+    Person.where(first_name: "other").delete_all
+  end
+
+  def test_savepoint_rollback_of_increment_keeps_state_of_outer_save
+    p = Person.new(first_name: "outer")
+
+    Person.transaction do
+      p.save!
+
+      Person.transaction(requires_new: true) do
+        p.increment!(:followers_count)
+        raise ActiveRecord::Rollback
+      end
+
+      assert_predicate p, :persisted?
+      assert_equal 0, p.lock_version
+    end
+  ensure
+    Person.where(first_name: "outer").delete_all
+  end
+
+  def test_rollback_after_committed_increment
+    p = Person.find(@person.id)
+    Person.transaction { p.increment!(:followers_count) }
+    p.increment!(:followers_count)
+
+    Person.transaction do
+      p.increment!(:followers_count)
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal 2, p.lock_version
+    assert_nothing_raised { p.update!(first_name: "after-rollback") }
+  end
+
+  def test_rollback_of_copied_record_does_not_affect_the_original
+    changes = [
+      -> p { p.update!(first_name: SecureRandom.hex) },
+      -> p { p.increment!(:followers_count) },
+    ]
+
+    changes.each do |change|
+      p = Person.find(@person.id)
+      p.update!(first_name: SecureRandom.hex)
+      lock_version = p.lock_version
+
+      copy = p.dup
+      copy.save!
+      Person.transaction do
+        change.call(copy)
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal lock_version, p.lock_version
+      assert_equal 0, copy.lock_version
+      assert_nothing_raised { copy.update!(first_name: "after-rollback") }
+    ensure
+      copy&.destroy
+    end
+  end
+
+  def test_lock_version_of_clone_restored_after_rollback
+    p = Person.find(@person.id)
+    p.update!(first_name: "updated")
+    clone = p.clone
+
+    Person.transaction do
+      clone.update!(first_name: "rollback-target")
+      raise ActiveRecord::Rollback
+    end
+
+    assert_equal 1, clone.lock_version
+    assert_nothing_raised { clone.update!(first_name: "after-rollback") }
+  end
+
+  def test_destroy_twice_in_transaction
+    p = Person.create!(first_name: "new")
+
+    Person.transaction do
+      p.destroy
+      assert_nothing_raised { p.destroy }
+    end
+
+    assert_not Person.exists?(p.id)
+  end
+
+  def test_save_in_after_rollback_callback_of_transaction
+    p = Person.find(@person.id)
+
+    assert_nothing_raised do
+      Person.transaction do |transaction|
+        transaction.after_rollback { p.update!(first_name: "after-rollback") }
+        p.update!(first_name: "rollback-target")
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_equal 1, Person.find(@person.id).lock_version
+  end
+
+  def test_savepoint_rollback_after_save_and_destroy
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.update!(first_name: "outer-save")
+
+      assert_nothing_raised do
+        Person.transaction(requires_new: true) do
+          p.destroy!
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      # The savepoint restored the row as the outer save left it.
+      assert_equal 1, Person.find(@person.id).lock_version
+      assert_equal 1, p.lock_version
+    end
+
+    assert_equal "outer-save", Person.find(@person.id).first_name
+  end
+
+  def test_full_rollback_after_savepoint_rollback_of_save_and_destroy
+    p = Person.find(@person.id)
+
+    Person.transaction do
+      p.update!(first_name: "outer-save")
+
+      Person.transaction(requires_new: true) do
+        p.update!(first_name: "savepoint-save")
+        p.destroy!
+        raise ActiveRecord::Rollback
+      end
+
+      raise ActiveRecord::Rollback
+    end
+
+    assert_not_predicate p, :destroyed?
+    assert_not_predicate p, :frozen?
+    assert_equal 0, p.lock_version
+
+    p.update!(first_name: "after-rollback")
+    assert_equal "after-rollback", Person.find(@person.id).first_name
   end
 end

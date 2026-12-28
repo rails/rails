@@ -15,7 +15,7 @@ class PresenceValidationTest < ActiveRecord::TestCase
   def test_validates_presence_of_non_association
     Boy.validates_presence_of(:name)
     b = Boy.new
-    assert_predicate b, :invalid?
+    assert_true b.invalid?
 
     b.name = "Alex"
     assert_predicate b, :valid?
@@ -24,7 +24,7 @@ class PresenceValidationTest < ActiveRecord::TestCase
   def test_validates_presence_of_has_one
     Boy.validates_presence_of(:face)
     b = Boy.new
-    assert_predicate b, :invalid?, "should not be valid if has_one association missing"
+    assert_true b.invalid?, "should not be valid if has_one association missing"
     assert_equal 1, b.errors[:face].size, "validates_presence_of should only add one error"
   end
 
@@ -36,7 +36,7 @@ class PresenceValidationTest < ActiveRecord::TestCase
     assert_predicate b, :valid?
 
     f.mark_for_destruction
-    assert_predicate b, :invalid?
+    assert_true b.invalid?
   end
 
   def test_validates_presence_of_has_many_marked_for_destruction
@@ -49,7 +49,7 @@ class PresenceValidationTest < ActiveRecord::TestCase
     assert_predicate b, :valid?
 
     i2.mark_for_destruction
-    assert_predicate b, :invalid?
+    assert_true b.invalid?
   end
 
   def test_validates_presence_doesnt_convert_to_array
@@ -78,7 +78,7 @@ class PresenceValidationTest < ActiveRecord::TestCase
 
       interest.abbreviation = ""
 
-      assert_predicate interest, :invalid?
+      assert_true interest.invalid?
     end
   end
 

@@ -286,7 +286,9 @@ module ActionController
     #     # => Cache-Control: max-age=3600, public, s-maxage=10800, no-transform=true
     #
     def expires_in(seconds, options = {})
+      options = options.except(:private)
       response.cache_control.delete(:no_store)
+      response.cache_control.delete(:no_cache)
       response.cache_control.merge!(
         max_age: seconds,
         public: options.delete(:public),
@@ -295,7 +297,6 @@ module ActionController
         stale_if_error: options.delete(:stale_if_error),
         immutable: options.delete(:immutable),
       )
-      options.delete(:private)
 
       response.cache_control[:extras] = options.map { |k, v| "#{k}=#{v}" }
       response.date = Time.now unless response.date?
@@ -304,6 +305,8 @@ module ActionController
     # Sets an HTTP 1.1 `Cache-Control` header of `no-cache`. This means the resource
     # will be marked as stale, so clients must always revalidate.
     # Intermediate/browser caches may still store the asset.
+    #
+    #: () -> void
     def expires_now
       response.cache_control.replace(no_cache: true)
     end
@@ -328,6 +331,8 @@ module ActionController
 
     # Sets an HTTP 1.1 `Cache-Control` header of `no-store`. This means the resource
     # may not be stored in any cache.
+    #
+    #: () -> void
     def no_store
       response.cache_control.replace(no_store: true)
     end
@@ -352,6 +357,7 @@ module ActionController
     #       end
     #     end
     #
+    #: () -> void
     def must_understand
       response.cache_control[:must_understand] = true
       response.cache_control[:no_store] = true

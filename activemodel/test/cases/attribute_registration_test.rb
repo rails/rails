@@ -272,6 +272,56 @@ module ActiveModel
       assert_same TYPE_1, child._default_attributes["foo"].type
     end
 
+    test "accessor types stay out of the attributes" do
+      klass = class_with { register_accessor_types(foo: TYPE_1) }
+
+      assert_same TYPE_1, klass.type_for_accessor(:foo)
+      assert_not_includes klass.attribute_types, "foo"
+      assert_empty klass._default_attributes.keys
+    end
+
+    test "decorate_accessors decorates accessor types and attributes" do
+      klass = class_with do
+        attribute :foo, TYPE_1
+        attribute :bar, TYPE_1
+        register_accessor_types(foo: TYPE_2)
+        decorate_accessors([:foo, :bar]) { |name, type| MyDecorator.new(name, type) }
+      end
+
+      assert_same TYPE_2, klass.type_for_accessor(:foo).cast_type
+      assert_same TYPE_1, klass.type_for_accessor(:bar).cast_type
+      assert_same TYPE_1, klass.type_for_attribute(:foo)
+      assert_equal "bar", klass.type_for_attribute(:bar).name
+    end
+
+    test "accessor types are replayed from the superclass down" do
+      parent = class_with { register_accessor_types(foo: TYPE_1, bar: TYPE_1, baz: TYPE_1) }
+      child = class_with(parent) do
+        register_accessor_types(foo: TYPE_2)
+        decorate_accessors([:bar]) { |_name, type| MyDecorator.new("child", type) }
+      end
+
+      parent.decorate_accessors([:foo, :bar]) { |_name, type| MyDecorator.new("parent", type) }
+      parent.register_accessor_types(baz: TYPE_2)
+
+      assert_same TYPE_2, child.type_for_accessor(:foo)
+      assert_equal "child", child.type_for_accessor(:bar).name
+      assert_equal "parent", child.type_for_accessor(:bar).cast_type.name
+      assert_same TYPE_2, child.type_for_accessor(:baz)
+    end
+
+    test "decorating an accessor type reaches subclasses but not the superclass" do
+      grandparent = class_with { register_accessor_types(foo: TYPE_1) }
+      parent = class_with(grandparent) { register_accessor_types(bar: TYPE_1) }
+      child = class_with(parent) { register_accessor_types(baz: TYPE_1) }
+
+      parent.decorate_accessors([:foo]) { |name, type| MyDecorator.new(name, type) }
+
+      assert_same TYPE_1, grandparent.type_for_accessor(:foo)
+      assert_instance_of MyDecorator, parent.type_for_accessor(:foo)
+      assert_instance_of MyDecorator, child.type_for_accessor(:foo)
+    end
+
     private
       def class_with(base_class = nil, &block)
         Class.new(*base_class) do

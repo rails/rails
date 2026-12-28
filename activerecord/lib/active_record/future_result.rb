@@ -8,14 +8,17 @@ module ActiveRecord
       attr_reader :result
       delegate :empty?, :to_a, to: :result
 
+      #: (ActiveRecord::Result | Array[top]) -> void
       def initialize(result)
         @result = result
       end
 
+      #: () -> bool
       def pending?
         false
       end
 
+      #: () -> bool
       def canceled?
         false
       end

@@ -378,15 +378,19 @@ module ActiveSupport
 
     # Compare #name and TZInfo identifier to a supplied regexp, returning `true`
     # if a match is found.
+    #
+    #: (Regexp) -> bool
     def =~(re)
       re === name || re === MAPPING[name]
     end
 
-    # Compare #name and TZInfo identifier to a supplied regexp, returning `true`
-    # if a match is found.
-    def match?(re)
-      (re == name) || (re == MAPPING[name]) ||
-        ((Regexp === re) && (re.match?(name) || re.match?(MAPPING[name])))
+    # Compare #name and TZInfo identifier to a supplied string or regexp,
+    # returning `true` if a match is found. Strings must match exactly.
+    #
+    #: (String | Regexp) -> bool
+    def match?(pattern)
+      (pattern == name) || (pattern == MAPPING[name]) ||
+        ((Regexp === pattern) && (pattern.match?(name) || pattern.match?(MAPPING[name])))
     end
 
     # Returns a textual representation of this time zone.

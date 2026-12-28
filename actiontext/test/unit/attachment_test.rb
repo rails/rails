@@ -16,6 +16,19 @@ class ActionText::AttachmentTest < ActiveSupport::TestCase
     assert_equal "A racecar on a track", attachment.alt
   end
 
+  test "from_attachable with empty alt" do
+    attachment = ActionText::Attachment.from_attachable(attachable, alt: "")
+    assert_equal "", attachment.alt
+  end
+
+  test "from_attributes with empty alt and nil alt" do
+    empty_alt = ActionText::Attachment.from_attributes(url: "https://example.com/racecar.jpg", content_type: "image/jpeg", alt: "")
+    assert_equal "", empty_alt.alt
+
+    nil_alt = ActionText::Attachment.from_attributes(url: "https://example.com/racecar.jpg", content_type: "image/jpeg", alt: nil)
+    assert_nil nil_alt.alt
+  end
+
   test "alt is nil when unset" do
     assert_nil ActionText::Attachment.from_attachable(attachable).alt
   end
@@ -29,6 +42,11 @@ class ActionText::AttachmentTest < ActiveSupport::TestCase
   test "alt survives being rebuilt with full attributes" do
     attachment = attachment_from_html(%Q(<action-text-attachment sgid="#{attachable.attachable_sgid}" alt="A racecar on a track"></action-text-attachment>))
     assert_equal "A racecar on a track", attachment.with_full_attributes.alt
+  end
+
+  test "empty alt survives being rebuilt with full attributes" do
+    attachment = attachment_from_html(%Q(<action-text-attachment sgid="#{attachable.attachable_sgid}" alt=""></action-text-attachment>))
+    assert_equal "", attachment.with_full_attributes.alt
   end
 
   test "proxies missing methods to attachable" do

@@ -334,7 +334,7 @@ class NumericalityValidationTest < ActiveModel::TestCase
 
     p = Person.new
     p.karma = "Pix"
-    assert_predicate p, :invalid?
+    assert_true p.invalid?
 
     assert_equal ["is not a number"], p.errors[:karma]
 
@@ -360,7 +360,7 @@ class NumericalityValidationTest < ActiveModel::TestCase
     topic = Topic.new
     topic.approved = (base + 1).to_s
 
-    assert_predicate topic, :invalid?
+    assert_true topic.invalid?
   end
 
   def test_validates_numericality_with_object_acting_as_numeric
@@ -428,7 +428,7 @@ class NumericalityValidationTest < ActiveModel::TestCase
   private
     def assert_invalid_values(values, error = nil)
       with_each_topic_approved_value(values) do |topic, value|
-        assert_predicate topic, :invalid?, "#{value.inspect} not rejected as a number"
+        assert_true topic.invalid?, "#{value.inspect} not rejected as a number"
         assert_predicate topic.errors[:approved], :any?, "FAILED for #{value.inspect}"
         assert_equal error, topic.errors[:approved].first if error
       end

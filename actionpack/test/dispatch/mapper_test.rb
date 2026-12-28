@@ -283,72 +283,30 @@ module ActionDispatch
         end
       end
 
-      def test_deprecated_hash_honors_format_false
+      def test_hash_arguments_raise
         fakeset = FakeSet.new
         mapper = Mapper.new fakeset
+        app = lambda { |env| [200, {}, [""]] }
 
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.get "/*path", { to: "pages#show", format: false }
+        [
+          -> { mapper.get "/foo", { to: "home#index" } },
+          -> { mapper.post "/foo", { to: "home#index" } },
+          -> { mapper.put "/foo", { to: "home#index" } },
+          -> { mapper.patch "/foo", { to: "home#index" } },
+          -> { mapper.delete "/foo", { to: "home#index" } },
+          -> { mapper.options "/foo", { to: "home#index" } },
+          -> { mapper.connect "/foo", { to: "home#index" } },
+          -> { mapper.match "/foo", { to: "home#index", via: :get } },
+          -> { mapper.mount(app, { at: "/" }) },
+          -> { mapper.scope("/hello", { only: :get }) { } },
+          -> { mapper.namespace(:admin, { module: "sekret" }) { } },
+          -> { mapper.resource(:user, { only: :show }) { } },
+          -> { mapper.resources(:users, { only: :show }) { } },
+        ].each do |route|
+          assert_raises(ArgumentError) { route.call }
         end
 
-        assert_equal "/*path", fakeset.asts.first.to_s
-      end
-
-      def test_deprecated_hash
-        fakeset = FakeSet.new
-        mapper = Mapper.new fakeset
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.get "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.post "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.put "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.patch "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.delete "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.options "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.connect "/foo", { to: "home#index" }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.match "/foo", { to: "home#index", via: :get }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.mount(lambda { |env| [200, {}, [""]] }, { at: "/" })
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.scope("/hello", { only: :get }) { }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.namespace(:admin, { module: "sekret" }) { }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.resource(:user, { only: :show }) { }
-        end
-
-        assert_deprecated(ActionDispatch.deprecator) do
-          mapper.resources(:users, { only: :show }) { }
-        end
+        assert_empty fakeset.routes
       end
     end
   end

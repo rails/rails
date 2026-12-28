@@ -7,6 +7,7 @@ module ActionText
 
       DEFAULT_PARTIAL_PATH = "action_text/attachables/missing_attachable"
 
+      #: (String?) -> void
       def initialize(sgid)
         @sgid = SignedGlobalID.parse(sgid, for: ActionText::Attachable::LOCATOR_NAME)
       end

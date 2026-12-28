@@ -83,7 +83,7 @@ module ActiveRecord
       def reset
         super
         @target = []
-        @replaced_or_added_targets = Set.new.compare_by_identity
+        @replaced_or_added_targets = nil
         @association_ids = nil
       end
 
@@ -166,7 +166,7 @@ module ActiveRecord
       #
       # See destroy for more info.
       def destroy_all
-        destroy(load_target).tap do
+        destroy(records).tap do
           reset
           loaded!
         end
@@ -271,6 +271,12 @@ module ActiveRecord
 
         loaded!
         target
+      end
+
+      # The records to show to the user, which may include some that aren't kept
+      # in the target.
+      def records
+        load_target
       end
 
       def add_to_target(record, skip_callbacks: false, replace: false, &block)
@@ -414,15 +420,15 @@ module ActiveRecord
         end
 
         def replace_records(new_target, original_target)
-          delete(difference(target, new_target))
+          delete(difference(records, new_target))
 
-          unless concat(difference(new_target, target))
+          unless concat(difference(new_target, records))
             @target = original_target
             raise RecordNotSaved, "Failed to replace #{reflection.name} because one or more of the " \
                                   "new records could not be saved."
           end
 
-          target
+          records
         end
 
         def replace_common_records_in_memory(new_target, original_target)
@@ -453,7 +459,7 @@ module ActiveRecord
         end
 
         def replace_on_target(record, skip_callbacks, replace:, inversing: false)
-          if replace && (!record.new_record? || @replaced_or_added_targets.include?(record))
+          if replace && (!record.new_record? || @replaced_or_added_targets&.include?(record))
             index = @target.index(record)
           end
 
@@ -467,11 +473,14 @@ module ActiveRecord
 
           yield(record) if block_given?
 
-          if !index && @replaced_or_added_targets.include?(record)
+          if !index && @replaced_or_added_targets&.include?(record)
             index = @target.index(record)
           end
 
-          @replaced_or_added_targets << record if inversing || index || record.new_record?
+          if inversing || index || record.new_record?
+            @replaced_or_added_targets ||= Set.new.compare_by_identity
+            @replaced_or_added_targets << record
+          end
 
           if index
             target[index] = record

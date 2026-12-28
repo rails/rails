@@ -82,17 +82,22 @@ class ActiveStorage::Variant
   delegate :service, to: :blob
   delegate :content_type, to: :variation
 
+  #: (ActiveStorage::Blob, ActiveStorage::Variation | String | Hash[String | Symbol, top]) -> void
   def initialize(blob, variation_or_variation_key)
     @blob, @variation = blob, ActiveStorage::Variation.wrap(variation_or_variation_key)
   end
 
   # Returns the variant instance itself after it's been processed or an existing processing has been found on the service.
+  #
+  #: () -> self
   def processed
     process unless processed?
     self
   end
 
   # Returns a combination key of the blob and the variation that together identifies a specific variant.
+  #
+  #: () -> String
   def key
     "variants/#{blob.key}/#{OpenSSL::Digest::SHA256.hexdigest(variation.key)}"
   end
@@ -117,11 +122,15 @@ class ActiveStorage::Variant
   end
 
   # Returns the receiving variant. Allows ActiveStorage::Variant and ActiveStorage::Preview instances to be used interchangeably.
+  #
+  #: () -> self
   def image
     self
   end
 
   # Deletes variant file from service.
+  #
+  #: () -> void
   def destroy
     service.delete(key)
   end
@@ -134,7 +143,7 @@ class ActiveStorage::Variant
   private
     def process
       blob.open do |input|
-        variation.transform(input) do |output|
+        variation.transform(input, transformer: blob.transformer_class) do |output|
           service.upload(key, output, content_type: content_type)
         end
       end

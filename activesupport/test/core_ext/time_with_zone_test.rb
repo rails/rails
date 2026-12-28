@@ -113,6 +113,28 @@ class TimeWithZoneTest < ActiveSupport::TestCase
     assert_equal "%EST %-0500", @twz.strftime("%%%Z %%%z")
   end
 
+  def test_strftime_with_repeated_zone
+    assert_equal "EST EST", @twz.strftime("%Z %Z")
+    assert_equal "ESTEST", @twz.strftime("%Z%Z")
+    assert_equal "ESTEST%", @twz.strftime("%Z%Z%%")
+    assert_equal "EST%EST", @twz.strftime("%Z%%%Z")
+    assert_equal "EST%Z", @twz.strftime("%Z%%Z")
+  end
+
+  def test_strftime_with_invalid_utf8_and_zone
+    assert_raises(ArgumentError) { @twz.strftime("\xFF%Z") }
+    assert_equal "\xFFEST".b, @twz.strftime("\xFF%Z".b)
+  end
+
+  def test_strftime_with_backslash_in_zone_abbreviation
+    offset = TZInfo::TimezoneOffset.new(-5.hours, 0, "X\\1")
+    period = TZInfo::OffsetTimezonePeriod.new(offset)
+    twz = ActiveSupport::TimeWithZone.new(@utc, @time_zone, nil, period)
+
+    assert_equal "xXx", twz.strftime("x%Z")
+    assert_equal "xXx %", twz.strftime("x%Z %%")
+  end
+
   def test_inspect
     assert_equal "1999-12-31 19:00:00.000000000 EST -05:00", @twz.inspect
 
@@ -190,7 +212,7 @@ class TimeWithZoneTest < ActiveSupport::TestCase
   def test_xmlschema_and_to_s_with_zero_offset_non_utc_zone
     twz = ActiveSupport::TimeWithZone.new(@utc, ActiveSupport::TimeZone["Africa/Abidjan"])
 
-    assert_not_predicate twz, :utc?
+    assert_false twz.utc?
     assert_equal "2000-01-01T00:00:00+00:00", twz.xmlschema
     assert_equal "2000-01-01 00:00:00 +0000", twz.to_s
   end
@@ -588,7 +610,7 @@ class TimeWithZoneTest < ActiveSupport::TestCase
   end
 
   def test_acts_like_time
-    assert_predicate @twz, :acts_like_time?
+    assert_true @twz.acts_like_time?
     assert @twz.acts_like?(:time)
     assert ActiveSupport::TimeWithZone.new(DateTime.civil(2000), @time_zone).acts_like?(:time)
   end

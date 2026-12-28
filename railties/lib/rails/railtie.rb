@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "active_support"
 require "active_support/rails"
 require "rails/initializable"
 require "active_support/descendants_tracker"
@@ -192,6 +193,7 @@ module Rails
         register_block_for(:server, &blk)
       end
 
+      #: () -> bool
       def abstract_railtie?
         ABSTRACT_RAILTIES.include?(name)
       end
@@ -203,6 +205,8 @@ module Rails
 
       # Since Rails::Railtie cannot be instantiated, any methods that call
       # `instance` are intended to be called only on subclasses of a Railtie.
+      #
+      #: () -> instance
       def instance
         @instance ||= new
       end
@@ -316,6 +320,8 @@ module Rails
     # This is used to create the `config` object on Railties, an instance of
     # Railtie::Configuration, that is used by Railties and Application to store
     # related configuration.
+    #
+    #: () -> Rails::Railtie::Configuration
     def config
       @config ||= Railtie::Configuration.new
     end

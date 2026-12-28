@@ -143,16 +143,10 @@ class ActiveSupport::TestCase
       ActiveStorage.track_variants = variant_tracking_was
     end
 
-    def with_raise_on_open_redirects(service)
-      old_raise_on_open_redirects = ActionController::Base.raise_on_open_redirects
-      old_service = ActiveStorage::Blob.service
-
-      ActionController::Base.raise_on_open_redirects = true
-      ActiveStorage::Blob.service = ActiveStorage::Service.configure(service, SERVICE_CONFIGURATIONS)
-      yield
-    ensure
-      ActionController::Base.raise_on_open_redirects = old_raise_on_open_redirects
-      ActiveStorage::Blob.service = old_service
+    def with_open_redirect_protection(service, &block)
+      ActionController::Base.with(action_on_open_redirect: :raise) do
+        with_service(service, &block)
+      end
     end
 end
 
@@ -177,10 +171,17 @@ class User < ActiveRecord::Base
   end
   has_one_attached :avatar_with_later_variants do |attachable|
     attachable.variant :later_thumb, resize_to_limit: [2, 2], process: :later
+    attachable.variant :later_stripped_thumb, resize_to_limit: [2, 2], saver: { strip: true, quality: 80 }, process: :later
   end
   has_one_attached :avatar_with_lazy_variants do |attachable|
     attachable.variant :lazy_thumb, resize_to_limit: [3, 3], process: :lazily
     attachable.variant :default_thumb, resize_to_limit: [4, 4]
+  end
+  has_one_attached :avatar_with_conditional_process do |attachable|
+    attachable.variant :proc, resize_to_limit: [2, 2],
+      process: ->(user) { user.name == "transform via proc" ? :later : :lazily }
+    attachable.variant :method, resize_to_limit: [3, 3],
+      process: :variant_process_mode
   end
   ActiveStorage.deprecator.silence do
     has_one_attached :avatar_with_preprocessed do |attachable|
@@ -235,6 +236,10 @@ class User < ActiveRecord::Base
 
   def should_preprocessed?
     name == "transform via method"
+  end
+
+  def variant_process_mode
+    name == "transform via method" ? :later : :lazily
   end
 
   def increment_callback_counter

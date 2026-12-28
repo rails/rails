@@ -33,7 +33,7 @@ module ActiveJob
     class ResqueAdapter < AbstractAdapter
       def check_adapter
         ActiveJob.deprecator.warn <<~MSG.squish
-          The built-in `resque` adapter is deprecated and will be removed in Rails 9.0.
+          The built-in `resque` adapter is deprecated and will be removed in Rails 8.3.
           Please upgrade `resque` gem to version 3.0 or later to use the `resque` gem's adapter.
         MSG
       end

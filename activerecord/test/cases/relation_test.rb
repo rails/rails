@@ -148,13 +148,13 @@ module ActiveRecord
 
     def test_empty_eager_loading?
       relation = Relation.new(FakeKlass)
-      assert_not_predicate relation, :eager_loading?
+      assert_false relation.eager_loading?
     end
 
     def test_eager_load_values
       relation = Relation.new(FakeKlass)
       relation.eager_load! :b
-      assert_predicate relation, :eager_loading?
+      assert_true relation.eager_loading?
     end
 
     def test_references_values

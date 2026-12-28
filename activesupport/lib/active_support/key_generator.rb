@@ -28,6 +28,7 @@ module ActiveSupport
       end
     end
 
+    #: (String, ?Hash[Symbol, top]) -> void
     def initialize(secret, options = {})
       @secret = secret
       # The default iterations are higher than required for our key derivation uses
@@ -60,6 +61,7 @@ module ActiveSupport
   # re-executing the key generation process when it's called using the same `salt` and
   # `key_size`.
   class CachingKeyGenerator
+    #: (ActiveSupport::KeyGenerator) -> void
     def initialize(key_generator)
       @key_generator = key_generator
       @cache_keys = Concurrent::Map.new

@@ -46,6 +46,7 @@ class ActiveStorage::Variation
     end
   end
 
+  #: (Hash[String | Symbol, top]) -> void
   def initialize(transformations)
     @transformations = transformations.deep_symbolize_keys
   end
@@ -56,9 +57,9 @@ class ActiveStorage::Variation
 
   # Accepts a File object, performs the `transformations` against it, and
   # saves the transformed image into a temporary file.
-  def transform(file, &block)
+  def transform(file, transformer: ActiveStorage.variant_transformer, &block)
     ActiveSupport::Notifications.instrument("transform.active_storage") do
-      transformer.transform(file, format: format, &block)
+      transformer.new(transformations.except(:format)).transform(file, format: format, &block)
     end
   end
 
@@ -75,16 +76,18 @@ class ActiveStorage::Variation
   end
 
   # Returns a signed key for all the `transformations` that this variation was instantiated with.
+  #
+  #: () -> String
   def key
     self.class.encode(transformations)
   end
 
   def digest
-    OpenSSL::Digest::SHA1.base64digest Marshal.dump(transformations)
+    # A variation decoded from its signed key went through the JSON message serializer,
+    # which turns Symbol values like `format: :webp` into Strings, and Marshal encodes
+    # those differently. Digest that same form, so a variation built in memory and one
+    # decoded from its key resolve to the same variant.
+    normalized = ActiveSupport::JSON.decode(ActiveSupport::JSON.encode(transformations)).deep_symbolize_keys
+    OpenSSL::Digest::SHA1.base64digest Marshal.dump(normalized)
   end
-
-  private
-    def transformer
-      ActiveStorage.variant_transformer.new(transformations.except(:format))
-    end
 end

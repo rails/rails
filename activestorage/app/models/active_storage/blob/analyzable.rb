@@ -5,6 +5,10 @@ require "active_storage/analyzer/null_analyzer"
 # Active Storage \Blob \Analyzable
 # ================================
 module ActiveStorage::Blob::Analyzable
+  # Set once an attachment has requested analysis of this in-memory blob, so
+  # other attachments of the same blob committed alongside it don't request it again.
+  attr_accessor :analysis_requested # :nodoc:
+
   # Extracts and stores metadata from the file associated with this blob using a relevant analyzer. Active Storage comes
   # with built-in analyzers for images and videos. See ActiveStorage::Analyzer::ImageAnalyzer and
   # ActiveStorage::Analyzer::VideoAnalyzer for information about the specific attributes they extract and the third-party
@@ -29,12 +33,16 @@ module ActiveStorage::Blob::Analyzable
   #
   # You won't ordinarily need to call this method from a \Rails application. New blobs are automatically and asynchronously
   # analyzed via #analyze_later when they're attached for the first time.
+  #
+  #: () -> void
   def analyze
     update! metadata: metadata.merge(extract_metadata_via_analyzer)
   end
 
   # Extracts metadata but does not persist it. Used during the upload flow
   # when the blob hasn't been saved yet.
+  #
+  #: () -> void
   def analyze_without_saving
     self.metadata = metadata.merge(extract_metadata_via_analyzer)
   end

@@ -19,6 +19,9 @@ module ActionController # :nodoc:
       # versions specified. This means that all other browsers, as well as agents that
       # aren't reporting a user-agent header, will be allowed access.
       #
+      # User agents that identify themselves as bots are also allowed access, even when
+      # they report a browser version below the minimum.
+      #
       # A browser that's blocked will by default be served the file in
       # public/406-unsupported-browser.html with an HTTP status code of "406 Not
       # Acceptable".
@@ -26,7 +29,11 @@ module ActionController # :nodoc:
       # In addition to specifically named browser versions, you can also pass
       # `:modern` as the set to restrict support to browsers natively supporting webp
       # images, web push, badges, import maps, CSS nesting, and CSS :has. This
-      # includes Safari 17.2+, Chrome 120+, Firefox 121+, Opera 106+.
+      # includes Safari 17.2+, Chrome 120+, Firefox 121+, Opera 106+ (80+ on Android).
+      #
+      # On Android, Opera has version numbers of its own. When it's below the minimum
+      # version of Opera, it's still allowed if the version of Chrome it's based on
+      # meets the minimum version of Chrome.
       #
       # You can use https://caniuse.com to check for browser versions supporting the
       # features you use.
@@ -116,13 +123,15 @@ module ActionController # :nodoc:
             minimum_browser_version_for_browser != nil
           end
 
+          # UserAgent looks for "bot" only in the comments and in one of the products.
           def bot?
-            parsed_user_agent.bot?
+            parsed_user_agent.bot? || parsed_user_agent.any? { |agent| agent.product.match?(/bot\z/i) }
           end
 
           def version_below_minimum_required?
             if minimum_browser_version_for_browser
-              user_agent_version < UserAgent::Version.new(minimum_browser_version_for_browser.to_s)
+              user_agent_version < UserAgent::Version.new(minimum_browser_version_for_browser.to_s) &&
+                !opera_for_android_on_supported_chrome?
             else
               true
             end
@@ -138,10 +147,18 @@ module ActionController # :nodoc:
           end
 
           def normalized_browser_name
-            case name = parsed_user_agent.browser.downcase
+            @normalized_browser_name ||= case name = parsed_user_agent.browser.downcase
             when "internet explorer" then "ie"
             else name
             end
+          end
+
+          # Opera for Android has version numbers of its own, lower than the desktop
+          # ones for the same version of Chrome.
+          def opera_for_android_on_supported_chrome?
+            normalized_browser_name == "opera" && request.user_agent.include?("Android") &&
+              expanded_versions[:chrome] && parsed_user_agent.respond_to?(:chrome) &&
+              parsed_user_agent.chrome.version >= UserAgent::Version.new(expanded_versions[:chrome].to_s)
           end
       end
   end

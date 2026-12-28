@@ -31,7 +31,7 @@ module ActiveStorage
       User.create!(name: "Test", avatar: { io: StringIO.new, filename: "avatar.jpg" })
 
       assert_equal 1, @logger.logged(:info).count
-      assert_match(/Uploaded file/, @logger.logged(:info).first)
+      assert_match(/Disk Storage .*Uploaded file/, @logger.logged(:info).first)
     end
 
     test "service_download" do
@@ -123,7 +123,7 @@ module ActiveStorage
       service.mirror blob.key, checksum: blob.checksum
 
       assert_equal 4, @logger.logged(:debug).count
-      assert_match(/Mirrored file/, @logger.logged(:debug).last)
+      assert_match(/Mirror Storage .*Mirrored file/, @logger.logged(:debug).last)
     end
   end
 end

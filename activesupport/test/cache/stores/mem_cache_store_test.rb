@@ -102,6 +102,7 @@ class MemCacheStoreTest < ActiveSupport::TestCase
   include EncodedKeyCacheBehavior
   include ConnectionPoolBehavior
   include FailureSafetyBehavior
+  include CacheStoreDeadlineBehavior
 
   test "validate pool arguments" do
     assert_raises TypeError do
@@ -113,6 +114,46 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     end
 
     ActiveSupport::Cache::MemCacheStore.new(pool: { size: "12", timeout: "1.5" })
+  end
+
+  test "#stats raises if the deadline is exceeded while waiting for a connection" do
+    cache = lookup_store(pool: { size: 1, timeout: 5 })
+    checked_out = Queue.new
+    release = Queue.new
+    holder = Thread.new do
+      cache.instance_variable_get(:@data).with do
+        checked_out << true
+        release.pop
+      end
+    end
+    checked_out.pop
+
+    executor = Class.new(ActiveSupport::Executor).set_temporary_name("MemCacheStoreTest##{name}")
+    ActiveSupport.with(executor: executor) do
+      executor.wrap(timeout: 0.1) do
+        assert_raises(ActiveSupport::Deadline::Exceeded) { cache.stats }
+      end
+    end
+  ensure
+    release << true
+    holder&.join
+  end
+
+  test "a Dalli error past the deadline raises rather than letting fetch run its block" do
+    cache = lookup_store
+    cache.instance_variable_get(:@data).define_singleton_method(:with) do |*, **|
+      ActiveSupport.deadline.close
+      raise Dalli::NetworkError, "timed out"
+    end
+
+    executor = Class.new(ActiveSupport::Executor).set_temporary_name("MemCacheStoreTest##{name}")
+    ActiveSupport.with(executor: executor) do
+      executor.wrap(timeout: 10) do
+        assert_raises(ActiveSupport::Deadline::Exceeded) do
+          cache.fetch("key") { flunk "fetch ran its block" }
+        end
+      end
+    end
   end
 
   test "instantiating the store doesn't connect to Memcache" do
@@ -244,6 +285,31 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     end
   end
 
+  if Dalli::Client.method_defined?(:incr_multi)
+    def test_increment_multi_calls_incr_multi_once
+      cache = lookup_store(raw: true, namespace: nil)
+      counters = { "foo" => 1, "bar" => 3 }
+
+      assert_called_with client(cache), :incr_multi, [counters, 60, counters], returns: {} do
+        cache.increment_multi(counters, expires_in: 60)
+      end
+    end
+
+    def test_decrement_multi_calls_decr_multi_once
+      cache = lookup_store(raw: true, namespace: nil)
+
+      assert_called_with client(cache), :decr_multi, [{ "foo" => 1, "bar" => 3 }, 60, 0], returns: {} do
+        cache.decrement_multi({ "foo" => 1, "bar" => 3 }, expires_in: 60)
+      end
+    end
+
+    def test_increment_multi_with_a_non_numeric_counter
+      @cache.write("bad", "not a number", raw: true)
+
+      assert_equal({ "bad" => nil, "good" => 1, "other" => 2 }, @cache.increment_multi("bad" => 1, "good" => 1, "other" => 2))
+    end
+  end
+
   def test_dalli_cache_nils
     cache = lookup_store(cache_nils: false)
     cache.fetch("nil_foo") { nil }
@@ -340,6 +406,30 @@ class MemCacheStoreTest < ActiveSupport::TestCase
     cache = lookup_store(expected_addresses)
 
     assert_equal expected_addresses, servers(cache)
+  end
+
+  def test_build_mem_cache
+    client = ActiveSupport::Cache::MemCacheStore.build_mem_cache(pool: false)
+    assert_kind_of Dalli::Client, client
+    client.close
+
+    client = ActiveSupport::Cache::MemCacheStore.build_mem_cache("localhost:11211", pool: false)
+    assert_kind_of Dalli::Client, client
+    assert_equal ["localhost:11211"], client.instance_variable_get(:@normalized_servers) || client.instance_variable_get(:@servers)
+    client.close
+
+    pool = ActiveSupport::Cache::MemCacheStore.build_mem_cache("localhost:11211", pool: { size: 2 })
+    assert_kind_of ActiveSupport::ConnectionPool, pool
+    pool.shutdown(&:close)
+  end
+
+  def test_pool_timeout_is_used_as_checkout_timeout
+    cache = lookup_store(pool: { timeout: 2 })
+    assert_equal 2.0, cache.instance_variable_get(:@checkout_timeout)
+    assert_kind_of ActiveSupport::ConnectionPool, client(cache)
+
+    cache = lookup_store(pool: false)
+    assert_not cache.instance_variable_get(:@checkout_timeout)
   end
 
   def test_falls_back_to_localhost_if_no_address_provided_and_memcache_servers_undefined

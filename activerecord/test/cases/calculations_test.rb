@@ -395,6 +395,13 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal 4, accounts.count(:all)
   end
 
+  def test_distinct_count_with_fallback_order_and_limit
+    assert_no_queries_match(/ORDER BY/) do
+      assert_equal 4, Account.distinct.fallback_order(:firm_id).limit(4).count
+      assert_equal 3, Post.joins(:comments).distinct.fallback_order(:title).limit(3).count
+    end
+  end
+
   def test_count_with_eager_loading_and_fallback_order
     posts = Post.includes(:comments).references(:comments).fallback_order("comments.id")
     queries = capture_sql { assert_equal 11, posts.count }
@@ -461,6 +468,18 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_queries_count(1) { assert_equal 3, accounts.load.size }
   end
 
+  def test_distinct_count_with_order
+    assert_queries_match(/\ASELECT COUNT\(DISTINCT #{Regexp.escape(quote_table_name("accounts.id"))}\)/i) do
+      assert_equal 6, Account.distinct.order(:firm_id).count
+    end
+  end
+
+  def test_distinct_joins_count_with_order
+    assert_queries_match(/\ASELECT COUNT\(DISTINCT #{Regexp.escape(quote_table_name("posts.id"))}\)/i) do
+      assert_equal 5, Post.joins(:comments).distinct.order(:title).count
+    end
+  end
+
   def test_distinct_count_with_order_and_limit
     assert_equal 4, Account.distinct.order(:firm_id).limit(4).count
   end
@@ -483,6 +502,44 @@ class CalculationsTest < ActiveRecord::TestCase
 
   def test_distinct_joins_count_with_order_and_limit_and_offset
     assert_equal 3, Account.joins(:firm).distinct.order(:firm_id).limit(3).offset(2).count
+  end
+
+  def test_distinct_count_with_order_and_limit_uses_primary_key_in_subquery
+    assert_queries_match(/\(SELECT DISTINCT #{Regexp.escape(quote_table_name("accounts.id"))} AS count_column FROM/i) do
+      assert_equal 4, Account.distinct.order(:firm_id).limit(4).offset(2).count
+    end
+
+    assert_queries_match(/\(SELECT DISTINCT #{Regexp.escape(quote_table_name("posts.id"))} AS count_column FROM/i) do
+      assert_equal 3, Post.joins(:comments).distinct.order(:title).limit(3).offset(1).count
+    end
+  end
+
+  def test_distinct_count_with_order_and_custom_select
+    assert_equal 4, Account.distinct.select(:credit_limit).order(:firm_id).count
+    assert_equal 4, Account.distinct.select(:credit_limit).order(:firm_id).count(:all)
+    assert_equal 2, Account.distinct.select(:credit_limit).order(:firm_id).limit(2).count(:all)
+  end
+
+  def test_distinct_count_with_order_and_from
+    accounts = Account.from("(SELECT credit_limit FROM accounts) accounts").distinct.order(:credit_limit)
+    assert_equal 4, accounts.count
+    assert_equal 2, accounts.limit(2).count
+  end
+
+  def test_distinct_count_for_model_without_primary_key
+    Edge.delete_all
+    Edge.insert_all!([{ source_id: 1, sink_id: 2 }, { source_id: 2, sink_id: 3 }])
+
+    assert_equal 2, Edge.distinct.count
+    assert_equal 1, Edge.distinct.limit(1).count
+  end
+
+  def test_distinct_count_with_order_for_model_without_primary_key
+    Edge.delete_all
+    Edge.insert_all!([{ source_id: 1, sink_id: 2 }, { source_id: 2, sink_id: 3 }])
+
+    assert_equal 2, Edge.distinct.order(:source_id).count
+    assert_equal 1, Edge.distinct.order(:source_id).limit(1).count
   end
 
   def test_distinct_joins_count_with_group_by
@@ -515,6 +572,11 @@ class CalculationsTest < ActiveRecord::TestCase
 
   def test_distinct_count_with_limit_for_a_composite_primary_key_model
     assert_equal(2, Cpk::Book.distinct.limit(2).count)
+  end
+
+  def test_distinct_count_with_order_for_a_composite_primary_key_model
+    assert_equal(Cpk::Book.count, Cpk::Book.distinct.order(:title).count)
+    assert_equal(2, Cpk::Book.distinct.order(:title).limit(2).count)
   end
 
   def test_group_by_count_for_a_composite_primary_key_model
@@ -827,6 +889,37 @@ class CalculationsTest < ActiveRecord::TestCase
   def test_count_selected_arel_attribute_in_joined_table
     assert_equal 5, Account.joins(:firm).select(Company.arel_table[:id]).count
     assert_equal 4, Account.joins(:firm).distinct.select(Company.arel_table[:id]).count
+  end
+
+  def test_count_with_selected_field_in_joined_table_does_not_modify_receiver
+    [
+      Post.joins(:comments).select("comments.body"),
+      Post.joins(:comments).distinct.select("comments.body"),
+      Post.joins(:comments).includes(:comments).select("comments.body"),
+      Post.includes(:comments).references(:comments).select("comments.body"),
+    ].each do |posts|
+      assert_no_changes -> { posts.references_values } do
+        posts.count
+        posts.count(:all)
+      end
+    end
+  end
+
+  def test_count_with_selected_field_in_joined_table_on_loaded_relation
+    posts = Post.joins(:comments).select("comments.body").load
+    assert_equal 12, posts.count
+    assert_equal 12, posts.count(:all)
+
+    posts = Post.joins(:comments).includes(:comments).select("comments.body").load
+    assert_equal 5, posts.count
+    assert_equal 5, posts.count(:all)
+  end
+
+  def test_count_with_selected_field_in_joined_table_by_association_name
+    posts = Post.joins(:special_comments).select("special_comments.id")
+    assert_equal 6, posts.count
+    assert_equal 6, posts.distinct.count
+    assert_empty posts.references_values
   end
 
   def test_should_count_field_in_joined_table_with_group_by
@@ -1323,6 +1416,13 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [], Topic.includes(:replies).limit(1).where("0 = 1").ids
   end
 
+  def test_ids_with_includes_joins_limit_and_empty_table
+    Post.delete_all
+    Comment.delete_all
+
+    assert_equal [], Post.includes(:comments).joins(:comments).limit(1).ids
+  end
+
   def test_ids_with_includes_offset
     assert_equal [5], Topic.includes(:replies).order(:id).offset(4).ids
     assert_equal [], Topic.includes(:replies).order(:id).offset(5).ids
@@ -1333,9 +1433,36 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [], Topic.includes(:replies).limit(1).where("0 = 1").pluck(:id)
   end
 
+  def test_pluck_with_includes_joins_limit_and_empty_table
+    Post.delete_all
+    Comment.delete_all
+
+    assert_equal [], Post.includes(:comments).joins(:comments).limit(1).pluck(:id)
+  end
+
+  def test_pluck_aggregation_with_includes_joins_limit_and_empty_table
+    Post.delete_all
+    Comment.delete_all
+
+    assert_equal [[nil, 0]], Post.includes(:comments).joins(:comments).limit(1).pluck(Arel.sql("MAX(posts.id), COUNT(*)"))
+  end
+
   def test_pluck_with_includes_offset
     assert_equal [5], Topic.includes(:replies).order(:id).offset(4).pluck(:id)
     assert_equal [], Topic.includes(:replies).order(:id).offset(5).pluck(:id)
+  end
+
+  def test_pluck_with_includes_limit_and_offset_counts_records_not_joined_rows
+    relation = Post.includes(:comments).order(:id)
+
+    assert_equal Post.order(:id).limit(3).ids, relation.limit(3).pluck(:id).uniq
+    assert_equal Post.order(:id).offset(1).limit(3).ids, relation.offset(1).limit(3).pluck(:id).uniq
+  end
+
+  def test_pluck_aggregation_with_includes_and_limit
+    relation = Post.includes(:comments)
+
+    assert_equal relation.pluck(Arel.sql("COUNT(*)")), relation.limit(1).pluck(Arel.sql("COUNT(*)"))
   end
 
   def test_pluck_with_join
@@ -1348,6 +1475,21 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal [[2, 1], [4, 3]], Reply.includes(:topic).order(:id).pluck(:id, topic: [:id])
     assert_equal [[2, 1], [4, 3]], Reply.includes(:topic).order(:id).pluck(:id, topic: :id)
     assert_equal [[2, 1], [4, 3]], Reply.includes(:topic).order(:id).pluck(:id, :"topic.id")
+  end
+
+  def test_calculate_with_includes_joins_limit_and_empty_table
+    Post.delete_all
+    Comment.delete_all
+
+    assert_equal 0, Post.includes(:comments).joins(:comments).limit(1).count
+    assert_nil Post.includes(:comments).joins(:comments).limit(1).maximum(:id)
+  end
+
+  def test_calculate_with_includes_and_limit_counts_records_not_joined_rows
+    post_ids = Post.order(:id).limit(2).ids
+
+    assert_equal Comment.where(post_id: post_ids).maximum(:id),
+      Post.includes(:comments).order(:id).limit(2).maximum("comments.id")
   end
 
   def test_group_by_with_order_by_virtual_count_attribute
@@ -1595,6 +1737,13 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_no_queries do
       assert_equal "37signals", companies.pick(:new_name)
     end
+  end
+
+  def test_pick_aggregation_with_includes_joins_limit_and_empty_table
+    Post.delete_all
+    Comment.delete_all
+
+    assert_equal [nil, 0], Post.includes(:comments).joins(:comments).pick(Arel.sql("MAX(posts.id), COUNT(*)"))
   end
 
   def test_grouped_calculation_with_polymorphic_relation

@@ -141,6 +141,8 @@ module ActiveStorage
     # ```
     # ActiveStorage::Blob.service.iam_client.authorization = Google::Auth::ImpersonatedServiceAccountCredentials.new(options)
     # ```
+    #
+    #: () -> Google::Apis::IamcredentialsV1::IAMCredentialsService
     def iam_client
       @iam_client ||= Google::Apis::IamcredentialsV1::IAMCredentialsService.new.tap do |client|
         client.authorization ||= Google::Auth.get_application_default(["https://www.googleapis.com/auth/iam"])

@@ -276,14 +276,14 @@ module ActiveRecord
       index_definition = ["horses", [:name, :color]]
       migration1 = RemoveIndexMigration1.new
       migration1.migrate(:up)
-      assert migration1.connection.index_exists?(*index_definition)
+      assert_true migration1.connection.index_exists?(*index_definition)
 
       migration2 = RemoveIndexMigration2.new
       migration2.migrate(:up)
-      assert_not migration2.connection.index_exists?(*index_definition)
+      assert_false migration2.connection.index_exists?(*index_definition)
 
       migration2.migrate(:down)
-      assert migration2.connection.index_exists?(*index_definition)
+      assert_true migration2.connection.index_exists?(*index_definition)
     end
 
     def test_migrate_up
@@ -315,9 +315,9 @@ module ActiveRecord
       InvertibleMigration.new.migrate :up
       migration = InvertibleChangeTableMigration.new
       migration.migrate :up
-      assert_not migration.connection.column_exists?(:horses, :remind_at)
+      assert_false migration.connection.column_exists?(:horses, :remind_at)
       migration.migrate :down
-      assert migration.connection.column_exists?(:horses, :remind_at)
+      assert_true migration.connection.column_exists?(:horses, :remind_at)
     end
 
     def test_migrate_revert_by_part
@@ -518,9 +518,9 @@ module ActiveRecord
       migration = RevertCustomForeignKeyTable.new
       InvertibleMigration.migrate(:up)
       migration.migrate(:up)
-      assert ActiveRecord::Base.lease_connection.column_exists?(:horses, :owner_id)
+      assert_true ActiveRecord::Base.lease_connection.column_exists?(:horses, :owner_id)
       migration.migrate(:down)
-      assert_not ActiveRecord::Base.lease_connection.column_exists?(:horses, :owner_id)
+      assert_false ActiveRecord::Base.lease_connection.column_exists?(:horses, :owner_id)
     end
 
     # MySQL 5.7 and Oracle do not allow to create duplicate indexes on the same columns
@@ -531,10 +531,10 @@ module ActiveRecord
         RevertNamedIndexMigration2.new.migrate(:down)
 
         connection = ActiveRecord::Base.lease_connection
-        assert connection.index_exists?(:horses, :content),
-               "index on content should exist"
-        assert_not connection.index_exists?(:horses, :content, name: "horses_index_named"),
-              "horses_index_named index should not exist"
+        assert_true connection.index_exists?(:horses, :content),
+                    "index on content should exist"
+        assert_false connection.index_exists?(:horses, :content, name: "horses_index_named"),
+                     "horses_index_named index should not exist"
       end
     end
 
@@ -543,13 +543,13 @@ module ActiveRecord
       RevertNonNamedExpressionIndexMigration.new.migrate(:up)
 
       connection = ActiveRecord::Base.lease_connection
-      assert connection.index_exists?(:horses, [:remind_at, :place_id]),
-             "index on remind_at and place_id should exist"
+      assert_true connection.index_exists?(:horses, [:remind_at, :place_id]),
+                  "index on remind_at and place_id should exist"
 
       RevertNonNamedExpressionIndexMigration.new.migrate(:down)
 
-      assert_not connection.index_exists?(:horses, [:remind_at, :place_id]),
-             "index on remind_at and place_id should not exist"
+      assert_false connection.index_exists?(:horses, [:remind_at, :place_id]),
+                   "index on remind_at and place_id should not exist"
     end
 
     def test_up_only
@@ -566,7 +566,7 @@ module ActiveRecord
 
       UpOnlyMigration.new.migrate(:down) # should be no error
       connection = ActiveRecord::Base.lease_connection
-      assert_not connection.column_exists?(:horses, :oldie)
+      assert_false connection.column_exists?(:horses, :oldie)
       Horse.reset_column_information
     end
 

@@ -40,6 +40,18 @@ class ActiveStorage::Representations::RedirectControllerWithVariantsTest < Actio
 
     assert_response :not_found
   end
+
+  test "showing variant of a blob whose file is missing" do
+    @blob.service.delete(@blob.key)
+
+    get rails_blob_representation_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
+
+    assert_response :not_found
+    assert_equal "no-store", response.headers["Cache-Control"]
+  end
 end
 
 class ActiveStorage::Representations::RedirectControllerWithVariantsWithStrictLoadingTest < ActionDispatch::IntegrationTest
@@ -78,7 +90,7 @@ class ActiveStorage::Representations::RedirectControllerWithPreviewsTest < Actio
       signed_blob_id: @blob.signed_id,
       variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
 
-    assert_predicate @blob.preview_image, :attached?
+    assert_true @blob.preview_image.attached?
     assert_redirected_to(/report\.png/)
     follow_redirect!
     assert_match(/^inline/, response.headers["Content-Disposition"])
@@ -129,6 +141,18 @@ class ActiveStorage::Representations::RedirectControllerWithPreviewsTest < Actio
 
     assert_response :not_found
   end
+
+  test "showing preview of a blob whose file is missing" do
+    @blob.service.delete(@blob.key)
+
+    get rails_blob_representation_url(
+      filename: @blob.filename,
+      signed_blob_id: @blob.signed_id,
+      variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
+
+    assert_response :not_found
+    assert_equal "no-store", response.headers["Cache-Control"]
+  end
 end
 
 class ActiveStorage::Representations::RedirectControllerWithPreviewsWithStrictLoadingTest < ActionDispatch::IntegrationTest
@@ -145,7 +169,7 @@ class ActiveStorage::Representations::RedirectControllerWithPreviewsWithStrictLo
         variation_key: ActiveStorage::Variation.encode(resize_to_limit: [100, 100]))
     end
 
-    assert_predicate @blob.preview_image, :attached?
+    assert_true @blob.preview_image.attached?
     assert_redirected_to(/report\.png/)
     follow_redirect!
     assert_match(/^inline/, response.headers["Content-Disposition"])
@@ -160,7 +184,7 @@ end
 class ActiveStorage::Representations::RedirectControllerWithOpenRedirectTest < ActionDispatch::IntegrationTest
   if SERVICE_CONFIGURATIONS[:s3]
     test "showing existing variant stored in s3" do
-      with_raise_on_open_redirects(:s3) do
+      with_open_redirect_protection(:s3) do
         blob = create_file_blob filename: "racecar.jpg", service_name: :s3
 
         get rails_blob_representation_url(
@@ -175,7 +199,7 @@ class ActiveStorage::Representations::RedirectControllerWithOpenRedirectTest < A
 
   if SERVICE_CONFIGURATIONS[:gcs]
     test "showing existing variant stored in gcs" do
-      with_raise_on_open_redirects(:gcs) do
+      with_open_redirect_protection(:gcs) do
         blob = create_file_blob filename: "racecar.jpg", service_name: :gcs
 
         get rails_blob_representation_url(

@@ -11,6 +11,7 @@ module ActiveSupport
       class ThreadPoolExecutor
         attr_reader :size
 
+        #: (size: Integer, distributor: ActiveSupport::Testing::Parallelization::TestDistributor) -> void
         def initialize(size:, distributor:)
           @size = size
           @distributor = distributor

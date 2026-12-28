@@ -443,6 +443,8 @@ module ActiveRecord
     # To enforce the object's `before_destroy` and `after_destroy`
     # callbacks or any `:dependent` association
     # options, use #destroy.
+    #
+    #: () -> self
     def delete
       _delete_row if persisted?
       @destroyed = true
@@ -451,12 +453,20 @@ module ActiveRecord
     end
 
     # Deletes the record in the database and freezes this instance to reflect
-    # that no changes should be made (since they can't be persisted).
+    # that no changes should be made (since they can't be persisted). Returns
+    # the frozen instance.
     #
     # There's a series of callbacks associated with #destroy. If the
     # `before_destroy` callback throws `:abort` the action is cancelled
-    # and #destroy returns `false`.
+    # and #destroy returns `false`. If a callback raises
+    # ActiveRecord::Rollback, #destroy returns `nil`.
     # See ActiveRecord::Callbacks for further details.
+    #
+    # If this instance is already being destroyed, #destroy does nothing and
+    # returns `true`. This happens, for example, when two associations with
+    # `dependent: :destroy` point to each other.
+    #
+    #: () -> (self | bool)?
     def destroy
       _raise_readonly_record_error if readonly?
       destroy_associations
@@ -467,12 +477,19 @@ module ActiveRecord
     end
 
     # Deletes the record in the database and freezes this instance to reflect
-    # that no changes should be made (since they can't be persisted).
+    # that no changes should be made (since they can't be persisted). Returns
+    # the frozen instance.
     #
     # There's a series of callbacks associated with #destroy!. If the
     # `before_destroy` callback throws `:abort` the action is cancelled
-    # and #destroy! raises ActiveRecord::RecordNotDestroyed.
+    # and #destroy! raises ActiveRecord::RecordNotDestroyed. The same happens
+    # if a callback raises ActiveRecord::Rollback.
     # See ActiveRecord::Callbacks for further details.
+    #
+    # If this instance is already being destroyed, #destroy! does nothing and
+    # returns `true`.
+    #
+    #: () -> (self | true)
     def destroy!
       destroy || _raise_record_not_destroyed
     end
@@ -496,18 +513,29 @@ module ActiveRecord
       return clone if self.class == klass
 
       became = klass.allocate
+      types = self.class.attribute_types
+      retyped = klass.attribute_types.reject { |name, type| types.fetch(name, type) == type }
 
       became.send(:initialize) do |becoming|
         becoming.instance_variable_set(
           :@attributes,
-          ActiveModel::ReindexedAttributeSet.new(@attributes, becoming.instance_variable_get(:@attributes))
+          ActiveModel::ReindexedAttributeSet.new(@attributes, becoming.instance_variable_get(:@attributes), retyped)
         )
-        becoming.instance_variable_set(:@mutations_from_database, @mutations_from_database ||= nil)
+        becoming.instance_variable_set(:@mutations_from_database, @mutations_from_database ||= nil) if retyped.empty?
         becoming.instance_variable_set(:@new_record, new_record?)
         becoming.instance_variable_set(:@previously_new_record, previously_new_record?)
         becoming.instance_variable_set(:@destroyed, destroyed?)
         becoming.instance_variable_set(:@marked_for_destruction, marked_for_destruction?)
+        becoming.instance_variable_set(:@readonly, readonly?)
+        becoming.instance_variable_set(:@strict_loading, strict_loading?)
+        becoming.instance_variable_set(:@strict_loading_mode, strict_loading_mode)
         becoming.errors.copy!(errors)
+      end
+
+      @association_cache&.each do |name, assoc|
+        next unless assoc.loaded? && assoc.reflection.strict_loading?
+        next unless assoc.reflection.equal?(klass.reflect_on_association(name))
+        became.association(name).target = assoc.target
       end
 
       became
@@ -645,13 +673,7 @@ module ActiveRecord
       end
 
       touch = attributes.delete("touch")
-      if touch
-        names = touch if touch != true
-        names = Array.wrap(names)
-        options = names.extract_options!
-        touch_updates = self.class.touch_attributes_with_time(*names, **options)
-        attributes.with_defaults!(touch_updates) unless touch_updates.empty?
-      end
+      attributes.with_defaults!(self.class.touch_attributes_for_option(touch))
 
       update_constraints = _query_constraints_hash
       attributes = attributes.each_with_object({}) do |(k, v), h|
@@ -692,11 +714,20 @@ module ActiveRecord
 
       increment(attribute, by)
       change = public_send(attribute) - (public_send(:"#{attribute}_in_database") || 0)
-      counters = { attribute => change, touch: touch }
 
-      # Counters are updated atomically, so the optimistic locking predicate is
-      # not needed here; the row is still identified by its query constraints.
-      self.class.all_queries_scope._where!(_identity_query_constraints_hash).update_counters(counters)
+      touch_updates = self.class.touch_attributes_for_option(touch)
+      touch = [*touch_updates.keys, time: touch_updates.values.first] if touch
+      affected_rows = _increment_row({ attribute => change, touch: touch })
+
+      # Only update the in-memory timestamps when the row was actually updated,
+      # otherwise they would drift from the database values.
+      if affected_rows > 0
+        touch_updates.each do |name, value|
+          _write_attribute(name, value)
+          clear_attribute_change(name)
+        end
+      end
+
       public_send(:"clear_#{attribute}_change")
       self
     end
@@ -949,6 +980,13 @@ module ActiveRecord
         self.class._delete_record(_query_constraints_hash)
       end
 
+      # Counters are updated atomically, so the optimistic locking predicate is
+      # not needed here; the row is still identified by its query constraints.
+      # Returns the number of affected rows.
+      def _increment_row(counters)
+        self.class.all_queries_scope._where!(_identity_query_constraints_hash).update_counters(counters)
+      end
+
       def _touch_row(attribute_names, time)
         time ||= current_time_from_proper_timezone
 
@@ -960,6 +998,10 @@ module ActiveRecord
       end
 
       def _update_row(attribute_names, attempted_action = "update")
+        _update_row_with_constraints(attribute_names, _query_constraints_hash)
+      end
+
+      def _update_row_with_constraints(attribute_names, constraints)
         returning_columns = self.class.with_connection do |c|
           if c.supports_update_returning?
             self.class._returning_columns_for_update(c)
@@ -971,24 +1013,22 @@ module ActiveRecord
         if returning_columns.present?
           result = self.class._update_record_with_result(
             attributes_with_values(attribute_names),
-            _query_constraints_hash,
+            constraints,
             returning_columns
           )
 
           returning_values = result.rows.first
 
           returning_columns.zip(returning_values).each do |column, value|
-            _write_attribute(column, value)
+            _write_attribute(column, type_for_attribute(column).deserialize(value))
           end if returning_values.present?
 
           result.affected_rows
         else
-          result = self.class._update_record(
+          self.class._update_record(
             attributes_with_values(attribute_names),
-            _query_constraints_hash,
+            constraints
           )
-
-          result
         end
       end
 

@@ -742,6 +742,15 @@ class AssetTagHelperTest < ActionView::TestCase
     end
   end
 
+  def test_should_omit_cross_origin_from_tags_and_preload_links_when_false
+    with_preload_links_header do
+      assert_dom_equal %(<link rel="stylesheet" href="http://example.com/style.css" />), stylesheet_link_tag("http://example.com/style.css", crossorigin: false)
+      assert_dom_equal %(<script src="http://example.com/all.js"></script>), javascript_include_tag("http://example.com/all.js", crossorigin: false)
+      expected = "<http://example.com/style.css>; rel=preload; as=style; nopush,<http://example.com/all.js>; rel=preload; as=script; nopush"
+      assert_equal expected, @response.headers["link"]
+    end
+  end
+
   def test_should_set_preload_links_with_rel_modulepreload
     with_preload_links_header do
       javascript_include_tag("http://example.com/all.js", type: "module")
@@ -903,8 +912,28 @@ class AssetTagHelperTest < ActionView::TestCase
     FaviconLinkToTag.each { |method, tag| assert_dom_equal(tag, eval(method)) }
   end
 
+  def test_favicon_link_tag_does_not_mutate_options
+    options = { skip_pipeline: true, rel: "apple-touch-icon" }.freeze
+
+    assert_dom_equal(
+      %(<link href="/images/mb-icon.png" rel="apple-touch-icon" type="image/x-icon" />),
+      favicon_link_tag("mb-icon.png", options)
+    )
+  end
+
   def test_preload_link_tag
     PreloadLinkToTag.each { |method, tag| assert_dom_equal(tag, eval(method)) }
+  end
+
+  def test_preload_link_tag_does_not_mutate_options
+    options = { as: "style", type: "text/css", crossorigin: true, fetchpriority: "high", nopush: true }
+
+    first = preload_link_tag("/styles/custom_theme.css", options)
+    second = preload_link_tag("/styles/custom_theme.css", options)
+
+    assert_dom_equal first, second
+    assert_equal({ as: "style", type: "text/css", crossorigin: true, fetchpriority: "high", nopush: true }, options)
+    assert_nothing_raised { preload_link_tag("/styles/custom_theme.css", options.freeze) }
   end
 
   def test_picture_path

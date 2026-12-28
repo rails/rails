@@ -81,6 +81,8 @@ module ActionMailer
 
     class << self
       # Returns all mailer preview classes.
+      #
+      #: () -> Array[singleton(ActionMailer::Preview)]
       def all
         load_previews if descendants.empty?
         descendants.sort_by { |mailer| mailer.name.titleize }
@@ -97,16 +99,22 @@ module ActionMailer
       end
 
       # Returns all of the available email previews.
+      #
+      #: () -> Array[String]
       def emails
         public_instance_methods(false).map(&:to_s).sort
       end
 
       # Returns `true` if the email exists.
+      #
+      #: (String) -> bool
       def email_exists?(email)
         emails.include?(email)
       end
 
       # Returns `true` if the preview exists.
+      #
+      #: (String) -> bool
       def exists?(preview)
         all.any? { |p| p.preview_name == preview }
       end
@@ -117,6 +125,8 @@ module ActionMailer
       end
 
       # Returns the underscored name of the mailer preview without the suffix.
+      #
+      #: () -> String
       def preview_name
         name.delete_suffix("Preview").underscore
       end

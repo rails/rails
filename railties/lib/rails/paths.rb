@@ -61,6 +61,7 @@ module Rails
     class Root
       attr_accessor :path
 
+      #: ((String | Pathname)?) -> void
       def initialize(path)
         @path = path
         @root = {}
@@ -126,6 +127,7 @@ module Rails
 
       attr_accessor :glob
 
+      #: (Rails::Paths::Root, String, Array[String | Pathname], ?Hash[Symbol, top]) -> void
       def initialize(root, current, paths, options = {})
         @paths   = paths
         @current = current
@@ -208,6 +210,8 @@ module Rails
       end
 
       # Expands all paths against the root and return all unique values.
+      #
+      #: () -> Array[String]
       def expanded
         raise "You need to set a path root" unless @root.path
         result = []
@@ -227,6 +231,8 @@ module Rails
       end
 
       # Returns all expanded paths but only if they exist in the filesystem.
+      #
+      #: () -> Array[String]
       def existent
         expanded.select do |f|
           does_exist = File.exist?(f)

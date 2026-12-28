@@ -18,7 +18,9 @@ class Time
   private_constant :NOT_GIVEN
 
   class << self
-    # Overriding case equality method so that it returns true for ActiveSupport::TimeWithZone instances
+    # Overriding case equality method so that it returns `true` for ActiveSupport::TimeWithZone instances
+    #
+    #: (top) -> bool
     def ===(other)
       super || (self == Time && other.is_a?(ActiveSupport::TimeWithZone))
     end
@@ -165,7 +167,17 @@ class Time
 
     raise ArgumentError, "argument out of range" if new_usec >= 1000000
 
-    new_sec += Rational(new_usec, 1000000) unless new_usec == 0
+    unless new_usec == 0
+      if !new_offset && utc? && new_usec > 0 && new_sec.is_a?(Integer)
+        # Time.utc builds a time several times faster from Integer seconds and
+        # separate microseconds than from Rational seconds. Both give the same
+        # time as long as the seconds have no fraction of their own, which
+        # Time.utc would drop, and the microseconds are not negative.
+        return ::Time.utc(new_year, new_month, new_day, new_hour, new_min, new_sec, new_usec)
+      end
+
+      new_sec += Rational(new_usec, 1000000)
+    end
 
     if new_offset
       ::Time.new(new_year, new_month, new_day, new_hour, new_min, new_sec, new_offset)
@@ -360,6 +372,8 @@ class Time
 
   # Layers additional behavior on Time#eql? so that ActiveSupport::TimeWithZone instances
   # can be eql? to an equivalent Time
+  #
+  #: (top) -> bool
   def eql_with_coercion(other)
     # if other is an ActiveSupport::TimeWithZone, coerce a Time instance from it so we can do eql? comparison
     other = other.comparable_time if other.respond_to?(:comparable_time)

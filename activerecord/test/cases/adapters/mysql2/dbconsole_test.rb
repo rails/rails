@@ -1,17 +1,14 @@
 # frozen_string_literal: true
 
 require "cases/helper"
-require "active_support/testing/method_call_assertions"
 
 module ActiveRecord
   module ConnectionAdapters
     class Mysql2DbConsoleTest < ActiveRecord::Mysql2TestCase
-      include ActiveSupport::Testing::MethodCallAssertions
-
       def test_mysql
         config = make_db_config(adapter: "mysql2", database: "db")
 
-        assert_find_cmd_and_exec_called_with([%w[mysql mariadb], "db"]) do
+        assert_find_cmd_and_exec_called_with([%w[mariadb mysql], "db"]) do
           Mysql2Adapter.dbconsole(config)
         end
       end
@@ -35,7 +32,7 @@ module ActiveRecord
         )
 
         args = [
-          %w[mysql mariadb],
+          %w[mariadb mysql],
           "--host=localhost",
           "--port=1234",
           "--socket=socket",
@@ -58,20 +55,19 @@ module ActiveRecord
       def test_mysql_include_password
         config = make_db_config(adapter: "mysql2", database: "db", username: "user", password: "qwerty")
 
-        assert_find_cmd_and_exec_called_with([%w[mysql mariadb], "--user=user", "--password=qwerty", "db"]) do
+        assert_find_cmd_and_exec_called_with([%w[mariadb mysql], "--user=user", "--password=qwerty", "db"]) do
           Mysql2Adapter.dbconsole(config, include_password: true)
         end
       end
 
       def test_mysql_can_use_alternative_cli
-        ActiveRecord.database_cli[:mysql] = "mycli"
-        config = make_db_config(adapter: "mysql2", database: "db", database_cli: "mycli")
+        config = make_db_config(adapter: "mysql2", database: "db")
 
-        assert_find_cmd_and_exec_called_with(["mycli", "db"]) do
-          Mysql2Adapter.dbconsole(config)
+        ActiveRecord.with(database_cli: ActiveRecord.database_cli.merge(mysql: "mycli")) do
+          assert_find_cmd_and_exec_called_with(["mycli", "db"], found: "mycli") do
+            Mysql2Adapter.dbconsole(config)
+          end
         end
-      ensure
-        ActiveRecord.database_cli[:mysql] = %w[mysql mariadb]
       end
 
       private
@@ -79,8 +75,12 @@ module ActiveRecord
           ActiveRecord::DatabaseConfigurations::HashConfig.new("test", "primary", config)
         end
 
-        def assert_find_cmd_and_exec_called_with(args, &block)
-          assert_called_with(Mysql2Adapter, :find_cmd_and_exec, args, &block)
+        def assert_find_cmd_and_exec_called_with(args, found: "mysql", &block)
+          commands, *argv = args
+
+          assert_called_with(Mysql2Adapter, :find_cmd, [commands], returns: found) do
+            assert_called_with(Mysql2Adapter, :exec, [found, *argv], &block)
+          end
         end
     end
   end
