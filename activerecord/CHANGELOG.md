@@ -1,3 +1,12 @@
+*   Add support for applying the same hash of attributes to all records when calling
+    `update([1, 2, 3], { name: "New Name" })` with an array of IDs and a single hash.
+
+    ```ruby
+    Person.update([1, 2, 3], { group: "masters" })
+    ```
+
+    *Said Kaldybaev*
+
 *   Embed a relation with `eager_load` and a `limit` in a condition without
     reading the ids of its records first.
 
