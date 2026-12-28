@@ -41,7 +41,7 @@ module ActiveRecord
       assert_equal ActiveSupport::Digest.hexdigest(developers.to_sql), $1
       assert_equal developers.count.to_s, $2
       assert_equal last_developer_timestamp.to_fs(ActiveRecord::Base.cache_timestamp_format), $3
-      assert_equal ActiveSupport::Digest.hexdigest(developers.map(&:id).join(",")), $4
+      assert_equal ActiveSupport::Digest.hexdigest(developers.map { |developer| [developer.id.to_s] }.inspect), $4
     end
 
     test "cache_key for relation with custom select and limit" do
@@ -56,7 +56,7 @@ module ActiveRecord
       assert_equal ActiveSupport::Digest.hexdigest(developers_with_select.to_sql), $1
       assert_equal developers.count.to_s, $2
       assert_equal last_developer_timestamp.to_fs(ActiveRecord::Base.cache_timestamp_format), $3
-      assert_equal ActiveSupport::Digest.hexdigest(developers.map(&:id).join(",")), $4
+      assert_equal ActiveSupport::Digest.hexdigest(developers.map { |developer| [developer.id.to_s] }.inspect), $4
     end
 
     test "cache_key for loaded relation" do
@@ -312,6 +312,41 @@ module ActiveRecord
           assert_not_equal before, page.().cache_version, name
           assert_equal page.().load.cache_version, page.().cache_version, name
         end
+      end
+    end
+
+    test "cache_version of a relation with only an offset changes when its records change" do
+      with_collection_cache_versioning do
+        relation = -> { Developer.order(:salary, :id).offset(1) }
+        updated_at = Developer.maximum(:updated_at)
+        Developer.update_all(updated_at: updated_at)
+        Developer.order(:id).each.with_index { |developer, index| developer.update_columns(salary: 100 + index) }
+
+        before = relation.().cache_version
+        relation.().first.update_columns(salary: 1, updated_at: updated_at + 1.minute)
+
+        assert_not_equal before, relation.().cache_version
+      end
+    end
+
+    test "cache_version of a page keeps the values of composite ids apart" do
+      with_collection_cache_versioning do
+        composite = Class.new(Developer) do
+          self.table_name = "developers"
+          self.primary_key = [:name, :id]
+        end
+        first, second, third = Developer.order(:id).limit(3).ids
+        Developer.update_all(updated_at: Developer.maximum(:updated_at))
+
+        versions = [
+          { second => "x,#{first},2", third => "y" },
+          { first => "x", third => "2,#{second},y" }
+        ].map do |names|
+          names.each { |id, name| Developer.where(id: id).update_all(name: name) }
+          composite.where(id: names.keys).order(:id).limit(2).cache_version
+        end
+
+        assert_not_equal(*versions)
       end
     end
 

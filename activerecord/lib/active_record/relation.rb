@@ -552,7 +552,7 @@ module ActiveRecord
 
       version = "#{size}"
       version << "-#{timestamp.utc.to_fs(model.cache_timestamp_format)}" if timestamp
-      version << "-#{ActiveSupport::Digest.hexdigest(ids.join(","))}" if ids.present?
+      version << "-#{ActiveSupport::Digest.hexdigest(ids.map { |id| Array(id).map(&:to_s) }.inspect)}" if ids.present?
       version
     end
     private :compute_cache_version
