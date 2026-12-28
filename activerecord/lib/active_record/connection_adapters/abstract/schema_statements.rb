@@ -1623,8 +1623,15 @@ module ActiveRecord
       end
 
       def distinct_relation_for_primary_key(relation) # :nodoc:
+        order_source = order_source(relation)
+
         limited =
-          if supports_window_functions? && ordered_by_joined_table?(relation)
+          if order_source == :own && removable_joins?(relation)
+            # Without the joins, there is one row per record already.
+            relation.except(:joins, :left_outer_joins, :distinct).tap do |own|
+              own.select_values = Array(relation.primary_key)
+            end
+          elsif order_source == :joined && supports_window_functions?
             distinct_by_row_number(relation)
           else
             primary_key_columns = Array(relation.primary_key).map do |column|
@@ -1803,32 +1810,73 @@ module ActiveRecord
       end
 
       private
-        # A term of an order that is only a column name, without its table.
-        UNQUALIFIED_COLUMN = /(?:\A|,)\s*["`\[]?([a-zA-Z_]\w*)["`\]]?(?=\s*(?:,|\z)|\s+(?:ASC|DESC|NULLS)\b)/i
-        private_constant :UNQUALIFIED_COLUMN
+        # A term of an order that is only a column, with or without its table.
+        ORDER_COLUMN = /
+          \A\s*
+          (?:(?:["`\[]?(?<schema>[a-z_]\w*)["`\]]?\.)?["`\[]?(?<table>[a-z_]\w*)["`\]]?\.)?
+          ["`\[]?(?<column>[a-z_]\w*)["`\]]?
+          (?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?
+          \s*\z
+        /ix
+        private_constant :ORDER_COLUMN
 
-        # Whether the order is on another table, where the rows of one record can
-        # have different values, so that DISTINCT does not merge them.
+        # Whether the order is on the relation's `:own` table alone or on a
+        # `:joined` one, where the rows of one record can have different values,
+        # so that DISTINCT does not merge them.
         #
-        # An order without a column is left to DISTINCT, as MySQL raises an error
-        # for a window ordered only by RAND() or a position like 1.
-        def ordered_by_joined_table?(relation)
-          table = relation.table
-          table_names = [table.name, *table.name.split(".")].map!(&:downcase)
-          column_names = relation.model.column_names.map(&:downcase)
-
-          relation.effective_order_values.any? do |order|
+        # It is nil for an order it cannot tell, such as an SQL expression. That is
+        # left to DISTINCT with all of its joins, as MySQL raises an error for a
+        # window ordered only by RAND() or a position like 1.
+        def order_source(relation)
+          sources = relation.effective_order_values.flat_map do |order|
             column = order
             column = column.expr while column.is_a?(Arel::Nodes::Ordering)
 
             if column.is_a?(Arel::Attributes::Attribute)
-              column.relation != table
+              column.relation == relation.table ? :own : :joined
             else
               order = visitor.compile(order) unless order.is_a?(String)
-              (relation.send(:tables_in_string, order) - table_names).any? ||
-                (order.scan(UNQUALIFIED_COLUMN).flatten.map!(&:downcase) - column_names).any?
+              order.split(",").map { |term| order_term_source(relation, term) }
             end
           end
+
+          if sources.include?(:joined)
+            :joined
+          elsif sources.all?(:own)
+            :own
+          end
+        end
+
+        def order_term_source(relation, term)
+          table_name = relation.table.name.downcase
+
+          if match = ORDER_COLUMN.match(term)
+            own =
+              if match[:schema]
+                table_name == "#{match[:schema]}.#{match[:table]}".downcase
+              elsif match[:table]
+                table_name.split(".").last == match[:table].downcase
+              else
+                relation.model.column_names.any? { |name| name.casecmp?(match[:column]) }
+              end
+
+            own ? :own : :joined
+          elsif (relation.send(:tables_in_string, term) - [table_name, *table_name.split(".")]).any?
+            :joined
+          end
+        end
+
+        # Whether the joins can only repeat the rows of the relation's own table.
+        # It is all of the joins or none: with only some left out, the database
+        # can pick a worse plan for the others.
+        def removable_joins?(relation)
+          relation.where_clause.compares_only_values?(relation.table) &&
+            # A FROM clause can repeat the records by itself.
+            relation.from_clause.empty? &&
+            relation.group_values.empty? && relation.having_clause.empty? &&
+            # These are on the tables the query was written with.
+            !relation.lock_value && relation.optimizer_hints_values.empty? &&
+            relation.send(:build_joins, []).all?(Arel::Nodes::OuterJoin)
         end
 
         # Number the joined rows in the order of the relation and put each record

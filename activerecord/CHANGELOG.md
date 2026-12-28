@@ -1,3 +1,20 @@
+*   Skip unneeded joins when `eager_load` with a `limit` reads the ids of the
+    records.
+
+    ```ruby
+    Post.eager_load(:comments).where(author_id: 1).order("posts.created_at DESC").limit(20)
+    ```
+
+    This reads the ids of the 20 posts first, and then the posts with their
+    comments. The first query joined `comments` too, although it only made the
+    database read more rows. It now reads `posts` alone.
+
+    The joins are skipped if the conditions compare columns of the model's own
+    table with values, and the order is on such columns. Conditions in SQL
+    strings and orders by SQL expressions keep them.
+
+    *Ryuta Kamizono*
+
 *   Apply a `limit` with `eager_load` to records when the order names a column
     of a `has_many` association.
 
