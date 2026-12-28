@@ -172,12 +172,16 @@ module ActiveRecord
             end
           end
 
-          # Whether a limit of the records in between picks them for each of
-          # these owners, which the chain then reaches no further than. One
-          # that reads them through links of its own picks them for the owners
-          # of those, which this chain cannot reach back to.
+          # Whether the records in between are picked for each of these owners,
+          # which the chain then reaches no further than: a limit picks them,
+          # and a `has_one` reads one of them.
           def limits_records_in_between?
-            !through_reflection.through_reflection? && through_reflection.limits_own_records?
+            # One that reads them through links of its own picks them for the
+            # owners of those, which this chain cannot reach back to.
+            return false if through_reflection.through_reflection?
+
+            through_reflection.limits_own_records? ||
+              (through_reflection.limits_per_record? && through_reflection.reads_one_record?)
           end
 
           def through_reflection
