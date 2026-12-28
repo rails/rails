@@ -1,3 +1,18 @@
+*   Support a relation with a `limit` or `offset` as a condition on MySQL and
+    MariaDB.
+
+    ```ruby
+    Post.where(id: Post.order(:created_at).limit(20))
+    ```
+
+    This raised an error, as they do not support `LIMIT` in an `IN` subquery.
+    The subquery is now nested in a derived table.
+
+    On MariaDB and MySQL 5.7, such a subquery still cannot refer to a table of
+    the outer query.
+
+    *Ryuta Kamizono*
+
 *   Embed a relation with `eager_load` and a `limit` in a condition without
     reading the ids of its records first.
 
@@ -10,9 +25,7 @@
     itself and reads `posts` alone.
 
     This applies when the subquery selects, orders by and compares with values
-    only columns of the model's own table. It also makes `eager_load` of a
-    `belongs_to` or `has_one` work there on MySQL, which raised an error for the
-    `limit` in the subquery.
+    only columns of the model's own table.
 
     *Ryuta Kamizono*
 

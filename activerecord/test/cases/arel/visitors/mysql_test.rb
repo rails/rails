@@ -24,6 +24,26 @@ module Arel
         assert_like "SELECT FROM DUAL LIMIT 18446744073709551615 OFFSET 1", sql
       end
 
+      test "nests an IN subquery with a limit in a derived table" do
+        table = Table.new(name: :users)
+        limited = table.project(table[:id]).take(1)
+
+        assert_like <<~SQL, compile(table[:id].in(limited))
+          "users"."id" IN (SELECT * FROM (SELECT "users"."id" FROM "users" LIMIT 1) AS limited_records)
+        SQL
+        assert_like <<~SQL, compile(table[:id].not_in(limited))
+          "users"."id" NOT IN (SELECT * FROM (SELECT "users"."id" FROM "users" LIMIT 1) AS limited_records)
+        SQL
+      end
+
+      test "does not nest an IN subquery without a limit" do
+        table = Table.new(name: :users)
+
+        assert_like <<~SQL, compile(table[:id].in(table.project(table[:id])))
+          "users"."id" IN (SELECT "users"."id" FROM "users")
+        SQL
+      end
+
       test "should escape LIMIT" do
         sc = Arel::Nodes::UpdateStatement.new
         sc.relation = Table.new(name: :users)

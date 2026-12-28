@@ -4,13 +4,8 @@ module ActiveRecord
   class PredicateBuilder
     class RelationHandler # :nodoc:
       def call(attribute, value)
-        limited = nil
-
         if value.eager_loading?
-          value = value.instance_eval do
-            limited = limited_relation_without_joins
-            limited || apply_join_dependency
-          end
+          value = value.instance_eval { limited_relation_without_joins || apply_join_dependency }
         end
 
         if value.select_values.empty?
@@ -26,13 +21,6 @@ module ActiveRecord
         if attribute.is_a?(ComparisonAttribute)
           query = query.clone
           query.projections = query.projections.map { |projection| comparison_projection(attribute, projection) }
-        end
-
-        if limited
-          # MySQL takes no `LIMIT` in an `IN` subquery: a table of its own
-          # carries it, and the keys are read back off that.
-          records = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(query.ast), "limited_records")
-          query = Arel::SelectManager.new(records).project(Arel.star)
         end
 
         attribute.in(query)
