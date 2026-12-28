@@ -1,3 +1,19 @@
+*   Embed a relation with `eager_load` and a `limit` in a condition without
+    reading the ids of its records first.
+
+    ```ruby
+    Post.where(id: Post.eager_load(:comments).order(:created_at).limit(20))
+    ```
+
+    Building this relation ran a query for the ids of the 20 posts, and the
+    subquery joined `comments` for nothing. The subquery now has the `limit`
+    itself and reads `posts` alone.
+
+    This applies when the subquery selects, orders by and compares with values
+    only columns of the model's own table.
+
+    *Ryuta Kamizono*
+
 *   Skip unneeded joins when `eager_load` with a `limit` reads the ids of the
     records.
 
