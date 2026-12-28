@@ -1613,6 +1613,35 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal expected, Author.preload(:ordered_categorized_posts_by_default_desc).find(author.id).ordered_categorized_posts_by_default_desc
   end
 
+  def test_preload_has_many_through_a_source_scope_with_joins_and_conditions_loads_each_record_once
+    post_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "posts"
+      self.inheritance_column = nil
+      def self.name; "Post"; end
+
+      has_many :early_comments, -> { joins(:post).where("comments.id < 9") },
+        class_name: "Comment", foreign_key: :post_id
+      has_many :left_joined_comments, -> { left_joins(:post).where("comments.id < 9") },
+        class_name: "Comment", foreign_key: :post_id
+    end
+    author_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+      def self.name; "Author"; end
+
+      has_many :posts, anonymous_class: post_class, foreign_key: :author_id
+      has_many :early_comments, through: :posts
+      has_many :left_joined_comments, through: :posts
+    end
+
+    [:early_comments, :left_joined_comments].each do |association|
+      expected = author_class.find(authors(:david).id).public_send(association).map(&:id).sort
+      assert_predicate expected, :many?
+
+      preloaded = author_class.preload(association).find(authors(:david).id)
+      assert_equal expected, preloaded.public_send(association).map(&:id).sort, association
+    end
+  end
+
   def test_preload_has_many_through_with_conditions_on_the_through_table_and_order_on_the_source_table
     author = Author.create!(name: "Preload Test")
     [categories(:technology), categories(:cooking), categories(:general)].each do |category|

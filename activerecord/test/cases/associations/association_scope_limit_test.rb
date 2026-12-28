@@ -2254,6 +2254,8 @@ class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
     has_many :comments, foreign_key: :post_id
     has_many :last_comments, -> { joins(:post).where("posts.id > 0").order(id: :desc).limit(1) },
       foreign_key: :post_id, class_name: "Comment", limits_per_record: true
+    has_many :last_positive_comments, -> { where("comments.id > 0").order(id: :desc).limit(1) },
+      foreign_key: :post_id, class_name: "Comment", limits_per_record: true
   end
 
   class JoinsAuthor < ActiveRecord::Base
@@ -2261,6 +2263,11 @@ class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
 
     has_many :posts, class_name: "AssociationScopeLimitJoinsTest::JoinsPost", foreign_key: :author_id
     has_many :post_last_comments, through: :posts, source: :last_comments
+    has_many :post_last_positive_comments, through: :posts, source: :last_positive_comments
+    has_many :post_last_early_comments, -> { where(id: ..8).order(:id) },
+      through: :posts, source: :last_positive_comments
+    has_many :post_last_comments_by_post, -> { order("posts.id") },
+      through: :posts, source: :last_positive_comments
 
     has_one :last_commented_post, -> { joins(comments: :post).order(id: :desc) },
       class_name: "AssociationScopeLimitJoinsTest::JoinsPost", foreign_key: :author_id, limits_per_record: true
@@ -2275,7 +2282,12 @@ class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
     end
 
     def test_a_source_scope_joining_the_table_in_between
-      assert_reads last_comment_ids, JoinsAuthor, :post_last_comments, preload: false
+      assert_reads last_comment_ids, JoinsAuthor, :post_last_comments
+    end
+
+    def test_a_source_scope_with_conditions
+      assert_reads last_comment_ids, JoinsAuthor, :post_last_positive_comments
+      assert_reads last_comment_ids(Comment.where(id: ..8)), JoinsAuthor, :post_last_early_comments
     end
 
     def test_a_link_scope_joining_its_own_table
@@ -2288,14 +2300,19 @@ class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
     end
   end
 
+  # The query that loads the source can't read the table that orders it here.
+  def test_preload_a_source_scope_with_conditions_ordered_by_the_table_in_between
+    assert_nothing_raised { JoinsAuthor.preload(:post_last_comments_by_post).to_a }
+  end
+
   private
-    def last_comment_ids
+    def last_comment_ids(comments = Comment.all)
       JoinsAuthor.order(:id).map do |author|
-        JoinsPost.where(author_id: author.id).filter_map { |post| Comment.where(post_id: post.id).maximum(:id) }.sort
+        JoinsPost.where(author_id: author.id).filter_map { |post| comments.where(post_id: post.id).maximum(:id) }.sort
       end
     end
 
-    def assert_reads(expected, model, name, preload: true)
+    def assert_reads(expected, model, name)
       assert_predicate expected.flatten, :many?
 
       read = -> relation { relation.order(:id).map { |record| record.public_send(name).map(&:id).sort } }
@@ -2304,7 +2321,7 @@ class AssociationScopeLimitJoinsTest < ActiveRecord::TestCase
         connection = ActiveRecord::Base.lease_connection
         connection.stub(:supports_lateral_joins?, lateral && connection.supports_lateral_joins?) do
           assert_equal expected, read.(model.all), "reader, lateral: #{lateral}"
-          assert_equal expected, read.(model.preload(name)), "preload, lateral: #{lateral}" if preload
+          assert_equal expected, read.(model.preload(name)), "preload, lateral: #{lateral}"
           assert_equal expected, read.(model.eager_load(name)), "eager_load, lateral: #{lateral}"
         end
       end
