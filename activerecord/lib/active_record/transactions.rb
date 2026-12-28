@@ -537,24 +537,13 @@ module ActiveRecord
             @previously_new_record = restore_state[:previously_new_record]
             @destroyed_by_association = nil if @destroyed && !restore_state[:destroyed]
             @destroyed = restore_state[:destroyed]
-            locking_column = self.class.locking_column if self.class.locking_enabled?
-            @attributes = restore_state[:attributes].map do |attr|
-              if attr.name == locking_column
-                # The locking column is bumped by `_update_row` itself, not the caller, and
-                # `_update_row` writes the new value into the same `@attributes` object that
-                # the snapshot is holding a reference to (because the snapshot wraps the
-                # `AttributeSet` rather than deep-duping it). After a successful save,
-                # `forget_attribute_assignments` reassigns `@attributes`, so subsequent
-                # operations see a clean attribute, but the snapshot retains the dirty one.
-                # Forcibly rebuild the locking column attribute from its (still-correct)
-                # original value so the next save uses the pristine value in the WHERE
-                # clause and doesn't raise `StaleObjectError` after a rollback.
-                next attr.with_value_from_database(attr.original_value)
-              end
+            attributes = restore_state[:attributes].map do |attr|
               value = @attributes.fetch_value(attr.name)
               attr = attr.with_value_from_user(value) if attr.value != value
               attr
             end
+            @_lock_history&.restore(attributes)
+            @attributes = attributes
             @mutations_from_database = nil
             @mutations_before_last_save = nil
             columns = self.class.primary_key_definition.columns
@@ -565,16 +554,6 @@ module ActiveRecord
               end
             end
             freeze if restore_state[:frozen?]
-          elsif self.class.locking_enabled? && !frozen?
-            # The full restore above only runs at the outermost level. On a nested
-            # savepoint rollback, reset just the locking column so that the next save
-            # doesn't raise `StaleObjectError`. A record destroyed inside the savepoint
-            # is still frozen and has no next save.
-            locking_column = self.class.locking_column
-            attr = restore_state[:attributes][locking_column]
-            if attr
-              @attributes.write_from_database(locking_column, attr.original_value)
-            end
           end
         end
       end
