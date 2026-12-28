@@ -2032,6 +2032,15 @@ class RelationTest < ActiveRecord::TestCase
     assert_true scope.references(:posts, :authors).eager_loading?
   end
 
+  def test_references_to_a_table_alias_in_a_string_join_does_not_trigger_eager_loading
+    ["c", "cs"].each do |name|
+      scope = Post.includes(:author).joins("LEFT JOIN comments #{name} ON #{name}.post_id = posts.id")
+
+      assert_false scope.references(name).eager_loading?
+      assert_true scope.references(name, :authors).eager_loading?
+    end
+  end
+
   def test_references_doesnt_trigger_eager_loading_if_reference_not_included
     scope = Post.references(:comments)
     assert_false scope.eager_loading?

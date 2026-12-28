@@ -9,6 +9,49 @@
 
     *Vikash Agarwal*
 
+*   Skip unneeded joins when `eager_load` with a `limit` reads the ids of the
+    records.
+
+    ```ruby
+    Post.eager_load(:comments).where(author_id: 1).order("posts.created_at DESC").limit(20)
+    ```
+
+    This reads the ids of the 20 posts first, and then the posts with their
+    comments. The first query joined `comments` too, although it only made the
+    database read more rows. It now reads `posts` alone.
+
+    The joins are skipped if the conditions compare columns of the model's own
+    table with values, and the order is on such columns. Conditions in SQL
+    strings and orders by SQL expressions keep them.
+
+    *Ryuta Kamizono*
+
+*   Apply a `limit` with `eager_load` to records when the order names a column
+    of a `has_many` association.
+
+    On PostgreSQL and MySQL, the limit counted each distinct pair of a record
+    and an order value, so one record could use it up:
+
+    ```ruby
+    # The first post has the three oldest comments.
+    Post.eager_load(:comments).order("comments.id").limit(3)
+    # Returned only the first post, now returns three posts
+    ```
+
+    On SQLite, the limit counted records, but could pick the wrong ones, as with
+    `order("comments.id DESC")`.
+
+    A record is now placed by the first of its joined rows, and `limit` and
+    `offset` count records.
+
+    This needs a database that supports window functions. In an SQL expression,
+    the column has to be qualified with its table: `order("ABS(comments.score)")`
+    rather than `order("ABS(score)")`. Other queries are not changed.
+
+    Fixes #44776.
+
+    *Victor Studios*, *Ryuta Kamizono*
+
 *   Keep a serialized Hash as it is in a `store_accessor`.
 
     A value read through an accessor is the stored value itself now, rather
@@ -744,9 +787,10 @@
     record it reads, as a `limit` of one or an `offset` does. A chain reaches
     no further than the records the link the owner is read by picks for it,
     be that the one record a `has_one` reads or the ones its own `limit`
-    keeps. Where the scope has none of these, or the `limit` is on the source
-    association or on a link further in, it goes on being ignored, and the
-    log says so once.
+    keeps, and its source association picks the records it reads for each
+    record in between. Where the scope has none of these, or the `limit`
+    belongs to a link or a source further in than those, it goes on being
+    ignored, and the log says so once.
 
     *Ryuta Kamizono*
 

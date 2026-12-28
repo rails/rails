@@ -12,7 +12,7 @@ if RUBY_VERSION >= "4.0"
 
     setup do
       ActiveSupport::Ractors.unshareable_proc_action = :raise
-      # mysql2 can lose a new connection when one inherited from the parent process is garbage collected later.
+      # Since Ruby 4.1, a GC in a forked process copies most of the heap shared with the parent.
       GC.disable
 
       # Copies drop the callbacks that were already compiled, which can't be shared.

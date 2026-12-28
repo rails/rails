@@ -3,9 +3,9 @@
 require "securerandom"
 
 module SecureRandom
-  BASE58_ALPHABET = ("0".."9").to_a + ("A".."Z").to_a + ("a".."z").to_a - ["0", "O", "I", "l"]
-  BASE36_ALPHABET = ("0".."9").to_a + ("a".."z").to_a
-  BASE32_ALPHABET = ("0".."9").to_a + ("A".."Z").to_a - ["I", "L", "O", "U"]
+  BASE58_ALPHABET = (("0".."9").to_a + ("A".."Z").to_a + ("a".."z").to_a - ["0", "O", "I", "l"]).each(&:freeze).freeze
+  BASE36_ALPHABET = (("0".."9").to_a + ("a".."z").to_a).each(&:freeze).freeze
+  BASE32_ALPHABET = (("0".."9").to_a + ("A".."Z").to_a - ["I", "L", "O", "U"]).each(&:freeze).freeze
 
   # SecureRandom.base58 generates a random base58 string.
   #

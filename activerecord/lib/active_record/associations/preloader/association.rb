@@ -256,11 +256,12 @@ module ActiveRecord
               # subquery picks with a `LIMIT` of its own.
               inner.limit!(1) if picks_one_record
 
+              picked = derived_table(table)
               join = Arel::Nodes::CrossJoin.new(
-                Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(inner.arel.ast), table.name)
+                Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(inner.arel.ast), picked.name)
               )
 
-              selects = [table[Arel.star]]
+              selects = [picked[Arel.star]]
               extracted = @key_columns.dup
 
               # No column of a record says which owner it came back for, so read
@@ -277,7 +278,7 @@ module ActiveRecord
                                 .joins(join)
                                 .select(*selects)
 
-              lateral = carry_over(lateral, relation)
+              lateral = carry_over(lateral, relation, picked)
               lateral.extract_columns!(extracted) unless extracted.empty?
               lateral
             end
@@ -287,7 +288,8 @@ module ActiveRecord
             def partition_by_row_number(relation)
               model = relation.model
               table = model.arel_table
-              number = table["__row_number"]
+              picked = derived_table(table)
+              number = picked["__row_number"]
               chain = owner_chain
               extracted = @key_columns.dup
 
@@ -321,8 +323,8 @@ module ActiveRecord
                 extracted.concat(names)
               end
 
-              from = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), table.name)
-              outer = Relation.create(model).from(from).select(table[Arel.star])
+              from = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(ast), picked.name)
+              outer = Relation.create(model).from(from).select(picked[Arel.star])
               offset = relation.offset_value
               # A `has_one` reads one of the records its scope orders, which the
               # numbered rows are picked by, as a `LIMIT` of one would be.
@@ -331,7 +333,7 @@ module ActiveRecord
               outer = outer.where(number.lteq(offset.to_i + limit)) if limit
 
               # The number says which rows to keep, not what the records are.
-              carry_over(outer, relation).extract_columns!(extracted << number.name)
+              carry_over(outer, relation, picked).extract_columns!(extracted << number.name)
             end
 
             def owner_keys_filter(chain, partitions)
@@ -366,9 +368,15 @@ module ActiveRecord
               end
             end
 
+            # A derived table takes an alias of its own, which carries no schema:
+            # one read under a schema is named without it in the query around.
+            def derived_table(table)
+              table.name.include?(".") ? table.alias(table.name.tr(".", "_")) : table
+            end
+
             # Settings the records are built with, rather than queried by, are
             # applied outside the SQL. `strict_loading` has three states.
-            def carry_over(outer, relation)
+            def carry_over(outer, relation, picked)
               outer.readonly! if relation.readonly_value
               outer.skip_query_cache! if relation.skip_query_cache_value
               outer.skip_preloading! if relation.skip_preloading_value
@@ -387,6 +395,7 @@ module ActiveRecord
               end
 
               orders = outer_orders(relation)
+              orders = orders.map { |order| order_on(order, picked) } unless picked.equal?(relation.model.arel_table)
               outer.order!(*orders) unless orders.empty?
               outer
             end
@@ -398,6 +407,14 @@ module ActiveRecord
               return [] unless orders.all? { |order| projected?(order, relation) }
 
               orders
+            end
+
+            # Each one names a column of the table, which the query around the
+            # subquery reads under the name the subquery goes by.
+            def order_on(order, picked)
+              return picked[order.name] unless order.is_a?(Arel::Nodes::Ordering)
+
+              order.class.new(picked[order.expr.name])
             end
 
             def projected?(order, relation)

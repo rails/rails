@@ -37,6 +37,24 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
     connection&.disconnect!
   end
 
+  if Process.respond_to?(:fork)
+    def test_discarded_connection_does_not_break_a_new_connection_in_a_forked_child
+      assert_predicate @conn, :active?
+
+      pid = fork do
+        connection = ActiveRecord::Base.lease_connection
+        connection.connect!
+        GC.start
+        # Not a query, which would reconnect and hide the lost connection.
+        exit!(connection.active?)
+      end
+      _, status = Process.waitpid2(pid)
+
+      assert_predicate status, :success?
+      assert_predicate @conn, :active?
+    end
+  end
+
   def test_connection_error
     error = assert_raises ActiveRecord::ConnectionNotEstablished do
       ActiveRecord::ConnectionAdapters::Mysql2Adapter.new(socket: File::NULL, prepared_statements: false).connect!

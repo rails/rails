@@ -119,6 +119,14 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal [taggings(:normal_comment_rating)], rating.taggings_with_no_tag
   end
 
+  def test_loading_with_scope_comparing_own_column_with_joined_table
+    expected = [categorizations(:david_welcome_general)]
+
+    assert_equal expected, authors(:david).own_post_categorizations
+    assert_equal expected, Author.preload(:own_post_categorizations).find(authors(:david).id).own_post_categorizations
+    assert_equal expected, Author.eager_load(:own_post_categorizations).find(authors(:david).id).own_post_categorizations
+  end
+
   def test_loading_with_scope_including_joins
     member = Member.first
     assert_equal members(:groucho), member
@@ -1155,6 +1163,119 @@ class EagerAssociationTest < ActiveRecord::TestCase
         order: ["UPPER(posts.title) DESC", "posts.id"], limit: 2, offset: 1
       ).to_a
     )
+  end
+
+  def test_limited_eager_with_order_on_the_own_table_does_not_number_rows
+    queries = capture_sql { Post.eager_load(:comments).order("UPPER(posts.title)", id: :desc).limit(2).load }
+
+    assert_match(/SELECT DISTINCT/, queries.first)
+    assert_no_match(/ROW_NUMBER/, queries.first)
+  end
+
+  def test_limited_eager_with_order_on_own_column_or_no_column_does_not_number_rows
+    random = current_adapter?(:Mysql2Adapter, :TrilogyAdapter) ? "RAND()" : "RANDOM()"
+
+    ["title", "TITLE DESC, tags_with_destroy_count", :title, Arel.sql(random), Arel.sql("1")].each do |order|
+      queries = capture_sql { Post.eager_load(:comments).order(order).limit(2).load }
+
+      assert_no_match(/ROW_NUMBER/, queries.first)
+    end
+  end
+
+  if ActiveRecord::Base.lease_connection.supports_window_functions?
+    def test_limited_eager_with_order_on_has_many
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+
+      ["comments.id", "comments.id DESC", "ABS(comments.id) DESC", { "comments.id": :desc }].each do |order|
+        ids = Comment.order(order.is_a?(Hash) ? { id: :desc } : order).pluck(:post_id).uniq
+
+        assert_equal ids.first(3), posts.order(order).limit(3).map(&:id)
+        assert_equal ids[1, 3], posts.order(order).limit(3).offset(1).map(&:id)
+      end
+
+      ids = Comment.order(:id).pluck(:post_id).uniq
+      assert_equal ids[2, 2], posts.distinct.order("comments.id").limit(2).offset(2).map(&:id)
+    end
+
+    def test_limited_eager_with_order_on_has_many_column_without_a_table_name
+      Comment.update_all("children_count = id")
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil })
+
+      ["children_count", "title, children_count DESC", { children_count: :desc }, Arel.sql("children_count").desc.nulls_last].each do |order|
+        ids = Comment.joins(:post).order(order).pluck(:post_id).uniq
+
+        assert_equal ids.first(3), posts.order(order).limit(3).map(&:id), order.inspect
+      end
+    end
+
+    def test_limited_eager_with_order_on_has_many_numbers_rows_however_the_table_is_named
+      posts = Post.eager_load(:comments).joins("LEFT JOIN comments c ON c.post_id = posts.id")
+      orders = [{ "comments.id": :desc }, Comment.arel_table[:id].desc.nulls_last, "ABS(comments.id)", "c.id"]
+      orders << Arel.sql("[comments].[id]") if current_adapter?(:SQLite3Adapter)
+
+      orders.each do |order|
+        queries = capture_sql { posts.order(order).limit(2).load }
+
+        assert_match(/ROW_NUMBER/, queries.first)
+      end
+    end
+
+    def test_limited_eager_with_order_on_own_table_does_not_number_rows_however_the_table_is_named
+      orders = [{ id: :desc }, "posts.id", "LOWER(posts.title)"]
+      # The case of a table name can matter on MySQL.
+      orders << "POSTS.id" unless current_adapter?(:Mysql2Adapter, :TrilogyAdapter)
+
+      orders.each do |order|
+        queries = capture_sql { Post.eager_load(:comments).order(order).limit(2).load }
+
+        assert_no_match(/ROW_NUMBER/, queries.first)
+      end
+    end
+
+    unless current_adapter?(:SQLite3Adapter)
+      def test_limited_eager_with_order_on_has_many_and_schema_qualified_table_name
+        schema = current_adapter?(:PostgreSQLAdapter) ? "public" : Post.lease_connection.current_database
+
+        post = Class.new(ActiveRecord::Base) do
+          self.table_name = "#{schema}.posts"
+          self.inheritance_column = nil
+          def self.name; "Post"; end
+          has_many :comments, foreign_key: :post_id
+        end
+
+        posts = post.eager_load(:comments).where.not(comments: { id: nil }).order("comments.id").limit(3)
+
+        assert_equal Comment.order(:id).pluck(:post_id).uniq.first(3), posts.map(&:id)
+      end
+    end
+
+    def test_limited_eager_with_order_on_has_many_loads_all_associated_records
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil }).order("comments.id").limit(3).to_a
+
+      assert_equal posts(:welcome, :thinking, :sti_comments), posts
+      posts.each { |post| assert_equal Comment.where(post_id: post.id).order(:id), post.comments }
+    end
+
+    def test_limited_eager_with_order_on_own_table_and_has_many
+      posts = Post.eager_load(:comments).where.not(comments: { id: nil }).order("posts.author_id", "comments.id DESC")
+      ids = Comment.joins(:post).order("posts.author_id", "comments.id DESC").pluck(:post_id).uniq
+
+      assert_equal ids.first(3), posts.limit(3).map(&:id)
+      assert_equal ids[2, 3], posts.limit(3).offset(2).map(&:id)
+    end
+
+    def test_limited_eager_with_order_on_has_many_and_composite_primary_key
+      orders = 3.times.map { |i| Cpk::Order.create!(id: [900 + i % 2, 9000 + i]) }
+      titles = %w[a a c a b]
+      [0, 0, 1, 1, 2].each_with_index do |order, i|
+        Cpk::Book.create!(id: [990, 9000 + i], order: orders[order], title: "limited #{titles[i]}#{i}")
+      end
+
+      relation = Cpk::Order.eager_load(:books).where("cpk_books.title LIKE 'limited%'").order("cpk_books.title")
+
+      assert_equal orders.values_at(0, 1), relation.limit(2).to_a
+      assert_equal orders.values_at(1, 2), relation.limit(2).offset(1).to_a
+    end
   end
 
   def test_limited_eager_with_numeric_in_association
@@ -2249,7 +2370,180 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal 1, books.count
   end
 
+  def test_limited_ids_query_leaves_out_unreferenced_joins
+    relation = Post.eager_load(:comments, taggings: :tag).where(author_id: 1).order(:title, :id).limit(2)
+    expected = Post.where(author_id: 1).order(:title, :id).limit(2).to_a
+
+    ids_sql, load_sql = capture_sql { assert_equal expected, relation.to_a }
+
+    assert_no_match(/JOIN|DISTINCT/, ids_sql)
+    assert_equal ["comments", "taggings", "tags"], left_joined_tables(load_sql)
+  end
+
+  def test_limited_ids_query_leaves_out_unreferenced_joins_with_distinct
+    relation = Post.eager_load(:comments, :taggings).distinct.order(:title, :id).limit(2)
+
+    ids_sql = limited_ids_sql(relation) { |posts| assert_equal Post.order(:title, :id).limit(2).to_a, posts }
+
+    assert_no_match(/JOIN|DISTINCT/, ids_sql)
+  end
+
+  def test_limited_ids_query_keeps_distinct_with_a_from_clause_that_repeats_records
+    repeated = Post.joins(:comments)
+    relation = Post.from(repeated, :posts).eager_load(:taggings).order(:id).limit(2)
+
+    ids_sql = limited_ids_sql(relation) { |posts| assert_equal repeated.distinct.order(:id).limit(2).to_a, posts }
+
+    assert_match(/DISTINCT/, ids_sql)
+    assert_equal ["taggings"], left_joined_tables(ids_sql)
+  end
+
+  def test_limited_ids_query_keeps_every_join_when_conditions_reference_one
+    relation = Post.eager_load(:comments, :taggings).where(comments: { body: "Thank you for the welcome" }).order(:id).limit(2)
+
+    ids_sql = limited_ids_sql(relation) { |posts| assert_equal [posts(:welcome)], posts }
+
+    assert_equal ["comments", "taggings"], left_joined_tables(ids_sql)
+  end
+
+  def test_limited_ids_query_keeps_every_join_when_order_references_one
+    relation = Post.eager_load(:comments, :taggings).order(Comment.arel_table[:id].desc, :id).limit(2)
+
+    assert_equal ["comments", "taggings"], left_joined_tables(limited_ids_sql(relation))
+  end
+
+  def test_limited_ids_query_keeps_every_join_when_conditions_reference_an_alias
+    first_posts = Post.arel_table.alias("first_posts_comments")
+    relation = Comment.eager_load(:post, :first_post).where(first_posts[:id].not_eq(nil)).order(:id).limit(2)
+
+    assert_equal ["posts", "posts"], left_joined_tables(limited_ids_sql(relation))
+  end
+
+  def test_limited_ids_query_keeps_every_join_with_lock
+    relation = Post.eager_load(:comments).order(:id).limit(2).lock
+
+    # PostgreSQL refuses to lock the rows of a `DISTINCT` query.
+    assert_equal ["comments"], left_joined_tables(limited_ids_sql(relation))
+  end unless current_adapter?(:PostgreSQLAdapter)
+
+  def test_limited_ids_query_keeps_every_join_with_an_inner_join
+    relation = Post.joins(:author).eager_load(:comments).order(:id).limit(2)
+
+    ids_sql = limited_ids_sql(relation)
+
+    assert_match(/INNER JOIN/, ids_sql)
+    assert_equal ["comments"], left_joined_tables(ids_sql)
+  end
+
+  def test_limited_ids_query_keeps_every_join_with_an_inner_join_of_an_association_scope
+    Author.create!(name: "Without categorizations")
+    authors = Author.eager_load(:general_categorizations).order(id: :desc)
+    expected = authors.to_a.first(1)
+
+    ids_sql = limited_ids_sql(authors.limit(1)) { |records| assert_equal expected, records }
+
+    assert_match(/INNER JOIN/, ids_sql)
+    assert_equal ["categorizations"], left_joined_tables(ids_sql)
+  end
+
+  def test_limited_ids_query_keeps_every_join_with_sql_strings
+    posts = Post.eager_load(:comments, :taggings).order(:id).limit(2)
+
+    [
+      posts.where("comments.id IS NOT NULL"),
+      posts.where("comments.id > ?", 0),
+      posts.reorder(Arel.sql("comments.id")),
+      posts.joins("INNER JOIN authors ON authors.id = posts.author_id AND comments.id IS NOT NULL"),
+    ].each do |relation|
+      assert_equal ["comments", "taggings"], left_joined_tables(limited_ids_sql(relation))
+    end
+  end
+
+  def test_limited_ids_query_leaves_out_unreferenced_joins_with_sql_strings_of_own_columns
+    ["title", "posts.title DESC", "title, posts.id DESC", Arel.sql("title").desc].each do |order|
+      relation = Post.eager_load(:comments, :taggings).order(order).limit(2)
+
+      assert_no_match(/JOIN/, limited_ids_sql(relation) { |posts| assert_equal Post.order(order).limit(2).to_a, posts })
+    end
+  end
+
+  def test_limited_ids_query_keeps_every_join_with_orders_it_cannot_tell_the_table_of
+    ["ABS(children_count)", "COALESCE(children_count, 0), title", "title, 1", "posts.title, ABS(children_count)"].each do |order|
+      relation = Post.eager_load(:comments, :taggings).order(Arel.sql(order)).limit(2)
+
+      assert_equal ["comments", "taggings"], left_joined_tables(limited_ids_sql(relation))
+    end
+  end
+
+  def test_limited_ids_query_leaves_out_unreferenced_joins_with_conditions_on_own_columns
+    posts = Post.eager_load(:comments, :taggings).order(:id).limit(2)
+
+    [
+      posts.where(author_id: 1),
+      posts.where(author_id: [1, 2]),
+      posts.where(author_id: [1, nil]),
+      posts.where(author_id: 1..2),
+      posts.where(id: 2..),
+      posts.where.not(author_id: 1),
+      posts.where.not(author_id: 1, title: "x"),
+      posts.where(author_id: 1).or(posts.where(title: nil)),
+      posts.where(Post.arel_table[:id].between(1..4)),
+      posts.where(Post.arel_table[:title].matches("%o%")),
+      posts.where(Post.arel_table[:title].lower.matches("%o%")),
+      posts.where(Post.arel_table[:id].gteq(Post.arel_table[:author_id])),
+    ].each do |relation|
+      expected = relation.except(:eager_load).to_a
+
+      assert_empty left_joined_tables(limited_ids_sql(relation) { |records| assert_equal expected, records })
+    end
+  end
+
+  def test_limited_ids_query_leaves_out_unreferenced_joins_with_composite_primary_key_conditions
+    ids = create_cpk_books_with_chapters.map(&:id)
+    books = Cpk::Book.eager_load(:chapters).where([:author_id, :id] => ids.last(4)).order(:author_id, :id).limit(2)
+
+    ids_sql = limited_ids_sql(books) { |records| assert_equal ids.last(4).first(2), records.map(&:id) }
+
+    assert_empty left_joined_tables(ids_sql)
+  end
+
+  def test_limited_ids_query_keeps_every_join_with_other_conditions_on_own_columns
+    comments = Comment.arel_table
+    ratings = Rating.where(Rating.arel_table[:comment_id].eq(comments[:id]))
+    posts = Post.eager_load(:comments, :taggings).order(:id).limit(2)
+
+    [
+      posts.where(Post.arel_table[:id].eq(comments[:post_id])),
+      posts.where(Post.arel_table[:id].lt(comments[:id])),
+      posts.where(Post.arel_table[:id].in([1, comments[:post_id]])),
+      posts.where(Post.arel_table[:id].in(Arel.sql("SELECT comments.post_id"))),
+      posts.where(author_id: 1).or(posts.where(comments: { id: 1 })),
+      posts.where(ratings.arel.exists),
+      posts.where(author_id: Author.where(name: "David").select(:id)),
+    ].each do |relation|
+      assert_equal ["comments", "taggings"], left_joined_tables(limited_ids_sql(relation))
+    end
+  end
+
+  def test_limited_ids_query_without_unreferenced_joins_applies_offset
+    ids = Post.order(:id).offset(1).limit(3).ids
+
+    assert_equal ids, Post.eager_load(:comments).order(:id).offset(1).limit(3).map(&:id)
+    assert_equal 3, Post.eager_load(:comments).order(:id).offset(1).limit(3).count
+  end
+
   private
+    def limited_ids_sql(relation)
+      records = nil
+      sql = capture_sql { records = relation.to_a }
+      yield records if block_given?
+      sql.first
+    end
+
+    def left_joined_tables(sql)
+      sql.scan(/LEFT OUTER JOIN [`"]?(\w+)/).flatten
+    end
+
     def create_cpk_books_with_chapters
       [[900, 1], [900, 2], [900, 3], [901, 1], [901, 2], [901, 3]].each_with_index.map do |id, index|
         book = Cpk::Book.create!(id: id)

@@ -27,6 +27,17 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     end
   end
 
+  class HintedAuthor < Author
+    has_many :hinted_posts,
+      -> { order(:id).limit(1).optimizer_hints("MAX_EXECUTION_TIME(5000)", "NO_INDEX_MERGE(posts)") },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
+    has_many :hinted_comments, through: :hinted_posts, source: :comments
+
+    def self.name
+      "HintedAuthor"
+    end
+  end
+
   class ThroughSourcePost < ActiveRecord::Base
     self.table_name = "posts"
     self.inheritance_column = nil
@@ -41,6 +52,28 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     has_many :late_first_comments, -> { where.not(body: "Thank you for the welcome") },
       through: :source_posts, source: :first_comments, limits_per_record: true
     has_many :plain_late_first_comments, -> { where.not(body: "Thank you for the welcome") },
+      through: :source_posts, source: :first_comments
+  end
+
+  # The option is the source association's, which picks the records it reads
+  # for each record in between, whatever reads through them.
+  class SourceLimitedPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :comments, class_name: "Comment", foreign_key: :post_id
+    has_many :first_comments, -> { order(:id).limit(1) }, class_name: "Comment",
+      foreign_key: :post_id, limits_per_record: true
+  end
+
+  class SourceLimitedAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :source_posts, foreign_key: :author_id, class_name: "SourceLimitedPost"
+    has_many :first_comments, through: :source_posts, source: :first_comments
+    has_many :asked_first_comments, through: :source_posts, source: :first_comments,
+      limits_per_record: true
+    has_many :late_first_comments, -> { where.not(body: "Thank you for the welcome") },
       through: :source_posts, source: :first_comments
   end
 
@@ -184,6 +217,58 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     assert_equal expected, author.plain_unordered_comments.map(&:id).sort
   end
 
+  # A global hint is read in a top-level `SELECT` alone, which MySQL warns
+  # about in a subquery: the one picking the records keeps the local ones.
+  def test_the_query_that_picks_the_records_leaves_a_global_hint_behind
+    sql = HintedAuthor.find(authors(:david).id).hinted_comments.to_sql
+    assert_match(/IN \(SELECT/, sql)
+    assert_no_match(/MAX_EXECUTION_TIME/, sql)
+
+    _global, local = ActiveRecord::Base.adapter_class.partition_optimizer_hints(["NO_INDEX_MERGE(posts)"])
+    if local.empty?
+      assert_no_match(/NO_INDEX_MERGE/, sql)
+    else
+      assert_match(/NO_INDEX_MERGE\(posts\)/, sql)
+    end
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  # Picking the records of each record in between takes a `LATERAL` subquery
+  # or a window function, as the joins that read them do.
+  if connection.supports_lateral_joins? || connection.supports_window_functions?
+    # The option is read off the source association, which picks the records it
+    # reads for each record in between, whatever reads through them declares.
+    def test_a_limit_on_the_source_picks_the_records_of_each_record_in_between
+      author = SourceLimitedAuthor.order(:id).detect { |it| it.source_posts.many? }
+      assert_not_nil author
+      expected = author.source_posts.flat_map { |post| post.first_comments.map(&:id) }.sort
+      assert_not_equal expected, Comment.where(post_id: author.source_posts.map(&:id)).ids.sort
+
+      assert_equal expected, author.first_comments.map(&:id).sort
+      assert_equal expected, author.asked_first_comments.map(&:id).sort
+    end
+
+    # The subquery a join reads is no top-level `SELECT` of its own either.
+    def test_the_subquery_a_join_reads_leaves_a_global_hint_behind
+      sql = HintedAuthor.eager_load(:hinted_comments).to_sql
+      assert_no_match(/MAX_EXECUTION_TIME/, sql)
+    end
+
+    # The scope of the chain is in the query that picks them, as it is in the
+    # join, so the source picks among the records the chain reads.
+    def test_a_limit_on_the_source_picks_among_the_records_the_chain_reads
+      author = SourceLimitedAuthor.order(:id).detect { |it| it.source_posts.many? }
+      expected = author.source_posts.flat_map do |post|
+        post.comments.where.not(body: "Thank you for the welcome").order(:id).limit(1).ids
+      end.sort
+
+      assert_predicate expected, :any?
+      assert_not_equal expected, author.first_comments.map(&:id).sort
+      assert_equal expected, author.late_first_comments.map(&:id).sort
+    end
+  end
+
   # `eager_load` correlates against a table already in the query, so a LATERAL
   # join is all it needs.
   if ActiveRecord::Base.lease_connection.supports_lateral_joins?
@@ -254,6 +339,27 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
         expected = author.posts.order(:id).offset(1).to_a
         assert_equal expected, author.offset_posts
       end
+    end
+
+    # A join does not keep the order a subquery of its own reads in: the rows
+    # it picks are numbered for the query around it to order by.
+    def test_eager_load_orders_by_the_numbers_of_the_rows_the_subquery_picks
+      klass = Class.new(Author) do
+        has_many :offset_posts, -> { order(:id).offset(1) }, class_name: "Post", foreign_key: :author_id,
+          limits_per_record: true
+
+        def self.name
+          "Author"
+        end
+      end
+
+      sql = klass.eager_load(:offset_posts).to_sql
+      assert_match(/ROW_NUMBER\(\) OVER \(ORDER BY/i, sql)
+      assert_match(/ORDER BY .*__row_number/i, sql)
+
+      # One row comes back for each owner where the limit is one, and the
+      # numbers are no use to the query around it.
+      assert_no_match(/__row_number/i, LimitedAuthor.eager_load(:posts_sorted_by_id_limited).to_sql)
     end
 
     # The lateral subquery has to stay joinable, for a nested eager load.
@@ -393,9 +499,20 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
       end
     end
 
-    # A limit of the source association is merged into the same scope, but it
-    # picks the records of a record in between, which loading the association
-    # leaves behind, so there is none of the owner's it picks to match.
+    # The source association picks its records for each record in between, so
+    # its subquery is correlated to the row the join around it reads, and the
+    # chain goes on being joined outside it.
+    def test_eager_load_a_limit_on_the_source_of_a_through_association
+      expected = SourceLimitedAuthor.order(:id).map { |it| it.first_comments.map(&:id).sort }
+      assert_predicate expected.flatten, :any?
+
+      authors = SourceLimitedAuthor.eager_load(:first_comments).order(:id).to_a
+      assert_equal expected, authors.map { |it| it.first_comments.map(&:id).sort }
+    end
+
+    # A limit of the source association that leaves itself out of the option is
+    # merged into the same scope, but it picks the records of a record in
+    # between, which loading the association leaves behind.
     def test_eager_load_falls_back_for_a_limit_on_the_source_of_a_through_association
       assert_falls_back ThroughSourceAuthor.eager_load(:late_first_comments),
         "the limit of AssociationScopeLimitTest::ThroughSourceAuthor#late_first_comments is on a link of its chain"
@@ -706,6 +823,20 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     # The query in between is the one that picks them, for each of the owners.
     def test_preload_a_limit_on_a_link_reads_the_records_in_between_per_owner
       queries = capture_sql { LimitedAuthor.preload(:unordered_comments).to_a }
+
+      assert_equal 1, queries.count { |sql| sql.include?("__preload_owners") }
+    end
+
+    # The query that loads the source is the one that picks them, for each of
+    # the records in between it loads them for.
+    def test_preload_a_limit_on_the_source_of_a_through_association
+      expected = SourceLimitedAuthor.order(:id).map { |it| it.first_comments.map(&:id).sort }
+      assert_predicate expected.flatten, :any?
+
+      queries = capture_sql do
+        authors = SourceLimitedAuthor.preload(:first_comments).order(:id).to_a
+        assert_equal expected, authors.map { |it| it.first_comments.map(&:id).sort }
+      end
 
       assert_equal 1, queries.count { |sql| sql.include?("__preload_owners") }
     end
@@ -1290,6 +1421,26 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
       assert_limits_per_record :eager_load, :second_latest_post
     end
 
+    # An offset without a limit still reads one record of a `has_one`. Without
+    # a `LIMIT` of one, the join can keep another of the owner's rows.
+    def test_eager_load_limits_a_has_one_scope_that_only_has_an_offset
+      sql = SingularAuthor.eager_load(:second_latest_post).to_sql
+
+      if ActiveRecord::Base.lease_connection.supports_lateral_joins?
+        assert_match(/LIMIT 1/i, sql)
+      end
+
+      SingularAuthor.order(:id).each do |author|
+        expected = Post.where(author_id: author.id).order(id: :desc).offset(1).first
+        loaded = SingularAuthor.eager_load(:second_latest_post).find(author.id)
+
+        assert_equal expected, loaded.second_latest_post
+      end
+
+      authors = SingularAuthor.order(:id)
+      assert_equal authors.pluck(:id), authors.eager_load(:second_latest_post).pluck(:id)
+    end
+
     # A `has_one` reads one of the records its scope orders, which is a limit
     # of one: the join applies it rather than taking the row it reads first.
     def test_preload_keeps_the_record_the_order_picks_for_each_owner
@@ -1353,6 +1504,25 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
         assert_equal expected, loaded.first_post_comments.map(&:id).sort, strategy.inspect
       end
       assert_equal expected, author.first_post_comments.map(&:id).sort
+    end
+
+    if connection.supports_window_functions? ||
+      connection.supports_lateral_joins? && connection.supports_values_table?
+      # The chain reaches no further than the record the link's order picks, so
+      # the query in between reads that one for each owner, as preloading the
+      # link on its own does.
+      def test_preload_reads_one_record_in_between_for_each_owner
+        expected = SingularAuthor.order(:id).map { |it| it.first_post_comments.map(&:id).sort }
+        assert_predicate expected.flatten, :any?
+
+        queries = capture_sql do
+          authors = SingularAuthor.preload(:first_post_comments).order(:id).to_a
+          assert_equal expected, authors.map { |it| it.first_post_comments.map(&:id).sort }
+        end
+
+        # One query reads them, whichever way the database picks one per owner.
+        assert_equal 1, queries.count { |sql| sql.match?(/ROW_NUMBER|__preload_owners/) }
+      end
     end
 
     # A `has_one` in between reads one of its owner's records, which the chain
@@ -1449,6 +1619,28 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
 
     def self.name
       "LinkNumberedAuthor"
+    end
+  end
+
+  # The source association picks the records it reads for each record in
+  # between, which a number for each of them picks as well.
+  class NumberedSourcePost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :first_comments, -> { order(:id).limit(1) }, class_name: "Comment",
+      foreign_key: :post_id, limits_per_record: true
+  end
+
+  class SourceNumberedAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    has_many :source_posts, foreign_key: :author_id,
+      class_name: "AssociationScopeLimitRowNumberTest::NumberedSourcePost"
+    has_many :first_comments, through: :source_posts, source: :first_comments
+
+    def self.name
+      "SourceNumberedAuthor"
     end
   end
 
@@ -1643,6 +1835,31 @@ class AssociationScopeLimitRowNumberTest < ActiveRecord::TestCase
         authors.each do |author|
           expected = LinkNumberedAuthor.find(author.id).link_comments.map(&:id).sort
           assert_equal expected, author.link_comments.map(&:id).sort, strategy.inspect
+        end
+      end
+    end
+
+    # An aggregate reads one row of many, which no number of the join's tells
+    # apart: a count does not order by them.
+    def test_count_a_join_that_numbers_the_rows_it_picks
+      expected = NumberedAuthor.all.sum { |author| author.latest_posts.size }
+      assert_predicate expected, :positive?
+
+      assert_equal expected, without_lateral_joins { NumberedAuthor.joins(:latest_posts).count }
+    end
+
+    # The source association picks its records for each record in between, so
+    # the rows are numbered for each of them rather than for the owner.
+    def test_a_limit_on_the_source_picks_the_records_of_each_record_in_between
+      [:preload, :eager_load].each do |strategy|
+        authors = without_lateral_joins do
+          SourceNumberedAuthor.public_send(strategy, :first_comments).order(:id).to_a
+        end
+        assert_predicate authors.flat_map(&:first_comments), :any?
+
+        authors.each do |author|
+          expected = SourceNumberedAuthor.find(author.id).first_comments.map(&:id).sort
+          assert_equal expected, author.first_comments.map(&:id).sort, strategy.inspect
         end
       end
     end
@@ -1846,5 +2063,183 @@ if ActiveRecord::Base.lease_connection.adapter_name == "PostgreSQL"
 
       assert_equal [["ABC"]], owners.map { |owner| owner.code_key_items.map(&:owner_code) }
     end
+  end
+end
+
+# The records a link of a chain reads are picked by a subquery, and the row
+# of the join is matched to them by the key it is read by: a composite key is
+# matched as the row its columns make.
+class AssociationScopeLimitCompositeKeyTest < ActiveRecord::TestCase
+  class Chapter < ActiveRecord::Base
+    self.table_name = "cpk_chapters"
+    self.primary_key = [:author_id, :id]
+  end
+
+  class Book < ActiveRecord::Base
+    self.table_name = "cpk_books"
+    self.primary_key = [:author_id, :id]
+
+    has_many :chapters, class_name: "AssociationScopeLimitCompositeKeyTest::Chapter",
+      foreign_key: [:author_id, :book_id]
+    has_many :first_chapter, -> { order(:id).limit(1) }, foreign_key: [:author_id, :book_id],
+      class_name: "AssociationScopeLimitCompositeKeyTest::Chapter", limits_per_record: true
+  end
+
+  class Author < ActiveRecord::Base
+    self.table_name = "cpk_authors"
+
+    has_many :first_book, -> { order(:id).limit(1) }, foreign_key: :author_id,
+      class_name: "AssociationScopeLimitCompositeKeyTest::Book", limits_per_record: true
+    has_many :first_book_chapters, through: :first_book, source: :chapters
+
+    has_one :earliest_book, -> { order(:id) }, foreign_key: :author_id,
+      class_name: "AssociationScopeLimitCompositeKeyTest::Book", limits_per_record: true
+    has_many :earliest_book_chapters, through: :earliest_book, source: :chapters
+
+    has_many :books, foreign_key: :author_id,
+      class_name: "AssociationScopeLimitCompositeKeyTest::Book"
+    has_many :first_chapters, through: :books, source: :first_chapter
+  end
+
+  setup do
+    @author = Author.create!(name: "A composite author")
+    [1, 2].each do |book|
+      Book.create!(id: [@author.id, book], title: "Book #{book}")
+      [1, 2].each do |chapter|
+        Chapter.create!(id: [@author.id, book * 10 + chapter], book_id: book, title: "Chapter #{book}.#{chapter}")
+      end
+    end
+    @first_books_chapters = [[@author.id, 11], [@author.id, 12]]
+    @first_chapter_of_each_book = [[@author.id, 11], [@author.id, 21]]
+  end
+
+  # The link's limit picks the book the chain reaches no further than, the one
+  # the composite key of the row the join reads is matched to.
+  def test_a_limit_on_a_link_read_by_a_composite_key_stops_a_chain_at_the_books_it_picks
+    assert_equal @first_books_chapters, @author.first_book_chapters.map(&:id).sort
+  end
+
+  # A `has_one` link reads one book of its owner's, matched the same way.
+  def test_a_has_one_link_read_by_a_composite_key_stops_a_chain_at_the_book_it_reads
+    assert_equal @first_books_chapters, @author.earliest_book_chapters.map(&:id).sort
+  end
+
+  connection = ActiveRecord::Base.lease_connection
+
+  # Picking the records of each record in between takes a `LATERAL` subquery
+  # or a window function, as the joins that read them do.
+  if connection.supports_lateral_joins? || connection.supports_window_functions?
+    # The limit is the source's own, which picks a chapter of every book, each
+    # matched by the composite key it is read by.
+    def test_a_limit_on_the_source_read_by_a_composite_key_picks_a_chapter_of_each_book
+      assert_equal @first_chapter_of_each_book, @author.first_chapters.map(&:id).sort
+    end
+  end
+
+  if connection.supports_window_functions? ||
+    connection.supports_lateral_joins? && connection.supports_values_table?
+    def test_preload_and_eager_load_agree_through_a_link_with_a_limit
+      assert_strategies_agree :first_book_chapters, @first_books_chapters
+    end
+
+    def test_preload_and_eager_load_agree_through_a_has_one_link
+      assert_strategies_agree :earliest_book_chapters, @first_books_chapters
+    end
+
+    def test_preload_and_eager_load_agree_through_a_source_with_a_limit
+      assert_strategies_agree :first_chapters, @first_chapter_of_each_book
+    end
+  end
+
+  private
+    # The other strategies read the records loading the association reads.
+    def assert_strategies_agree(name, expected)
+      [:preload, :eager_load].each do |strategy|
+        author = Author.public_send(strategy, name).find(@author.id)
+        assert_equal expected, author.public_send(name).map(&:id).sort, strategy.inspect
+      end
+    end
+end
+
+# A subquery stands in for the table it picks the records of, under an alias
+# that carries no schema of its own, so a qualified name loses it there.
+class AssociationScopeLimitQualifiedNameTest < ActiveRecord::TestCase
+  fixtures :authors, :author_addresses, :posts, :comments
+
+  # SQLite reads no table of a schema's of its own.
+  if current_adapter?(:PostgreSQLAdapter, :Mysql2Adapter, :TrilogyAdapter)
+    SCHEMA = if current_adapter?(:PostgreSQLAdapter)
+      "public"
+    else
+      ActiveRecord::Base.connection_db_config.database
+    end
+
+    class QualifiedComment < ActiveRecord::Base
+      self.table_name = "#{SCHEMA}.comments"
+      self.inheritance_column = nil
+    end
+
+    class QualifiedPost < ActiveRecord::Base
+      self.table_name = "#{SCHEMA}.posts"
+      self.inheritance_column = nil
+
+      has_many :comments, class_name: "AssociationScopeLimitQualifiedNameTest::QualifiedComment",
+        foreign_key: :post_id
+    end
+
+    class QualifiedAuthor < ActiveRecord::Base
+      self.table_name = "#{SCHEMA}.authors"
+
+      has_many :first_posts, -> { order(:id).limit(1) },
+        class_name: "AssociationScopeLimitQualifiedNameTest::QualifiedPost",
+        foreign_key: :author_id, limits_per_record: true
+      has_many :first_comments, through: :first_posts, source: :comments
+    end
+
+    setup do
+      @expected = QualifiedAuthor.order(:id).to_a.map do |author|
+        post = QualifiedPost.where(author_id: author.id).order(:id).first
+        post ? post.comments.ids.sort : []
+      end
+      assert_predicate @expected.flatten, :any?
+    end
+
+    connection = ActiveRecord::Base.lease_connection
+
+    # Naming the subquery after the table is what a `LATERAL` subquery and a
+    # window function do: without either, no subquery stands in for one.
+    if connection.supports_lateral_joins? || connection.supports_window_functions?
+      def test_a_qualified_name_is_left_out_of_the_name_a_subquery_goes_by
+        assert_equal @expected, read(:first_comments)
+        assert_equal @expected, read(:first_comments, :eager_load)
+      end
+    end
+
+    if connection.supports_window_functions? ||
+      connection.supports_lateral_joins? && connection.supports_values_table?
+      def test_a_preload_leaves_a_qualified_name_out_of_the_name_as_well
+        assert_equal @expected, read(:first_comments, :preload)
+      end
+    end
+
+    if connection.supports_window_functions?
+      def test_a_qualified_name_is_left_out_where_the_rows_are_numbered
+        without_lateral_joins do
+          [:preload, :eager_load].each do |strategy|
+            assert_equal @expected, read(:first_comments, strategy), strategy.inspect
+          end
+        end
+      end
+    end
+
+    private
+      def read(name, strategy = nil)
+        scope = strategy ? QualifiedAuthor.public_send(strategy, name) : QualifiedAuthor.all
+        scope.order(:id).to_a.map { |author| author.public_send(name).map(&:id).sort }
+      end
+
+      def without_lateral_joins(&block)
+        ActiveRecord::Base.lease_connection.stub(:supports_lateral_joins?, false, &block)
+      end
   end
 end

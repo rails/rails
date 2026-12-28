@@ -235,6 +235,11 @@ class Author < ActiveRecord::Base
   has_many :posted_categorizations, -> { joins(:category, :post).where("posts.title": "Welcome to the weblog") }, class_name: "Categorization"
   has_many :posted_categories, through: :posted_categorizations, source: :category
 
+  has_many :own_post_categorizations, -> {
+    joins(:post).where(Categorization.arel_table[:author_id].eq(Post.arel_table[:author_id]))
+  }, class_name: "Categorization"
+  has_many :own_post_categories, through: :own_post_categorizations, source: :category
+
   has_many :special_categories_with_conditions, -> { where(categorizations: { special: true }) }, through: :categorizations, source: :category
   has_many :nonspecial_categories_with_conditions, -> { where(categorizations: { special: false }) }, through: :categorizations, source: :category
   has_many :special_categories_by_name, -> { where(categorizations: { special: true }).order(:name) }, through: :categorizations, source: :category
@@ -408,6 +413,7 @@ end
 
 class AuthorAddress < ActiveRecord::Base
   has_one :author
+  has_many :own_post_categorizations, through: :author
 
   def self.destroyed_author_address_ids
     @destroyed_author_address_ids ||= []

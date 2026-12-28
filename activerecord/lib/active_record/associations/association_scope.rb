@@ -3,6 +3,8 @@
 module ActiveRecord
   module Associations
     class AssociationScope # :nodoc:
+      include RowNumbering
+
       def self.scope(association, routes = nil)
         INSTANCE.scope(association, routes)
       end
@@ -133,7 +135,10 @@ module ActiveRecord
           # A link reads some of its owner's records, which the join of the
           # chain cannot say: a subquery matches the ones it reads.
           chain.drop(1).each { |link| scope = match_one_record(scope, link, owner) }
-          scope = match_limited_records(scope, chain.last, owner) if chain.length > 1
+          if chain.length > 1
+            scope = match_limited_records(scope, chain.last, owner)
+            scope = match_source_records(scope, chain.first, chain[1], owner)
+          end
 
           fixed_clause = scope.where_clause - where_clause - key_clause
 
@@ -148,7 +153,7 @@ module ActiveRecord
                 # The scope of a middle association is joined in, where
                 # DISTINCT ON would pick from the joined rows.
                 raise ArgumentError, "Cannot load the association '#{chain_head.name}' through '#{reflection.name}', its scope uses distinct_on. Use preload instead."
-              elsif !item.references_values.empty? || references_other_tables?(item)
+              elsif !item.references_values.empty? || references_other_tables?(item, chain)
                 rerooted = []
                 item.joins_values = item.joins_values.filter_map do |join|
                   without_redundant_joins(reflection, item.model, chain, join, rerooted)
@@ -195,18 +200,24 @@ module ActiveRecord
           scope
         end
 
+        # The name a subquery of this one's goes by. An alias carries no schema
+        # of its own, so a table read under one is named without it here.
+        def subquery_name(outer, picked)
+          "#{outer.name.tr(".", "_")}_#{picked}"
+        end
+
         # The record the link reads, read by a query of its own: the join around
         # it stands for every record the owner has.
         def match_one_record(scope, reflection, owner)
           return scope unless reflection.limits_per_record? && reflection.reads_one_record?
 
-          key = reflection.klass.primary_key
-          return scope unless String === key
+          keys = reflection.key_columns
+          return scope if keys.empty?
 
           # The keys the record is read by are taken off the row of the join,
           # which the owner is matched by already.
           outer = reflection.aliased_table
-          table = reflection.klass.arel_table.alias("#{outer.name}_one")
+          table = reflection.klass.arel_table.alias(subquery_name(outer, "one"))
           inner = reflection.klass_join_scope(table)
           route = reflection.association_route
 
@@ -225,8 +236,9 @@ module ActiveRecord
 
           # MySQL takes no `LIMIT` in an `IN` subquery, where one row is read:
           # the key is matched to it as the one value it is.
-          inner = inner.reselect(table[key]).limit(1)
-          scope.where!(outer[key].eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
+          inner = inner.reselect(keys.map { |key| table[key] }).limit(1)
+          inner.drop_global_optimizer_hints!
+          scope.where!(reflection.key_value(outer).eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
         end
 
         # The records the chain's last link reads for the owner, read by a
@@ -234,8 +246,8 @@ module ActiveRecord
         def match_limited_records(scope, reflection, owner)
           return scope unless reflection.limits_own_records?
 
-          key = reflection.klass.primary_key
-          return scope unless String === key
+          keys = reflection.key_columns
+          return scope if keys.empty?
 
           # The owner is one record here, so the keys it is read by are values
           # the query takes rather than a row it is correlated to. Nothing
@@ -250,9 +262,88 @@ module ActiveRecord
 
           # MySQL takes no `LIMIT` in an `IN` subquery: a table of its own
           # carries it, and the keys are read back off that.
-          inner = inner.reselect(table[key])
-          picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel.ast), "#{outer.name}_limited")
-          scope.where!(outer[key].in(Arel::SelectManager.new(picked).project(Arel.star)))
+          inner = inner.reselect(keys.map { |key| table[key] })
+          inner.drop_global_optimizer_hints!
+          picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel.ast), subquery_name(outer, "limited"))
+          scope.where!(reflection.key_value(outer).in(Arel::SelectManager.new(picked).project(Arel.star)))
+        end
+
+        # The records the source association reads for each record in between,
+        # read by a query of its own: the join around it reads every one of them.
+        def match_source_records(scope, reflection, next_reflection, owner)
+          return scope unless reflection.source_limits_own_records?
+
+          klass = reflection.klass
+          columns = reflection.key_columns
+          return scope if columns.empty?
+
+          # The query is correlated to the record in between, which the join
+          # reads outside it. Its own `FROM` hides the table of the association
+          # there, so it reads it unaliased, the way its own SQL names it.
+          outer = reflection.aliased_table
+          table = klass.arel_table
+          predicate_builder = klass.predicate_builder.with(TableMetadata.new(klass, table))
+          inner = reflection.klass_join_scope(table, predicate_builder)
+
+          route = reflection.association_route
+          where_clause = inner.where_clause
+          route.destination_fixed_values.each { |column, value| inner.where!(column => value) }
+
+          # The scope of the source association and then the one of its own, as
+          # the chain merges them, and the type condition after both, as in
+          # `join_scope`, which is how the join reads them too.
+          scopes = reflection.join_scopes(table, predicate_builder, klass, owner)
+          unless scopes.empty?
+            fixed_clause = inner.where_clause - where_clause
+            scopes.inject(inner, &:merge!)
+            reflection.keep_owner_conditions(inner, Relation::WhereClause.empty, fixed_clause)
+          end
+          reflection.add_sti_type_condition(inner, klass, table) if klass.finder_needs_type_condition?
+
+          # The query reads the row outside it where a `LATERAL` subquery can
+          # be run, and numbers the rows of each record in between where one
+          # cannot, as the joins that read them pick between the two.
+          picks = klass.with_connection do |connection|
+            if connection.supports_lateral_joins?
+              :lateral
+            elsif connection.supports_window_functions? && inner.groupable_distinct?
+              :row_number
+            end
+          end
+          return scope unless picks
+
+          # The tie comes after the scopes, so that an `unscope` of their own
+          # does not take it away, as it does not in `join_scope`.
+          foreign_table = next_reflection.aliased_table
+          partitions = []
+          route.each_match do |origin_column, destination_column|
+            if picks == :lateral
+              destination = predicate_builder.predicate_attribute(table[destination_column])
+              origin = predicate_builder.predicate_attribute(foreign_table[origin_column])
+              inner.where!(destination.eq(origin))
+            else
+              partitions << table[destination_column]
+            end
+          end
+
+          inner = inner.reselect(columns.map { |column| table[column] })
+          inner.drop_global_optimizer_hints!
+          name = subquery_name(outer, "picked")
+
+          if picks == :lateral
+            # MySQL takes no `LIMIT` in an `IN` subquery: a table of its own
+            # carries it, and the keys are read back off that.
+            picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel.ast), name)
+            keys = Arel::SelectManager.new(picked).project(Arel.star)
+          else
+            # The numbers stand in for the `LIMIT`, which the rows of every
+            # record in between are read under rather than the one row's.
+            numbered = number_rows(inner, partitions, nil, "__row_number")
+            picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(numbered), name)
+            keys = Arel::SelectManager.new(picked).project(*columns.map { |column| picked[column] })
+            keys = keys.where(Arel::Nodes::And.new(number_range(picked["__row_number"], inner)))
+          end
+          scope.where!(reflection.key_value(outer).in(keys))
         end
 
         # The scope of the link's own, and the type condition after it, as in
@@ -291,10 +382,10 @@ module ActiveRecord
 
         # Its joins are needed if the where refers to other tables without
         # `references`, e.g. by `merge`.
-        def references_other_tables?(item)
+        def references_other_tables?(item, chain)
           return false if item.joins_values.empty? && item.left_outer_joins_values.empty?
 
-          item.where_clause.references_other_tables?(item.table)
+          item.where_clause.references_other_tables?(item.table, chain.map(&:aliased_table))
         end
 
         # The `joins` value without the joins the chain already makes, or `nil`

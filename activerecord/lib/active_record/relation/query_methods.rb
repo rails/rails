@@ -2054,6 +2054,16 @@ module ActiveRecord
       self
     end
 
+    # A global hint is read in a top-level `SELECT` alone, which a subquery is
+    # not: MySQL warns and leaves it be, so only the local ones go in one.
+    def drop_global_optimizer_hints! # :nodoc:
+      return self if optimizer_hints_values.empty?
+
+      _global, local = model.adapter_class.partition_optimizer_hints(optimizer_hints_values)
+      self.optimizer_hints_values = local
+      self
+    end
+
     # Reverse the existing order clause on the relation.
     #
     # ```
@@ -2715,10 +2725,15 @@ module ActiveRecord
         orders = effective_order_values
 
         # A `DISTINCT` query cannot order by a column it does not keep, and
-        # the numbers a join asks for are not ones to select.
-        orders += join_orders unless join_orders.empty? || distinct_value
+        # the numbers a join asks for are not ones to select. One row stands
+        # for many under an aggregate, which no order of a join's tells apart.
+        orders += join_orders unless join_orders.empty? || distinct_value || aggregate_select?
 
         arel.order(*orders) unless orders.empty?
+      end
+
+      def aggregate_select?
+        select_values.any? { |value| Arel::Nodes::Function === value }
       end
 
       VALID_DIRECTIONS = Set.new([:asc, :desc, :ASC, :DESC,
