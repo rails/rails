@@ -70,6 +70,17 @@ module ActiveJob
   singleton_class.attr_accessor :execution_timeout
   self.execution_timeout = nil
 
+  ##
+  # :singleton-method: immutable_arguments
+  #
+  # When true, string, array, and hash arguments are copied before `perform`
+  # so mutations inside the job do not leak into later retries. GlobalID
+  # records and other arguments are passed through unchanged. Defaults to
+  # false; new applications using `config.load_defaults 8.2` enable this
+  # automatically.
+  singleton_class.attr_accessor :immutable_arguments
+  self.immutable_arguments = false
+
   # Push many jobs onto the queue at once without running enqueue callbacks.
   # Queue adapters may communicate the enqueue status of each job by setting
   # successfully_enqueued and/or enqueue_error on the passed-in job instances.
