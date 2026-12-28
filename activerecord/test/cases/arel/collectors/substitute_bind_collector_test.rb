@@ -63,6 +63,21 @@ module Arel
         assert_equal "SELECT 2", (second << "SELECT 2").value
       end
 
+      def test_retained_binds_use_numbered_placeholders
+        collector = Collectors::SubstituteBinds.new(@conn.lease_connection)
+
+        collector << "VALUES ("
+        collector.add_bind("inline")
+        collector << ", "
+        collector.add_bind_param([1, 2]) { |index| "$#{index}" }
+        collector << ", "
+        collector.add_bind_param([3, 4]) { |index| "$#{index}" }
+        collector << ")"
+
+        assert_equal "VALUES ('inline', $1, $2)", collector.value
+        assert_equal [[1, 2], [3, 4]], collector.binds
+      end
+
       def test_supplied_collector_receives_sql_fragments
         delegate = Struct.new(:value).new([])
         def delegate.<<(sql)

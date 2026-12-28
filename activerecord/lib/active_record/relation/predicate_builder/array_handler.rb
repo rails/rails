@@ -21,7 +21,7 @@ module ActiveRecord
           case values.length
           when 0 then NullPredicate
           when 1 then predicate_builder.build(attribute, values.first)
-          else Arel::Nodes::HomogeneousIn.new(values, attribute, :in)
+          else homogeneous_in(values, attribute)
           end
 
         if nils
@@ -50,6 +50,10 @@ module ActiveRecord
         def normalized_to_nil?(attribute, value)
           !Arel.arel_node?(value) && !value.is_a?(Relation) &&
             Relation::QueryAttribute.new(attribute.name, value, attribute.type_caster).nil?
+        end
+
+        def homogeneous_in(values, attribute)
+          Arel::Nodes::HomogeneousIn.new(values, attribute, :in)
         end
 
         module NullPredicate # :nodoc:
