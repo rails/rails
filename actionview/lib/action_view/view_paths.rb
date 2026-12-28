@@ -71,6 +71,8 @@ module ActionView
       #
       # * `paths` - If a PathSet is provided, use that;
       #   otherwise, process the parameter into a PathSet.
+      #
+      #: (ActionView::PathSet | String | Pathname | Array[String | Pathname | ActionView::Resolver]) -> void
       def view_paths=(paths)
         self._view_paths = _build_view_paths(paths)
       end

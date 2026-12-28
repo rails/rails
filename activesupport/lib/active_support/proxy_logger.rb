@@ -80,6 +80,8 @@ module ActiveSupport
     # logger.level = 'error'       # => "error"
     # logger.level = :error        # => :error
     # ```
+    #
+    #: (Integer | String | Symbol) -> void
     def level=(severity)
       @level = ::Logger::Severity.coerce(severity)
     end

@@ -229,8 +229,8 @@ class DistinctOnTest < ActiveRecord::TestCase
   def test_include_with_distinct_on
     relation = Post.order(:author_id, :id).distinct_on(:author_id)
 
-    assert_not relation.include?(posts(:thinking))
-    assert relation.include?(posts(:welcome))
+    assert_false relation.include?(posts(:thinking))
+    assert_true relation.include?(posts(:welcome))
   end
 
   def test_exists_with_distinct_on

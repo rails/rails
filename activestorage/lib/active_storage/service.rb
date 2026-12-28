@@ -116,6 +116,8 @@ module ActiveStorage
     end
 
     # Return `true` if a file exists at the `key`.
+    #
+    #: (String) -> bool
     def exist?(key)
       raise NotImplementedError
     end

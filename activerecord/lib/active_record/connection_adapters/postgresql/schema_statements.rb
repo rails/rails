@@ -241,6 +241,8 @@ module ActiveRecord
         # See: https://www.postgresql.org/docs/current/static/ddl-schemas.html
         #
         # This should be not be called manually but set in database.yml.
+        #
+        #: (String?) -> void
         def schema_search_path=(schema_csv)
           return if schema_csv == @schema_search_path
           if schema_csv
@@ -271,6 +273,8 @@ module ActiveRecord
         end
 
         # Set the client message level.
+        #
+        #: (String) -> void
         def client_min_messages=(level)
           query_command("SET client_min_messages TO '#{level}'", "SCHEMA")
         end

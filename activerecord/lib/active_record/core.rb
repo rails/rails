@@ -78,6 +78,8 @@ module ActiveRecord
       #     @name="primary", @config={adapter: "sqlite3", database: "storage/production.sqlite3"}>
       # ]>
       # ```
+      #
+      #: (ActiveRecord::DatabaseConfigurations | Hash[String | Symbol, String | Hash[String | Symbol, top]]) -> void
       def self.configurations=(config)
         @@configurations = ActiveRecord::DatabaseConfigurations.new(config)
       end
@@ -409,6 +411,8 @@ module ActiveRecord
       end
 
       # Specifies columns which shouldn't be exposed while calling `#inspect`.
+      #
+      #: (Array[Symbol | String | Regexp | Proc]) -> void
       def filter_attributes=(filter_attributes)
         previous = if @filter_attributes
           self.filter_attributes

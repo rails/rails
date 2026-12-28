@@ -279,6 +279,8 @@ module ActiveRecord
           end
 
           # Set the column to use for optimistic locking. Defaults to `lock_version`.
+          #
+          #: (String | Symbol) -> void
           def locking_column=(value)
             reload_schema_from_cache
             @locking_column = value.to_s

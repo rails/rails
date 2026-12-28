@@ -282,6 +282,8 @@ module ActiveRecord
 
     # Records the association that is being destroyed and destroying this
     # record in the process.
+    #
+    #: ((ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection)?) -> void
     def destroyed_by_association=(reflection)
       @destroyed_by_association = reflection
     end

@@ -120,13 +120,13 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
   test "mirroring a directly-uploaded blob after attaching it" do
     with_service("mirror") do
       blob = directly_upload_file_blob
-      assert_not ActiveStorage::Blob.service.mirrors.second.exist?(blob.key)
+      assert_false ActiveStorage::Blob.service.mirrors.second.exist?(blob.key)
 
       perform_enqueued_jobs do
         @user.highlights.attach(blob)
       end
 
-      assert ActiveStorage::Blob.service.mirrors.second.exist?(blob.key)
+      assert_true ActiveStorage::Blob.service.mirrors.second.exist?(blob.key)
     end
   end
 

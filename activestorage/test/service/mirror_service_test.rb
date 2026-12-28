@@ -64,9 +64,9 @@ class ActiveStorage::Service::MirrorServiceTest < ActiveSupport::TestCase
   test "deleting from all services" do
     @service.delete @key
 
-    assert_not SERVICE.primary.exist?(@key)
+    assert_false SERVICE.primary.exist?(@key)
     SERVICE.mirrors.each do |mirror|
-      assert_not mirror.exist?(@key)
+      assert_false mirror.exist?(@key)
     end
   end
 

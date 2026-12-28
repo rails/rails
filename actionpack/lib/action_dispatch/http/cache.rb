@@ -231,6 +231,8 @@ module ActionDispatch
         #
         # Weak ETags are what we almost always need, so they're the default. Check out
         # #strong_etag= to provide a strong ETag validator.
+        #
+        #: (top) -> void
         def etag=(weak_validators)
           self.weak_etag = weak_validators
         end
