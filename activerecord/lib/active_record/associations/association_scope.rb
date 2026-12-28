@@ -205,8 +205,8 @@ module ActiveRecord
         def match_one_record(scope, reflection, owner)
           return scope unless reflection.limits_per_record? && reflection.reads_one_record?
 
-          key = reflection.klass.primary_key
-          return scope unless String === key
+          keys = reflection.key_columns
+          return scope if keys.empty?
 
           # The keys the record is read by are taken off the row of the join,
           # which the owner is matched by already.
@@ -230,8 +230,8 @@ module ActiveRecord
 
           # MySQL takes no `LIMIT` in an `IN` subquery, where one row is read:
           # the key is matched to it as the one value it is.
-          inner = inner.reselect(table[key]).limit(1)
-          scope.where!(outer[key].eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
+          inner = inner.reselect(keys.map { |key| table[key] }).limit(1)
+          scope.where!(reflection.key_value(outer).eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
         end
 
         # The records the chain's last link reads for the owner, read by a
@@ -239,8 +239,8 @@ module ActiveRecord
         def match_limited_records(scope, reflection, owner)
           return scope unless reflection.limits_own_records?
 
-          key = reflection.klass.primary_key
-          return scope unless String === key
+          keys = reflection.key_columns
+          return scope if keys.empty?
 
           # The owner is one record here, so the keys it is read by are values
           # the query takes rather than a row it is correlated to. Nothing
@@ -255,9 +255,9 @@ module ActiveRecord
 
           # MySQL takes no `LIMIT` in an `IN` subquery: a table of its own
           # carries it, and the keys are read back off that.
-          inner = inner.reselect(table[key])
+          inner = inner.reselect(keys.map { |key| table[key] })
           picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel.ast), "#{outer.name}_limited")
-          scope.where!(outer[key].in(Arel::SelectManager.new(picked).project(Arel.star)))
+          scope.where!(reflection.key_value(outer).in(Arel::SelectManager.new(picked).project(Arel.star)))
         end
 
         # The records the source association reads for each record in between,
@@ -266,8 +266,8 @@ module ActiveRecord
           return scope unless reflection.source_limits_own_records?
 
           klass = reflection.klass
-          key = klass.primary_key
-          return scope unless String === key
+          columns = reflection.key_columns
+          return scope if columns.empty?
 
           # The query is correlated to the record in between, which the join
           # reads outside it. Its own `FROM` hides the table of the association
@@ -318,7 +318,7 @@ module ActiveRecord
             end
           end
 
-          inner = inner.reselect(table[key])
+          inner = inner.reselect(columns.map { |column| table[column] })
           name = "#{outer.name}_picked"
 
           if picks == :lateral
@@ -331,10 +331,10 @@ module ActiveRecord
             # record in between are read under rather than the one row's.
             numbered = number_rows(inner, partitions, nil, "__row_number")
             picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(numbered), name)
-            keys = Arel::SelectManager.new(picked).project(picked[key])
+            keys = Arel::SelectManager.new(picked).project(*columns.map { |column| picked[column] })
             keys = keys.where(Arel::Nodes::And.new(number_range(picked["__row_number"], inner)))
           end
-          scope.where!(outer[key].in(keys))
+          scope.where!(reflection.key_value(outer).in(keys))
         end
 
         # The scope of the link's own, and the type condition after it, as in
