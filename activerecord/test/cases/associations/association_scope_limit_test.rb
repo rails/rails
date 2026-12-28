@@ -2164,7 +2164,7 @@ end
 # A subquery stands in for the table it picks the records of, under an alias
 # that carries no schema of its own, so a qualified name loses it there.
 class AssociationScopeLimitQualifiedNameTest < ActiveRecord::TestCase
-  fixtures :authors, :posts, :comments
+  fixtures :authors, :author_addresses, :posts, :comments
 
   # SQLite reads no table of a schema's of its own.
   if current_adapter?(:PostgreSQLAdapter, :Mysql2Adapter, :TrilogyAdapter)
