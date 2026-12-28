@@ -1005,6 +1005,21 @@ module ActiveRecord
         end
       end
 
+      def test_disconnect_closes_the_raw_connection_under_its_lock
+        @conn.lock_thread = Fiber.current
+        lock = @conn.lock
+        locked = nil
+
+        @conn.raw_connection.define_singleton_method(:close) do
+          locked = lock.mon_owned?
+          super()
+        end
+
+        @conn.disconnect!
+
+        assert locked
+      end
+
       def test_db_is_not_readonly_when_readonly_option_is_false
         conn = SQLite3Adapter.new(
           database: ":memory:",
