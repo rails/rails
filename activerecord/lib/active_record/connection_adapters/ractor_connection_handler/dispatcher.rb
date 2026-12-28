@@ -52,10 +52,13 @@ module ActiveRecord
             port = Ractor::Port.new
             Thread.new do
               Thread.current.name = "ActiveRecord Ractor dispatcher"
-              # Anything but an operation says that the caller is gone: `:stop`,
-              # or what `Ractor#monitor` sends when the Ractor terminates.
-              while (message = port.receive).is_a?(Array)
-                perform(*message)
+              loop do
+                operation, reply_port = port.receive
+                # Anything but an operation says that the caller is gone: `:stop`,
+                # or what `Ractor#monitor` sends when the Ractor terminates, which
+                # is `:exited` on Ruby 4.0 and `[ractor, :exited]` since Ruby 4.1.
+                break unless operation.is_a?(Proc)
+                perform(operation, reply_port)
               end
               port.close
               Proxy.release_abandoned_connections
