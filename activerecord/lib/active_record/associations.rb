@@ -41,6 +41,7 @@ module ActiveRecord
       autoload :AssociationScope
       autoload :DisableJoinsAssociationScope
       autoload :AliasTracker
+      autoload :AliasedJoin
       autoload :RowNumbering
 
       autoload :Deprecation
