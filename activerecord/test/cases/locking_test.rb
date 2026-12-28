@@ -1620,6 +1620,60 @@ class OptimisticLockingRollbackTest < ActiveRecord::TestCase
     assert_not Person.exists?(p.id)
   end
 
+  def test_lock_version_restored_after_rolled_back_delete
+    [
+      -> p { p.increment!(:followers_count); p.delete },
+      -> p { p.update!(first_name: "updated"); p.delete },
+      -> p { p.increment!(:followers_count); p.delete; p.destroy },
+    ].each do |change|
+      p = Person.find(@person.id)
+
+      Person.transaction do
+        change.call(p)
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal 0, p.lock_version
+      assert_not_predicate p, :destroyed?
+    end
+  end
+
+  def test_rollback_after_delete_of_frozen_record
+    p = Person.find(@person.id)
+
+    assert_nothing_raised do
+      Person.transaction do
+        p.increment!(:followers_count)
+        p.freeze
+        p.delete
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_not_predicate p, :destroyed?
+    assert_predicate p, :frozen?
+  end
+
+  def test_lock_version_restored_after_savepoint_rollback_of_delete_or_destroy
+    [:delete, :destroy].each do |method|
+      p = Person.find(@person.id)
+      lock_version = p.lock_version
+
+      Person.transaction do
+        p.update!(first_name: "outer #{method}")
+
+        Person.transaction(requires_new: true) do
+          p.update!(first_name: "savepoint #{method}")
+          p.public_send(method)
+          raise ActiveRecord::Rollback
+        end
+
+        assert_equal lock_version + 1, p.lock_version
+        assert_nothing_raised { p.update!(first_name: "after #{method}") }
+      end
+    end
+  end
+
   def test_save_in_after_rollback_callback_of_transaction
     p = Person.find(@person.id)
 

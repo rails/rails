@@ -188,6 +188,14 @@ class TransactionCallbacksTest < ActiveRecord::TestCase
     assert_equal [:rollback_on_destroy, :commit_on_update], @first.history
   end
 
+  def test_dont_call_before_commit_after_delete
+    @first.before_commit_block { |r| r.history << :before_commit }
+
+    @first.transaction { @first.delete }
+
+    assert_empty @first.history
+  end
+
   def test_only_call_after_commit_on_save_after_transaction_commits_for_saving_record
     record = TopicWithCallbacks.new(title: "New topic", written_on: Date.today)
     record.after_commit_block(:save) { |r| r.history << :after_save }
