@@ -80,6 +80,8 @@ module ActiveRecord
           end
         end
 
+        wait_for_ractor_dispatchers(pool)
+
         # Avoid racing the pool reaper while it is performing maintenance.
         pool.reaper_lock do
           wait_for_pool_maintenance(pool)
@@ -106,6 +108,15 @@ module ActiveRecord
           puts
         end
         raise "Found #{leaked_conn.size} leaked connection after #{self.class.name}##{name}"
+      end
+    end
+
+    # The connections of a caller on another Ractor are returned in the
+    # background once the caller is gone.
+    def wait_for_ractor_dispatchers(pool)
+      pool.connections.each do |conn|
+        owner = conn.owner
+        owner.join(5) if owner.is_a?(Thread) && owner.name == "ActiveRecord Ractor dispatcher"
       end
     end
 
