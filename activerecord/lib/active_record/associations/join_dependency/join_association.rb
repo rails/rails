@@ -117,6 +117,7 @@ module ActiveRecord
             # subquery in its place projects those, leaving a `select` that
             # names nothing else behind the way a join leaves it.
             scope = scope.except(:select) if partition && scope.selected_columns
+            scope.drop_global_optimizer_hints! if partition
 
             if partition == :lateral
               # The chain's links are joined to the owner's table, outside this
@@ -361,6 +362,7 @@ module ActiveRecord
             # MySQL takes no `LIMIT` in an `IN` subquery, where one row is
             # read: the key is matched to it as the one value it is.
             inner = inner.reselect(keys.map { |key| inner_table[key] }).limit(1)
+            inner.drop_global_optimizer_hints!
             scope.where!(reflection.key_value(table).eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
           end
 

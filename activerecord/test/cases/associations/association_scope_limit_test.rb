@@ -27,6 +27,17 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     end
   end
 
+  class HintedAuthor < Author
+    has_many :hinted_posts,
+      -> { order(:id).limit(1).optimizer_hints("MAX_EXECUTION_TIME(5000)", "NO_INDEX_MERGE(posts)") },
+      class_name: "Post", foreign_key: :author_id, limits_per_record: true
+    has_many :hinted_comments, through: :hinted_posts, source: :comments
+
+    def self.name
+      "HintedAuthor"
+    end
+  end
+
   class ThroughSourcePost < ActiveRecord::Base
     self.table_name = "posts"
     self.inheritance_column = nil
@@ -206,6 +217,21 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
     assert_equal expected, author.plain_unordered_comments.map(&:id).sort
   end
 
+  # A global hint is read in a top-level `SELECT` alone, which MySQL warns
+  # about in a subquery: the one picking the records keeps the local ones.
+  def test_the_query_that_picks_the_records_leaves_a_global_hint_behind
+    sql = HintedAuthor.find(authors(:david).id).hinted_comments.to_sql
+    assert_match(/IN \(SELECT/, sql)
+    assert_no_match(/MAX_EXECUTION_TIME/, sql)
+
+    _global, local = ActiveRecord::Base.adapter_class.partition_optimizer_hints(["NO_INDEX_MERGE(posts)"])
+    if local.empty?
+      assert_no_match(/NO_INDEX_MERGE/, sql)
+    else
+      assert_match(/NO_INDEX_MERGE\(posts\)/, sql)
+    end
+  end
+
   connection = ActiveRecord::Base.lease_connection
 
   # Picking the records of each record in between takes a `LATERAL` subquery
@@ -221,6 +247,12 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
 
       assert_equal expected, author.first_comments.map(&:id).sort
       assert_equal expected, author.asked_first_comments.map(&:id).sort
+    end
+
+    # The subquery a join reads is no top-level `SELECT` of its own either.
+    def test_the_subquery_a_join_reads_leaves_a_global_hint_behind
+      sql = HintedAuthor.eager_load(:hinted_comments).to_sql
+      assert_no_match(/MAX_EXECUTION_TIME/, sql)
     end
 
     # The scope of the chain is in the query that picks them, as it is in the

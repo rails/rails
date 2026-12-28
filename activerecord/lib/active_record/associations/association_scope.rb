@@ -231,6 +231,7 @@ module ActiveRecord
           # MySQL takes no `LIMIT` in an `IN` subquery, where one row is read:
           # the key is matched to it as the one value it is.
           inner = inner.reselect(keys.map { |key| table[key] }).limit(1)
+          inner.drop_global_optimizer_hints!
           scope.where!(reflection.key_value(outer).eq(Arel::Nodes::Grouping.new(inner.arel.ast)))
         end
 
@@ -256,6 +257,7 @@ module ActiveRecord
           # MySQL takes no `LIMIT` in an `IN` subquery: a table of its own
           # carries it, and the keys are read back off that.
           inner = inner.reselect(keys.map { |key| table[key] })
+          inner.drop_global_optimizer_hints!
           picked = Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(inner.arel.ast), "#{outer.name}_limited")
           scope.where!(reflection.key_value(outer).in(Arel::SelectManager.new(picked).project(Arel.star)))
         end
@@ -319,6 +321,7 @@ module ActiveRecord
           end
 
           inner = inner.reselect(columns.map { |column| table[column] })
+          inner.drop_global_optimizer_hints!
           name = "#{outer.name}_picked"
 
           if picks == :lateral
