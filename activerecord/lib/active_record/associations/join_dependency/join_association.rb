@@ -75,8 +75,12 @@ module ActiveRecord
             end
 
             # A `has_one` reads one of the records its scope orders, which the
-            # subquery picks with a `LIMIT` of its own, an `offset` and all.
-            scope.limit!(1) if partition && !scope.limit_value && reflection.reads_one_record?
+            # subquery picks with a `LIMIT` of its own, an `offset` and all. A
+            # source reads it for each record in between.
+            if partition
+              reader = in_between ? self.reflection.source_reflection : reflection
+              scope.limit!(1) if reader.reads_one_record?
+            end
 
             # A link of the chain reads one record of its owner's, which the
             # join cannot say: a query of its own matches the one it reads.
@@ -301,7 +305,9 @@ module ActiveRecord
           # owner's rows for the join to pick from. Without either the join
           # drops its `LIMIT` as before.
           def partition_join(scope, alias_tracker, applies, own:)
-            return unless scope.has_limit_or_offset? || (own && picks_one_record?(reflection, scope))
+            # The source picks a record for each record in between, not each owner.
+            reader = applies == :source ? reflection.source_reflection : reflection
+            return unless scope.has_limit_or_offset? || (own && picks_one_record?(reader, scope))
 
             # A query of ours that opted out: the limit is applied where the
             # records it picks for are loaded.

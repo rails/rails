@@ -300,6 +300,13 @@ module ActiveRecord
           end
           reflection.add_sti_type_condition(inner, klass, table) if klass.finder_needs_type_condition?
 
+          # Without an order, a `has_one` source reads whichever record the join reaches.
+          if reflection.source_reflection.reads_one_record?
+            return scope unless inner.has_limit_or_offset? || !inner.effective_order_values.empty?
+
+            inner.limit!(1)
+          end
+
           # The query reads the row outside it where a `LATERAL` subquery can
           # be run, and numbers the rows of each record in between where one
           # cannot, as the joins that read them pick between the two.
