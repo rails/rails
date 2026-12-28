@@ -2054,6 +2054,16 @@ module ActiveRecord
       self
     end
 
+    # A global hint is read in a top-level `SELECT` alone, which a subquery is
+    # not: MySQL warns and leaves it be, so only the local ones go in one.
+    def drop_global_optimizer_hints! # :nodoc:
+      return self if optimizer_hints_values.empty?
+
+      _global, local = model.adapter_class.partition_optimizer_hints(optimizer_hints_values)
+      self.optimizer_hints_values = local
+      self
+    end
+
     # Reverse the existing order clause on the relation.
     #
     # ```
