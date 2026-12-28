@@ -149,7 +149,7 @@ module ActiveSupport
           urls = Array.wrap(redis_options.delete(:url))
           urls << nil if urls.empty?
           clients = urls.map do |url|
-            RedisClient.config(url: url, protocol: 2, **redis_options)
+            RedisClient.config(url: url, protocol: 2, reconnect_attempts: 1, **redis_options)
           end
         end
 

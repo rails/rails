@@ -765,6 +765,33 @@ module ActiveSupport::Cache::RedisCacheStoreTests
       end
   end
 
+  class ReconnectTest < StoreTest
+    test "reconnects once by default when the connection is lost" do
+      @cache.write("foo", "bar")
+      kill_connection(@cache)
+
+      assert_equal "bar", @cache.read("foo")
+    end
+
+    test "does not reconnect when reconnect_attempts is 0" do
+      cache = lookup_store(reconnect_attempts: 0)
+      cache.write("foo", "bar")
+      kill_connection(cache)
+
+      assert_raises(RedisClient::ConnectionError) { cache.read("foo") }
+    end
+
+    private
+      def kill_connection(cache)
+        id = cache.redis.with { |connection| connection.call("client", "id") }
+        RedisClient.new(url: REDIS_URL).then do |client|
+          assert_equal 1, client.call("client", "kill", "id", id)
+        ensure
+          client.close
+        end
+      end
+  end
+
   class DeleteMatchedTest < StoreTest
     test "deletes keys matching glob" do
       prefix = SecureRandom.alphanumeric
