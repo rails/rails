@@ -1506,6 +1506,25 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
       assert_equal expected, author.first_post_comments.map(&:id).sort
     end
 
+    if connection.supports_window_functions? ||
+      connection.supports_lateral_joins? && connection.supports_values_table?
+      # The chain reaches no further than the record the link's order picks, so
+      # the query in between reads that one for each owner, as preloading the
+      # link on its own does.
+      def test_preload_reads_one_record_in_between_for_each_owner
+        expected = SingularAuthor.order(:id).map { |it| it.first_post_comments.map(&:id).sort }
+        assert_predicate expected.flatten, :any?
+
+        queries = capture_sql do
+          authors = SingularAuthor.preload(:first_post_comments).order(:id).to_a
+          assert_equal expected, authors.map { |it| it.first_post_comments.map(&:id).sort }
+        end
+
+        # One query reads them, whichever way the database picks one per owner.
+        assert_equal 1, queries.count { |sql| sql.match?(/ROW_NUMBER|__preload_owners/) }
+      end
+    end
+
     # A `has_one` in between reads one of its owner's records, which the chain
     # reaches no further than, whichever strategy reads it.
     def test_a_limit_through_a_record_in_between_stops_at_it
