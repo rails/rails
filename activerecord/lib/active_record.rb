@@ -205,6 +205,8 @@ module ActiveRecord
 
   # Sets an array of names of environments where destructive actions should be
   # prohibited.
+  #
+  #: (Array[String | Symbol]) -> void
   def self.protected_environments=(environments)
     @protected_environments = environments.map(&:to_s)
   end
@@ -348,6 +350,8 @@ module ActiveRecord
 
   # Set the `global_executor_concurrency`. This configuration value can only be used
   # with the global thread pool async query executor.
+  #
+  #: (Integer?) -> void
   def self.global_executor_concurrency=(global_executor_concurrency)
     if self.async_query_executor.nil? || self.async_query_executor == :multi_thread_pool
       raise ArgumentError, "`global_executor_concurrency` cannot be set when the executor is nil or set to `:multi_thread_pool`. For multiple thread pools, please set the concurrency in your database configuration."
@@ -364,6 +368,8 @@ module ActiveRecord
   singleton_class.attr_reader :permanent_connection_checkout
 
   # Defines whether `ActiveRecord::Base.connection` is allowed, deprecated, or entirely disallowed.
+  #
+  #: (true | :deprecated | :disallowed) -> void
   def self.permanent_connection_checkout=(value)
     unless [true, :deprecated, :disallowed].include?(value)
       raise ArgumentError, "permanent_connection_checkout must be one of: `true`, `:deprecated` or `:disallowed`"

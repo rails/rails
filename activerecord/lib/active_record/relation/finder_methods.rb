@@ -471,11 +471,13 @@ module ActiveRecord
       end
     end
 
-    # Returns true if the relation contains the given record or false otherwise.
+    # Returns `true` if the relation contains the given record or `false` otherwise.
     #
     # No query is performed if the relation is loaded; the given record is
     # compared to the records in memory. If the relation is unloaded, an
     # efficient existence query is performed, as in #exists?.
+    #
+    #: (top) -> bool
     def include?(record)
       # The existing implementation relies on receiving an Active Record instance as the input parameter named record.
       # Any non-Active Record object passed to this implementation is guaranteed to return `false`.

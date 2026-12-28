@@ -37,7 +37,7 @@ module ActiveStorage::Service::SharedServiceTests
         @service.upload(key, StringIO.new(data), checksum: OpenSSL::Digest::MD5.base64digest("bad data"))
       end
 
-      assert_not @service.exist?(key)
+      assert_false @service.exist?(key)
     ensure
       @service.delete key
     end
@@ -107,13 +107,13 @@ module ActiveStorage::Service::SharedServiceTests
 
 
     test "existing" do
-      assert @service.exist?(@key)
-      assert_not @service.exist?(@key + "nonsense")
+      assert_true @service.exist?(@key)
+      assert_false @service.exist?(@key + "nonsense")
     end
 
     test "deleting" do
       @service.delete @key
-      assert_not @service.exist?(@key)
+      assert_false @service.exist?(@key)
     end
 
     test "deleting nonexistent key" do
@@ -130,9 +130,9 @@ module ActiveStorage::Service::SharedServiceTests
       @service.upload("#{key}/a/b/a", StringIO.new(FIXTURE_DATA))
 
       @service.delete_prefixed("#{key}/a/a/")
-      assert_not @service.exist?("#{key}/a/a/a")
-      assert_not @service.exist?("#{key}/a/a/b")
-      assert @service.exist?("#{key}/a/b/a")
+      assert_false @service.exist?("#{key}/a/a/a")
+      assert_false @service.exist?("#{key}/a/a/b")
+      assert_true @service.exist?("#{key}/a/b/a")
     ensure
       @service.delete("#{key}/a/a/a")
       @service.delete("#{key}/a/a/b")

@@ -287,6 +287,8 @@ module ActionDispatch
       end
 
       # Convenience accessor for `flash[:alert]=`.
+      #
+      #: (String) -> void
       def alert=(message)
         self[:alert] = message
       end
@@ -299,6 +301,8 @@ module ActionDispatch
       end
 
       # Convenience accessor for `flash[:notice]=`.
+      #
+      #: (String) -> void
       def notice=(message)
         self[:notice] = message
       end

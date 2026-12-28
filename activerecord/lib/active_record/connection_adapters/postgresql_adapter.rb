@@ -886,6 +886,8 @@ module ActiveRecord
       end
 
       # Set the authorized user for this session
+      #
+      #: (String) -> void
       def session_auth=(user)
         clear_cache!
         user = user.to_s

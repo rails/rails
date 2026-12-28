@@ -21,6 +21,8 @@ module ActiveRecord
       # ```
       # config.active_record.encryption.previous = [ { key_provider: MyOldKeyProvider.new } ]
       # ```
+      #
+      #: (Array[Hash[Symbol, top]]) -> void
       def previous=(previous_schemes_properties)
         previous_schemes_properties.each do |properties|
           add_previous_scheme(**properties)

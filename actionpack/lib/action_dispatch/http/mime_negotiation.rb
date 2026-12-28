@@ -139,6 +139,8 @@ module ActionDispatch
       #           request.variant = variants
       #         end
       #     end
+      #
+      #: ((Symbol | Array[Symbol])?) -> void
       def variant=(variant)
         variant = Array(variant)
 
@@ -178,6 +180,8 @@ module ActionDispatch
       #           request.format = :iphone if request.env["HTTP_USER_AGENT"][/iPhone/]
       #         end
       #     end
+      #
+      #: (String | Symbol) -> void
       def format=(extension)
         parameters[:format] = extension.to_s
         set_header "action_dispatch.request.formats", [Mime::Type.lookup_by_extension(parameters[:format])]
@@ -198,6 +202,8 @@ module ActionDispatch
       #           request.formats = [ :iphone, :html ] if request.env["HTTP_USER_AGENT"][/iPhone/]
       #         end
       #     end
+      #
+      #: (Array[String | Symbol]) -> void
       def formats=(extensions)
         parameters[:format] = extensions.first.to_s
         set_header "action_dispatch.request.formats", extensions.collect { |extension|

@@ -47,11 +47,15 @@ module ActiveSupport
       end
 
       # Sets the silenced flag for all deprecators in this collection.
+      #
+      #: (boolish) -> void
       def silenced=(silenced)
         set_option(:silenced, silenced)
       end
 
       # Sets the debug flag for all deprecators in this collection.
+      #
+      #: (bool) -> void
       def debug=(debug)
         set_option(:debug, debug)
       end
@@ -76,6 +80,8 @@ module ActiveSupport
       # collection.
       #
       # See ActiveSupport::Deprecation#disallowed_warnings=.
+      #
+      #: (Array[String | Symbol | Regexp] | :all) -> void
       def disallowed_warnings=(disallowed_warnings)
         set_option(:disallowed_warnings, disallowed_warnings)
       end

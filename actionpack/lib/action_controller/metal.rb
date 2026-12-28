@@ -349,6 +349,8 @@ module ActionController
 
     # Assign the response and mark it as committed. No further processing will
     # occur.
+    #
+    #: (ActionDispatch::Response | Rack::Response | [Integer, Hash[String, String | Array[String]], _Each[String]]) -> void
     def response=(response)
       set_response!(response)
 
