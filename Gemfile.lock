@@ -146,8 +146,8 @@ GEM
     beaneater (1.1.4)
     bigdecimal (4.1.2)
     bindex (0.8.1)
-    bootsnap (1.24.4)
-      msgpack (~> 1.2)
+    bootsnap (1.27.1)
+      msgpack (~> 1.5)
     brakeman (8.0.4)
       racc
     builder (3.3.0)

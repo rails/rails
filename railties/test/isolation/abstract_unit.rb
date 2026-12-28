@@ -466,10 +466,14 @@ module TestHelpers
 
       else
         ENV["BOOTSNAP_CACHE_DIR"] = bootsnap_cache_path
+        ENV["BOOTSNAP_APP_ROOT"] = File.dirname(tmp_path)
+        ENV["BOOTSNAP_CONFIG"] = app_path("config/bootsnap.rb")
         begin
           output = `cd #{app_path}; #{command}`
         ensure
           ENV.delete("BOOTSNAP_CACHE_DIR")
+          ENV.delete("BOOTSNAP_APP_ROOT")
+          ENV.delete("BOOTSNAP_CONFIG")
         end
       end
 
