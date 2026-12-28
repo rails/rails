@@ -521,7 +521,10 @@ module ActiveRecord
         # one query cannot pick for them and for the records in between as well.
         return false if limits_own_records?
 
-        source_reflection.limits_own_records?
+        # A `has_one` reads one of them, which the order of its scope picks
+        # as a `limit` of one would.
+        source_reflection.limits_own_records? ||
+          (source_reflection.limits_per_record? && source_reflection.reads_one_record?)
       end
 
       def strict_loading_violation_message(owner)

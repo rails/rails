@@ -1350,6 +1350,19 @@ end
 class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
   fixtures :authors, :author_addresses, :posts, :comments
 
+  class SingularPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_one :first_comment, -> { order(:id) }, class_name: "Comment", foreign_key: :post_id,
+      limits_per_record: true
+    has_one :second_comment, -> { order(:id).offset(1) }, class_name: "Comment",
+      foreign_key: :post_id, limits_per_record: true
+    has_one :limited_comment, -> { order(:id).limit(2) }, class_name: "Comment",
+      foreign_key: :post_id, limits_per_record: true
+    has_one :any_comment, class_name: "Comment", foreign_key: :post_id, limits_per_record: true
+  end
+
   class SingularAuthor < ActiveRecord::Base
     self.table_name = "authors"
 
@@ -1369,6 +1382,12 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
     has_one :latest_comment, -> { order(id: :desc).limit(1) }, through: :first_post,
       source: :comments, limits_per_record: true
     has_many :first_post_comments, through: :first_post, source: :comments
+    has_many :singular_posts, class_name: "AssociationScopeLimitSingularTest::SingularPost",
+      foreign_key: :author_id
+    has_many :post_first_comments, through: :singular_posts, source: :first_comment
+    has_many :post_second_comments, through: :singular_posts, source: :second_comment
+    has_many :post_limited_comments, through: :singular_posts, source: :limited_comment
+    has_many :post_any_comments, through: :singular_posts, source: :any_comment
     belongs_to :ordered_address, -> { order(:id) }, class_name: "AuthorAddress",
       foreign_key: :author_address_id
 
@@ -1523,6 +1542,58 @@ class AssociationScopeLimitSingularTest < ActiveRecord::TestCase
         # One query reads them, whichever way the database picks one per owner.
         assert_equal 1, queries.count { |sql| sql.match?(/ROW_NUMBER|__preload_owners/) }
       end
+    end
+
+    def test_a_has_one_source_reads_one_record_of_each_record_in_between
+      author = SingularAuthor.order(:id).detect { |it| it.singular_posts.many? }
+      assert_not_nil author
+      expected = author.singular_posts.filter_map { |post| post.first_comment&.id }.sort
+      assert_not_equal expected, Comment.where(post_id: author.singular_posts.map(&:id)).ids.sort
+
+      assert_equal expected, author.post_first_comments.map(&:id).sort
+      [:preload, :eager_load].each do |strategy|
+        loaded = SingularAuthor.public_send(strategy, :post_first_comments).find(author.id)
+        assert_equal expected, loaded.post_first_comments.map(&:id).sort, strategy.inspect
+      end
+    end
+
+    def test_a_has_one_source_reads_the_record_its_offset_leaves
+      author = SingularAuthor.order(:id).detect { |it| it.singular_posts.many? }
+      expected = author.singular_posts.filter_map { |post| post.second_comment&.id }.sort
+      assert_predicate expected, :any?
+
+      assert_equal expected, author.post_second_comments.map(&:id).sort
+      [:preload, :eager_load].each do |strategy|
+        loaded = SingularAuthor.public_send(strategy, :post_second_comments).find(author.id)
+        assert_equal expected, loaded.post_second_comments.map(&:id).sort, strategy.inspect
+      end
+    end
+
+    def test_a_has_one_source_reads_one_record_whatever_its_limit
+      author = SingularAuthor.order(:id).detect { |it| it.singular_posts.many? }
+      expected = author.singular_posts.filter_map { |post| post.limited_comment&.id }.sort
+      assert_predicate expected, :any?
+
+      assert_equal expected, author.post_limited_comments.map(&:id).sort
+      [:preload, :eager_load].each do |strategy|
+        loaded = SingularAuthor.public_send(strategy, :post_limited_comments).find(author.id)
+        assert_equal expected, loaded.post_limited_comments.map(&:id).sort, strategy.inspect
+      end
+    end
+
+    def test_preload_reads_one_record_of_a_has_one_source_for_each_record_in_between
+      queries = capture_sql { SingularAuthor.preload(:post_first_comments).order(:id).to_a }
+
+      assert_equal 1, queries.count { |sql| sql.match?(/ROW_NUMBER|__preload_owners/) }
+    end
+
+    # Without an order it reads whichever record the join reaches, so there is
+    # none for a query of its own to pick.
+    def test_a_has_one_source_without_an_order_picks_no_record
+      author = SingularAuthor.order(:id).first
+
+      assert_no_match(/_picked|ROW_NUMBER|LATERAL/, author.post_any_comments.to_sql)
+      assert_no_match(/ROW_NUMBER|LATERAL/, SingularAuthor.eager_load(:post_any_comments).to_sql)
     end
 
     # A `has_one` in between reads one of its owner's records, which the chain
