@@ -1,3 +1,11 @@
+*   Add `ActiveModel::Errors#slice` and `#except` to filter errors by attribute.
+
+    ```ruby
+    user.errors.slice(:email, :name)
+    user.errors.except(:base, :admin)
+    ```
+
+    *Said Kaldybaev*
 *   `ActiveModel::Type::ImmutableString` is now a subclass of
     `ActiveModel::Type::String`, rather than its superclass.
 
