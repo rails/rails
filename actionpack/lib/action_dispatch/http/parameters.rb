@@ -26,7 +26,7 @@ module ActionDispatch
       included do
         class << self
           # Returns the parameter parsers.
-          attr_reader :parameter_parsers
+          attr_reader :parameter_parsers #: Hash[Symbol, ^(String) -> Hash[String | Symbol, top]]
         end
 
         @parameter_parsers = DEFAULT_PARSERS.dup

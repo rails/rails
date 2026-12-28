@@ -285,7 +285,7 @@ module ActiveRecord
           end
 
           # The version column used for optimistic locking. Defaults to `lock_version`.
-          attr_reader :locking_column
+          attr_reader :locking_column #: String
 
           # Reset the column used for optimistic locking back to the `lock_version` default.
           #

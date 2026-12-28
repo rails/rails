@@ -12,7 +12,7 @@ module ActionController
 
       # Returns a renderer instance (inherited from ActionController::Renderer) for
       # the controller.
-      attr_reader :renderer
+      attr_reader :renderer #: ActionController::Renderer
 
       def setup_renderer! # :nodoc:
         @renderer = Renderer.for(self)
