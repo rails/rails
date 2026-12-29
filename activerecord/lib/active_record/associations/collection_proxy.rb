@@ -781,7 +781,10 @@ module ActiveRecord
           Base.strict_loading_violation!(owner: proxy_association.owner.class, reflection: proxy_association.reflection)
         end
 
-        null_scope? ? records.pluck(*column_names) : super
+        return super unless null_scope?
+
+        # Loading an empty collection would hide rows inserted after the save.
+        (@association.target.empty? ? @association.records_in_memory : records).pluck(*column_names)
       end
 
       ##

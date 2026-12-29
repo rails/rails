@@ -1434,7 +1434,10 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
   end
 
   def test_has_many_through_reads_records_inserted_after_an_empty_read_on_new_owner
-    [-> { _1.people.empty? }, -> { _1.people.include?(people(:michael)) }, -> { _1.person_ids }].each do |read|
+    reads = [-> { _1.people.empty? }, -> { _1.people.include?(people(:michael)) }, -> { _1.person_ids }]
+    reads << -> { _1.people.pluck(:first_name) } << -> { _1.people.ids }
+
+    reads.each do |read|
       post = Post.new(title: "t", body: "b")
       read.call(post)
       post.save!
@@ -1484,6 +1487,14 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
 
       assert_equal [built], post.reload.categories, "read #{read} build"
     end
+
+    post = post_class.new(title: "t", body: "b")
+    built = post.categories.build(name: "Built")
+    assert_equal ["Built"], post.categories.pluck(:name)
+    built.save!
+    post.save!
+
+    assert_equal [built], post.reload.categories
   end
 
   def test_has_many_through_does_not_read_source_records_of_cleared_foreign_keys
