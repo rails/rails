@@ -43,7 +43,8 @@ module ApplicationTests
     def test_default_transformer_with_gem_no_warning
       File.open("#{app_path}/Gemfile", "a") do |f|
         f.puts <<~GEMFILE
-          gem "image_processing", "~> 1.2"
+          gem "image_processing", "~> 2.0"
+          gem "ruby-vips", "~> 2.3"
         GEMFILE
       end
 
