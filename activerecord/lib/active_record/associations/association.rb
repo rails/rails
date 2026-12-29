@@ -134,15 +134,15 @@ module ActiveRecord
       end
 
       # Set the inverse association, if possible
-      def set_inverse_instance(record)
-        if inverse = inverse_association_for(record)
+      def set_inverse_instance(record, loading: false)
+        if inverse = inverse_association_for(record, loading: loading)
           inverse.inversed_from(owner)
         end
         record
       end
 
       def set_inverse_instance_from_queries(record)
-        if inverse = inverse_association_for(record)
+        if inverse = inverse_association_for(record, loading: true)
           inverse.inversed_from_queries(owner)
         end
         record
@@ -286,7 +286,7 @@ module ActiveRecord
             end
 
             sc.execute(->(name) { owner.read_attr(name) }, c, async: async) do |record|
-              set_inverse_instance(record)
+              set_inverse_instance(record, loading: true)
               set_strict_loading(record)
             end
           end
@@ -356,9 +356,14 @@ module ActiveRecord
           end
         end
 
-        def inverse_association_for(record)
+        def inverse_association_for(record, loading: false)
           if invertible_for?(record)
-            record.association(inverse_reflection_for(record).name)
+            inverse = inverse_reflection_for(record)
+            # Looking up a parent by foreign key must not add an unsaved child
+            # to its collection, where a later save could persist it.
+            return if loading && owner.new_record? && inverse.collection?
+
+            record.association(inverse.name)
           end
         end
 
