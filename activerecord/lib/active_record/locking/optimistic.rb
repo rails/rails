@@ -141,9 +141,6 @@ module ActiveRecord
         end
 
         def _touch_row(attribute_names, time)
-          if locking_enabled? && !_skip_locking_column_on_touch?
-            @_touch_attr_names << self.class.locking_column
-          end
           super
         ensure
           @_lock_version_preserved_in = nil
