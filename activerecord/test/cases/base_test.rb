@@ -112,6 +112,11 @@ class BasicsTest < ActiveRecord::TestCase
     :minimalistics, "warehouse-things", :authors, :author_addresses, :categorizations, :categories,
     :posts, :cpk_books
 
+  def test_internal_record_state_classes_do_not_shadow_application_constants
+    assert_not Post.const_defined?(:Deletion)
+    assert_not Post.const_defined?(:LockHistory)
+  end
+
   def test_generated_association_methods_module_name
     mod = Post.send(:generated_association_methods)
     assert_equal "Post::GeneratedAssociationMethods", mod.inspect

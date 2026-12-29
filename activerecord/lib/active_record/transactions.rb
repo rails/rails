@@ -412,41 +412,6 @@ module ActiveRecord
       self.class.transaction(**options, &block)
     end
 
-    # Added to the transaction instead of the record, which would also run its
-    # callbacks.
-    class Deletion # :nodoc:
-      STATE = %i[@attributes @mutations_from_database @previously_new_record @destroyed].freeze
-
-      def initialize(record, transaction)
-        @record = record
-        @transaction_state = transaction.state
-        @record_state = STATE.index_with { |name| record.instance_variable_get(name) }
-      end
-
-      def restore
-        return unless @record.destroyed? && @transaction_state.rolledback?
-
-        attributes = @record_state[:@attributes]
-        @record.instance_variable_get(:@_lock_history)&.restore(attributes) unless attributes.frozen?
-        @record_state.each { |name, value| @record.instance_variable_set(name, value) }
-        @record.destroyed_by_association = nil
-        @record.instance_variable_set(:@_trigger_destroy_callback, false)
-      end
-
-      def before_committed!; end
-
-      def committed!(**); end
-
-      def rolledback!(**)
-        # The record may have been deleted again by a callback of another record.
-        restore if @record.instance_variable_get(:@_deletion).equal?(self)
-      end
-
-      def trigger_transactional_callbacks?
-        false
-      end
-    end
-
     def destroy # :nodoc:
       with_transaction_returning_status { super }
     end
@@ -553,7 +518,7 @@ module ActiveRecord
           transaction = connection.current_transaction
           if transaction.open?
             # The transaction only has a weak reference to it.
-            @_deletion = Deletion.new(self, transaction)
+            @_deletion = Deletion.new(self, transaction.state)
             transaction.add_record(@_deletion, false)
           end
         end
@@ -662,5 +627,40 @@ module ActiveRecord
       def implicit_persistence_transaction(connection, &block)
         connection.transaction(&block)
       end
+  end
+
+  # Added to the transaction instead of the record, which would also run its
+  # callbacks.
+  class Deletion # :nodoc:
+    STATE = %i[@attributes @mutations_from_database @previously_new_record @destroyed].freeze
+
+    def initialize(record, transaction_state)
+      @record = record
+      @transaction_state = transaction_state
+      @record_state = STATE.index_with { |name| record.instance_variable_get(name) }
+    end
+
+    def restore
+      return unless @record.destroyed? && @transaction_state.rolledback?
+
+      attributes = @record_state[:@attributes]
+      @record.instance_variable_get(:@_lock_history)&.restore(attributes) unless attributes.frozen?
+      @record_state.each { |name, value| @record.instance_variable_set(name, value) }
+      @record.destroyed_by_association = nil
+      @record.instance_variable_set(:@_trigger_destroy_callback, false)
+    end
+
+    def before_committed!; end
+
+    def committed!(**); end
+
+    def rolledback!(**)
+      # The record may have been deleted again by a callback of another record.
+      restore if @record.instance_variable_get(:@_deletion).equal?(self)
+    end
+
+    def trigger_transactional_callbacks?
+      false
+    end
   end
 end
