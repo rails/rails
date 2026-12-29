@@ -19,7 +19,7 @@ class ActionText::ModelTest < ActiveSupport::TestCase
     ActionText::Content.with_renderer MessagesController.renderer do
       rendered = view_context.render(message.content, role: "admin")
       assert_includes rendered, "Alice (admin)"
-      assert_predicate rendered, :html_safe?
+      assert_true rendered.html_safe?
     end
   end
 

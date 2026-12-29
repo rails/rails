@@ -575,7 +575,7 @@ module RenderTestCases
     rendered = @view.render(inline: "[<%= render partial: 'test/partial_with_partial', collection: [1, 2] %>]")
 
     assert_equal "[#{single}#{single}]", rendered
-    assert_predicate rendered, :html_safe?
+    assert_true rendered.html_safe?
   end
 
   def test_render_partial_collection_with_a_renderer_that_builds_the_collection_itself

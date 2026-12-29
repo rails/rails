@@ -748,7 +748,7 @@ class FormHelperTest < ActionView::TestCase
   end
 
   def test_checkbox_is_html_safe
-    assert_predicate checkbox("post", "secret"), :html_safe?
+    assert_true checkbox("post", "secret").html_safe?
   end
 
   def test_checkbox_checked_if_object_value_is_same_that_check_value
@@ -929,7 +929,7 @@ class FormHelperTest < ActionView::TestCase
   end
 
   def test_checkbox_with_nil_unchecked_value_is_html_safe
-    assert_predicate checkbox("post", "secret", {}, "on", nil), :html_safe?
+    assert_true checkbox("post", "secret", {}, "on", nil).html_safe?
   end
 
   def test_checkbox_with_multiple_behavior
@@ -1958,7 +1958,7 @@ class FormHelperTest < ActionView::TestCase
       text = label_text(:post, :body_html)
 
       assert_equal %{Write entire text <a href="/">here</a>}, text
-      assert_not_predicate text, :html_safe?
+      assert_false text.html_safe?
     end
   end
 
