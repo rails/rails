@@ -197,6 +197,8 @@ module ActiveSupport
       # underscore 'McDonald' # => 'mcdonald'
       # camelize 'mcdonald'   # => 'McDonald'
       # ```
+      #
+      #: (String) -> void
       def acronym(word)
         @acronyms[word.downcase] = word
         define_acronym_regex_patterns

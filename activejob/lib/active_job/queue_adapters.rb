@@ -131,6 +131,8 @@ module ActiveJob
       # ActiveJob::QueueAdapters.lookup(:async)
       # # => ActiveJob::QueueAdapters::AsyncAdapter
       # ```
+      #
+      #: (Symbol | String) -> Class
       def lookup(name)
         const_get(name.to_s.camelize << ADAPTER)
       end

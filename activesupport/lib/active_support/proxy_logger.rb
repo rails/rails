@@ -219,6 +219,7 @@ module ActiveSupport
     # My message.
     # ```
     #
+    #: (String) -> Integer?
     def <<(msg)
       if @logger
         @logger << msg

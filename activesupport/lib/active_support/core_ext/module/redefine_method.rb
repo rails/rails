@@ -5,6 +5,8 @@ class Module
   # this module itself.
   # Suppresses the Ruby method redefinition warning. Prefer
   # #redefine_method where possible.
+  #
+  #: (Symbol | String) -> void
   def silence_redefinition_of_method(method)
     if method_defined?(method, false) || private_method_defined?(method, false)
       # This suppresses the "method redefined" warning; the self-alias

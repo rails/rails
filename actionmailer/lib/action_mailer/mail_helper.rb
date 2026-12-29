@@ -22,6 +22,8 @@ module ActionMailer
     # block_format text
     # # => "  This is the paragraph.\n\n  * item1\n  * item2\n"
     # ```
+    #
+    #: (String) -> String
     def block_format(text)
       formatted = text.split(/\n\r?\n/).collect { |paragraph|
         format_paragraph(paragraph)

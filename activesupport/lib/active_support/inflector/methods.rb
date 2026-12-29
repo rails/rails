@@ -109,6 +109,8 @@ module ActiveSupport
     # ```
     # camelize(underscore('SSLError'))  # => "SslError"
     # ```
+    #
+    #: (String | Symbol) -> String
     def underscore(camel_cased_word)
       return camel_cased_word.to_s.dup unless /[A-Z-]|::/.match?(camel_cased_word)
       word = camel_cased_word.to_s.gsub("::", "/")
@@ -182,6 +184,8 @@ module ActiveSupport
     # upcase_first('w')                 # => "W"
     # upcase_first('')                  # => ""
     # ```
+    #
+    #: (String) -> String
     def upcase_first(string)
       string.length > 0 ? string[0].upcase.concat(string[1..-1]) : +""
     end
@@ -193,6 +197,8 @@ module ActiveSupport
     # downcase_first('I')                          # => "i"
     # downcase_first('')                           # => ""
     # ```
+    #
+    #: (String) -> String
     def downcase_first(string)
       string.length > 0 ? string[0].downcase.concat(string[1..-1]) : +""
     end
@@ -226,6 +232,8 @@ module ActiveSupport
     # tableize('ham_and_egg')     # => "ham_and_eggs"
     # tableize('fancyCategory')   # => "fancy_categories"
     # ```
+    #
+    #: (String) -> String
     def tableize(class_name)
       pluralize(underscore(class_name))
     end
@@ -244,6 +252,8 @@ module ActiveSupport
     # ```
     # classify('calculus')     # => "Calculu"
     # ```
+    #
+    #: (String | Symbol) -> String
     def classify(table_name)
       # strip out any leading schema name
       camelize(singularize(table_name.to_s.sub(/.*\./, "")))
@@ -254,6 +264,8 @@ module ActiveSupport
     # ```
     # dasherize('puni_puni') # => "puni-puni"
     # ```
+    #
+    #: (String) -> String
     def dasherize(underscored_word)
       underscored_word.tr("_", "-")
     end
@@ -268,6 +280,8 @@ module ActiveSupport
     # ```
     #
     # See also #deconstantize.
+    #
+    #: (String) -> String
     def demodulize(path)
       path = path.to_s
       if i = path.rindex("::")
@@ -288,6 +302,8 @@ module ActiveSupport
     # ```
     #
     # See also #demodulize.
+    #
+    #: (String) -> String
     def deconstantize(path)
       path.to_s[0, path.rindex("::") || 0] # implementation based on the one in facets' Module#spacename
     end
@@ -327,6 +343,8 @@ module ActiveSupport
     #
     # NameError is raised when the name is not in CamelCase or the constant is
     # unknown.
+    #
+    #: (String) -> top
     def constantize(camel_cased_word)
       Object.const_get(camel_cased_word)
     end
@@ -359,6 +377,8 @@ module ActiveSupport
     # safe_constantize('UnknownModule')            # => nil
     # safe_constantize('UnknownModule::Foo::Bar')  # => nil
     # ```
+    #
+    #: (String) -> top
     def safe_constantize(camel_cased_word)
       constantize(camel_cased_word)
     rescue NameError => e
@@ -381,6 +401,8 @@ module ActiveSupport
     # ordinal(-11)   # => "th"
     # ordinal(-1021) # => "st"
     # ```
+    #
+    #: (Integer | String) -> String
     def ordinal(number)
       I18n.translate("number.nth.ordinals", number: number)
     end
@@ -396,6 +418,8 @@ module ActiveSupport
     # ordinalize(-11)   # => "-11th"
     # ordinalize(-1021) # => "-1021st"
     # ```
+    #
+    #: (Integer | String) -> String
     def ordinalize(number)
       I18n.translate("number.nth.ordinalized", number: number)
     end

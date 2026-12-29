@@ -393,6 +393,8 @@ module ActionDispatch
       # Invokes Journey::Router::Utils.normalize_path, then ensures that /(:locale)
       # becomes (/:locale). Except for root cases, where the former is the correct
       # one.
+      #
+      #: (String) -> String
       def self.normalize_path(path)
         path = Journey::Router::Utils.normalize_path(path)
 
@@ -1668,6 +1670,8 @@ module ActionDispatch
         # negatively impact discoverability and readability. For most applications —
         # even those with a few hundred routes — it's easier for developers to have a
         # single routes file.
+        #
+        #: (Symbol | String) -> void
         def draw(name)
           path = @draw_paths.find do |_path|
             File.exist? "#{_path}/#{name}.rb"
