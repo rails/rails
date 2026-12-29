@@ -318,9 +318,11 @@ class InnerJoinAssociationTest < ActiveRecord::TestCase
         class_name: "Categorization", foreign_key: :author_id
       has_many :categorizations_by_owner, -> { joins(:post).where(categorizations[:post_id].gteq(Author.arel_table[:id])) },
         class_name: "Categorization", foreign_key: :author_id
+      has_many :categorizations_by_negation, -> { joins(:post).where.not(post_id: 100..200) },
+        class_name: "Categorization", foreign_key: :author_id
     end
 
-    [:categorizations_by_subquery, :categorizations_by_owner].each do |association|
+    [:categorizations_by_subquery, :categorizations_by_owner, :categorizations_by_negation].each do |association|
       relation = author.joins(association)
 
       assert_equal 1, relation.to_sql.scan("JOIN").size

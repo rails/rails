@@ -402,6 +402,14 @@ module ActiveRecord
       assert_equal expected.to_a, relation.to_a
     end
 
+    def test_rewhere_not_range
+      relation = Post.where.not(comments_count: 1..3).rewhere(comments_count: 1)
+      expected = Post.where(comments_count: 1)
+
+      assert_not_empty expected
+      assert_equal expected.to_a, relation.to_a
+    end
+
     def test_rewhere_with_nil
       relation = Post.where(comments_count: 16).rewhere(nil)
       expected = Post.all

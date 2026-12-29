@@ -144,6 +144,26 @@ class RelationMergingTest < ActiveRecord::TestCase
     assert_equal [david, mary], Author.where(id: mary).merge(less_than_bob)
   end
 
+  def test_merge_not_bounded_range_clause
+    david, mary, bob = authors(:david, :mary, :bob)
+
+    only_bob = Author.where.not(id: david.id..mary.id)
+
+    assert_equal [bob], only_bob
+    assert_equal [bob], Author.where(id: mary).merge(only_bob)
+    assert_equal [mary], only_bob.merge(Author.where(id: mary))
+  end
+
+  def test_merge_not_in_clause_with_nil
+    david, mary, bob = authors(:david, :mary, :bob)
+
+    only_bob = Author.where.not(id: [david.id, mary.id, nil])
+
+    assert_equal [bob], only_bob
+    assert_equal [bob], Author.where(id: mary).merge(only_bob)
+    assert_equal [mary], only_bob.merge(Author.where(id: mary))
+  end
+
   def test_merge_doesnt_duplicate_same_clauses
     david, mary, bob = authors(:david, :mary, :bob)
 

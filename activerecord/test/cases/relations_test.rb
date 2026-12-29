@@ -2860,6 +2860,29 @@ class RelationTest < ActiveRecord::TestCase
     assert_equal Post.count, posts.unscope(where: :id).count
   end
 
+  def test_unscope_with_where_not_range
+    [1..2, 1...3].each do |range|
+      posts = Post.where.not(id: range)
+
+      assert_equal Post.count - 2, posts.count
+      assert_equal Post.count, posts.unscope(where: :id).count
+    end
+  end
+
+  def test_unscope_with_where_not_array_containing_nil
+    posts = Post.where.not(id: [1, 2, nil])
+
+    assert_equal Post.count - 2, posts.count
+    assert_equal Post.count, posts.unscope(where: :id).count
+  end
+
+  def test_unscope_with_where_not_on_several_columns
+    posts = Post.where.not(id: 1, title: "Welcome to the weblog")
+
+    assert_equal Post.count - 1, posts.count
+    assert_equal Post.count, posts.unscope(where: [:id, :title]).count
+  end
+
   def test_locked_should_not_build_arel
     posts = Post.locked
     assert_predicate posts, :locked?
