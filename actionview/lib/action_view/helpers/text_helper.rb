@@ -281,17 +281,15 @@ module ActionView
 
         return unless matches = text.match(regex)
         phrase = matches[0]
+        first_part = matches.pre_match
+        second_part = matches.post_match
 
         unless separator.empty?
-          text.split(separator).each do |value|
-            if value.match?(regex)
-              phrase = value
-              break
-            end
-          end
+          boundary = separator == " " ? /\s/ : separator
+          first_part, _, before = first_part.rpartition(boundary)
+          after, _, second_part = second_part.partition(boundary)
+          phrase = before + phrase + after
         end
-
-        first_part, second_part = text.split(phrase, 2)
 
         prefix, first_part   = cut_excerpt_part(:first, first_part, separator, options)
         postfix, second_part = cut_excerpt_part(:second, second_part, separator, options)
