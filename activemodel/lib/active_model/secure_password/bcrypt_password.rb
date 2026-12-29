@@ -19,6 +19,8 @@ module ActiveModel
       end
 
       # Hashes the unencrypted password using BCrypt.
+      #
+      #: (String) -> BCrypt::Password
       def hash_password(unencrypted_password)
         ::BCrypt::Password.create(unencrypted_password, cost: cost)
       end
@@ -29,6 +31,8 @@ module ActiveModel
       end
 
       # Generates the salt from the password digest.
+      #
+      #: (String) -> String
       def password_salt(digest)
         ::BCrypt::Password.new(digest).salt
       end

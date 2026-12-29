@@ -14,6 +14,8 @@ module ActiveModel
       end
 
       # Hashes the unencrypted password using Argon2.
+      #
+      #: (String) -> String
       def hash_password(unencrypted_password)
         if ActiveModel::SecurePassword.min_cost
           ::Argon2::Password.new(profile: :unsafe_cheapest).create(unencrypted_password)
@@ -28,6 +30,8 @@ module ActiveModel
       end
 
       # Generates the salt from the password digest.
+      #
+      #: (String) -> String
       def password_salt(digest)
         ::Argon2::HashFormat.new(digest).salt
       end

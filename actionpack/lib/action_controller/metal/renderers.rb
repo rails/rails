@@ -7,6 +7,8 @@ module ActionController
   end
 
   # See Renderers.remove
+  #
+  #: (Symbol) -> void
   def self.remove_renderer(key)
     Renderers.remove(key)
   end
@@ -97,6 +99,8 @@ module ActionController
     # To remove a csv renderer:
     #
     #     ActionController::Renderers.remove(:csv)
+    #
+    #: (Symbol) -> void
     def self.remove(key)
       (@all -= [key.to_sym]).freeze
       method_name = _render_with_renderer_method_name(key)

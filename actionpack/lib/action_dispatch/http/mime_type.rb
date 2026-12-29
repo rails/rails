@@ -304,6 +304,8 @@ module Mime
       #
       # For an input of `'application'`, returns `[Mime[:html], Mime[:js], Mime[:xml],
       # Mime[:yaml], Mime[:atom], Mime[:json], Mime[:rss], Mime[:url_encoded_form]]`.
+      #
+      #: (String) -> Array[Mime::Type]
       def parse_data_with_trailing_star(type)
         Mime.registry.select { |m| m.match?(type) }
       end
@@ -313,6 +315,8 @@ module Mime
       # To unregister a MIME type:
       #
       #     Mime::Type.unregister(:mobile)
+      #
+      #: (Symbol) -> void
       def unregister(symbol)
         symbol = symbol.downcase
         if mime = Mime[symbol]

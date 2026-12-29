@@ -36,6 +36,8 @@ module ActiveModel
       end
 
       # Looks up a registered algorithm by name
+      #
+      #: (Symbol) -> Class?
       def lookup_algorithm(name)
         algorithm_registry[name.to_sym]
       end

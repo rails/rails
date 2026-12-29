@@ -47,6 +47,8 @@ module ActionController
       # The show action in the above controller would have all parameter values
       # encoded as ASCII-8BIT. This is useful in the case where an application must
       # handle data but encoding of the data is unknown, like file system data.
+      #
+      #: (Symbol | String) -> void
       def skip_parameter_encoding(action)
         @_parameter_encodings = ActiveSupport::Ractors.make_shareable(
           @_parameter_encodings.merge(action.to_s => Hash.new(Encoding::ASCII_8BIT))

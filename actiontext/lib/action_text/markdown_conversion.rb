@@ -97,6 +97,8 @@ module ActionText
     # MarkdownConversion.escape_markdown_text("**Important**")
     # # => "\\*\\*Important\\*\\*"
     # ```
+    #
+    #: (String) -> String
     def escape_markdown_text(text)
       normalize_line_endings(text).gsub(MARKDOWN_METACHARACTERS) { |c| "\\#{c}" }
     end

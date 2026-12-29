@@ -77,24 +77,42 @@ class ErbUtilTest < ActiveSupport::TestCase
 
   def test_json_escape_returns_unsafe_strings_when_passed_unsafe_strings
     value = json_escape("asdf")
-    assert_not_predicate value, :html_safe?
+    assert_false value.html_safe?
   end
 
   def test_json_escape_returns_safe_strings_when_passed_safe_strings
     value = json_escape("asdf".html_safe)
-    assert_predicate value, :html_safe?
+    assert_true value.html_safe?
   end
 
   def test_html_escape_is_html_safe
     escaped = h("<p>")
     assert_equal "&lt;p&gt;", escaped
-    assert_predicate escaped, :html_safe?
+    assert_true escaped.html_safe?
   end
 
   def test_html_escape_passes_html_escape_unmodified
     escaped = h("<p>".html_safe)
     assert_equal "<p>", escaped
-    assert_predicate escaped, :html_safe?
+    assert_true escaped.html_safe?
+  end
+
+  def test_html_escape_with_an_integer
+    escaped = html_escape(42)
+    assert_equal "42", escaped
+    assert_true escaped.html_safe?
+  end
+
+  def test_html_escape_with_nil
+    escaped = html_escape(nil)
+    assert_equal "", escaped
+    assert_true escaped.html_safe?
+  end
+
+  def test_html_escape_with_a_uri
+    escaped = html_escape(URI("https://example.com/search?q=rails&page=2"))
+    assert_equal "https://example.com/search?q=rails&amp;page=2", escaped
+    assert_true escaped.html_safe?
   end
 
   def test_rest_in_ascii
@@ -111,11 +129,29 @@ class ErbUtilTest < ActiveSupport::TestCase
 
   def test_html_escape_once_returns_safe_strings_when_passed_unsafe_strings
     value = html_escape_once("1 < 2 &amp; 3")
-    assert_predicate value, :html_safe?
+    assert_true value.html_safe?
   end
 
   def test_html_escape_once_returns_safe_strings_when_passed_safe_strings
     value = html_escape_once("1 < 2 &amp; 3".html_safe)
-    assert_predicate value, :html_safe?
+    assert_true value.html_safe?
+  end
+
+  def test_html_escape_once_with_an_integer
+    escaped = html_escape_once(42)
+    assert_equal "42", escaped
+    assert_true escaped.html_safe?
+  end
+
+  def test_html_escape_once_with_nil
+    escaped = html_escape_once(nil)
+    assert_equal "", escaped
+    assert_true escaped.html_safe?
+  end
+
+  def test_html_escape_once_with_a_uri
+    escaped = html_escape_once(URI("https://example.com/search?q=rails&page=2"))
+    assert_equal "https://example.com/search?q=rails&amp;page=2", escaped
+    assert_true escaped.html_safe?
   end
 end

@@ -120,6 +120,8 @@ module ActionMailer
       end
 
       # Find a mailer preview by its underscored class name.
+      #
+      #: (String) -> singleton(ActionMailer::Preview)?
       def find(preview)
         all.find { |p| p.preview_name == preview }
       end

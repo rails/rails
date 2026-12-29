@@ -138,6 +138,8 @@ module ActionCable
       end
 
       # Unsubscribes streams from the named `broadcasting`.
+      #
+      #: (String | Symbol) -> void
       def stop_stream_from(broadcasting)
         broadcasting = String(broadcasting)
 
