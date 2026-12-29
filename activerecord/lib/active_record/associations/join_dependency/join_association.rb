@@ -210,7 +210,9 @@ module ActiveRecord
 
               unless others.empty?
                 join_sources = arel.join_sources
-                others = others.replace_tables(tables.except(klass.table_name))
+                # Of the links that read the same table, the conditions are on the last one joined.
+                links = chain.drop(index + 1).reverse.to_h { |link, link_table| [link.klass.table_name, link_table] }
+                others = others.replace_tables(links.merge(tables).except(klass.table_name))
                 tables.each { |name, joined_table| alias_tracker.add_table(name, joined_table) }
                 alias_tracker.aliases.replace(aliases) unless aliases.equal?(alias_tracker.aliases)
 

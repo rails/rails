@@ -1,3 +1,21 @@
+*   Fix `eager_load` of a `has_many :through` with conditions on the `through`
+    table when the query already joins that table.
+
+    ```ruby
+    class Author < ActiveRecord::Base
+      has_many :categorizations
+      has_many :general_posts, -> { where(categorizations: { category_id: 1 }) },
+        through: :categorizations, source: :post
+    end
+
+    Author.joins(:categorizations).eager_load(:general_posts)
+    ```
+
+    The conditions were applied to the table of `joins`, so an author with a
+    post in the category had the posts of the other categories loaded too.
+
+    *Ryuta Kamizono*
+
 *   Keep the `AUTOINCREMENT` sequence when a SQLite table is altered.
 
     Methods such as `change_column_default` and `remove_column` rebuild the
