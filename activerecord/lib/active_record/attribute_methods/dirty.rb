@@ -237,7 +237,6 @@ module ActiveRecord
           @mutations_before_last_save = nil
           @mutations_from_database = nil
           @_touch_attr_names = nil
-          @_skip_dirty_tracking = nil
         end
 
         def _touch_row(attribute_names, time)
@@ -245,7 +244,7 @@ module ActiveRecord
 
           affected_rows = super
 
-          if @_skip_dirty_tracking ||= false
+          if applying_deferred_touch?
             clear_attribute_changes(@_touch_attr_names)
             return affected_rows
           end
@@ -266,7 +265,7 @@ module ActiveRecord
 
           affected_rows
         ensure
-          @_touch_attr_names, @_skip_dirty_tracking = nil, nil
+          @_touch_attr_names = nil
         end
 
         def _update_record(attribute_names = attribute_names_for_partial_updates)
