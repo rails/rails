@@ -3,6 +3,8 @@ services:
     build:
       context: ..
       dockerfile: .devcontainer/Dockerfile
+      args:
+        POSTGRES_CLIENT_VERSION: ${POSTGRES_CLIENT_VERSION:-}
 
     volumes:
       - ../..:/workspaces:cached
