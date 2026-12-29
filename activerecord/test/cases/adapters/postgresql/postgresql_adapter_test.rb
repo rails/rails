@@ -581,13 +581,13 @@ module ActiveRecord
 
       def test_database_exists_returns_false_when_the_database_does_not_exist
         config = { database: "non_extant_database", adapter: "postgresql" }
-        assert_not ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.database_exists?(config),
+        assert_false ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.database_exists?(config),
           "expected database #{config[:database]} to not exist"
       end
 
       def test_database_exists_returns_true_when_the_database_exists
         db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
-        assert ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.database_exists?(db_config.configuration_hash),
+        assert_true ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.database_exists?(db_config.configuration_hash),
           "expected database #{db_config.database} to exist"
       end
 

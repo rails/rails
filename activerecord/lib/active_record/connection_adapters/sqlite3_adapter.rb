@@ -309,6 +309,8 @@ module ActiveRecord
 
       # Disconnects from the database if already connected. Otherwise, this
       # method does nothing.
+      #
+      #: () -> void
       def disconnect!
         @lock.synchronize do
           super
@@ -323,6 +325,8 @@ module ActiveRecord
       end
 
       # Returns the current database encoding format as a string, e.g. 'UTF-8'
+      #
+      #: () -> String
       def encoding
         any_raw_connection.encoding.to_s
       end

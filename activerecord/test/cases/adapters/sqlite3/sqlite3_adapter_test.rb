@@ -44,17 +44,17 @@ module ActiveRecord
           connection = SQLite3Adapter.new(adapter: "sqlite3", database: db_path)
           connection.drop_table "ex", if_exists: true
         end
-        assert SQLite3Adapter.database_exists?(adapter: "sqlite3", database: db_path)
+        assert_true SQLite3Adapter.database_exists?(adapter: "sqlite3", database: db_path)
       end
 
       def test_database_exists_returns_false_when_the_database_does_not_exist
-        assert_not SQLite3Adapter.database_exists?(adapter: "sqlite3", database: "non_extant_db"),
+        assert_false SQLite3Adapter.database_exists?(adapter: "sqlite3", database: "non_extant_db"),
           "expected non_extant_db to not exist"
       end
 
       def test_database_exists_returns_true_when_database_exists
         db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
-        assert SQLite3Adapter.database_exists?(db_config.configuration_hash),
+        assert_true SQLite3Adapter.database_exists?(db_config.configuration_hash),
           "expected #{db_config.database} to exist"
       end
 
@@ -82,8 +82,13 @@ module ActiveRecord
       end
 
       def test_database_exists_returns_true_for_an_in_memory_db
-        assert SQLite3Adapter.database_exists?(database: ":memory:"),
+        assert_true SQLite3Adapter.database_exists?(database: ":memory:"),
           "Expected in memory database to exist"
+      end
+
+      def test_database_exists_accepts_string_keys
+        assert_true SQLite3Adapter.database_exists?("adapter" => "sqlite3", "database" => ":memory:")
+        assert_false SQLite3Adapter.database_exists?("adapter" => "sqlite3", "database" => "non_extant_db")
       end
 
       def test_column_types

@@ -257,6 +257,8 @@ module ActiveRecord
       # that ask the database to randomize results. Otherwise the cache would see
       # the same SQL query and repeatedly return the same result each time, silently
       # undermining the randomness you were expecting.
+      #
+      #: () -> void
       def clear_query_cache
         pool.clear_query_cache
       end
