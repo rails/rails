@@ -314,7 +314,9 @@ module ApplicationTests
 
     def test_template_load_initializers
       app_file "config/initializers/dummy.rb", "puts 'Hello, World!'"
-      app_file "template.rb", ""
+      # The template runs in the context of the generator, so stub `bundle install`
+      # there: the app's Gemfile can't be installed in this test.
+      app_file "template.rb", "def bundle_command(*) = true"
 
       output = rails("app:template", "LOCATION=template.rb")
       assert_match(/Hello, World!/, output)
