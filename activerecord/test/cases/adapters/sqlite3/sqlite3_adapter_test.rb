@@ -1172,6 +1172,71 @@ module ActiveRecord
         assert(sql.match?("PRIMARY KEY AUTOINCREMENT"))
       end
 
+      def test_ids_of_deleted_rows_are_not_reused_after_table_changes
+        with_memory_connection do |conn|
+          conn.create_table(:authors)
+          conn.create_table(:books) do |t|
+            t.string :title
+            t.string :isbn
+            t.integer :author_id
+          end
+
+          [
+            -> { conn.change_column_null(:books, :title, false) },
+            -> { conn.remove_column(:books, :isbn) },
+            -> { conn.add_foreign_key(:books, :authors) },
+            -> { conn.transaction { conn.change_column_default("BOOKS", :title, "Untitled") } }
+          ].each do |table_change|
+            kept_id = conn.insert("INSERT INTO books (title) VALUES ('Kept')")
+            deleted_id = conn.insert("INSERT INTO books (title) VALUES ('Deleted')")
+            conn.delete("DELETE FROM books WHERE id = #{deleted_id}")
+
+            table_change.call
+
+            assert_equal kept_id, conn.select_value("SELECT MAX(id) FROM books")
+            assert_equal deleted_id + 1, conn.insert("INSERT INTO books (title) VALUES ('New')")
+          end
+        end
+      end
+
+      def test_ids_are_not_reused_after_changes_to_an_emptied_table
+        with_memory_connection do |conn|
+          conn.create_table(:books) { |t| t.string :title }
+          conn.insert("INSERT INTO books (id, title) VALUES (41, 'Deleted')")
+          conn.delete("DELETE FROM books")
+
+          conn.change_column_null(:books, :title, false)
+
+          assert_equal 42, conn.insert("INSERT INTO books (title) VALUES ('New')")
+        end
+      end
+
+      def test_table_changes_begin_a_transaction_before_reading_the_sequence
+        with_memory_connection do |conn|
+          conn.create_table(:books) { |t| t.string :title }
+
+          queries = capture_sql(include_schema: true) { conn.change_column_null(:books, :title, false) }
+          begin_index = queries.index { |sql| sql.start_with?("BEGIN") }
+          read_index = queries.index { |sql| sql.include?("sqlite_sequence") }
+
+          assert_not_nil begin_index
+          assert_not_nil read_index
+          assert_operator begin_index, :<, read_index
+        end
+      end
+
+      def test_table_changes_without_an_autoincrement_primary_key
+        with_memory_connection do |conn|
+          conn.execute("CREATE TABLE books (id integer PRIMARY KEY, title varchar)")
+          conn.insert("INSERT INTO books (id, title) VALUES (1, 'Kept'), (2, 'Deleted')")
+          conn.delete("DELETE FROM books WHERE id = 2")
+
+          conn.change_column_null(:books, :title, false)
+
+          assert_equal 2, conn.insert("INSERT INTO books (title) VALUES ('New')")
+        end
+      end
+
       def test_supports_extensions
         assert_not @conn.supports_extensions?, "does not support extensions"
       end
