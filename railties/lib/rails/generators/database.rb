@@ -149,6 +149,8 @@ module Rails
       end
 
       class PostgreSQL < Database
+        VERSION = "19"
+
         def name
           "postgres"
         end
@@ -159,7 +161,7 @@ module Rails
 
         def service
           {
-            "image" => "postgres:19",
+            "image" => "postgres:#{VERSION}",
             "restart" => "unless-stopped",
             "networks" => ["default"],
             "volumes" => ["postgres-data:/var/lib/postgresql"],
@@ -188,6 +190,10 @@ module Rails
 
         def feature_name
           "ghcr.io/rails/devcontainer/features/postgres-client"
+        end
+
+        def feature
+          { feature_name => { "version" => VERSION } }
         end
       end
 
