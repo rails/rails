@@ -855,11 +855,11 @@ module ActiveRecord
           end
 
           def test_query_past_the_worker_deadline_raises
-            outcome = with_worker_deadline(1) do
-              on_ractor do
+            outcome = on_ractor do
+              ActiveSupport.with_deadline(ActiveSupport::Deadline.new(60)) do
                 pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
                 pool.with_connection do |conn|
-                  sleep ActiveSupport.deadline.remaining + 0.01
+                  ActiveSupport.deadline.close
                   conn.select_value("SELECT 1")
                 rescue => e
                   e.class.name
@@ -872,13 +872,13 @@ module ActiveRecord
 
           def test_commit_past_the_worker_deadline_is_rolled_back
             table = widgets_table
-            outcome = with_worker_deadline(1) do
-              on_ractor(table) do |widgets|
+            outcome = on_ractor(table) do |widgets|
+              ActiveSupport.with_deadline(ActiveSupport::Deadline.new(60)) do
                 pool = ConnectionAdapters::RactorConnectionHandler.instance.retrieve_connection_pool("ActiveRecord::Base")
                 pool.with_connection do |conn|
                   conn.transaction do
                     conn.insert(Arel.sql("INSERT INTO #{widgets} (name, price) VALUES ('late', 1)"))
-                    sleep ActiveSupport.deadline.remaining + 0.01
+                    ActiveSupport.deadline.close
                   end
                   "committed"
                 rescue => e
