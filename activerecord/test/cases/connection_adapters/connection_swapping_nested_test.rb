@@ -547,44 +547,44 @@ module ActiveRecord
 
           # Switch everything to writing
           ActiveRecord::Base.connected_to(role: :writing) do
-            assert_not_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
-            assert_not_predicate PrimaryBase.lease_connection, :preventing_writes?
-            assert_not_predicate SecondaryBase.lease_connection, :preventing_writes?
+            assert_false ActiveRecord::Base.lease_connection.preventing_writes?
+            assert_false PrimaryBase.lease_connection.preventing_writes?
+            assert_false SecondaryBase.lease_connection.preventing_writes?
 
             # Switch only primary to reading
             PrimaryBase.connected_to(role: :reading) do
-              assert_predicate PrimaryBase.lease_connection, :preventing_writes?
-              assert_not_predicate SecondaryBase.lease_connection, :preventing_writes?
+              assert_true PrimaryBase.lease_connection.preventing_writes?
+              assert_false SecondaryBase.lease_connection.preventing_writes?
 
               # Switch global to reading
               ActiveRecord::Base.connected_to(role: :reading) do
-                assert_predicate PrimaryBase.lease_connection, :preventing_writes?
-                assert_predicate SecondaryBase.lease_connection, :preventing_writes?
+                assert_true PrimaryBase.lease_connection.preventing_writes?
+                assert_true SecondaryBase.lease_connection.preventing_writes?
 
                 # Switch only secondary to writing
                 SecondaryBase.connected_to(role: :writing) do
-                  assert_predicate PrimaryBase.lease_connection, :preventing_writes?
-                  assert_not_predicate SecondaryBase.lease_connection, :preventing_writes?
+                  assert_true PrimaryBase.lease_connection.preventing_writes?
+                  assert_false SecondaryBase.lease_connection.preventing_writes?
                 end
 
                 # Ensure restored to global reading
-                assert_predicate PrimaryBase.lease_connection, :preventing_writes?
-                assert_predicate SecondaryBase.lease_connection, :preventing_writes?
+                assert_true PrimaryBase.lease_connection.preventing_writes?
+                assert_true SecondaryBase.lease_connection.preventing_writes?
               end
 
               # Switch everything to writing
               ActiveRecord::Base.connected_to(role: :writing) do
-                assert_not_predicate PrimaryBase.lease_connection, :preventing_writes?
-                assert_not_predicate SecondaryBase.lease_connection, :preventing_writes?
+                assert_false PrimaryBase.lease_connection.preventing_writes?
+                assert_false SecondaryBase.lease_connection.preventing_writes?
               end
 
-              assert_predicate PrimaryBase.lease_connection, :preventing_writes?
-              assert_not_predicate SecondaryBase.lease_connection, :preventing_writes?
+              assert_true PrimaryBase.lease_connection.preventing_writes?
+              assert_false SecondaryBase.lease_connection.preventing_writes?
             end
 
             # Ensure restored to global writing
-            assert_not_predicate PrimaryBase.lease_connection, :preventing_writes?
-            assert_not_predicate SecondaryBase.lease_connection, :preventing_writes?
+            assert_false PrimaryBase.lease_connection.preventing_writes?
+            assert_false SecondaryBase.lease_connection.preventing_writes?
           end
         ensure
           ActiveRecord::Base.configurations = @prev_configs
@@ -595,13 +595,13 @@ module ActiveRecord
         def test_shard_swap_without_a_role_keeps_prevent_writes
           ActiveRecord::Base.while_preventing_writes do
             ActiveRecord::Base.connected_to(shard: :default) do
-              assert_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
+              assert_true ActiveRecord::Base.lease_connection.preventing_writes?
             end
           end
 
           ActiveRecord::Base.connected_to(role: :writing, prevent_writes: true) do
             ActiveRecord::Base.connected_to(shard: :default) do
-              assert_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
+              assert_true ActiveRecord::Base.lease_connection.preventing_writes?
               assert_raises(ActiveRecord::ReadOnlyError) { Post.create!(title: "title", body: "body") }
             end
           end
@@ -613,7 +613,7 @@ module ActiveRecord
           end
 
           ActiveRecord::Base.connected_to(shard: :default) do
-            assert_not_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
+            assert_false ActiveRecord::Base.lease_connection.preventing_writes?
           end
         end
 
@@ -628,17 +628,17 @@ module ActiveRecord
 
           # Switch everything to writing
           ActiveRecord::Base.connected_to(role: :writing) do
-            assert_not_predicate ActiveRecord::Base.lease_connection, :preventing_writes?
-            assert_not_predicate ApplicationRecord.lease_connection, :preventing_writes?
+            assert_false ActiveRecord::Base.lease_connection.preventing_writes?
+            assert_false ApplicationRecord.lease_connection.preventing_writes?
 
             ApplicationRecord.connected_to(role: :reading) do
-              assert_predicate ApplicationRecord.lease_connection, :preventing_writes?
+              assert_true ApplicationRecord.lease_connection.preventing_writes?
             end
 
             # reading is fine bc it's looking up by AppRec but writing is not fine
             # bc its looking up by ARB in the stack
             ApplicationRecord.connected_to(role: :writing, prevent_writes: true) do
-              assert_predicate ApplicationRecord.lease_connection, :preventing_writes?
+              assert_true ApplicationRecord.lease_connection.preventing_writes?
             end
           end
         ensure
@@ -655,7 +655,7 @@ module ActiveRecord
 
           ActiveRecord::Base.connected_to(role: :reading, prevent_writes: true) do
             ReloadedRecord.connected_to(role: :writing, prevent_writes: false) do
-              assert_not_predicate ReloadedRecord.lease_connection, :preventing_writes?
+              assert_false ReloadedRecord.lease_connection.preventing_writes?
             end
           end
 
@@ -666,7 +666,7 @@ module ActiveRecord
 
           ActiveRecord::Base.connected_to(role: :reading, prevent_writes: true) do
             ReloadedRecord.connected_to(role: :writing, prevent_writes: false) do
-              assert_not_predicate ReloadedRecord.lease_connection, :preventing_writes?
+              assert_false ReloadedRecord.lease_connection.preventing_writes?
             end
           end
         ensure

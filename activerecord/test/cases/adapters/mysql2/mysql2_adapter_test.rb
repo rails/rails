@@ -184,13 +184,13 @@ class Mysql2AdapterTest < ActiveRecord::Mysql2TestCase
   def test_database_exists_returns_false_if_database_does_not_exist
     db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
     config = db_config.configuration_hash.merge(database: "inexistent_activerecord_unittest")
-    assert_not ActiveRecord::ConnectionAdapters::Mysql2Adapter.database_exists?(config),
+    assert_false ActiveRecord::ConnectionAdapters::Mysql2Adapter.database_exists?(config),
       "expected database to not exist"
   end
 
   def test_database_exists_returns_true_when_the_database_exists
     db_config = ActiveRecord::Base.configurations.configs_for(env_name: "arunit", name: "primary")
-    assert ActiveRecord::ConnectionAdapters::Mysql2Adapter.database_exists?(db_config.configuration_hash),
+    assert_true ActiveRecord::ConnectionAdapters::Mysql2Adapter.database_exists?(db_config.configuration_hash),
       "expected database #{db_config.database} to exist"
   end
 
