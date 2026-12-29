@@ -1,3 +1,16 @@
+*   Keep the `AUTOINCREMENT` sequence when a SQLite table is altered.
+
+    Methods such as `change_column_default` and `remove_column` rebuild the
+    table, which lost the sequence, so the ids of deleted records were reused:
+
+    ```ruby
+    Post.create!.destroy # id: 1
+    change_column_default :posts, :title, "Untitled"
+    Post.create!.id # => 2 (was 1)
+    ```
+
+    *Victor Studios*
+
 *   Discard deferred association touches when their transaction is rolled back,
     so they cannot overwrite timestamps on a later save, and restore the
     timestamps they had written to the record.
