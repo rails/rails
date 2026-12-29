@@ -326,6 +326,20 @@ class ArgumentSerializationTest < ActiveSupport::TestCase
     assert_not_kind_of ActiveJob::Arguments::KeywordArguments, ActiveJob::Arguments.deserialize([{ "keyword" => 2, "_aj_symbol_keys" => ["keyword"] }]).last
   end
 
+  test "passes the keyword arguments of a job as keywords when its arguments are splatted" do
+    skip "Ruby no longer passes a flagged Hash as keywords" unless Hash.respond_to?(:ruby2_keywords_hash) && Hash.ruby2_keywords_hash?(Hash.ruby2_keywords_hash({}))
+    key = ->(positional, keyword: nil) { [positional, keyword] }
+
+    job = MixedArgumentsJob.new(1, keyword: 2)
+    assert_equal [1, 2], job.instance_exec(*job.arguments, &key)
+    assert_equal [1, 2], job.instance_exec(*ActiveJob::Arguments.deserialize(job.serialize["arguments"]), &key)
+    assert_equal [1, 2], job.instance_exec(*ActiveJob::Arguments.deserialize([1, { "keyword" => 2, "_aj_ruby2_keywords" => ["keyword"] }]), &key)
+
+    job = MixedArgumentsJob.new({ keyword: 2 })
+    assert_equal [{ keyword: 2 }, nil], job.instance_exec(*job.arguments, &key)
+    assert_equal [{ keyword: 2 }, nil], job.instance_exec(*ActiveJob::Arguments.deserialize(job.serialize["arguments"]), &key)
+  end
+
   test "raises a friendly SerializationError for records without ids" do
     err = assert_raises ActiveJob::SerializationError do
       ActiveJob::Arguments.serialize [Person.new(nil)]
