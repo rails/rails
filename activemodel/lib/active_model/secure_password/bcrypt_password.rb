@@ -19,13 +19,14 @@ module ActiveModel
       end
 
       # Hashes the unencrypted password using BCrypt.
+      # BCrypt raises on null bytes, so there is no digest for a password with one.
       def hash_password(unencrypted_password)
-        ::BCrypt::Password.create(unencrypted_password, cost: cost)
+        ::BCrypt::Password.create(unencrypted_password, cost: cost) unless null_byte?(unencrypted_password)
       end
 
       # Verifies if the password matches the digest.
       def verify_password(password, digest)
-        ::BCrypt::Password.new(digest).is_password?(password)
+        !null_byte?(password) && ::BCrypt::Password.new(digest).is_password?(password)
       end
 
       # Generates the salt from the password digest.
@@ -39,6 +40,7 @@ module ActiveModel
         password = record.public_send(attribute)
         if password.present?
           record.errors.add(attribute, :password_too_long) if password.bytesize > MAX_PASSWORD_LENGTH_ALLOWED
+          record.errors.add(attribute, :invalid) if null_byte?(password)
         end
       end
 
@@ -50,6 +52,10 @@ module ActiveModel
       end
 
       private
+        def null_byte?(password)
+          password.to_s.b.include?("\0")
+        end
+
         def cost
           ActiveModel::SecurePassword.min_cost ? ::BCrypt::Engine::MIN_COST : ::BCrypt::Engine.cost
         end

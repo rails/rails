@@ -333,6 +333,26 @@ class SecurePasswordTest < ActiveModel::TestCase
     assert_false @user.authenticate(" ")
   end
 
+  test "authenticate should return false and not raise when password contains a null byte" do
+    @user.password = "secret"
+
+    assert_false @user.authenticate("secret\0")
+  end
+
+  test "password with a null byte is invalid" do
+    @user.password = "sec\0ret"
+
+    assert_not @user.valid?(:create)
+    assert_includes @user.errors[:password], "is invalid"
+  end
+
+  test "password_challenge with a null byte is invalid" do
+    @existing_user.password_challenge = "password\0"
+
+    assert_not @existing_user.valid?(:update)
+    assert_equal ["is invalid"], @existing_user.errors[:password_challenge]
+  end
+
   test "password_salt" do
     @user.password = "secret"
     assert_equal @user.password_digest.salt, @user.password_salt
