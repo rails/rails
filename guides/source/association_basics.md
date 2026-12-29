@@ -1657,7 +1657,44 @@ end
 WARNING: Since polymorphic associations rely on storing class names in the
 database, that data must remain synchronized with the class name used by the
 Ruby code. When renaming a class, make sure to update the data in the
-polymorphic type column.
+polymorphic type column, or store values of your own as described below.
+
+#### Storing Your Own Values in the Type Column
+
+Instead of `true`, `polymorphic:` takes a Hash mapping each class the
+association may hold to the value its type column stores, a string or a number:
+
+```ruby
+class Picture < ApplicationRecord
+  belongs_to :imageable, polymorphic: { "Employee" => "employee", "Product" => "product" }
+end
+```
+
+The type column then stores `"employee"` or `"product"`, while
+`picture.imageable_type` still reads as the class name. Assigning, querying with
+`where(imageable: employee)`, `has_many :pictures, as: :imageable`, joins and
+preloading all go through the map. A picture of a class the map leaves out is
+invalid.
+
+Renaming a class, or moving it into a namespace, then changes only its key in
+the map; the data stays as it is:
+
+```ruby
+belongs_to :imageable, polymorphic: { "Staff::Employee" => "employee", "Product" => "product" }
+```
+
+With numbers, the type column is an integer column:
+
+```ruby
+belongs_to :imageable, polymorphic: { "Employee" => 1, "Product" => 2 }
+```
+
+```ruby
+create_table :pictures do |t|
+  t.bigint  :imageable_id
+  t.integer :imageable_type
+end
+```
 
 For example, if you change the class name from `Product` to `Item` then you'd
 need to run a migration script to update the `imageable_type` column in the
@@ -1890,6 +1927,36 @@ Car.create(color: "Red", price: 10000)
 
 In this setup, Rails will use the `kind` column to store the model type,
 allowing STI to function correctly with the custom column name.
+
+### Storing your own values in the inheritance column
+
+The inheritance column stores the name of each record's class by default. To
+store a value of your own instead, a string or a number, map each class of the
+hierarchy to it with [inheritance_types][] on the base class:
+
+```ruby
+# Schema: vehicles[ id, type (integer), color, price ]
+class Vehicle < ApplicationRecord
+  inheritance_types "Vehicle" => 1, "Car" => 2, "Motorcycle" => 3
+end
+
+class Car < Vehicle
+end
+
+Car.create(color: "Red", price: 10000)
+# => #<Car type: "Car", color: "Red", price: 10000>, stored with type 2
+```
+
+`type` still reads as the class name, and queries such as `Car.all` or
+`Vehicle.where(type: "Car")` use the stored values. A class can then be renamed
+by changing its key in the map, without changing the data.
+
+Unlike a hierarchy without a map, a record of the base class stores its own
+value too (`1` above), so every row names its class. A record of a class the
+map leaves out is invalid.
+
+[inheritance_types]:
+    https://api.rubyonrails.org/classes/ActiveRecord/Inheritance/ClassMethods.html#method-i-inheritance_types
 
 ### Disabling the inheritance column
 

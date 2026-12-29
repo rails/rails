@@ -9,6 +9,7 @@ require "models/comment"
 require "models/uuid_entry"
 require "models/uuid_message"
 require "models/uuid_comment"
+require "models/mapped_type_entry"
 
 class DelegatedTypeTest < ActiveRecord::TestCase
   fixtures :comments, :accounts, :posts
@@ -26,6 +27,18 @@ class DelegatedTypeTest < ActiveRecord::TestCase
 
   test "delegated types" do
     assert_equal ["Message", "Comment"], Entry.entryable_types
+  end
+
+  test "delegated types stored as mapped values" do
+    entry = MappedTypeEntry.create!(entryable: Message.new(subject: "Hello world!"), account: accounts(:signals37))
+    stored = MappedTypeEntry.lease_connection.select_value("SELECT entryable_type FROM mapped_type_entries WHERE id = #{entry.id}")
+
+    assert_equal ["Message", "Comment"], MappedTypeEntry.entryable_types
+    assert_equal "message", stored
+    assert_predicate entry, :message?
+    assert_equal Message, entry.entryable_class
+    assert_equal [entry], MappedTypeEntry.messages.to_a
+    assert_empty MappedTypeEntry.comments
   end
 
   test "delegated class" do

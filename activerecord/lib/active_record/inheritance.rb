@@ -50,6 +50,8 @@ module ActiveRecord
       # This is true, by default.
       class_attribute :store_full_sti_class, instance_writer: false, default: true
 
+      class_attribute :stores_inheritance_type, instance_accessor: false, default: false # :nodoc:
+
       set_base_class
     end
 
@@ -218,6 +220,36 @@ module ActiveRecord
 
         self.abstract_class = true
         ActiveRecord.application_record_class = self
+      end
+
+      # Maps each class of a single-table inheritance hierarchy to the value its
+      # inheritance column stores, instead of the class name, so a class can be
+      # renamed or moved into a namespace without changing the data:
+      #
+      # ```
+      # class Vehicle < ActiveRecord::Base
+      #   inheritance_types "Vehicle" => 1, "Car" => 2, "Truck" => 3
+      # end
+      #
+      # class Car < Vehicle; end
+      # class Truck < Vehicle; end
+      #
+      # Car.create!.type             # => "Car", stored as 2
+      # Vehicle.create!.type         # => "Vehicle", stored as 1
+      # Vehicle.where(type: "Truck") # matches the rows storing 3
+      # ```
+      #
+      # The keys are the classes' `sti_name`s; the values are what the column
+      # stores, numbers or strings. The map is an enum on the inheritance column,
+      # without scopes or instance methods, and validated, so a record of a class
+      # the map leaves out is invalid. Unlike a hierarchy without one, a record of
+      # the base class stores its own value too, so every row names its class.
+      #
+      # Declare it on the base class, after setting `inheritance_column` if the
+      # column isn't `type`.
+      def inheritance_types(types)
+        enum inheritance_column, types, scopes: false, instance_methods: false, validate: true
+        self.stores_inheritance_type = true
       end
 
       # Returns the value to be stored in the inheritance column for STI.
@@ -430,7 +462,7 @@ module ActiveRecord
       # No such attribute would be set for objects of the Message class in that example.
       def ensure_proper_type
         klass = self.class
-        if klass.finder_needs_type_condition?
+        if klass.finder_needs_type_condition? || klass.stores_inheritance_type
           _write_attribute(klass.inheritance_column, klass.sti_name)
         end
       end

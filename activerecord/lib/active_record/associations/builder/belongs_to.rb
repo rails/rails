@@ -18,6 +18,21 @@ module ActiveRecord::Associations::Builder # :nodoc:
       [:destroy, :delete, :destroy_async]
     end
 
+    def self.build(model, name, scope, options, &block)
+      reflection = super
+      define_polymorphic_types(model, reflection)
+      reflection
+    end
+
+    # A Hash given as `polymorphic:` maps each class the association may hold to the value its
+    # type column stores, defined as an enum on that column.
+    def self.define_polymorphic_types(model, reflection)
+      types = reflection.options[:polymorphic]
+      return unless types.is_a?(Hash)
+
+      model.enum reflection.foreign_type, types, scopes: false, instance_methods: false, validate: { allow_nil: true }
+    end
+
     def self.define_callbacks(model, reflection)
       super
       add_counter_cache_callbacks(model, reflection) if reflection.options[:counter_cache]
