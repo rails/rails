@@ -68,15 +68,63 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
   end
 
   test "attaching an existing blob from a signed ID to an existing record" do
-    @user.avatar.attach create_blob(filename: "funky.jpg").signed_id
+    @user.avatar.attach create_blob(filename: "funky.jpg").attachable_signed_id
     assert_equal "funky.jpg", @user.avatar.filename.to_s
+  end
+
+  test "attaching a blob from its attachable signed ID" do
+    [ true, false ].each do |required|
+      with_require_attachable_signed_id(required) do
+        blob = create_blob(filename: "funky.jpg")
+        @user.avatar.attach blob.attachable_signed_id
+        assert_equal blob, @user.reload.avatar.blob
+      end
+    end
+  end
+
+  test "attaching a blob from the signed ID in its URL is refused when attachable signed IDs are required" do
+    with_require_attachable_signed_id(true) do
+      assert_raises(ActiveSupport::MessageVerifier::InvalidSignature) do
+        @user.avatar.attach create_blob(filename: "funky.jpg").signed_id
+      end
+      assert_not_predicate @user.reload.avatar, :attached?
+    end
+  end
+
+  test "attaching a blob from the signed ID in its URL is allowed when attachable signed IDs are not required" do
+    with_require_attachable_signed_id(false) do
+      blob = create_blob(filename: "funky.jpg")
+      @user.avatar.attach blob.signed_id
+      assert_equal blob, @user.reload.avatar.blob
+    end
+  end
+
+  test "attachable signed IDs from servers which require them are accepted when they are not required" do
+    blob = create_blob(filename: "funky.jpg")
+    signed_id = with_require_attachable_signed_id(true) { blob.attachable_signed_id }
+
+    with_require_attachable_signed_id(false) do
+      @user.avatar.attach signed_id
+      assert_equal blob, @user.reload.avatar.blob
+    end
+  end
+
+  test "resubmitting an attached blob using the attachable signed ID of the attachment" do
+    with_require_attachable_signed_id(true) do
+      @user.avatar.attach create_blob(filename: "funky.jpg")
+
+      assert_no_difference -> { ActiveStorage::Attachment.count } do
+        @user.update! avatar: @user.avatar.attachable_signed_id
+      end
+      assert_equal "funky.jpg", @user.reload.avatar.filename.to_s
+    end
   end
 
   test "attaching an existing blob from a signed ID passes record" do
     blob = create_blob(filename: "funky.jpg")
 
-    assert_called_with(ActiveStorage::Blob, :find_signed!, [blob.signed_id], returns: blob, record: @user) do
-      @user.avatar.attach blob.signed_id
+    assert_called_with(ActiveStorage::Blob, :find_signed!, [blob.attachable_signed_id], returns: blob, record: @user, purpose: :attachable) do
+      @user.avatar.attach blob.attachable_signed_id
     end
   end
 
@@ -183,7 +231,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     @user.name = "Tina"
     assert_predicate @user, :changed?
 
-    @user.avatar.attach create_blob(filename: "funky.jpg").signed_id
+    @user.avatar.attach create_blob(filename: "funky.jpg").attachable_signed_id
     assert_equal "funky.jpg", @user.avatar.filename.to_s
     assert_not @user.avatar.persisted?
     assert_predicate @user, :will_save_change_to_name?
@@ -224,7 +272,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
   end
 
   test "updating an existing record to attach an existing blob from a signed ID" do
-    @user.update! avatar: create_blob(filename: "funky.jpg").signed_id
+    @user.update! avatar: create_blob(filename: "funky.jpg").attachable_signed_id
     assert_equal "funky.jpg", @user.avatar.filename.to_s
   end
 
@@ -469,7 +517,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
 
   test "attaching an existing blob from a signed ID to a new record" do
     User.new(name: "Jason").tap do |user|
-      user.avatar.attach create_blob(filename: "funky.jpg").signed_id
+      user.avatar.attach create_blob(filename: "funky.jpg").attachable_signed_id
       assert_predicate user, :new_record?
       assert_equal "funky.jpg", user.avatar.filename.to_s
 
@@ -518,7 +566,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
   end
 
   test "creating a record with an existing blob from a signed ID attached" do
-    user = User.create!(name: "Jason", avatar: create_blob(filename: "funky.jpg").signed_id)
+    user = User.create!(name: "Jason", avatar: create_blob(filename: "funky.jpg").attachable_signed_id)
     assert_equal "funky.jpg", user.reload.avatar.filename.to_s
   end
 

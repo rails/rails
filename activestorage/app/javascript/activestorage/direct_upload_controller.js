@@ -23,7 +23,7 @@ export class DirectUploadController {
         callMethod(hiddenInput.parentNode, "removeChild", hiddenInput)
         this.dispatchError(error)
       } else {
-        hiddenInput.value = blob.signed_id
+        hiddenInput.value = blob.attachable_signed_id || blob.signed_id
         this.dispatch("success", { blob, hiddenInput })
       }
 

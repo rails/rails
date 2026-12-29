@@ -87,7 +87,7 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
 
     user = User.create!(
       name: "Roger",
-      avatar: blob.signed_id,
+      avatar: blob.attachable_signed_id,
       record_callbacks: true,
     )
 
@@ -104,7 +104,7 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
       assert_nothing_raised do
         User.create!(
           name: "Roger",
-          avatar: blob.signed_id,
+          avatar: blob.attachable_signed_id,
           record_callbacks: true,
         )
       end

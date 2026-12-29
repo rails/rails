@@ -373,6 +373,7 @@ module ActiveStorage
   mattr_accessor :track_variants, default: false
 
   mattr_accessor :s3_public_uploads_via_acl, default: true
+  mattr_accessor :require_attachable_signed_id, default: false
 
   singleton_class.attr_accessor :checksum_implementation
   @checksum_implementation = OpenSSL::Digest::MD5

@@ -92,6 +92,20 @@ class ActiveStorage::Blob < ActiveStorage::Record
       super(id, purpose: purpose)
     end
 
+    # Finds the blob to attach from a signed ID received from the client. Raises the same exceptions as `find_signed!`.
+    def find_attachable_signed!(id, record: nil) # :nodoc:
+      if ActiveStorage.require_attachable_signed_id
+        find_signed!(id, record: record, purpose: :attachable)
+      else
+        begin
+          find_signed!(id, record: record)
+        rescue ActiveSupport::MessageVerifier::InvalidSignature
+          # Servers which already require attachable signed IDs may be running side by side with us during a deploy
+          find_signed!(id, record: record, purpose: :attachable)
+        end
+      end
+    end
+
     def build_after_unfurling(key: nil, io:, filename:, content_type: nil, metadata: nil, service_name: nil, identify: true, record: nil) # :nodoc:
       new(key: key, filename: filename, content_type: content_type, metadata: metadata, service_name: service_name).tap do |blob|
         blob.unfurl(io, identify: identify)
@@ -212,8 +226,24 @@ class ActiveStorage::Blob < ActiveStorage::Record
   # ```
 
   # Returns a signed ID for this blob that's suitable for reference on the client-side without fear of tampering.
+  #
+  # This signed ID is part of the blob's URLs, so everyone who can view the file knows it. Use
+  # `attachable_signed_id` when the client has to submit the signed ID back to attach the blob to a record.
   def signed_id(purpose: :blob_id, expires_in: nil, expires_at: nil)
     super
+  end
+
+  # Returns a signed ID which can be used to attach this blob to a record, for example from a hidden form field.
+  # Only reveal it to users who are allowed to attach the blob, and do not use it in URLs.
+  #
+  # ```erb
+  # <%= form.hidden_field :avatar, value: user.avatar.attachable_signed_id %>
+  # ```
+  #
+  # When `config.active_storage.require_attachable_signed_id` is `false` this is the same as `signed_id`.
+  def attachable_signed_id(expires_in: nil, expires_at: nil)
+    purpose = ActiveStorage.require_attachable_signed_id ? :attachable : :blob_id
+    signed_id(purpose: purpose, expires_in: expires_in, expires_at: expires_at)
   end
 
   # Returns the key pointing to the file on the service that's associated with this blob. The key is the

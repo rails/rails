@@ -88,7 +88,7 @@ module ActiveStorage
             ).symbolize_keys
           )
         when String
-          ActiveStorage::Blob.find_signed!(attachable, record: record)
+          ActiveStorage::Blob.find_attachable_signed!(attachable, record: record)
         when File, Tempfile
           ActiveStorage::Blob.build_after_unfurling(
             io: attachable,

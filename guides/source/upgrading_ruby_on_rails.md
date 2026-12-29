@@ -206,6 +206,28 @@ require "action_mailer/railtie"
 
 Applications that require `rails/all` are not affected.
 
+### Attaching blobs requires an `attachable_signed_id`
+
+The `signed_id` of an Active Storage blob is part of its URLs, so everyone who can view a file could also attach it
+to their own records. With `config.load_defaults 8.2`, attaching a blob using its `signed_id` raises
+`ActiveSupport::MessageVerifier::InvalidSignature`. Use `attachable_signed_id` instead:
+
+```erb
+<%# Before %>
+<%= form.hidden_field :avatar, value: user.avatar.signed_id %>
+
+<%# After %>
+<%= form.hidden_field :avatar, value: user.avatar.attachable_signed_id %>
+```
+
+Custom JavaScript which submits the result of a direct upload has to use `blob.attachable_signed_id` instead of
+`blob.signed_id`. File fields with `direct_upload: true` do this already, but if you use the `@rails/activestorage`
+npm package you need to upgrade it as well.
+
+`attachable_signed_id` works with either value of `config.active_storage.require_attachable_signed_id`, so you can
+deploy these changes first and enable the setting afterwards. Forms which were rendered, and direct uploads which
+were made before the setting got enabled have to be submitted again.
+
 ### Enums declared with an Array store names on string columns
 
 With `config.active_record.enum_array_uses_column_type`, the default for new

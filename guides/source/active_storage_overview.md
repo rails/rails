@@ -327,12 +327,12 @@ entire intended set of attachments for that field. If the form only includes the
 newly uploaded files, Rails will interpret that as replacing the collection.
 
 To keep existing attachments, you can use hidden form fields with the
-[`signed_id`][ActiveStorage::Blob#signed_id] to re-submit each of the already
-attached files:
+[`attachable_signed_id`][ActiveStorage::Blob#attachable_signed_id] to re-submit
+each of the already attached files:
 
 ```erb
 <% @product.images.each do |image| %>
-  <%= form.hidden_field :images, multiple: true, value: image.signed_id %>
+  <%= form.hidden_field :images, multiple: true, value: image.attachable_signed_id %>
 <% end %>
 
 <%= form.file_field :images, multiple: true %>
@@ -341,6 +341,14 @@ attached files:
 The above code resubmits the already-attached images back to Rails using hidden
 fields, so Active Storage keeps the existing attached images when adding a new
 one.
+
+NOTE: The [`signed_id`][ActiveStorage::Blob#signed_id] of a file is part of its
+URLs and can't be used to attach it, otherwise everyone who can view a file could
+attach it to their own records. Only reveal the `attachable_signed_id` to users
+who are allowed to attach the file.
+
+[ActiveStorage::Blob#attachable_signed_id]:
+https://api.rubyonrails.org/classes/ActiveStorage/Blob.html#method-i-attachable_signed_id
 
 [ActiveStorage::Blob#signed_id]:
 https://api.rubyonrails.org/classes/ActiveStorage/Blob.html#method-i-signed_id
@@ -429,7 +437,7 @@ uploads](#direct-uploads) work differently. They are stored before the form is
 submitted, so they retain uploads even when validation fails:
 
 ```erb
-<%= form.hidden_field :profile_photo, value: @user.profile_photo.signed_id if @user.profile_photo.attached? %>
+<%= form.hidden_field :profile_photo, value: @user.profile_photo.attachable_signed_id if @user.profile_photo.attached? %>
 <%= form.file_field :profile_photo, direct_upload: true %>
 ```
 
@@ -1960,11 +1968,11 @@ const uploadFile = (file) => {
       // Handle the error
     } else {
       // Add an appropriately-named hidden input to the form with a
-      //  value of blob.signed_id so that the blob ids will be
+      //  value of blob.attachable_signed_id so that the blob ids will be
       //  transmitted in the normal upload flow
       const hiddenField = document.createElement('input')
       hiddenField.setAttribute("type", "hidden");
-      hiddenField.setAttribute("value", blob.signed_id);
+      hiddenField.setAttribute("value", blob.attachable_signed_id);
       hiddenField.name = input.name
       document.querySelector('form').appendChild(hiddenField)
     }
@@ -1993,7 +2001,7 @@ class Uploader {
         // Handle the error
       } else {
         // Add an appropriately-named hidden input to the form
-        // with a value of blob.signed_id
+        // with a value of blob.attachable_signed_id
       }
     })
   }
@@ -2033,7 +2041,7 @@ class Uploader {
       if (error) {
         // Handle the error
       } else {
-        // Use the with blob.signed_id as a file reference in next request
+        // Use blob.attachable_signed_id as a file reference in next request
       }
     })
   }

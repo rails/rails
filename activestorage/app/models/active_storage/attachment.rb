@@ -48,7 +48,7 @@ class ActiveStorage::Attachment < ActiveStorage::Record
   belongs_to :blob, class_name: "ActiveStorage::Blob", autosave: true, inverse_of: :attachments
 
   delegate_missing_to :blob
-  delegate :signed_id, to: :blob
+  delegate :signed_id, :attachable_signed_id, to: :blob
 
   after_create_commit :run_upload_callbacks, unless: :pending_upload
   after_destroy_commit :purge_dependent_blob

@@ -4843,6 +4843,33 @@ module ApplicationTests
       assert_equal :mini_magick, ActiveStorage.variant_processor
     end
 
+    test "ActiveStorage.require_attachable_signed_id is true by default for new apps" do
+      app "development"
+
+      assert_equal true, ActiveStorage.require_attachable_signed_id
+    end
+
+    test "ActiveStorage.require_attachable_signed_id is false by default for upgraded apps" do
+      remove_from_config '.*config\.load_defaults.*\n'
+      add_to_config 'config.load_defaults "8.1"'
+
+      app "development"
+
+      assert_equal false, ActiveStorage.require_attachable_signed_id
+    end
+
+    test "ActiveStorage.require_attachable_signed_id can be configured via config.active_storage.require_attachable_signed_id" do
+      remove_from_config '.*config\.load_defaults.*\n'
+
+      app_file "config/initializers/new_framework_defaults_8_2.rb", <<-RUBY
+        Rails.application.config.active_storage.require_attachable_signed_id = true
+      RUBY
+
+      app "development"
+
+      assert_equal true, ActiveStorage.require_attachable_signed_id
+    end
+
     test "ActiveStorage.variant_processor uses vips by default" do
       app "development"
 
