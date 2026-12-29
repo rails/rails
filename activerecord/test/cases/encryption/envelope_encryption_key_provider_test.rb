@@ -41,4 +41,28 @@ class ActiveRecord::Encryption::EnvelopeEncryptionKeyProviderTest < ActiveRecord
 
     assert_encryptor_works_with @key_provider
   end
+
+  test "decryption_keys raises a Decryption error when the message has no encrypted data key" do
+    message = ActiveRecord::Encryption::Message.new(payload: "some encrypted data")
+
+    assert_raises ActiveRecord::Encryption::Errors::Decryption do
+      @key_provider.decryption_keys(message)
+    end
+  end
+
+  test "reads data encrypted with a previous deterministic scheme" do
+    ActiveRecord::Encryption.config.support_unencrypted_data = false
+    key_provider = @key_provider
+    book_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "encrypted_books"
+      encrypts :name, key_provider: key_provider, previous: { deterministic: true }
+    end
+
+    book = book_class.create!(name: "Dune")
+    ciphertext = book_class.type_for_attribute(:name).previous_types.first.serialize("Dune")
+    book_class.where(id: book.id).update_all(["name = ?", ciphertext])
+
+    assert_equal ciphertext, book.reload.ciphertext_for(:name)
+    assert_equal "Dune", book.name
+  end
 end
