@@ -156,9 +156,11 @@ module ActiveRecord
               elsif !item.references_values.empty? || references_other_tables?(item, chain)
                 rerooted = []
                 item.joins_values = item.joins_values.filter_map do |join|
-                  without_redundant_joins(reflection, item.model, chain, join, rerooted)
+                  without_redundant_joins(reflection, item, chain, join, rerooted)
                 end
                 scope.merge! item.only(:joins, :left_outer_joins)
+                # The joins go by the names of the associations that the conditions use.
+                scope.references_values |= item.references_values - [item.model.table_name]
                 scope.joins!(*rerooted) unless rerooted.empty?
 
                 associations = item.eager_load_values | item.includes_values
@@ -396,13 +398,13 @@ module ActiveRecord
         # when it names none but those. `joins` flattens arrays, so a name is
         # given on its own or as a `Hash` key; the names nested under a key are
         # on another class.
-        def without_redundant_joins(scope_reflection, model, chain, join, rerooted)
+        def without_redundant_joins(scope_reflection, item, chain, join, rerooted)
           case join
           when Symbol
-            join unless redundant_join?(scope_reflection, model, chain, join)
+            join unless redundant_join?(scope_reflection, item, chain, join)
           when Hash
             kept = join.reject do |name, nested|
-              drop_join?(scope_reflection, model, chain, name, nested, rerooted)
+              drop_join?(scope_reflection, item, chain, name, nested, rerooted)
             end
             kept unless kept.empty?
           else
@@ -413,15 +415,15 @@ module ActiveRecord
         # Whether a `Hash` entry of a `joins` value goes away with the join its
         # name makes. The joins nested under the name read the class the name
         # joins, so they only stay when there is a table left to hang them on.
-        def drop_join?(scope_reflection, model, chain, name, nested, rerooted)
-          return false unless redundant_join?(scope_reflection, model, chain, name)
+        def drop_join?(scope_reflection, item, chain, name, nested, rerooted)
+          return false unless redundant_join?(scope_reflection, item, chain, name)
           return true if nested.nil? || (nested.respond_to?(:empty?) && nested.empty?)
 
           # The chain reads that very class as the `FROM` table when the name is
           # its source reflection, so the nested joins are moved there, where
           # they match the same rows they matched off the join being dropped.
           source_reflection = chain.first.source_reflection
-          return false unless source_reflection == model._reflect_on_association(name)
+          return false unless source_reflection == item.model._reflect_on_association(name)
 
           # The nested joins are named on the class the source reflection joins,
           # so the chain has to read that class there, or one of its subclasses.
@@ -431,14 +433,17 @@ module ActiveRecord
           true
         end
 
-        def redundant_join?(scope_reflection, model, chain, join)
+        def redundant_join?(scope_reflection, item, chain, join)
           return false unless join.is_a?(Symbol)
 
-          reflection = model._reflect_on_association(join)
+          reflection = item.model._reflect_on_association(join)
 
           # Dropping a collection join would change how many rows the query
           # returns, so only singular ones are considered redundant here.
           return false unless reflection && !reflection.collection? && !reflection.through_reflection?
+
+          # The conditions read the join by the name of the association.
+          return false if join.name != reflection.table_name && item.references_values.include?(join.name)
 
           return true if chain.drop(1).any? { |chain_reflection| chain_reflection == reflection }
 

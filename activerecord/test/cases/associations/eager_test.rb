@@ -212,6 +212,8 @@ class EagerAssociationTest < ActiveRecord::TestCase
       has_many :joined_posts, -> { joins(:categorizations).where("categorizations.category_id": 1) }
       has_many :included_posts, -> { includes(:categorizations).where("categorizations.category_id": 1) }
       has_many :left_joined_posts, -> { left_joins(:categorizations).where("categorizations.category_id": 1) }
+      has_many :named_posts, -> { joins(:named_categorizations).where(named_categorizations: { category_id: 1 }) }
+      has_many :included_named_posts, -> { includes(:named_categorizations).where(named_categorizations: { category_id: 1 }) }
       has_many :twice_joined_posts, -> {
         joins(:named_categorizations, :categorizations).
           where(named_categorizations: { category_id: 1 }, categorizations: { category_id: 2 })
@@ -226,11 +228,36 @@ class EagerAssociationTest < ActiveRecord::TestCase
 
     has_many :general_post_named_categorizations, through: :general_posts, source: :named_categorizations
     has_many :categorized_post_categorizations, through: :categorized_posts, source: :categorizations
+    has_many :technology_categorizations, -> { joins(:category).where(category: { name: "Technology" }) },
+      class_name: "Categorization", foreign_key: :author_id
+
+    has_many :named_post_comments, through: :named_posts, source: :comments
+    has_many :named_post_categorizations, through: :named_posts, source: :named_categorizations
+    has_many :included_named_post_comments, through: :included_named_posts, source: :comments
+    has_many :technology_categorization_posts, through: :technology_categorizations, source: :post
+    has_many :technology_categorization_categories, through: :technology_categorizations, source: :category
     has_many :twice_joined_post_comments, through: :twice_joined_posts, source: :comments
     has_many :arel_joined_post_comments, through: :arel_joined_posts, source: :comments
     has_many :joined_post_categorizations, through: :joined_posts, source: :categorizations
     has_many :included_post_categorizations, through: :included_posts, source: :categorizations
     has_many :left_joined_post_categorizations, through: :left_joined_posts, source: :categorizations
+  end
+
+  def test_loading_through_a_scope_with_conditions_by_the_name_of_an_association
+    {
+      named_post_comments: [:named_posts, :comments],
+      named_post_categorizations: [:named_posts, :named_categorizations],
+      included_named_post_comments: [:included_named_posts, :comments],
+      technology_categorization_posts: [:technology_categorizations, :post],
+      technology_categorization_categories: [:technology_categorizations, :category],
+    }.each do |association, (through, source)|
+      expected = ScopeJoinsAuthor.order(:id).map { |a| a.public_send(through).uniq.flat_map(&source).map(&:id).uniq.sort }
+      assert_not_empty expected.flatten, association
+
+      [ScopeJoinsAuthor.order(:id), ScopeJoinsAuthor.order(:id).preload(association)].each do |authors|
+        assert_equal expected, authors.map { |a| a.public_send(association).map(&:id).uniq.sort }, association
+      end
+    end
   end
 
   def test_joining_through_a_scope_with_conditions_on_a_table_joined_again
