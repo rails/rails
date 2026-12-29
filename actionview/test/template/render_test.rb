@@ -652,6 +652,68 @@ module RenderTestCases
       @view.render(partial: "test/customer", layout: "test/b_layout_for_partial_with_object_counter", collection: [ Customer.new("Amazon"), Customer.new("Yahoo") ])
   end
 
+  def test_strict_partial_preserves_implicit_locals_for_the_collection_layout
+    resolver = ActionView::FixtureResolver.new(
+      "test/_item.html.erb" => "<%# locals: (item:) %><%= item %>",
+      "test/_wrapper.html.erb" => "[<%= item_counter %>/<%= item_iteration.size %>:<%= yield %>]"
+    )
+    @view.lookup_context.prepend_view_paths([resolver])
+
+    assert_equal "[0/2:a][1/2:b]",
+      @view.render(partial: "test/item", collection: %w[a b], layout: "test/wrapper")
+  end
+
+  def test_strict_collection_layout_ignores_undeclared_implicit_locals
+    resolver = ActionView::FixtureResolver.new(
+      "test/_item.html.erb" => "<%= item %>",
+      "test/_wrapper.html.erb" => "<%# locals: (item:) %>[<%= item %>:<%= yield %>]"
+    )
+    @view.lookup_context.prepend_view_paths([resolver])
+
+    assert_equal "[a:a][b:b]",
+      @view.render(partial: "test/item", collection: %w[a b], layout: "test/wrapper")
+  end
+
+  def test_strict_collection_partial_and_layout_can_declare_different_implicit_locals
+    resolver = ActionView::FixtureResolver.new(
+      "test/_item.html.erb" => "<%# locals: (entry:, entry_counter:) %><%= entry_counter %>:<%= entry %>",
+      "test/_wrapper.html.erb" => "<%# locals: (entry:, entry_iteration:) %>[<%= entry_iteration.index %>/<%= entry_iteration.size %>:<%= yield %>]"
+    )
+    @view.lookup_context.prepend_view_paths([resolver])
+
+    assert_equal "[0/2:0:a][1/2:1:b]",
+      @view.render(partial: "test/item", as: :entry, collection: %w[a b], layout: "test/wrapper")
+  end
+
+  def test_collection_locals_can_be_reused_when_rendering_a_single_object
+    resolver = ActionView::FixtureResolver.new(
+      "test/_item.html.erb" => "<%# locals: (item:, currency:) %><%= currency %><%= item %>",
+      "test/_wrapper.html.erb" => "<%= yield %>"
+    )
+    @view.lookup_context.prepend_view_paths([resolver])
+
+    [nil, "test/wrapper"].each do |layout|
+      locals = { currency: "$" }
+      assert_equal "$1$2", @view.render(partial: "test/item", collection: [1, 2], layout: layout, locals: locals)
+      assert_equal({ currency: "$" }, locals)
+      assert_equal "$3", @view.render(partial: "test/item", object: 3, locals: locals)
+    end
+  end
+
+  def test_mixed_collection_does_not_share_locals_between_partials
+    resolver = ActionView::FixtureResolver.new(
+      "test/_first.html.erb" => "<%# locals: (first:) %>first",
+      "test/_second.html.erb" => "<%# locals: (second:, second_counter:) %>second<%= second_counter %>"
+    )
+    @controller_view.lookup_context.prepend_view_paths([resolver])
+    first = Object.new
+    second = Object.new
+    def first.to_partial_path; "test/first"; end
+    def second.to_partial_path; "test/second"; end
+
+    assert_equal "firstsecond1first", @controller_view.render([first, second, first])
+  end
+
   def test_render_partial_with_layout_using_object_and_template_makes_object_available_in_layout
     assert_equal '<b class="amazon">Hello: Amazon</b>',
       @view.render(partial: "test/customer", layout: "test/b_layout_for_partial_with_object", object: Customer.new("Amazon"))

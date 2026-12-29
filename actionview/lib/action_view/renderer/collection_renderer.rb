@@ -203,7 +203,7 @@ module ActionView
       end
 
       def collection_into_buffer(view, template, collection, spacer, &block)
-        locals = @locals
+        locals = @locals.dup
         cache = {}
         spacer_body = spacer.body
 
@@ -239,7 +239,6 @@ module ActionView
       end
 
       def collection_with_template(view, template, layout, collection, &block)
-        locals = @locals
         cache = {}
 
         partial_iteration = PartialIteration.new(collection.size)
@@ -247,14 +246,21 @@ module ActionView
         collection.each_with_info.map do |object, (path, as, counter, iteration)|
           index = partial_iteration.index
 
+          _template, implicit_locals, locals = cache[path] ||= [
+            template || find_template(path, @locals.keys + [as, counter, iteration]),
+            [counter, iteration], @locals.dup
+          ]
+
           locals[as]        = object
           locals[counter]   = index
           locals[iteration] = partial_iteration
 
-          _template, implicit_locals = (cache[path] ||= [template || find_template(path, @locals.keys + [as, counter, iteration]), [counter, iteration]])
-
           content = _template.render(view, locals, implicit_locals: implicit_locals, &block)
-          content = layout.render(view, locals) { content } if layout
+          if layout
+            locals[counter]   = index
+            locals[iteration] = partial_iteration
+            content = layout.render(view, locals, implicit_locals: implicit_locals) { content }
+          end
           partial_iteration.iterate!
           build_rendered_template(content, _template)
         end
