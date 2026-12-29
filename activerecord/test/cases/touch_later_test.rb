@@ -148,6 +148,17 @@ class TouchLaterTest < ActiveRecord::TestCase
     assert_equal 1, queries.grep(/UPDATE .*entries/).size
   end
 
+  def test_applying_a_deferred_touch_keeps_the_saved_changes
+    owner = owners(:blackbeard)
+
+    Owner.transaction do
+      owner.update!(name: "Edward")
+      owner.touch_later
+    end
+
+    assert_predicate owner, :saved_change_to_name?
+  end
+
   def test_touch_after_an_applied_deferred_touch_touches_the_parent
     pet = pets(:parrot)
     Pet.transaction { pet.touch_later }
@@ -155,6 +166,7 @@ class TouchLaterTest < ActiveRecord::TestCase
     travel_to(Time.utc(2026, 1, 3)) { pet.touch }
 
     assert_equal Time.utc(2026, 1, 3), pet.owner.reload.updated_at
+    assert_predicate pet, :saved_change_to_updated_at?
   end
 
   def test_touching_through_nested_attributes_without_before_committed_on_all_records

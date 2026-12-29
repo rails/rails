@@ -97,14 +97,13 @@ module ActiveRecord
       end
 
       def apply_deferred_touch(deferred_touch)
-        @_skip_dirty_tracking = true
         @_applying_deferred_touch = true
         touch(time: deferred_touch.time)
       ensure
         @_applying_deferred_touch = false
       end
 
-      # `touch_later` has already touched the associations.
+      # `touch_later` has already written the attributes and touched the associations.
       def applying_deferred_touch?
         @_applying_deferred_touch
       end
