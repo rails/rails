@@ -1433,6 +1433,26 @@ class HasManyThroughAssociationsTest < ActiveRecord::TestCase
     assert_equal [person], post.people
   end
 
+  def test_has_many_through_reads_records_inserted_after_an_empty_read_on_new_owner
+    [-> { _1.people.empty? }, -> { _1.person_ids }].each do |read|
+      post = Post.new(title: "t", body: "b")
+      read.call(post)
+      post.save!
+      Reader.insert!({ post_id: post.id, person_id: people(:michael).id })
+
+      assert_equal [people(:michael)], post.people
+    end
+  end
+
+  def test_nested_has_many_through_does_not_load_the_through_association_of_new_owner
+    author = Author.new(name: "Jane")
+    assert_empty author.tagging_tags
+    author.save!
+    author.posts.create!(title: "t", body: "b").taggings.create!(tag: tags(:general))
+
+    assert_equal [tags(:general)], author.taggings.map(&:tag)
+  end
+
   def test_has_many_through_does_not_repeat_added_records_in_memory
     post = Post.new
     built = post.readers.build.build_person
