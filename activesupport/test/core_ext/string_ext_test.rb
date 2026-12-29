@@ -433,6 +433,13 @@ class StringInflectionsTest < ActiveSupport::TestCase
     assert_equal "Hello\n<br>Big...", "Hello\n<br>Big<br>Wide<br>World!".truncate_words(2, separator: "<br>")
   end
 
+  def test_truncate_words_with_leading_separators
+    assert_equal "  Hello Big World!", "  Hello Big World!".truncate_words(3)
+    assert_equal "\r\nHello Big...", "\r\nHello Big World!".truncate_words(2)
+    assert_equal "<br><br>Hello...", "<br><br>Hello<br>Big<br>World!".truncate_words(1, separator: "<br>")
+    assert_equal "   ", "   ".truncate_words(1)
+  end
+
   def test_truncate_words_with_separator_and_omission
     assert_equal "Hello<br>Big<br>World![...]", "Hello<br>Big<br>World!<br>".truncate_words(3, omission: "[...]", separator: "<br>")
     assert_equal "Hello<br>Big<br>World!", "Hello<br>Big<br>World!".truncate_words(3, omission: "[...]", separator: "<br>")
