@@ -76,6 +76,8 @@ module ActiveRecord
     # classes.
     module ClassMethods
       # Returns an array of AggregateReflection objects for all the aggregations in the class.
+      #
+      #: () -> Array[ActiveRecord::Reflection::AggregateReflection]
       def reflect_on_all_aggregations
         aggregate_reflections.values
       end
@@ -92,6 +94,7 @@ module ActiveRecord
       #
       #   Account.reflections # => {"balance" => AggregateReflection}
       #
+      #: () -> Hash[String, ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection]
       def reflections
         normalized_reflections.stringify_keys
       end
@@ -145,6 +148,8 @@ module ActiveRecord
       end
 
       # Returns an array of AssociationReflection objects for all associations which have <tt>:autosave</tt> enabled.
+      #
+      #: () -> Array[ActiveRecord::Reflection::AssociationReflection | ActiveRecord::Reflection::ThroughReflection]
       def reflect_on_all_autosave_associations
         reflections = normalized_reflections.values
         reflections.select! { |reflection| reflection.options[:autosave] }
@@ -586,7 +591,7 @@ module ActiveRecord
       #
       # <tt>composed_of :balance, class_name: 'Money'</tt> returns <tt>:balance</tt>
       # <tt>has_many :clients</tt> returns <tt>:clients</tt>
-      attr_reader :name
+      attr_reader :name #: Symbol
 
       attr_reader :scope
 
@@ -594,7 +599,7 @@ module ActiveRecord
       #
       # <tt>composed_of :balance, class_name: 'Money'</tt> returns <tt>{ class_name: "Money" }</tt>
       # <tt>has_many :clients</tt> returns <tt>{}</tt>
-      attr_reader :options
+      attr_reader :options #: Hash[Symbol, top]
 
       attr_reader :active_record
 
@@ -634,6 +639,8 @@ module ActiveRecord
       # <b>Note:</b> Do not call +klass.new+ or +klass.create+ to instantiate
       # a new association object. Use +build_association+ or +create_association+
       # instead. This allows plugins to hook into association object creation.
+      #
+      #: () -> Class
       def klass
         _klass(class_name)
       end

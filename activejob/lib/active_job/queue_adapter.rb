@@ -32,6 +32,8 @@ module ActiveJob
     module ClassMethods
       # Returns the backend queue provider. The default queue adapter
       # is `:async`. See QueueAdapters for more information.
+      #
+      #: () -> top
       def queue_adapter
         self.queue_adapter = :async if _queue_adapter.nil?
         _queue_adapter
@@ -39,6 +41,8 @@ module ActiveJob
 
       # Returns string denoting the name of the configured queue adapter.
       # By default returns `"async"`.
+      #
+      #: () -> String
       def queue_adapter_name
         self.queue_adapter = :async if _queue_adapter_name.nil?
         _queue_adapter_name
@@ -47,6 +51,8 @@ module ActiveJob
       # Specify the backend queue provider. The default queue adapter
       # is the `:async` queue. See QueueAdapters for more
       # information.
+      #
+      #: (top) -> void
       def queue_adapter=(name_or_adapter)
         case name_or_adapter
         when Symbol, String
