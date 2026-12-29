@@ -820,6 +820,25 @@ class FinderTest < ActiveRecord::TestCase
     assert_equal [Account], accounts.collect(&:class).uniq
   end
 
+  def test_warns_when_a_joined_table_overrides_the_primary_key
+    relation = Account.joins(:firm).select("accounts.*, companies.*")
+
+    log = capture_warnings { relation.to_a }
+    assert_includes log, "Account was loaded with more than one `id` column"
+    assert_includes log, relation.to_sql
+
+    sql = "SELECT * FROM accounts INNER JOIN companies ON companies.id = accounts.firm_id"
+    log = capture_warnings { Account.find_by_sql(sql) }
+    assert_includes log, "Account was loaded with more than one `id` column"
+    assert_includes log, sql
+  end
+
+  def test_does_not_warn_when_the_primary_key_is_not_ambiguous
+    assert_empty capture_warnings { Account.joins(:firm).select("accounts.*, companies.name").to_a }
+    assert_empty capture_warnings { Account.select("accounts.*, accounts.id").to_a }
+    assert_empty capture_warnings { Account.select("accounts.*, accounts.firm_id AS credit_limit").to_a }
+  end
+
   def test_find_by_association_subquery
     firm = companies(:first_firm)
     assert_equal firm.account, Account.find_by(firm: Firm.where(id: firm))
@@ -2182,6 +2201,12 @@ class FinderTest < ActiveRecord::TestCase
   end
 
   private
+    def capture_warnings(&block)
+      log = StringIO.new
+      ActiveRecord::Base.with(logger: ActiveSupport::Logger.new(log, level: :warn), &block)
+      log.string
+    end
+
     def table_with_custom_primary_key
       yield(Class.new(Toy) do
         def self.name

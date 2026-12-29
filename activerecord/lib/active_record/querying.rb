@@ -68,7 +68,7 @@ module ActiveRecord
       result = with_connection do |c|
         _query_by_sql(c, sql, binds, preparable: preparable, allow_retry: allow_retry)
       end
-      _load_from_sql(result, &block)
+      _load_from_sql(result, sql, &block)
     end
 
     # Same as #find_by_sql but perform the query asynchronously and returns an ActiveRecord::Promise.
@@ -76,7 +76,7 @@ module ActiveRecord
       with_connection do |c|
         _async_select_all(c, _sql_for_find(sql), "#{name} Load", binds, preparable: preparable, allow_retry: allow_retry)
       end.then do |result|
-        _load_from_sql(result, &block)
+        _load_from_sql(result, sql, &block)
       end
     end
 
@@ -89,9 +89,12 @@ module ActiveRecord
       FutureResult.wrap(connection.select_all(arel, name, binds, async: async, **kwargs))
     end
 
-    #: (ActiveRecord::Result) ?{ (ActiveRecord::Base) -> void } -> Array[ActiveRecord::Base]
-    def _load_from_sql(result_set, &block) # :nodoc:
+    # `query` is what the result was loaded with, a Relation or anything #find_by_sql takes.
+    #: (ActiveRecord::Result, untyped) ?{ (ActiveRecord::Base) -> void } -> Array[ActiveRecord::Base]
+    def _load_from_sql(result_set, query, &block) # :nodoc:
       return [] if result_set.empty?
+
+      warn_on_ambiguous_primary_key(result_set, query)
 
       message_bus = ActiveSupport::Notifications.instrumenter
 
@@ -156,6 +159,34 @@ module ActiveRecord
 
         statement, *values = sql
         bound_sql_literal_for(statement.to_s, values)
+      end
+
+      # Columns are matched to attributes by name and the last one wins, so a
+      # joined table's key can replace the record's own, and saving or destroying
+      # the record would then touch another row. Selecting the same value more
+      # than once is harmless.
+      def warn_on_ambiguous_primary_key(result_set, query)
+        columns = result_set.columns
+
+        Array(primary_key).each do |key|
+          next unless columns.count(key) > 1
+
+          indexes = columns.each_index.select { |index| columns[index] == key }
+          next if result_set.rows.all? { |row| row.values_at(*indexes).uniq.one? }
+          # The logger is the main Ractor's own.
+          next unless ActiveSupport::Ractors.main? && logger&.warn?
+
+          sql = if query.respond_to?(:to_sql)
+            query.to_sql
+          else
+            query.is_a?(Array) ? sanitize_sql(query) : query
+          end
+
+          logger.warn "#{name} was loaded with more than one `#{key}` column, and their values differ. " \
+            "The last one is used, so records may have the `#{key}` of another table's row. " \
+            "Select only the columns you need, for example with " \
+            "`select(\"#{table_name}.*\")`. Query: #{sql}"
+        end
       end
   end
 end
