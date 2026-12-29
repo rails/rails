@@ -17,6 +17,14 @@ module ActiveModel
         assert_equal datetime_string, type.cast(datetime_string).strftime("%FT%T")
       end
 
+      def test_type_cast_from_invalid_calendar_date_string_returns_nil
+        type = Type::DateTime.new
+        assert_nil type.cast("2024-02-30")
+        assert_nil type.cast("2023-02-29 12:00:00")
+        assert_nil type.cast("2024-04-31T12:00:00Z")
+        assert_equal ::Time.utc(2024, 2, 29), type.cast("2024-02-29")
+      end
+
       def test_string_to_time_with_timezone
         ["UTC", "US/Eastern"].each do |zone|
           with_timezone_config default: zone do
