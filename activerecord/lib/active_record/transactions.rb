@@ -518,7 +518,7 @@ module ActiveRecord
           transaction = connection.current_transaction
           if transaction.open?
             # The transaction only has a weak reference to it.
-            @_deletion = Deletion.new(self, transaction)
+            @_deletion = Deletion.new(self, transaction.state)
             transaction.add_record(@_deletion, false)
           end
         end
@@ -634,9 +634,9 @@ module ActiveRecord
   class Deletion # :nodoc:
     STATE = %i[@attributes @mutations_from_database @previously_new_record @destroyed].freeze
 
-    def initialize(record, transaction)
+    def initialize(record, transaction_state)
       @record = record
-      @transaction_state = transaction.state
+      @transaction_state = transaction_state
       @record_state = STATE.index_with { |name| record.instance_variable_get(name) }
     end
 
