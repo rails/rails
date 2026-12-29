@@ -1,3 +1,28 @@
+*   Fix loading a `has_many :through` when the scope of an association it goes
+    through joins the table of its source, and has a condition on that table.
+
+    ```ruby
+    class Post < ActiveRecord::Base
+      has_many :categorizations
+      has_many :categories, through: :categorizations
+    end
+
+    class Author < ActiveRecord::Base
+      has_many :general_posts, -> {
+        joins(:categories).where("categorizations.category_id": 1)
+      }, class_name: "Post"
+      has_many :general_post_categorizations, through: :general_posts, source: :categorizations
+    end
+
+    author.general_post_categorizations
+    ```
+
+    The condition was applied to the loaded records too, so this returned only
+    the categorizations in the category. It now returns every categorization of
+    the general posts, as with `preload` and `eager_load`.
+
+    *Ryuta Kamizono*
+
 *   Fix `eager_load` of a `has_many :through` with conditions on the `through`
     table when the query already joins that table.
 
