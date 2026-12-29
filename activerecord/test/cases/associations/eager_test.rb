@@ -201,6 +201,7 @@ class EagerAssociationTest < ActiveRecord::TestCase
     has_many :comments, foreign_key: :post_id
     has_many :named_categorizations, -> { joins(:category).where("categories.name": ["General", "Technology"]) },
       class_name: "Categorization", foreign_key: :post_id
+    has_many :general_authors, -> { where(categorizations: { category_id: 1 }) }, through: :categorizations, source: :author
   end
 
   class ScopeJoinsAuthor < ActiveRecord::Base
@@ -225,6 +226,12 @@ class EagerAssociationTest < ActiveRecord::TestCase
           where(aliased[:category_id].eq(1)).where("categorizations.category_id": 2)
       }
     end
+
+    has_many :categorizations, foreign_key: :author_id
+    has_many :written_posts, class_name: "EagerAssociationTest::ScopeJoinsPost", through: :categorizations, source: :post
+    has_many :general_written_posts, -> { where(categorizations: { category_id: 1 }) },
+      class_name: "EagerAssociationTest::ScopeJoinsPost", through: :categorizations, source: :post
+    has_many :general_coauthors, through: :written_posts, source: :general_authors
 
     has_many :general_post_named_categorizations, through: :general_posts, source: :named_categorizations
     has_many :categorized_post_categorizations, through: :categorized_posts, source: :categorizations
@@ -276,6 +283,22 @@ class EagerAssociationTest < ActiveRecord::TestCase
       loaded = ScopeJoinsAuthor.eager_load(association).index_with { |a| a.public_send(association).map(&:id).sort }
       assert_equal expected, loaded.reject { |_, ids| ids.empty? }, association
     end
+  end
+
+  def test_eager_loading_with_conditions_on_a_through_table_joined_again
+    Categorization.create!(post: posts(:thinking), category_id: 2, author: authors(:david))
+    authors = ScopeJoinsAuthor.where(id: authors(:david).id)
+
+    [authors.eager_load(:general_written_posts), authors.joins(:categorizations).eager_load(:general_written_posts)].each do |relation|
+      assert_equal [posts(:welcome).id], relation.flat_map(&:general_written_posts).map(&:id)
+    end
+  end
+
+  def test_eager_loading_with_conditions_on_the_last_of_the_through_tables_with_the_same_name
+    Categorization.create!(post: posts(:thinking), category_id: 2, author: authors(:david))
+    authors = ScopeJoinsAuthor.where(id: authors(:david).id).eager_load(:general_coauthors)
+
+    assert_equal [authors(:david).id, authors(:mary).id], authors.flat_map(&:general_coauthors).map(&:id).sort
   end
 
   def test_joining_through_a_scope_that_joins_a_table_twice
