@@ -209,14 +209,20 @@ module ActiveRecord
 
               unless others.empty?
                 join_sources = arel.join_sources
-                joins.concat join_sources
                 alias_tracker.aliases.replace(aliases) unless aliases.equal?(alias_tracker.aliases)
 
                 if reusable
-                  reused_join = join_sources.find do |join|
+                  reused_index = join_sources.index do |join|
                     Arel::Table === join.left && join.left.name == reusable.name
                   end
+                  reused_join = join_sources[reused_index] if reused_index
+
+                  # `joins` leaves out the owners without a record, even if the scope has an outer join.
+                  if reused_join.is_a?(Arel::Nodes::OuterJoin) && join_type == Arel::Nodes::InnerJoin
+                    reused_join = join_sources[reused_index] = join_type.new(reused_join.left, reused_join.right)
+                  end
                 end
+                joins.concat join_sources
 
                 if reused_join && reused_join.equal?(join_sources.last)
                   # The next link replaces the `ON` clause of the join it claims,
@@ -275,9 +281,9 @@ module ActiveRecord
             source_reflection = next_reflection.source_reflection
             return unless source_reflection
 
-            reused = scope.joins_values.any? do |value|
-              joins_association?(value, klass, source_reflection)
-            end
+            values = scope.joins_values + scope.left_outer_joins_values
+            values += scope.eager_load_values | scope.includes_values unless scope.references_values.empty?
+            reused = values.any? { |value| joins_association?(value, klass, source_reflection) }
 
             next_table if reused
           end

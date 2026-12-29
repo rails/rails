@@ -192,6 +192,43 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assertions.call(Firm.eager_load(:readonly_account, :accounts).first)
   end
 
+  class ScopeJoinsPost < ActiveRecord::Base
+    self.table_name = "posts"
+    self.inheritance_column = nil
+
+    has_many :categorizations, foreign_key: :post_id
+  end
+
+  class ScopeJoinsAuthor < ActiveRecord::Base
+    self.table_name = "authors"
+
+    with_options class_name: "EagerAssociationTest::ScopeJoinsPost", foreign_key: :author_id do
+      has_many :joined_posts, -> { joins(:categorizations).where("categorizations.category_id": 1) }
+      has_many :included_posts, -> { includes(:categorizations).where("categorizations.category_id": 1) }
+      has_many :left_joined_posts, -> { left_joins(:categorizations).where("categorizations.category_id": 1) }
+    end
+
+    has_many :joined_post_categorizations, through: :joined_posts, source: :categorizations
+    has_many :included_post_categorizations, through: :included_posts, source: :categorizations
+    has_many :left_joined_post_categorizations, through: :left_joined_posts, source: :categorizations
+  end
+
+  def test_reading_through_a_scope_that_joins_the_source_applies_its_conditions_to_the_source
+    %i[joined_post_categorizations included_post_categorizations left_joined_post_categorizations].each do |association|
+      read = ->(authors) { authors.order(:id).map { |a| a.public_send(association).map(&:id).uniq.sort } }
+      expected = ScopeJoinsAuthor.order(:id).map do |a|
+        Categorization.where(post_id: ScopeJoinsPost.where(author_id: a.id), category_id: 1).ids.sort
+      end
+      owners = ScopeJoinsAuthor.order(:id).ids.zip(expected).reject { |_, ids| ids.empty? }.map(&:first)
+      assert_not_equal ScopeJoinsAuthor.count, owners.size
+
+      assert_equal expected, read.(ScopeJoinsAuthor.all), association
+      assert_equal expected.reject(&:empty?), read.(ScopeJoinsAuthor.eager_load(association)).reject(&:empty?), association
+      assert_equal owners, ScopeJoinsAuthor.joins(association).distinct.ids.sort, association
+      assert_equal expected.flatten, ScopeJoinsAuthor.joins(association).distinct.pluck("categorizations.id").sort, association
+    end
+  end
+
   def test_with_ordering
     list = Post.all.merge!(includes: :comments, order: "posts.id DESC").to_a
     [:other_by_mary, :other_by_bob, :misc_by_mary, :misc_by_bob, :eager_other,
