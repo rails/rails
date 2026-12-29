@@ -82,6 +82,19 @@ module ActionView
       # tag.div tag.p('Hello world!')  # => <div><p>Hello world!</p></div>
       # ```
       #
+      # To embed multiple children, push them into the buffer provided as a
+      # block argument:
+      #
+      # ```
+      # tag.div { |b|
+      #   b << tag.p('Hello world!')
+      #   b << false && tag.p('This will be ignored')
+      #   b << tag.p('This will be ignored too') if false
+      #   b << tag.p('Konnichiwa Sekai!')
+      # }
+      # # => <div><p>Hello world!</p><p>Konnichiwa Sekai!</p></div>
+      # ```
+      #
       # Content can also be captured with a block, which is useful in templates:
       #
       # ```
@@ -1609,10 +1622,16 @@ module ActionView
 
         private
           def tag_string(name, options, content = nil, escape: true, &block)
-            if content && block_given?
-              content += @view_context.capture(self, &block)
-            elsif block_given?
-              content = @view_context.capture(self, &block)
+            if block_given?
+              buffer = []
+              captured = @view_context.capture(buffer, &block)
+              captured = @view_context.safe_join(buffer.compact_blank) if buffer.present?
+
+              if content
+                content += captured
+              else
+                content = captured
+              end
             end
 
             content_tag_string(name, content, options, escape)
