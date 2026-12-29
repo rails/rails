@@ -287,6 +287,46 @@ class OptimisticLockingTest < ActiveRecord::TestCase
     assert_equal 1, p1.lock_version
   end
 
+  def test_preserve_lock_version_on_touch_is_discarded_with_a_rolled_back_deferred_touch
+    p1 = Person.find(1)
+
+    Person.transaction do
+      ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch { p1.touch_later }
+      raise ActiveRecord::Rollback
+    end
+    p1.touch
+
+    assert_equal 1, p1.reload.lock_version
+  end
+
+  def test_preserve_lock_version_on_touch_in_a_rolled_back_savepoint_does_not_affect_the_outer_deferred_touch
+    p1 = Person.find(1)
+
+    Person.transaction do
+      p1.touch_later
+      Person.transaction(requires_new: true) do
+        ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch { p1.touch_later }
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_equal 1, p1.reload.lock_version
+  end
+
+  def test_preserve_lock_version_on_touch_of_the_outer_deferred_touch_survives_a_savepoint_rollback
+    p1 = Person.find(1)
+
+    Person.transaction do
+      ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch { p1.touch_later }
+      Person.transaction(requires_new: true) do
+        ActiveRecord::Locking::Optimistic.preserve_lock_version_on_touch { p1.touch_later }
+        raise ActiveRecord::Rollback
+      end
+    end
+
+    assert_equal 0, p1.reload.lock_version
+  end
+
   def test_update_with_dirty_primary_key
     assert_raises(ActiveRecord::RecordNotUnique) do
       person = Person.find(1)

@@ -66,8 +66,8 @@ module ActiveRecord
       # exited.
       module DeferredTouch # :nodoc:
         def touch_later(*)
-          if Optimistic.preserving_lock_version_on_touch?
-            @_skip_locking_column_on_touch = true
+          if Optimistic.preserving_lock_version_on_touch? && !_deferred_touch_preserves_lock_version?
+            @_lock_version_preserved_in = self.class.with_connection(&:current_transaction).state
           end
           super
         end
@@ -146,7 +146,7 @@ module ActiveRecord
           end
           super
         ensure
-          @_skip_locking_column_on_touch = nil
+          @_lock_version_preserved_in = nil
         end
 
         def _update_row(attribute_names, attempted_action = "update")
@@ -189,7 +189,11 @@ module ActiveRecord
         end
 
         def _skip_locking_column_on_touch?
-          @_skip_locking_column_on_touch || Optimistic.preserving_lock_version_on_touch?
+          _deferred_touch_preserves_lock_version? || Optimistic.preserving_lock_version_on_touch?
+        end
+
+        def _deferred_touch_preserves_lock_version?
+          @_lock_version_preserved_in && !@_lock_version_preserved_in.rolledback?
         end
 
         def destroy_row

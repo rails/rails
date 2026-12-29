@@ -557,6 +557,7 @@ module ActiveRecord
             attr
           end
           @_lock_history&.restore(attributes)
+          @_deferred_touch&.restore(attributes)
           @attributes = attributes
           @mutations_from_database = nil
           @mutations_before_last_save = nil
@@ -644,7 +645,10 @@ module ActiveRecord
       return unless @record.destroyed? && @transaction_state.rolledback?
 
       attributes = @record_state[:@attributes]
-      @record.instance_variable_get(:@_lock_history)&.restore(attributes) unless attributes.frozen?
+      unless attributes.frozen?
+        @record.instance_variable_get(:@_lock_history)&.restore(attributes)
+        @record.instance_variable_get(:@_deferred_touch)&.restore(attributes)
+      end
       @record_state.each { |name, value| @record.instance_variable_set(name, value) }
       @record.destroyed_by_association = nil
       @record.instance_variable_set(:@_trigger_destroy_callback, false)
