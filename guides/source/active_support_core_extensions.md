@@ -20,9 +20,9 @@ After reading this guide, you will know:
 --------------------------------------------------------------------------------
 
 NOTE: This document does not list every single core extension. The [Rails API
-docs](https://api.rubyonrails.org) are a great resource for that. The  guide
+docs](https://api.rubyonrails.org) are a great resource for that. The guide
 aims to highlight various use cases for Active Support methods and show the
-breath of the methods Rails adds to Ruby.
+breadth of the methods Rails adds to Ruby.
 
 What are Core Extensions
 ------------------------
