@@ -6,23 +6,23 @@ module SharedBufferTests
   def self.included(test_case)
     test_case.test "#<< maintains HTML safety" do
       @buffer << "<script>alert('pwned!')</script>"
-      assert_predicate @buffer, :html_safe?
-      assert_predicate output, :html_safe?
+      assert_true @buffer.html_safe?
+      assert_true output.html_safe?
       assert_equal "&lt;script&gt;alert(&#39;pwned!&#39;)&lt;/script&gt;", output
     end
 
     test_case.test "#safe_append= bypasses HTML safety" do
       @buffer.safe_append = "<p>This is fine</p>"
-      assert_predicate @buffer, :html_safe?
-      assert_predicate output, :html_safe?
+      assert_true @buffer.html_safe?
+      assert_true output.html_safe?
       assert_equal "<p>This is fine</p>", output
     end
 
     test_case.test "#raw allow to bypass HTML escaping" do
       raw_buffer = @buffer.raw
       raw_buffer << "<script>alert('pwned!')</script>"
-      assert_predicate @buffer, :html_safe?
-      assert_predicate output, :html_safe?
+      assert_true @buffer.html_safe?
+      assert_true output.html_safe?
       assert_equal "<script>alert('pwned!')</script>", output
     end
 
@@ -32,7 +32,7 @@ module SharedBufferTests
         @buffer << "George!"
       end
       assert_equal "George!", result
-      assert_predicate result, :html_safe?
+      assert_true result.html_safe?
 
       @buffer << " World!"
       assert_equal "Hello World!", output
@@ -45,7 +45,7 @@ module SharedBufferTests
         raw_buffer << "George!"
       end
       assert_equal "George!", result
-      assert_predicate result, :html_safe?
+      assert_true result.html_safe?
 
       @buffer << " World!"
       assert_equal "Hello World!", output

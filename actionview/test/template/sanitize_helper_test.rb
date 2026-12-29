@@ -111,7 +111,7 @@ class SanitizeHelperTest < ActionView::TestCase
       "safe_list_sanitizer#sanitize / asdf / #{{ tags: ["a", "b"] }}",
       self.sanitize("asdf", tags: ["a", "b"]),
     )
-    assert_predicate(self.sanitize("asdf"), :html_safe?)
+    assert_true(self.sanitize("asdf").html_safe?)
   end
 
   test "sanitize_css calls sanitize_css on the safe_list_sanitizer" do
@@ -123,7 +123,7 @@ class SanitizeHelperTest < ActionView::TestCase
       "full_sanitizer#sanitize / asdf / {}",
       self.strip_tags("asdf"),
     )
-    assert_predicate(self.strip_tags("asdf"), :html_safe?)
+    assert_true(self.strip_tags("asdf").html_safe?)
   end
 
   test "strip_links calls sanitize on the link_sanitizer" do
@@ -131,7 +131,7 @@ class SanitizeHelperTest < ActionView::TestCase
       "link_sanitizer#sanitize / asdf / {}",
       self.strip_links("asdf"),
     )
-    assert_not_predicate(self.strip_links("asdf"), :html_safe?)
+    assert_false(self.strip_links("asdf").html_safe?)
   end
 
   private

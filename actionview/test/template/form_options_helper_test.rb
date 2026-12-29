@@ -211,7 +211,7 @@ class FormOptionsHelperTest < ActionView::TestCase
   end
 
   def test_array_options_for_select_is_html_safe
-    assert_predicate options_for_select([ "a", [ "b", { class: "b" } ] ]), :html_safe?
+    assert_true options_for_select([ "a", [ "b", { class: "b" } ] ]).html_safe?
   end
 
   def test_array_options_for_select_does_not_escape_html_safe_text
@@ -422,7 +422,7 @@ class FormOptionsHelperTest < ActionView::TestCase
   end
 
   def test_option_groups_from_collection_for_select_returns_html_safe_string
-    assert_predicate option_groups_from_collection_for_select(dummy_continents, "countries", "continent_name", "country_id", "country_name", "dk"), :html_safe?
+    assert_true option_groups_from_collection_for_select(dummy_continents, "countries", "continent_name", "country_id", "country_name", "dk").html_safe?
   end
 
   def test_grouped_options_for_select_with_array
@@ -470,7 +470,7 @@ class FormOptionsHelperTest < ActionView::TestCase
   end
 
   def test_grouped_options_for_select_returns_html_safe_string
-    assert_predicate grouped_options_for_select([["Hats", ["Baseball Cap", "Cowboy Hat"]]]), :html_safe?
+    assert_true grouped_options_for_select([["Hats", ["Baseball Cap", "Cowboy Hat"]]]).html_safe?
   end
 
   def test_grouped_options_for_select_with_prompt_returns_html_escaped_string
@@ -560,7 +560,7 @@ class FormOptionsHelperTest < ActionView::TestCase
   end
 
   def test_time_zone_options_returns_html_safe_string
-    assert_predicate time_zone_options_for_select, :html_safe?
+    assert_true time_zone_options_for_select.html_safe?
   end
 
   def test_select

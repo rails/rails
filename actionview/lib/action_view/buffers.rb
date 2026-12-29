@@ -37,6 +37,7 @@ module ActionView
       @raw_buffer.dup
     end
 
+    #: () -> true
     def html_safe?
       true
     end
@@ -134,6 +135,7 @@ module ActionView
       @block = old_block
     end
 
+    #: () -> true
     def html_safe?
       true
     end

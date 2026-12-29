@@ -149,7 +149,7 @@ class UrlHelperTest < ActiveSupport::TestCase
   end
 
   def test_mail_to_returns_html_safe_string
-    assert_predicate mail_to("david@loudthinking.com"), :html_safe?
+    assert_true mail_to("david@loudthinking.com").html_safe?
   end
 
   def test_mail_to_with_block
@@ -216,7 +216,7 @@ class UrlHelperTest < ActiveSupport::TestCase
   end
 
   def test_sms_to_returns_html_safe_string
-    assert_predicate sms_to("15155555785"), :html_safe?
+    assert_true sms_to("15155555785").html_safe?
   end
 
   def test_sms_to_with_block
@@ -285,7 +285,7 @@ class UrlHelperTest < ActiveSupport::TestCase
   end
 
   def test_phone_to_returns_html_safe_string
-    assert_predicate phone_to("1234567890"), :html_safe?
+    assert_true phone_to("1234567890").html_safe?
   end
 
   def test_phone_to_with_block
