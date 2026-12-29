@@ -137,6 +137,15 @@ module ActiveRecord
         [WhereClause.new(own), WhereClause.new(others)]
       end
 
+      # Reads the columns of the tables named by the keys from the values instead.
+      # An SQL string or a subquery is left as it is.
+      def replace_tables(tables)
+        tables = tables.reject { |name, table| table.name == name }
+        return self if tables.empty?
+
+        WhereClause.new(replace_tables_in(predicates, tables))
+      end
+
       def extract_attributes
         attrs = []
         each_attributes { |attr, _| attrs << attr }
@@ -179,6 +188,35 @@ module ActiveRecord
             node.flat_map { |child| operands(child) }
           else
             [node]
+          end
+        end
+
+        def replace_tables_in(node, tables)
+          return node if plain_value?(node)
+
+          case node
+          when PredicateBuilder::ComparisonAttribute
+            node.class.new(replace_tables_in(node.attribute, tables), node.type_caster)
+          when Arel::Attributes::Attribute
+            table = tables[node.relation.name]
+            table ? table[node.name] : node
+          when Arel::Nodes::HomogeneousIn
+            node.class.new(node.values, replace_tables_in(node.attribute, tables), node.type)
+          when Arel::Nodes::Binary
+            node.dup.tap do |copy|
+              copy.left = replace_tables_in(node.left, tables)
+              copy.right = replace_tables_in(node.right, tables)
+            end
+          when Arel::Nodes::Nary
+            node.class.new(replace_tables_in(node.children, tables))
+          when Arel::Nodes::Unary
+            node.dup.tap { |copy| copy.expr = replace_tables_in(node.expr, tables) }
+          when Arel::Nodes::Function
+            node.dup.tap { |copy| copy.expressions = replace_tables_in(node.expressions, tables) }
+          when Array
+            node.map { |child| replace_tables_in(child, tables) }
+          else
+            node
           end
         end
 

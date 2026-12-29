@@ -59,6 +59,7 @@ module ActiveRecord
         @supports_window_functions = supports_window_functions
         @limits_per_record = limits_per_record
         @orders = []
+        @tables = {}
       end
 
       # Note the reflections a chain only passes through, which share a join.
@@ -97,7 +98,14 @@ module ActiveRecord
           arel_table = arel_table.alias(aliased_name)
         end
 
+        add_table(table_name, arel_table)
         arel_table
+      end
+
+      # The first table joined under a name is the one that conditions read by
+      # it, unless a later one goes by that very name.
+      def add_table(name, table)
+        tables[name] = table if table.name == name || !tables.key?(name)
       end
 
       attr_reader :aliases
@@ -105,6 +113,9 @@ module ActiveRecord
       # The orders a join of this query asks the query around it for: a join
       # does not keep the order of a subquery it reads.
       attr_reader :orders
+
+      # The tables joined, by the names that conditions read them under.
+      attr_reader :tables
 
       private
         def table_alias_for(table_name)

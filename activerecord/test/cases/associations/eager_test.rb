@@ -197,20 +197,73 @@ class EagerAssociationTest < ActiveRecord::TestCase
     self.inheritance_column = nil
 
     has_many :categorizations, foreign_key: :post_id
+    has_many :categories, through: :categorizations
+    has_many :comments, foreign_key: :post_id
+    has_many :named_categorizations, -> { joins(:category).where("categories.name": ["General", "Technology"]) },
+      class_name: "Categorization", foreign_key: :post_id
   end
 
   class ScopeJoinsAuthor < ActiveRecord::Base
     self.table_name = "authors"
 
     with_options class_name: "EagerAssociationTest::ScopeJoinsPost", foreign_key: :author_id do
+      has_many :general_posts, -> { joins(:categories).where("categories.name": "General") }
+      has_many :categorized_posts, -> { joins(:categories).where("categorizations.category_id": 1) }
       has_many :joined_posts, -> { joins(:categorizations).where("categorizations.category_id": 1) }
       has_many :included_posts, -> { includes(:categorizations).where("categorizations.category_id": 1) }
       has_many :left_joined_posts, -> { left_joins(:categorizations).where("categorizations.category_id": 1) }
+      has_many :twice_joined_posts, -> {
+        joins(:named_categorizations, :categorizations).
+          where(named_categorizations: { category_id: 1 }, categorizations: { category_id: 2 })
+      }
+      has_many :arel_joined_posts, -> {
+        aliased = Categorization.arel_table.alias("aliased")
+        on = table.create_on(aliased[:post_id].eq(table[:id]))
+        joins(table.create_join(aliased, on)).joins(:categorizations).
+          where(aliased[:category_id].eq(1)).where("categorizations.category_id": 2)
+      }
     end
 
+    has_many :general_post_named_categorizations, through: :general_posts, source: :named_categorizations
+    has_many :categorized_post_categorizations, through: :categorized_posts, source: :categorizations
+    has_many :twice_joined_post_comments, through: :twice_joined_posts, source: :comments
+    has_many :arel_joined_post_comments, through: :arel_joined_posts, source: :comments
     has_many :joined_post_categorizations, through: :joined_posts, source: :categorizations
     has_many :included_post_categorizations, through: :included_posts, source: :categorizations
     has_many :left_joined_post_categorizations, through: :left_joined_posts, source: :categorizations
+  end
+
+  def test_joining_through_a_scope_with_conditions_on_a_table_joined_again
+    {
+      general_post_named_categorizations: [:general_posts, :named_categorizations],
+      categorized_post_categorizations: [:categorized_posts, :categorizations],
+    }.each do |association, (through, source)|
+      expected = ScopeJoinsAuthor.all.index_with { |a| a.public_send(through).uniq.flat_map(&source).map(&:id).sort }
+      expected.reject! { |_, ids| ids.empty? }
+      assert_not_empty expected, association
+
+      joined = ScopeJoinsAuthor.joins(association)
+      assert_equal expected.keys.map(&:id).sort, joined.distinct.ids.sort, association
+      assert_equal expected.values.flatten.uniq.sort, joined.distinct.pluck("categorizations.id").sort, association
+
+      loaded = ScopeJoinsAuthor.eager_load(association).index_with { |a| a.public_send(association).map(&:id).sort }
+      assert_equal expected, loaded.reject { |_, ids| ids.empty? }, association
+    end
+  end
+
+  def test_joining_through_a_scope_that_joins_a_table_twice
+    Categorization.create!(post: posts(:welcome), category_id: 2, author: authors(:david))
+    expected = posts(:welcome).comments.ids.sort
+    assert_not_empty expected
+
+    # Takes the name of the table, so that the joins of the scope take aliases.
+    authors = ScopeJoinsAuthor.joins("INNER JOIN categorizations ON categorizations.author_id = authors.id")
+
+    %i[twice_joined_post_comments arel_joined_post_comments].each do |association|
+      [ScopeJoinsAuthor, authors].each do |relation|
+        assert_equal expected, relation.joins(association).distinct.pluck("comments.id").sort, association
+      end
+    end
   end
 
   def test_reading_through_a_scope_that_joins_the_source_applies_its_conditions_to_the_source

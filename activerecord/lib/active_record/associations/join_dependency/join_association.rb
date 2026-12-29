@@ -191,7 +191,8 @@ module ActiveRecord
               reusable = reusable_table(scope, klass, chain[index - 1]) if index > 0 && !others.empty?
               aliases[reusable.name] = 0 if reusable
 
-              arel = scope.arel(aliases)
+              tables = {}
+              arel = scope.arel(aliases, tables)
               nodes = arel.constraints.first
 
               if reused_join
@@ -209,6 +210,8 @@ module ActiveRecord
 
               unless others.empty?
                 join_sources = arel.join_sources
+                others = others.replace_tables(tables.except(klass.table_name))
+                tables.each { |name, joined_table| alias_tracker.add_table(name, joined_table) }
                 alias_tracker.aliases.replace(aliases) unless aliases.equal?(alias_tracker.aliases)
 
                 if reusable
