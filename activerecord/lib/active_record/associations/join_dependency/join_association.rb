@@ -82,6 +82,17 @@ module ActiveRecord
               scope.limit!(1) if reader.reads_one_record?
             end
 
+            # A link picks its records among all of them, and the join around
+            # the subquery keeps the ones of the `source_type`.
+            source_type = nil
+            if partition && index > 0
+              type_clause = reflection.source_type_clause(scope_table)
+              unless type_clause.empty?
+                scope.where_clause -= type_clause
+                source_type = reflection.source_type_clause(table).ast
+              end
+            end
+
             # A link of the chain reads one record of its owner's, which the
             # join cannot say: a query of its own matches the one it reads.
             match_one_record(scope, reflection, table, foreign_table, foreign_klass) if index > 0 && !partition
@@ -149,7 +160,7 @@ module ActiveRecord
               joins = [] unless in_between
               joins << join_type.new(
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Lateral.new(ast), table.name),
-                Arel::Nodes::On.new(Arel::Nodes::True.new)
+                Arel::Nodes::On.new(source_type || Arel::Nodes::True.new)
               )
             elsif partition
               # A subquery of its own cannot read the owner's table, so the
@@ -183,7 +194,7 @@ module ActiveRecord
               joins = [] unless in_between
               joins << join_type.new(
                 Arel::Nodes::TableAlias.new(Arel::Nodes::Grouping.new(numbered), table.name),
-                Arel::Nodes::On.new(Arel::Nodes::And.new(outside + number_range(number, scope)))
+                Arel::Nodes::On.new(Arel::Nodes::And.new(outside + number_range(number, scope) + [*source_type]))
               )
             else
               # Only the predicates in `others` carry the scope's joins along, so a
@@ -369,6 +380,10 @@ module ActiveRecord
             inner_table = reflection.klass.arel_table.alias("#{table.name}_one")
             inner = reflection.join_scope(inner_table, foreign_table, foreign_klass)
             return unless picks_one_record?(reflection, inner)
+
+            # It reads the first of them all, and the join around it keeps
+            # that one if it is of the `source_type`.
+            inner.where_clause -= reflection.source_type_clause(inner_table)
 
             # The owner's table is out of reach where this goes in a subquery
             # of its own, so the keys it is read by are taken off the row.

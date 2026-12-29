@@ -223,6 +223,20 @@ module ActiveRecord
               (through_reflection.limits_per_record? && through_reflection.reads_one_record?)
           end
 
+          # Whether the query that loads the records in between picks them: a
+          # limit does, and so does the order of a `has_one`.
+          def picks_records_in_between?
+            return false if through_scope_filters_source? || !limits_records_in_between?
+            return true if through_reflection.limits_own_records?
+
+            link_scope = through_reflection.klass_join_scope(through_reflection.klass.arel_table)
+            if link = through_reflection.scope
+              return false unless link.arity == 0
+              link_scope = through_reflection.scope_for(link_scope)
+            end
+            !link_scope.effective_order_values.empty?
+          end
+
           # With joins in the scope, the through query joins the source without eager
           # loading it, and returns a record once for each of its source records.
           # A nested through association can repeat a record by itself, so leave it.
@@ -292,7 +306,9 @@ module ActiveRecord
               scope.annotate!(*annotations)
             end
 
-            if options[:source_type]
+            # A link that picks its records picks them among all of them, and
+            # the ones of the `source_type` are kept once they are loaded.
+            if options[:source_type] && !picks_records_in_between?
               scope.where! reflection.foreign_type => options[:source_type]
             end
 

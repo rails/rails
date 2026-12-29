@@ -367,6 +367,12 @@ module ActiveRecord
       def keep_source_type_condition(scope, table) # :nodoc:
       end
 
+      # The condition of a `source_type:` on `table`, for a query that picks
+      # the records of a link to leave to the one around it.
+      def source_type_clause(table) # :nodoc:
+        Relation::WhereClause.empty
+      end
+
       def association_scope_cache(klass, routes, connection, &block)
         key = [self, *routes]
         klass.cached_find_by_statement(connection, key, &block)
@@ -1747,15 +1753,15 @@ module ActiveRecord
         MSG
       end
 
+      def source_type_clause(table) # :nodoc:
+        build_scope(table).instance_exec(nil, &source_type_scope).where_clause
+      end
+
       private
         def source_type_scope
           type = @previous_reflection.foreign_type
           source_type = @previous_reflection.options[:source_type]
           lambda { |object| where(type => source_type) }
-        end
-
-        def source_type_clause(table)
-          build_scope(table).instance_exec(nil, &source_type_scope).where_clause
         end
 
         # Records of a type in the same table are still correctly classed.
