@@ -1,13 +1,3 @@
-*   Discard `ActiveStorage::TransformJob` and `ActiveStorage::PreviewImageJob`
-    when the blob's file is missing.
-
-    Generating a variant or preview of a blob whose file is no longer in the
-    service can never succeed, but the jobs failed and were retried. They now
-    discard on `ActiveStorage::FileNotFoundError`, as `AnalyzeJob` and
-    `MirrorJob` do.
-
-    *Andy Wang*
-
 *   Return 404 from the representation controllers when the original file is missing.
 
     Generating a variant or preview downloads the original. When the file was
@@ -17,14 +7,10 @@
 
     *Yaroslav Shmarov*
 
-*   Discard `ActiveStorage::AnalyzeJob` when the blob's file is missing.
+*   Raise `ActiveStorage::FileNotFoundError` when an S3 object disappears during a streaming download.
 
-    Analysis of a blob whose file is no longer in the service can never
-    succeed, but the job retried it. `AnalyzeJob` now discards on
-    `ActiveStorage::FileNotFoundError`, as `MirrorJob` does.
-
-    `S3Service` now raises `ActiveStorage::FileNotFoundError` from a streaming
-    download whose object is deleted after the download starts, instead of
+    If the object is deleted after the download starts, `S3Service` now raises
+    the same error as when the object was already missing, instead of
     `Aws::S3::Errors::NoSuchKey` or `Aws::S3::Errors::NotFound`.
 
     *Yaroslav Shmarov*
