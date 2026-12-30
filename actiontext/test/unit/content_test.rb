@@ -427,6 +427,58 @@ class ActionText::ContentTest < ActiveSupport::TestCase
     ActionText::ContentHelper.allowed_attributes = old_attrs
   end
 
+  test "extra_allowed_tags permits additional tags on top of the defaults" do
+    html = "<div>safe<s>strikethrough</s><script>unsafe</script></div>"
+
+    assert_not_includes content_from_html(html).to_rendered_html_with_layout, "<s>"
+
+    ActionText::ContentHelper.with(extra_allowed_tags: ["s"]) do
+      rendered = content_from_html(html).to_rendered_html_with_layout
+
+      assert_includes rendered, "<div>"
+      assert_includes rendered, "<s>"
+      assert_not_includes rendered, "<script>"
+    end
+  end
+
+  test "extra_allowed_attributes permits additional attributes on top of the defaults" do
+    html = "<div class='high' data-custom='value' onclick='bad()'>safe</div>"
+
+    assert_not_includes content_from_html(html).to_rendered_html_with_layout, "data-custom"
+
+    ActionText::ContentHelper.with(extra_allowed_attributes: ["data-custom"]) do
+      rendered = content_from_html(html).to_rendered_html_with_layout
+
+      assert_includes rendered, "class"
+      assert_includes rendered, "data-custom"
+      assert_not_includes rendered, "onclick"
+    end
+  end
+
+  test "extra_allowed_tags permits additional tags on top of allowed_tags" do
+    html = "<div>safe<s>strikethrough</s><span>unsafe</span></div>"
+
+    ActionText::ContentHelper.with(allowed_tags: ["div"], extra_allowed_tags: ["s"]) do
+      rendered = content_from_html(html).to_rendered_html_with_layout
+
+      assert_includes rendered, "<div>"
+      assert_includes rendered, "<s>"
+      assert_not_includes rendered, "<span>"
+    end
+  end
+
+  test "extra_allowed_attributes permits additional attributes on top of allowed_attributes" do
+    html = "<div size='large' data-custom='value' class='high'>safe</div>"
+
+    ActionText::ContentHelper.with(allowed_attributes: ["size"], extra_allowed_attributes: ["data-custom"]) do
+      rendered = content_from_html(html).to_rendered_html_with_layout
+
+      assert_includes rendered, "large"
+      assert_includes rendered, "data-custom"
+      assert_not_includes rendered, "high"
+    end
+  end
+
   test "sanitizes attachment markup for Trix" do
     html = '<action-text-attachment content="<img src=\&quot;.\&quot; onerror=alert>"></action-text-attachment>'
     trix_html = '<figure data-trix-attachment="{&quot;content&quot;:&quot;<img src=\\&quot;\\\\%22.\\\\%22\\&quot;>&quot;}"></figure>'

@@ -1,3 +1,16 @@
+*   Add `config.action_text.extra_allowed_tags` and
+    `config.action_text.extra_allowed_attributes`.
+
+    They allow more tags and attributes in rich text content without having to
+    repeat the sanitizer's defaults:
+
+        config.action_text.extra_allowed_tags = ["video", "source"]
+        config.action_text.extra_allowed_attributes = ["controls"]
+
+    Fixes #54478.
+
+    *Thiago Youssef*
+
 *   Show previews of videos, PDFs, and images like HEIC when editing rich text.
 
     Trix displayed these attachments as broken images, because it used the URL
