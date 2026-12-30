@@ -574,6 +574,31 @@ class TransactionCallbacksTest < ActiveRecord::TestCase
     assert_equal [:after_rollback], records.second.history
   end
 
+  def test_savepoint_rollback_in_after_commit_does_not_skip_the_next_callback
+    topic = Class.new(TopicWithCallbacks) do
+      self.inheritance_column = nil
+
+      2.times do
+        after_commit(on: :update) do
+          history << title
+
+          if history.one?
+            transaction do
+              transaction(requires_new: true) do
+                update!(content: "rolled back")
+                raise ActiveRecord::Rollback
+              end
+            end
+          end
+        end
+      end
+    end.find(@first.id)
+
+    topic.update!(title: "updated")
+
+    assert_equal ["updated", "updated"], topic.history
+  end
+
   def test_after_commit_does_not_mutate_the_if_options_array
     opts = []
 

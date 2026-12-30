@@ -456,7 +456,6 @@ module ActiveRecord
       if force_restore_state || @_start_transaction_state&.dig(:transaction_state)&.rolledback?
         restore_transaction_record_state
         @_start_transaction_state = nil
-        @_trigger_update_callback = @_trigger_destroy_callback = false
       end
     end
 
@@ -532,6 +531,8 @@ module ActiveRecord
           destroyed: @destroyed,
           attributes: @attributes,
           frozen?: frozen?,
+          trigger_update_callback: _trigger_update_callback,
+          trigger_destroy_callback: _trigger_destroy_callback,
           transaction_state: self.class.with_connection(&:current_transaction).state
         }
 
@@ -563,6 +564,8 @@ module ActiveRecord
             end
           end
           freeze if restore_state[:frozen?]
+          @_trigger_update_callback = restore_state[:trigger_update_callback]
+          @_trigger_destroy_callback = restore_state[:trigger_destroy_callback]
           @_deletion&.restore
         end
       end
