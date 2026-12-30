@@ -318,7 +318,7 @@ module ActiveRecord
 
         def add_pending_attribute_modification(...)
           super
-          ([self] + descendants).each(&:undefine_attribute_methods)
+          ([self] + descendants).each(&:expire_attribute_methods)
         end
 
         def reset_default_attributes

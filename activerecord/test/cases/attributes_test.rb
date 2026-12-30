@@ -322,6 +322,36 @@ module ActiveRecord
       assert klass.method_defined?(:foo_changed?)
     end
 
+    test "attributes added after attribute methods are generated keep the methods of existing records" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        alias_attribute :heading, :title
+        def title = super.upcase
+      end
+      topic = klass.new(title: "a", author_name: "b")
+
+      klass.attribute(:foo, Type::Value.new)
+      assert_equal "A", topic.title
+      assert_equal "a", topic.heading
+
+      assert_equal "bar", klass.new(foo: "bar").foo
+      assert_equal "A", topic.title
+      assert_equal "b", topic.author_name
+    end
+
+    test "existing records keep their attribute methods when generating them again fails" do
+      klass = Class.new(ActiveRecord::Base) do
+        self.table_name = "topics"
+        def title = super.upcase
+      end
+      topic = klass.new(title: "a")
+
+      klass.attribute(:save, Type::Value.new)
+      assert_raises(DangerousAttributeError) { klass.new }
+
+      assert_equal "A", topic.title
+    end
+
     test "attributes added after subclasses load define methods on the subclass" do
       parent = Class.new(ActiveRecord::Base) do
         self.table_name = "topics"
