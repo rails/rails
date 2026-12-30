@@ -179,6 +179,78 @@ class ActiveStorage::AttachmentTest < ActiveSupport::TestCase
     assert_equal blob, ActiveStorage::Blob.find_signed!(signed_id, purpose: :custom_purpose)
   end
 
+  test "finding a blob from its attachable signed ID without a purpose is deprecated when attachable signed IDs are not required" do
+    blob = create_blob
+
+    with_require_attachable_signed_id(false) do
+      assert_deprecated(ActiveStorage.deprecator) do
+        assert_equal blob, ActiveStorage::Blob.find_signed(blob.attachable_signed_id)
+      end
+
+      assert_deprecated(ActiveStorage.deprecator) do
+        assert_equal blob, ActiveStorage::Blob.find_signed!(blob.attachable_signed_id)
+      end
+    end
+  end
+
+  test "finding a blob from its attachable signed ID accepts the default purpose as a string when attachable signed IDs are not required" do
+    blob = create_blob
+
+    with_require_attachable_signed_id(false) do
+      assert_deprecated(ActiveStorage.deprecator) do
+        assert_equal blob, ActiveStorage::Blob.find_signed(blob.attachable_signed_id, purpose: "blob_id")
+      end
+    end
+  end
+
+  test "finding a blob is not deprecated when attachable signed IDs are not required and no attachable signed ID is given" do
+    blob = create_blob
+
+    with_require_attachable_signed_id(false) do
+      assert_not_deprecated(ActiveStorage.deprecator) do
+        assert_equal blob, ActiveStorage::Blob.find_signed(blob.signed_id)
+        assert_nil ActiveStorage::Blob.find_signed("garbage")
+      end
+    end
+  end
+
+  test "finding a blob from its attachable signed ID without a purpose fails when attachable signed IDs are required" do
+    blob = create_blob
+
+    with_require_attachable_signed_id(true) do
+      assert_nil ActiveStorage::Blob.find_signed(blob.attachable_signed_id)
+
+      assert_raises(ActiveSupport::MessageVerifier::InvalidSignature) do
+        ActiveStorage::Blob.find_signed!(blob.attachable_signed_id)
+      end
+    end
+  end
+
+  test "finding a blob from its attachable signed ID with the attachable purpose is not deprecated" do
+    blob = create_blob
+
+    [ true, false ].each do |required|
+      with_require_attachable_signed_id(required) do
+        assert_not_deprecated(ActiveStorage.deprecator) do
+          assert_equal blob, ActiveStorage::Blob.find_signed(blob.attachable_signed_id, purpose: :attachable)
+          assert_equal blob, ActiveStorage::Blob.find_signed!(blob.attachable_signed_id, purpose: :attachable)
+        end
+      end
+    end
+  end
+
+  test "finding a blob from an attachable signed ID with another purpose fails when attachable signed IDs are not required" do
+    blob = create_blob
+
+    with_require_attachable_signed_id(false) do
+      assert_nil ActiveStorage::Blob.find_signed(blob.attachable_signed_id, purpose: :custom_purpose)
+
+      assert_raises(ActiveSupport::MessageVerifier::InvalidSignature) do
+        ActiveStorage::Blob.find_signed!(blob.attachable_signed_id, purpose: :custom_purpose)
+      end
+    end
+  end
+
   test "getting a signed blob ID from an attachment with an expires_in" do
     blob = create_blob
     @user.avatar.attach(blob)

@@ -76,7 +76,7 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     [ true, false ].each do |required|
       with_require_attachable_signed_id(required) do
         blob = create_blob(filename: "funky.jpg")
-        @user.avatar.attach blob.attachable_signed_id
+        assert_not_deprecated(ActiveStorage.deprecator) { @user.avatar.attach blob.attachable_signed_id }
         assert_equal blob, @user.reload.avatar.blob
       end
     end
@@ -91,19 +91,19 @@ class ActiveStorage::OneAttachedTest < ActiveSupport::TestCase
     end
   end
 
-  test "attaching a blob from the signed ID in its URL is allowed when attachable signed IDs are not required" do
+  test "attaching a blob from the signed ID in its URL is deprecated when attachable signed IDs are not required" do
     with_require_attachable_signed_id(false) do
       blob = create_blob(filename: "funky.jpg")
-      @user.avatar.attach blob.signed_id
+      assert_deprecated(ActiveStorage.deprecator) { @user.avatar.attach blob.signed_id }
       assert_equal blob, @user.reload.avatar.blob
     end
   end
 
-  test "attachable signed IDs from servers which require them are accepted when they are not required" do
+  test "attachable signed IDs created before they are required are accepted afterwards" do
     blob = create_blob(filename: "funky.jpg")
-    signed_id = with_require_attachable_signed_id(true) { blob.attachable_signed_id }
+    signed_id = with_require_attachable_signed_id(false) { blob.attachable_signed_id }
 
-    with_require_attachable_signed_id(false) do
+    with_require_attachable_signed_id(true) do
       @user.avatar.attach signed_id
       assert_equal blob, @user.reload.avatar.blob
     end

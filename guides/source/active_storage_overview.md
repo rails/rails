@@ -343,9 +343,10 @@ fields, so Active Storage keeps the existing attached images when adding a new
 one.
 
 NOTE: The [`signed_id`][ActiveStorage::Blob#signed_id] of a file is part of its
-URLs and can't be used to attach it, otherwise everyone who can view a file could
-attach it to their own records. Only reveal the `attachable_signed_id` to users
-who are allowed to attach the file.
+URLs, so everyone who can view a file knows it. With
+[`config.active_storage.require_attachable_signed_id`](configuring.html#config-active-storage-require-attachable-signed-id)
+enabled, it can't be used to attach the file. Only reveal the
+`attachable_signed_id` to users who are allowed to attach the file.
 
 [ActiveStorage::Blob#attachable_signed_id]:
 https://api.rubyonrails.org/classes/ActiveStorage/Blob.html#method-i-attachable_signed_id

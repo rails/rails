@@ -222,11 +222,30 @@ to their own records. With `config.load_defaults 8.2`, attaching a blob using it
 
 Custom JavaScript which submits the result of a direct upload has to use `blob.attachable_signed_id` instead of
 `blob.signed_id`. File fields with `direct_upload: true` do this already, but if you use the `@rails/activestorage`
-or `@rails/actiontext` npm packages you need to upgrade them as well.
+or `@rails/actiontext` npm packages you need to upgrade them as well. Custom direct upload endpoints have to return
+`attachable_signed_id` in their JSON response.
 
-`attachable_signed_id` works with either value of `config.active_storage.require_attachable_signed_id`, so you can
-deploy these changes first and enable the setting afterwards. Forms which were rendered, and direct uploads which
-were made before the setting got enabled have to be submitted again.
+Code which finds a blob from the result of a direct upload has to pass the `:attachable` purpose:
+
+```ruby
+# Before
+ActiveStorage::Blob.find_signed(params[:avatar])
+
+# After
+ActiveStorage::Blob.find_signed(params[:avatar], purpose: :attachable)
+```
+
+While `config.active_storage.require_attachable_signed_id` is `false`, the old code still works and emits a deprecation
+warning. Rails 8.1 does not accept an `attachable_signed_id`, so upgrade in this order:
+
+1. Deploy Rails 8.2 with the setting disabled.
+2. Deploy the changes to forms, JavaScript, and direct upload endpoints.
+3. Add `purpose: :attachable` and enable the setting in the same deploy. With the purpose, a `signed_id` submitted from
+   a page that was loaded before step 2 is not found, even when the setting is disabled.
+
+During a rolling deploy from Rails 8.1, or after a rollback to it, submitting an `attachable_signed_id` to an 8.1 server
+raises `InvalidSignature`. This includes direct uploads made on an 8.2 server, which have to be uploaded again. Once the
+setting is enabled, pages which were loaded before step 2 have to be reloaded.
 
 ### Enums declared with an Array store names on string columns
 

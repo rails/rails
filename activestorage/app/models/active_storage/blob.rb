@@ -78,11 +78,24 @@ class ActiveStorage::Blob < ActiveStorage::Record
   class << self
     # You can use the signed ID of a blob to refer to it on the client side without fear of tampering.
     # This is particularly helpful for direct uploads where the client-side needs to refer to the blob
-    # that was created ahead of the upload itself on form submission.
+    # that was created ahead of the upload itself on form submission. Direct uploads submit the blob's
+    # `attachable_signed_id`, which needs the `:attachable` purpose:
     #
-    # The signed ID is also used to create stable URLs for the blob through the BlobsController.
+    # ```ruby
+    # ActiveStorage::Blob.find_signed(params[:avatar], purpose: :attachable)
+    # ```
+    #
+    # The default purpose is for the `signed_id`, which is used to create stable URLs for the blob through the
+    # BlobsController.
     def find_signed(id, record: nil, purpose: :blob_id)
-      super(id, purpose: purpose)
+      blob = super(id, purpose: purpose)
+
+      if blob.nil? && attachable_purpose_optional_for?(purpose)
+        blob = super(id, purpose: :attachable)
+        warn_about_missing_attachable_purpose if blob
+      end
+
+      blob
     end
 
     # Works like `find_signed`, but will raise an `ActiveSupport::MessageVerifier::InvalidSignature`
@@ -90,19 +103,23 @@ class ActiveStorage::Blob < ActiveStorage::Record
     # It will also raise an `ActiveRecord::RecordNotFound` exception if the valid signed id can't find a record.
     def find_signed!(id, record: nil, purpose: :blob_id)
       super(id, purpose: purpose)
+    rescue ActiveSupport::MessageVerifier::InvalidSignature
+      raise unless attachable_purpose_optional_for?(purpose)
+
+      super(id, purpose: :attachable).tap { warn_about_missing_attachable_purpose }
     end
 
     # Finds the blob to attach from a signed ID received from the client. Raises the same exceptions as `find_signed!`.
     def find_attachable_signed!(id, record: nil) # :nodoc:
-      if ActiveStorage.require_attachable_signed_id
-        find_signed!(id, record: record, purpose: :attachable)
-      else
-        begin
-          find_signed!(id, record: record)
-        rescue ActiveSupport::MessageVerifier::InvalidSignature
-          # Servers which already require attachable signed IDs may be running side by side with us during a deploy
-          find_signed!(id, record: record, purpose: :attachable)
-        end
+      find_signed!(id, record: record, purpose: :attachable)
+    rescue ActiveSupport::MessageVerifier::InvalidSignature
+      raise if ActiveStorage.require_attachable_signed_id
+
+      find_signed!(id, record: record).tap do
+        ActiveStorage.deprecator.warn(<<~MSG.squish)
+          Attaching a blob using its `signed_id` is deprecated and will raise an error in Rails 8.3.
+          Use `attachable_signed_id` instead.
+        MSG
       end
     end
 
@@ -197,6 +214,17 @@ class ActiveStorage::Blob < ActiveStorage::Record
           metadata
         end
       end
+
+      def attachable_purpose_optional_for?(purpose)
+        purpose.to_s == "blob_id" && !ActiveStorage.require_attachable_signed_id
+      end
+
+      def warn_about_missing_attachable_purpose
+        ActiveStorage.deprecator.warn(<<~MSG.squish)
+          Finding a blob from its `attachable_signed_id` without `purpose: :attachable`
+          is deprecated and will not work in Rails 8.3.
+        MSG
+      end
   end
 
   include Analyzable
@@ -239,11 +267,8 @@ class ActiveStorage::Blob < ActiveStorage::Record
   # ```erb
   # <%= form.hidden_field :avatar, value: user.avatar.attachable_signed_id %>
   # ```
-  #
-  # When `config.active_storage.require_attachable_signed_id` is `false` this is the same as `signed_id`.
   def attachable_signed_id(expires_in: nil, expires_at: nil)
-    purpose = ActiveStorage.require_attachable_signed_id ? :attachable : :blob_id
-    signed_id(purpose: purpose, expires_in: expires_in, expires_at: expires_at)
+    signed_id(purpose: :attachable, expires_in: expires_in, expires_at: expires_at)
   end
 
   # Returns the key pointing to the file on the service that's associated with this blob. The key is the

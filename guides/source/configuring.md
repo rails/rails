@@ -4148,8 +4148,9 @@ Determines whether a blob can only be attached to a record using its `attachable
 blob is part of its URLs, so when this is `false` everyone who can view a file can also attach it to their own
 records.
 
-When this is `false`, `attachable_signed_id` returns the same value as `signed_id`, and both kinds of signed IDs are
-accepted.
+When this is `false`, both kinds of signed IDs are accepted, but attaching a blob using its `signed_id` is deprecated.
+Passing an `attachable_signed_id` to `ActiveStorage::Blob.find_signed` or `find_signed!` without `purpose: :attachable`
+is deprecated as well.
 
 The default value depends on the `config.load_defaults` target version:
 

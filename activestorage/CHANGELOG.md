@@ -2,14 +2,21 @@
     signed ID from their URLs.
 
     Everyone who could view a file could take the `signed_id` from its URL and attach the blob to a record of
-    their own, which also prevented the blob from being purged. Attaching now requires the signed ID returned by
-    the new `ActiveStorage::Blob#attachable_signed_id`, which the direct uploads endpoint returns as well.
+    their own, which also prevented the blob from being purged. When enabled, attaching requires the signed ID
+    returned by the new `ActiveStorage::Blob#attachable_signed_id`, which the direct uploads endpoint returns as well.
 
     ```erb
     <%= form.hidden_field :avatar, value: user.avatar.attachable_signed_id %>
     ```
 
-    Enabled with `load_defaults 8.2`.
+    To find a blob from an `attachable_signed_id`, pass its purpose:
+
+    ```ruby
+    ActiveStorage::Blob.find_signed(params[:avatar], purpose: :attachable)
+    ```
+
+    Enabled with `load_defaults 8.2`. When disabled, attaching a blob using its `signed_id`, and finding a blob
+    from its `attachable_signed_id` without the purpose, are deprecated.
 
     Fixes #41413.
 
