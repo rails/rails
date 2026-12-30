@@ -190,6 +190,88 @@ class ActionText::ModelTest < ActiveSupport::TestCase
     end
   end
 
+  test "if disallowing blanks, keeps rich text record when content is set again before saving" do
+    message = MessageWithoutBlanks.create!(subject: "Greetings", content: "content")
+    message.content = ""
+    message.content = "second thoughts"
+
+    assert_no_changes "ActionText::RichText.count" do
+      message.save!
+    end
+    assert_equal "second thoughts", message.reload.content.to_plain_text
+  end
+
+  test "if disallowing blanks, does not store rich text record when content is set and cleared before saving" do
+    message = MessageWithoutBlanks.new(subject: "Greetings", content: "content")
+    message.content = ""
+
+    assert_no_changes "ActionText::RichText.count" do
+      message.save!
+    end
+    assert_not message.reload.content?
+  end
+
+  test "if disallowing blanks, does not store rich text record when content is set and cleared with nil before saving" do
+    message = MessageWithoutBlanks.new(subject: "Greetings", content: "content")
+    message.content = nil
+
+    assert_no_difference -> { ActionText::RichText.count } do
+      message.save!
+    end
+  end
+
+  test "if disallowing blanks, deletes rich text record on edit when rich text validates presence of body" do
+    message = MessageWithoutBlanks.create!(subject: "Greetings", content: "content")
+    # Validate this record only, so that the validation doesn't leak into other tests.
+    message.content.singleton_class.validates :body, presence: true
+
+    assert_difference -> { ActionText::RichText.count }, -1 do
+      message.update!(content: "")
+    end
+  end
+
+  test "if disallowing blanks, subclass can redeclare the attribute to allow blanks" do
+    message = MessageWithoutBlanksRedeclaredWithBlanks.create!(subject: "Greetings", content: "content")
+
+    assert_no_difference -> { ActionText::RichText.count } do
+      message.update!(content: "")
+    end
+  end
+
+  test "if disallowing blanks, deletes rich text record on edit with false" do
+    message = MessageWithoutBlanks.create!(subject: "Greetings", content: "content")
+
+    assert_difference -> { ActionText::RichText.count }, -1 do
+      message.update!(content: false)
+    end
+  end
+
+  test "if disallowing blanks, deletes rich text record on edit with an empty array" do
+    message = MessageWithoutBlanks.create!(subject: "Greetings", content: "content")
+
+    assert_difference -> { ActionText::RichText.count }, -1 do
+      message.update!(content: [])
+    end
+  end
+
+  test "if disallowing blanks, deletes rich text record on edit with blank rich text from another record" do
+    message = MessageWithoutBlanks.create!(subject: "Greetings", content: "content")
+    other_message = Message.create!(subject: "Greetings", content: "<div><br></div>")
+    assert_predicate other_message.content, :blank?
+
+    assert_difference -> { ActionText::RichText.count }, -1 do
+      message.update!(content: other_message.content)
+    end
+  end
+
+  test "if disallowing blanks, stores rich text record when content is set after saving blank content" do
+    message = MessageWithoutBlanks.create!(subject: "Greetings", content: "")
+
+    assert_difference -> { ActionText::RichText.count }, 1 do
+      message.update!(content: "content")
+    end
+  end
+
   test "if disallowing blanks, can still validate presence" do
     message1 = MessageWithoutBlanksWithContentValidation.new(subject: "Greetings", content: "")
     assert_not_predicate message1, :valid?

@@ -1,3 +1,16 @@
+*   Keep rich text set again before saving when `has_rich_text` uses `store_if_blank: false`.
+
+    Assigning blank content and then new content before saving deleted the
+    rich text record, so the new content was lost:
+
+    ```ruby
+    message.content = ""
+    message.content = "Second thoughts"
+    message.save! # the rich text was deleted
+    ```
+
+    *Samer Masry*
+
 *   Show previews of videos, PDFs, and images like HEIC when editing rich text.
 
     Trix displayed these attachments as broken images, because it used the URL
