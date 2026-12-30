@@ -1408,6 +1408,10 @@ module ActiveRecord
     # one, where the rows of one record can have different values, so that DISTINCT
     # does not merge them.
     #
+    # It is `:function` if the order also calls a function without a column, such
+    # as RANDOM(). It can have another value for each joined row too, but reads
+    # none of them, so it can be left until the rows are merged.
+    #
     # It is nil for an order it cannot tell, such as an SQL expression. That is
     # left to DISTINCT with all of its joins, as MySQL raises an error for a
     # window ordered only by RAND() or a position like 1.
@@ -1428,6 +1432,8 @@ module ActiveRecord
         :joined
       elsif sources.all?(:own)
         :own
+      elsif sources.all? { |source| source == :own || source == :function }
+        :function
       end
     end
 
@@ -1668,6 +1674,10 @@ module ActiveRecord
       /ix
       private_constant :ORDER_COLUMN
 
+      # A term of an order that is only a function called without a column.
+      ORDER_FUNCTION = /\A\s*[a-z_]\w*\(\s*\d*\s*\)(?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?\s*\z/i
+      private_constant :ORDER_FUNCTION
+
       def order_term_source(term)
         table_name = table.name.downcase
 
@@ -1682,6 +1692,8 @@ module ActiveRecord
             end
 
           own ? :own : :joined
+        elsif ORDER_FUNCTION.match?(term)
+          :function
         elsif (tables_in_string(term) - [table_name, *table_name.split(".")]).any?
           :joined
         end

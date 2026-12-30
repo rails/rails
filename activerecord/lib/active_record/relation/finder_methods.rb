@@ -528,9 +528,11 @@ module ActiveRecord
             order_source = order_columns_source
 
             limited =
-              if own = without_removable_joins(order_source)
+              if own = without_removable_joins(order_source == :function ? :own : order_source)
                 own.select_values = Array(primary_key)
                 own
+              elsif order_source == :function
+                distinct_by_group
               elsif order_source == :joined && conn.supports_window_functions?
                 distinct_by_row_number
               else
@@ -633,6 +635,21 @@ module ActiveRecord
         else
           Arel.sql(conn.unprepared_statement { conn.to_sql(order) })
         end
+      end
+
+      # Merge the joined rows of each record before the order calls a function, as
+      # DISTINCT does not merge rows that got different values from RANDOM().
+      def distinct_by_group
+        order_columns = effective_order_values.flat_map do |order|
+          order = order.expr while order.is_a?(Arel::Nodes::Ordering)
+          next order if order.is_a?(Arel::Attributes::Attribute)
+
+          order = model.with_connection { |c| c.visitor.compile(order) } unless order.is_a?(String)
+          # Each term is a column or a function here, with an optional direction.
+          order.split(",").map { |term| term[/\A\s*([^\s(]+)(?:\s|\z)/, 1] }
+        end
+
+        except(:distinct).reselect!(*primary_key).group!(*primary_key, *order_columns.compact)
       end
 
       # Number the joined rows in the order of the relation and put each record
