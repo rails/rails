@@ -34,8 +34,6 @@ module ActiveRecord
                 (source_records_by_owner[owner] || []).dup
               else
                 through_records = filter_by_source_type(through_records_by_owner[owner] || [])
-                through_records = through_records.uniq if through_scope_repeats_records?
-
                 through_records.flat_map { |record| source_records_by_owner[record] }
               end
 
@@ -238,14 +236,6 @@ module ActiveRecord
             !link_scope.effective_order_values.empty?
           end
 
-          # With joins in the scope, the through query joins the source without eager
-          # loading it, and returns a record once for each of its source records.
-          # A nested through association can repeat a record by itself, so leave it.
-          def through_scope_repeats_records?
-            through_scope_filters_source? && !through_reflection.through_reflection? &&
-              !(reflection_scope.joins_values.empty? && reflection_scope.left_outer_joins_values.empty?)
-          end
-
           def through_reflection
             reflection.through_reflection
           end
@@ -341,8 +331,14 @@ module ActiveRecord
               end
 
               if left_outer_joins = values[:left_outer_joins]
+                # Eager loading only shares the join of the source with inner joins,
+                # and a record in between without a source has none to load.
+                scope.joins!(source => {})
                 scope.left_outer_joins!(source => left_outer_joins)
               end
+
+              # A reference to a table that is joined already doesn't eager load it.
+              scope.eager_load!(source) if joins || left_outer_joins
 
               # Both are kept so that `effective_order_values` picks one as for the source.
               if scope.eager_loading?

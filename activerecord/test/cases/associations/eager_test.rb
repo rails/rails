@@ -1903,6 +1903,51 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_preload_has_many_through_scoped_with_joins_and_conditions_loads_only_the_matching_records
+    joined = -> { joins(:category).where(categories: { name: "General" }).order(id: :desc) }
+    left_joined = -> { left_joins(:category).where(categories: { name: "General" }).order(id: :desc) }
+
+    author_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+      def self.name; "Author"; end
+
+      has_many :posts, foreign_key: :author_id
+      has_many :joined, joined, through: :posts, source: :standard_categorizations
+      has_many :left_joined, left_joined, through: :posts, source: :standard_categorizations
+      has_many :through_joined, through: :joined, source: :category
+      has_many :through_left_joined, through: :left_joined, source: :category
+    end
+    organization_class = Class.new(ActiveRecord::Base) do
+      self.table_name = "organizations"
+      def self.name; "Organization"; end
+
+      has_many :authors, anonymous_class: author_class, primary_key: :name, foreign_key: :organization_id
+      has_many :posts, through: :authors
+      has_many :joined, joined, through: :posts, source: :standard_categorizations
+      has_many :left_joined, left_joined, through: :posts, source: :standard_categorizations
+      has_many :author_joined, through: :authors, source: :joined
+      has_many :author_left_joined, through: :authors, source: :left_joined
+    end
+
+    organization = organization_class.create!(name: "Preload Test")
+    author = author_class.create!(name: "Preload Test", organization_id: organization.name)
+    post = author.posts.create!(title: "Preload Test", body: "Preload Test")
+    general, technology = categories(:general, :technology)
+    first, _, last, _ = [general, technology, general, nil].map { |category| Categorization.create!(post: post, category: category) }
+
+    {
+      author => { joined: [last, first], left_joined: [last, first],
+        through_joined: [general, general], through_left_joined: [general, general] },
+      organization => { joined: [last, first], left_joined: [last, first],
+        author_joined: [last, first], author_left_joined: [last, first] },
+    }.each do |owner, associations|
+      associations.each do |association, expected|
+        assert_equal expected, owner.public_send(association).to_a, association
+        assert_equal expected, owner.class.preload(association).find(owner.id).public_send(association).to_a, association
+      end
+    end
+  end
+
   def test_preload_has_many_through_with_conditions_on_the_through_table_and_order_on_the_source_table
     author = Author.create!(name: "Preload Test")
     [categories(:technology), categories(:cooking), categories(:general)].each do |category|
