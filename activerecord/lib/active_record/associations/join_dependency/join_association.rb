@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "active_record/associations/join_dependency/join_part"
+require "active_support/core_ext/array/extract"
 
 module ActiveRecord
   module Associations
@@ -52,18 +53,20 @@ module ActiveRecord
               end
             end
 
-            # The predicates not on this table, such as the ones on the tables of
-            # the joins of the scope, are appended to the last of those joins.
-            scope.where_clause, others = scope.where_clause.partition_by_table(table)
-
             arel = scope.arel(alias_tracker.aliases)
             nodes = arel.constraints.first
 
+            if nodes.is_a?(Arel::Nodes::And)
+              others = nodes.children.extract! do |node|
+                !Arel.fetch_attribute(node) { |attr| attr.relation.name == table.name }
+              end
+            end
+
             joins << join_type.new(table, Arel::Nodes::On.new(nodes))
 
-            unless others.empty?
+            if others && !others.empty?
               joins.concat arel.join_sources
-              append_constraints(joins.last, [others.ast])
+              append_constraints(joins.last, others)
             end
 
             # The current table in this iteration becomes the foreign table in the next
