@@ -451,13 +451,15 @@ module ActionController
     # looping in the common use case permit + mass-assignment. Defined in a method
     # to instantiate it only if needed.
     #
-    # Testing membership still loops, but it's going to be faster than our own loop
-    # that converts values. Also, we are not going to build a new array object per
-    # fetch.
+    # Maps each converted array we hold, by identity, to a snapshot of its elements,
+    # so that in-place modifications are detected. Comparing the two still loops, but
+    # the elements of an unmodified array are the same objects, so their contents are
+    # neither hashed nor compared. Also, we are not going to build a new array object
+    # per read.
     #
-    #: () -> Set[Array[top]]
+    #: () -> Hash[Array[top], Array[top]]
     def converted_arrays
-      @converted_arrays ||= Set.new
+      @converted_array_snapshots ||= {}.compare_by_identity
     end
 
     # Returns `true` if the parameter is permitted, `false` otherwise.
@@ -1289,17 +1291,36 @@ module ActionController
 
       def convert_hashes_to_parameters(key, value)
         converted = convert_value_to_parameters(value)
-        @parameters[key] = converted unless converted.equal?(value)
+        unless converted.equal?(value)
+          @parameters[key] = converted
+          if Array === converted
+            converted_arrays.delete(value)
+            track_converted_array(converted)
+          end
+        end
         converted
+      end
+
+      # Returns the snapshot. It has the snapshots of nested arrays rather than the
+      # arrays, since an array is always equal to itself, however it was modified.
+      # Without nested arrays it's a plain dup, which shares the storage of a long
+      # array until one of the two is modified.
+      def track_converted_array(array)
+        snapshot = array.dup
+        index = 0
+        while index < array.size
+          value = array[index]
+          snapshot[index] = track_converted_array(value) if Array === value
+          index += 1
+        end
+        converted_arrays[array] = snapshot
       end
 
       def convert_value_to_parameters(value)
         case value
         when Array
-          return value if converted_arrays.member?(value)
-          converted = value.map { |_| convert_value_to_parameters(_) }
-          converted_arrays << converted.dup
-          converted
+          return value if converted_arrays[value] == value
+          value.map { |_| convert_value_to_parameters(_) }
         when Hash
           self.class.new(value, @logging_context)
         else

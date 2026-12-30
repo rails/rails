@@ -1,3 +1,10 @@
+*   Speed up reading arrays from `ActionController::Parameters`.
+
+    `ActionController::Parameters#converted_arrays` now returns a `Hash`
+    instead of a `Set`.
+
+    *Sampo Kuokkanen*
+
 *   `request.accepts` returns an empty array if the request has no `Accept` or `Content-Type` headers.
 
     Previously, it returned `[nil]`.
