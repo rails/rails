@@ -1574,6 +1574,37 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal relation.pluck(Arel.sql("COUNT(*)")), relation.limit(1).pluck(Arel.sql("COUNT(*)"))
   end
 
+  def test_maximum_and_minimum_with_eager_load_leave_out_unreferenced_joins
+    ids = Post.where(author_id: 1).ids
+
+    [Post.eager_load(:comments), Post.includes(:comments)].each do |posts|
+      posts = posts.where(author_id: 1).order("comments.id")
+
+      assert_queries_match(/\A((?!JOIN).)*\z/, count: 2) do
+        assert_equal ids.max, posts.maximum(:id)
+        assert_equal ids.min, posts.minimum(:id)
+      end
+    end
+  end
+
+  def test_maximum_and_minimum_with_eager_load_and_limit
+    ids = Post.order(:id).ids
+    posts = Post.eager_load(:comments).order(:id).limit(3).offset(1)
+
+    assert_equal ids[3], posts.maximum(:id)
+    assert_equal ids[1], posts.minimum(:id)
+  end
+
+  def test_maximum_with_eager_load_keeps_joins_that_the_query_refers_to
+    posts = Post.eager_load(:comments)
+
+    assert_queries_match(/JOIN/, count: 3) do
+      assert_equal Comment.maximum(:id), posts.maximum("comments.id")
+      assert_equal Comment.maximum(:post_id), posts.where("comments.id > 0").maximum(:id)
+      assert_equal Comment.maximum(:post_id), Post.eager_load(:author).joins(:comments).maximum(:id)
+    end
+  end
+
   def test_distinct_pluck_with_eager_load_leaves_out_unreferenced_joins
     posts = Post.eager_load(:comments).distinct
     author_ids = Post.all.map(&:author_id).uniq.sort
