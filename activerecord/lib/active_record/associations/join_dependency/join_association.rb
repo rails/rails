@@ -258,7 +258,7 @@ module ActiveRecord
                   end
                 end
 
-                nested = nest_joins?(scope, join_sources, outer_tables)
+                nested = nest_joins?(join_type, scope, join_sources, outer_tables)
                 if nested && filter_joined_rows?(join_type, scope, alias_tracker)
                   # Nested joins are slow here, so give each table only the rows that the joins
                   # after it have a row for. MySQL can return wrong rows for such an `EXISTS`:
@@ -368,9 +368,11 @@ module ActiveRecord
           end
 
           # Whether the scope's joins have to be nested in the join of its table for
-          # the predicates on their tables to filter it, as an outer join needs.
-          def nest_joins?(scope, join_sources, outer_tables)
-            return false unless join_sources.any? { |join| outer_join?(join) }
+          # the predicates on their tables to filter it, as an outer join needs, or
+          # for its inner joins to keep the owners without a record.
+          def nest_joins?(join_type, scope, join_sources, outer_tables)
+            return false if join_sources.empty?
+            return false unless join_type == Arel::Nodes::OuterJoin || join_sources.any? { |join| outer_join?(join) }
 
             # Only the tables nested along are in reach there. The joins built for
             # associations read no other, but the ones given as is may.

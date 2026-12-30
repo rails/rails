@@ -500,6 +500,80 @@ class EagerAssociationTest < ActiveRecord::TestCase
     end
   end
 
+  def test_eager_loading_with_scope_including_joins_keeps_owners_without_records
+    author = Author.create!(name: "Without categorizations")
+
+    %i[
+      general_categorizations general_posts general_categories general_typed_categories
+      hash_categorizations posted_categories own_post_categories
+    ].each do |association|
+      expected = Author.preload(association).order(:id).index_with { |a| a.public_send(association).uniq.sort_by(&:id) }
+      actual = Author.eager_load(association).order(:id).index_with { |a| a.public_send(association).uniq.sort_by(&:id) }
+
+      assert_equal expected, actual, association
+      assert_empty actual.fetch(author), association
+      assert_equal Author.count, Author.left_joins(association).distinct.count, association
+      assert_not_includes Author.joins(association), author, association
+    end
+  end
+
+  def test_eager_loading_with_scope_including_joins_nests_them_unless_they_are_materialized
+    [ScopeJoinsAuthor.eager_load(:general_posts), Author.eager_load(:general_categorizations)].each do |relation|
+      sql = relation.to_sql
+      if Author.lease_connection.materializes_nested_joins?
+        assert_match(/EXISTS \(SELECT 1 FROM/, sql)
+        assert_no_match(/JOIN \(/, sql)
+      else
+        # MySQL can return wrong rows for an `EXISTS` in the `ON` of an outer join.
+        assert_no_match(/EXISTS/, sql)
+        assert_match(/JOIN \(/, sql)
+      end
+    end
+  end
+
+  def test_eager_loading_with_scope_including_joins_as_sql_keeps_owners_without_records
+    klass = Class.new(ActiveRecord::Base) do
+      self.table_name = "authors"
+
+      def self.name
+        "Author"
+      end
+
+      has_many :general_categorizations, -> {
+        joins("INNER JOIN categories ON categories.id = categorizations.category_id").where("categories.name": "General")
+      }, class_name: "Categorization", foreign_key: :author_id
+    end
+    read = ->(relation) { relation.order(:id).map { |a| [a.id, a.general_categorizations.map(&:id).sort] } }
+    author = klass.create!(name: "Without categorizations")
+
+    assert_equal read.(klass.preload(:general_categorizations)), read.(klass.eager_load(:general_categorizations))
+    assert_equal [author.id, []], read.(klass.eager_load(:general_categorizations)).last
+  end
+
+  def test_nested_eager_loading_with_scope_including_joins_keeps_owners_without_records
+    author = Author.create!(name: "Without categorizations", author_address: AuthorAddress.create!)
+
+    addresses = AuthorAddress.eager_load(author: { general_categorizations: :post }).order(:id).to_a
+
+    assert_equal AuthorAddress.order(:id).to_a, addresses
+    assert_empty addresses.last.author.general_categorizations
+    assert_equal author, addresses.last.author
+  end
+
+  def test_eager_loading_with_scope_including_joins_finds_the_tables_it_references
+    authors = Author.includes(:general_categorizations).references(:categories).order(:id)
+
+    assert_equal Author.order(:id).to_a, authors.to_a
+    assert_equal [authors(:david), authors(:mary)], authors.where(categories: { name: "General" }).to_a
+  end
+
+  def test_includes_with_left_joins_of_a_scope_including_joins_is_not_eager_loaded_by_its_tables
+    authors = Author.left_joins(:general_categorizations).includes(:posts)
+
+    assert_not_predicate authors.references(:categorizations, :categories), :eager_loading?
+    assert_predicate authors.references(:posts), :eager_loading?
+  end
+
   def test_with_ordering
     list = Post.all.merge!(includes: :comments, order: "posts.id DESC").to_a
     [:other_by_mary, :other_by_bob, :misc_by_mary, :misc_by_bob, :eager_other,
@@ -2874,15 +2948,13 @@ class EagerAssociationTest < ActiveRecord::TestCase
     assert_equal ["comments"], left_joined_tables(ids_sql)
   end
 
-  def test_limited_ids_query_keeps_every_join_with_an_inner_join_of_an_association_scope
-    Author.create!(name: "Without categorizations")
+  def test_limited_ids_query_leaves_out_an_inner_join_of_an_association_scope
+    author = Author.create!(name: "Without categorizations")
     authors = Author.eager_load(:general_categorizations).order(id: :desc)
-    expected = authors.to_a.first(1)
 
-    ids_sql = limited_ids_sql(authors.limit(1)) { |records| assert_equal expected, records }
+    ids_sql = limited_ids_sql(authors.limit(1)) { |records| assert_equal [author], records }
 
-    assert_match(/INNER JOIN/, ids_sql)
-    assert_equal ["categorizations"], left_joined_tables(ids_sql)
+    assert_no_match(/JOIN/, ids_sql)
   end
 
   def test_limited_ids_query_keeps_every_join_with_sql_strings

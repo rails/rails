@@ -14,7 +14,7 @@ require "models/tagging"
 # loading strategies are covered here: `includes` picks between them, so they
 # must agree.
 class AssociationScopeLimitTest < ActiveRecord::TestCase
-  fixtures :authors, :author_addresses, :posts, :comments, :tags, :taggings
+  fixtures :authors, :author_addresses, :posts, :comments, :categories, :categorizations, :tags, :taggings
 
   # The option is declared on the association, so the shared associations of
   # `Author` are declared again here with it.
@@ -28,6 +28,15 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
 
     def self.name
       "LimitedAuthor"
+    end
+  end
+
+  class ThroughJoinsAuthor < Author
+    has_many :first_general_posts, -> { order(:id).limit(1) },
+      through: :general_categorizations, source: :post, limits_per_record: true
+
+    def self.name
+      "ThroughJoinsAuthor"
     end
   end
 
@@ -311,6 +320,17 @@ class AssociationScopeLimitTest < ActiveRecord::TestCase
         assert_equal expected, author.posts_sorted_by_id_limited,
           "expected #{author.name} to see its own limited post via eager_load"
       end
+    end
+
+    def test_eager_load_through_a_scope_with_joins_and_limit_returns_per_owner_rows
+      author = ThroughJoinsAuthor.create!(name: "Without categorizations")
+
+      expected = ThroughJoinsAuthor.order(:id).map { |a| [a, a.first_general_posts.to_a] }
+      actual = ThroughJoinsAuthor.eager_load(:first_general_posts).order(:id).map { |a| [a, a.first_general_posts.to_a] }
+
+      assert_equal expected, actual
+      assert_equal [author, []], actual.last
+      assert_equal [posts(:welcome)], actual.first.last
     end
 
     def test_eager_load_association_with_limit_greater_than_one_returns_per_owner_rows
