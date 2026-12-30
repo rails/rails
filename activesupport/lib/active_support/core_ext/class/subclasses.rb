@@ -24,7 +24,7 @@ class Class
   #: () -> Array[Class]
   def descendants
     subclasses.concat(subclasses.flat_map(&:descendants))
-  end
+  end unless Module.method_defined?(:descendants)
 
   prepend ActiveSupport::DescendantsTracker::ReloadedClassesFiltering
 end

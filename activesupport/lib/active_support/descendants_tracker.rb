@@ -63,9 +63,15 @@ module ActiveSupport
       end
     end
 
-    def descendants
-      subclasses = DescendantsTracker.reject!(self.subclasses)
-      subclasses.concat(subclasses.flat_map(&:descendants))
+    if Module.method_defined?(:descendants)
+      def descendants
+        DescendantsTracker.reject!(super)
+      end
+    else
+      def descendants
+        subclasses = DescendantsTracker.reject!(self.subclasses)
+        subclasses.concat(subclasses.flat_map(&:descendants))
+      end
     end
   end
 end
