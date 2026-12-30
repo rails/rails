@@ -152,8 +152,7 @@ module ActiveRecord
 
         attr_reader :through_scope
 
-        def through_scope_attributes
-          scope = through_scope || self.scope
+        def through_scope_attributes(scope = through_scope || self.scope)
           attributes = scope.where_clause.to_h(through_association.reflection.klass.table_name, equality_only: true)
           except_keys = [
             *Array(through_association.reflection.foreign_key),
@@ -232,7 +231,14 @@ module ActiveRecord
           else
             scope.where! construct_join_attributes(*records, query: true)
           end
-          scope = scope.where(through_scope_attributes)
+          association_scope = through_scope || self.scope
+          scope = scope.where(through_scope_attributes(association_scope))
+          through_table_name = through_association.reflection.klass.table_name
+          picks_own_records = scope.offset_value ||
+            (scope.limit_value && !through_reflection.belongs_to? && through_reflection.limits_per_record?)
+          if through_table_name != klass.table_name && !picks_own_records
+            scope.where_clause += association_scope.where_clause.in_lists(through_table_name)
+          end
 
           case method
           when :destroy
