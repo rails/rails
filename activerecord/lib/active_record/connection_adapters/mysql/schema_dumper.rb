@@ -70,8 +70,8 @@ module ActiveRecord
           end
 
           def schema_precision(column)
-            if /\Atime(?:stamp)?\b/.match?(column.sql_type) && column.precision == 0
-              nil
+            if /\Atime(?:stamp)?\b/.match?(column.sql_type)
+              column.precision.inspect unless column.precision == 0
             elsif column.type == :datetime
               column.precision == 0 ? "nil" : super
             else

@@ -1,3 +1,10 @@
+*   Include the precision of MySQL `timestamp(6)` columns in `schema.rb`.
+
+    They were dumped as `t.timestamp`, without `precision: 6`, which creates
+    a `timestamp` column without fractional seconds when the schema is loaded.
+
+    *Mansur Akhmadi*
+
 *   Fix the size in the collection cache version with `distinct`.
 
     The rows were counted before `DISTINCT` merged them unless the relation was
