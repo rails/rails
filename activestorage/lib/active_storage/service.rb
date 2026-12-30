@@ -166,9 +166,8 @@ module ActiveStorage
     def compute_checksum(io, **options)
       raise ArgumentError, "io must be rewindable" unless io.respond_to?(:rewind)
 
-      # Defer to Digest class's file implementation if File or base64digest if no chunk_size
-      return checksum_implementation(**options).file(io).base64digest if io.is_a?(File)
-      return checksum_implementation(**options).base64digest(io.read) if default_chunk_size.to_i == 0
+      io.rewind if io.is_a?(File)
+      return checksum_implementation(**options).base64digest(io.read).tap { io.rewind } if default_chunk_size.to_i == 0
 
       checksum_implementation(**options).new.tap do |checksum|
         read_buffer = "".b

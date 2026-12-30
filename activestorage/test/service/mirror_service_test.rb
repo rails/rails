@@ -157,8 +157,7 @@ class ActiveStorage::Service::MirrorServiceTest < ActiveSupport::TestCase
 
     @service.primary.upload key, StringIO.new(data)
 
-    # Simulate io being at EOF when yielded (as happens when Tempfile.is_a?(File)
-    # and compute_checksum takes the File branch without rewinding).
+    # Simulate io being at EOF when yielded.
     @service.primary.define_singleton_method(:open) do |k, **opts, &block|
       io = StringIO.new(data)
       io.read # advance to EOF
