@@ -1410,6 +1410,76 @@ class CalculationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_count_with_eager_load_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments)
+
+    [
+      [posts, Post.count],
+      [posts.distinct, Post.count],
+      [posts.select(:author_id), Post.count],
+      [posts.where(author_id: 1), Post.where(author_id: 1).count],
+      [posts.limit(3), 3],
+      [posts.order(:title).offset(2), Post.count - 2],
+      [posts.order("comments.id").limit(3), 3],
+      [Post.eager_load(:author).left_joins(:comments), Post.count],
+    ].each do |relation, expected|
+      [-> { relation.count }, -> { relation.count(:id) }, -> { relation.size }].each do |count|
+        queries = capture_sql { assert_equal expected, count.call }
+
+        assert_equal 1, queries.size
+        assert_no_match(/JOIN|DISTINCT/, queries.first)
+      end
+    end
+  end
+
+  def test_count_of_own_column_with_eager_load_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments)
+    author_ids = Post.all.map(&:author_id).uniq
+
+    [
+      -> { posts.count(:author_id) },
+      -> { posts.count("posts.author_id") },
+      -> { posts.distinct.count(:author_id) },
+      -> { posts.select(:author_id).distinct.count },
+    ].each do |count|
+      queries = capture_sql { assert_equal author_ids.size, count.call }
+
+      assert_match(/DISTINCT/, queries.first)
+      assert_no_match(/JOIN/, queries.first)
+    end
+  end
+
+  def test_count_with_eager_load_keeps_joins_that_can_change_the_count
+    posts = Post.eager_load(:comments)
+    records = posts.to_a
+    commented = records.select { |post| post.comments.any? }
+
+    [
+      [-> { posts.where("comments.id > 0").count }, commented.size],
+      [-> { posts.where("comments.id > 0").size }, commented.size],
+      [-> { posts.where("comments.id > 0").count(:author_id) }, commented.map(&:author_id).uniq.size],
+      [-> { posts.count("comments.id") }, commented.sum { |post| post.comments.size }],
+      [-> { posts.joins(:author).count }, records.count(&:author)],
+    ].each do |count, expected|
+      queries = capture_sql { assert_equal expected, count.call }
+
+      assert_match(/JOIN/, queries.first)
+    end
+  end
+
+  def test_many_with_eager_load_counts_records_in_one_query
+    posts = Post.eager_load(:comments)
+
+    queries = capture_sql do
+      assert_predicate posts, :many?
+      assert_not_predicate posts.where(id: 1), :many?
+      assert_predicate posts.where(id: 1), :one?
+    end
+
+    assert_equal 3, queries.size
+    assert_no_match(/JOIN/, queries.join)
+  end
+
   def test_ids_with_preload
     company = Company.first
     5.times { company.contracts.create! }
