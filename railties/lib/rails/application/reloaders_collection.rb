@@ -21,6 +21,11 @@ module Rails
         self
       end
 
+      def push(*reloaders)
+        @reloaders.push(*reloaders)
+        self
+      end
+
       def size
         @reloaders.size
       end
