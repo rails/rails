@@ -104,11 +104,8 @@ module ActionDispatch
     end
 
     def unwrapped_exception
-      if wrapper_exceptions.include?(@exception_class_name)
-        @exception.cause
-      else
-        @exception
-      end
+      exception = wrapper_exceptions.include?(@exception_class_name) ? @exception.cause : @exception
+      ActiveSupport::SyntaxErrorProxy === exception ? exception.__getobj__ : exception
     end
 
     def annotated_source_code
@@ -198,7 +195,7 @@ module ActionDispatch
     end
 
     def rescue_response?
-      @@rescue_responses.key?(exception.class.name)
+      @@rescue_responses.key?(@exception_class_name)
     end
 
     def source_extracts
