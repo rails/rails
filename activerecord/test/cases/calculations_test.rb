@@ -1371,6 +1371,45 @@ class CalculationsTest < ActiveRecord::TestCase
     assert_equal Company.all.map(&:id).sort, Company.all.eager_load(:contracts).ids.sort
   end
 
+  def test_ids_with_eager_load_leaves_out_unreferenced_joins
+    posts = Post.eager_load(:comments)
+
+    [
+      [posts, Post.all],
+      [posts.where(author_id: 1), Post.where(author_id: 1)],
+      [posts.order(title: :desc, id: :asc).limit(3).offset(1), Post.order(title: :desc, id: :asc).limit(3).offset(1)],
+      [posts.distinct.order(:title, :id), Post.order(:title, :id)],
+      [Post.eager_load(:author).left_joins(:comments), Post.all],
+    ].each do |relation, expected|
+      ids = nil
+      queries = capture_sql { ids = relation.ids }
+
+      assert_no_match(/JOIN|DISTINCT|GROUP BY/, queries.first)
+      if relation.order_values.any?
+        assert_equal expected.map(&:id), ids
+      else
+        assert_equal expected.map(&:id).sort, ids.sort
+      end
+    end
+  end
+
+  def test_ids_with_eager_load_keeps_joins_that_can_change_the_records
+    posts = Post.eager_load(:comments)
+
+    [
+      posts.where(comments: { id: nil }),
+      posts.where("comments.id > 0"),
+      posts.joins(:author),
+      posts.from(Post.where("id > 1"), :posts),
+    ].each do |relation|
+      ids = nil
+      queries = capture_sql { ids = relation.ids }
+
+      assert_match(/JOIN/, queries.first)
+      assert_equal relation.map(&:id).sort, ids.sort
+    end
+  end
+
   def test_ids_with_preload
     company = Company.first
     5.times { company.contracts.create! }
