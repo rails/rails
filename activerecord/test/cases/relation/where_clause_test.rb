@@ -377,6 +377,26 @@ class ActiveRecord::Relation
       assert_not WhereClause.new(["other.id = 1"]).references_only?(table)
     end
 
+    test "only_on keeps the conditions only on the table" do
+      other = Arel::Table.new(name: "other")
+      own = [
+        table["id"].in([1, 2]),
+        table["id"].not_eq(1),
+        table["id"].between(1..2),
+        table["id"].eq(1).or(table["id"].eq(nil))
+      ]
+      others = [
+        other["id"].eq(1),
+        table["id"].eq(other["id"]),
+        table["id"].eq(1).or(other["id"].eq(1)),
+        "table.id = 1"
+      ]
+
+      assert_equal WhereClause.new(own), WhereClause.new(own + others).only_on(table)
+      assert_equal WhereClause.new(own), WhereClause.new([Arel::Nodes::And.new(own + others)]).only_on(table)
+      assert_empty WhereClause.new(others).only_on(table)
+    end
+
     test "references_other_tables? with a comparison with a column of another table" do
       other_table = Arel::Table.new(name: "other")
       outer_table = Arel::Table.new(name: "outer")
