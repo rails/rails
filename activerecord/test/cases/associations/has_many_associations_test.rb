@@ -1924,6 +1924,15 @@ class HasManyAssociationsTest < ActiveRecord::TestCase
     end
   end
 
+  def test_clearing_new_owner_with_counter_cache
+    topic = Topic.new(title: "New", replies: [topics(:second)])
+    topic.replies.clear
+    topic.save!
+
+    assert_equal 0, topic.reload.replies.count
+    assert_equal 0, topic.replies_count
+  end
+
   def test_clearing_updates_counter_cache_when_inverse_counter_cache_is_a_symbol_with_dependent_destroy
     car = Car.first
     car.engines.create!
