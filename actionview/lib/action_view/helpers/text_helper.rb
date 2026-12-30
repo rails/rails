@@ -204,6 +204,16 @@ module ActionView
         else
           patterns = phrases.map { |phrase| Regexp === phrase ? phrase : Regexp.escape(phrase) }
           pattern = /(#{patterns.join("|")})/i
+          # A character reference like "&amp;" stands for one character. This
+          # alternative consumes the ones that no phrase matches from their
+          # first character, so a phrase can't match a part of them. Its group
+          # is the last one, and it is named when a phrase has named groups,
+          # because unnamed groups don't capture then.
+          skip_references = text.include?("&")
+          if skip_references
+            reference = pattern.names.empty? ? "(" : "(?<highlight_reference>"
+            pattern = /#{pattern}|#{reference}&(?:[a-z][a-z0-9]*|#[0-9]+|#x[0-9a-f]+);)/i
+          end
           # The text after a tag begins with the ">" that closes it. Leave it
           # in the segment so phrases can see it as context, but keep it out
           # of the match so the highlighter can't take the place of the ">".
@@ -215,10 +225,14 @@ module ActionView
               segment_pattern = index > 0 ? pattern_after_tag : pattern
 
               if block
-                segment.gsub!(segment_pattern, &block)
+                segment.gsub!(segment_pattern) do |found|
+                  skip_references && Regexp.last_match(-1) ? found : block.call(found)
+                end
               else
-                segment.gsub!(segment_pattern) do
+                segment.gsub!(segment_pattern) do |found|
                   match = Regexp.last_match
+                  next found if skip_references && match[-1]
+
                   highlighter.gsub(/\\(\d)/) { ERB::Util.html_escape_once(match[$1.to_i]) }
                 end
               end
